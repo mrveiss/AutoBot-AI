@@ -29,7 +29,14 @@ from llc.services.attachment_test_support_19756 import (  # noqa: F401
     _write,
     attachment_root,
 )
+from llc.storage_root import LLC_ATTACHMENT_VOLUME_MARKER
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
+
+
+def _mounted(root: Path) -> Path:
+    """Mark *root* as the mounted volume (#20226), as the first drain does for a root with content."""
+    (root / LLC_ATTACHMENT_VOLUME_MARKER).write_text(outbox.storage_root_id(root) + "\n", encoding="utf-8")
+    return root
 
 
 @pytest.mark.asyncio
@@ -144,6 +151,7 @@ async def test_the_claim_runs_on_sqlite_and_selects_only_what_this_node_may_drai
 async def test_a_stuck_entry_is_kept_marked_skipped_and_counted(root):
     from llc.storage_root import LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS
 
+    _mounted(root)
     entry = _entry("/etc/passwd", root, attempts=LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS - 1)
     session = FakeAsyncSession(results=[FakeResult([entry]), FakeResult([1]), FakeResult([0])])
     result = await AttachmentService().drain_removals(session)
@@ -166,6 +174,7 @@ async def test_a_failing_entry_does_not_stop_a_later_one_in_the_same_drain(root)
 @pytest.mark.asyncio
 async def test_a_missing_parent_directory_is_a_failure_and_the_entry_stays(root):
     """An unmounted volume looks like 'nothing there'; clearing the entry would strand the real file."""
+    _mounted(root)
     gone = root / _COMPANY / _ITEM / f"{uuid.uuid4()}.txt"  # tenant directory does not exist
     entry = _entry(gone, root)
     session = FakeAsyncSession(results=[FakeResult([entry]), FakeResult([0]), FakeResult([0])])
@@ -174,14 +183,56 @@ async def test_a_missing_parent_directory_is_a_failure_and_the_entry_stays(root)
 
 
 @pytest.mark.asyncio
-async def test_a_missing_root_is_a_failure_and_the_entry_stays(tmp_path):
+async def test_a_missing_root_leaves_the_entry_untouched(tmp_path, caplog):
+    """#20226: an absent root drains nothing; no attempt is recorded, so it never goes stuck."""
     absent = tmp_path / "unmounted"
     target = absent / _COMPANY / "a.txt"
     entry = _entry(target, absent)
     session = FakeAsyncSession(results=[FakeResult([entry])])
-    with patch("llc.services.attachment_outbox.validate_path", return_value=target):
-        assert await outbox.drain_removals(session, absent, entry.root_id) == 0
-    assert entry not in session.deleted and "storage root is not present" in entry.last_error
+    assert await outbox.drain_removals(session, absent, entry.root_id) == 0
+    assert entry not in session.deleted and entry.attempts in (None, 0) and not session.statements
+    assert sum("not the mounted volume" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_detached_volume_keeps_every_owed_removal_and_clears_nothing(tmp_path):
+    """#20226: the bare mountpoint (empty, or with a recreated directory) is not the volume."""
+    mountpoint = tmp_path / "mnt"
+    (mountpoint / _COMPANY / _ITEM).mkdir(parents=True)  # an upload recreated the tree on the host
+    entries = [_entry(mountpoint / _COMPANY / _ITEM / f"{uuid.uuid4()}.txt", mountpoint) for _ in range(3)]
+    session = FakeAsyncSession(results=[FakeResult(entries)])
+    with patch("llc.services.attachment_outbox.LLC_ATTACHMENT_ROOT_ID_OVERRIDE", "the-volume"):
+        _write(mountpoint / LLC_ATTACHMENT_VOLUME_MARKER, b"another-volume\n")
+        assert await outbox.drain_removals(session, mountpoint, "the-volume") == 0
+    assert not session.deleted and all(e.attempts in (None, 0) and e.stuck_at is None for e in entries)
+
+
+@pytest.mark.asyncio
+async def test_a_matching_marker_drains_and_a_file_gone_on_that_volume_still_clears(root):
+    _mounted(root)
+    parent = root / _COMPANY / _ITEM
+    parent.mkdir(parents=True)
+    entry = _entry(parent / f"{uuid.uuid4()}.txt", root)
+    session = FakeAsyncSession(results=[FakeResult([entry])])
+    assert await outbox.drain_removals(session, root, entry.root_id) == 1 and entry in session.deleted
+
+
+def test_a_root_with_content_and_no_marker_is_adopted_but_an_empty_root_is_not(tmp_path):
+    legacy, empty = tmp_path / "legacy", tmp_path / "empty"
+    (legacy / "t").mkdir(parents=True)
+    empty.mkdir()
+    assert outbox.volume_present(legacy, "id-1")
+    assert (legacy / LLC_ATTACHMENT_VOLUME_MARKER).read_text(encoding="utf-8").strip() == "id-1"
+    assert not outbox.volume_present(empty, "id-1") and not (empty / LLC_ATTACHMENT_VOLUME_MARKER).exists()
+    assert not outbox.volume_present(tmp_path / "absent", "id-1")
+
+
+def test_a_root_holding_only_staging_is_not_adopted(tmp_path):
+    root = tmp_path / "bare"
+    (root / ".staging").mkdir(parents=True)
+    (root / ".staging" / "upload.part").write_bytes(b"x")
+    assert not outbox.volume_present(root, "id-1")
+    assert not (root / LLC_ATTACHMENT_VOLUME_MARKER).exists()
 
 
 @pytest.mark.asyncio
@@ -202,6 +253,7 @@ async def test_the_sweep_warns_with_a_count_and_no_path_when_entries_belong_to_a
     service = AsyncMock()
     service.drain_removals.return_value = {"removed": 0, "stuck": 0, "other_root": 3}
     service.sweep_staging.return_value = {}
+    service.propose_orphans.return_value = ({}, None)
     with (
         patch.object(sweep, "get_attachment_service", return_value=service),
         patch.object(sweep, "get_async_session_factory", return_value=FakeAsyncSession),
@@ -209,6 +261,27 @@ async def test_the_sweep_warns_with_a_count_and_no_path_when_entries_belong_to_a
         await sweep._async_sweep()
     warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert any("3 attachment file removal(s) belong to another node" in m for m in warned)
+
+
+@pytest.mark.asyncio
+async def test_the_outbox_logs_survive_a_failing_orphan_pass(caplog):
+    from unittest.mock import AsyncMock
+
+    from llc.scheduler import attachment_file_sweep as sweep
+
+    service = AsyncMock()
+    service.drain_removals.return_value = {"removed": 0, "stuck": 2, "other_root": 3}
+    service.sweep_staging.return_value = {}
+    service.propose_orphans.side_effect = RuntimeError("db down")
+    with (
+        patch.object(sweep, "get_attachment_service", return_value=service),
+        patch.object(sweep, "get_async_session_factory", return_value=FakeAsyncSession),
+        pytest.raises(RuntimeError),
+    ):
+        await sweep._async_sweep()
+    text = [r.getMessage() for r in caplog.records]
+    assert any("3 attachment file removal(s) belong to another node" in m for m in text)
+    assert any("2 attachment file removal(s) are stuck" in m for m in text)
 
 
 def test_the_root_identity_follows_the_root_and_the_override(tmp_path):
@@ -222,6 +295,7 @@ def test_the_root_identity_follows_the_root_and_the_override(tmp_path):
 
 @pytest.mark.asyncio
 async def test_an_outbox_path_outside_the_root_is_refused_and_recorded(root, tmp_path_factory):
+    _mounted(root)
     outside = tmp_path_factory.mktemp("elsewhere") / "keep.txt"
     _write(outside, b"keep")
     entry = _entry(outside, root)

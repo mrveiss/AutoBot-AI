@@ -28,6 +28,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_path
 from llc.models.attachment import LLCWorkItemAttachment
 from llc.services import attachment_files as files
+from llc.services import attachment_orphans as orphans
 from llc.services import attachment_outbox as outbox
 from llc.storage_root import (
     LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS,
@@ -477,3 +478,7 @@ class AttachmentService:
         return await files.sweep_staging(
             session, _resolve_storage_root(), LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS, _dest_for_row
         )
+
+    async def propose_orphans(self, session: AsyncSession) -> tuple[dict[str, int], object]:
+        """Count final-store files with no row and propose them for approval; delete nothing (#20160)."""
+        return await orphans.propose_orphan_files(session, _resolve_storage_root())

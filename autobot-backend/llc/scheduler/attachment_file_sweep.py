@@ -14,6 +14,8 @@ Two passes, in this order:
 2. **Settle stale staging files.** A staged file whose row was committed is published to its
    final path; one with no row, older than ``AUTOBOT_LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS``,
    is moved to ``.staging/quarantine``. Nothing is deleted. Only the staging directory is read.
+3. **Propose orphan files.** Files in the final store with no attachment row are counted and
+   raised as one approval proposal for a person (#20160, #17038). Nothing is deleted or moved.
 """
 
 from celery import shared_task
@@ -21,6 +23,7 @@ from celery import shared_task
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from llc.services.accessors import get_attachment_service
+from llc.services.approval import ApprovalService
 from user_management.database import get_async_session_factory
 from utils.celery_reliability import (
     CELERY_MAX_RETRIES,
@@ -53,6 +56,16 @@ async def _async_sweep() -> dict:
     async with factory() as session:
         outbox = await service.drain_removals(session)
         staging = await service.sweep_staging(session)
+        _log_outbox(outbox, staging)
+        orphans, approval = await service.propose_orphans(session)
+        await session.commit()
+    await _publish(approval)
+    logger.info("#20160: attachment file sweep orphans %s", orphans)
+    return {**outbox, **staging, **orphans}
+
+
+def _log_outbox(outbox: dict, staging: dict) -> None:
+    """Log the outbox and staging passes before the orphan pass, so its failure cannot hide them."""
     # Every number is reported, zeros included: a sweep that found nothing and one that did
     # not run must not look the same in the logs.
     logger.info("#19756: attachment file sweep outbox %s; staging %s", outbox, staging)
@@ -63,7 +76,16 @@ async def _async_sweep() -> dict:
         )
     if outbox["stuck"]:
         logger.error("#19756: %d attachment file removal(s) are stuck and need a person", outbox["stuck"])
-    return {**outbox, **staging}
+
+
+async def _publish(approval: object) -> None:
+    """Announce a committed proposal; a failure is logged with its id, not swallowed."""
+    if approval is None:
+        return
+    try:
+        await ApprovalService().publish_requested(approval)
+    except Exception as exc:
+        logger.warning("#20160: publishing orphan-file proposal %s failed: %s", approval.id, type(exc).__name__)
 
 
 __all__ = ["run_attachment_file_sweep"]
