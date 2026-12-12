@@ -31,6 +31,7 @@ from typing import Any, Callable, Coroutine, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from constants.ttl_constants import TTL_7_DAYS
+from llm_shared.response_failure import response_failed
 
 from .archive import Archive
 from .config import AutoResearchConfig
@@ -222,16 +223,8 @@ class PromptOptimizer(AsyncRedisClientMixin):
         # Capture pre-cancel state before starting (caller may have called cancel())
         pre_cancelled = self._cancel_event.is_set()
 
-        archive_max_size = getattr(target, "archive_max_size", target.top_k * 10)
-        archive = Archive(max_size=archive_max_size)
-
-        session = OptimizationSession(
-            target=target,
-            status=OptimizationStatus.RUNNING,
-            max_rounds=max_rounds,
-            started_at=time.time(),
-            archive=archive,
-        )
+        session = self._new_session(target, max_rounds)
+        archive = session.archive
         self._current_session = session
 
         if not pre_cancelled:
@@ -269,6 +262,7 @@ class PromptOptimizer(AsyncRedisClientMixin):
                         parent_id=parent_id,
                         round_num=round_num,
                         session=session,
+                        current_prompt=current_best_prompt,
                     )
 
                 session.rounds_completed = round_num
@@ -288,6 +282,33 @@ class PromptOptimizer(AsyncRedisClientMixin):
 
         return session
 
+    @staticmethod
+    def _new_session(target: PromptOptTarget, max_rounds: int) -> OptimizationSession:
+        """Build the RUNNING session with its archive sized from the target."""
+        archive_max_size = getattr(target, "archive_max_size", target.top_k * 10)
+        archive = Archive(max_size=archive_max_size)
+
+        return OptimizationSession(
+            target=target,
+            status=OptimizationStatus.RUNNING,
+            max_rounds=max_rounds,
+            started_at=time.time(),
+            archive=archive,
+        )
+
+    @staticmethod
+    def _record_round_best(round_variants: List[PromptVariant], session: OptimizationSession) -> None:
+        """Promote the round's best variant to the session best when it beats the baseline."""
+        best_in_round = max(round_variants, key=lambda v: v.final_score)
+        if best_in_round.final_score > session.baseline_score:
+            session.best_variant = best_in_round
+            session.baseline_score = best_in_round.final_score
+            logger.info(
+                "PromptOptimizer: new best variant %s (score=%.3f)",
+                best_in_round.id,
+                best_in_round.final_score,
+            )
+
     def _update_archive(
         self,
         archive: Archive,
@@ -296,9 +317,12 @@ class PromptOptimizer(AsyncRedisClientMixin):
         parent_id: str | None,
         round_num: int,
         session: OptimizationSession,
+        current_prompt: str,
     ) -> tuple:
         """Add round variants to archive, mark failures, select next parent.
 
+        With no valid parent (every variant failed) the round's base prompt and
+        parent are kept; a failed variant's prompt is never promoted (#22649).
         Returns (new_best_prompt, new_parent_id).
         """
         for v in round_variants:
@@ -313,15 +337,7 @@ class PromptOptimizer(AsyncRedisClientMixin):
                 )
             )
 
-        best_in_round = max(round_variants, key=lambda v: v.final_score)
-        if best_in_round.final_score > session.baseline_score:
-            session.best_variant = best_in_round
-            session.baseline_score = best_in_round.final_score
-            logger.info(
-                "PromptOptimizer: new best variant %s (score=%.3f)",
-                best_in_round.id,
-                best_in_round.final_score,
-            )
+        self._record_round_best(round_variants, session)
 
         chosen = archive.select_parent()
         if chosen is not None:
@@ -331,7 +347,7 @@ class PromptOptimizer(AsyncRedisClientMixin):
                 chosen.score,
             )
             return chosen.variant.prompt_text, chosen.variant_id
-        return best_in_round.prompt_text, best_in_round.id
+        return current_prompt, parent_id
 
     async def _run_round(
         self,
@@ -344,32 +360,48 @@ class PromptOptimizer(AsyncRedisClientMixin):
         """Execute a single mutation -> benchmark -> score round.
 
         Returns (variants, failed_ids) where failed_ids is the set of variant
-        IDs that raised a scorer exception. Caller marks those invalid after
+        IDs that raised a benchmark or scorer exception. Caller marks those invalid after
         adding all entries to the archive.
         """
         # 1. Mutate
         prompt_texts = await self._mutate_prompt(current_best_prompt, target.mutation_count)
 
-        # 2. Benchmark each variant
-        variants: List[PromptVariant] = []
-        for prompt_text in prompt_texts:
-            output = await benchmark_fn(prompt_text)
-            variant = PromptVariant(
-                prompt_text=prompt_text,
-                output=output,
-                round_number=round_number,
-            )
-            variants.append(variant)
+        # 2. Benchmark each variant; a raising benchmark fails only that variant
+        variants, benchmark_failed = await self._benchmark_variants(prompt_texts, benchmark_fn, round_number)
 
-        # 3. Score through the chain with staged gating; collect failed IDs
+        # 3. Score the successful variants through the chain; collect failed IDs
         failed_ids = await self._score_through_chain(
-            variants=variants,
+            variants=[v for v in variants if v.id not in benchmark_failed],
             target=target,
             session=session,
         )
+        failed_ids |= benchmark_failed
 
         session.all_variants.extend(variants)
         return variants, failed_ids
+
+    async def _benchmark_variants(
+        self,
+        prompt_texts: List[str],
+        benchmark_fn: BenchmarkFn,
+        round_number: int,
+    ) -> tuple:
+        """Run benchmark_fn per prompt; return (variants, benchmark_failed_ids).
+
+        A benchmark exception marks that variant failed (never scored, never a
+        parent) instead of aborting the session (#22649).
+        """
+        variants: List[PromptVariant] = []
+        failed: set = set()
+        for prompt_text in prompt_texts:
+            variant = PromptVariant(prompt_text=prompt_text, round_number=round_number)
+            try:
+                variant.output = await benchmark_fn(prompt_text)
+            except Exception as exc:
+                logger.warning("PromptOptimizer: benchmark failed for variant %s: %s", variant.id, exc)
+                failed.add(variant.id)
+            variants.append(variant)
+        return variants, failed
 
     async def _score_through_chain(
         self,
@@ -470,6 +502,8 @@ class PromptOptimizer(AsyncRedisClientMixin):
                 temperature=0.9,
                 max_tokens=2000,
             )
+            if response_failed(response, what="PromptOptimizer mutation"):
+                return [base_prompt]
             variants = json.loads(response.content)
             if isinstance(variants, list):
                 return [str(v) for v in variants[:n]]

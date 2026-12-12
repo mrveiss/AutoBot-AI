@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from llm_shared.response_failure import response_failed
 
 from .diff import DiffGenerator
 from .prompts import PromptTemplateManager
@@ -321,6 +322,8 @@ class LLMCodeGenerator:
                 temperature=self.temperature,
                 max_tokens=self.max_tokens,
             )
+            if response_failed(response, what="CodeGenerator"):
+                raise RuntimeError("LLM call returned an error response")
             return response.content
         # Fallback for clients with generate method
         elif hasattr(self.llm_client, "generate"):

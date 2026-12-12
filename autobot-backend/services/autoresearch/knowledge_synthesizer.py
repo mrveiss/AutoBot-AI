@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from llm_shared.response_failure import response_failed
 from services.knowledge.synthesis_provenance import SynthesisProvenanceLog
 
 from .config import AutoResearchConfig
@@ -152,6 +153,8 @@ class KnowledgeSynthesizer(BaseSynthesizer):
                 temperature=0.3,
                 max_tokens=2000,
             )
+            if response_failed(response, what="KnowledgeSynthesizer"):
+                return []
             raw_insights = json.loads(response.content)
         except json.JSONDecodeError as exc:
             logger.warning("KnowledgeSynthesizer: failed to parse LLM response: %s", exc)
@@ -160,6 +163,14 @@ class KnowledgeSynthesizer(BaseSynthesizer):
             logger.exception("KnowledgeSynthesizer: LLM call failed: %s", exc)
             return []
 
+        insights = self._build_insights(raw_insights, session_id)
+
+        source_doc_ids = [e.id for e in session_experiments]
+        await self._index_insights(insights, source_doc_ids=source_doc_ids)
+        return insights
+
+    @staticmethod
+    def _build_insights(raw_insights: List[Dict[str, Any]], session_id: str) -> List[ExperimentInsight]:
         insights = []
         for raw in raw_insights:
             insight = ExperimentInsight(
@@ -170,9 +181,6 @@ class KnowledgeSynthesizer(BaseSynthesizer):
                 session_id=session_id,
             )
             insights.append(insight)
-
-        source_doc_ids = [e.id for e in session_experiments]
-        await self._index_insights(insights, source_doc_ids=source_doc_ids)
         return insights
 
     async def query_insights(self, query: str, limit: int = 5) -> List[ExperimentInsight]:

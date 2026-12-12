@@ -55,6 +55,7 @@ from autobot_shared.vue_sfc import vue_script_body
 
 # #18070: one ValidationResult -- this module used to declare a second one.
 from code_intelligence.code_generation.types import ValidationResult, ValidationStatus
+from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 
 # LLM Service for real code generation
@@ -487,8 +488,6 @@ class CodeGenerationEngine:
         """
         try:
             llm_client = self._get_llm_client()
-
-            # Build messages for chat completion
             messages = []
             if system_prompt:
                 messages.append({"role": "system", "content": system_prompt})
@@ -505,7 +504,6 @@ class CodeGenerationEngine:
                 )
             messages.append({"role": "user", "content": prompt})
 
-            # Call LLM via chat
             response = await llm_client.chat(
                 messages=messages,
                 llm_type=LLMType.TASK,  # Use task-optimized model
@@ -513,6 +511,8 @@ class CodeGenerationEngine:
                 max_tokens=4096,
             )
 
+            if response_failed(response, what="code generation"):
+                raise RuntimeError("LLM returned an error response")
             response_text = response.content
 
             # Estimate tokens from response metrics or approximate

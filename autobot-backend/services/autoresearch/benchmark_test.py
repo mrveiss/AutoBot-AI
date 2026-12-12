@@ -410,3 +410,34 @@ class TestAgentRegistration:
         resolved_target, resolved_bench = entry
         assert resolved_target.agent_name == "valid_agent"
         assert resolved_bench is _bench
+
+
+class TestDefaultBenchmarkLlmFailure:
+    """The API-registered default benchmark must not turn a failed LLM response into "" (#22602)."""
+
+    @staticmethod
+    async def _registered_benchmark():
+        from services.autoresearch import routes
+
+        opt = MagicMock()
+        body = routes.RegisterTargetRequest(agent_name="agent_x", current_prompt="p")
+        with patch.object(routes, "_get_optimizer", return_value=opt):
+            await routes.register_optimization_target(MagicMock(), body, _admin=True)
+        return opt.register_optimization_target.call_args.kwargs["benchmark_fn"]
+
+    @pytest.mark.asyncio
+    async def test_failed_response_raises_not_returns_prompt(self) -> None:
+        llm = MagicMock()
+        llm.chat = AsyncMock(return_value=MagicMock(content="", error="admission timeout"))
+        benchmark = await self._registered_benchmark()
+        with patch("services.llm_service.get_llm_service", return_value=llm):
+            with pytest.raises(RuntimeError):
+                await benchmark("the prompt")
+
+    @pytest.mark.asyncio
+    async def test_successful_response_returns_content(self) -> None:
+        llm = MagicMock()
+        llm.chat = AsyncMock(return_value=MagicMock(content="answer", error=None))
+        benchmark = await self._registered_benchmark()
+        with patch("services.llm_service.get_llm_service", return_value=llm):
+            assert await benchmark("the prompt") == "answer"
