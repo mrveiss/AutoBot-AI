@@ -93,6 +93,7 @@ describe('ApiKeySetupWizard secrets link (#22630)', () => {
     await wrapper.findAll('button').find((b) => b.text().includes('Next'))!.trigger('click')
     expect(wrapper.text()).toContain('Checking...')
     expect(wrapper.text()).not.toContain('Missing')
+    expect(wrapper.find('.status-missing').exists()).toBe(false)
   })
 
   it('Done emits saved and closes the modal', async () => {

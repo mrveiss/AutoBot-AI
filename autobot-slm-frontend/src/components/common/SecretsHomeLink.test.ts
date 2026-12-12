@@ -100,6 +100,23 @@ describe('SecretsHomeLink (#22630)', () => {
     expect((w.findAll('input').map((i) => (i.element as HTMLInputElement).value))).toContain('key-a')
   })
 
+  it('SecretsSettings reopens a key when ?key=A returns after the link was cleared', async () => {
+    listSecrets.mockResolvedValue([{ key: 'key-a', category: 'sso', description: '' }])
+    route.query = { key: 'key-a' }
+    const w = mount(SecretsSettings, { global })
+    await flushPromises()
+    const cancelled = () => w.findAll('button').find((b) => b.text().includes('Cancel'))
+    expect(cancelled()).toBeDefined()
+    await cancelled()!.trigger('click')
+    expect(cancelled()).toBeUndefined()
+    route.query = {}
+    await w.vm.$nextTick()
+    route.query = { key: 'key-a' }
+    await w.vm.$nextTick()
+    await flushPromises()
+    expect(cancelled()).toBeDefined()
+  })
+
   it('asks to save first when the record has no key yet', async () => {
     const w = mount(SecretsHomeLink, { props: { label: 'x', secretKey: null }, global })
     await flushPromises()

@@ -221,6 +221,8 @@ let handledKey: string | null = null // a requested key is acted on once, not ag
 
 function openRequestedKey(): void {
   const requested = route.query.key
+  // The link was cleared: forget it, so the same ?key= arriving again reopens its row.
+  if (!requested) handledKey = null
   if (typeof requested !== 'string' || !requested || requested === handledKey) return
   // A request in flight settles the lookup: wait for it (the loading watcher re-runs this) instead of
   // reporting an error for a list that has not been read yet.

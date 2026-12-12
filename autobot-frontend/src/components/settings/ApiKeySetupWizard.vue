@@ -64,7 +64,7 @@
             <div class="key-status">
               <Icon
                 :name="key.configured ? 'check-circle' : 'times-circle'"
-                :class="key.configured ? 'status-ok' : (namesFailed ? 'status-warning' : 'status-missing')"
+                :class="statusClass(key)"
               />
               <span class="key-name">{{ key.envVar }}</span>
               <span class="key-badge" :class="key.required ? 'required' : 'optional'">
@@ -253,6 +253,13 @@ function keyStatus(key: KeyEntry): string {
   if (namesLoading.value) return 'loading'
   if (namesFailed.value || vaultUnavailable.value) return 'unknown'
   return key.required ? 'missing' : 'skipped'
+}
+
+// Only a confirmed absence is red; checking and unknown are warnings.
+function statusClass(key: KeyEntry): string {
+  const status = keyStatus(key)
+  if (status === 'ready') return 'status-ok'
+  return status === 'loading' || status === 'unknown' ? 'status-warning' : 'status-missing'
 }
 
 function keyStatusLabel(key: KeyEntry): string {
