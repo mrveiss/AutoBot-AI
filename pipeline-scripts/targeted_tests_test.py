@@ -182,7 +182,7 @@ def test_exit_5_is_tolerated_only_with_pytests_no_tests_ran_text() -> None:
 
 def test_every_selected_test_deselected_by_the_marker_is_a_distinct_note(tmp_path: Path) -> None:
     log = tmp_path / "b.log"
-    log.write_text("3 deselected in 0.02s\nno tests ran in 0.02s\n", encoding="utf-8")
+    log.write_text("1 deselected, 1 warning in 0.00s\n", encoding="utf-8")
     sel = {"python": ["a_test.py"], "frontend": {}}
     result = run_verdict(tmp_path, sel, "--pytest-log", f"pytest-backend={log}", "--rc", "pytest-backend=5")
     note = "pytest-backend: every selected test was deselected by -m"
@@ -274,5 +274,70 @@ def test_the_importers_rule_finds_tests_by_every_import_form_and_ignores_the_res
 
 def test_select_unions_siblings_and_importers_without_truncating() -> None:
     many = {f"t/test_{i}.py": "from services.chat import x\n" for i in range(500)}
-    sel = tt.select(["autobot-backend/services/chat.py"], lambda p: p.startswith("t/"), "/w", many, ROOTS)
+    sel = tt.select(["autobot-backend/services/chat.py"], lambda p: p.startswith("t/"), "/w", many, ROOTS, cap=1000)
     assert len(sel["python"]) == 500
+
+
+def test_pytest_9_all_deselected_summary_is_tolerated_but_a_run_with_results_is_not() -> None:
+    step = "pytest-backend"
+    deselected = "1 deselected, 1 warning in 0.00s\n"
+    assert tt.classify_step(step, "5", deselected, []) == (None, f"{step}: every selected test was deselected by -m")
+    assert tt.classify_step(step, "5", "2 passed, 1 deselected in 0.10s\n", []) == (f"{step}: exit 5", None)
+    assert tt.classify_step(step, "5", "1 deselected\n", []) == (f"{step}: exit 5", None)  # not a summary line
+
+
+SLM_TESTS = {
+    "autobot-slm-backend/tests/test_own.py": "from services.chat import send\n",
+    "autobot-backend/tests/test_own.py": "from services.chat import send\n",
+    "autobot-slm-backend/tests/test_shared.py": "from redis_client import get\n",
+}
+SLM_ROOTS = ["autobot-backend", "autobot_shared", ".", "autobot-slm-backend"]
+
+
+def test_slm_modules_match_only_slm_tests_and_backend_modules_only_backend_tests() -> None:
+    slm = tt.importer_tests(["autobot-slm-backend/services/chat.py"], SLM_TESTS, SLM_ROOTS)
+    assert slm == ["autobot-slm-backend/tests/test_own.py"]
+    backend = tt.importer_tests(["autobot-backend/services/chat.py"], SLM_TESTS, SLM_ROOTS)
+    assert backend == ["autobot-backend/tests/test_own.py"]
+
+
+def test_a_shared_module_reaches_both_backends_tests() -> None:
+    found = tt.importer_tests(["autobot_shared/redis_client.py"], SLM_TESTS, SLM_ROOTS)
+    assert found == ["autobot-slm-backend/tests/test_shared.py"]
+
+
+def test_a_selection_over_the_cap_runs_nothing_and_is_the_too_broad_verdict_with_the_count(tmp_path: Path) -> None:
+    many = {f"t/test_{i}.py": "from services.chat import x\n" for i in range(5)}
+    changed = ["autobot-backend/services/chat.py", "autobot-frontend/src/a.ts"]
+    sel = tt.select(changed, lambda p: True, "/w", many, ROOTS, cap=3)
+    assert sel == {"python": [], "frontend": {}, "too_broad": {"python": 5, "cap": 3}}
+    result = run_verdict(tmp_path, sel)
+    assert result["verdict"] == "too-broad" and result["code"] == 0 and result["failed"] == []
+    assert result["selected"]["too_broad"] == {"python": 5, "cap": 3}
+    assert "too-broad" in tt.GREEN_VERDICTS and tt.verdict_of(sel, [], []) != "pass"
+
+
+def test_the_cap_is_an_env_backed_module_constant_with_a_default_of_150() -> None:
+    assert isinstance(tt.MAX_SELECTED_TESTS, int) and tt.MAX_SELECTED_TESTS > 0
+    source = Path(tt.__file__).read_text(encoding="utf-8")
+    assert 'os.environ.get("PR_PRECHECK_MAX_TESTS", "150")' in source
+
+
+def test_a_parenthesised_multi_line_import_is_joined_before_matching() -> None:
+    text = "from services import (\n    other,  # a comment\n    chat,\n)\nfrom a import b \\\n    , c\n"
+    names = tt.imported_names(text)
+    assert {"services.other", "services.chat", "a.b", "a.c"} <= names and "services" in names
+    assert "comment" not in "".join(names)
+
+
+def test_a_missing_selection_is_a_broken_step_never_nothing_to_check(tmp_path: Path) -> None:
+    out = tmp_path / "result.json"
+    args = ["verdict", "--pr", "1", "--head-sha", "x", "--selection", str(tmp_path / "gone.json"), "--out", str(out)]
+    code = tt.main(args)
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert code == 1 and result["verdict"] == "fail" and result["failed"] == ["select: did not produce a selection"]
+
+
+def test_a_failed_select_step_outcome_fails_the_verdict(tmp_path: Path) -> None:
+    result = run_verdict(tmp_path, {"python": [], "frontend": {}}, "--setup-outcome", "select=failure")
+    assert result["verdict"] == "fail" and result["failed"] == ["setup select: failure"]

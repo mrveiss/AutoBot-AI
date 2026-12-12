@@ -8,8 +8,10 @@
 # The tests run on the PR MERGED onto main (GitHub's merge ref, second parent pinned to `head_sha`); a PR that does not
 # merge gets the verdict `conflict`.
 #
-# A `nothing-to-check` verdict (the PR changes no file that selects a test) is NOT a pass: the job is green but the PR
-# is UNCHECKED, and the artifact never says `pass` for it; a consumer (stack-land) must treat it as unchecked.
+# A `nothing-to-check` verdict (the PR changes no file that selects a test) and a `too-broad` one (the selection names more
+# test files than PR_PRECHECK_MAX_TESTS, default 150, so NOTHING runs; the count is in the artifact) are NOT a pass: the job
+# is green but the PR is UNCHECKED, and the artifact never says `pass` for either; a consumer (stack-land) must treat both
+# as unchecked.
 #
 # Trust: like ci.yml, the setup actions and scripts run from the checked-out tree, which after the merge-ref checkout is
 # the PR's own. Trust is therefore the same as ci.yml's (a same-repository head, or a fork head the coordinator mirrored
@@ -72,6 +74,8 @@ jobs:
     env:
       RESULT_DIR: ${{ github.workspace }}/pr-precheck-out
       PYTEST_FAULTHANDLER_TIMEOUT_S: 600
+      # Each test step ends by itself (exit 124, which the verdict sees) before the job's 15 minutes cancel everything.
+      STEP_TIMEOUT_S: 600
       PYTEST_MARKERS: not integration and not slow and not distributed and not performance
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
@@ -159,10 +163,11 @@ jobs:
       # Only the selected files, never a directory or the suite. Every step runs to the end: all failures in one pass.
       - name: Run the selected backend tests
         id: pytest_backend
+        timeout-minutes: 11
         if: ${{ steps.select.outputs.has_backend == 'true' }}
         run: |
           mapfile -t FILES < "$RESULT_DIR/selection.json.backend.txt"
-          python -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" \
+          timeout "$STEP_TIMEOUT_S" python -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" \
             -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" --tb=short -q -rfE \
             2>&1 | tee "$RESULT_DIR/pytest-backend.log"
           echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
@@ -170,12 +175,13 @@ jobs:
       # The SLM backend collides on package names with autobot-backend, so it is its own session under its own venv.
       - name: Run the selected SLM backend tests
         id: pytest_slm
+        timeout-minutes: 11
         if: ${{ steps.select.outputs.has_slm == 'true' }}
         env:
           SLM_PYTHON: ${{ steps.suite.outputs.slm-venv }}/bin/python
         run: |
           mapfile -t FILES < "$RESULT_DIR/selection.json.slm.txt"
-          "$SLM_PYTHON" -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" \
+          timeout "$STEP_TIMEOUT_S" "$SLM_PYTHON" -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" \
             -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" --tb=short -q -rfE \
             2>&1 | tee "$RESULT_DIR/pytest-slm.log"
           echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
@@ -193,6 +199,7 @@ jobs:
       # Per package: `vitest related --run` on the changed files, as ci.yml's frontend-related-specs does.
       - name: Run the related frontend specs
         id: vitest
+        timeout-minutes: 11
         if: ${{ steps.select.outputs.apps != '' }}
         env:
           APPS: ${{ steps.select.outputs.apps }}
@@ -202,7 +209,7 @@ jobs:
             mapfile -t FILES < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["frontend"][sys.argv[2]]))' "$RESULT_DIR/selection.json" "$app")
             echo "::group::${app}: vitest related on ${#FILES[@]} file(s)"
             rc=0
-            (cd "$app" && npx --no-install vitest related --run --passWithNoTests \
+            (cd "$app" && timeout "$STEP_TIMEOUT_S" npx --no-install vitest related --run --passWithNoTests \
               --reporter=default --reporter=json --outputFile.json="$RESULT_DIR/vitest-${app}.json" "${FILES[@]}") < /dev/null || rc=$?
             echo "rc_${app//-/_}=$rc" >> "$GITHUB_OUTPUT"
             echo "::endgroup::"
@@ -215,6 +222,7 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
           MERGE_STATE: ${{ steps.merge.outputs.state }}
+          SETUP_SELECT: ${{ steps.select.outcome }}
           SETUP_PYTHON: ${{ steps.suite.outcome }}
           SETUP_FRONTEND: ${{ steps.frontend_setup.outcome }}
           RC_BACKEND: ${{ steps.pytest_backend.outputs.rc }}
@@ -224,7 +232,7 @@ jobs:
           RC_SLM_FRONTEND: ${{ steps.vitest.outputs.rc_autobot_slm_frontend }}
         run: |
           args=(--pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --selection "$RESULT_DIR/selection.json" --out "$RESULT_DIR/pr-precheck-result.json" --merge-state "$MERGE_STATE"
-                 --setup-outcome "python=$SETUP_PYTHON" --setup-outcome "frontend=$SETUP_FRONTEND")
+                 --setup-outcome "select=$SETUP_SELECT" --setup-outcome "python=$SETUP_PYTHON" --setup-outcome "frontend=$SETUP_FRONTEND")
           [ -n "$RC_BACKEND" ] && args+=(--pytest-log "pytest-backend=$RESULT_DIR/pytest-backend.log" --rc "pytest-backend=$RC_BACKEND")
           [ -n "$RC_SLM" ] && args+=(--pytest-log "pytest-slm=$RESULT_DIR/pytest-slm.log" --rc "pytest-slm=$RC_SLM")
           for app in $APPS; do

@@ -26,8 +26,9 @@ Selection (stdlib only, so a bare interpreter can run it):
   a changed source runs the specs that import it.
 
 Subcommands: ``select`` (changed files -> selection JSON) and ``verdict`` (selection + run outputs -> the
-``pr-precheck-result`` JSON, verdict ``pass`` | ``fail`` | ``conflict`` | ``nothing-to-check``). An empty selection is
-``nothing-to-check``, said loudly.
+``pr-precheck-result`` JSON, verdict ``pass`` | ``fail`` | ``conflict`` | ``nothing-to-check`` | ``too-broad``).
+An empty selection is ``nothing-to-check`` and one over ``MAX_SELECTED_TESTS`` is ``too-broad`` (nothing runs): both
+said loudly, neither a pass.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
@@ -53,6 +55,9 @@ GUARD_TESTS = (
     ("pipeline-scripts/preboard_guard_lane_skips.py", "repo_tests/preboard_guard_lane_21359_test.py"),
     ("*_test.py", "repo_tests/preboard_guard_lane_21359_test.py"),
 )
+#: The most test files a selection may name (env-backed, #23083). Over it NOTHING runs and the verdict is ``too-broad``:
+#: a hub module (a config or auth helper) selects hundreds of tests, which no 15 minute pre-check can run.
+MAX_SELECTED_TESTS = int(os.environ.get("PR_PRECHECK_MAX_TESTS", "150"))
 FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+)")
 
 
@@ -102,13 +107,17 @@ def select(
     root: str = "",
     tests: Optional[Mapping[str, str]] = None,
     roots: Sequence[str] = (".",),
+    cap: int = MAX_SELECTED_TESTS,
 ) -> Dict[str, object]:
     """The selection for a list of changed paths. ``exists`` answers whether a repo-relative path is a file.
 
     ``tests`` maps every test file's path to its text (enables the importers rule); ``roots`` are pytest's pythonpath.
+    Over ``cap`` python test files nothing is selected and ``too_broad`` records the count: the list is never cut.
     """
     found = python_candidates(changed) + (importer_tests(changed, tests, roots) if tests else [])
     python = [p for p in dict.fromkeys(found) if exists(p)]
+    if len(python) > cap:
+        return {"python": [], "frontend": {}, "too_broad": {"python": len(python), "cap": cap}}
     return {"python": python, "frontend": frontend_targets(changed, root)}
 
 
@@ -135,10 +144,20 @@ def module_names(path: str, roots: Sequence[str]) -> List[str]:
     return out
 
 
+def _joined(text: str) -> str:
+    """Join a parenthesised ``from x import (\\n a,\\n b)`` block and backslash continuations onto one line."""
+    text = text.replace("\\\n", " ")
+
+    def one(match: "re.Match[str]") -> str:
+        return match.group(1) + re.sub(r"#[^\n]*", "", match.group(2)).replace("\n", " ") + ")"
+
+    return re.sub(r"(^[ \t]*from\s+[\w.]+\s+import\s*\()([^)]*)\)", one, text, flags=re.MULTILINE)
+
+
 def imported_names(text: str) -> Set[str]:
-    """Every module a file imports, plus ``<pkg>.<name>`` for each ``from <pkg> import <name>`` on the line."""
+    """Every module a file imports, plus ``<pkg>.<name>`` for each name of a ``from <pkg> import <name>``."""
     out: Set[str] = set()
-    for line in text.splitlines():
+    for line in _joined(text).splitlines():
         found = _IMPORT_FROM.match(line)
         if found:
             module, rest = found.groups()
@@ -151,10 +170,30 @@ def imported_names(text: str) -> Set[str]:
     return out
 
 
+def _scope(path: str) -> str:
+    """Which import namespace a path lives in: the two backends collide on ``api``/``services`` (#13084)."""
+    if path.startswith(SLM_BACKEND_DIR + "/"):
+        return "slm"
+    return "backend" if path.startswith("autobot-backend/") else "shared"
+
+
 def importer_tests(changed: Iterable[str], tests: Mapping[str, str], roots: Sequence[str]) -> List[str]:
-    """Test files importing a changed source module; sorted, never truncated."""
-    modules = {m for p in changed if p.endswith(".py") and not is_test_file(p) for m in module_names(p, roots)}
-    return sorted(path for path, text in tests.items() if path not in changed and modules & imported_names(text))
+    """Test files importing a changed source module; sorted, never truncated.
+
+    SLM tests match only SLM and shared module names, every other test only backend and shared ones, so a changed
+    ``autobot-backend/services/x.py`` never selects an SLM test importing its own ``services.x`` (nor the reverse).
+    ``roots`` should include the SLM root (pytest.ini's ``pythonpath`` omits it).
+    """
+    sources = [p for p in changed if p.endswith(".py") and not is_test_file(p)]
+    names: Dict[str, Set[str]] = {"slm": set(), "backend": set(), "shared": set()}
+    for path in sources:
+        names[_scope(path)].update(module_names(path, roots))
+    wanted = {"slm": names["slm"] | names["shared"], "backend": names["backend"] | names["shared"]}
+    return sorted(
+        path
+        for path, text in tests.items()
+        if path not in set(changed) and wanted["slm" if _scope(path) == "slm" else "backend"] & imported_names(text)
+    )
 
 
 def split_python(python: Sequence[str]) -> Dict[str, List[str]]:
@@ -195,10 +234,13 @@ def vitest_failures(report: dict, package: str) -> List[str]:
 #: no usable ref although mergeable was not false (``infra``: GitHub or the fetch, not the pull request).
 MERGE_STATES = ("ok", "conflict", "stale", "infra")
 MERGE_FAILED = {"conflict": "merge: conflict", "stale": "merge: stale", "infra": "merge: ref unavailable"}
-#: The verdicts that leave the job green. ``nothing-to-check`` is NOT a pass: nothing was selected, so the pull request
-#: is UNCHECKED; a consumer must treat it as such. ``fail`` and ``conflict`` fail the job.
-GREEN_VERDICTS = ("pass", "nothing-to-check")
+#: The verdicts that leave the job green. ``nothing-to-check`` (nothing was selected) and ``too-broad`` (more test files
+#: than ``MAX_SELECTED_TESTS``, so none ran) are NOT a pass: the pull request is UNCHECKED; a consumer must treat both
+#: so. ``fail`` and ``conflict`` fail the job.
+GREEN_VERDICTS = ("pass", "nothing-to-check", "too-broad")
 NO_TESTS_RAN = re.compile(r"\bno tests ran\b")
+SUMMARY_LINE = re.compile(r"\bin \d+(\.\d+)?s\b")
+RAN_SOMETHING = re.compile(r"\b\d+ (passed|failed|errors?)\b")
 DESELECTED = re.compile(r"\b\d+ deselected\b")
 FAILED_SETUP = ("failure", "cancelled")
 
@@ -210,6 +252,8 @@ def verdict_of(
         return "conflict"
     if failed or broken_steps or merge_state != "ok":
         return "fail"
+    if selection.get("too_broad"):
+        return "too-broad"
     return "nothing-to-check" if is_empty(selection) else "pass"
 
 
@@ -226,7 +270,8 @@ def build_result(
 
     A step that exited non-zero with no failing node id, or never reported, is named in ``failed`` (``<step>: exit
     <rc>``, ``<step>: did not run``), so a red run never reads as an empty failure list. ``notes`` hold facts that
-    are not failures. ``verdict`` is ``pass``, ``fail``, ``conflict`` or ``nothing-to-check`` (NOT a pass: unchecked).
+    are not failures. ``verdict`` is ``pass``, ``fail``, ``conflict``, ``nothing-to-check`` or ``too-broad`` (the last
+    two are NOT a pass: unchecked).
     """
     if merge_state != "ok":
         broken = [MERGE_FAILED[merge_state]] + broken
@@ -271,6 +316,7 @@ def cmd_select(args: argparse.Namespace) -> int:
     changed = changed_files(args.base, args.head)
     ini = Path("pytest.ini")
     roots = pythonpath_roots(ini.read_text(encoding="utf-8")) if ini.is_file() else ["."]
+    roots += [SLM_BACKEND_DIR] * (SLM_BACKEND_DIR not in roots)  # the SLM session's root; not on pytest.ini's path
     selection = select(changed, lambda p: Path(p).is_file(), str(Path.cwd()), load_tests(), roots)
     python: List[str] = selection["python"]  # type: ignore[assignment]
     Path(args.out).write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
@@ -278,7 +324,9 @@ def cmd_select(args: argparse.Namespace) -> int:
         Path(f"{args.out}.{kind}.txt").write_text("".join(f"{f}\n" for f in files), encoding="utf-8")
     sys.stdout.write(f"{len(changed)} changed file(s); selected {len(python)} python test file(s)\n")
     sys.stdout.write(f"frontend packages: {sorted(selection['frontend'])}\n")  # type: ignore[call-overload]
-    if is_empty(selection):
+    if selection.get("too_broad"):
+        sys.stdout.write(f"TOO BROAD: {selection['too_broad']}; nothing runs. NOT a pass: the PR is unchecked.\n")
+    elif is_empty(selection):
         sys.stdout.write("NOTHING TO CHECK: no changed file selects a test. This is NOT a pass: the PR is unchecked.\n")
     return 0
 
@@ -290,16 +338,23 @@ def required_steps(selection: Dict[str, object]) -> List[str]:
     return steps + [f"vitest-{pkg}" for pkg in selection["frontend"]]  # type: ignore[attr-defined]
 
 
+def _all_deselected(log: str) -> bool:
+    """pytest 9's final line when ``-m`` deselects all: ``1 deselected, 1 warning in 0.00s`` (no passed/failed)."""
+    summary = [line for line in log.splitlines() if SUMMARY_LINE.search(line)]
+    return bool(summary) and bool(DESELECTED.search(summary[-1])) and not RAN_SOMETHING.search(summary[-1])
+
+
 def classify_step(step: str, code: str, log: str, ids: Sequence[str]) -> Tuple[Optional[str], Optional[str]]:
     """``(broken, note)`` of one step's exit code.
 
-    Only the step's OWN failing ids explain an exit 1. Exit 5 is tolerated only when pytest printed "no tests ran"
+    Only the step's OWN failing ids explain an exit 1. Exit 5 is tolerated only when pytest printed "no tests ran" or a
+    final summary that deselected everything (``N deselected ... in Ts`` with no passed/failed/error count)
     (the same rule as scripts/ci/pytest_crash_gate.sh's bare-exit-5 case, #23050, minus its xdist-crash scan: this
     session has no xdist). A bare exit 5 is an unexplained failure.
     """
     if code == "0":
         return None, None
-    if step.startswith("pytest") and code == "5" and NO_TESTS_RAN.search(log):
+    if step.startswith("pytest") and code == "5" and (NO_TESTS_RAN.search(log) or _all_deselected(log)):
         what = "every selected test was deselected by -m" if DESELECTED.search(log) else "pytest ran no tests"
         return None, f"{step}: {what}"
     if code == "1" and ids:
@@ -321,12 +376,15 @@ def step_problems(
 
 
 def cmd_verdict(args: argparse.Namespace) -> int:
-    selection = _read_json(args.selection) or {"python": [], "frontend": {}}
+    selection = _read_json(args.selection)
+    missing = [] if selection or args.merge_state != "ok" else ["select: did not produce a selection"]
+    selection = selection or {"python": [], "frontend": {}}
     logs = _labelled(args.pytest_log)
     ids = {step: pytest_failures(_read_log(path)) for step, path in logs.items()}
     for pkg, path in _labelled(args.vitest_json).items():
         ids[f"vitest-{pkg}"] = vitest_failures(_read_json(path), pkg)
     broken, notes = step_problems(selection, _labelled(args.rc), logs, ids)
+    broken = missing + broken
     broken += [f"setup {n}: {o}" for n, o in _labelled(args.setup_outcome).items() if o in FAILED_SETUP]
     failed = sorted({i for found in ids.values() for i in found})
     result = build_result(args.pr, args.head_sha, selection, failed, broken, args.merge_state, notes)

@@ -166,7 +166,7 @@ def test_pytest_gets_the_shard_faulthandler_timeout() -> None:
 def test_the_setup_outcomes_reach_the_verdict() -> None:
     verdict = _step("Write the verdict")
     assert "steps.suite.outcome" in str(verdict["env"]) and "steps.frontend_setup.outcome" in str(verdict["env"])
-    assert verdict["run"].count("--setup-outcome") == 2
+    assert verdict["run"].count("--setup-outcome") == 3
     assert "pytest-backend=$RESULT_DIR" in verdict["run"] and "pytest-slm=$RESULT_DIR" in verdict["run"]
 
 
@@ -186,3 +186,19 @@ def test_the_result_artifact_is_named_for_stack_land_and_uploaded_even_when_red(
 def test_the_job_fails_when_the_verdict_is_red() -> None:
     last = list(_jobs().values())[0]["steps"][-1]
     assert "exit 1" in last["run"] and "status" in last["if"]
+
+
+def test_every_test_step_has_a_step_timeout_under_the_job_bound_and_an_inner_timeout() -> None:
+    job = _jobs()["pr-precheck"]
+    steps = [s for s in job["steps"] if "-m pytest" in s.get("run", "") or "vitest related" in s.get("run", "")]
+    assert len(steps) == 3
+    for step in steps:
+        assert step["timeout-minutes"] <= 11 < job["timeout-minutes"], step["name"]
+        assert 'timeout "$STEP_TIMEOUT_S"' in step["run"], "the step must end with an exit code the verdict sees"
+    assert job["env"]["STEP_TIMEOUT_S"] * 1 <= 11 * 60
+
+
+def test_the_selection_step_outcome_reaches_the_verdict() -> None:
+    verdict = _step("Write the verdict")
+    assert "steps.select.outcome" in str(verdict["env"]) and verdict["run"].count("--setup-outcome") == 3
+    assert "select=$SETUP_SELECT" in verdict["run"]
