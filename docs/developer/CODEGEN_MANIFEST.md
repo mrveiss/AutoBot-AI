@@ -83,7 +83,7 @@ The #7226 cookbook, as documented in the script header:
            autobot-frontend/src/types/_generated/workflow.ts
    ```
 5. **Update frontend imports** to consume the generated type — re-export it from `@/types/workflowTemplates` if a stable public path is preferred. Delete any hand-written duplicate union/interface it replaces.
-6. **Add the new source file to the CI trigger paths** in two places if it lives in a file not already listed: the `frontend-codegen-drift` key in `.github/filters/satellite-paths.yml` (which dispatches the check for a pull request) and `on.push.paths` in `.github/workflows/frontend-codegen-drift.yml`. Otherwise drift in that file won't trigger the check. `repo_tests/satellite_filter_covers_push_paths_test.py` fails when the two disagree (#22841).
+6. **Add the new source file to the CI trigger paths** if it lives in a file not already listed: the `frontend-codegen-drift` key in `.github/filters/satellite-paths.yml`, which dispatches the check for a pull request and for a landing stack (the workflow has no `push` trigger: CI runs only on the stack). Otherwise drift in that file won't trigger the check.
 
 ---
 
