@@ -144,3 +144,44 @@ async def test_absent_override_falls_back_to_registered_provider():
     set_run_credentials(None)
     provider = await registry.get_provider("anthropic")
     assert provider is registered
+
+
+def test_an_ephemeral_provider_is_run_scoped_and_its_run_key_beats_the_vault(monkeypatch) -> None:
+    """#22628: the registry marks run credentials scoped; the run key wins and no key means no vault key."""
+    import services.provider_key_vault as vault_mod
+    from llm_shared.provider_registry import ProviderRegistry
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "GROQ_API_KEY", "gsk_system")
+    registry = ProviderRegistry()
+    with_key = registry._create_ephemeral_provider("groq", {"api_key": "gsk_run"})
+    without_key = registry._create_ephemeral_provider("groq", {"org": "acme"})
+    assert with_key._resolve_api_key() == "gsk_run"
+    assert without_key._resolve_api_key() is None
+
+
+def test_a_registered_provider_follows_a_vault_rotation(monkeypatch) -> None:
+    """#22628: bootstrap registers without a key snapshot, so the next call reads the rotated vault key."""
+    import services.provider_key_vault as vault_mod
+    from llm_shared import provider_registry
+    from llm_shared.provider_registry import ProviderRegistry
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "GROQ_API_KEY", "gsk_old")
+    registry = ProviderRegistry()
+    provider_registry._populate_default_providers(registry)
+    groq = registry.get_provider_by_name("groq")
+    assert groq._resolve_api_key() == "gsk_old"
+    monkeypatch.setitem(vault_mod._hydrated_keys, "GROQ_API_KEY", "gsk_rotated")
+    assert groq._resolve_api_key() == "gsk_rotated"
+
+
+def test_the_groq_adapter_execution_and_environment_paths_agree_on_an_explicit_key(monkeypatch) -> None:
+    """#22628: adapter_config's api_key is explicit for both _ensure_provider and test_environment."""
+    import services.provider_key_vault as vault_mod
+    from llm_shared.adapters.base import AdapterConfig
+    from llm_shared.adapters.groq_adapter import GroqAdapter
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "GROQ_API_KEY", "gsk_system")
+    adapter = GroqAdapter(AdapterConfig(adapter_type="groq_api", settings={"api_key": "gsk_adapter"}))
+    assert adapter._ensure_provider()._resolve_api_key() == "gsk_adapter"
+    plain = GroqAdapter(AdapterConfig(adapter_type="groq_api", settings={}))
+    assert plain._ensure_provider()._resolve_api_key() == "gsk_system"

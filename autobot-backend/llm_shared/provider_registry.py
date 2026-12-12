@@ -378,7 +378,7 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
 
         try:
             # Instantiate provider with runtime credentials
-            provider = provider_class(settings=runtime_credentials)
+            provider = provider_class(settings={**runtime_credentials, "scoped_credentials": True})
             logger.info(
                 "Created ephemeral provider: %s (credentials from run context)",
                 provider_name,

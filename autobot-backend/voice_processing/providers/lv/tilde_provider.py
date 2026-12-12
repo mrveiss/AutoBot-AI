@@ -42,20 +42,36 @@ class TildeProvider(SpeechProvider):
             api_key: Tilde API key (defaults to env var)
             api_url: Tilde API URL (defaults to env var or public endpoint)
         """
-        from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
-
+        self._explicit_key = api_key
         self._refusal = ""
-        try:  # vault first; env as a logged fallback; an unreadable vault key is refused (#18094)
-            self.api_key = api_key or resolve_provider_key("TILDE_API_KEY", os.getenv("TILDE_API_KEY", "")) or None
-        except VaultKeyUnavailableError as exc:
-            self.api_key, self._refusal = None, str(exc)
-            logger.error("Tilde provider unavailable: %s", exc)
-        self.api_url = api_url or os.getenv("TILDE_API_URL", "https://api.tilde.com/v1/asr")
-
         if not self.api_key:
             logger.debug(
                 "TILDE_API_KEY not set - Tilde provider will not work. " "Set TILDE_API_KEY environment variable."
             )
+        self.api_url = api_url or os.getenv("TILDE_API_URL", "https://api.tilde.com/v1/asr")
+
+    @property
+    def api_key(self) -> Optional[str]:
+        """Vault first on every read, so a rotation applies without a restart (#22628).
+
+        An unreadable vault key is refused, never served from the environment (#18094): the
+        refusal is kept in ``_refusal`` for ``transcribe`` to report.
+        """
+        from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
+
+        try:
+            key = self._explicit_key or resolve_provider_key("TILDE_API_KEY", os.getenv("TILDE_API_KEY", ""))
+        except VaultKeyUnavailableError as exc:
+            self._refusal = str(exc)
+            logger.error("Tilde provider unavailable: %s", exc)
+            return None
+        self._refusal = ""
+        return key or None
+
+    @api_key.setter
+    def api_key(self, value: Optional[str]) -> None:
+        """Set the explicit key; ``None`` means no explicit key, so the vault and env still resolve."""
+        self._explicit_key = value
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Transcribe audio using Tilde ASR.
@@ -67,16 +83,17 @@ class TildeProvider(SpeechProvider):
         Returns:
             List of transcript segments
         """
-        if self._refusal:
+        api_key = self.api_key  # read once: a mid-call rotation must not split one request across keys
+        if not api_key and self._refusal:
             raise ProviderUnavailable(f"Tilde: {self._refusal}")
-        if not self.api_key:
+        if not api_key:
             raise ProviderUnavailable("Tilde: TILDE_API_KEY not configured")
         if not os.path.exists(audio_path):
             raise ProviderFailed("Tilde: audio file not found")
         with failures_as_provider_failed(self.provider_name):
             with open(audio_path, "rb") as f:
                 audio_data = f.read()
-            segments = await self._call_tilde_api(audio_data, audio_path)
+            segments = await self._call_tilde_api(audio_data, audio_path, api_key)
         logger.info("Tilde transcription completed: %d segments", len(segments))
         return segments
 
@@ -84,27 +101,29 @@ class TildeProvider(SpeechProvider):
         """Tilde can run only with an API key."""
         return bool(self.api_key)
 
-    async def _call_tilde_api(self, audio_data: bytes, audio_path: str) -> List[TranscriptSegment]:
-        """Call Tilde ASR API.
-
-        Args:
-            audio_data: Audio file bytes
-            audio_path: Original file path (for filename)
-
-        Returns:
-            List of transcript segments
-        """
-        # Prepare multipart form data
+    @staticmethod
+    def _build_tilde_form(audio_data: bytes, audio_path: str) -> aiohttp.FormData:
+        """Build the multipart form for a Tilde ASR request."""
         form = aiohttp.FormData()
         form.add_field("audio", audio_data, filename=os.path.basename(audio_path), content_type="audio/wav")
         form.add_field("language", "lv")
         form.add_field("format", "json")
         form.add_field("segments", "true")
+        return form
 
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-        }
+    async def _call_tilde_api(self, audio_data: bytes, audio_path: str, api_key: str) -> List[TranscriptSegment]:
+        """Call Tilde ASR API.
 
+        Args:
+            audio_data: Audio file bytes
+            audio_path: Original file path (for filename)
+            api_key: The key read once for this transcription
+
+        Returns:
+            List of transcript segments
+        """
+        form = self._build_tilde_form(audio_data, audio_path)
+        headers = {"Authorization": f"Bearer {api_key}"}
         timeout = aiohttp.ClientTimeout(total=300)  # 5 minute timeout
 
         from autobot_shared.http_client import get_http_client

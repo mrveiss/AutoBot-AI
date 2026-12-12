@@ -102,6 +102,7 @@ from llm_shared.models import LLMRequest, LLMResponse, ToolCall
 from llm_shared.structured_output import StructuredOutputMode, apply_anthropic_output_config
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import resolve_llm_api_key
 
 from ..base_provider import BaseProvider
 from .anthropic_format import split_system_and_chat
@@ -118,6 +119,7 @@ from .anthropic_request import (  # noqa: F401
 )
 from .cache_utils import sorted_for_cache
 from .message_formatting import anthropic_tool_schemas
+from .rotating_client import retire_client
 
 logger = get_logger(__name__)
 
@@ -264,18 +266,15 @@ class AnthropicProvider(BaseProvider):
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
-        self._api_key: str | None = None
+        self._client_key: str | None = None
         self._client = None
         self._oauth_client = None  # #19241: base client for signed-in tokens
 
     def _resolve_api_key(self) -> str | None:
-        """Resolve API key from settings or environment."""
-        if self._api_key:
-            return self._api_key
-        self._api_key = self._get_setting("api_key") or resolve_provider_key(
-            "ANTHROPIC_API_KEY", config.anthropic_api_key
+        """Explicit ``api_key`` first, else the vault resolved on every call so a rotation applies (#22628)."""
+        return resolve_llm_api_key(
+            self.settings, lambda: resolve_provider_key("ANTHROPIC_API_KEY", config.anthropic_api_key)
         )
-        return self._api_key
 
     def _resolve_base_url(self) -> str | None:
         """The endpoint the SDK client calls: the ``base_url`` setting, else ``ANTHROPIC_BASE_URL``, else None.
@@ -287,13 +286,15 @@ class AnthropicProvider(BaseProvider):
 
     def _ensure_client(self):
         """Lazily initialize the async Anthropic client."""
-        if self._client is not None:
-            return self._client
         api_key = self._resolve_api_key()
+        if self._client is not None and self._client_key in (None, api_key):  # a rotated key rebuilds it (#22628)
+            return self._client
         if not api_key:
             raise ValueError(
                 "Anthropic API key not configured. " "Set ANTHROPIC_API_KEY or provide api_key in provider settings."
             )
+        retire_client(self._client)
+        self._client_key = api_key
         self._client = self._new_client(api_key=api_key)
         return self._client
 

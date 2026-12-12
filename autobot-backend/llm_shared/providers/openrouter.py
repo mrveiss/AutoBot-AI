@@ -27,11 +27,13 @@ from autobot_shared.ssot_config import config
 from autobot_shared.ssot_hosted_models import hosted_default_model
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import resolve_llm_api_key
 
 from .openai_compatible import OpenAICompatibleProvider
+from .rotating_client import KeyRotatingClientMixin
 
 
-class OpenRouterProvider(OpenAICompatibleProvider):
+class OpenRouterProvider(KeyRotatingClientMixin, OpenAICompatibleProvider):
     """
     OpenRouter provider implementation.
 
@@ -53,13 +55,10 @@ class OpenRouterProvider(OpenAICompatibleProvider):
     missing_key_error = "OpenRouter API key not found. Set OPENROUTER_API_KEY or provide api_key in settings."
 
     def _resolve_api_key(self) -> str | None:
-        """Resolve API key from settings or environment."""
-        if self._api_key:
-            return self._api_key
-        self._api_key = self._get_setting("api_key") or resolve_provider_key(
-            "OPENROUTER_API_KEY", config.openrouter_api_key
+        """Explicit ``api_key`` first, else the vault resolved on every call so a rotation applies (#22628)."""
+        return resolve_llm_api_key(
+            self.settings, lambda: resolve_provider_key("OPENROUTER_API_KEY", config.openrouter_api_key)
         )
-        return self._api_key
 
     def _resolve_base_url(self) -> str:
         """Resolve base URL with the OpenRouter gateway default."""

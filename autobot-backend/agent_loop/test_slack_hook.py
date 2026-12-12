@@ -270,3 +270,17 @@ class TestSlackBotTokenVaultSeam:
         with patch.object(slack_hook_module.config, "slack_bot_token", ""):
             token = slack_hook_module.resolve_provider_key("SLACK_BOT_TOKEN", slack_hook_module.config.slack_bot_token)
         assert token == "vault-only-value"
+
+
+def test_a_vault_rotation_reaches_the_hook_integration_token(monkeypatch):
+    """#22628: the singleton hook's integration config follows the vault after a rotation."""
+    import services.provider_key_vault as vault_mod
+    from integrations.vault_bound_config import VaultBoundIntegrationConfig
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SLACK_BOT_TOKEN", "old-token")
+    config = VaultBoundIntegrationConfig.for_token("SLACK_BOT_TOKEN", "xoxb-start", name="n", provider="slack")
+    hook = slack_hook_module._SlackHook.__new__(slack_hook_module._SlackHook)
+    hook._integration = MagicMock(config=config)
+    assert hook._integration.config.token == "old-token"
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SLACK_BOT_TOKEN", "rotated-token")
+    assert hook._integration.config.token == "rotated-token"
