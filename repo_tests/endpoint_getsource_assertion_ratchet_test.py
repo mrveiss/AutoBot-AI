@@ -147,16 +147,14 @@ def measure(root: Path) -> dict[str, int]:
     return found
 
 
-#: Backend test files this scan reads (3289 measured). A declaration new in this PR has no base declaration to compute
-#: a floor from, so it pins ``floor=`` mid-window (3289 - 200 // 2) until it lands; the pin can go after merge (#19676).
-_FLOOR = 3189
+#: Backend test files this scan reads. The declaration is on main, so the floor is computed from the base commit
+#: (#19676); a hand pin went stale as the population grew past its window.
 
 # The scan must reach the population, or a moved folder reads as a clean 0.
 REACH = declare(
     "endpoint-getsource-assertion-scan",
     discover=_population,
     growth=200,
-    floor=_FLOOR,
     what="backend test files",
     roots=_ROOTS,
 )

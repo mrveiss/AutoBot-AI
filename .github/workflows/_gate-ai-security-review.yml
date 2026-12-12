@@ -34,6 +34,10 @@ name: AI Security Review (reusable body)
 on:
   workflow_call:
     inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
       pr_number:
         description: "The dispatched pull request's number; the review comment is posted there"
         type: string
@@ -58,7 +62,7 @@ permissions:
 jobs:
   review:
     name: Security Review
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 15
     steps:
       - name: Check for subscription token
