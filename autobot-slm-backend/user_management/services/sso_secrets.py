@@ -188,6 +188,42 @@ class SSOSecretsManager:
 
         return sanitized
 
+    async def store_from_secret_key(self, key: str, value: str) -> bool:
+        """Route a Secrets-page write of ``sso:provider:<id>:<field>`` to the vault.
+
+        The Secrets page only writes the SystemSecret row, but SSO reads the
+        vault first, so the edit would be shadowed by the stale vault copy.
+        Rotates (or creates) the vault secret through ``store_secrets`` and
+        stages the sanitized config on the provider; the CALLER commits, so the
+        row and config land together after the vault write. Returns False for non-SSO keys and for
+        keys whose provider does not exist (legacy-only: the row is enough).
+        """
+        parts = key.split(":")
+        if len(parts) != 4 or parts[:2] != ["sso", "provider"] or parts[3] not in SENSITIVE_FIELDS:
+            return False
+        try:
+            provider_id = uuid.UUID(parts[2])
+        except ValueError:
+            return False
+        if str(provider_id) != parts[2]:
+            return False  # canonical lowercase form only: one key, one provider
+        from user_management.models.sso import SSOProvider
+        from user_management.services.vault_client import is_configured
+
+        row = await self._session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
+        provider = row.scalar_one_or_none()
+        if provider is None:
+            return False
+        field = parts[3]
+        config = dict(provider.config or {})
+        config[field] = value
+        if is_configured() and not config.get(_vault_id_config_key(field)):
+            found = await self._find_vault_id_by_name(provider_id, field)
+            if found is not None:
+                config[_vault_id_config_key(field)] = str(found)
+        provider.config = await self.store_secrets(provider_id, config)
+        return True
+
     async def retrieve_secret(self, provider_id: uuid.UUID, field: str) -> str | None:
         """Retrieve and return the plaintext secret value.
 

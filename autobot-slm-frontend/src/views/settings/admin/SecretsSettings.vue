@@ -12,8 +12,9 @@ import { BaseAlert, BaseButton, createDateFormatter } from '@autobot/ui'
  * Values are stored encrypted at rest and never displayed.
  */
 
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import {
   useSecretsApi,
   type SecretResponse,
@@ -22,6 +23,7 @@ import {
 
 const api = useSecretsApi()
 const { t } = useI18n()
+const route = useRoute()
 
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -78,7 +80,19 @@ const categories = [
   { value: 'system', label: t('settings.admin.secretsSettings.categorySystem') },
   { value: 'api_token', label: t('settings.admin.secretsSettings.categoryApiToken') },
   { value: 'service', label: t('settings.admin.secretsSettings.categoryService') },
+  { value: 'sso', label: t('settings.admin.secretsSettings.categorySso') },
+  { value: 'llm', label: t('settings.admin.secretsSettings.categoryLlm') },
 ]
+
+// #22661: the SSO and LLM provider forms write keys under these prefixes.
+const KEY_PREFIX_CATEGORIES: [string, string][] = [
+  ['sso:provider:', 'sso'],
+  ['llm:provider:', 'llm'],
+]
+
+function categoryOf(secret: { key: string; category: string }): string {
+  return KEY_PREFIX_CATEGORIES.find(([prefix]) => secret.key.startsWith(prefix))?.[1] ?? secret.category
+}
 
 async function fetchSecrets(): Promise<void> {
   loading.value = true
@@ -201,10 +215,56 @@ function categoryLabel(value: string): string {
   return categories.find((c) => c.value === value)?.label || value
 }
 
+// #22630: other SLM pages link here with ?key=<name>. An existing key opens its
+// edit row; a missing one opens the add form with the name filled in.
+let handledKey: string | null = null // a requested key is acted on once, not again after every refresh
+
+function openRequestedKey(): void {
+  const requested = route.query.key
+  // The link was cleared: forget it, so the same ?key= arriving again reopens its row.
+  if (!requested) handledKey = null
+  if (typeof requested !== 'string' || !requested || requested === handledKey) return
+  // A request in flight settles the lookup: wait for it (the loading watcher re-runs this) instead of
+  // reporting an error for a list that has not been read yet.
+  if (loading.value) return
+  if (!secretsLoaded.value) {
+    // The completed lookup failed: keep its message visible rather than skip silently.
+    error.value = error.value || t('settings.admin.secretsSettings.failedToLoadSecrets')
+    return
+  }
+  handledKey = requested
+  if (secrets.value.some((s) => s.key === requested)) {
+    if (editingKey.value !== requested) startEdit(requested)
+    return
+  }
+  prefillNewSecret(requested)
+  showAddForm.value = true
+}
+
+// A draft belongs to one key: asking for a different key starts an empty one, so a value typed for key A
+// is never sent under key B.
+function prefillNewSecret(requested: string): void {
+  const draft = newSecret.value
+  newSecret.value =
+    draft.key === requested
+      ? { ...draft, category: categoryOf({ key: requested, category: draft.category }) }
+      : { key: requested, value: '', description: '', category: categoryOf({ key: requested, category: draft.category }) }
+}
+
 onMounted(() => {
-  fetchSecrets()
+  void fetchSecrets()
   fetchDependentRolesMapping()
 })
+
+// The requested ?key= is handled once the list has settled, and again when a later ?key= change
+// (same page, new link) arrives.
+watch(loading, (isLoading) => {
+  if (!isLoading) openRequestedKey()
+})
+watch(
+  () => route.query.key,
+  () => openRequestedKey()
+)
 </script>
 
 <template>
@@ -360,11 +420,13 @@ onMounted(() => {
                   class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium"
                   :class="{
                     'bg-autobot-illus-1-tint text-autobot-text-primary': secret.category === 'system',
-                    'bg-autobot-illus-2-tint text-autobot-text-primary': secret.category === 'api_token',
-                    'bg-autobot-illus-3-tint text-autobot-text-primary': secret.category === 'service',
+                    'bg-autobot-illus-2-tint text-autobot-text-primary':
+                      ['api_token', 'sso'].includes(categoryOf(secret)),
+                    'bg-autobot-illus-3-tint text-autobot-text-primary':
+                      ['service', 'llm'].includes(categoryOf(secret)),
                   }"
                 >
-                  {{ categoryLabel(secret.category) }}
+                  {{ categoryLabel(categoryOf(secret)) }}
                 </span>
               </td>
               <td class="px-6 py-4 text-sm text-autobot-text-tertiary">
