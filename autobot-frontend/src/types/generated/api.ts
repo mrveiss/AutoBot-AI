@@ -9240,6 +9240,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge_base/connector_credentials/vault-import-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose Connector Vault Import
+         * @description Propose copying the legacy credentials into the vault -- a request, not a copy (#22629, #17038).
+         */
+        post: operations["propose_connector_vault_import_api_knowledge_base_connector_credentials_vault_import_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge_base/connector_types": {
         parameters: {
             query?: never;
@@ -68974,6 +68994,20 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * ConnectorVaultImportResponse
+         * @description The PENDING approval created; nothing has been copied (#22629).
+         */
+        ConnectorVaultImportResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * ConnectorsHealthResponse
          * @description GET /knowledge_base/connectors/health.
          */
@@ -122729,6 +122763,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_connector_vault_import_api_knowledge_base_connector_credentials_vault_import_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorVaultImportResponse"];
                 };
             };
         };
