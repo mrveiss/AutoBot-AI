@@ -1,0 +1,121 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Session-level cover for the per-module worker RSS report (#23021).
+
+Each test runs a real child pytest session against a scratch repo, because the section is printed in
+``pytest_terminal_summary`` and the xdist merge happens on the controller.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+from repo_tests._paths import repo_root
+
+_REPO_ROOT = repo_root()
+_TIMEOUT = 120
+_TITLE = "worker memory: top modules by RSS growth"
+
+_CONFTEST = f"""
+import sys
+sys.path.insert(0, {str(_REPO_ROOT)!r})
+pytest_plugins = ["repo_tests.worker_rss_report"]
+"""
+
+_HOG = """
+_KEEP = []
+
+
+def test_hog():
+    _KEEP.append(bytearray(120 * 1024 * 1024))
+    _KEEP[-1][::4096] = b"x" * len(_KEEP[-1][::4096])
+"""
+
+_SMALL = """
+def test_small():
+    assert True
+"""
+
+_CRASH = """
+import os
+
+
+def test_crash():
+    os._exit(9)
+"""
+
+
+def _scratch(tmp_path: Path, **modules: str) -> Path:
+    (tmp_path / "conftest.py").write_text(_CONFTEST, encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = -p no:randomly\n", encoding="utf-8")
+    for name, body in modules.items():
+        (tmp_path / f"{name}.py").write_text(textwrap.dedent(body), encoding="utf-8")
+    return tmp_path
+
+
+def _run(cwd: Path, *opts: str, **env: str) -> subprocess.CompletedProcess:
+    full_env = dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", RUNNER_TEMP=str(cwd), **env)
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider", *opts],
+        cwd=str(cwd),
+        env=full_env,
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT,
+        check=False,
+    )
+
+
+def _section_lines(out: str) -> list[str]:
+    after = out.split(_TITLE, 1)[1]
+    return [line for line in after.splitlines() if "\t" in line]
+
+
+def test_summary_section_prints_worker_module_growth_and_peak(tmp_path):
+    result = _run(_scratch(tmp_path, test_hog=_HOG, test_small=_SMALL))
+    assert result.returncode == 0, result.stdout
+    assert _TITLE in result.stdout
+    row = next(line for line in _section_lines(result.stdout) if "test_hog.py" in line)
+    worker, module, growth, peak = row.split("\t")
+    assert (worker, module) == ("master", "test_hog.py")
+    assert growth.startswith("+") and growth.endswith(" MB") and peak.startswith("worker peak ")
+
+
+def test_rows_are_ordered_by_growth_and_capped_by_the_env_constant(tmp_path):
+    scratch = _scratch(tmp_path, test_a_small=_SMALL, test_b_hog=_HOG)
+    result = _run(scratch, "-p", "no:xdist", AUTOBOT_WORKER_RSS_TOP_N="1")
+    rows = _section_lines(result.stdout)
+    assert len(rows) == 1 and "test_b_hog.py" in rows[0], result.stdout
+    both = _run(scratch, "-p", "no:xdist", AUTOBOT_WORKER_RSS_TOP_N="5")
+    grown = [float(r.split("\t")[2].strip("+ MB")) for r in _section_lines(both.stdout)]
+    assert grown == sorted(grown, reverse=True) and len(grown) == 2, both.stdout
+
+
+def test_xdist_workers_merge_into_one_section(tmp_path):
+    pytest.importorskip("xdist")
+    scratch = _scratch(tmp_path, test_hog=_HOG, test_small=_SMALL)
+    result = _run(scratch, "-n", "2", "-p", "xdist", "--dist", "loadfile")
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert out.count(_TITLE) == 1
+    workers = {line.split("\t")[0] for line in _section_lines(out)}
+    assert workers and all(w.startswith("gw") for w in workers), out
+    assert any("test_hog.py" in line for line in _section_lines(out))
+
+
+def test_crashed_worker_last_lines_are_printed(tmp_path):
+    pytest.importorskip("xdist")
+    scratch = _scratch(tmp_path, test_crash=_CRASH)
+    result = _run(scratch, "-n", "1", "-p", "xdist", "--max-worker-restart=0")
+    out = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "CRASHED, last report lines" in out, out
+    assert '"running": "test_crash.py"' in out, out
+    assert not list(tmp_path.glob("autobot-worker-rss-*.jsonl"))
