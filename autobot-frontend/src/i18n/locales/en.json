@@ -1475,7 +1475,19 @@
         "refreshHealthScore": "Refresh health score",
         "refreshQualityScore": "Refresh quality score",
         "suggestionsTitle": "Code Suggestions",
-        "analysisHistoryTitle": "Analysis History"
+        "analysisHistoryTitle": "Analysis History",
+        "analysisHistoryEmpty": "No stored analyses yet. Run an analysis to build the history.",
+        "analysisHistoryDelete": "Delete analysis",
+        "analysisHistoryConfirmDelete": "Delete this stored analysis?",
+        "analysisTrendsTitle": "Trends",
+        "analysisTrendsDate": "Date",
+        "analysisTrendsQuality": "Avg quality",
+        "analysisTrendsIssues": "Issues",
+        "analysisCompareTitle": "Compare analyses",
+        "analysisCompareFirst": "First file",
+        "analysisCompareSecond": "Second file",
+        "analysisCompareAction": "Compare",
+        "analysisCompareResult": "Similarity {similarity}%, quality change {change}"
       },
       "duplicates": {
         "title": "Duplicate Code Detection",
