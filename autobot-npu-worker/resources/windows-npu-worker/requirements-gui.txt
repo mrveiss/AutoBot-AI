@@ -4,8 +4,8 @@
 # Core GUI Framework
 -c ../../../constraints/shared.txt  # single source of truth for shared versions (#10524, #18060)
 PySide6
-PySide6-Addons>=6.12.0
-PySide6-Essentials>=6.12.0
+PySide6-Addons>=6.12.1
+PySide6-Essentials>=6.12.1
 
 # Configuration Management
 PyYAML
