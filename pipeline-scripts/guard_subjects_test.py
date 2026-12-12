@@ -212,11 +212,9 @@ class TestDeclarationAcceptance:
 
 
 class TestResolver:
-    def test_the_backend_and_slm_roots_are_the_preboard_roots(self):
-        from preboard_guard_lane import OWN_TEST_ROOTS, SLM_ROOT
-
-        assert gs.SUBJECT_ROOTS["backend"] == tuple(OWN_TEST_ROOTS)
-        assert gs.SUBJECT_ROOTS["slm"] == (SLM_ROOT,)
+    def test_the_backend_and_slm_roots_are_the_product_test_roots(self):
+        assert gs.SUBJECT_ROOTS["backend"] == gs.OWN_TEST_ROOTS
+        assert gs.SUBJECT_ROOTS["slm"] == (gs.SLM_ROOT,)
 
     @pytest.mark.parametrize(
         ("paths", "expected"),
