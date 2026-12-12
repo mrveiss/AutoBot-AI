@@ -96,6 +96,24 @@ describe('ApiKeySetupWizard secrets link (#22630)', () => {
     expect(wrapper.find('.status-missing').exists()).toBe(false)
   })
 
+  it('lets only the newest lookup apply when an older one resolves last', async () => {
+    let settleOld: (v: unknown) => void = () => {}
+    let settleNew: (v: unknown) => void = () => {}
+    call
+      .mockReturnValueOnce(new Promise((res) => { settleOld = res }))
+      .mockReturnValueOnce(new Promise((res) => { settleNew = res }))
+    const wrapper = await openKeysStep()
+    const click = (label: string) => wrapper.findAll('button').find((b) => b.text().includes(label))!.trigger('click')
+    await click('Back')
+    await click('Next')
+    settleNew({ secrets: [{ name: 'HF_TOKEN' }] })
+    await flushPromises()
+    settleOld({ secrets: [] })
+    await flushPromises()
+    expect(wrapper.find('.status-ok').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="names-loading"]').exists()).toBe(false)
+  })
+
   it('Done emits saved and closes the modal', async () => {
     const wrapper = await openKeysStep()
     await wrapper.findAll('button').find((b) => b.text().includes('Next'))!.trigger('click')

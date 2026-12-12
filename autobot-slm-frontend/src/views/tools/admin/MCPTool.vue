@@ -194,7 +194,8 @@ async function runBridgeAction(name: string, action: BridgeAction): Promise<void
   setBridgeBusy(name, true)
   try {
     await calls[action](name)
-    await fetchBridges()
+    // The action took effect; only the list read-back failed, so say that rather than show a stale list as current.
+    if (!(await fetchBridges())) actionError.value = t('tools.admin.mCPTool.refreshFailed', { name })
   } catch (e) {
     logger.error(`MCP bridge ${action} failed:`, e)
     const message = e instanceof Error ? e.message : String(e)
@@ -210,9 +211,7 @@ async function refreshData(): Promise<boolean> {
   loading.value = true
   loadError.value = null
 
-  // Issue #986: Safety timeout — if the AutoBot backend TCP connection hangs
-  // (nginx holds it open past the axios client timeout), force-clear the
-  // loading state after 20 s so the user sees an error instead of a spinner.
+  // Issue #986: if the backend TCP connection hangs past the axios timeout, force-clear loading after 20 s.
   if (loadingTimeoutId) clearTimeout(loadingTimeoutId)
   loadingTimeoutId = setTimeout(() => {
     if (loading.value) {

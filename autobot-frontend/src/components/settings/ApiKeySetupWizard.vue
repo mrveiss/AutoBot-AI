@@ -273,12 +273,16 @@ function keyStatusLabel(key: KeyEntry): string {
 
 // #22630: /secrets is the single credential home; the wizard only reads
 // which names are already configured (names, never values).
+let namesRequest = 0 // each lookup gets an id; only the current one may apply its outcome
+
 async function loadConfiguredNames(): Promise<void> {
+  const requestId = ++namesRequest
   namesLoading.value = true
   namesFailed.value = false
   vaultUnavailable.value = false
   try {
     const res = await apiClient.call('get', '/api/secrets/')
+    if (requestId !== namesRequest) return
     // Generated GET /api/secrets/ type promises a DataResponse envelope never sent (#18744); drop cast when fixed.
     const data = res as unknown as SecretsListBody
     const vault = data?.system_vault
@@ -286,10 +290,11 @@ async function loadConfiguredNames(): Promise<void> {
     configuredNames.value = new Set(listed.map((s) => s.name).filter((n): n is string => !!n))
     vaultUnavailable.value = vault?.available === false
   } catch (err) {
+    if (requestId !== namesRequest) return
     logger.error('Failed to load configured secret names:', err)
     namesFailed.value = true
   } finally {
-    namesLoading.value = false
+    if (requestId === namesRequest) namesLoading.value = false
   }
 }
 

@@ -4160,6 +4160,7 @@
         "noMCPBridgesFound": "No MCP bridges found",
         "noMCPToolsFound": "No MCP tools found",
         "overallMCPSystemHealth": "Overall MCP System Health",
+        "refreshFailed": "{name} was updated, but the bridge list could not be refreshed. Reload to see its current state.",
         "refreshNow": "Refresh Now",
         "reload": "Reload",
         "responseTime": "Response Time",

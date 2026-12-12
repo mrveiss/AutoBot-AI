@@ -38,6 +38,7 @@ from services.system_secrets_vault import (
     mirror_secret_to_vault,
     retrieve_secret,
 )
+from user_management.database import get_slm_db
 from user_management.services.sso_secrets import SSOSecretsManager
 from user_management.services.vault_client import VaultClientError
 
@@ -84,16 +85,24 @@ async def list_secrets(
     return [SecretResponse.model_validate(s) for s in result.scalars().all()]
 
 
-async def _write_sso_vault_first(db: AsyncSession, key: str, value: str) -> None:
+async def _write_sso_vault_first(db: AsyncSession, users_db: AsyncSession, key: str, value: str) -> None:
     """Write an ``sso:provider:`` key to the vault BEFORE the row commits (#22630).
 
     SSO reads the vault first, so a row committed ahead of a failed vault write
-    would leave SSO serving the old secret. On failure the pending row change is
-    rolled back and nothing is half-applied; no vault entry is deleted.
+    would leave SSO serving the old secret. ``users_db`` is the user-management
+    session (SSOProvider lives there); ``db`` is the control-plane session that
+    owns SystemSecret. Order: vault write, commit the provider config on
+    ``users_db``, then the caller commits ``db``. On a vault failure both
+    sessions are rolled back and nothing is half-applied; no vault entry is
+    deleted. If the later ``db`` commit fails, the vault and provider config
+    already hold the new secret (the canonical copies) and only the legacy row
+    is stale; repeating the request rotates idempotently.
     """
     try:
-        await SSOSecretsManager(db).store_from_secret_key(key, value)
+        if await SSOSecretsManager(users_db).store_from_secret_key(key, value):
+            await users_db.commit()
     except VaultClientError as exc:
+        await users_db.rollback()
         await db.rollback()
         logger.error("SSO vault write failed for %s: %s", key, type(exc).__name__)
         raise HTTPException(
@@ -110,6 +119,7 @@ async def _write_sso_vault_first(db: AsyncSession, key: str, value: str) -> None
 async def create_secret(
     data: SecretCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
+    users_db: Annotated[AsyncSession, Depends(get_slm_db)],
     _: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
 ) -> SecretResponse:
     """Create a new system secret (admin only)."""
@@ -129,7 +139,7 @@ async def create_secret(
         description=data.description,
     )
     db.add(secret)
-    await _write_sso_vault_first(db, data.key, data.value)
+    await _write_sso_vault_first(db, users_db, data.key, data.value)
     await db.commit()
     await db.refresh(secret)
     _drop_pepper_cache_for(data.key)
@@ -200,6 +210,7 @@ async def update_secret(
     key: str,
     data: SecretUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
+    users_db: Annotated[AsyncSession, Depends(get_slm_db)],
     _: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
 ) -> SecretResponse:
     """Update a system secret (admin only)."""
@@ -220,7 +231,7 @@ async def update_secret(
     if data.description is not None:
         secret.description = data.description
     if data.value is not None:
-        await _write_sso_vault_first(db, key, data.value)
+        await _write_sso_vault_first(db, users_db, key, data.value)
 
     await db.commit()
     await db.refresh(secret)

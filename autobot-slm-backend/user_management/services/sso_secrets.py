@@ -195,8 +195,10 @@ class SSOSecretsManager:
         vault first, so the edit would be shadowed by the stale vault copy.
         Rotates (or creates) the vault secret through ``store_secrets`` and
         stages the sanitized config on the provider; the CALLER commits, so the
-        row and config land together after the vault write. Returns False for non-SSO keys and for
-        keys whose provider does not exist (legacy-only: the row is enough).
+        row and config land together after the vault write. Returns False for non-SSO keys, when the
+        vault is not configured, and for keys whose provider does not exist
+        (legacy-only: the row is enough). ``self._session`` MUST be the
+        user-management session, where SSOProvider lives.
         """
         parts = key.split(":")
         if len(parts) != 4 or parts[:2] != ["sso", "provider"] or parts[3] not in SENSITIVE_FIELDS:
@@ -210,6 +212,8 @@ class SSOSecretsManager:
         from user_management.models.sso import SSOProvider
         from user_management.services.vault_client import is_configured
 
+        if not is_configured():
+            return False  # legacy-only: the caller's SystemSecret row is the store, nothing to route
         row = await self._session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
         provider = row.scalar_one_or_none()
         if provider is None:
@@ -217,7 +221,7 @@ class SSOSecretsManager:
         field = parts[3]
         config = dict(provider.config or {})
         config[field] = value
-        if is_configured() and not config.get(_vault_id_config_key(field)):
+        if not config.get(_vault_id_config_key(field)):
             found = await self._find_vault_id_by_name(provider_id, field)
             if found is not None:
                 config[_vault_id_config_key(field)] = str(found)

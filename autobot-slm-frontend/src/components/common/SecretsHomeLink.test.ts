@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { reactive } from 'vue'
 import en from '@/locales/en.json'
 
 const listSecrets = vi.fn()
@@ -13,7 +14,8 @@ vi.mock('@/composables/useSecretsApi', () => ({
     getDependentRolesMapping: vi.fn().mockResolvedValue({ mapping: {} }),
   }),
 }))
-const route = { query: {} as Record<string, string> }
+// Reactive, so reassigning route.query drives the component's watcher as a real router would.
+const route = reactive({ query: {} as Record<string, string> })
 vi.mock('vue-router', () => ({ useRoute: () => route }))
 
 import SecretsHomeLink from './SecretsHomeLink.vue'

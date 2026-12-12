@@ -51,7 +51,8 @@ async def test_edit_rotates_existing_vault_secret_and_keeps_config_sanitized(mon
     assert rotated == [(VID, "new-value")]
     assert "client_secret" not in provider.config
     assert provider.config["client_secret_vault_id"] == str(VID)
-    assert session.commits == 0  # the caller commits, together with the SystemSecret row
+    assert session.commits == 0  # the route commits the user-management session after the vault write
+    assert len(session.statements) == 1  # the provider is looked up on the session it was given
 
 
 @pytest.mark.asyncio
@@ -115,24 +116,18 @@ async def test_no_vault_id_creates_the_vault_secret_and_records_its_id(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_unconfigured_vault_takes_the_legacy_path_without_a_vault_scan(monkeypatch):
-    legacy = []
+async def test_unconfigured_vault_leaves_the_row_as_the_store_and_touches_no_session(monkeypatch):
+    async def boom(*_a):
+        raise AssertionError("the vault must not be listed or written when it is not configured")
 
-    async def fake_legacy(_session, provider_id, config):
-        legacy.append(provider_id)
-        return {k: v for k, v in config.items() if k != "client_secret"} | {"client_secret_ref": "r"}
-
-    async def boom():
-        raise AssertionError("vault must not be listed when it is not configured")
-
-    _vault(monkeypatch, configured=False, listing=boom)
-    monkeypatch.setattr(sso_secrets, "_legacy_store", fake_legacy)
+    _vault(monkeypatch, configured=False, create=boom, rotate=boom, listing=boom)
     provider = SimpleNamespace(config={})
-    handled = await sso_secrets.SSOSecretsManager(FakeAsyncSession(default_result=[provider])).store_from_secret_key(
+    session = FakeAsyncSession(default_result=[provider])
+    handled = await sso_secrets.SSOSecretsManager(session).store_from_secret_key(
         f"sso:provider:{PID}:client_secret", "v"
     )
-    assert handled is True and legacy == [PID]
-    assert provider.config == {"client_secret_ref": "r"}
+    assert handled is False
+    assert session.statements == [] and provider.config == {}
 
 
 @pytest.mark.asyncio

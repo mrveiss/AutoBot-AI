@@ -107,4 +107,15 @@ describe('MCPTool bridge controls', () => {
     expect(wrapper.text()).not.toContain('older bridge')
     wrapper.unmount()
   })
+
+  it('says the list could not be refreshed when the action worked but the read-back failed', async () => {
+    const wrapper = await mountTool()
+    api.getMCPBridges.mockRejectedValueOnce(new Error('down'))
+    const reload = cards(wrapper)[0].findAll('button').find(b => b.text() === 'Reload')!
+    await reload.trigger('click')
+    await flushPromises()
+    expect(api.reloadMCPBridge).toHaveBeenCalledWith('alpha')
+    expect(wrapper.text()).toContain('alpha was updated, but the bridge list could not be refreshed')
+    wrapper.unmount()
+  })
 })
