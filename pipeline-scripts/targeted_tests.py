@@ -56,7 +56,7 @@ GUARD_TESTS = (
     ("*_test.py", "repo_tests/preboard_guard_lane_21359_test.py"),
 )
 #: The most test files a selection may name (env-backed, #23083). Over it NOTHING runs and the verdict is ``too-broad``:
-#: a hub module (a config or auth helper) selects hundreds of tests, which no 15 minute pre-check can run.
+#: a hub module (a config or auth helper) selects hundreds of tests, which no pre-check bounded to minutes can run.
 MAX_SELECTED_TESTS = int(os.environ.get("PR_PRECHECK_MAX_TESTS", "150"))
 FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+)")
 

@@ -8,7 +8,7 @@ The pre-stack check exists so one pull request's own defect surfaces in minutes 
 competing with) a landing stack. Each of these properties is what makes that true, so each is pinned:
 
 * every job runs on a literal GitHub-hosted runner, never the self-hosted pool;
-* the run is bounded (15 minutes at most);
+* the run is bounded (20 minutes at most) and its step budgets sum to less than that;
 * the tests are selected by ``pipeline-scripts/targeted_tests.py`` and by nothing else in the workflow;
 * pytest and vitest only ever receive the selected files, never a directory, a root or the suite;
 * the token carries no write scope beyond the one ``pr-context`` needs to cancel a stale dispatch; no secret is read.
@@ -25,7 +25,7 @@ from repo_tests._pr_dispatch import WORKFLOWS, dispatch_inputs, load, strings, t
 _PATH = WORKFLOWS / "pr-precheck.yml"
 _DOC = load(_PATH)
 _TEXT = _PATH.read_text(encoding="utf-8")
-_MAX_MINUTES = 15
+_MAX_MINUTES = 20
 _HOSTED = {"ubuntu-latest", "ubuntu-24.04"}
 #: Scopes allowed to be anything but `read`: `pr-context` cancels a stale dispatch through the Actions API.
 _ALLOWED_WRITE = {"actions"}
@@ -188,14 +188,45 @@ def test_the_job_fails_when_the_verdict_is_red() -> None:
     assert "exit 1" in last["run"] and "status" in last["if"]
 
 
-def test_every_test_step_has_a_step_timeout_under_the_job_bound_and_an_inner_timeout() -> None:
+_BUDGETS = {  # step-name fragment -> (env constant, how many times its budget can be spent in that step)
+    "selected backend tests": ("BACKEND_PYTEST_TIMEOUT_S", 1),
+    "selected SLM backend tests": ("SLM_PYTEST_TIMEOUT_S", 1),
+    "related frontend specs": ("VITEST_TIMEOUT_S", 2),  # one run per frontend package, in sequence
+}
+_MARGIN_S = 120
+
+
+def _test_budget_seconds() -> int:
+    env = _jobs()["pr-precheck"]["env"]
+    return sum(env[const] * times for const, times in _BUDGETS.values())
+
+
+def test_every_test_step_has_its_own_env_budget_and_a_step_timeout_of_that_plus_a_minute() -> None:
+    env = _jobs()["pr-precheck"]["env"]
+    assert (env["BACKEND_PYTEST_TIMEOUT_S"], env["SLM_PYTEST_TIMEOUT_S"], env["VITEST_TIMEOUT_S"]) == (420, 150, 180)
+    for fragment, (const, times) in _BUDGETS.items():
+        step = _step(fragment)
+        assert f'timeout "${const}"' in step["run"], f"{fragment}: the inner budget must come from {const}"
+        minutes = step["timeout-minutes"]
+        assert (
+            minutes * 60 >= env[const] * times + 60
+        ), f"{fragment}: step timeout {minutes} min is under budget + 1 min"
+        assert (
+            minutes * 60 <= env[const] * times + 120
+        ), f"{fragment}: step timeout {minutes} min is far over its budget"
+
+
+def test_the_step_budgets_plus_two_minutes_of_margin_fit_inside_the_job_timeout() -> None:
     job = _jobs()["pr-precheck"]
-    steps = [s for s in job["steps"] if "-m pytest" in s.get("run", "") or "vitest related" in s.get("run", "")]
-    assert len(steps) == 3
-    for step in steps:
-        assert step["timeout-minutes"] <= 11 < job["timeout-minutes"], step["name"]
-        assert 'timeout "$STEP_TIMEOUT_S"' in step["run"], "the step must end with an exit code the verdict sees"
-    assert job["env"]["STEP_TIMEOUT_S"] * 1 <= 11 * 60
+    assert _test_budget_seconds() + _MARGIN_S <= job["timeout-minutes"] * 60, "the job cancel would pre-empt a step"
+    assert job["timeout-minutes"] <= _MAX_MINUTES
+
+
+def test_the_vitest_packages_run_one_after_another_never_in_parallel() -> None:
+    run = _step("related frontend specs")["run"]
+    assert "for app in $APPS; do" in run and "done" in run
+    assert " & " not in run and "wait" not in run.split(), "a backgrounded vitest run would double the load"
+    assert _BUDGETS["related frontend specs"][1] == 2, "the budget counts one run per frontend package (two packages)"
 
 
 def test_the_selection_step_outcome_reaches_the_verdict() -> None:
