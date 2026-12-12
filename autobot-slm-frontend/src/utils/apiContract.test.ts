@@ -70,15 +70,13 @@ const mainApiTs = readFileSync(
 
 /** Calls waiting on a backend route or an owner decision. Shrink-only: a stale entry fails. */
 const FROZEN: FrozenEntry[] = [
-  { file: 'composables/useAutobotApi.ts', method: 'get', path: '/api/voice/config', home: '#19802' },
-  { file: 'composables/useAutobotApi.ts', method: 'put', path: '/api/voice/config', home: '#19802' },
   { file: 'composables/useAutobotApi.ts', method: 'post', path: '/api/npu-workers/{p}/restart', home: '#18725' },
 ]
 
 /** Call sites whose path cannot be resolved statically (variable or helper-built paths),
  * plus dynamic-family calls (a verb, action or bridge held in a variable: `{p}` over literal siblings).
- * 35 includes the two unserved settings calls (useAutobotApi.ts:592/600, #19802) counted as a dynamic family. */
-const UNRESOLVED_COUNT = 35
+ * 33 after #19802 retired the two settings-section calls, each of which was one dynamic-family site. */
+const UNRESOLVED_COUNT = 33
 
 function only(modules: Record<string, string>, what: string): string {
   const text = Object.values(modules)[0]

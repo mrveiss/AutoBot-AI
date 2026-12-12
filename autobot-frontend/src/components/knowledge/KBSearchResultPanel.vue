@@ -73,7 +73,14 @@
         </li>
       </ul>
 
-      <KBSearchDocViewer :result="activeResult" :content="viewerContent" :query="query" :loading="loadingDoc" />
+      <KBSearchDocViewer
+        :result="activeResult"
+        :content="viewerContent"
+        :query="query"
+        :loading="loadingDoc"
+        :repository="repository"
+        @open-similar="emit('select', $event)"
+      />
     </div>
 
     <div v-else class="empty-state">

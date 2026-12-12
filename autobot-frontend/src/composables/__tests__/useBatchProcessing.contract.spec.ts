@@ -114,6 +114,16 @@ describe('useBatchProcessingApi (#21649)', () => {
       query: { job_id: 'a', cron_expression: '0 * * * *', enabled: false },
     })
   })
+
+  it('cancelJob POSTs the served non-destructive cancel route, and deleteJob still DELETEs (#18751)', async () => {
+    mockPost.mockResolvedValue({ status: 'cancelled' })
+    replies({ '/api/batch-jobs/{job_id}': {} })
+    await useBatchProcessingApi().cancelJob('abc')
+    expect(mockPost).toHaveBeenCalledWith('/api/batch-jobs/abc/cancel')
+    expect(mockCall).not.toHaveBeenCalledWith('delete', expect.anything(), expect.anything())
+    await useBatchProcessingApi().deleteJob('abc')
+    expect(mockCall).toHaveBeenCalledWith('delete', '/api/batch-jobs/{job_id}', { path: { job_id: 'abc' } })
+  })
 })
 
 describe('useBatchProcessingState (#21649)', () => {
