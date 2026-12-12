@@ -33172,6 +33172,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-automation/workflow_versions/{workflow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Workflow Versions
+         * @description Versions of a workflow, newest first, without their payloads.
+         */
+        get: operations["list_workflow_versions_api_workflow_automation_workflow_versions__workflow_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-automation/workflow_versions/{workflow_id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Diff Workflow Versions
+         * @description Structured diff of two versions: added, removed and modified steps, plus changed fields.
+         */
+        get: operations["diff_workflow_versions_api_workflow_automation_workflow_versions__workflow_id__diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-automation/workflow_versions/{workflow_id}/restore/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Workflow Version
+         * @description Make a past version the workflow's definition again, as a new version.
+         *
+         *     409 while a run is in progress (or finished): the step list is never swapped under a run. The
+         *     body is ``{"detail": {"code", "message"}}`` (``WORKFLOW_RESTORE_RUNNING`` / ``..._FINISHED``).
+         */
+        post: operations["restore_workflow_version_api_workflow_automation_workflow_versions__workflow_id__restore__version__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-automation/create_workflow": {
         parameters: {
             query?: never;
@@ -110139,6 +110202,27 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * WorkflowRestoreRefusal
+         * @description The coded ``detail`` of a refused restore: ``WORKFLOW_RESTORE_RUNNING`` or ``..._FINISHED``.
+         */
+        WorkflowRestoreRefusal: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * WorkflowRestoreRefusedResponse
+         * @description The 409 body of ``POST /workflow_versions/{id}/restore/{version}``.
+         */
+        WorkflowRestoreRefusedResponse: {
+            detail: components["schemas"]["WorkflowRestoreRefusal"];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * WorkflowSecretCreateRequest
          * @description Request body for creating a workflow secret. Issue #2303: owner_id derived from auth.
          */
@@ -110427,6 +110511,93 @@ export interface components {
             valid: boolean;
             /** Issues */
             issues: unknown[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * WorkflowVersionDiffResponse
+         * @description ``GET /workflow_versions/{id}/diff``: step changes plus changed top-level fields.
+         */
+        WorkflowVersionDiffResponse: {
+            /** Success */
+            success: boolean;
+            /** Workflow Id */
+            workflow_id: string;
+            /** From Version */
+            from_version: number;
+            /** To Version */
+            to_version: number;
+            /** Added */
+            added: {
+                [key: string]: unknown;
+            }[];
+            /** Removed */
+            removed: {
+                [key: string]: unknown;
+            }[];
+            /** Modified */
+            modified: {
+                [key: string]: unknown;
+            }[];
+            /** Changed Fields */
+            changed_fields: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * WorkflowVersionListResponse
+         * @description ``GET /workflow_versions/{id}``: newest first, ``total`` counts every version.
+         */
+        WorkflowVersionListResponse: {
+            /** Success */
+            success: boolean;
+            /** Workflow Id */
+            workflow_id: string;
+            /** Total */
+            total: number;
+            /** Versions */
+            versions: components["schemas"]["WorkflowVersionSummary"][];
+            /** Restorable */
+            restorable: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * WorkflowVersionRestoreResponse
+         * @description ``POST /workflow_versions/{id}/restore/{version}``: the NEW version that equals the old one.
+         */
+        WorkflowVersionRestoreResponse: {
+            /** Success */
+            success: boolean;
+            /** Workflow Id */
+            workflow_id: string;
+            /** Restored From */
+            restored_from: number;
+            /** New Version */
+            new_version: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * WorkflowVersionSummary
+         * @description One entry of ``GET /workflow_versions/{id}`` (no payload).
+         */
+        WorkflowVersionSummary: {
+            /** Workflow Id */
+            workflow_id: string;
+            /** Version */
+            version: number;
+            /** Created At */
+            created_at: string;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
         } & {
             [key: string]: unknown;
         };
@@ -154318,6 +154489,232 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+        };
+    };
+    list_workflow_versions_api_workflow_automation_workflow_versions__workflow_id__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowVersionListResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+        };
+    };
+    diff_workflow_versions_api_workflow_automation_workflow_versions__workflow_id__diff_get: {
+        parameters: {
+            query: {
+                from_version: number;
+                to_version: number;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowVersionDiffResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+        };
+    };
+    restore_workflow_version_api_workflow_automation_workflow_versions__workflow_id__restore__version__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowVersionRestoreResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRestoreRefusedResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

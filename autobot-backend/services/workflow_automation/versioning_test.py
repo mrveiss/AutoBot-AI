@@ -1,0 +1,325 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Workflow versions can be listed, diffed and restored, and every edit saves one (#20711).
+
+The store is an in-memory subclass of the real ``WorkflowVersionStore`` (only its three Redis
+touching methods are replaced), so list order, the diff and the version numbering run for real.
+The routes are driven through ``TestClient`` with only ``get_current_user`` and the manager
+stood in for, as ``workflow_ownership_test`` does.
+"""
+
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI
+from starlette.testclient import TestClient
+
+from auth_middleware import get_current_user
+from services.workflow_versioning import WorkflowVersion, WorkflowVersionStore
+
+from . import routes, version_routes, versioning
+from .models import ActiveWorkflow, AutomationMode, WorkflowStep
+from .versioning import definition_snapshot, record_version
+
+OWNER = {"user_id": "u-alice", "role": "admin"}  # a command workflow is created by an admin (#19807)
+OTHER_ADMIN = {"user_id": "u-root", "role": "admin"}
+OTHER_USER = {"user_id": "u-bob", "role": "user"}
+OWNER_NOT_ADMIN = {"user_id": "u-alice", "role": "user"}
+
+
+class _MemoryStore(WorkflowVersionStore):
+    """The real store with its Redis reads and writes held in a dict shared by all instances."""
+
+    records: dict = {}
+
+    async def save_version(self, workflow_id, data, notes=""):
+        mine = self.records.setdefault(workflow_id, {})
+        number = max(mine, default=0) + 1
+        mine[number] = WorkflowVersion(workflow_id, number, data, datetime.now(timezone.utc).isoformat(), notes)
+        return number
+
+    async def get_version(self, workflow_id, version):
+        return self.records.get(workflow_id, {}).get(version)
+
+    async def list_versions(self, workflow_id):
+        found = self.records.get(workflow_id, {})
+        return [
+            {"workflow_id": workflow_id, "version": n, "created_at": v.created_at, "notes": v.notes}
+            for n, v in sorted(found.items(), reverse=True)
+        ]
+
+
+def _step(step_id: str, command: str = "echo hi") -> WorkflowStep:
+    return WorkflowStep(step_id=step_id, command=command, description=f"run {step_id}")
+
+
+def _workflow(**changes) -> ActiveWorkflow:
+    base = dict(
+        workflow_id="wf-1",
+        name="deploy",
+        description="d",
+        session_id="s-1",
+        steps=[_step("step_1"), _step("step_2", "echo two")],
+        automation_mode=AutomationMode.SEMI_AUTOMATIC,
+        owner_id="u-alice",
+    )
+    return ActiveWorkflow(**{**base, **changes})
+
+
+class _Manager:
+    def __init__(self, workflow):
+        self.active_workflows = {workflow.workflow_id: workflow}
+        self.completed_workflows = {}
+
+
+@pytest.fixture(autouse=True)
+def memory_store(monkeypatch):
+    _MemoryStore.records = {}
+    for module in (versioning, version_routes):
+        monkeypatch.setattr(module, "WorkflowVersionStore", _MemoryStore)
+    monkeypatch.setattr(versioning, "save_notification_config", AsyncMock())
+    return _MemoryStore
+
+
+def _client(monkeypatch, caller, workflow=None):
+    workflow = workflow or _workflow()
+    manager = _Manager(workflow)
+    monkeypatch.setattr(routes, "get_workflow_manager", lambda: manager)
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[get_current_user] = lambda: caller
+    return TestClient(app, raise_server_exceptions=False), workflow
+
+
+async def _two_versions(workflow):
+    await record_version(workflow, "initial version")
+    workflow.steps = [_step("step_1", "echo changed"), _step("step_3")]
+    workflow.name = "deploy v2"
+    await record_version(workflow, "edited")
+
+
+# ---- AC1: list, diff, restore with owner checks ----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_list_returns_versions_newest_first_and_paginates(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    await record_version(workflow, "third")
+    body = client.get("/workflow_versions/wf-1").json()
+    assert [v["version"] for v in body["versions"]] == [3, 2, 1]
+    assert body["total"] == 3
+    page = client.get("/workflow_versions/wf-1", params={"limit": 1, "offset": 1}).json()
+    assert [v["version"] for v in page["versions"]] == [2]
+    assert page["total"] == 3
+
+
+@pytest.mark.asyncio
+async def test_diff_reports_step_and_field_changes(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    body = client.get("/workflow_versions/wf-1/diff", params={"from_version": 1, "to_version": 2}).json()
+    assert [s["step_id"] for s in body["added"]] == ["step_3"]
+    assert [s["step_id"] for s in body["removed"]] == ["step_2"]
+    assert body["modified"][0]["changed_fields"]["command"] == {"from": "echo hi", "to": "echo changed"}
+    assert body["changed_fields"]["name"] == {"from": "deploy", "to": "deploy v2"}
+
+
+@pytest.mark.asyncio
+async def test_diff_of_an_unknown_version_is_404(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    response = client.get("/workflow_versions/wf-1/diff", params={"from_version": 1, "to_version": 9})
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_restore_appends_a_new_version_equal_to_the_restored_one(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    original = _MemoryStore.records["wf-1"][1].data
+    response = client.post("/workflow_versions/wf-1/restore/1")
+    assert response.status_code == 200
+    assert response.json()["new_version"] == 3
+    assert response.json()["restored_from"] == 1
+    assert _MemoryStore.records["wf-1"][3].data == original  # new version equals the restored one
+    assert sorted(_MemoryStore.records["wf-1"]) == [1, 2, 3]  # nothing rewritten or removed
+    assert _MemoryStore.records["wf-1"][3].notes == "restored from version 1"
+    assert workflow.name == "deploy"
+    assert [s.command for s in workflow.steps] == ["echo hi", "echo two"]
+
+
+@pytest.mark.asyncio
+async def test_restore_keeps_step_type_and_config_that_the_status_dict_drops(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER, _workflow(steps=[]))
+    workflow.steps = [
+        WorkflowStep(step_id="v", command="", description="d", step_type="vision-capture", step_config={"a": 1})
+    ]
+    await record_version(workflow, "initial version")
+    workflow.steps = []
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 200
+    assert (workflow.steps[0].step_type, workflow.steps[0].step_config) == ("vision-capture", {"a": 1})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method,path", [("get", "/workflow_versions/wf-1"), ("post", "/workflow_versions/wf-1/restore/1")]
+)
+async def test_a_user_who_does_not_own_the_workflow_is_refused(monkeypatch, method, path):
+    client, workflow = _client(monkeypatch, OTHER_USER)
+    await _two_versions(workflow)
+    assert getattr(client, method)(path).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_diff_is_refused_to_a_non_owner(monkeypatch):
+    client, workflow = _client(monkeypatch, OTHER_USER)
+    await _two_versions(workflow)
+    assert client.get("/workflow_versions/wf-1/diff", params={"from_version": 1, "to_version": 2}).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_restore_needs_command_permission_even_for_the_owner(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER_NOT_ADMIN)
+    await _two_versions(workflow)
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 403
+    assert workflow.name == "deploy v2"
+
+
+@pytest.mark.asyncio
+async def test_an_admin_who_is_not_the_owner_may_list(monkeypatch):
+    client, workflow = _client(monkeypatch, OTHER_ADMIN)
+    await _two_versions(workflow)
+    assert client.get("/workflow_versions/wf-1").status_code == 200
+
+
+def test_an_unknown_workflow_is_404(monkeypatch):
+    client, _ = _client(monkeypatch, OWNER)
+    assert client.get("/workflow_versions/nope").status_code == 404
+
+
+# ---- AC2: every edit saves a version ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_notification_config_edit_saves_a_version(monkeypatch):
+    monkeypatch.setattr(routes, "save_notification_config", AsyncMock())
+    client, workflow = _client(monkeypatch, OWNER)
+    await record_version(workflow, "initial version")
+    response = client.put("/notification_config/wf-1", json={"enabled": True, "email_recipients": ["a@example.com"]})
+    assert response.status_code == 200
+    versions = _MemoryStore.records["wf-1"]
+    assert sorted(versions) == [1, 2]
+    assert versions[2].notes == "notification config updated"
+    assert versions[2].data["notification_config"]["email_recipients"] == ["a@example.com"]
+
+
+@pytest.mark.asyncio
+async def test_creation_saves_the_definition_through_the_same_hook(monkeypatch):
+    from .manager import WorkflowAutomationManager
+
+    monkeypatch.setattr(WorkflowAutomationManager, "__init__", lambda self: setattr(self, "active_workflows", {}))
+    manager = WorkflowAutomationManager()
+    workflow_id = await manager.create_automated_workflow("n", "d", [_step("step_1")], "s-1", owner_id="u-alice")
+    version = _MemoryStore.records[workflow_id][1]
+    assert version.notes == "initial version"
+    assert version.data == definition_snapshot(manager.active_workflows[workflow_id])
+
+
+# ---- AC3: restore while a run is in progress -------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_restore_during_a_run_is_refused_with_409_and_changes_nothing(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    workflow.started_at = datetime.now(timezone.utc)  # running: started, not completed
+    response = client.post("/workflow_versions/wf-1/restore/1")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "WORKFLOW_RESTORE_RUNNING"
+    assert "running" in response.json()["detail"]["message"]
+    assert workflow.name == "deploy v2"
+    assert sorted(_MemoryStore.records["wf-1"]) == [1, 2]  # no version written
+
+
+@pytest.mark.asyncio
+async def test_a_paused_run_is_still_in_progress(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    workflow.started_at = datetime.now(timezone.utc)
+    workflow.is_paused = True
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_restore_after_the_run_finished_is_refused_too(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    workflow.started_at = workflow.completed_at = datetime.now(timezone.utc)
+    response = client.post("/workflow_versions/wf-1/restore/1")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "WORKFLOW_RESTORE_FINISHED"
+    assert "finished" in response.json()["detail"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_an_unavailable_history_leaves_the_workflow_unchanged(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    monkeypatch.setattr(_MemoryStore, "save_version", AsyncMock(return_value=None))
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 503
+    assert workflow.name == "deploy v2"
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_snapshot_is_422_and_changes_nothing(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    _MemoryStore.records["wf-1"][1].data = {"name": "x", "steps": [{"description": "no id"}]}
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 422
+    assert workflow.name == "deploy v2"
+
+
+@pytest.mark.asyncio
+async def test_a_paused_run_is_refused_with_the_running_code(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    workflow.started_at = datetime.now(timezone.utc)
+    workflow.is_paused = True
+    assert client.post("/workflow_versions/wf-1/restore/1").json()["detail"]["code"] == "WORKFLOW_RESTORE_RUNNING"
+
+
+@pytest.mark.asyncio
+async def test_the_list_says_whether_a_restore_is_possible(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    assert client.get("/workflow_versions/wf-1").json()["restorable"] is True
+    workflow.started_at = datetime.now(timezone.utc)
+    assert client.get("/workflow_versions/wf-1").json()["restorable"] is False
+
+
+def _old_creation_snapshot(workflow, **changes) -> dict:
+    """What creation saved before #20711: the full ``to_status_dict`` (run progress, no step_type/config)."""
+    return {**workflow.to_status_dict(), **changes}
+
+
+@pytest.mark.asyncio
+async def test_an_old_format_snapshot_restores_with_defaults_and_diffs_without_run_noise(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    old = _old_creation_snapshot(workflow)
+    _MemoryStore.records["wf-1"] = {1: WorkflowVersion("wf-1", 1, old, "2026-01-01T00:00:00+00:00", "")}
+    workflow.name = "renamed"
+    await record_version(workflow, "edited")  # version 2, new format
+    diff = client.get("/workflow_versions/wf-1/diff", params={"from_version": 1, "to_version": 2}).json()
+    assert set(diff["changed_fields"]) <= {"name", "automation_mode", "notification_config"}
+    assert diff["changed_fields"]["name"] == {"from": "deploy", "to": "renamed"}
+    assert not {"workflow_id", "session_id", "is_paused", "started_at", "created_at"} & set(diff["changed_fields"])
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 200
+    assert workflow.name == "deploy"
+    assert [s.command for s in workflow.steps] == ["echo hi", "echo two"]
+    assert all(s.step_type == "command_execution" and s.step_config is None for s in workflow.steps)
+    noise = {"status", "started_at", "completed_at", "risk_tier"}
+    assert not any(noise & set(m["changed_fields"]) for m in diff["modified"])

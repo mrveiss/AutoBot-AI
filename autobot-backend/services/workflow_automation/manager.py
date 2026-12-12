@@ -16,7 +16,6 @@ from orchestration.success_criteria import SuccessCriteriaEvaluator
 from orchestrator import Orchestrator
 from orchestrator import get_orchestrator_sync as get_orchestrator
 from services.notification_service import NotificationService
-from services.workflow_versioning import WorkflowVersionStore
 from type_defs.common import Metadata
 
 from .controller import WorkflowController
@@ -31,6 +30,7 @@ from .models import (
     WorkflowStep,
 )
 from .templates import AutomationStepTemplateManager
+from .versioning import record_version
 from .workflow_ownership import is_owner_or_admin
 
 logger = get_logger(__name__)
@@ -224,16 +224,8 @@ class WorkflowAutomationManager:
 
         self.active_workflows[workflow_id] = workflow
 
-        # Snapshot initial state for rollback/audit (#2145)
-        try:
-            version_store = WorkflowVersionStore()
-            await version_store.save_version(
-                workflow_id,
-                workflow.to_status_dict() if hasattr(workflow, "to_status_dict") else {"name": name},
-                notes="initial version",
-            )
-        except Exception:
-            logger.warning("workflow_versioning: could not snapshot workflow %s", workflow_id)
+        # Snapshot initial state for rollback/audit (#2145); edits record theirs through the same hook (#20711)
+        await record_version(workflow, "initial version")
 
         logger.info("Created automated workflow %s: %s", workflow_id, name)
         return workflow_id
