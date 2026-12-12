@@ -150,6 +150,8 @@ describe('KBSearchResultPanel', () => {
       await w.setProps({ results: [] as never })
       settle({ content: 'late stale text' })
       await flushPromises()
+      // Asserted before anything else resets the viewer, so only the request guard can keep it empty.
+      expect((w.vm as unknown as { viewerContent: string }).viewerContent).toBe('')
       await w.setProps({ results: RESULTS as never })
       expect(w.text()).not.toContain('late stale text')
     })
