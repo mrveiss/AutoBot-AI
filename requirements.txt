@@ -51,15 +51,15 @@ odfpy>=1.4.1              # OpenDocument formats (.odt, .ods, .odp, .odg)
 # Provides request tracing across AutoBot's distributed, role-based infrastructure
 opentelemetry-api
 opentelemetry-sdk
-opentelemetry-exporter-otlp==1.45.2
+opentelemetry-exporter-otlp==1.45.3
 opentelemetry-exporter-otlp-proto-grpc
-opentelemetry-exporter-otlp-proto-http==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.45.3
 opentelemetry-proto
 opentelemetry-instrumentation-fastapi
-opentelemetry-propagator-b3==1.45.2
+opentelemetry-propagator-b3==1.45.3
 # Issue #697: Additional instrumentation for comprehensive tracing
-opentelemetry-instrumentation-redis>=0.66b2
-opentelemetry-instrumentation-aiohttp-client>=0.66b2
+opentelemetry-instrumentation-redis>=0.66b3
+opentelemetry-instrumentation-aiohttp-client>=0.66b3
 
 # FAISS - Vector Similarity Search (Issue #387, #856)
 # Provides efficient vector similarity search operations. This is the

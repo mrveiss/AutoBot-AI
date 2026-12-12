@@ -112,12 +112,12 @@ nltk>=3.10.4
 # openai 3.x unreviewed (#21472); CI resolves through this file, so this cap keeps the unreviewed major out (#21471).
 openai>=2.54.0,<3
 opencv-python>=5.0.0.93
-opentelemetry-api==1.45.2
-opentelemetry-exporter-otlp-proto-grpc==1.45.2
+opentelemetry-api==1.45.3
+opentelemetry-exporter-otlp-proto-grpc==1.45.3
 # Declared by requirements.txt (production) and requirements-ci/storage.txt (CI: the instrumentation test needs it, #21685).
-opentelemetry-instrumentation-fastapi>=0.66b2,<0.67  # paired with opentelemetry-api/sdk 1.45.x (0.N pairs with 1.(N-21)); bump together
-opentelemetry-proto==1.45.2
-opentelemetry-sdk==1.45.2
+opentelemetry-instrumentation-fastapi>=0.66b3,<0.67  # paired with opentelemetry-api/sdk 1.45.x (0.N pairs with 1.(N-21)); bump together
+opentelemetry-proto==1.45.3
+opentelemetry-sdk==1.45.3
 paramiko>=5.1.0
 pdfplumber>=0.11.10
 pillow>=13.0.0
