@@ -16,6 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from testkit.fake_async_session import FakeAsyncSession
+
 ROOT = Path(__file__).resolve().parents[1]
 KEY = "sso:provider:00000000-0000-4000-8000-000000000001:client_secret"
 
@@ -37,26 +39,6 @@ class _Row:
         self.__dict__.update(kw)
 
 
-class _Db:
-    def __init__(self, existing=None):
-        self.existing, self.events = existing, []
-
-    async def execute(self, _stmt):
-        return SimpleNamespace(scalar_one_or_none=lambda: self.existing)
-
-    def add(self, _row):
-        self.events.append("add")
-
-    async def commit(self):
-        self.events.append("commit")
-
-    async def rollback(self):
-        self.events.append("rollback")
-
-    async def refresh(self, _row):
-        self.events.append("refresh")
-
-
 @pytest.fixture()
 def route(monkeypatch):
     mod = _load_route()  # an import failure is a finding, never a skip
@@ -69,8 +51,7 @@ def route(monkeypatch):
             self.db = db
 
         async def store_from_secret_key(self, key, value):
-            self.db.events.append("vault")
-            calls["manager"].append((key, value))
+            calls["manager"].append((key, value, self.db.commits))
             if Manager.fail:
                 raise mod.VaultClientError("down")
             return True
@@ -94,25 +75,25 @@ def route(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_writes_the_vault_before_the_commit(route):
-    db = _Db()
+    db = FakeAsyncSession()
     data = SimpleNamespace(key=KEY, value="v", category="sso", description="d")
     await route.mod.create_secret(data, db, {})
-    assert route.calls["manager"] == [(KEY, "v")]
-    assert db.events.index("vault") < db.events.index("commit")
+    assert route.calls["manager"] == [(KEY, "v", 0)]  # the vault was written before any commit
+    assert db.commits == 1
 
 
 @pytest.mark.asyncio
 async def test_update_writes_the_vault_before_the_commit(route):
     row = _Row(encrypted_value="old", category="sso", description="d")
-    db = _Db(existing=row)
+    db = FakeAsyncSession(default_result=[row])
     await route.mod.update_secret(KEY, SimpleNamespace(value="v", category=None, description=None), db, {})
-    assert route.calls["manager"] == [(KEY, "v")]
-    assert db.events.index("vault") < db.events.index("commit")
+    assert route.calls["manager"] == [(KEY, "v", 0)]  # the vault was written before any commit
+    assert db.commits == 1
 
 
 @pytest.mark.asyncio
 async def test_update_without_a_value_does_not_touch_the_vault(route):
-    db = _Db(existing=_Row(encrypted_value="old", category="sso", description="d"))
+    db = FakeAsyncSession(default_result=[_Row(encrypted_value="old", category="sso", description="d")])
     await route.mod.update_secret(KEY, SimpleNamespace(value=None, category="x", description=None), db, {})
     assert route.calls["manager"] == []
 
@@ -123,7 +104,9 @@ async def test_a_vault_failure_rolls_back_and_answers_502(route, op):
     from fastapi import HTTPException
 
     route.Manager.fail = True
-    db = _Db(existing=None if op == "create" else _Row(encrypted_value="old", category="sso", description="d"))
+    db = FakeAsyncSession(
+        default_result=[] if op == "create" else [_Row(encrypted_value="old", category="sso", description="d")]
+    )
     with pytest.raises(HTTPException) as err:
         if op == "create":
             await route.mod.create_secret(SimpleNamespace(key=KEY, value="v", category="sso", description="d"), db, {})
@@ -131,5 +114,5 @@ async def test_a_vault_failure_rolls_back_and_answers_502(route, op):
             await route.mod.update_secret(KEY, SimpleNamespace(value="v", category=None, description=None), db, {})
     assert err.value.status_code == 502
     assert err.value.detail == "vault write failed; nothing was changed"
-    assert "commit" not in db.events and "rollback" in db.events
+    assert db.commits == 0 and db.rollbacks >= 1
     assert route.calls["mirror"] == []

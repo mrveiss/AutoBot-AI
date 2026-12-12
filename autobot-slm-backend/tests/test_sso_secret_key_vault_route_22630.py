@@ -22,22 +22,11 @@ for extra in (str(ROOT), str(ROOT.parent)):
     if extra not in sys.path:
         sys.path.insert(0, extra)
 
+from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
 from user_management.services import sso_secrets  # noqa: E402
 
 PID = uuid.uuid4()
 VID = uuid.uuid4()
-
-
-class _Session:
-    def __init__(self, provider):
-        self.provider = provider
-        self.commits = 0
-
-    async def execute(self, _stmt):
-        return SimpleNamespace(scalar_one_or_none=lambda: self.provider)
-
-    async def commit(self):
-        self.commits += 1
 
 
 @pytest.mark.asyncio
@@ -52,7 +41,7 @@ async def test_edit_rotates_existing_vault_secret_and_keeps_config_sanitized(mon
     monkeypatch.setattr(vault_client, "is_configured", lambda: True)
     monkeypatch.setattr(vault_client, "vault_rotate", fake_rotate)
     provider = SimpleNamespace(config={"client_secret_vault_id": str(VID), "issuer": "x"})
-    session = _Session(provider)
+    session = FakeAsyncSession(default_result=[provider])
 
     handled = await sso_secrets.SSOSecretsManager(session).store_from_secret_key(
         f"sso:provider:{PID}:client_secret", "new-value"
@@ -76,14 +65,14 @@ async def test_edit_rotates_existing_vault_secret_and_keeps_config_sanitized(mon
     ],
 )
 async def test_non_sso_or_malformed_keys_are_left_alone(key):
-    session = _Session(None)
+    session = FakeAsyncSession()
     assert await sso_secrets.SSOSecretsManager(session).store_from_secret_key(key, "v") is False
     assert session.commits == 0
 
 
 @pytest.mark.asyncio
 async def test_key_without_a_provider_is_legacy_only(monkeypatch):
-    session = _Session(None)
+    session = FakeAsyncSession()
     handled = await sso_secrets.SSOSecretsManager(session).store_from_secret_key(
         f"sso:provider:{PID}:bind_password", "v"
     )
@@ -116,7 +105,7 @@ async def test_no_vault_id_creates_the_vault_secret_and_records_its_id(monkeypat
 
     _vault(monkeypatch, create=fake_create, listing=empty_list)
     provider = SimpleNamespace(config={"issuer": "x"})
-    handled = await sso_secrets.SSOSecretsManager(_Session(provider)).store_from_secret_key(
+    handled = await sso_secrets.SSOSecretsManager(FakeAsyncSession(default_result=[provider])).store_from_secret_key(
         f"sso:provider:{PID}:client_secret", "v1"
     )
     assert handled is True
@@ -139,7 +128,7 @@ async def test_unconfigured_vault_takes_the_legacy_path_without_a_vault_scan(mon
     _vault(monkeypatch, configured=False, listing=boom)
     monkeypatch.setattr(sso_secrets, "_legacy_store", fake_legacy)
     provider = SimpleNamespace(config={})
-    handled = await sso_secrets.SSOSecretsManager(_Session(provider)).store_from_secret_key(
+    handled = await sso_secrets.SSOSecretsManager(FakeAsyncSession(default_result=[provider])).store_from_secret_key(
         f"sso:provider:{PID}:client_secret", "v"
     )
     assert handled is True and legacy == [PID]
@@ -161,7 +150,7 @@ async def test_a_failing_vault_write_propagates_and_leaves_config_unchanged(monk
     config = {"client_secret_vault_id": str(VID)} if op == "rotate" else {}
     provider = SimpleNamespace(config=dict(config))
     with pytest.raises(VaultClientError):
-        await sso_secrets.SSOSecretsManager(_Session(provider)).store_from_secret_key(
+        await sso_secrets.SSOSecretsManager(FakeAsyncSession(default_result=[provider])).store_from_secret_key(
             f"sso:provider:{PID}:client_secret", "v"
         )
     assert provider.config == config
