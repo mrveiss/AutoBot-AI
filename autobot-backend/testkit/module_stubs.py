@@ -485,6 +485,33 @@ def make_pkg_stub(name: str, real_dir: Path | None = None) -> types.ModuleType:
     return mod
 
 
+class RealLoadError(ImportError):
+    """A module with a real source file failed to execute; naming it beats a MagicMock stand-in (#23065)."""
+
+
+# The ONLY third-party packages whose absence may degrade a real-load to a package stub (#23065).
+# Anything else that fails is a defect in the module or its environment and must surface by name.
+OPTIONAL_REAL_LOAD_DEPENDENCIES: frozenset[str] = frozenset()
+
+
+def _is_optional_dependency_gap(exc: BaseException) -> bool:
+    """True when *exc* is an ImportError for an allowlisted optional top-level package."""
+    missing = getattr(exc, "name", None) if isinstance(exc, ImportError) else None
+    return bool(missing) and missing.partition(".")[0] in OPTIONAL_REAL_LOAD_DEPENDENCIES
+
+
+def _stub_or_fail(name: str, path: Path, exc: Exception, previous: Any) -> None:
+    """Stub *name* for a missing file or allowlisted optional dependency; otherwise raise naming both (#23065)."""
+    if not path.is_file() or _is_optional_dependency_gap(exc):
+        sys.modules[name] = make_pkg_stub(name)
+        return
+    if previous is None:
+        sys.modules.pop(name, None)
+    else:
+        sys.modules[name] = previous
+    raise RealLoadError(f"real-load of {name!r} from {path} failed: {type(exc).__name__}: {exc}") from exc
+
+
 def real_load_and_bind(name: str, path: Path) -> None:
     """Real-load module *name* from *path*, overwriting any stub, and ALWAYS
     bind it as an attribute on its parent package module (#11661 — merged
@@ -495,8 +522,9 @@ def real_load_and_bind(name: str, path: Path) -> None:
     When ``pkg`` is a MagicMock package stub, its catch-all ``__getattr__``
     returns a mock singleton, so without the setattr patch() silently patches
     the wrong object while the real module's globals stay untouched (inert
-    patch).  Falls back to a package stub if the real file can't be loaded in
-    this environment.
+    patch).  Falls back to a package stub only when the file does not exist or
+    an allowlisted optional dependency is missing; any other failure raises
+    :class:`RealLoadError` naming the module (#23065).
     """
     # #12839: never re-execute a module that is ALREADY real-loaded from this
     # same file. Re-executing builds a second set of class objects and swaps
@@ -521,8 +549,8 @@ def real_load_and_bind(name: str, path: Path) -> None:
     sys.modules[name] = mod
     try:
         spec.loader.exec_module(mod)
-    except Exception:
-        sys.modules[name] = make_pkg_stub(name)
+    except Exception as exc:
+        _stub_or_fail(name, path, exc, _existing)
         return
     parent, _, child = name.rpartition(".")
     if parent and parent in sys.modules:

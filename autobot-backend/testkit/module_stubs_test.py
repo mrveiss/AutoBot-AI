@@ -21,7 +21,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from testkit.module_stubs import StubSet
+from testkit import module_stubs
+from testkit.module_stubs import RealLoadError, StubSet, real_load_and_bind
 
 _REAL_DIR = Path(__file__).resolve().parent
 
@@ -338,3 +339,56 @@ def test_import_real_restore_keeps_a_value_a_transitive_import_rebinds(clean_mod
     assert "scratchpkg.sibling" not in sys.modules and "scratchpkg.leaf" not in sys.modules
     assert parent.sibling == "held-before", "restore deleted a value the package held before the import"
     assert not hasattr(parent, "leaf")
+
+
+# ------------------------------------------- #23065: a real-source failure is loud
+
+
+@pytest.fixture
+def scratch_module():
+    """Drop the scratch module name around a test, so a failed assertion cannot leak it."""
+    name = "scratch_real_load_probe"
+    sys.modules.pop(name, None)
+    yield name
+    sys.modules.pop(name, None)
+
+
+def test_a_real_source_import_error_fails_loudly_naming_the_module(scratch_module, tmp_path):
+    source = tmp_path / "probe.py"
+    source.write_text("import a_package_that_is_not_installed_23065\n", encoding="utf-8")
+
+    with pytest.raises(RealLoadError, match=scratch_module) as caught:
+        real_load_and_bind(scratch_module, source)
+
+    assert "a_package_that_is_not_installed_23065" in str(caught.value), "the original error must be named"
+    assert isinstance(caught.value.__cause__, ImportError)
+    assert scratch_module not in sys.modules, "a failed load must not leave a half-executed module behind"
+
+
+def test_a_failed_real_load_puts_the_previous_stub_back(scratch_module, tmp_path):
+    source = tmp_path / "probe.py"
+    source.write_text("raise ValueError('boom')\n", encoding="utf-8")
+    previous = module_stubs.make_pkg_stub(scratch_module)
+    sys.modules[scratch_module] = previous
+
+    with pytest.raises(RealLoadError, match="ValueError: boom"):
+        real_load_and_bind(scratch_module, source)
+
+    assert sys.modules[scratch_module] is previous
+
+
+def test_an_allowlisted_optional_dependency_still_stubs(scratch_module, tmp_path, monkeypatch):
+    source = tmp_path / "probe.py"
+    source.write_text("import an_optional_package_23065\n", encoding="utf-8")
+    monkeypatch.setattr(module_stubs, "OPTIONAL_REAL_LOAD_DEPENDENCIES", frozenset({"an_optional_package_23065"}))
+
+    real_load_and_bind(scratch_module, source)
+
+    assert isinstance(sys.modules[scratch_module], types.ModuleType)
+    assert "__file__" not in vars(sys.modules[scratch_module]), "the optional gap must yield a stub, not a real load"
+
+
+def test_a_missing_source_file_still_stubs(scratch_module, tmp_path):
+    real_load_and_bind(scratch_module, tmp_path / "does_not_exist.py")
+
+    assert scratch_module in sys.modules
