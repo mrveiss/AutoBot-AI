@@ -98,7 +98,7 @@ _spec_from_file_location = _util.spec_from_file_location
 
 
 def _direct_spec(name, location=None, *args, **kwargs):
-    """A file loaded by hand (``spec.loader.exec_module``, as plugin_sdk/loader.py does) is counted too."""
+    # A file loaded by hand (spec.loader.exec_module, as plugin_sdk/loader.py does) is counted too.
     spec = _spec_from_file_location(name, location, *args, **kwargs)
     if spec is not None:
         _watch(spec)
