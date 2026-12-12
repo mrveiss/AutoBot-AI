@@ -20,6 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once, reset_log_once
 from knowledge.provenance import CONNECTOR, document_origin
 from knowledge.quarantine import not_quarantined
+from knowledge.serving import not_superseded
 
 logger = get_logger(__name__)
 FACT_KEY_PATTERN = "fact:*"
@@ -93,10 +94,13 @@ async def _read_batch(redis: Any, keys: List[Any]) -> List[Any]:
 
 
 def _eligible(keys: List[Any], rows: List[Any], process: FactProcessor, collection, keep_held: bool):
-    """The facts of one batch that pass the collection filter and (unless *keep_held*) quarantine."""
+    """The facts of one batch that pass the collection filter.
+
+    Unless *keep_held*, they must also pass quarantine and supersession.
+    """
     for key, row in zip(keys, rows):
         fact = process(key, row, collection)
-        if fact and (keep_held or not_quarantined(fact)):
+        if fact and (keep_held or (not_quarantined(fact) and not_superseded(fact))):
             yield fact
 
 

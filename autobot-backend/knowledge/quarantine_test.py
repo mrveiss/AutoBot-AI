@@ -20,6 +20,8 @@ proves that, once passed, it actually excludes/includes the right facts.
 
 from __future__ import annotations
 
+import pytest
+
 from autobot_shared.ssot_config import config
 from knowledge.backends import InMemoryClient
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
@@ -42,8 +44,73 @@ class TestResearchQuarantineFilter:
             "$and": [
                 {"collection": {"$ne": config.research_quarantine_collection}},
                 {"verification_status": {"$ne": "rejected"}},
+                {"superseded_pending": {"$ne": True}},
             ]
         }
+
+    def test_superseded_pending_fact_is_absent_until_the_approval_is_rejected(self):
+        """#22384: a fact whose removal awaits approval is withheld; rejecting the removal serves it again.
+
+        Runs on ``InMemoryClient``, so it proves the filter's shape and the flag round-trip, not Chroma itself.
+        Chroma's missing-key ``$ne`` behaviour rests on the precedent of the ``verification_status`` and
+        ``collection`` ``$ne`` clauses already live in production.
+        """
+        from knowledge.serving import is_servable, not_superseded
+
+        collection = _collection()
+        collection.add(
+            ids=["old-copy", "new-copy"],
+            metadatas=[
+                {"fact_id": "old-copy", "superseded_pending": True},
+                {"fact_id": "new-copy"},
+            ],
+        )
+        assert collection.get(where=RESEARCH_QUARANTINE_FILTER)["ids"] == ["new-copy"]
+        assert not is_servable({"metadata": {"superseded_pending": True}})
+        assert not not_superseded({"superseded_pending": "True"})
+        assert collection.get(ids=["old-copy"])["ids"] == ["old-copy"]  # nothing deleted
+
+        collection.update(ids=["old-copy"], metadatas=[{"fact_id": "old-copy", "superseded_pending": False}])
+
+        assert sorted(collection.get(where=RESEARCH_QUARANTINE_FILTER)["ids"]) == ["new-copy", "old-copy"]
+        assert is_servable({"metadata": {"superseded_pending": False}})
+
+    def test_one_helper_writes_each_store_its_own_flag_type(self):
+        """#22384: Chroma gets a real bool (``$ne True`` excludes it), Redis the string; both read as superseded."""
+        from knowledge.serving import (
+            STORE_CHROMA,
+            STORE_REDIS,
+            SUPERSEDED_FIELD,
+            clear_superseded,
+            is_superseded,
+            mark_superseded,
+        )
+
+        assert mark_superseded(STORE_CHROMA) == {SUPERSEDED_FIELD: True}
+        assert mark_superseded(STORE_REDIS) == {SUPERSEDED_FIELD: "True"}
+        assert clear_superseded(STORE_CHROMA) == {SUPERSEDED_FIELD: False}
+        assert clear_superseded(STORE_REDIS) == {SUPERSEDED_FIELD: "False"}
+        for store in (STORE_CHROMA, STORE_REDIS):
+            assert is_superseded(mark_superseded(store))
+            assert not is_superseded(clear_superseded(store))
+        with pytest.raises(ValueError):
+            mark_superseded("sqlite")
+
+        collection = _collection()
+        collection.add(ids=["a"], metadatas=[{"fact_id": "a", **mark_superseded(STORE_CHROMA)}])
+        assert collection.get(where=RESEARCH_QUARANTINE_FILTER)["ids"] == []
+
+    def test_listing_drops_a_superseded_fact_unless_the_read_opts_out(self):
+        """#22384: ``fact_stream._eligible`` (get_all_facts, essential story) applies the same check."""
+        from knowledge.fact_stream import _eligible
+
+        rows = [{"superseded_pending": True}, {}]
+
+        def process(key, row, _collection):
+            return {"id": key, "metadata": row}
+
+        assert [f["id"] for f in _eligible(["a", "b"], rows, process, None, False)] == ["b"]
+        assert [f["id"] for f in _eligible(["a", "b"], rows, process, None, True)] == ["a", "b"]
 
     def test_quarantined_fact_is_excluded(self):
         collection = _collection()
