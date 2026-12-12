@@ -34,7 +34,7 @@ inputs:
   trusted:
     description: >-
       'true' lets this run seal its virtualenvs into the self-hosted host cache (#22924). Pass the job's own route
-      entry (`matrix.pool`, #23081) or `heavy_runner` from ci.yml's `changes` job: both come from the one trust
+      entry (`matrix.pool`, #23081) from ci.yml's `changes` job `route` step: it comes from the one trust
       expression that also routes a job onto the host, so no second copy of it exists. Default 'false': a job that
       never reached the host by that routing publishes nothing.
     default: 'false'

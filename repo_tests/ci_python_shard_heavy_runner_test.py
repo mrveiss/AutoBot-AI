@@ -43,7 +43,7 @@ _RUNNER = "${{ fromJSON(needs.changes.outputs.runner) }}"
 
 def test_the_route_step_is_the_one_source_of_both_outputs() -> None:
     outputs = _jobs()["changes"]["outputs"]
-    assert outputs["heavy_runner"] == "${{ steps.route.outputs.heavy_runner }}"
+    assert "heavy_runner" not in outputs, "#23081: routed jobs read their matrix.pool entry, no run-wide boolean"
     assert outputs["runner"] == "${{ steps.route.outputs.runner }}"
     assert "heavy_slots" not in outputs, "no slot count: a trusted run queues every job on the pool"
     run = _route()["run"]

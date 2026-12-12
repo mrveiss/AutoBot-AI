@@ -109,7 +109,9 @@ def test_summary_gates_are_found_and_gate_runner_is_hosted_exactly_when_runner_i
     assert _jobs()["changes"]["outputs"]["gate_runner"] == "${{ steps.route.outputs.gate_runner }}"
     route = next(st for st in _jobs()["changes"]["steps"] if st.get("id") == "route")["run"]
     lines = [line.strip() for line in route.splitlines()]
-    branch = lines.index("else")  # whole-line match: a word "else" in a comment or an echo is not the branch
+    # The trust branch, not the first whole-line `else` (the shard-route loop above it has its own, #23081).
+    opening = lines.index('if [ "${HEAVY}" = "true" ]; then')
+    branch = lines.index("else", opening)
     echo = "echo '{}' >> \"$GITHUB_OUTPUT\""
     routes = (("runner", '["self-hosted","autobot-heavy"]'), ("gate_runner", '["self-hosted","autobot-light"]'))
     for key, pooled in routes:

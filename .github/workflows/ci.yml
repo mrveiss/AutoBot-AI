@@ -98,8 +98,8 @@ jobs:
     # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
     # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job has no `needs`, so it cannot
-    # read `heavy_runner`; it admits only a dispatch the coordinator marked `ours` on a stack, and refuses
-    # every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. `heavy_runner` below re-checks
+    # read the route step's verdict; it admits only a dispatch the coordinator marked `ours` on a stack, and refuses
+    # every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. The route step below re-checks
     # a pull request's live author, so this pre-filter is never looser than it.
     runs-on: >-
       ${{ vars.HEAVY_RUNNER == 'on' &&
@@ -136,13 +136,13 @@ jobs:
       # #22843: a stack run is trusted by `is-pr != 'true'`: pr-context only lets a `stack/*` ref through, and
       # that branch is created by the coordinator from pull requests it already signed.
       trusted: ${{ steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true' || (github.ref == format('refs/heads/ci/pr-{0}', steps.pr.outputs.number) && github.sha == steps.pr.outputs.head-sha) }}
-      # heavy_runner / runner (#22910, #22975): ONE routing decision for every job of the run, made by the `route` step.
+      # runner (#22910, #22975): ONE routing decision for every job of the run, made by the `route` step.
       # A trusted run puts its jobs on the self-hosted `autobot-heavy` pool (the runners serialise them, which the
       # owner accepted), and nothing else does; python-shard and provision-packages route per entry instead
       # (#23081, below). `runner` is the JSON `runs-on` value (a direct job reads
       # `fromJSON(needs.changes.outputs.runner)`, a reusable workflow gets it as its `runner` input);
-      # `heavy_runner` is the same decision as a boolean.
-      heavy_runner: ${{ steps.route.outputs.heavy_runner }}
+      # The same decision as a boolean is each routed job's `matrix.pool` (#23081); no job reads a run-wide boolean, so
+      # none is published (filter_keys_are_unique_18208_test rejects an unread output).
       runner: ${{ steps.route.outputs.runner }}
       # #23074: the summary gates (a gate-verdict job) run on `autobot-light`, the SAME routing decision, so a
       # gate never queues behind a sibling stack's shards on the heavy pool. Hosted exactly when `runner` is.
@@ -271,11 +271,9 @@ jobs:
           provision="${pooled}${pooled:+${hosted:+,}}${hosted}"
           echo "provision_routes=[${provision}]" >> "$GITHUB_OUTPUT"
           if [ "${HEAVY}" = "true" ]; then
-            echo "heavy_runner=true" >> "$GITHUB_OUTPUT"
             echo 'runner=["self-hosted","autobot-heavy"]' >> "$GITHUB_OUTPUT"
             echo 'gate_runner=["self-hosted","autobot-light"]' >> "$GITHUB_OUTPUT"
           else
-            echo "heavy_runner=false" >> "$GITHUB_OUTPUT"
             echo 'runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
             echo 'gate_runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
           fi

@@ -87,9 +87,8 @@ def test_every_host_publish_step_is_gated_on_the_trusted_input() -> None:
 
 
 def _heavy_runner_expression() -> str:
-    """The trust expression (#22975: the `route` step's HEAVY env), which `heavy_runner` is the output of."""
+    """The trust expression (#22975: the `route` step's HEAVY env), which every `pool` route entry is derived from."""
     changes = yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"]["changes"]
-    assert changes["outputs"]["heavy_runner"] == "${{ steps.route.outputs.heavy_runner }}"
     route = next(s for s in changes["steps"] if s.get("id") == "route")
     return route["env"]["HEAVY"]
 
@@ -131,7 +130,7 @@ def test_every_caller_passes_the_same_trust_expression_and_nothing_else() -> Non
     passed = _trust_passed_to_the_action()
     assert passed, "the population (callers passing `trusted`) must not read as empty"
     assert _ROUTE_TRUST <= set(passed)
-    assert [p for p in passed if p not in _ROUTE_TRUST and p[2] != "${{ needs.changes.outputs.heavy_runner }}"] == []
+    assert [p for p in passed if p not in _ROUTE_TRUST] == []
 
 
 def test_the_script_header_states_the_publish_boundary_the_action_enforces() -> None:
