@@ -276,9 +276,11 @@ async def restore_hot_reload() -> None:
     With several workers only the one that wins the advisory lock below starts an observer, so one save is
     watched once; the lock dies with its process, so the next boot claims it again.
     """
-    if not hot_reload_allowed() or not _claim_watcher():
+    if not hot_reload_allowed():
         return
     try:
+        if not _claim_watcher():
+            return
         await hot_reload_manager.start()
         hot_reload_manager.register_chat_workflow_modules()
     except Exception as exc:

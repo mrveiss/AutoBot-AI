@@ -129,6 +129,20 @@ async def test_a_worker_that_does_not_win_the_lock_starts_no_watcher(monkeypatch
     assert fake.started == 0
 
 
+@pytest.mark.asyncio
+async def test_an_unexpected_lock_claim_error_is_logged_not_raised(monkeypatch):
+    _settings(monkeypatch, hot_reload=True, debug_mode=True)
+    fake = _FakeWatcher()
+    monkeypatch.setattr(hrm, "hot_reload_manager", fake)
+
+    def _broken_claim() -> bool:
+        raise RuntimeError("lock path lookup failed")
+
+    monkeypatch.setattr(hrm, "_claim_watcher", _broken_claim)
+    await hrm.restore_hot_reload()  # must not raise into startup
+    assert fake.started == 0
+
+
 def test_the_real_lock_is_won_by_one_handle_and_lost_by_the_other(tmp_path):
     path = tmp_path / "run" / "watcher.lock"
     first, second = [], []
