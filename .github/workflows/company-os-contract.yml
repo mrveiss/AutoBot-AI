@@ -16,19 +16,6 @@
 name: Company OS Contract Gate
 
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'autobot-backend/llc/**'
-      - 'autobot-backend/api/llc/**'
-      - 'autobot-backend/models/agent_org.py'
-      - 'autobot-frontend/src/views/llc/**'
-      - 'autobot-frontend/src/composables/llc/**'
-      - 'scripts/audit_api_wiring.py'
-      - 'scripts/audit_api_wiring_args.py'
-      - '.github/workflows/company-os-contract.yml'
-      - '.github/actions/free-disk-space/**'
-      - '.github/actions/install-ci-requirements/**'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -48,9 +35,8 @@ on:
         type: string
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
-  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
-  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -61,7 +47,16 @@ jobs:
   pr-context:
     name: pr-context
     if: ${{ inputs.pr_number != '' }}
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -70,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -81,7 +76,16 @@ jobs:
   company-os-wiring-audit:
     name: Company OS wiring audit
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -105,7 +109,16 @@ jobs:
   company-os-e2e:
     name: Company OS end-to-end
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
 
