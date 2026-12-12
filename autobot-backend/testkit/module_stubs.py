@@ -84,6 +84,15 @@ def _is_real_module(module: Any) -> bool:
     return isinstance(getattr(module, "__file__", None), str)
 
 
+def _package_attrs(root: str) -> dict:
+    """``{module name: its attributes now}`` for *root* and every loaded module under it (a shallow snapshot)."""
+    return {
+        key: dict(vars(mod))
+        for key, mod in list(sys.modules.items())
+        if (key == root or key.startswith(root + ".")) and hasattr(mod, "__dict__")
+    }
+
+
 class StubSet:
     """A group of module stubs owned by one conftest, with an honest lifecycle."""
 
@@ -249,12 +258,32 @@ class StubSet:
         nobody stubbed and are left alone.
         """
         before = set(sys.modules)
-        module = importlib.import_module(name)
         root = name.partition(".")[0]
+        attrs_before = _package_attrs(root)
+        module = importlib.import_module(name)
         for key in [k for k in sys.modules if k not in before and (k == root or k.startswith(root + "."))]:
             self._displaced.setdefault(key, _MISSING)
             self._owned[key] = sys.modules[key]
+            self._record_import_bind(key, before, attrs_before)
         return module
+
+    def _record_import_bind(self, key: str, before: set, attrs_before: dict) -> None:
+        """Remember the parent attribute the import machinery bound for a key we now own.
+
+        Importing ``pkg.leaf`` sets ``pkg.leaf`` as an attribute of an already
+        loaded ``pkg``. Popping the ``sys.modules`` key alone leaves that
+        attribute pointing at the module, so a later ``from pkg import leaf``
+        gets the stale copy. Only a parent that existed before the import needs
+        this: a parent we also own is discarded whole.
+
+        What the parent held under that name BEFORE the import (``attrs_before``)
+        is what restore puts back, for every key the import added. A transitive
+        ``import pkg.sibling`` rebinds ``pkg.sibling`` over a value it already held.
+        """
+        parent_name, _, leaf = key.rpartition(".")
+        if parent_name in before:
+            previous = attrs_before.get(parent_name, {}).get(leaf, _MISSING)
+            self._binds.append((sys.modules[parent_name], leaf, previous))
 
     def _bind_on_parent(self, name: str, module: types.ModuleType) -> None:
         """Rule 3 — make ``getattr(parent, leaf)`` work, so patch() can resolve."""
@@ -458,6 +487,33 @@ def make_pkg_stub(name: str, real_dir: Path | None = None) -> types.ModuleType:
     return mod
 
 
+class RealLoadError(ImportError):
+    """A module with a real source file failed to execute; naming it beats a MagicMock stand-in (#23065)."""
+
+
+# The ONLY third-party packages whose absence may degrade a real-load to a package stub (#23065).
+# Anything else that fails is a defect in the module or its environment and must surface by name.
+OPTIONAL_REAL_LOAD_DEPENDENCIES: frozenset[str] = frozenset()
+
+
+def _is_optional_dependency_gap(exc: BaseException) -> bool:
+    """True when *exc* is an ImportError for an allowlisted optional top-level package."""
+    missing = getattr(exc, "name", None) if isinstance(exc, ImportError) else None
+    return bool(missing) and missing.partition(".")[0] in OPTIONAL_REAL_LOAD_DEPENDENCIES
+
+
+def _stub_or_fail(name: str, path: Path, exc: Exception, previous: Any) -> None:
+    """Stub *name* for a missing file or allowlisted optional dependency; otherwise raise naming both (#23065)."""
+    if not path.is_file() or _is_optional_dependency_gap(exc):
+        sys.modules[name] = make_pkg_stub(name)
+        return
+    if previous is None:
+        sys.modules.pop(name, None)
+    else:
+        sys.modules[name] = previous
+    raise RealLoadError(f"real-load of {name!r} from {path} failed: {type(exc).__name__}: {exc}") from exc
+
+
 def real_load_and_bind(name: str, path: Path) -> None:
     """Real-load module *name* from *path*, overwriting any stub, and ALWAYS
     bind it as an attribute on its parent package module (#11661 — merged
@@ -468,8 +524,9 @@ def real_load_and_bind(name: str, path: Path) -> None:
     When ``pkg`` is a MagicMock package stub, its catch-all ``__getattr__``
     returns a mock singleton, so without the setattr patch() silently patches
     the wrong object while the real module's globals stay untouched (inert
-    patch).  Falls back to a package stub if the real file can't be loaded in
-    this environment.
+    patch).  Falls back to a package stub only when the file does not exist or
+    an allowlisted optional dependency is missing; any other failure raises
+    :class:`RealLoadError` naming the module (#23065).
     """
     # #12839: never re-execute a module that is ALREADY real-loaded from this
     # same file. Re-executing builds a second set of class objects and swaps
@@ -494,8 +551,8 @@ def real_load_and_bind(name: str, path: Path) -> None:
     sys.modules[name] = mod
     try:
         spec.loader.exec_module(mod)
-    except Exception:
-        sys.modules[name] = make_pkg_stub(name)
+    except Exception as exc:
+        _stub_or_fail(name, path, exc, _existing)
         return
     parent, _, child = name.rpartition(".")
     if parent and parent in sys.modules:
