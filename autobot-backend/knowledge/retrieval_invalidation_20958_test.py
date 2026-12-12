@@ -476,3 +476,14 @@ def test_the_docs_indexer_resolves_its_collection_only_through_resolve_collectio
     assert "resolve_collection" in callers["initialize"]
     assert not {n for n, c in callers.items() if "_resolve_collection" in c}, "a direct resolve bypasses the bump"
     assert {n for n, c in callers.items() if "_handle_dim_mismatch" in c} == {"_resolve_collection"}
+
+
+@pytest.mark.asyncio
+async def test_both_caches_delete_a_stale_entry_through_the_one_chroma_helper():
+    """``_delete_entry`` has one body: it deletes by id and swallows a ChromaDB failure (#22561)."""
+    for cache in (make_semantic_cache(), make_topic_cache()):
+        cache._collection = AsyncMock()
+        await cache._delete_entry("e1")
+        cache._collection.delete.assert_awaited_once_with(ids=["e1"])
+        cache._collection.delete.side_effect = RuntimeError("down")
+        await cache._delete_entry("e2")

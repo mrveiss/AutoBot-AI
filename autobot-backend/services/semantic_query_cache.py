@@ -51,6 +51,14 @@ _REDIS_DATABASE = "cache"
 _SCOPE_FIELD = "scope"  # ChromaDB metadata key holding the visibility scope of an entry (#16664)
 
 
+async def delete_chroma_entry(collection, entry_id: str) -> None:
+    """Remove a stale entry from a ChromaDB cache collection (shared with the topic retrieval cache)."""
+    try:
+        await collection.delete(ids=[entry_id])
+    except Exception as exc:
+        logger.debug("ChromaDB delete failed for %s: %s", entry_id, exc)
+
+
 @dataclass
 class SemanticCacheConfig:
     """Runtime-tunable knobs for the semantic query cache."""
@@ -378,10 +386,7 @@ class SemanticQueryCache(AsyncInitializable):
 
     async def _delete_entry(self, entry_id: str) -> None:
         """Remove a stale entry from ChromaDB."""
-        try:
-            await self._collection.delete(ids=[entry_id])
-        except Exception as exc:
-            logger.debug("ChromaDB delete failed for %s: %s", entry_id, exc)
+        await delete_chroma_entry(self._collection, entry_id)
 
     async def _maybe_evict(self) -> None:
         """Evict oldest entries when collection exceeds max size."""
