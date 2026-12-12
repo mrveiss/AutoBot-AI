@@ -144,7 +144,7 @@ def _llm_reply(usage: dict):
 
 async def _stored_metadata_via(entry, usage: dict) -> dict:
     """Run *entry* (``/chat`` or ``/chat/stream`` machinery) and return the metadata the reply was stored with."""
-    manager = AsyncMock()
+    manager = AsyncMock(get_session=AsyncMock(return_value={}))  # #20922: process_chat_message reads its thinking prefs
     llm = AsyncMock()
     llm.chat = AsyncMock(return_value=_llm_reply(usage))
     del llm.stream_response  # LLMService has none: /chat/stream falls back to process_chat_message
