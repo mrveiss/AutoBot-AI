@@ -582,6 +582,8 @@ jobs:
     # and the setup action skips apt and the actions/cache round-trip. On a hosted runner it fetches the .debs the
     # hosted shards -- every shard of an untrusted run, the overflow shards of a trusted one -- install offline.
     strategy:
+      # A hosted entry's failure must not cancel the pool entry: the gate would read a real red as cancelled.
+      fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.provision_routes) }}
     runs-on: ${{ matrix.runner }}

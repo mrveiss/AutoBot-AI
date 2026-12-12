@@ -5,8 +5,8 @@
 """The python-suite shards reach the self-hosted runner only on a trusted run (#22910).
 
 The repository is public, so code from a fork must never run on the self-hosted host. The
-shard job picks ``[self-hosted, autobot-heavy]`` only when ``changes.outputs.heavy_runner`` is
-``'true'``, and that output is true only for a push to main, a merge group or a dispatch, only
+shard job picks ``[self-hosted, autobot-heavy]`` only from a ``pool`` route entry (#23081), and the
+route step's trust expression behind it is true only for a push to main, a merge group or a dispatch, only
 while the repository variable ``HEAVY_RUNNER`` is ``on`` (the off switch), and never for a
 ``pull_request`` / ``pull_request_target`` event. Several runners share one host, so the Redis
 service must not claim a fixed host port there. EVERY other pooled job follows the one ``runner`` output (#22975, owner
