@@ -46,6 +46,7 @@ from autobot_memory_graph.owner_scope import OwnerScope, OwnerScopeRequired
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.scoping import Principal
 from autobot_shared.time_utils import utc_timestamp
 from autobot_shared.user_management.base_service import TenantContext
 from knowledge.root_read import is_superadmin_user
@@ -167,6 +168,25 @@ def _determine_overall_status(components: Dict[str, str]) -> str:
     return "unhealthy"
 
 
+async def _principal_then_release(tenant: TenantContext, session: AsyncSession, is_superadmin: bool) -> Principal:
+    """Resolve the KB principal, then hand the pooled connection back before any slow work (#22482).
+
+    The request-scoped session is only needed for the team-membership lookup. A superadmin root read
+    then waits on its durable audit insert (bounded by ``AUDIT_DURABLE_TIMEOUT_SECONDS``); closing the
+    session here keeps that wait from holding a pooled connection. The dependency's own commit and
+    close at response time are no-ops on the closed session.
+
+    The session is closed here, not scoped to a short-lived one, because ``get_tenant_context`` depends
+    on the same per-request-cached ``get_db_session``: dropping this route's ``Depends`` would still
+    hold the session until the response. The dependency's teardown commit on the closed session checks
+    out no connection.
+    """
+    try:
+        return await kb_principal_from_tenant(tenant, session, is_superadmin=is_superadmin)
+    finally:
+        await session.close()
+
+
 @router.post("/search", response_model=GraphRAGSearchResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -189,7 +209,7 @@ async def graph_rag_search(
     request_id = generate_request_id()
     owner = _owner_scope(tenant)  # outside the try: a 403 must not become a 500 (#18825)
     # #16664, #19007: what the caller may read; #19860: the superadmin from the verified role claim only
-    principal = await kb_principal_from_tenant(tenant, session, is_superadmin=is_superadmin_user(current_user))
+    principal = await _principal_then_release(tenant, session, is_superadmin_user(current_user))
 
     try:
         logger.info(
