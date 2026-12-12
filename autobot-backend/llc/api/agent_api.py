@@ -305,7 +305,6 @@ async def upload_work_product(body: WorkProduct, request: Request) -> Dict[str, 
         from fastapi import HTTPException as _HTTPException
 
         raise _HTTPException(status_code=422, detail=f"Unknown product type: {body.type!r}")
-
     svc = get_work_product_service()
     factory = get_async_session_factory()
     async with factory() as session:
@@ -320,6 +319,7 @@ async def upload_work_product(body: WorkProduct, request: Request) -> Dict[str, 
                 storage_path=body.storage_path,
                 url=body.url,
                 heartbeat_run_id=body.heartbeat_run_id,
+                actor_agent_id=agent_id,
             )
     return {"artifact_id": str(product.id), "recorded": True}
 

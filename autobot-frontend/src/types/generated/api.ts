@@ -2927,15 +2927,13 @@ export interface paths {
         put?: never;
         /**
          * Initialize Rbac Endpoint
-         * @description Initialize RBAC system via Ansible playbook (Issue #687).
+         * @description Initialize RBAC via the ``setup-rbac.yml`` Ansible playbook (Issue #687); requires admin:access.
          *
-         *     Triggers async Celery task to run setup-rbac.yml which creates:
-         *     - System permissions (23 permissions across 8 resources)
-         *     - System roles (admin, user, readonly, guest)
-         *     - Role-permission mappings
-         *     - Optional admin user
-         *
-         *     Requires admin:access permission.
+         *     The playbook (``autobot-slm-backend/ansible/playbooks/setup-rbac.yml``) runs on the SLM host against the SLM's
+         *     users database, in ``deploy-slm-manager.yml`` (tag ``rbac``). The Celery task queued here still raises
+         *     ``NotImplementedError`` pointing there (#729); it runs no playbook. The playbook creates the system
+         *     permissions (23 across 8 resources), system roles (admin, user, readonly, guest), role-permission mappings
+         *     and an optional admin user.
          *
          *     Returns:
          *         task_id: Celery task ID for status polling
@@ -3880,7 +3878,8 @@ export interface paths {
          * @description Create or update a user's provider credential.
          *
          *     The credential is stored encrypted with USER scope, accessible only by
-         *     the owner. If a credential for the provider already exists, it is updated.
+         *     the owner; an existing credential for the provider is updated. One audit event per write
+         *     through the canonical emitter: name, actor and operation, never the value (#22627).
          */
         post: operations["create_or_update_credential_api_user_provider_credentials_post"];
         delete?: never;
@@ -19917,6 +19916,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/internal/slm/legacy-email-approvals/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Legacy Email Approval
+         * @description The approval's status, action and listed SLM ids; 404 for an unknown approval.
+         */
+        get: operations["read_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/internal/slm/legacy-email-approvals/{approval_id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim Legacy Email Approval
+         * @description Spend an approved rewrite approval once: the first claim gets its fields, any other 409, unknown 404.
+         */
+        post: operations["claim_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__claim_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/env-copies-cleanup": {
         parameters: {
             query?: never;
@@ -23862,6 +23901,87 @@ export interface paths {
          *     Requires admin authentication.
          */
         post: operations["trigger_evolution_analysis_api_evolution_analyze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis History
+         * @description Newest-first stored analyses, from the per-record summaries (the snippet bodies are never loaded).
+         */
+        get: operations["get_analysis_history_api_code_intelligence_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/analysis/{analysis_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stored Analysis */
+        get: operations["get_stored_analysis_api_code_intelligence_analysis__analysis_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Stored Analysis */
+        delete: operations["delete_stored_analysis_api_code_intelligence_analysis__analysis_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis Trends
+         * @description Per-day mean quality and maintainability, and issue totals, over the last *days* days.
+         */
+        get: operations["get_analysis_trends_api_code_intelligence_trends_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare Analyses
+         * @description Compare the newest stored analyses of two different filenames.
+         *
+         *     Inline analyses sent without a filename are all stored as ``inline``, so ``inline`` resolves to only the
+         *     newest of them; equal ``file1`` and ``file2`` are rejected with 422 rather than compared with themselves.
+         */
+        post: operations["compare_analyses_api_code_intelligence_compare_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -59484,6 +59604,62 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AnalysisCompareDifferences */
+        AnalysisCompareDifferences: {
+            /** Added Lines */
+            added_lines: number;
+            /** Removed Lines */
+            removed_lines: number;
+            /** Modified Lines */
+            modified_lines: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * AnalysisCompareRequest
+         * @description Filenames, as ``compareCode`` sends them; each resolves to its newest stored analysis.
+         *
+         *     Inline analyses without a filename are all stored as ``inline``, so ``inline`` names only the newest of
+         *     them; comparing a file with itself would compare that record with itself, so equal names are a 422.
+         */
+        AnalysisCompareRequest: {
+            /** File1 */
+            file1: string;
+            /** File2 */
+            file2: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisCompareResponse */
+        AnalysisCompareResponse: {
+            /** File1 */
+            file1: string;
+            /** File2 */
+            file2: string;
+            /** Similarity Percent */
+            similarity_percent: number;
+            differences: components["schemas"]["AnalysisCompareDifferences"];
+            /** Quality Change */
+            quality_change: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisDeleteResponse */
+        AnalysisDeleteResponse: {
+            /** Status */
+            status: string;
+            /** Id */
+            id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisHistoryResponse */
+        AnalysisHistoryResponse: {
+            /** Analyses */
+            analyses: components["schemas"]["CodeAnalysisRecord"][];
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * AnalysisResponse
          * @description Response model for anti-pattern analysis.
@@ -59498,6 +59674,26 @@ export interface components {
             }[];
             /** Recommendations */
             recommendations: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisTrendPoint */
+        AnalysisTrendPoint: {
+            /** Date */
+            date: string;
+            /** Quality Score */
+            quality_score: number;
+            /** Health Score */
+            health_score: number;
+            /** Issues Count */
+            issues_count: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisTrendsResponse */
+        AnalysisTrendsResponse: {
+            /** Trends */
+            trends: components["schemas"]["AnalysisTrendPoint"][];
         } & {
             [key: string]: unknown;
         };
@@ -66368,6 +66564,50 @@ export interface components {
          * @enum {string}
          */
         CodeActionKind: "quickfix" | "refactor" | "refactor.extract" | "refactor.inline" | "refactor.rewrite" | "source" | "source.organizeImports" | "source.fixAll";
+        /**
+         * CodeAnalysisRecord
+         * @description One stored analysis; the frontend ``CodeAnalysisResult``.
+         */
+        CodeAnalysisRecord: {
+            /** Id */
+            id: string;
+            /**
+             * Code
+             * @default
+             */
+            code: string;
+            /**
+             * Language
+             * @default python
+             */
+            language: string;
+            /** Filename */
+            filename?: string | null;
+            /** Metrics */
+            metrics?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Quality Score
+             * @default 0
+             */
+            quality_score: number;
+            /** Issues */
+            issues?: {
+                [key: string]: unknown;
+            }[];
+            /** Suggestions */
+            suggestions?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Timestamp
+             * @default
+             */
+            timestamp: string;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * CodeAnalysisRequest
          * @description Code analysis request model
@@ -86011,6 +86251,23 @@ export interface components {
             source: string;
             /** Detail */
             detail: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * LegacyEmailApproval
+         * @description What the SLM needs to verify a rewrite request, and nothing more.
+         */
+        LegacyEmailApproval: {
+            /** Status */
+            status: string;
+            /** Action */
+            action?: string | null;
+            /**
+             * Slm Ids
+             * @default []
+             */
+            slm_ids: string[];
         } & {
             [key: string]: unknown;
         };
@@ -136604,6 +136861,72 @@ export interface operations {
             };
         };
     };
+    read_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyEmailApproval"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    claim_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__claim_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyEmailApproval"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     env_copies_status_api_admin_env_copies_cleanup_get: {
         parameters: {
             query?: never;
@@ -141712,6 +142035,163 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvolutionAnalysisResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_analysis_history_api_code_intelligence_history_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisHistoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stored_analysis_api_code_intelligence_analysis__analysis_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeAnalysisRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_stored_analysis_api_code_intelligence_analysis__analysis_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_analysis_trends_api_code_intelligence_trends_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisTrendsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_analyses_api_code_intelligence_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalysisCompareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisCompareResponse"];
                 };
             };
             /** @description Validation Error */

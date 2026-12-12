@@ -111,7 +111,7 @@ class TestRateLimiterWiring:
         mock_http_response.__aenter__ = AsyncMock(return_value=mock_http_response)
         mock_http_response.__aexit__ = AsyncMock()
         mock_http_client = MagicMock()
-        mock_http_client.get = AsyncMock(return_value=mock_http_response)
+        mock_http_client.tracked_request = MagicMock(return_value=mock_http_response)
 
         with patch.object(client, "_http_client", mock_http_client):
             await client.check_url("https://example.com")
@@ -132,7 +132,7 @@ class TestRateLimiterWiring:
         mock_http_response.__aenter__ = AsyncMock(return_value=mock_http_response)
         mock_http_response.__aexit__ = AsyncMock()
         mock_http_client = MagicMock()
-        mock_http_client.get = AsyncMock(return_value=mock_http_response)
+        mock_http_client.tracked_request = MagicMock(return_value=mock_http_response)
 
         with patch.object(client, "_http_client", mock_http_client):
             await client.check_domain("https://example.com")
@@ -282,7 +282,7 @@ class TestVirusTotalClient:
         mock_http_response.__aexit__ = AsyncMock()
 
         mock_http_client = MagicMock()
-        mock_http_client.get = AsyncMock(return_value=mock_http_response)
+        mock_http_client.tracked_request = MagicMock(return_value=mock_http_response)
 
         with patch.object(client, "_http_client", mock_http_client):
             result = await client.check_url("https://example.com")
@@ -304,7 +304,7 @@ class TestVirusTotalClient:
         mock_http_response.__aexit__ = AsyncMock()
 
         mock_http_client = MagicMock()
-        mock_http_client.get = AsyncMock(return_value=mock_http_response)
+        mock_http_client.tracked_request = MagicMock(return_value=mock_http_response)
 
         with patch.object(client, "_http_client", mock_http_client):
             result = await client.check_url("https://example.com")

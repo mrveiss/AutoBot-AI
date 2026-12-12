@@ -22,18 +22,6 @@
 name: mcp-dxt-pack
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'autobot-infrastructure/shared/mcp/tools/context7/package.json'
-      - 'autobot-infrastructure/shared/mcp/tools/context7/bun.lock'
-      - 'autobot-infrastructure/shared/mcp/tools/context7/tsconfig.json'
-      - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/pack-dxt.sh'
-      - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/install-bun.sh'
-      - 'autobot-infrastructure/shared/mcp/tools/context7/Dockerfile'
-      - 'autobot-infrastructure/shared/mcp/tools/context7/dxt/**'
-      - 'autobot-infrastructure/shared/mcp/tools/context7/src/**'
-      - '.github/workflows/mcp-dxt-pack.yml'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -55,9 +43,8 @@ run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inp
 # A superseded run is work nothing will read (#14434); only a dispatched pull-request run is cancelled, so each merge
 # does not cancel the previous merge's verification (#13432).
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
-  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
-  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -72,7 +59,16 @@ jobs:
   pr-context:
     name: pr-context
     if: ${{ inputs.pr_number != '' }}
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -81,7 +77,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -92,7 +88,16 @@ jobs:
   build:
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     name: A clean checkout packs dxt/context7.dxt and leaves the tree unchanged
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -130,7 +135,16 @@ jobs:
 
   failure-restore:
     name: A failing pack step leaves manifest.json and .dxtignore in dxt/
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -195,7 +209,16 @@ jobs:
   image:
     # #22907: no other job builds the Dockerfile, so lock or Dockerfile drift was invisible.
     name: The Docker image installs the locked versions and serves /ping
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -247,10 +270,17 @@ jobs:
           fi
       - name: The default command serves /ping
         run: |
-          docker run --detach --name context7-ci --publish 8080:8080 "$IMAGE"
+          # #22910: a free loopback host port (no fixed 8080 two runners could collide on), read back from docker.
+          # The name is unique per run and attempt; a leftover of a cancelled earlier run is removed first, and a trap
+          # removes the container however this step ends.
+          name="context7-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker rm -f "${name}" >/dev/null 2>&1 || true
+          trap 'docker rm -f "${name}" >/dev/null 2>&1 || true' EXIT
+          docker run --detach --name "${name}" --publish 127.0.0.1::8080 "$IMAGE"
+          port="$(docker port "${name}" 8080/tcp | head -n1 | sed 's/.*://')"
           for _ in $(seq 1 30); do
-            if [ "$(curl -fsS http://localhost:8080/ping 2>/dev/null)" = pong ]; then echo "pong"; docker rm -f context7-ci >/dev/null; exit 0; fi
+            if [ "$(curl -fsS "http://127.0.0.1:${port}/ping" 2>/dev/null)" = pong ]; then echo "pong"; exit 0; fi
             sleep 1
           done
-          echo "::error::no pong from /ping within 30s"; docker logs context7-ci || true; docker rm -f context7-ci >/dev/null || true
+          echo "::error::no pong from /ping within 30s"; docker logs "${name}" || true
           exit 1

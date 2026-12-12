@@ -24,7 +24,7 @@ actionlint:
   - 'repo_tests/pr_workflows_are_dispatch_only_test.py'
   - 'repo_tests/pr_event_fields_are_gone_test.py'
   - 'repo_tests/pr_dispatch_contract_test.py'
-  - 'repo_tests/satellite_filter_covers_push_paths_test.py'  # #22841
+  - 'repo_tests/no_ci_on_push_to_main_test.py'  # no check listens to a push to main
   - 'repo_tests/comment_line_number_citations_test.py'  # #20825
   - 'repo_tests/python_version_declaration_drift_test.py'  # #20825
   - 'repo_tests/workflow_rc_capture_test.py'  # #20825
@@ -35,6 +35,8 @@ actionlint:
   - 'repo_tests/ci_shared_suite_venv_is_never_mutated_test.py'  # #22943
   - 'repo_tests/ci_venv_cache_trust_boundary_test.py'  # #22944
   - 'repo_tests/ci_download_caches_22924_test.py'  # #22948: the download-cache guard runs from here
+  - 'repo_tests/ci_sidepiece_every_job_22975_test.py'  # #22975: the sidepiece-trust guard runs from here
+  - 'repo_tests/ci_trusted_sidepiece_all_workflows_test.py'  # #22975: the trusted-sidepiece guard runs from here
   - 'scripts/lib/gh_retry.py'  # #22830: the helper that guard holds the workflow-run scripts to
 ansible-file-references:
   - '**/ansible/**/*.yml'
@@ -135,6 +137,33 @@ constraint-drift:
   - 'scripts/check_constraint_drift.py'
   - 'scripts/check_websockets_cap.py'
   - '.github/workflows/constraint-drift.yml'
+coverage:
+  # #22910: the nightly-only workflow lost its push trigger; a stack that touches what it measures (`--cov=`) or the
+  # trees whose tests it runs (the roots of its two pytest invocations) runs the threshold (`fail_under` in
+  # .coveragerc) and the upload.
+  - 'autobot-backend/**'
+  - 'autobot_shared/**'
+  - 'autobot-slm-backend/**'
+  - 'autobot-tts-worker/**'
+  - 'libs/**'
+  - 'plugins/core-plugins/**'
+  - 'repo_tests/**'
+  - 'tools/**'
+  - 'scripts/**'
+  - 'pipeline-scripts/**'
+  - '.claude/skills/claims-audit/**'
+  - 'autobot-infrastructure/shared/scripts/hooks/**'
+  - 'autobot-infrastructure/shared/scripts/monitoring/**'
+  - 'autobot-infrastructure/shared/tests/**'
+  - '.coveragerc'
+  - 'pytest.ini'
+  - 'requirements*.txt'
+  - 'constraints/**'
+  - '.test_durations'
+  - '.test_durations_slm'
+  - '.github/workflows/coverage.yml'
+  - '.github/actions/setup-python-suite/**'
+  - '.github/actions/restore-test-durations/**'
 docs-liquid-tags:
   - 'docs/**/*.md'
   - 'docs/_config.yml'
@@ -301,6 +330,9 @@ phase_validation:
   - 'tools/lint/**'
   - '.github/workflows/phase_validation.yml'
   - '.github/actions/setup-python-suite/ci-config.yaml'
+ratchet-base-guard:
+  # #22910: a whole-tree invariant is never path-filtered; every stack gets the tree-wide audit.
+  - '**'
 slm-migration-gate:
   - 'autobot-slm-backend/migrations/**'
   - 'autobot-slm-backend/models/database.py'
