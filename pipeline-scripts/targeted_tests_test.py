@@ -119,7 +119,7 @@ def test_a_broken_step_with_no_failing_ids_is_named_and_turns_the_verdict_red() 
     sel = {"python": ["a_test.py"], "frontend": {}}
     result = tt.build_result("7", "abc", sel, [], ["pytest-backend: exit 2"])
     assert result["verdict"] == "fail" and result["failed"] == ["pytest-backend: exit 2"]
-    assert set(result) == {"pr", "head_sha", "selected", "failed", "verdict", "notes"}
+    assert set(result) == {"pr", "head_sha", "selected", "failed", "verdict", "notes", "steps"}
 
 
 def test_the_verdict_command_writes_the_result_and_exits_red(tmp_path: Path) -> None:
@@ -186,7 +186,18 @@ def test_every_selected_test_deselected_by_the_marker_is_a_distinct_note(tmp_pat
     sel = {"python": ["a_test.py"], "frontend": {}}
     result = run_verdict(tmp_path, sel, "--pytest-log", f"pytest-backend={log}", "--rc", "pytest-backend=5")
     note = "pytest-backend: every selected test was deselected by -m"
-    assert result["verdict"] == "pass" and result["notes"] == [note]
+    assert result["verdict"] == "nothing-to-check" and result["notes"] == [note], "nothing ran: not a pass"
+
+
+def test_all_deselected_pytest_beside_a_vitest_that_ran_keeps_pass_with_the_note(tmp_path: Path) -> None:
+    log = tmp_path / "b.log"
+    log.write_text("1 deselected, 1 warning in 0.00s\n", encoding="utf-8")
+    sel = {"python": ["a_test.py"], "frontend": {"autobot-frontend": ["src/a.ts"]}}
+    pytest_args = ("--pytest-log", f"pytest-backend={log}", "--rc", "pytest-backend=5")
+    result = run_verdict(tmp_path, sel, *pytest_args, "--rc", "vitest-autobot-frontend=0")
+    assert result["verdict"] == "pass" and result["notes"] == [
+        "pytest-backend: every selected test was deselected by -m"
+    ]
 
 
 def test_vitest_report_is_parsed_through_the_verdict_command(tmp_path: Path) -> None:
@@ -306,21 +317,60 @@ def test_a_shared_module_reaches_both_backends_tests() -> None:
     assert found == ["autobot-slm-backend/tests/test_shared.py"]
 
 
-def test_a_selection_over_the_cap_runs_nothing_and_is_the_too_broad_verdict_with_the_count(tmp_path: Path) -> None:
+def test_a_backend_selection_over_the_cap_is_dropped_and_too_broad_but_the_frontend_still_runs(tmp_path: Path) -> None:
     many = {f"t/test_{i}.py": "from services.chat import x\n" for i in range(5)}
     changed = ["autobot-backend/services/chat.py", "autobot-frontend/src/a.ts"]
     sel = tt.select(changed, lambda p: True, "/w", many, ROOTS, cap=3)
-    assert sel == {"python": [], "frontend": {}, "too_broad": {"python": 5, "cap": 3}}
-    result = run_verdict(tmp_path, sel)
-    assert result["verdict"] == "too-broad" and result["code"] == 0 and result["failed"] == []
-    assert result["selected"]["too_broad"] == {"python": 5, "cap": 3}
-    assert "too-broad" in tt.GREEN_VERDICTS and tt.verdict_of(sel, [], []) != "pass"
+    assert sel == {
+        "python": [],
+        "frontend": {"autobot-frontend": ["src/a.ts"]},
+        "too_broad": {"backend": {"count": 5, "cap": 3}},
+    }
+    assert tt.required_steps(sel) == ["vitest-autobot-frontend"] and not tt.is_empty(sel)
+    passing = run_verdict(tmp_path, sel, "--rc", "vitest-autobot-frontend=0")
+    assert passing["verdict"] == "too-broad" and passing["code"] == 0 and passing["failed"] == []
+    assert passing["selected"]["too_broad"] == {"backend": {"count": 5, "cap": 3}}
+    assert passing["steps"] == {"vitest-autobot-frontend": "0"}, "the frontend result is in the artifact"
+    assert "too-broad" in tt.GREEN_VERDICTS and passing["verdict"] != "pass"
 
 
-def test_the_cap_is_an_env_backed_module_constant_with_a_default_of_150() -> None:
-    assert isinstance(tt.MAX_SELECTED_TESTS, int) and tt.MAX_SELECTED_TESTS > 0
-    source = Path(tt.__file__).read_text(encoding="utf-8")
-    assert 'os.environ.get("PR_PRECHECK_MAX_TESTS", "150")' in source
+def test_a_failing_vitest_beside_a_too_broad_python_part_is_a_fail(tmp_path: Path) -> None:
+    broad = {"backend": {"count": 9, "cap": 3}}
+    sel = {"python": [], "frontend": {"autobot-frontend": ["src/a.ts"]}, "too_broad": broad}
+    result = run_verdict(tmp_path, sel, "--rc", "vitest-autobot-frontend=1")
+    assert result["verdict"] == "fail" and result["code"] == 1
+
+
+def test_the_slm_part_has_its_own_cap_and_the_backend_part_still_runs() -> None:
+    tests = {f"autobot-slm-backend/tests/test_{i}.py": "from services.chat import x\n" for i in range(5)}
+    tests["autobot-backend/tests/test_b.py"] = "from services.chat import x\n"
+    changed = ["autobot-slm-backend/services/chat.py", "autobot-backend/services/chat.py"]
+    sel = tt.select(changed, lambda p: True, "/w", tests, SLM_ROOTS, cap=10, slm_cap=3)
+    assert sel["python"] == ["autobot-backend/tests/test_b.py"]
+    assert sel["too_broad"] == {"slm": {"count": 5, "cap": 3}}
+
+
+def test_the_caps_are_env_backed_with_defaults_150_and_40(monkeypatch) -> None:
+    assert (tt.DEFAULT_MAX_TESTS, tt.DEFAULT_MAX_SLM_TESTS) == (150, 40)
+    assert (tt.ENV_MAX_TESTS, tt.ENV_MAX_SLM_TESTS) == ("PR_PRECHECK_MAX_TESTS", "PR_PRECHECK_MAX_SLM_TESTS")
+    monkeypatch.delenv("PR_PRECHECK_MAX_TESTS", raising=False)
+    assert tt.env_cap(tt.ENV_MAX_TESTS, tt.DEFAULT_MAX_TESTS) == 150
+    monkeypatch.setenv("PR_PRECHECK_MAX_TESTS", "7")
+    assert tt.env_cap(tt.ENV_MAX_TESTS, tt.DEFAULT_MAX_TESTS) == 7
+
+
+def test_a_malformed_cap_fails_select_loudly_naming_the_variable(monkeypatch, capsys, tmp_path: Path) -> None:
+    for value in ("many", "0", "-3"):
+        monkeypatch.setenv("PR_PRECHECK_MAX_SLM_TESTS", value)
+        code = tt.main(["select", "--base", "a", "--head", "b", "--out", str(tmp_path / "s.json")])
+        out = capsys.readouterr().out
+        assert code == 1 and "PR_PRECHECK_MAX_SLM_TESTS" in out and "::error" in out
+
+
+def test_from_import_as_emits_only_the_imported_name_not_the_alias() -> None:
+    names = tt.imported_names("from a.b import d as e\nfrom a.b import (x as y, z)\n")
+    assert {"a.b", "a.b.d", "a.b.x", "a.b.z"} <= names
+    assert not {"a.b.e", "a.b.as", "a.b.y"} & names
 
 
 def test_a_parenthesised_multi_line_import_is_joined_before_matching() -> None:

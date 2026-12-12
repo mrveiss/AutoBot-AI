@@ -27,7 +27,8 @@ Selection (stdlib only, so a bare interpreter can run it):
 
 Subcommands: ``select`` (changed files -> selection JSON) and ``verdict`` (selection + run outputs -> the
 ``pr-precheck-result`` JSON, verdict ``pass`` | ``fail`` | ``conflict`` | ``nothing-to-check`` | ``too-broad``).
-An empty selection is ``nothing-to-check`` and one over ``MAX_SELECTED_TESTS`` is ``too-broad`` (nothing runs): both
+An empty selection is ``nothing-to-check`` and one over a pytest session's cap (``PR_PRECHECK_MAX_TESTS``,
+``PR_PRECHECK_MAX_SLM_TESTS``) is ``too-broad`` (that part does not run): both
 said loudly, neither a pass.
 """
 
@@ -55,10 +56,26 @@ GUARD_TESTS = (
     ("pipeline-scripts/preboard_guard_lane_skips.py", "repo_tests/preboard_guard_lane_21359_test.py"),
     ("*_test.py", "repo_tests/preboard_guard_lane_21359_test.py"),
 )
-#: The most test files a selection may name (env-backed, #23083). Over it NOTHING runs and the verdict is ``too-broad``:
-#: a hub module (a config or auth helper) selects hundreds of tests, which no pre-check bounded to minutes can run.
-MAX_SELECTED_TESTS = int(os.environ.get("PR_PRECHECK_MAX_TESTS", "150"))
+#: The most test files each pytest session may name (env-backed, #23083): the backend session and the SLM session have
+#: budgets of their own. Over its cap that part is NOT run and the verdict is ``too-broad`` (a hub module, such as
+#: a config or auth helper, selects hundreds of tests, which no pre-check bounded to minutes can run). The frontend
+#: selection is independent and still runs. Read at ``select`` time by ``env_cap``, so a malformed value is a loud
+#: ``select`` failure naming the variable, not a traceback at import.
+ENV_MAX_TESTS, DEFAULT_MAX_TESTS = "PR_PRECHECK_MAX_TESTS", 150
+ENV_MAX_SLM_TESTS, DEFAULT_MAX_SLM_TESTS = "PR_PRECHECK_MAX_SLM_TESTS", 40
 FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+)")
+
+
+def env_cap(name: str, default: int) -> int:
+    """A positive integer from the environment variable ``name``; a malformed value raises ``ValueError`` naming it."""
+    raw = os.environ.get(name, str(default))
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ValueError(f"{name} must be a positive integer, got {raw!r}")
+    return value
 
 
 def is_test_file(path: str) -> bool:
@@ -107,18 +124,23 @@ def select(
     root: str = "",
     tests: Optional[Mapping[str, str]] = None,
     roots: Sequence[str] = (".",),
-    cap: int = MAX_SELECTED_TESTS,
+    cap: int = DEFAULT_MAX_TESTS,
+    slm_cap: int = DEFAULT_MAX_SLM_TESTS,
 ) -> Dict[str, object]:
     """The selection for a list of changed paths. ``exists`` answers whether a repo-relative path is a file.
 
     ``tests`` maps every test file's path to its text (enables the importers rule); ``roots`` are pytest's pythonpath.
-    Over ``cap`` python test files nothing is selected and ``too_broad`` records the count: the list is never cut.
+    A pytest part (backend, SLM) over its cap is dropped and recorded in ``too_broad`` with its count and cap; the list
+    is never cut and the frontend selection is unaffected.
     """
     found = python_candidates(changed) + (importer_tests(changed, tests, roots) if tests else [])
-    python = [p for p in dict.fromkeys(found) if exists(p)]
-    if len(python) > cap:
-        return {"python": [], "frontend": {}, "too_broad": {"python": len(python), "cap": cap}}
-    return {"python": python, "frontend": frontend_targets(changed, root)}
+    parts = split_python([p for p in dict.fromkeys(found) if exists(p)])
+    over = {k: {"count": len(parts[k]), "cap": c} for k, c in (("backend", cap), ("slm", slm_cap)) if len(parts[k]) > c}
+    python = [p for kind in ("backend", "slm") if kind not in over for p in parts[kind]]
+    selection: Dict[str, object] = {"python": python, "frontend": frontend_targets(changed, root)}
+    if over:
+        selection["too_broad"] = over
+    return selection
 
 
 _IMPORT_FROM = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+(.*)$")
@@ -154,6 +176,12 @@ def _joined(text: str) -> str:
     return re.sub(r"(^[ \t]*from\s+[\w.]+\s+import\s*\()([^)]*)\)", one, text, flags=re.MULTILINE)
 
 
+def _from_names(rest: str) -> List[str]:
+    """Names of a ``from m import <rest>``: the token before any ``as``, so ``d as e`` yields ``d`` only."""
+    parts = re.split(r"[,()]", rest.split("#")[0])
+    return [t[0] for t in (part.split() for part in parts) if t and t[0].isidentifier()]
+
+
 def imported_names(text: str) -> Set[str]:
     """Every module a file imports, plus ``<pkg>.<name>`` for each name of a ``from <pkg> import <name>``."""
     out: Set[str] = set()
@@ -162,7 +190,7 @@ def imported_names(text: str) -> Set[str]:
         if found:
             module, rest = found.groups()
             out.add(module)
-            out.update(f"{module}.{name}" for name in re.findall(r"[A-Za-z_]\w*", rest.split("#")[0]))
+            out.update(f"{module}.{n}" for n in _from_names(rest))
             continue
         plain = _IMPORT_PLAIN.match(line)
         if plain:
@@ -234,9 +262,9 @@ def vitest_failures(report: dict, package: str) -> List[str]:
 #: no usable ref although mergeable was not false (``infra``: GitHub or the fetch, not the pull request).
 MERGE_STATES = ("ok", "conflict", "stale", "infra")
 MERGE_FAILED = {"conflict": "merge: conflict", "stale": "merge: stale", "infra": "merge: ref unavailable"}
-#: The verdicts that leave the job green. ``nothing-to-check`` (nothing was selected) and ``too-broad`` (more test files
-#: than ``MAX_SELECTED_TESTS``, so none ran) are NOT a pass: the pull request is UNCHECKED; a consumer must treat both
-#: so. ``fail`` and ``conflict`` fail the job.
+#: The verdicts that leave the job green. ``nothing-to-check`` (nothing was selected, or everything was deselected so
+#: nothing ran) and ``too-broad`` (a pytest session's selection is over its cap, so that part did not run) are NOT a
+#: pass: the pull request is UNCHECKED; a consumer must treat both so. ``fail`` and ``conflict`` fail the job.
 GREEN_VERDICTS = ("pass", "nothing-to-check", "too-broad")
 NO_TESTS_RAN = re.compile(r"\bno tests ran\b")
 SUMMARY_LINE = re.compile(r"\bin \d+(\.\d+)?s\b")
@@ -246,7 +274,11 @@ FAILED_SETUP = ("failure", "cancelled")
 
 
 def verdict_of(
-    selection: Dict[str, object], failed: Sequence[str], broken_steps: Sequence[str], merge_state: str = "ok"
+    selection: Dict[str, object],
+    failed: Sequence[str],
+    broken_steps: Sequence[str],
+    merge_state: str = "ok",
+    nothing_ran: bool = False,
 ) -> str:
     if merge_state == "conflict":
         return "conflict"
@@ -254,7 +286,7 @@ def verdict_of(
         return "fail"
     if selection.get("too_broad"):
         return "too-broad"
-    return "nothing-to-check" if is_empty(selection) else "pass"
+    return "nothing-to-check" if is_empty(selection) or nothing_ran else "pass"
 
 
 def build_result(
@@ -265,12 +297,15 @@ def build_result(
     broken: List[str],
     merge_state: str = "ok",
     notes: Sequence[str] = (),
+    steps: Optional[Dict[str, str]] = None,
+    nothing_ran: bool = False,
 ) -> dict:
     """The ``pr-precheck-result`` document stack-land reads (dev-skills #178).
 
     A step that exited non-zero with no failing node id, or never reported, is named in ``failed`` (``<step>: exit
     <rc>``, ``<step>: did not run``), so a red run never reads as an empty failure list. ``notes`` hold facts that
-    are not failures. ``verdict`` is ``pass``, ``fail``, ``conflict``, ``nothing-to-check`` or ``too-broad`` (the last
+    are not failures; ``steps`` maps each run step to its exit code (the frontend result among them, also when python
+    was too broad). ``verdict`` is ``pass``, ``fail``, ``conflict``, ``nothing-to-check`` or ``too-broad`` (the last
     two are NOT a pass: unchecked).
     """
     if merge_state != "ok":
@@ -280,8 +315,9 @@ def build_result(
         "head_sha": head_sha,
         "selected": selection,
         "failed": failed + broken,
-        "verdict": verdict_of(selection, failed, broken, merge_state),
+        "verdict": verdict_of(selection, failed, broken, merge_state, nothing_ran),
         "notes": list(notes),
+        "steps": dict(steps or {}),
     }
 
 
@@ -313,11 +349,16 @@ def _labelled(items: Optional[Iterable[str]]) -> Dict[str, str]:
 
 
 def cmd_select(args: argparse.Namespace) -> int:
+    try:
+        cap, slm_cap = env_cap(ENV_MAX_TESTS, DEFAULT_MAX_TESTS), env_cap(ENV_MAX_SLM_TESTS, DEFAULT_MAX_SLM_TESTS)
+    except ValueError as error:
+        sys.stdout.write(f"::error title=select::{error}\n")
+        return 1
     changed = changed_files(args.base, args.head)
     ini = Path("pytest.ini")
     roots = pythonpath_roots(ini.read_text(encoding="utf-8")) if ini.is_file() else ["."]
     roots += [SLM_BACKEND_DIR] * (SLM_BACKEND_DIR not in roots)  # the SLM session's root; not on pytest.ini's path
-    selection = select(changed, lambda p: Path(p).is_file(), str(Path.cwd()), load_tests(), roots)
+    selection = select(changed, lambda p: Path(p).is_file(), str(Path.cwd()), load_tests(), roots, cap, slm_cap)
     python: List[str] = selection["python"]  # type: ignore[assignment]
     Path(args.out).write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
     for kind, files in split_python(python).items():
@@ -325,7 +366,7 @@ def cmd_select(args: argparse.Namespace) -> int:
     sys.stdout.write(f"{len(changed)} changed file(s); selected {len(python)} python test file(s)\n")
     sys.stdout.write(f"frontend packages: {sorted(selection['frontend'])}\n")  # type: ignore[call-overload]
     if selection.get("too_broad"):
-        sys.stdout.write(f"TOO BROAD: {selection['too_broad']}; nothing runs. NOT a pass: the PR is unchecked.\n")
+        sys.stdout.write(f"TOO BROAD: {selection['too_broad']}; those parts do not run. NOT a pass: PR unchecked.\n")
     elif is_empty(selection):
         sys.stdout.write("NOTHING TO CHECK: no changed file selects a test. This is NOT a pass: the PR is unchecked.\n")
     return 0
@@ -364,15 +405,20 @@ def classify_step(step: str, code: str, log: str, ids: Sequence[str]) -> Tuple[O
 
 def step_problems(
     selection: Dict[str, object], rcs: Dict[str, str], logs: Dict[str, str], ids: Dict[str, List[str]]
-) -> Tuple[List[str], List[str]]:
-    """``(broken, notes)``: a required step with no exit code did not run (a vacuous green otherwise)."""
+) -> Tuple[List[str], List[str], Set[str]]:
+    """``(broken, notes, no_op)``: a required step with no exit code did not run (a vacuous green otherwise).
+
+    ``no_op`` holds the steps that ran nothing (pytest deselected or collected nothing)."""
     broken = [f"{step}: did not run" for step in required_steps(selection) if step not in rcs]
     notes: List[str] = []
+    no_op: Set[str] = set()
     for step, code in rcs.items():
         bad, note = classify_step(step, code, _read_log(logs.get(step)), ids.get(step, []))
         broken += [bad] if bad else []
         notes += [note] if note else []
-    return broken, notes
+        if note:
+            no_op.add(step)
+    return broken, notes, no_op
 
 
 def cmd_verdict(args: argparse.Namespace) -> int:
@@ -383,11 +429,14 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     ids = {step: pytest_failures(_read_log(path)) for step, path in logs.items()}
     for pkg, path in _labelled(args.vitest_json).items():
         ids[f"vitest-{pkg}"] = vitest_failures(_read_json(path), pkg)
-    broken, notes = step_problems(selection, _labelled(args.rc), logs, ids)
+    rcs = _labelled(args.rc)
+    broken, notes, no_op = step_problems(selection, rcs, logs, ids)
+    required = required_steps(selection)
+    nothing_ran = bool(required) and all(step in no_op for step in required)
     broken = missing + broken
     broken += [f"setup {n}: {o}" for n, o in _labelled(args.setup_outcome).items() if o in FAILED_SETUP]
     failed = sorted({i for found in ids.values() for i in found})
-    result = build_result(args.pr, args.head_sha, selection, failed, broken, args.merge_state, notes)
+    result = build_result(args.pr, args.head_sha, selection, failed, broken, args.merge_state, notes, rcs, nothing_ran)
     Path(args.out).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     sys.stdout.write(f"verdict: {result['verdict']}; failed: {len(result['failed'])}\n")
     return 0 if result["verdict"] in GREEN_VERDICTS else 1

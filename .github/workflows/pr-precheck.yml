@@ -8,10 +8,11 @@
 # The tests run on the PR MERGED onto main (GitHub's merge ref, second parent pinned to `head_sha`); a PR that does not
 # merge gets the verdict `conflict`.
 #
-# A `nothing-to-check` verdict (the PR changes no file that selects a test) and a `too-broad` one (the selection names more
-# test files than PR_PRECHECK_MAX_TESTS, default 150, so NOTHING runs; the count is in the artifact) are NOT a pass: the job
-# is green but the PR is UNCHECKED, and the artifact never says `pass` for either; a consumer (stack-land) must treat both
-# as unchecked.
+# A `nothing-to-check` verdict (the PR changes no file that selects a test, or every selected test was deselected by `-m`
+# so nothing ran) and a `too-broad` one (a pytest session's selection is over PR_PRECHECK_MAX_TESTS, default 150, or
+# PR_PRECHECK_MAX_SLM_TESTS for the SLM session, default 40: that part does not run, the frontend part still does; the
+# count is in the artifact) are NOT a pass: the job is green but the PR is UNCHECKED, and the artifact never says `pass`
+# for either; a consumer (stack-land) must treat both as unchecked.
 #
 # Trust: like ci.yml, the setup actions and scripts run from the checked-out tree, which after the merge-ref checkout is
 # the PR's own. Trust is therefore the same as ci.yml's (a same-repository head, or a fork head the coordinator mirrored
