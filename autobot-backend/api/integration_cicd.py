@@ -7,8 +7,9 @@
 
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
+from api.integration_credential_headers import HEADER_CREDENTIALS
 from api.schemas_code import (
     CICDConnectionTestResponse,
     CICDPipelineLogsResponse,
@@ -114,7 +115,7 @@ async def list_providers() -> List[CICDProviderInfo]:
 async def list_pipelines(
     provider: CICDProvider,
     base_url: str = Query(..., description="CI/CD service base URL"),
-    credentials: str = Query(..., description="JSON-encoded credentials"),
+    credentials: str = Header(..., alias=HEADER_CREDENTIALS, description="JSON-encoded credentials"),
     project_id: str | None = Query(None, description="Project/job identifier"),
 ) -> Dict[str, Any]:
     """List pipelines or jobs for a provider.
@@ -159,7 +160,7 @@ async def get_pipeline_status(
     provider: CICDProvider,
     pipeline_id: str,
     base_url: str = Query(..., description="CI/CD service base URL"),
-    credentials: str = Query(..., description="JSON-encoded credentials"),
+    credentials: str = Header(..., alias=HEADER_CREDENTIALS, description="JSON-encoded credentials"),
     job_name: str | None = Query(None, description="Job name (Jenkins only)"),
     project_id: str | None = Query(None, description="Project ID (GitLab only)"),
 ) -> Dict[str, Any]:
@@ -203,7 +204,7 @@ async def trigger_pipeline(
     pipeline_id: str,
     request: PipelineTriggerRequest,
     base_url: str = Query(..., description="CI/CD service base URL"),
-    credentials: str = Query(..., description="JSON-encoded credentials"),
+    credentials: str = Header(..., alias=HEADER_CREDENTIALS, description="JSON-encoded credentials"),
     project_id: str | None = Query(None, description="Project ID (GitLab only)"),
 ) -> Dict[str, Any]:
     """Trigger a pipeline or build.
@@ -246,7 +247,7 @@ async def get_pipeline_logs(
     provider: CICDProvider,
     pipeline_id: str,
     base_url: str = Query(..., description="CI/CD service base URL"),
-    credentials: str = Query(..., description="JSON-encoded credentials"),
+    credentials: str = Header(..., alias=HEADER_CREDENTIALS, description="JSON-encoded credentials"),
     job_name: str | None = Query(None, description="Job name (Jenkins only)"),
 ) -> Dict[str, Any]:
     """Get logs for a pipeline or build.
