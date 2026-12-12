@@ -21,6 +21,9 @@ from llc.tests.test_work_item_hierarchy_18978 import COMPANY, PROJECT, _ensure_p
 
 pytestmark = pytest.mark.asyncio
 
+# Complete reports must not depend on AUTOBOT_LLC_HIERARCHY_VIOLATIONS_LIMIT (#21790).
+EXPLICIT_LIMIT = 5000
+
 
 @pytest_asyncio.fixture
 async def session() -> AsyncIterator[AsyncSession]:
@@ -36,6 +39,7 @@ async def session() -> AsyncIterator[AsyncSession]:
 
 
 async def _codes(session, **kw):
+    kw.setdefault("limit", EXPLICIT_LIMIT)
     rows, truncated = await wih.find_hierarchy_violations(session, COMPANY, **kw)
     return {r["identifier"]: r["code"] for r in rows}, truncated
 
@@ -77,15 +81,32 @@ async def test_the_report_stops_at_the_limit_and_says_so(session):
     assert len(codes) == 5 and truncated is False
 
 
-def test_the_limit_is_an_env_backed_constant():
-    assert wih.HIERARCHY_VIOLATIONS_LIMIT == 500
+def _isolated_wih():
+    """A fresh copy of the module, so import-time env reads can be observed (#21790)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("llc.services._wih_isolated_21790", wih.__file__)
+    isolated = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(isolated)
+    return isolated
+
+
+def test_the_limit_default_is_500_in_an_isolated_import(monkeypatch):
+    """The default is read from a fresh copy of the module with the env var unset (#21790)."""
+    monkeypatch.delenv("AUTOBOT_LLC_HIERARCHY_VIOLATIONS_LIMIT", raising=False)
+    assert _isolated_wih().HIERARCHY_VIOLATIONS_LIMIT == 500
+
+
+def test_the_limit_is_env_backed(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_LLC_HIERARCHY_VIOLATIONS_LIMIT", "7")
+    assert _isolated_wih().HIERARCHY_VIOLATIONS_LIMIT == 7
 
 
 # --- cycle shapes, PostgreSQL rendering, and the filter/label contract (#20936 review) ---------------
 
 
 async def _reported(session):
-    rows, _ = await wih.find_hierarchy_violations(session, COMPANY)
+    rows, _ = await wih.find_hierarchy_violations(session, COMPANY, limit=EXPLICIT_LIMIT)
     ids = [r["identifier"] for r in rows]
     assert len(ids) == len(set(ids)), "an item is reported once"
     return {r["identifier"]: r["code"] for r in rows}
@@ -116,6 +137,29 @@ async def test_a_chain_deeper_than_the_limit_is_reported(session):
     codes = await _reported(session)
     assert codes[nodes[-1].identifier] == wih.CYCLE
     assert nodes[1].identifier not in {i for i, c in codes.items() if c == wih.CYCLE}  # shallow rows are not
+
+
+async def _chain(session, ancestors: int):
+    """A parent chain whose last row has exactly *ancestors* ancestors (every row an Epic under an Epic)."""
+    nodes = [await _legacy(session, T.EPIC, project_id=PROJECT)]
+    for _ in range(ancestors):
+        nodes.append(await _legacy(session, T.EPIC, parent_id=nodes[-1].id, project_id=PROJECT))
+    return nodes
+
+
+async def test_a_terminating_chain_of_exactly_the_limit_keeps_its_real_violation(session):
+    """#21790: 32 ancestors that end at a root is not a cycle; the rule it breaks is reported."""
+    nodes = await _chain(session, wih.MAX_HIERARCHY_DEPTH)
+    codes = await _reported(session)
+    assert codes[nodes[-1].identifier] == wih.PARENT_TYPE
+    assert wih.CYCLE not in codes.values()
+
+
+async def test_a_chain_one_past_the_limit_is_labelled_a_cycle(session):
+    nodes = await _chain(session, wih.MAX_HIERARCHY_DEPTH + 1)
+    codes = await _reported(session)
+    assert codes[nodes[-1].identifier] == wih.CYCLE
+    assert codes[nodes[-2].identifier] == wih.PARENT_TYPE
 
 
 async def test_a_parent_in_another_company_is_missing_and_never_walked(session):
@@ -165,6 +209,13 @@ async def test_every_row_the_filter_matches_gets_the_right_code(session, row, pa
     if in_cycle:
         item.parent_id = item.id
         await session.flush()
-    rows, _ = await wih.find_hierarchy_violations(session, COMPANY)
+    rows, _ = await wih.find_hierarchy_violations(session, COMPANY, limit=EXPLICIT_LIMIT)
     assert {r["identifier"]: r["code"] for r in rows}[item.identifier] == code
     assert wih._row_violation(item, seeded[0] if parent is not None else None, in_cycle)[0] == code
+
+
+def test_the_report_statement_disables_relationship_loading():
+    """#21790: only scalar columns are read, so no relationship may load (``lazyload("*")``)."""
+    options = wih.violations_statement(uuid.uuid4(), 10)._with_options
+    assert options
+    assert any(getattr(o, "strategy", None) == (("lazy", "select"),) for o in options)
