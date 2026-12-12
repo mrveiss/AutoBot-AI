@@ -1,0 +1,84 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Rules beside the redaction concept census: the ``__all__`` exemption and the exact header lists (#18169).
+
+``ssrf_guard`` (headers dropped on a cross-origin redirect) and ``http_client_mcp`` (headers the client
+refuses to send) keep EXACT header lists by design: a pattern would also strip ``idempotency-key``. Exact
+does not mean free to drift: every header in them must still be a credential to the canonical matcher.
+"""
+
+from __future__ import annotations
+
+import ast
+from typing import Dict
+
+import pytest
+from repo_tests._paths import repo_root
+from repo_tests._redaction_export_lists import string_collection_assigned_to
+from repo_tests.redaction_concept_census_test import _VOCABULARY_BASELINE, declares_key_name_vocabulary
+
+from autobot_shared.secret_redaction import MatchPolicy, is_credential_field
+
+REPO_ROOT = repo_root()
+
+_EXACT_HEADER_LISTS = (
+    ("autobot_shared/security/ssrf_guard.py", "_CREDENTIAL_HEADERS"),
+    ("autobot-backend/api/http_client_mcp.py", "BLOCKED_HEADERS"),
+)
+
+#: Headers an exact list carries that the canonical matcher does NOT call a credential, each with the reason.
+#: Widening ``BROAD_ONLY_STEMS`` for one would over-mask (``request``/``client`` are everywhere). Entries may
+#: only be REMOVED; ``test_exact_only_headers_are_still_unmatched`` fails when one starts matching.
+_EXACT_ONLY_HEADERS: Dict[str, str] = {
+    "x-ms-client-request-id": "an Azure request-correlation id sent with credentials, dropped as a precaution",
+}
+
+_PLANTED_EXPORT_LIST = """
+__all__ = ["load_user_provider_credentials", "inject_user_credentials", "inject_runtime_credentials"]
+"""
+
+_PLANTED_REAL_VOCABULARY = """
+_HIDE = frozenset(["password", "secret", "key", "token"])
+"""
+
+
+def _header_cases():
+    for rel, name in _EXACT_HEADER_LISTS:
+        tree = ast.parse((REPO_ROOT / rel).read_text(encoding="utf-8"))
+        for header in sorted(string_collection_assigned_to(tree, name)):
+            yield pytest.param(rel, header, id=f"{rel.rsplit('/', 1)[-1]}:{header}")
+
+
+@pytest.mark.parametrize("rel,header", list(_header_cases()))
+def test_every_exact_header_is_a_credential_to_the_canonical_matcher(rel: str, header: str) -> None:
+    if header in _EXACT_ONLY_HEADERS:
+        pytest.skip(f"exact-only by design: {_EXACT_ONLY_HEADERS[header]}")
+    assert is_credential_field(header, MatchPolicy.BROAD), (
+        f"{rel} lists {header!r}, which the canonical BROAD matcher does not call a credential. Add its stem "
+        "to BROAD_ONLY_STEMS (widening only) or record it in _EXACT_ONLY_HEADERS with a reason."
+    )
+
+
+@pytest.mark.parametrize("header", sorted(_EXACT_ONLY_HEADERS))
+def test_exact_only_headers_are_still_unmatched(header: str) -> None:
+    assert not is_credential_field(header, MatchPolicy.BROAD), f"{header!r} matches now: drop it from the table"
+
+
+def test_exact_header_lists_were_actually_read() -> None:
+    """A parser's zero is a claim about the parser: both lists must yield headers."""
+    assert len(list(_header_cases())) >= 30
+
+
+def test_an_all_export_list_is_not_key_names() -> None:
+    assert declares_key_name_vocabulary(_PLANTED_EXPORT_LIST) is False
+
+
+def test_an_all_list_does_not_hide_a_real_vocabulary_beside_it() -> None:
+    assert declares_key_name_vocabulary(_PLANTED_EXPORT_LIST + _PLANTED_REAL_VOCABULARY) is True
+
+
+def test_every_baseline_entry_states_its_verdict() -> None:
+    """A baseline entry without a reason is an exemption nobody read."""
+    assert all(len(reason.split()) >= 4 for reason in _VOCABULARY_BASELINE.values())

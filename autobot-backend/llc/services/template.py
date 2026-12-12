@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.secret_redaction import MatchPolicy, is_credential_field
 from autobot_shared.ssot_claude_models import resolve_claude_models
 from llc.models.enums import ActivityEventType
 from llc.models.template import (
@@ -299,9 +300,7 @@ def _check_for_secret_patterns(value: str, path: str) -> None:
     long value — a strong signal that the template contains a raw credential
     instead of a ``{{PLACEHOLDER}}``.
     """
-    suspicious_keys = ("password", "secret", "token", "api_key", "private_key")
-    path_lower = path.lower()
-    if any(k in path_lower for k in suspicious_keys) and len(value) > 20:
+    if is_credential_field(path, MatchPolicy.BROAD) and len(value) > 20:
         logger.warning("Potential secret at path %s — value exceeds 20 chars", path)
 
 

@@ -103,6 +103,16 @@ def test_validate_no_secrets_logs_warning_for_suspicious_values(caplog):
     assert any("api_key" in r.message for r in caplog.records)
 
 
+@pytest.mark.parametrize("key", ["password", "secret", "token", "api_key", "private_key", "db.Password", "apiKey"])
+def test_validate_no_secrets_still_warns_for_every_retired_private_keyword(key, caplog):
+    """Each key of the retired private list (and a case/separator variant) still warns (#18169)."""
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="llc.services.template"):
+        _validate_no_secrets({key: "x" * 30})
+    assert any("Potential secret" in r.message for r in caplog.records), key
+
+
 # ---------------------------------------------------------------------------
 # _replace_in_structure / _find_placeholders / _resolve_placeholders
 # ---------------------------------------------------------------------------
