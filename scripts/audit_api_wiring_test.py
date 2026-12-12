@@ -307,6 +307,34 @@ def test_dump_slm_openapi_omits_websocket_paths_on_request(tmp_path, monkeypatch
     assert "x-websocket-paths" not in json.loads(dropped.read_text(encoding="utf-8"))
 
 
+def test_dump_slm_openapi_strips_prose_with_the_shared_function(tmp_path, monkeypatch):
+    """The SLM codegen dump drops descriptions and summaries through the main app's one strip_prose (#22745)."""
+    spec = {
+        "paths": {"/api/foo": {"get": {"summary": "Docstring line", "description": "More prose", "x-k": "kept"}}},
+        "components": {"schemas": {"Foo": {"description": "Model docstring", "properties": {"description": {}}}}},
+    }
+
+    class _App:
+        routes = []
+
+        def openapi(self):
+            return spec
+
+    class _Main:
+        app = _App()
+
+    monkeypatch.setitem(sys.modules, "main", _Main)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(os, "chdir", lambda *_a, **_k: None)
+    out = tmp_path / "slm.json"
+    assert audit.dump_slm_openapi(str(out), include_websocket_paths=False) == 0
+    dumped = json.loads(out.read_text(encoding="utf-8"))
+    assert dumped["paths"]["/api/foo"]["get"] == {"x-k": "kept"}
+    assert dumped["components"]["schemas"]["Foo"] == {"properties": {"description": {}}}  # a field NAMED description
+    shared = sys.modules["autobot_shared.openapi_schema"]  # loaded by the audit module itself
+    assert audit.strip_prose is shared.strip_prose, "a second copy of the strip function"
+
+
 # ------------------------------------------- trailing template placeholder ----
 
 
@@ -390,3 +418,71 @@ def test_chained_base_constants_resolve_in_declaration_order_20910(tmp_path):
     assert "/api/knowledge-graph/entities/{p}/leaf" in _calls_in(tmp_path, src)
     # a value led by a name that is not a base is no base: nothing is invented
     assert not any("leaf" in c for c in _calls_in(tmp_path / "x", "const C = `${unknown}/entities`\nf(`${C}/leaf`)\n"))
+
+
+# ------------------------------------- prose-free codegen dump (#22742) ----
+
+
+def _dump_minimal_app(monkeypatch, tmp_path, docstring: str, field: str = "name") -> bytes:
+    """Run a one-route FastAPI app through the real dump_openapi and return the bytes written."""
+    import pytest
+
+    pytest.importorskip("fastapi")
+    from fastapi import FastAPI
+    from pydantic import create_model
+
+    model = create_model("Item", **{field: (str, ...)})
+    app = FastAPI()
+
+    async def read_item() -> model:  # type: ignore[valid-type]
+        return model(**{field: "x"})
+
+    read_item.__doc__ = docstring
+    app.get("/api/item", response_model=model)(read_item)
+
+    class _Factory:
+        @staticmethod
+        def create_app():
+            return app
+
+    monkeypatch.setitem(sys.modules, "app_factory", _Factory)
+    monkeypatch.setattr(os, "chdir", lambda *_a, **_k: None)
+    out = tmp_path / f"openapi_{abs(hash((docstring, field)))}.json"
+    assert audit.dump_openapi(str(out), include_websocket_paths=False) == 0
+    return out.read_bytes()
+
+
+def test_docstring_only_change_leaves_dump_byte_identical(monkeypatch, tmp_path):
+    before = _dump_minimal_app(monkeypatch, tmp_path, "Return the item.")
+    after = _dump_minimal_app(monkeypatch, tmp_path, "A rewritten docstring.\n\nWith a second paragraph.")
+    assert before == after
+    assert b"docstring" not in after and b"Return the item" not in before
+
+
+def test_field_rename_still_changes_dump(monkeypatch, tmp_path):
+    """Control: the dump is not constant, a real contract change still differs."""
+    assert _dump_minimal_app(monkeypatch, tmp_path, "Doc.") != _dump_minimal_app(monkeypatch, tmp_path, "Doc.", "title")
+
+
+def test_property_named_description_survives_strip():
+    from autobot_shared.openapi_schema import strip_prose
+
+    schema = {
+        "type": "object",
+        "description": "prose",
+        "properties": {"description": {"type": "string", "description": "prose", "default": {"description": "kept"}}},
+        "required": ["description"],
+    }
+    assert strip_prose(schema) == {
+        "type": "object",
+        "properties": {"description": {"type": "string", "default": {"description": "kept"}}},
+        "required": ["description"],
+    }
+
+
+def test_extension_values_stay_opaque_while_prose_is_stripped():
+    from autobot_shared.openapi_schema import strip_prose
+
+    schema = {"description": "prose", "x-audit": {"description": "machine-value"}, "type": "object"}
+    assert strip_prose(schema) == {"x-audit": {"description": "machine-value"}, "type": "object"}
+    assert strip_prose({"x-audit": {"description": "machine-value"}}) == {"x-audit": {"description": "machine-value"}}

@@ -13,7 +13,6 @@
 autobot-frontend/src/types/generated/api.ts linguist-generated=true -merge
 autobot-frontend/src/types/_generated/workflow.ts linguist-generated=true
 autobot-slm-frontend/src/types/generated/api.ts linguist-generated=true -merge
-autobot-slm-frontend/openapi.json linguist-generated=true
 repo_tests/_reach_roots_record.py linguist-generated=true
 repo_tests/_reach_roots_record_*.py linguist-generated=true
 
