@@ -103,11 +103,15 @@ def test_summary_gates_are_found_and_gate_runner_is_hosted_exactly_when_runner_i
     """#23074: the gate set is read from the workflow, never listed by hand; a zero would make the rule vacuous."""
     gates = [name for name, job in _jobs().items() if "uses" not in job and _is_summary_gate(job)]
     assert len(gates) >= 9, f"only {gates} use gate-verdict: the detector stopped reaching the gates"
+    assert _jobs()["changes"]["outputs"]["gate_runner"] == "${{ steps.route.outputs.gate_runner }}"
     route = next(st for st in _jobs()["changes"]["steps"] if st.get("id") == "route")["run"]
-    pooled, hosted = route.split("else", 1)
-    assert 'gate_runner=["self-hosted","autobot-light"]' in pooled
-    assert 'runner=["self-hosted","autobot-heavy"]' in pooled
-    assert 'gate_runner="ubuntu-latest"' in hosted and 'runner="ubuntu-latest"' in hosted
+    lines = [line.strip() for line in route.splitlines()]
+    branch = lines.index("else")  # whole-line match: a word "else" in a comment or an echo is not the branch
+    echo = "echo '{}' >> \"$GITHUB_OUTPUT\""
+    routes = (("runner", '["self-hosted","autobot-heavy"]'), ("gate_runner", '["self-hosted","autobot-light"]'))
+    for key, pooled in routes:
+        assert echo.format(f"{key}={pooled}") in lines[:branch], f"{key} is not pooled on the trusted branch"
+        assert echo.format(f'{key}="ubuntu-latest"') in lines[branch:], f"{key} is not hosted on the other branch"
 
 
 def test_every_called_workflow_gets_the_runner_or_is_listed_hosted() -> None:

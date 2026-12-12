@@ -82,8 +82,9 @@ A trusted run routes every job through one decision in `ci.yml` (`changes` → `
 
 Both outputs are `ubuntu-latest` on an untrusted run. A summary gate only queues once all its upstream jobs are done. When several landing stacks run at once, the oldest job queued for the heavy pool wins, so a finished stack's gates used to wait behind sibling stacks' shards.
 
-- **Dedicated runner:** the `autobot-light` label has its own small runner, so a gate starts in seconds.
+- **Dedicated runners:** the `autobot-light` label has 4 small runners of its own, so up to 4 gates run in parallel and each starts in seconds.
 - **Fallback:** the heavy runners also carry `autobot-light`, so a gate still runs if the light runner is offline.
+- **Same provisioning as the heavy runners:** the light runners share the host tool cache, `jq` and `python3.14`, and the gates need all three (`setup-gh`, `setup-python`).
 - **The light runner must never carry `autobot-heavy`.** Shard memory budgets assume only heavy runners take shards.
 - **Guard:** `repo_tests/ci_sidepiece_every_job_22975_test.py` keeps both routes in step and finds the gate set from the workflow itself.
 
