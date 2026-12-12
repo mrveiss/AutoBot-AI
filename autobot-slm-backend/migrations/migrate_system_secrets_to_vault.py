@@ -2,45 +2,41 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Migration: import ``system_secrets`` rows into the unified-secrets System vault (#10088 Task 6a).
+"""Operator entry point: move legacy ``system_secrets`` rows into the SLM vault, by human approval (#22630, #17038).
 
-This is a ONE-TIME, IDEMPOTENT data import. Safe to run multiple times — a
-second run finds every eligible key already present in the vault (by name)
-and reports it skipped.
+There is ONE migration path, ``services.slm_secret_migration``: one approved action covers N named keys
+(system keys and ``sso:provider:*`` keys). This script is only its command line (and
+``migrate_sso_to_unified_vault.py`` is the same call limited to SSO keys). Two runs:
 
-Not part of the schema ``migrations.runner`` list (same as the SSO vault
-migration, ``migrate_sso_to_unified_vault.py``) — it does not change any
-table, it only copies plaintext values into the (separate-service) vault.
+1. ``python -m migrations.migrate_system_secrets_to_vault [db_url]`` PROPOSES the move: it lists the legacy
+   key NAMES, sends them to the backend's approval queue and prints the approval id. No value is read.
+2. A human approves it in the Approvals inbox.
+3. ``python -m migrations.migrate_system_secrets_to_vault [db_url] --approval-id <id>`` CLAIMS the approval
+   (the backend verifies a human decided it, for exactly this key set, once) and copies the values into the
+   SLM vault, one audit entry per key. Run it with the same legacy key set that was proposed.
 
-Skips two categories of key (see ``services.system_secrets_vault.is_migratable``):
-  - ``autobot_internal_api_key`` — the auth-bootstrap credential that gates
-    access to the vault itself; migrating it is a confused-deputy cycle.
-  - ``sso:provider:*`` — already migrated by the dedicated #10153 path.
+It adds only: a legacy row is never deleted or changed, and a key already in the vault is skipped, so a
+rerun copies nothing twice. Not part of the schema ``migrations.runner`` list: it changes no table.
 
-The legacy ``system_secrets`` row is NEVER deleted or modified by this
-script — ``api/secrets.py`` (today's SLM Secrets UI) stays the live write
-path until the owner decides how the two Secrets UIs unify (#10088 Task 6c).
-
-Prerequisites:
-    - AUTOBOT_INTERNAL_API_KEY (or SLM_SERVICE_KEY/SLM_SERVICE_ID) — vault auth.
-    - SLM_AUTHORITY_BASE_URL must point to a running autobot-backend.
-    - SLM_ENCRYPTION_KEY / SLM_SECRET_KEY for legacy decryption.
-
-Run:
-    python -m migrations.migrate_system_secrets_to_vault
-
-or with an explicit DB URL:
-    python -m migrations.migrate_system_secrets_to_vault postgresql+asyncpg://...
+Prerequisites: AUTOBOT_INTERNAL_API_KEY (the approval queue), SLM_ENCRYPTION_KEY or SLM_SECRET_KEY (legacy
+decryption), the SLM vault root key (to copy), and SLM_AUTHORITY_BASE_URL pointing at the backend.
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
-import logging
 import os
-import sys
+import uuid
+from typing import Any
 
-logger = logging.getLogger(__name__)
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.slm_credential_actions import MIGRATION_MAX_KEYS
+
+logger = get_logger(__name__)
+
+#: The actor recorded on each migrated key's audit entry when an operator runs this script.
+CLI_ACTOR = "operator-cli"
 
 
 def _require_env() -> None:
@@ -48,8 +44,8 @@ def _require_env() -> None:
     missing = []
     from autobot_shared.node_proxy import internal_api_key
 
-    if not internal_api_key() and not (os.getenv("SLM_SERVICE_KEY") and os.getenv("SLM_SERVICE_ID")):
-        missing.append("AUTOBOT_INTERNAL_API_KEY (or SLM_SERVICE_KEY + SLM_SERVICE_ID) — vault auth")
+    if not internal_api_key():
+        missing.append("AUTOBOT_INTERNAL_API_KEY — approval queue (vault auth)")
     if not any(os.getenv(v) for v in ("SLM_ENCRYPTION_KEY", "SLM_SECRET_KEY")):
         missing.append("SLM_ENCRYPTION_KEY or SLM_SECRET_KEY (legacy decryption)")
     if missing:
@@ -57,84 +53,71 @@ def _require_env() -> None:
         raise RuntimeError(msg)
 
 
-def _asyncpg_url(db_url: str) -> str:
-    """Normalize a sync ``postgresql://`` URL to the asyncpg driver for the async engine."""
-    if db_url.startswith("postgresql://"):
-        return db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
-    return db_url
+def _async_url(db_url: str):
+    """The URL with the asyncpg driver for the async engine, whichever PostgreSQL spelling it arrived in."""
+    from sqlalchemy.engine import make_url
+
+    url = make_url(db_url)
+    return url.set(drivername="postgresql+asyncpg") if url.drivername == "postgresql" else url
 
 
-async def _run(db_url: str) -> None:
-    """Async migration body."""
+async def _run(db_url: str, approval_id: uuid.UUID | None, key_prefix: str | None) -> dict[str, Any]:
+    """Propose the move of every eligible legacy key, or (with *approval_id*) apply the approved one."""
     from sqlalchemy import select
     from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
     from sqlalchemy.orm import sessionmaker
 
-    engine = create_async_engine(_asyncpg_url(db_url), echo=False)
-    async_session_maker = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    from models.database import SystemSecret
+    from services.slm_secret_migration import apply_migration, propose_migration
+    from services.system_secrets_vault import is_migratable
 
-    async with async_session_maker() as session:
-        from models.database import SystemSecret
-        from services.system_secrets_vault import is_migratable, migrate_key_to_vault
-
-        result = await session.execute(select(SystemSecret.key))
-        keys = [row[0] for row in result.all()]
-        logger.info("Found %d system_secrets rows to consider", len(keys))
-
-        migrated = 0
-        skipped = 0
-        ineligible = 0
-        failed = 0
-
-        for key in keys:
-            if not is_migratable(key):
-                ineligible += 1
-                logger.info("key=%s: ineligible (irreducible or SSO-managed) — skipping", key)
-                continue
-            try:
-                did_migrate = await migrate_key_to_vault(session, key)
-            except Exception as exc:
-                logger.error("key=%s: migration failed: %s", key, type(exc).__name__)
-                failed += 1
-                continue
-            if did_migrate:
-                migrated += 1
-            else:
-                skipped += 1
-
-    await engine.dispose()
-    logger.info(
-        "Migration complete: migrated=%d skipped=%d ineligible=%d failed=%d",
-        migrated,
-        skipped,
-        ineligible,
-        failed,
-    )
-    if failed:
-        logger.warning("%d keys failed; re-run after fixing the above errors", failed)
+    engine = create_async_engine(_async_url(db_url), echo=False)
+    try:
+        async with sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as session:
+            rows = await session.execute(select(SystemSecret.key).order_by(SystemSecret.key))
+            keys = [k for (k,) in rows.all() if is_migratable(k) and k.startswith(key_prefix or "")]
+            logger.info("Found %d legacy secrets eligible for the SLM vault", len(keys))
+            if not keys:
+                return {"keys": 0}
+            if len(keys) > MIGRATION_MAX_KEYS:
+                raise RuntimeError(
+                    f"{len(keys)} eligible keys exceed the {MIGRATION_MAX_KEYS} one approval covers; "
+                    "narrow the run with --key-prefix (one approved batch per prefix)"
+                )
+            if approval_id is None:
+                return {"keys": len(keys), "proposal": await propose_migration(keys)}
+            return {"keys": len(keys), **await apply_migration(session, keys, approval_id, CLI_ACTOR)}
+    finally:
+        await engine.dispose()
 
 
-def migrate(db_url: str) -> None:
-    """Synchronous entry point (compatible with existing runner infrastructure)."""
+def migrate(db_url: str, *, approval_id: uuid.UUID | None = None, key_prefix: str | None = None) -> dict[str, Any]:
+    """Synchronous entry point: propose (no *approval_id*) or apply the approved migration; returns the result."""
     _require_env()
-    asyncio.run(_run(db_url))
+    return asyncio.run(_run(db_url, approval_id, key_prefix))
+
+
+def _default_db_url() -> str:
+    try:
+        from migrations.runner import get_db_url
+
+        return get_db_url()
+    except ImportError:
+        from config import settings
+
+        return settings.database_url
+
+
+def main(argv: list[str] | None = None, *, key_prefix: str | None = None) -> None:
+    """Command line shared by both entry-point scripts."""
+    parser = argparse.ArgumentParser(description="Propose or apply the approved move of legacy secrets")
+    parser.add_argument("db_url", nargs="?", default=None, help="database URL (default: the SLM's own)")
+    parser.add_argument("--approval-id", type=uuid.UUID, default=None, help="the human-approved proposal to apply")
+    parser.add_argument("--key-prefix", default=key_prefix, help="only the keys starting with this prefix")
+    args = parser.parse_args(argv)
+    result = migrate(args.db_url or _default_db_url(), approval_id=args.approval_id, key_prefix=args.key_prefix)
+    logger.info("Migration result: %s", result)
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
-    _require_env()
-
-    if len(sys.argv) > 1:
-        _db_url = sys.argv[1]
-    else:
-        try:
-            from migrations.runner import get_db_url
-
-            _db_url = get_db_url()
-        except ImportError:
-            from config import settings
-
-            _db_url = settings.database_url
-
-    logger.info("Starting system_secrets -> unified-vault import (db=%s)", _db_url.split("@")[-1])
-    migrate(_db_url)
+    main()

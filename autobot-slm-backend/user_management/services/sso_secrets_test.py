@@ -3,7 +3,11 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """
-Integration tests for SSO encrypted credential storage (MVA-3883, GH#9685).
+Integration tests for SSO encrypted credential storage (MVA-3883, GH#9685, #22630).
+
+#22630: provider secrets are sealed in the SLM's own vault (the real ``services/slm_vault.py`` and its
+envelope over in-memory rows, ``tests/test_slm_vault_double.py``) and checked by KEY NAME; the legacy
+``SystemSecret`` row is a read fallback only until a provider is saved again.
 
 Tests SSOSecretsManager for:
 - Creating and encrypting SSO provider secrets
@@ -37,6 +41,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 _SLM_ROOT = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(_SLM_ROOT / "tests"))
+import test_slm_vault_double as _slm_double  # noqa: E402
+
 for _p in (str(_SLM_ROOT), str(_SLM_ROOT.parent)):  # slm root + repo root (autobot_shared)
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -134,6 +141,13 @@ def _real_modules_swapped():
                 sys.modules.pop(name, None)
 
 
+@pytest.fixture(autouse=True)
+def slm(monkeypatch):
+    """The SLM vault over in-memory rows; installed while the real modules are swapped in."""
+    with _real_modules_swapped():
+        yield _slm_double.install(monkeypatch)
+
+
 # Test fixtures setup
 @pytest.fixture
 async def async_session():
@@ -191,7 +205,7 @@ class TestSSOSecretsManagerIntegration:
     """Integration tests for SSOSecretsManager with real async database."""
 
     @pytest.mark.asyncio
-    async def test_store_secrets_creates_encrypted_secrets(self, async_session, provider_id, oauth_config):
+    async def test_store_secrets_creates_encrypted_secrets(self, async_session, provider_id, oauth_config, slm):
         """Test that store_secrets extracts and encrypts sensitive fields."""
         manager = SSOSecretsManager(async_session)
 
@@ -208,22 +222,19 @@ class TestSSOSecretsManagerIntegration:
         assert sanitized["client_id"] == "test_client_123"
         assert sanitized["authorize_url"] == "https://provider.com/oauth/authorize"
 
-        # Verify secret stored encrypted in database
-        result = await async_session.execute(
-            select(SystemSecret).where(SystemSecret.key == f"sso:provider:{provider_id}:client_secret")
-        )
-        secret = result.scalar_one()
-
-        assert secret is not None
-        assert secret.category == "sso"
-        assert secret.encrypted_value != "secret_abc_oauth"
+        # The secret is in the SLM vault under its key name, sealed, and nowhere in the legacy table.
+        name = f"sso:provider:{provider_id}:client_secret"
+        assert slm.names() == [name]
+        assert slm.rows[name].category == "sso"
+        assert "secret_abc_oauth" not in repr(slm.rows[name].sealed_value) + repr(slm.rows[name].wrapped_dek)
+        legacy = await async_session.execute(select(SystemSecret).where(SystemSecret.key == name))
+        assert legacy.scalar_one_or_none() is None
 
         # Verify decryption works
-        decrypted = decrypt_data(secret.encrypted_value)
-        assert decrypted == "secret_abc_oauth"
+        assert await manager.retrieve_secret(provider_id, "client_secret") == "secret_abc_oauth"
 
     @pytest.mark.asyncio
-    async def test_store_secrets_handles_multiple_sensitive_fields(self, async_session, provider_id, ldap_config):
+    async def test_store_secrets_handles_multiple_sensitive_fields(self, async_session, provider_id, ldap_config, slm):
         """Test storing config with bind_password field."""
         manager = SSOSecretsManager(async_session)
 
@@ -236,17 +247,12 @@ class TestSSOSecretsManagerIntegration:
         assert "bind_password_ref" in sanitized
         assert sanitized["bind_dn"] == "cn=admin,dc=example,dc=com"
 
-        # Verify secret stored in database
-        result = await async_session.execute(
-            select(SystemSecret).where(SystemSecret.key == f"sso:provider:{provider_id}:bind_password")
-        )
-        secret = result.scalar_one()
-
-        decrypted = decrypt_data(secret.encrypted_value)
-        assert decrypted == "ldap_secret_password_123"
+        # Verify secret stored in the SLM vault
+        assert slm.names() == [f"sso:provider:{provider_id}:bind_password"]
+        assert await manager.retrieve_secret(provider_id, "bind_password") == "ldap_secret_password_123"
 
     @pytest.mark.asyncio
-    async def test_store_secrets_updates_existing_secret(self, async_session, provider_id, oauth_config):
+    async def test_store_secrets_updates_existing_secret(self, async_session, provider_id, oauth_config, slm):
         """Test that updating provider updates the encrypted secret."""
         manager = SSOSecretsManager(async_session)
 
@@ -261,14 +267,11 @@ class TestSSOSecretsManagerIntegration:
         await manager.store_secrets(provider_id, new_config)
         await async_session.commit()
 
-        # Verify updated secret in database
-        result = await async_session.execute(
-            select(SystemSecret).where(SystemSecret.key == f"sso:provider:{provider_id}:client_secret")
-        )
-        secret = result.scalar_one()
-
-        decrypted = decrypt_data(secret.encrypted_value)
-        assert decrypted == "new_secret_xyz"
+        # A rotation: one entry, the new value resolved on the next read, two audited operations
+        assert slm.names() == [f"sso:provider:{provider_id}:client_secret"]
+        assert await manager.retrieve_secret(provider_id, "client_secret") == "new_secret_xyz"
+        assert [e["operation"] for e in slm.audit] == ["set", "rotate"]
+        assert "secret_abc_oauth" not in repr(slm.audit) and "new_secret_xyz" not in repr(slm.audit)
 
     @pytest.mark.asyncio
     async def test_retrieve_secret_decrypts_successfully(self, async_session, provider_id, oauth_config):
@@ -312,7 +315,7 @@ class TestSSOSecretsManagerIntegration:
             await manager.retrieve_secret(provider_id, "client_secret")
 
     @pytest.mark.asyncio
-    async def test_delete_secrets_removes_all_provider_secrets(self, async_session, provider_id, oauth_config):
+    async def test_delete_secrets_removes_all_provider_secrets(self, async_session, provider_id, oauth_config, slm):
         """Test that delete_secrets removes all associated secrets."""
         manager = SSOSecretsManager(async_session)
 
@@ -321,20 +324,29 @@ class TestSSOSecretsManagerIntegration:
         await async_session.commit()
 
         # Verify secret exists
-        result = await async_session.execute(
-            select(SystemSecret).where(SystemSecret.key == f"sso:provider:{provider_id}:client_secret")
-        )
-        assert result.scalar_one_or_none() is not None
+        assert slm.names() == [f"sso:provider:{provider_id}:client_secret"]
 
         # Delete all secrets for provider
         await manager.delete_secrets(provider_id)
         await async_session.commit()
 
-        # Verify secret deleted
-        result = await async_session.execute(
-            select(SystemSecret).where(SystemSecret.key == f"sso:provider:{provider_id}:client_secret")
-        )
-        assert result.scalar_one_or_none() is None
+        # Verify secret deleted, with its audit entry
+        assert slm.names() == []
+        assert [e["operation"] for e in slm.audit] == ["set", "delete"]
+
+    @pytest.mark.asyncio
+    async def test_delete_secrets_with_an_unusable_root_key_still_removes_the_entry(
+        self, async_session, provider_id, oauth_config, slm, monkeypatch
+    ):
+        """#22630: a delete needs no key; skipping it would leave the entry to resurrect once the key returns."""
+        manager = SSOSecretsManager(async_session)
+        await manager.store_secrets(provider_id, oauth_config)
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+
+        await manager.delete_secrets(provider_id)
+
+        assert slm.names() == []
+        assert [e["operation"] for e in slm.audit] == ["set", "delete"]
 
     @pytest.mark.asyncio
     async def test_has_plaintext_secrets_detects_plaintext(self, oauth_config):
@@ -381,7 +393,7 @@ class TestSSOSecretsManagerIntegration:
         assert result == migrated_config
 
     @pytest.mark.asyncio
-    async def test_store_secrets_handles_empty_secret_values(self, async_session, provider_id):
+    async def test_store_secrets_handles_empty_secret_values(self, async_session, provider_id, slm):
         """Test that empty/null secret values are not stored."""
         manager = SSOSecretsManager(async_session)
 
@@ -396,13 +408,110 @@ class TestSSOSecretsManagerIntegration:
         await async_session.commit()
 
         # Empty values should not create secrets
-        result = await async_session.execute(
-            select(SystemSecret).where(SystemSecret.key == f"sso:provider:{provider_id}:client_secret")
-        )
-        assert result.scalar_one_or_none() is None
+        assert slm.names() == []
 
         # Sanitized config should not have reference either
         assert "client_secret_ref" not in sanitized
+
+
+class TestSSOSecretsManagerLegacyReadFallback:
+    """A secret an earlier version left in ``SystemSecret`` is read until the provider is saved again (#22630)."""
+
+    @pytest.mark.asyncio
+    async def test_a_legacy_row_is_read_when_the_vault_has_none(self, async_session, provider_id, slm):
+        from services.encryption import encrypt_data
+
+        key = f"sso:provider:{provider_id}:client_secret"
+        async_session.add(SystemSecret(key=key, encrypted_value=encrypt_data("legacy-secret"), category="sso"))
+        await async_session.commit()
+
+        manager = SSOSecretsManager(async_session)
+        assert await manager.retrieve_secret(provider_id, "client_secret") == "legacy-secret"
+        assert slm.names() == [], "reading a legacy row must not copy it into the vault"
+
+    @pytest.mark.asyncio
+    async def test_deleting_a_legacy_only_secret_is_audited_with_its_store(self, async_session, provider_id, slm):
+        from services.encryption import encrypt_data
+
+        key = f"sso:provider:{provider_id}:client_secret"
+        async_session.add(SystemSecret(key=key, encrypted_value=encrypt_data("legacy-secret"), category="sso"))
+        await async_session.commit()
+
+        await SSOSecretsManager(async_session).delete_secrets(provider_id, actor="admin-2")
+        await async_session.commit()
+
+        assert (await async_session.execute(select(SystemSecret).where(SystemSecret.key == key))).first() is None
+        assert [(e["resource"], e["actor"], e["operation"], e.get("store")) for e in slm.audit] == [
+            (key, "admin-2", "delete", "legacy")
+        ]
+        assert "legacy-secret" not in repr(slm.audit)
+
+    @pytest.mark.asyncio
+    async def test_a_vault_entry_and_a_legacy_row_are_one_audited_delete(
+        self, async_session, provider_id, oauth_config, slm
+    ):
+        from services.encryption import encrypt_data
+
+        key = f"sso:provider:{provider_id}:client_secret"
+        async_session.add(SystemSecret(key=key, encrypted_value=encrypt_data("stale-legacy"), category="sso"))
+        manager = SSOSecretsManager(async_session)
+        await manager.store_secrets(provider_id, oauth_config, actor="admin-1")
+
+        await manager.delete_secrets(provider_id, actor="admin-2")
+
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
+
+    @pytest.mark.asyncio
+    async def test_the_vault_wins_over_a_legacy_row_and_a_save_never_writes_the_legacy_table(
+        self, async_session, provider_id, oauth_config, slm
+    ):
+        from services.encryption import encrypt_data
+
+        key = f"sso:provider:{provider_id}:client_secret"
+        async_session.add(SystemSecret(key=key, encrypted_value=encrypt_data("stale-legacy"), category="sso"))
+        await async_session.commit()
+
+        manager = SSOSecretsManager(async_session)
+        await manager.store_secrets(provider_id, oauth_config)
+
+        assert await manager.retrieve_secret(provider_id, "client_secret") == "secret_abc_oauth"
+        legacy = (await async_session.execute(select(SystemSecret).where(SystemSecret.key == key))).scalar_one()
+        assert decrypt_data(legacy.encrypted_value) == "stale-legacy", "the legacy row is neither rewritten nor deleted"
+
+
+class TestSSOSecretsManagerUnreadableVault:
+    """A vault entry the root key cannot open is the CURRENT value; a superseded legacy copy is never served."""
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_vault_entry_refuses_and_never_serves_the_legacy_row(
+        self, async_session, provider_id, oauth_config, slm, monkeypatch
+    ):
+        from services.encryption import encrypt_data
+
+        key = f"sso:provider:{provider_id}:client_secret"
+        async_session.add(SystemSecret(key=key, encrypted_value=encrypt_data("stale-legacy"), category="sso"))
+        manager = SSOSecretsManager(async_session)
+        await manager.store_secrets(provider_id, oauth_config)
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+
+        with pytest.raises(slm.module.SlmVaultUnavailable) as refused:
+            await manager.retrieve_secret(provider_id, "client_secret")
+
+        assert "stale-legacy" not in str(refused.value)
+        assert slm.module.refusal_http(refused.value).status_code == 503
+
+    @pytest.mark.asyncio
+    async def test_an_unmigrated_field_still_falls_back_when_the_root_key_is_unusable(
+        self, async_session, provider_id, slm, monkeypatch
+    ):
+        from services.encryption import encrypt_data
+
+        key = f"sso:provider:{provider_id}:client_secret"
+        async_session.add(SystemSecret(key=key, encrypted_value=encrypt_data("legacy-secret"), category="sso"))
+        await async_session.commit()
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+
+        assert await SSOSecretsManager(async_session).retrieve_secret(provider_id, "client_secret") == "legacy-secret"
 
 
 class TestSSOSecretsManagerEdgeCases:

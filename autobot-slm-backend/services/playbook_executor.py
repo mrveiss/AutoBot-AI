@@ -24,7 +24,7 @@ from autobot_shared.env_utils import env_float, env_int_clamped
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.git_probe import start_git
 from autobot_shared.subprocess_reap import kill_and_reap
-from services.ansible_secrets import fetch_deploy_secrets
+from services.ansible_secrets import resolve_deploy_secrets
 from services.ansible_utils import _find_ansible_playbook as _resolve_ansible_playbook
 from services.ansible_utils import ansible_config_env, ansible_exit_code, with_limit_proof
 from services.git_failure import GIT_FAILURE_DETAIL_CHARS, failure_detail, is_transient, redacted
@@ -1226,16 +1226,16 @@ class PlaybookExecutor:
         playbook_path = self.ansible_dir / playbook_name
         if not playbook_path.exists():
             raise FileNotFoundError(f"Playbook not found: {playbook_path}")
-
-        # #12803: a detached payload cannot see this process's PrivateTmp /tmp, so its staged files
-        # go somewhere both namespaces share. None => default ANSIBLE_LOCAL_TMP (attached runs).
+        # #22630: a refused vault read fails only a playbook that consumes the secrets, before any temp inventory.
+        secrets, refusal = await resolve_deploy_secrets(self.ansible_dir, playbook_name)
+        if refusal is not None:
+            return refusal
+        # #12803: a detached payload cannot see this PrivateTmp /tmp: stage where both share (None => default).
         stage_dir = self._stage_dir_for_run(detach)
         effective_inventory, dynamic_inv_path = await self._select_inventory(inventory_path, stage_dir)
-
         # Stored SLM secrets (#3519) + a rollback's deploy ref (#20214); only the caller's keys are !unsafe (#19005).
-        merged = {**await fetch_deploy_secrets(), **await deploy_ref_vars(playbook_name), **(extra_vars or {})}
+        merged = {**secrets, **await deploy_ref_vars(playbook_name), **(extra_vars or {})}
         extra_vars_file = self._stage_extra_vars(merged, stage_dir, tuple(extra_vars or ()))
-
         cmd = self._build_ansible_command(
             playbook_path, limit, tags, extra_vars_file, check_mode, effective_inventory, skip_tags
         )

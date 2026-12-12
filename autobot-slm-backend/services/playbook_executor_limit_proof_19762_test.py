@@ -45,7 +45,7 @@ def _run(tmp_path: Path, monkeypatch, output: str) -> dict:
     monkeypatch.setattr(executor, "_code_source_sync_failure_result", lambda *_a: None)
     monkeypatch.setattr(executor, "_select_inventory", AsyncMock(return_value=(tmp_path / "inventory", None)))
     monkeypatch.setattr(executor, "_stage_extra_vars", lambda *_a: None)
-    monkeypatch.setattr(playbook_executor, "fetch_deploy_secrets", AsyncMock(return_value={}))
+    monkeypatch.setattr(playbook_executor, "resolve_deploy_secrets", AsyncMock(return_value=({}, None)))
     sub = AsyncMock(return_value={"output": output, "returncode": 0, "timed_out": False, "detached": False})
     monkeypatch.setattr(executor, "_run_subprocess", sub)
     return asyncio.run(executor.execute_playbook(playbook_name="update-all-nodes.yml", limit=["localhost", _NODE]))

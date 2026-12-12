@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Unit tests for LLM provider api_key vault integration (#10503).
+"""Unit tests for LLM provider api_key storage in the SLM's own vault (#10503, #22630).
+
+#22630: keys are sealed into the SLM vault (``services.slm_vault``, run here over in-memory rows with its
+real envelope; ``tests/test_slm_vault_double.py``) and checked by KEY NAME. The stubbed ``vault_client`` below
+stands for the main backend's vault an earlier version wrote to, read as a fallback only.
 
 Loads ``llm_secrets.py`` directly via importlib, stubs out the
 ``vault_client`` module, and drives the public functions in isolation
@@ -27,6 +31,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 _BACKEND = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(_BACKEND / "tests"))
+from test_slm_vault_double import install as _install_slm_vault  # noqa: E402
+
+_TYPE_LLM = "llm-api-key"
+_V1, _V2 = "sk-first", "sk-second"  # pragma: allowlist secret
+
 _UVC_KEY = "user_management.services.vault_client"
 
 # ---------------------------------------------------------------------------
@@ -113,56 +123,71 @@ def _provider(name: str, api_key: str = "", **extra) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Fixtures and helpers
+# ---------------------------------------------------------------------------
+
+_NAME = "llm:provider:openai:api_key"  # pragma: allowlist secret -- the vault entry's name
+
+
+@pytest.fixture()
+def slm(monkeypatch):
+    """The SLM vault over in-memory rows, with its real envelope."""
+    return _install_slm_vault(monkeypatch)
+
+
+def _store(slm_double, name: str, value: str):
+    return slm_double.module.set_secret(
+        None, name, value, secret_type=_TYPE_LLM, actor="admin-1"
+    )  # pragma: allowlist secret
+
+
+# ---------------------------------------------------------------------------
 # store_provider_api_key
 # ---------------------------------------------------------------------------
 
 
 class TestStoreProviderApiKey:
     @pytest.mark.asyncio
-    async def test_no_api_key_returns_dict_unchanged(self, uvc, monkeypatch):
-        monkeypatch.setattr(uvc, "is_configured", lambda: True)
+    async def test_no_api_key_returns_dict_unchanged(self, slm):
         d = _provider("openai")
-        result = await _llm_sec.store_provider_api_key("openai", d)
-        assert result == d
+        assert await _llm_sec.store_provider_api_key("openai", d) == d
+        assert slm.names() == []
 
     @pytest.mark.asyncio
-    async def test_vault_create_called_for_new_key(self, uvc, monkeypatch):
-        new_id = uuid.uuid4()
-        monkeypatch.setattr(uvc, "is_configured", lambda: True)
-        monkeypatch.setattr(uvc, "vault_create", AsyncMock(return_value={"id": str(new_id)}))
+    async def test_the_key_is_sealed_in_the_slm_vault_by_name(self, slm):
+        result = await _llm_sec.store_provider_api_key(
+            "openai", _provider("openai", api_key="sk-abc", api_key_vault_id=str(uuid.uuid4())), actor="admin-1"
+        )
 
-        result = await _llm_sec.store_provider_api_key("openai", _provider("openai", api_key="sk-abc"))
-
-        uvc.vault_create.assert_called_once()
-        assert "llm:provider:openai:api_key" in uvc.vault_create.call_args.args
-        assert "api_key" not in result
-        assert result["api_key_vault_id"] == str(new_id)
-        assert result["api_key_ref"] == "llm:provider:openai:api_key"
+        assert slm.names() == [_NAME]
+        assert "sk-abc" not in repr(slm.rows[_NAME].sealed_value) + repr(slm.rows[_NAME].wrapped_dek)
+        assert "api_key" not in result and "api_key_vault_id" not in result
+        assert result["api_key_ref"] == _NAME
+        assert [(e["resource"], e["actor"], e["operation"]) for e in slm.audit] == [(_NAME, "admin-1", "set")]
 
     @pytest.mark.asyncio
-    async def test_vault_rotate_called_for_existing_vault_id(self, uvc, monkeypatch):
-        existing_id = uuid.uuid4()
-        monkeypatch.setattr(uvc, "is_configured", lambda: True)
-        monkeypatch.setattr(uvc, "vault_rotate", AsyncMock(return_value={"id": str(existing_id), "version": 2}))
+    async def test_a_rotated_key_is_what_the_consumer_resolves(self, slm):
+        await _llm_sec.store_provider_api_key("openai", _provider("openai", api_key=_V1))  # pragma: allowlist secret
+        stored = await _llm_sec.store_provider_api_key(
+            "openai", _provider("openai", api_key=_V2)
+        )  # pragma: allowlist secret
 
-        d = _provider("anthropic", api_key="new-key", api_key_vault_id=str(existing_id))
-        result = await _llm_sec.store_provider_api_key("anthropic", d)
-
-        uvc.vault_rotate.assert_called_once()
-        assert result["api_key_vault_id"] == str(existing_id)
-        assert "api_key" not in result
-
-    @pytest.mark.asyncio
-    async def test_fallback_inline_encrypt_when_not_configured(self, uvc, monkeypatch):
-        monkeypatch.setattr(uvc, "is_configured", lambda: False)
-        result = await _llm_sec.store_provider_api_key("openai", _provider("openai", api_key="sk-plain"))
-        assert result["api_key"].startswith("ENC[")
+        assert await _llm_sec.retrieve_provider_api_key("openai", stored) == "sk-second"
+        assert slm.names() == [_NAME], "a rotation must not create a second entry"
+        assert [e["operation"] for e in slm.audit] == ["set", "rotate"]
+        assert "sk-first" not in repr(slm.audit) and "sk-second" not in repr(slm.audit)
 
     @pytest.mark.asyncio
-    async def test_vault_error_propagates(self, uvc, monkeypatch):
-        monkeypatch.setattr(uvc, "is_configured", lambda: True)
-        monkeypatch.setattr(uvc, "vault_create", AsyncMock(side_effect=uvc.VaultClientError("boom")))
-        with pytest.raises(uvc.VaultClientError):
+    async def test_without_a_vault_the_save_fails_and_nothing_is_stored_inline(self, slm, monkeypatch):
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+        with pytest.raises(slm.module.SlmVaultUnavailable):
+            await _llm_sec.store_provider_api_key("openai", _provider("openai", api_key="sk-plain"))
+        assert slm.names() == []
+
+    @pytest.mark.asyncio
+    async def test_vault_error_propagates(self, slm):
+        slm.audit_fails = True
+        with pytest.raises(slm.module.SlmVaultError):
             await _llm_sec.store_provider_api_key("openai", _provider("openai", api_key="sk-x"))
 
 
@@ -173,37 +198,53 @@ class TestStoreProviderApiKey:
 
 class TestRetrieveProviderApiKey:
     @pytest.mark.asyncio
-    async def test_reads_from_vault_by_id(self, uvc, monkeypatch):
-        vid = uuid.uuid4()
+    async def test_reads_the_slm_vault_first(self, slm, uvc, monkeypatch):
+        await _store(slm, _NAME, "from-slm-vault")
         monkeypatch.setattr(uvc, "is_configured", lambda: True)
-        monkeypatch.setattr(uvc, "vault_read", AsyncMock(return_value="secret-from-vault"))
-        d = {"name": "openai", "api_key_vault_id": str(vid)}
-        result = await _llm_sec.retrieve_provider_api_key("openai", d)
-        assert result == "secret-from-vault"
+        monkeypatch.setattr(uvc, "vault_read", AsyncMock(return_value="stale-main-vault-copy"))
+        d = {"name": "openai", "api_key_vault_id": str(uuid.uuid4()), "api_key": "ENC[stale-inline]"}
+        assert await _llm_sec.retrieve_provider_api_key("openai", d) == "from-slm-vault"
 
     @pytest.mark.asyncio
-    async def test_fallback_to_inline_when_not_configured(self, uvc, monkeypatch):
+    async def test_falls_back_to_the_earlier_main_vault_copy_until_migrated(self, slm, uvc, monkeypatch):
+        monkeypatch.setattr(uvc, "is_configured", lambda: True)
+        monkeypatch.setattr(uvc, "vault_read", AsyncMock(return_value="secret-from-main-vault"))
+        d = {"name": "openai", "api_key_vault_id": str(uuid.uuid4())}
+        assert await _llm_sec.retrieve_provider_api_key("openai", d) == "secret-from-main-vault"
+
+    @pytest.mark.asyncio
+    async def test_falls_back_to_inline_as_a_read_only_path(self, slm, uvc, monkeypatch):
         monkeypatch.setattr(uvc, "is_configured", lambda: False)
         d = {"name": "openai", "api_key": "ENC[my-secret]"}
-        result = await _llm_sec.retrieve_provider_api_key("openai", d)
-        assert result == "my-secret"
+        assert await _llm_sec.retrieve_provider_api_key("openai", d) == "my-secret"
 
     @pytest.mark.asyncio
-    async def test_empty_string_when_no_key(self, uvc, monkeypatch):
+    async def test_an_unreadable_vault_entry_refuses_instead_of_serving_the_inline_copy(self, slm, uvc, monkeypatch):
+        await _store(slm, _NAME, "current-in-vault")
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
         monkeypatch.setattr(uvc, "is_configured", lambda: False)
-        d = {"name": "openai"}
-        result = await _llm_sec.retrieve_provider_api_key("openai", d)
-        assert result == ""
+        d = {"name": "openai", "api_key": "ENC[superseded-inline]"}  # pragma: allowlist secret
+        with pytest.raises(slm.module.SlmVaultUnavailable):
+            await _llm_sec.retrieve_provider_api_key("openai", d)
 
     @pytest.mark.asyncio
-    async def test_vault_not_found_falls_back_to_legacy(self, uvc, monkeypatch):
-        vid = uuid.uuid4()
+    async def test_an_unmigrated_key_still_falls_back_when_the_root_key_is_unusable(self, slm, uvc, monkeypatch):
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+        monkeypatch.setattr(uvc, "is_configured", lambda: False)
+        d = {"name": "openai", "api_key": "ENC[inline-only]"}  # pragma: allowlist secret
+        assert await _llm_sec.retrieve_provider_api_key("openai", d) == "inline-only"
+
+    @pytest.mark.asyncio
+    async def test_empty_string_when_no_key(self, slm, uvc, monkeypatch):
+        monkeypatch.setattr(uvc, "is_configured", lambda: False)
+        assert await _llm_sec.retrieve_provider_api_key("openai", {"name": "openai"}) == ""
+
+    @pytest.mark.asyncio
+    async def test_main_vault_not_found_falls_back_to_inline(self, slm, uvc, monkeypatch):
         monkeypatch.setattr(uvc, "is_configured", lambda: True)
         monkeypatch.setattr(uvc, "vault_read", AsyncMock(side_effect=uvc.VaultSecretNotFound("gone")))
-        monkeypatch.setattr(uvc, "vault_list", AsyncMock(return_value=[]))
-        d = {"name": "openai", "api_key_vault_id": str(vid), "api_key": "ENC[fallback]"}
-        result = await _llm_sec.retrieve_provider_api_key("openai", d)
-        assert result == "fallback"
+        d = {"name": "openai", "api_key_vault_id": str(uuid.uuid4()), "api_key": "ENC[fallback]"}
+        assert await _llm_sec.retrieve_provider_api_key("openai", d) == "fallback"
 
 
 # ---------------------------------------------------------------------------
@@ -213,26 +254,94 @@ class TestRetrieveProviderApiKey:
 
 class TestDeleteProviderApiKey:
     @pytest.mark.asyncio
-    async def test_delete_calls_vault_delete(self, uvc, monkeypatch):
-        vid = uuid.uuid4()
-        monkeypatch.setattr(uvc, "is_configured", lambda: True)
-        monkeypatch.setattr(uvc, "vault_delete", AsyncMock())
-        await _llm_sec.delete_provider_api_key("openai", {"api_key_vault_id": str(vid)})
-        uvc.vault_delete.assert_called_once()
+    async def test_delete_removes_the_slm_vault_entry_and_audits_it(self, slm):
+        await _store(slm, _NAME, "sk-gone")
+        await _llm_sec.delete_provider_api_key("openai", {"api_key_ref": _NAME}, actor="admin-2")
+        assert slm.names() == []
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
 
     @pytest.mark.asyncio
-    async def test_no_op_when_not_configured(self, uvc, monkeypatch):
-        monkeypatch.setattr(uvc, "is_configured", lambda: False)
-        monkeypatch.setattr(uvc, "vault_delete", AsyncMock())
-        await _llm_sec.delete_provider_api_key("openai", {"api_key_vault_id": str(uuid.uuid4())})
-        uvc.vault_delete.assert_not_called()
+    async def test_an_admin_delete_removes_every_copy_so_the_key_cannot_resurrect(self, slm, uvc, monkeypatch):
+        """#10337: the vault entry, the earlier main-backend copy and the inline value all go (same rule as SSO)."""
+        copy_id = uuid.uuid4()
+        removed = AsyncMock(return_value=True)
+        monkeypatch.setattr(uvc, "is_configured", lambda: True)
+        monkeypatch.setattr(uvc, "delete_backend_copy", removed, raising=False)
+        await _store(slm, _NAME, "sk-gone")
+        stored = _provider("openai", "ENC[sk-gone]", api_key_vault_id=str(copy_id), api_key_ref=_NAME, keep="me")
+        await _llm_sec.delete_provider_api_key("openai", stored, actor="admin-2")
+        removed.assert_awaited_once_with(copy_id)
+        assert slm.names() == []
+        assert stored == {"name": "openai", "keep": "me"}
+        assert await _llm_sec.retrieve_provider_api_key("openai", stored) == ""
 
     @pytest.mark.asyncio
-    async def test_no_op_when_no_vault_id(self, uvc, monkeypatch):
+    async def test_a_malformed_backend_copy_id_is_no_copy_and_makes_no_backend_call(self, slm, uvc, monkeypatch):
+        removed = AsyncMock(return_value=True)
         monkeypatch.setattr(uvc, "is_configured", lambda: True)
-        monkeypatch.setattr(uvc, "vault_delete", AsyncMock())
+        monkeypatch.setattr(uvc, "delete_backend_copy", removed, raising=False)
+        stored = _provider("openai", "", api_key_vault_id="not-a-uuid", keep="me")
+        await _llm_sec.delete_provider_legacy_copy("openai", stored, vault_row_removed=False, actor="admin-2")
+        removed.assert_not_awaited()
+        assert stored == {"name": "openai", "keep": "me"}
+
+    @pytest.mark.asyncio
+    async def test_a_malformed_backend_copy_id_on_the_read_path_is_no_copy_and_makes_no_backend_call(
+        self, slm, uvc, monkeypatch
+    ):
+        read = AsyncMock(return_value="sk-copy")
+        monkeypatch.setattr(uvc, "is_configured", lambda: True)
+        monkeypatch.setattr(uvc, "vault_read", read)
+        stored = _provider("openai", "", api_key_vault_id="not-a-uuid")
+        assert await _llm_sec.retrieve_provider_api_key("openai", stored) == ""
+        read.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_deleting_a_legacy_only_key_is_audited_with_its_store(self, slm):
+        """No vault entry, only the inline value: the admin's delete still leaves one audit entry."""
+        stored = _provider("openai", "ENC[sk-gone]", keep="me")
+        await _llm_sec.delete_provider_api_key("openai", stored, actor="admin-2")
+        assert [(e["resource"], e["actor"], e["operation"], e.get("store")) for e in slm.audit] == [
+            (_NAME, "admin-2", "delete", "legacy")
+        ]
+        assert "sk-gone" not in repr(slm.audit) and stored == {"name": "openai", "keep": "me"}
+
+    @pytest.mark.asyncio
+    async def test_a_vault_entry_and_an_inline_value_are_one_audited_delete(self, slm):
+        await _store(slm, _NAME, "sk-gone")
+        await _llm_sec.delete_provider_api_key("openai", _provider("openai", "ENC[old]"), actor="admin-2")
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
+
+    @pytest.mark.asyncio
+    async def test_delete_removes_only_the_entry_the_stored_reference_names_never_one_found_by_name(self, slm):
+        """#17858: a row that merely carries the provider's name is not what the entry references."""
+        other = "llm:provider:renamed:api_key"  # pragma: allowlist secret
+        await _store(slm, _NAME, "sk-same-name")
+        await _store(slm, other, "sk-referenced")
+        await _llm_sec.delete_provider_api_key("openai", {"api_key_ref": other}, actor="admin-2")
+        assert slm.names() == [_NAME]
+        assert [(e["resource"], e["operation"]) for e in slm.audit][-1] == (other, "delete")
+
+    @pytest.mark.asyncio
+    async def test_an_entry_without_a_reference_deletes_no_vault_row(self, slm):
+        await _store(slm, _NAME, "sk-same-name")
+        await _llm_sec.delete_provider_api_key("openai", {"name": "openai"}, actor="admin-2")
+        assert slm.names() == [_NAME]
+
+    @pytest.mark.asyncio
+    async def test_no_op_when_not_configured(self, slm, monkeypatch):
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
         await _llm_sec.delete_provider_api_key("openai", {})
-        uvc.vault_delete.assert_not_called()
+        assert slm.audit == []
+
+    @pytest.mark.asyncio
+    async def test_a_delete_with_an_unusable_root_key_still_removes_the_entry(self, slm, monkeypatch):
+        """#22630: a delete needs no key; skipping it would leave the entry to resurrect once the key returns."""
+        await _store(slm, _NAME, "sk-gone")
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+        await _llm_sec.delete_provider_api_key("openai", {"api_key_ref": _NAME}, actor="admin-2")
+        assert slm.names() == []
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
 
 
 # ---------------------------------------------------------------------------
@@ -253,39 +362,26 @@ def _client_round_trip(stored: dict, **edits) -> dict:
     return {**view, "api_key": "", **edits}
 
 
-@pytest.fixture()
-def vault_calls(uvc, monkeypatch):
-    create, rotate = AsyncMock(return_value={"id": str(uuid.uuid4())}), AsyncMock()
-    monkeypatch.setattr(uvc, "vault_create", create)
-    monkeypatch.setattr(uvc, "vault_rotate", rotate)
-    return create, rotate
-
-
 class TestRoundTripLeavesTheStoredKeyUntouched:
     @pytest.mark.asyncio
-    async def test_vault_path(self, uvc, monkeypatch, vault_calls):
-        monkeypatch.setattr(uvc, "is_configured", lambda: True)
-        stored = _provider("openai", enabled=True, model="gpt", api_key_ref="llm:provider:openai:api_key")
+    async def test_vault_path(self, slm):
+        stored = _provider("openai", enabled=True, model="gpt", api_key_ref=_NAME)
         stored.pop("api_key")
-        stored["api_key_vault_id"] = str(uuid.uuid4())
 
         merged = await _llm_sec.merge_provider_secret("openai", _client_round_trip(stored, enabled=False), stored)
 
         assert {k: merged.get(k) for k in _REFS} == {k: stored.get(k) for k in _REFS}
         assert merged["enabled"] is False, "the unrelated edit must still land"
-        for call in vault_calls:
-            call.assert_not_awaited()
+        assert slm.audit == [], "a save with no new key must not touch the vault"
 
     @pytest.mark.asyncio
-    async def test_inline_encryption_path(self, uvc, monkeypatch, vault_calls):
-        monkeypatch.setattr(uvc, "is_configured", lambda: False)
+    async def test_a_key_stored_by_an_earlier_version_is_carried_through_untouched(self, slm):
         stored = _provider("openai", api_key=f"ENC[{_REAL_KEY}]", enabled=True)
 
         merged = await _llm_sec.merge_provider_secret("openai", _client_round_trip(stored, enabled=False), stored)
 
         assert merged["api_key"] == stored["api_key"], "inline ciphertext must be byte-identical after a no-key save"
-        for call in vault_calls:
-            call.assert_not_awaited()
+        assert slm.audit == []
 
 
 class TestMergeProviderSecret:
@@ -294,67 +390,42 @@ class TestMergeProviderSecret:
         "mask", [f"{_REAL_KEY[:4]}...{_REAL_KEY[-4:]}", "****", "**********", "***", "***REDACTED***", "<redacted>"]
     )
     @pytest.mark.asyncio
-    async def test_a_display_mask_is_refused_not_stored(self, uvc, monkeypatch, vault_calls, mask):
+    async def test_a_display_mask_is_refused_not_stored(self, slm, mask):
         """A tab loaded before #17826 still holds masks; the old masking shape must not reach the vault."""
-        monkeypatch.setattr(uvc, "is_configured", lambda: True)
-        stored = {"name": "openai", "api_key_vault_id": str(uuid.uuid4())}
+        stored = {"name": "openai", "api_key_ref": _NAME}
         with pytest.raises(_llm_sec.MaskedKeySubmitted):
             await _llm_sec.merge_provider_secret("openai", {"name": "openai", "api_key": mask}, stored)
-        for call in vault_calls:
-            call.assert_not_awaited()
+        assert slm.names() == [] and slm.audit == []
 
     @pytest.mark.asyncio
-    async def test_a_new_key_rotates_the_stored_secret_rather_than_creating_another(
-        self, uvc, monkeypatch, vault_calls
-    ):
-        monkeypatch.setattr(uvc, "is_configured", lambda: True)
-        vault_id = str(uuid.uuid4())
-        stored = {"name": "openai", "api_key_vault_id": vault_id}
+    async def test_a_new_key_rotates_the_stored_secret_rather_than_creating_another(self, slm):
+        await _store(slm, _NAME, "sk-old")
+        stored = {"name": "openai", "api_key_ref": _NAME}
 
-        merged = await _llm_sec.merge_provider_secret("openai", {"name": "openai", "api_key": _NEW_KEY}, stored)
+        merged = await _llm_sec.merge_provider_secret(
+            "openai", {"name": "openai", "api_key": _NEW_KEY}, stored, actor="admin-2"
+        )
 
-        create, rotate = vault_calls
-        create.assert_not_awaited()
-        rotate.assert_awaited_once()
-        assert rotate.call_args.args == (uuid.UUID(vault_id), _NEW_KEY)
-        assert merged["api_key_vault_id"] == vault_id and "api_key" not in merged
+        assert slm.names() == [_NAME]
+        assert await _llm_sec.retrieve_provider_api_key("openai", merged) == _NEW_KEY
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "rotate")]
+        assert "api_key" not in merged
 
     @pytest.mark.asyncio
-    async def test_a_provider_with_nothing_stored_saves_without_a_key(self, uvc, monkeypatch, vault_calls):
-        monkeypatch.setattr(uvc, "is_configured", lambda: True)
+    async def test_a_provider_with_nothing_stored_saves_without_a_key(self, slm):
         merged = await _llm_sec.merge_provider_secret("ollama", {"name": "ollama", "api_key": ""}, None)
         assert merged == {"name": "ollama"}
-        for call in vault_calls:
-            call.assert_not_awaited()
+        assert slm.audit == []
 
 
 class TestReviewEdgeCases:
     @pytest.mark.asyncio
-    async def test_a_dangling_vault_id_falls_back_to_create_instead_of_failing_every_save(self, uvc, monkeypatch):
-        class _Gone(Exception):
-            pass
-
-        new_id = str(uuid.uuid4())
-        monkeypatch.setattr(uvc, "is_configured", lambda: True)
-        monkeypatch.setattr(uvc, "VaultSecretNotFound", _Gone)
-        monkeypatch.setattr(uvc, "vault_rotate", AsyncMock(side_effect=_Gone()))
-        monkeypatch.setattr(uvc, "vault_create", AsyncMock(return_value={"id": new_id}))
-        stored = {"name": "openai", "api_key_vault_id": str(uuid.uuid4())}
+    async def test_a_new_key_drops_the_reference_to_the_earlier_main_vault_copy(self, slm):
+        """Kept, the old id would point a fallback read at a superseded copy."""
+        stored = {"name": "openai", "api_key_vault_id": str(uuid.uuid4()), "api_key_ref": _NAME}
 
         merged = await _llm_sec.merge_provider_secret("openai", {"name": "openai", "api_key": _NEW_KEY}, stored)
 
-        uvc.vault_create.assert_awaited_once()
-        assert merged["api_key_vault_id"] == new_id
-
-    @pytest.mark.asyncio
-    async def test_a_new_key_written_inline_does_not_keep_a_stale_vault_id(self, uvc, monkeypatch, vault_calls):
-        """Kept, the old id would shadow the new key once the vault is configured again."""
-        monkeypatch.setattr(uvc, "is_configured", lambda: False)
-        stored = {"name": "openai", "api_key_vault_id": str(uuid.uuid4()), "api_key_ref": "llm:provider:openai:api_key"}
-
-        merged = await _llm_sec.merge_provider_secret("openai", {"name": "openai", "api_key": _NEW_KEY}, stored)
-
-        assert merged["api_key"] == f"ENC[{_NEW_KEY}]"
-        assert "api_key_vault_id" not in merged and "api_key_ref" not in merged
-        for call in vault_calls:
-            call.assert_not_awaited()
+        assert "api_key_vault_id" not in merged and "api_key" not in merged
+        assert merged["api_key_ref"] == _NAME
+        assert slm.names() == [_NAME]

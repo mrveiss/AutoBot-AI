@@ -16,11 +16,18 @@ once. Each action differs only in what it changes and how it is applied:
   key; the updater proposes, claims and reports with the backend's CURRENT key, and applies the
   change itself at the node's next update.
 
+- ``SLM_SECRET_MIGRATE`` (#22630): the SLM proposes moving N legacy ``system_secrets`` rows (system and
+  ``sso:provider:*`` keys) into its own vault in ONE approval. The key NAMES travel in the proposal's
+  ``keys`` payload (never a value, never in ``node_id``); ``node_id`` is ``batch_id(keys)``, a digest of
+  them, so a claim is bound to exactly that key set. Once a human approved, the SLM claims it and does
+  the copy itself when an admin runs the migration. N = 1 is the single-key case.
+
 Both services read the route paths and the action names from here, so the two ends cannot drift.
 """
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 from dataclasses import dataclass
 
@@ -59,8 +66,30 @@ INTERNAL_KEY_REALIGN = SlmApprovalAction(
     proposer_prefix="slm-update",
     reuse_approved=True,  # the node's next update claims it
 )
+SLM_SECRET_MIGRATE = SlmApprovalAction(
+    name="slm_secret_vault_migrate",
+    credential_kind="slm_system_secret",  # nosec B106  # pragma: allowlist secret -- a kind label, not a secret
+    proposer_prefix="slm-vault",
+    reuse_approved=True,  # the SLM claims it when an admin runs the migration, after the decision
+)
 #: Every action, by its approval ``context["action"]`` name.
-ACTIONS = {action.name: action for action in (SSH_PASSWORD_DELETE, INTERNAL_KEY_REALIGN)}
+ACTIONS = {action.name: action for action in (SSH_PASSWORD_DELETE, INTERNAL_KEY_REALIGN, SLM_SECRET_MIGRATE)}
+
+#: What a migrated key name may look like (system and ``sso:provider:<uuid>:<field>`` keys); names only.
+MIGRATION_KEY_PATTERN = r"^[A-Za-z0-9_][A-Za-z0-9._:/@+-]{0,254}$"
+#: The most keys one migration approval may name.
+MIGRATION_MAX_KEYS = 200
+
+
+def batch_id(keys: "list[str] | tuple[str, ...]") -> str:
+    """The ``node_id`` of a migration approval: a digest of the sorted, de-duplicated key names.
+
+    Both ends compute it, and the backend refuses a proposal or claim whose ``node_id`` is not the
+    digest of its ``keys``, so an approval for one key set can never be spent on another.
+    """
+    digest = hashlib.sha256("\n".join(sorted(set(keys))).encode("utf-8")).hexdigest()
+    return f"batch-{digest[:32]}"
+
 
 #: The backend path a proposal is POSTed to (internal key only).
 PROPOSAL_PATH = "/api/internal/slm/credential-proposals"

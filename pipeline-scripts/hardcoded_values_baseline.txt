@@ -1113,7 +1113,6 @@
 1|other|autobot-slm-backend/api/updates.py|100
 1|other|autobot-slm-backend/middleware/security_headers.py|https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
 1|ssot|autobot-slm-backend/migrations/add_agents.py|qwen3.5:9b
-2|other|autobot-slm-backend/migrations/migrate_system_secrets_to_vault.py|"postgresql://"
 3|other|autobot-slm-backend/migrations/runner.py|"postgresql://"
 1|other|autobot-slm-backend/migrations/utils.py|"postgresql://"
 1|ssot|autobot-slm-backend/models/manifest.py|:8443

@@ -7050,6 +7050,97 @@
         "title": "MigrateRequest",
         "type": "object"
       },
+      "MigrationKeys": {
+        "description": "The keys to move (system and ``sso:provider:*`` keys); the proposal and the run name them, never a value.",
+        "properties": {
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "title": "MigrationKeys",
+        "type": "object"
+      },
+      "MigrationProposal": {
+        "description": "The open approval for the keys' move, and whether this call created it.",
+        "properties": {
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "status",
+          "created"
+        ],
+        "title": "MigrationProposal",
+        "type": "object"
+      },
+      "MigrationResult": {
+        "description": "What the migration did: the keys copied, and those skipped (already in the vault, or no legacy row).",
+        "properties": {
+          "copied": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Copied",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "copied",
+          "skipped"
+        ],
+        "title": "MigrationResult",
+        "type": "object"
+      },
+      "MigrationRun": {
+        "description": "The keys to move and the approval a human gave for exactly that set.",
+        "properties": {
+          "approval_id": {
+            "format": "uuid",
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys",
+          "approval_id"
+        ],
+        "title": "MigrationRun",
+        "type": "object"
+      },
       "NPUCapabilities": {
         "description": "NPU hardware capabilities.",
         "properties": {
@@ -34843,7 +34934,7 @@
     },
     "/api/secrets": {
       "get": {
-        "description": "List all system secrets (values never returned).",
+        "description": "List all system secrets (values never returned): the SLM vault's, then those not yet migrated.\n\nA key in both stores is listed once, as the vault's. ``id`` is opaque and unique within one listing;\nevery route addresses a secret by its key.",
         "operationId": "list_secrets_api_secrets_get",
         "responses": {
           "200": {
@@ -34872,7 +34963,7 @@
         ]
       },
       "post": {
-        "description": "Create a new system secret (admin only).",
+        "description": "Create a new system secret in the SLM vault (admin only).",
         "operationId": "create_secret_api_secrets_post",
         "requestBody": {
           "content": {
@@ -34991,9 +35082,103 @@
         ]
       }
     },
+    "/api/secrets/migration/proposals": {
+      "post": {
+        "description": "Propose moving keys into the SLM vault in one approval; a human decides it in the Approvals inbox.",
+        "operationId": "propose_secret_migration_api_secrets_migration_proposals_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrationKeys"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationProposal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Propose Secret Migration",
+        "tags": [
+          "secrets"
+        ]
+      }
+    },
+    "/api/secrets/migration/run": {
+      "post": {
+        "description": "Move the keys into the SLM vault under the approval a human gave; the legacy rows are kept.",
+        "operationId": "run_secret_migration_api_secrets_migration_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrationRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run Secret Migration",
+        "tags": [
+          "secrets"
+        ]
+      }
+    },
     "/api/secrets/{key}": {
       "delete": {
-        "description": "Delete a system secret (admin only).\n\nAlso deletes any imported vault copy (#10088 Task 6a) so a deleted\nsecret can never resurrect through the vault-fallback read path.",
+        "description": "Delete a system secret (admin only): the vault entry, and the legacy row and earlier copy if any.\n\nThis is the admin's own request, so the legacy row goes with it: a deleted secret must not\nresurrect through the legacy fallback read.",
         "operationId": "delete_secret_api_secrets__key__delete",
         "parameters": [
           {
@@ -35078,7 +35263,7 @@
         ]
       },
       "put": {
-        "description": "Update a system secret (admin only).",
+        "description": "Update a system secret (admin only); a new value is written to the SLM vault, never to the legacy row.",
         "operationId": "update_secret_api_secrets__key__put",
         "parameters": [
           {
@@ -35136,7 +35321,7 @@
     },
     "/api/secrets/{key}/value": {
       "get": {
-        "description": "Get a decrypted secret value (admin only, for fleet provisioning).\n\nLegacy ``system_secrets`` first, unified System vault fallback (#10088\nTask 6a) — a key imported by the vault migration and later pruned from\n``system_secrets`` stays reachable here.",
+        "description": "Get a decrypted secret value (admin only, for fleet provisioning).\n\nThe SLM vault first, then the legacy ``system_secrets`` row and any earlier main-backend copy\nuntil the key is migrated (#22630); resolved on each call, so a rotation is served at once.",
         "operationId": "get_secret_value_api_secrets__key__value_get",
         "parameters": [
           {
@@ -36530,7 +36715,7 @@
         ]
       },
       "put": {
-        "description": "Save LLM configuration (admin only).\n\nA provider's ``api_key`` is write-only: send one to set or rotate it, send\nnone to leave the stored key untouched. Keys go to the unified-secrets vault\n(#10503), or inline-encrypted while the vault is not configured.",
+        "description": "Save LLM configuration (admin only).\n\nA provider's ``api_key`` is write-only: send one to set or rotate it, send\nnone to leave the stored key untouched. Keys go to the SLM's own vault (#22630); a save\nthat cannot reach it fails with 503 instead of storing the key inline.",
         "operationId": "save_llm_config_api_settings_admin_llm_put",
         "requestBody": {
           "content": {

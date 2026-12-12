@@ -25,6 +25,7 @@ except ImportError:
     SamplingParams = None
 
 from .chat_template_loader import DEFAULT_TEMPLATE, render_chat_template
+from .vllm_engine_args import optimization_engine_args
 
 logger = get_logger(__name__)
 
@@ -101,6 +102,7 @@ class VLLMProvider:
             trust_remote_code=self.trust_remote_code,
             dtype=self.dtype,
             enable_chunked_prefill=self.enable_chunked_prefill,
+            **optimization_engine_args(self.config),  # prefix caching + speculation (#22809)
         )
 
     def _format_completion_response(self, output: Any, generation_time: float) -> Dict[str, Any]:

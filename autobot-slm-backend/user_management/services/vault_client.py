@@ -4,6 +4,15 @@
 # Author: mrveiss
 """HTTP client for the autobot-backend envelope-secrets System vault (#10153, #10492).
 
+Legacy READ client since #22630. The SLM's own vault is ``services.slm_vault``; every SLM secret is
+written there and nowhere else, and the main backend never holds one. This client remains only so a
+value an earlier version left in the backend's System vault stays readable until it is migrated through
+a human-approved proposal (``services.slm_secret_migration``), and for the backend-bound calls that
+still name it (``sso_rotation.rotate_kek``). Its credentials below are bootstrap keys: they are read
+from the environment once at import, are not secrets any vault can hold (the vault they would unlock is
+the one they authenticate to), and are not rotated through a vault. Rotating one means changing the
+environment and restarting the SLM, as for every other bootstrap key.
+
 The SLM Manager is a *client* of the envelope-secrets API.  Auth priority:
 
 1. ``AUTOBOT_INTERNAL_API_KEY`` (Option A — #10492): the shared internal-API key
@@ -41,8 +50,14 @@ from autobot_shared import node_proxy
 from autobot_shared.env_utils import env_float
 from autobot_shared.http_client import get_http_client, sign_request
 from config import _get_ssot_backend_url
+from vault_copy_id import parse_copy_id
 
 logger = logging.getLogger(__name__)
+
+
+def copy_id_or_none(raw: object, *, label: str) -> uuid.UUID | None:
+    """The backend copy id a stored vault reference names, or None; a malformed one warns with *label* only."""
+    return parse_copy_id(raw, label=label, warn=logger.warning)
 
 
 # ---------------------------------------------------------------------------
@@ -50,7 +65,9 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 _INTERNAL_API_KEY: str = node_proxy.internal_api_key()  # primary auth (#10492 Option A)
 _SERVICE_ID: str = os.getenv("SLM_SERVICE_ID", "slm-backend")
-_SERVICE_KEY: str = os.getenv("SLM_SERVICE_KEY", "")  # HMAC fallback
+_SERVICE_KEY: str = os.getenv(
+    "SLM_SERVICE_KEY", ""
+)  # HMAC fallback; a bootstrap key (see module docstring), never vaulted
 _BACKEND_BASE_URL: str = os.getenv("SLM_AUTHORITY_BASE_URL", _get_ssot_backend_url()).rstrip("/")
 _SYSTEM_VAULT_PATH = "/api/v2/secrets/system"
 _REQUEST_TIMEOUT_SECONDS: float = env_float("SLM_VAULT_CLIENT_TIMEOUT", 10)
@@ -152,6 +169,25 @@ async def vault_delete(secret_id: uuid.UUID) -> None:
     path = f"{_SYSTEM_VAULT_PATH}/{secret_id}"
     logger.info("vault-client: deleting system secret id=%s", secret_id)
     await _request("DELETE", path)
+
+
+async def delete_backend_copy(secret_id: uuid.UUID) -> bool:
+    """Remove an earlier main-backend copy because an admin asked to delete the secret.
+
+    The ONE rule for every admin-requested delete (SSO provider, LLM key, system secret): every copy goes,
+    so a deleted secret cannot resurrect through the fallback read (#10337). Already gone (404) counts as
+    removed and returns ``True``. Any other failure is logged by exception type only and RAISES
+    ``VaultClientError``: the caller keeps its references and the admin retries, so a copy that is still
+    readable is never reported as deleted. Never logs a value.
+    """
+    try:
+        await vault_delete(secret_id)
+    except VaultSecretNotFound:
+        return True
+    except VaultClientError as exc:
+        logger.warning("vault-client: deleting the earlier copy id=%s failed: %s", secret_id, type(exc).__name__)
+        raise
+    return True
 
 
 async def vault_list() -> list[dict[str, Any]]:

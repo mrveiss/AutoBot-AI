@@ -11,10 +11,13 @@ so real module code executes without the MagicMock collision.
 
 from __future__ import annotations
 
+import base64
 import importlib.util
+import os
 import sys
 import types
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -25,6 +28,10 @@ from autobot_shared.time_utils import utc_timestamp
 
 # Directory of the autobot-slm-backend package root
 _BACKEND = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(_BACKEND / "tests"))
+import test_slm_vault_double as _slm_double  # noqa: E402  (#22630: the SLM vault over in-memory rows)
+
+_TYPE_SSO = "sso-credential"
 
 
 def _load_module(rel_path: str, mod_name: str):
@@ -76,7 +83,9 @@ _uvc_stub.vault_read = AsyncMock()  # type: ignore[attr-defined]
 _uvc_stub.vault_delete = AsyncMock()  # type: ignore[attr-defined]
 _uvc_stub.vault_list = AsyncMock()  # type: ignore[attr-defined]
 _uvc_stub.vault_create = AsyncMock()  # type: ignore[attr-defined]
-_uvc_stub.VaultClientError = Exception  # type: ignore[attr-defined]
+_uvc_stub.VaultClientError = type(
+    "VaultClientError", (Exception,), {}
+)  # a distinct class: an `except` on it must not catch every error
 _uvc_stub.VaultSecretNotFound = Exception  # type: ignore[attr-defined]
 _uvc_stub.is_configured = lambda: False  # type: ignore[attr-defined]
 sys.modules["user_management.services.vault_client"] = _uvc_stub
@@ -294,9 +303,14 @@ def _make_session_with_provider(provider):
     return session
 
 
+# A valid new root key (url-safe base64 of 32 bytes): the SLM vault derives its KEK from it before any lookup.
+_NEW_ROOT_KEY = base64.urlsafe_b64encode(b"k" * 32).decode()
+
+
 class TestRotateKEK:
     @pytest.mark.asyncio
-    async def test_rotate_kek_calls_vault_rewrap_and_returns_result(self):
+    async def test_rotate_kek_calls_vault_rewrap_and_returns_result(self, monkeypatch):
+        _slm_double.install(monkeypatch)
         pid = uuid.uuid4()
         vault_id = uuid.uuid4()
 
@@ -308,15 +322,12 @@ class TestRotateKEK:
         rewrap_ret = {"id": str(vault_id), "version": 2, "name": "test"}
         _uvc_stub.vault_rewrap_kek = AsyncMock(return_value=rewrap_ret)
 
-        with (
-            patch.object(_sso_rotation_mod, "_update_provider_config", new=AsyncMock()),
-            patch.object(_sso_rotation_mod, "_write_audit", new=AsyncMock()),
-        ):
+        with _rotation_stubs():
             result = await _sso_rotation_mod.rotate_kek(
                 session,
                 provider_id=pid,
                 field="client_secret",
-                new_root_key_b64="dGVzdGtleXRlc3RrZXl0ZXN0a2V5dGVzdGtleQ==",
+                new_root_key_b64=_NEW_ROOT_KEY,
                 actor_id="admin",
             )
 
@@ -325,26 +336,108 @@ class TestRotateKEK:
         assert "rotated_at" in result
 
     @pytest.mark.asyncio
-    async def test_rotate_kek_raises_when_no_vault_id_in_config(self):
+    async def test_rotate_kek_raises_when_no_vault_id_in_config(self, monkeypatch):
+        _slm_double.install(monkeypatch)
         pid = uuid.uuid4()
         provider = _mock_provider(pid, {})  # no vault_id
         _sso_model_stub.SSOProvider = MagicMock()
         session = _make_session_with_provider(provider)
 
-        with pytest.raises(_sso_rotation_mod.SSORotationError, match="vault_id"):
+        with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="vault_id"):
             await _sso_rotation_mod.rotate_kek(
-                session, provider_id=pid, field="client_secret", new_root_key_b64="dGVzdA=="
+                session, provider_id=pid, field="client_secret", new_root_key_b64=_NEW_ROOT_KEY
             )
 
     @pytest.mark.asyncio
-    async def test_rotate_kek_raises_when_provider_not_found(self):
+    async def test_rotate_kek_raises_when_the_stored_vault_id_is_malformed(self, monkeypatch):
+        _slm_double.install(monkeypatch)
+        pid = uuid.uuid4()
+        provider = _mock_provider(pid, {"client_secret_vault_id": "not-a-uuid"})
+        _sso_model_stub.SSOProvider = MagicMock()
+        session = _make_session_with_provider(provider)
+        _uvc_stub.vault_rewrap_kek = AsyncMock()
+
+        with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="usable vault_id"):
+            await _sso_rotation_mod.rotate_kek(
+                session, provider_id=pid, field="client_secret", new_root_key_b64=_NEW_ROOT_KEY
+            )
+        _uvc_stub.vault_rewrap_kek.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_rotate_kek_raises_when_provider_not_found(self, monkeypatch):
+        _slm_double.install(monkeypatch)
         _sso_model_stub.SSOProvider = MagicMock()
         session = _make_session_with_provider(None)
 
-        with pytest.raises(_sso_rotation_mod.SSORotationError, match="not found"):
+        with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="not found"):
             await _sso_rotation_mod.rotate_kek(
-                session, provider_id=uuid.uuid4(), field="client_secret", new_root_key_b64="dGVzdA=="
+                session, provider_id=uuid.uuid4(), field="client_secret", new_root_key_b64=_NEW_ROOT_KEY
             )
+
+    @pytest.mark.asyncio
+    async def test_rotate_kek_raises_when_the_entry_vanishes_after_the_rewrap(self, monkeypatch):
+        slm = _slm_double.install(monkeypatch)
+        pid = uuid.uuid4()
+        monkeypatch.setattr(slm.module, "rewrap_secret", AsyncMock(return_value=True))
+        monkeypatch.setattr(slm.module, "get_entry", AsyncMock(return_value=None))
+        session = _make_session_with_provider(_mock_provider(pid, {}))
+
+        with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="vanished"):
+            await _sso_rotation_mod.rotate_kek(
+                session, provider_id=pid, field="client_secret", new_root_key_b64=_NEW_ROOT_KEY
+            )
+
+    @pytest.mark.asyncio
+    async def test_rotate_kek_rewraps_an_slm_vault_entry_without_a_vault_id(self, monkeypatch):
+        """#22630: a field saved after the SLM vault holds no ``_vault_id``; its DEK is re-wrapped in the SLM vault."""
+        slm = _slm_double.install(monkeypatch)
+        pid = uuid.uuid4()
+        name = f"sso:provider:{pid}:client_secret"
+        await slm.module.set_secret(None, name, "kept-secret", secret_type=_TYPE_SSO, actor="admin")
+        before = dict(slm.rows[name].wrapped_dek)
+        new_root = base64.urlsafe_b64encode(os.urandom(32)).decode()
+        _uvc_stub.vault_rewrap_kek = AsyncMock()
+        session = _make_session_with_provider(_mock_provider(pid, {}))
+
+        with _rotation_stubs():
+            result = await _sso_rotation_mod.rotate_kek(
+                session, provider_id=pid, field="client_secret", new_root_key_b64=new_root, actor_id="admin-2"
+            )
+
+        assert result["action"] == "rotate_kek" and result["vault_name"] == name
+        assert result["vault_id"] == str(slm.rows[name].secret_id)  # the route answers with it
+        _uvc_stub.vault_rewrap_kek.assert_not_awaited()
+        assert slm.rows[name].wrapped_dek != before
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin", "set"), ("admin-2", "rewrap")]
+        monkeypatch.setenv("AUTOBOT_SECRETS_ROOT_KEY", new_root)  # the operator then switches the key
+        assert await slm.module.get_secret(None, name) == "kept-secret"
+        assert new_root not in repr(slm.audit)
+
+    @pytest.mark.asyncio
+    async def test_a_rotate_retried_after_the_rewrap_landed_succeeds(self, monkeypatch):
+        """The rewrap commits before the provider timestamp; a failure there must not strand the retry."""
+        slm = _slm_double.install(monkeypatch)
+        pid = uuid.uuid4()
+        name = f"sso:provider:{pid}:client_secret"
+        await slm.module.set_secret(None, name, "kept-secret", secret_type=_TYPE_SSO, actor="admin")
+        new_root = base64.urlsafe_b64encode(os.urandom(32)).decode()
+        session = _make_session_with_provider(_mock_provider(pid, {}))
+        finish = _sso_rotation_mod._finish_rewrap
+        monkeypatch.setattr(_sso_rotation_mod, "_finish_rewrap", AsyncMock(side_effect=RuntimeError("db down")))
+        with _rotation_stubs(), pytest.raises(RuntimeError):
+            await _sso_rotation_mod.rotate_kek(
+                session, provider_id=pid, field="client_secret", new_root_key_b64=new_root, actor_id="admin-2"
+            )
+        monkeypatch.setattr(_sso_rotation_mod, "_finish_rewrap", finish)
+
+        with _rotation_stubs():
+            result = await _sso_rotation_mod.rotate_kek(
+                session, provider_id=pid, field="client_secret", new_root_key_b64=new_root, actor_id="admin-2"
+            )
+
+        assert result["action"] == "rotate_kek" and result["vault_name"] == name
+        assert [e["operation"] for e in slm.audit] == ["set", "rewrap"]  # the retry added no second rewrap
+        assert new_root not in repr(slm.audit)
 
 
 # ---------------------------------------------------------------------------
@@ -352,47 +445,46 @@ class TestRotateKEK:
 # ---------------------------------------------------------------------------
 
 
+def _rotation_stubs():
+    """The provider-config write, the rotation audit row and the sso_secrets names, stubbed for a value rotation."""
+    names = types.SimpleNamespace(_SECRET_TYPE=_TYPE_SSO, _vault_name=lambda p, f: f"sso:provider:{p}:{f}")
+    stack = ExitStack()
+    stack.enter_context(patch.object(_sso_rotation_mod, "_update_provider_config", new=AsyncMock()))
+    stack.enter_context(patch.object(_sso_rotation_mod, "_write_audit", new=AsyncMock()))
+    stack.enter_context(patch.dict(sys.modules, {"user_management.services.sso_secrets": names}))
+    return stack
+
+
 class TestRotateValue:
+    """#22630: a value rotation re-seals the entry in the SLM's own vault, addressed by its canonical name."""
+
     @pytest.mark.asyncio
-    async def test_rotate_value_calls_vault_rotate_and_returns_result(self):
+    async def test_rotate_value_reseals_the_slm_vault_entry_and_returns_result(self, monkeypatch):
+        slm = _slm_double.install(monkeypatch)
         pid = uuid.uuid4()
-        vault_id = uuid.uuid4()
-
-        provider = _mock_provider(pid, {"client_secret_vault_id": str(vault_id)})
+        name = f"sso:provider:{pid}:client_secret"
+        await slm.module.set_secret(
+            None, name, "old-secret", secret_type=_TYPE_SSO, actor="admin"
+        )  # pragma: allowlist secret
         _sso_model_stub.SSOProvider = MagicMock()
-        session = _make_session_with_provider(provider)
+        session = _make_session_with_provider(_mock_provider(pid, {}))
 
-        rotate_ret = {"id": str(vault_id), "version": 3, "name": "test"}
-        _uvc_stub.vault_rotate = AsyncMock(return_value=rotate_ret)
-
-        with (
-            patch.object(_sso_rotation_mod, "_update_provider_config", new=AsyncMock()),
-            patch.object(_sso_rotation_mod, "_write_audit", new=AsyncMock()),
-        ):
+        with _rotation_stubs():
             result = await _sso_rotation_mod.rotate_value(
-                session,
-                provider_id=pid,
-                field="client_secret",
-                new_value="new-super-secret",
-                actor_id="admin",
+                session, provider_id=pid, field="client_secret", new_value="new-super-secret", actor_id="admin-2"
             )
 
-        assert result["action"] == "rotate_value"
-        assert result["vault_id"] == str(vault_id)
+        assert result["action"] == "rotate_value" and result["operation"] == "rotate"
+        assert result["vault_id"] == slm.rows[name].secret_id
         assert "rotated_at" in result
+        assert slm.names() == [name]
+        assert await slm.module.get_secret(None, name) == "new-super-secret"  # the consumer resolves the rotated value
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin", "set"), ("admin-2", "rotate")]
+        assert "new-super-secret" not in repr(slm.audit)
 
     @pytest.mark.asyncio
-    async def test_rotate_value_raises_when_no_vault_id_in_config(self):
-        pid = uuid.uuid4()
-        provider = _mock_provider(pid, {})
-        _sso_model_stub.SSOProvider = MagicMock()
-        session = _make_session_with_provider(provider)
-
-        with pytest.raises(_sso_rotation_mod.SSORotationError, match="vault_id"):
-            await _sso_rotation_mod.rotate_value(session, provider_id=pid, field="client_secret", new_value="something")
-
-    @pytest.mark.asyncio
-    async def test_rotate_value_raises_when_provider_not_found(self):
+    async def test_rotate_value_raises_when_provider_not_found(self, monkeypatch):
+        _slm_double.install(monkeypatch)
         _sso_model_stub.SSOProvider = MagicMock()
         session = _make_session_with_provider(None)
 

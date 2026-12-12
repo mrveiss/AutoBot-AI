@@ -612,7 +612,7 @@ def _stub_staged_file_writers(tmp_path, monkeypatch) -> None:
         path.write_text(json.dumps(extra_vars), encoding="utf-8")
         return path
 
-    monkeypatch.setattr(_pe, "fetch_deploy_secrets", AsyncMock(return_value={}))
+    monkeypatch.setattr(_pe, "resolve_deploy_secrets", AsyncMock(return_value=({}, None)))
     monkeypatch.setattr(_pe, "write_temp_extra_vars", _fake_extra_vars)
     monkeypatch.setattr(_pe.PlaybookExecutor, "_build_dynamic_inventory", _fake_inventory)
 

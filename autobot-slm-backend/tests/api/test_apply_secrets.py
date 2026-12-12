@@ -12,6 +12,9 @@ Covers:
   404 when no node hosts a dependent role, success path runs the playbook
   limited to the matching node_ids
 - api.secrets.get_dependent_roles_mapping: exposes the mapping to the frontend
+- #22630: a key set through the create/update routes is in the SLM's own vault by name, a rotation is what
+  the consumer resolves, and the delete route removes it; each write audits the key name, the actor and the
+  operation, never the value (the real ``services/slm_vault.py`` and envelope over in-memory rows)
 
 Loads api/secrets.py directly via importlib with fine-grained stubs (mirrors
 tests/api/test_fleet_health.py's pattern) instead of importing the package
@@ -29,11 +32,15 @@ import importlib.util
 import sys
 from enum import Enum
 from pathlib import Path
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from testkit.fake_async_session import FakeAsyncSession
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import test_slm_vault_double as _slm_double  # noqa: E402
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
@@ -59,11 +66,16 @@ _STUB_MODULE_NAMES = [
     "services.ansible_secrets",
     "services.hf_token_validator",
     "services.system_secrets_vault",
+    "services.slm_secret_migration",  # api/secrets.py imports the approved-migration service (#22630)
+    "services.slm_approval_client",  # ...and the approval client's refusal type
     "services.playbook_executor",
     "services.api_key_pepper",  # api/secrets.py imports HMAC_PEPPER_KEY + invalidate_pepper_cache (#16299)
     "autobot_shared",
     "autobot_shared.auth",
     "autobot_shared.auth.permissions",
+    "user_management",  # api/secrets.py imports the main backend's vault client error (#22630)
+    "user_management.services",
+    "user_management.services.vault_client",
 ]
 
 
@@ -125,6 +137,10 @@ def _load_secrets_module():
         sys.modules["models.database"].SystemSecret = MagicMock()
         sys.modules["models.database"].NodeStatus = _NodeStatus
         sys.modules["models.database"].BackupServiceType = _BackupServiceType
+        # an `except` clause needs a real exception class
+        sys.modules["user_management.services.vault_client"].VaultClientError = type(
+            "VaultClientError", (Exception,), {}
+        )
         sys.modules["services.ansible_secrets"]._SECRET_TO_DEPENDENT_ROLES = {"hf_token": ["tts-worker"]}
 
         # Real-load models/schemas.py so response_model=ApplySecretsResponse
@@ -292,3 +308,147 @@ def test_apply_secret_playbook_failure_propagates_success_false():
     assert result.success is False
     assert result.output == "boom"
     assert result.returncode == 1
+
+
+# ---------------------------------------------------------------------------
+# #22630: the system-secrets routes write the SLM vault, and consumers resolve on use
+# ---------------------------------------------------------------------------
+
+_ADMIN = {"sub": "admin-1"}
+_ADMIN_2 = {"sub": "admin-2"}
+_KEY = "ollama_token"  # pragma: allowlist secret -- a key NAME
+
+
+@pytest.fixture()
+def vault_routes(monkeypatch):
+    """The real vault module over in-memory rows, wired into the loaded routes, with the real resolver."""
+    double = _slm_double.install(monkeypatch)
+    spec = importlib.util.spec_from_file_location(
+        "_system_secrets_vault_under_test", _BACKEND_ROOT / "services" / "system_secrets_vault.py"
+    )
+    resolver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(resolver)
+    monkeypatch.setattr(resolver, "_legacy_get", AsyncMock(return_value=None))
+    monkeypatch.setattr(_secrets_mod, "slm_vault", double.module)
+    monkeypatch.setattr(_secrets_mod, "retrieve_secret", resolver.retrieve_secret)
+    monkeypatch.setattr(_secrets_mod, "_legacy_row", AsyncMock(return_value=None))
+    monkeypatch.setattr(_secrets_mod, "delete_vault_copy", AsyncMock())
+    monkeypatch.setattr(_secrets_mod, "SECRET_TYPE", "system-secret")
+    return double
+
+
+def test_a_key_set_through_the_create_route_is_in_the_slm_vault_by_name(vault_routes):
+    data = _secrets_mod.SecretCreate(key=_KEY, value="first-value-0123")
+    response = _run(_secrets_mod.create_secret(data, FakeAsyncSession(), _ADMIN))
+
+    assert response.key == _KEY
+    assert vault_routes.names() == [_KEY]
+    assert "first-value-0123" not in repr(vault_routes.rows[_KEY].sealed_value)
+    assert "first-value-0123" not in response.model_dump_json()
+
+
+def test_a_rotation_through_the_update_route_is_what_the_consumer_resolves(vault_routes):
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    _run(_secrets_mod.update_secret(_KEY, _secrets_mod.SecretUpdate(value="second-value-4567"), db, _ADMIN_2))
+
+    served = _run(_secrets_mod.get_secret_value(_KEY, db, _ADMIN))
+
+    assert served == {"key": _KEY, "value": "second-value-4567"}  # resolved on use, no restart
+    assert vault_routes.names() == [_KEY], "a rotation must not create a second entry"
+
+
+def test_the_value_route_answers_503_when_the_vault_holds_the_key_but_cannot_open_it(vault_routes, monkeypatch):
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+
+    with pytest.raises(_secrets_mod.HTTPException) as refused:
+        _run(_secrets_mod.get_secret_value(_KEY, db, _ADMIN))
+
+    assert refused.value.status_code == 503  # never a 200 carrying an older copy
+
+
+def test_each_route_write_audits_the_key_name_the_actor_and_the_operation_not_the_value(vault_routes):
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    _run(_secrets_mod.update_secret(_KEY, _secrets_mod.SecretUpdate(value="second-value-4567"), db, _ADMIN_2))
+    _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
+
+    events = [(e["resource"], e["actor"], e["operation"]) for e in vault_routes.audit]
+    assert events == [(_KEY, "admin-1", "set"), (_KEY, "admin-2", "rotate"), (_KEY, "admin-1", "delete")]
+    assert "first-value-0123" not in repr(vault_routes.audit) and "second-value-4567" not in repr(vault_routes.audit)
+    assert vault_routes.names() == []
+
+
+def test_a_write_the_vault_cannot_audit_is_a_503_and_never_a_silent_success(vault_routes):
+    from fastapi import HTTPException
+
+    vault_routes.audit_fails = True
+    with pytest.raises(HTTPException) as refused:
+        _run(
+            _secrets_mod.create_secret(
+                _secrets_mod.SecretCreate(key=_KEY, value="v-0123456789"), FakeAsyncSession(), _ADMIN
+            )
+        )
+    assert refused.value.status_code == 503
+
+
+def test_deleting_a_legacy_only_secret_is_audited_with_the_actor_and_the_legacy_store(vault_routes, monkeypatch):
+    legacy = SimpleNamespace(id=7, category="system", description=None, created_at=None, updated_at=None)
+    monkeypatch.setattr(_secrets_mod, "_legacy_row", AsyncMock(return_value=legacy))
+    db = FakeAsyncSession()
+    db.delete = AsyncMock()
+
+    _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
+
+    db.delete.assert_awaited_once_with(legacy)
+    assert [(e["resource"], e["actor"], e["operation"], e["store"]) for e in vault_routes.audit] == [
+        (_KEY, "admin-1", "delete", "legacy")
+    ]
+
+
+def test_a_secret_in_both_stores_audits_one_delete_not_two(vault_routes, monkeypatch):
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    monkeypatch.setattr(_secrets_mod, "_legacy_row", AsyncMock(return_value=SimpleNamespace(id=7)))
+    db.delete = AsyncMock()
+
+    _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
+
+    assert [e["operation"] for e in vault_routes.audit] == ["set", "delete"]
+
+
+def test_a_system_secret_delete_whose_earlier_copy_survives_is_a_rolled_back_503(vault_routes, monkeypatch):
+    from fastapi import HTTPException
+
+    drop = AsyncMock(side_effect=_secrets_mod.VaultClientError("earlier copy stays readable"))
+    monkeypatch.setattr(_secrets_mod, "delete_vault_copy", drop)
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    db.commit = AsyncMock()
+    db.rollback = AsyncMock()
+
+    with pytest.raises(HTTPException) as refused:
+        _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
+
+    drop.assert_awaited_once_with(_KEY)
+    assert refused.value.status_code == 503
+    assert refused.value.detail == vault_routes.module.EARLIER_COPY_DETAIL
+    db.rollback.assert_awaited()
+    db.commit.assert_not_awaited()
+
+
+def test_an_unusable_root_key_is_a_distinct_503_that_names_the_key_and_never_its_value(vault_routes, monkeypatch):
+    from fastapi import HTTPException
+
+    monkeypatch.delenv(_slm_double.ROOT_KEY_ENV)
+    with pytest.raises(HTTPException) as refused:
+        _run(
+            _secrets_mod.create_secret(
+                _secrets_mod.SecretCreate(key=_KEY, value="v-0123456789"), FakeAsyncSession(), _ADMIN
+            )
+        )
+    assert refused.value.status_code == 503
+    assert refused.value.detail == vault_routes.module.ROOT_KEY_UNUSABLE_DETAIL and "root key" in refused.value.detail
+    assert _slm_double.ROOT_KEY_ENV not in refused.value.detail

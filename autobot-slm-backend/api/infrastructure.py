@@ -599,6 +599,15 @@ async def _stream_process_output(process, execution):
         execution.output.append(decoded)
 
 
+def _fail_execution(execution: PlaybookExecution, message: str, record_error: bool = False) -> None:
+    """Mark a playbook execution FAILED with an [ERROR] line (and ``error`` when asked)."""
+    execution.status = PlaybookStatus.FAILED
+    execution.completed_at = datetime.now(timezone.utc)
+    if record_error:
+        execution.error = message
+    execution.output.append(f"[ERROR] {message}")
+
+
 async def _run_playbook(
     execution_id: str,
     playbook: PlaybookInfo,
@@ -614,25 +623,23 @@ async def _run_playbook(
     execution.started_at = datetime.now(timezone.utc)
 
     try:
-        # Build ansible-playbook command
-        # #14351 review: this used to come from PLAYBOOKS_DIR (the DEPLOYED
-        # tree) while cwd/ANSIBLE_CONFIG/roles_path resolved against
-        # _ansible_dir() (which prefers code_source). code_source is hard-reset
-        # to origin HEAD on every canonical run, so it is routinely AHEAD of the
-        # deployed copy — meaning an OLD playbook could execute against NEW
-        # roles. That is the same class of bug this PR fixes, relocated.
-        #
-        # One tree for all four, mirroring services/playbook_executor.py's
-        # `playbook_path = self.ansible_dir / playbook_name`.
+        # #14351: one tree (_ansible_dir(), as services/playbook_executor.py) for the playbook, cwd, ANSIBLE_CONFIG
+        # and roles_path; PLAYBOOKS_DIR is the DEPLOYED copy, routinely BEHIND code_source, so an old playbook
+        # could run against new roles.
         playbook_path = str(_ansible_dir() / playbook.playbook_file)
 
         if not os.path.exists(playbook_path):
-            execution.status = PlaybookStatus.FAILED
-            execution.completed_at = datetime.now(timezone.utc)
-            execution.output.append(
-                f"[ERROR] Playbook not found: {playbook_path}. " "Deploy playbooks via Ansible first."
-            )
+            _fail_execution(execution, f"Playbook not found: {playbook_path}. Deploy playbooks via Ansible first.")
             logger.error("Playbook file missing: %s", playbook_path)
+            return
+
+        # Inject stored SLM secrets so standalone re-deploys receive the same secrets as the full wizard
+        # provisioning flow (#3519, #3778). A refused vault read fails only a consumer, naming the key (#22630).
+        from services.ansible_secrets import resolve_deploy_secrets
+
+        deploy_secrets, secrets_refusal = await resolve_deploy_secrets(_ansible_dir(), playbook.playbook_file)
+        if secrets_refusal is not None:
+            _fail_execution(execution, secrets_refusal["output"], record_error=True)
             return
 
         # Generate dynamic inventory from DB instead of static file (#2700)
@@ -640,10 +647,8 @@ async def _run_playbook(
 
         inventory_path_obj = await _generate_dynamic_inventory()
         if not inventory_path_obj:
-            execution.status = PlaybookStatus.FAILED
-            execution.completed_at = datetime.now(timezone.utc)
-            execution.output.append(
-                "[ERROR] No nodes registered — cannot build inventory. " "Register nodes via the setup wizard first."
+            _fail_execution(
+                execution, "No nodes registered — cannot build inventory. Register nodes via the setup wizard first."
             )
             logger.error("Dynamic inventory generation failed: no nodes in DB")
             return
@@ -651,12 +656,7 @@ async def _run_playbook(
         # #22262: this route runs the fleet-update playbook raw, so its targets' assigned roles are provisioned first
         execution.output.extend(await provision_before_raw_update(playbook.playbook_file, limit_hosts, variables))
 
-        # Inject stored SLM secrets so standalone re-deploys receive the same
-        # secrets as the full wizard provisioning flow (#3519, #3778).
-        from services.ansible_secrets import fetch_deploy_secrets
-
-        deploy_secrets = await fetch_deploy_secrets()
-        # Caller-supplied variables take precedence over stored secrets.
+        # Caller-supplied variables take precedence over stored secrets (resolved above, before the inventory).
         merged_variables = {**deploy_secrets, **(variables or {})}
 
         cmd = build_playbook_command(playbook_path, inventory_path, playbook, limit_hosts, merged_variables)

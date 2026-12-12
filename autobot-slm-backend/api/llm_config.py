@@ -24,13 +24,18 @@ from autobot_shared.ollama_urls import ollama_tags_url
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_constants import model_config
 from models.database import Node, Setting
+from services import slm_vault
 from services.auth import require_permission
 from services.database import get_db
 from services.encryption import decrypt_data
 from services.llm_default_models import default_llm_models
 from services.playbook_executor import get_playbook_executor
+from services.slm_vault import SlmVaultError
 from user_management.services.llm_secrets import (
     MaskedKeySubmitted,
+    delete_provider_legacy_copy,
+    delete_provider_vault_row,
+    has_stored_key,
     merge_provider_secret,
     public_provider_view,
 )
@@ -172,7 +177,24 @@ def _stored_providers(rows: Dict[str, str]) -> Dict[str, dict]:
     return {p.get("name", ""): p for p in json.loads(raw)} if raw else {}
 
 
-async def _merge_providers(db: AsyncSession, providers: List[LLMProviderConfig]) -> List[dict]:
+async def _load_stored_providers(db: AsyncSession) -> Dict[str, dict]:
+    """The stored provider entries by name, secret references included. Helper for _merge_providers."""
+    result = await db.execute(select(Setting).where(Setting.key == "llm_providers"))
+    return _stored_providers({s.key: s.value for s in result.scalars().all()})
+
+
+def _require_unique_names(providers: List[LLMProviderConfig]) -> None:
+    """422 unless every provider name is present and unique. Helper for _merge_providers."""
+    names = [p.name for p in providers]
+    if not all(names) or len(set(names)) != len(names):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="provider names must be unique and non-empty"
+        )
+
+
+async def _merge_providers(
+    db: AsyncSession, providers: List[LLMProviderConfig], actor: str | None = None
+) -> List[dict]:
     """Resolve submitted providers against the stored ones. Helper for save_llm_config.
 
     A provider submitted without a key keeps its stored secret untouched; a
@@ -180,15 +202,15 @@ async def _merge_providers(db: AsyncSession, providers: List[LLMProviderConfig])
     Secrets are matched to providers by name, so names must be present and
     unique -- two entries sharing one would share, and overwrite, one secret.
     """
-    names = [p.name for p in providers]
-    if not all(names) or len(set(names)) != len(names):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="provider names must be unique and non-empty"
-        )
-    result = await db.execute(select(Setting).where(Setting.key == "llm_providers"))
-    stored = _stored_providers({s.key: s.value for s in result.scalars().all()})
+    _require_unique_names(providers)
+    stored = await _load_stored_providers(db)
+    _refuse_unmatched_rename(stored, providers)
     try:
-        return [await merge_provider_secret(p.name, p.model_dump(), stored.get(p.name)) for p in providers]
+        # the request's session: every provider's key commits or rolls back with the save, never one by one
+        merged = [
+            await merge_provider_secret(p.name, p.model_dump(), stored.get(p.name), actor=actor, db=db)
+            for p in providers
+        ]
     except MaskedKeySubmitted as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except VaultClientError as exc:
@@ -196,6 +218,51 @@ async def _merge_providers(db: AsyncSession, providers: List[LLMProviderConfig])
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="secrets vault unavailable"
         ) from exc
+    await _delete_dropped_keys(db, stored, providers, actor)
+    return merged
+
+
+def _refuse_unmatched_rename(stored: Dict[str, dict], providers: List[LLMProviderConfig]) -> None:
+    """409 when a save drops a keyed provider and adds a keyless one: a rename cannot be told from remove+add.
+
+    The request carries no stable id or previous name, so the key is not carried over to the new name; the
+    admin re-enters it, and the old entry's key is deleted by the same save (#17858).
+    """
+    names = {p.name for p in providers}
+    dropped_keyed = [n for n, entry in stored.items() if n not in names and has_stored_key(entry)]
+    added_keyless = [p.name for p in providers if p.name not in stored and not p.api_key]
+    if dropped_keyed and added_keyless:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="a provider with a stored key was removed while a keyless one was added; if this is a rename, "
+            "enter the key again under the new name in the same save; otherwise save the removal first",
+        )
+
+
+async def _delete_dropped_keys(
+    db: AsyncSession, stored: Dict[str, dict], providers: List[LLMProviderConfig], actor: str | None
+) -> None:
+    """Delete the key each dropped provider's stored entry references, in the save's session (#17858).
+
+    An admin removing a provider is a human-initiated credential delete. Only what the entry references is
+    deleted. Every dropped provider's vault row goes first (they roll back together); the external legacy
+    copies are deleted only after all of those succeed, so a vault failure leaves no copy deleted. A refusal
+    rolls the session back and answers 503. Residual window: a phase-2 external delete failing on a later
+    provider, or a commit failure, leaves earlier providers' backend copies deleted while the save rolls back.
+    Their refs persist, so the retry is idempotent: a 404 counts as removed.
+    """
+    names = {p.name for p in providers}
+    dropped = [(name, dict(entry)) for name, entry in stored.items() if name not in names]
+    try:
+        removed = [await delete_provider_vault_row(n, e, actor=actor, db=db) for n, e in dropped]
+        for (name, entry), row_removed in zip(dropped, removed):
+            await delete_provider_legacy_copy(name, entry, vault_row_removed=row_removed, actor=actor)
+    except (SlmVaultError, VaultClientError) as exc:
+        logger.error("LLM config save: removing a dropped provider's key failed: %s", type(exc).__name__)
+        await db.rollback()
+        if isinstance(exc, SlmVaultError):
+            raise slm_vault.refusal_http(exc) from exc
+        raise slm_vault.earlier_copy_refusal(exc) from exc
 
 
 async def _upsert_setting(db: AsyncSession, key: str, value: str, desc: str) -> None:
@@ -229,15 +296,15 @@ async def get_llm_config(
 async def save_llm_config(
     config: SlmLLMConfig,
     db: Annotated[AsyncSession, Depends(get_db)],
-    _: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
+    user: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
 ) -> SlmLLMConfigResponse:
     """Save LLM configuration (admin only).
 
     A provider's ``api_key`` is write-only: send one to set or rotate it, send
-    none to leave the stored key untouched. Keys go to the unified-secrets vault
-    (#10503), or inline-encrypted while the vault is not configured.
+    none to leave the stored key untouched. Keys go to the SLM's own vault (#22630); a save
+    that cannot reach it fails with 503 instead of storing the key inline.
     """
-    providers_data = await _merge_providers(db, config.providers)
+    providers_data = await _merge_providers(db, config.providers, str(user.get("sub") or "") or None)
 
     settings_map = {
         "llm_active_provider": (config.active_provider, "Active LLM provider"),

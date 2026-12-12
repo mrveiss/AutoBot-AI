@@ -112,6 +112,9 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #22277: the main backend's SLM client (autobot-backend/services/slm_self_model.py) posts observations and reads
     # entities with f"{SELF_MODEL_PATH}/..." -- the vault client's shape above, so the detector sees no literal.
     "/api/nodes/self-model": "the main backend's SLM client (services/slm_self_model.py), over HTTP",
+    # #22630: moving a legacy system secret into the SLM vault is an admin's explicit run after a human approval in
+    # the Approvals inbox; the SLM secrets page links to it in the frontend half of the same group.
+    "/api/secrets/migration": "an SLM administrator, over HTTP (no UI yet; the frontend half of #22630)",
     # #22613: the knowledge-base backup scheduler's health (#3294) is read by an administrator over HTTP; no screen
     # calls it. It only looked wired while the removed main-GUI `deleteBackup` (`/system/backup/${id}`) matched its
     # shape. The SLM's backup screens use the unrelated `/stateful/backups`, so there is no SLM equivalent to rewire.

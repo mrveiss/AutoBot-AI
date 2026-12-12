@@ -152,7 +152,7 @@ def _infra_run(load, monkeypatch, tmp_path, output: str):
         types.SimpleNamespace(_generate_dynamic_inventory=_async_value(tmp_path / "inv.ini")),
     )
     monkeypatch.setitem(
-        sys.modules, "services.ansible_secrets", types.SimpleNamespace(fetch_deploy_secrets=_async_value({}))
+        sys.modules, "services.ansible_secrets", types.SimpleNamespace(resolve_deploy_secrets=_async_value(({}, None)))
     )
 
     class _Proc:

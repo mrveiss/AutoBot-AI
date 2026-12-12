@@ -70448,9 +70448,11 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
             /** Node Id */
             node_id: string;
+            /** Keys */
+            keys?: string[] | null;
         } & {
             [key: string]: unknown;
         };
@@ -70475,7 +70477,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
             /** Node Id */
             node_id: string;
             /**
@@ -70493,16 +70495,18 @@ export interface components {
         };
         /**
          * CredentialProposal
-         * @description What is proposed: an action and a node, never a credential value.
+         * @description What is proposed: an action and a node (or, for a migration, a batch of key names), never a value.
          */
         CredentialProposal: {
             /**
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
             /** Node Id */
             node_id: string;
+            /** Keys */
+            keys?: string[] | null;
         } & {
             [key: string]: unknown;
         };

@@ -136,6 +136,18 @@ def chat_context_options(model: str | None, *, reuses_chat: bool = False) -> dic
     return options
 
 
+def chat_keep_alive_field(model: str | None, *, reuses_chat: bool = False) -> dict[str, str]:
+    """Ollama's top-level ``keep_alive`` (NOT an ``options`` key) for a request to the chat model, else ``{}`` (#22809).
+
+    Same gate as ``chat_context_options``: every caller of the chat model sends the same value, otherwise a call with
+    its own idle timeout changes when the resident model is unloaded. Unset leaves the server's default in force.
+    """
+    from autobot_shared.ssot_config import config
+
+    value = config.llm.llm_keep_alive
+    return {"keep_alive": value} if value and (reuses_chat or is_chat_model(model)) else {}
+
+
 #: Per-session thinking preference (the conversation's toggle), kept for the calls of that session that carry no
 #: request context (the command-interpretation pass). Bounded: the oldest session is dropped past the cap.
 _THINKING_SESSIONS_MAX = 256

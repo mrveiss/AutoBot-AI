@@ -6040,13 +6040,16 @@ export interface paths {
         };
         /**
          * List Secrets
-         * @description List all system secrets (values never returned).
+         * @description List all system secrets (values never returned): the SLM vault's, then those not yet migrated.
+         *
+         *     A key in both stores is listed once, as the vault's. ``id`` is opaque and unique within one listing;
+         *     every route addresses a secret by its key.
          */
         get: operations["list_secrets_api_secrets_get"];
         put?: never;
         /**
          * Create Secret
-         * @description Create a new system secret (admin only).
+         * @description Create a new system secret in the SLM vault (admin only).
          */
         post: operations["create_secret_api_secrets_post"];
         delete?: never;
@@ -6104,6 +6107,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/secrets/migration/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose Secret Migration
+         * @description Propose moving keys into the SLM vault in one approval; a human decides it in the Approvals inbox.
+         */
+        post: operations["propose_secret_migration_api_secrets_migration_proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/secrets/migration/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Secret Migration
+         * @description Move the keys into the SLM vault under the approval a human gave; the legacy rows are kept.
+         */
+        post: operations["run_secret_migration_api_secrets_migration_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/secrets/{key}": {
         parameters: {
             query?: never;
@@ -6118,16 +6161,16 @@ export interface paths {
         get: operations["get_secret_api_secrets__key__get"];
         /**
          * Update Secret
-         * @description Update a system secret (admin only).
+         * @description Update a system secret (admin only); a new value is written to the SLM vault, never to the legacy row.
          */
         put: operations["update_secret_api_secrets__key__put"];
         post?: never;
         /**
          * Delete Secret
-         * @description Delete a system secret (admin only).
+         * @description Delete a system secret (admin only): the vault entry, and the legacy row and earlier copy if any.
          *
-         *     Also deletes any imported vault copy (#10088 Task 6a) so a deleted
-         *     secret can never resurrect through the vault-fallback read path.
+         *     This is the admin's own request, so the legacy row goes with it: a deleted secret must not
+         *     resurrect through the legacy fallback read.
          */
         delete: operations["delete_secret_api_secrets__key__delete"];
         options?: never;
@@ -6146,9 +6189,8 @@ export interface paths {
          * Get Secret Value
          * @description Get a decrypted secret value (admin only, for fleet provisioning).
          *
-         *     Legacy ``system_secrets`` first, unified System vault fallback (#10088
-         *     Task 6a) — a key imported by the vault migration and later pruned from
-         *     ``system_secrets`` stays reachable here.
+         *     The SLM vault first, then the legacy ``system_secrets`` row and any earlier main-backend copy
+         *     until the key is migrated (#22630); resolved on each call, so a rotation is served at once.
          */
         get: operations["get_secret_value_api_secrets__key__value_get"];
         put?: never;
@@ -6516,8 +6558,8 @@ export interface paths {
          * @description Save LLM configuration (admin only).
          *
          *     A provider's ``api_key`` is write-only: send one to set or rotate it, send
-         *     none to leave the stored key untouched. Keys go to the unified-secrets vault
-         *     (#10503), or inline-encrypted while the vault is not configured.
+         *     none to leave the stored key untouched. Keys go to the SLM's own vault (#22630); a save
+         *     that cannot reach it fails with 503 instead of storing the key inline.
          */
         put: operations["save_llm_config_api_settings_admin_llm_put"];
         post?: never;
@@ -11252,6 +11294,57 @@ export interface components {
         MigrateRequest: {
             /** Target Node Id */
             target_node_id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * MigrationKeys
+         * @description The keys to move (system and ``sso:provider:*`` keys); the proposal and the run name them, never a value.
+         */
+        MigrationKeys: {
+            /** Keys */
+            keys: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * MigrationProposal
+         * @description The open approval for the keys' move, and whether this call created it.
+         */
+        MigrationProposal: {
+            /** Approval Id */
+            approval_id: string;
+            /** Created */
+            created: boolean;
+            /** Status */
+            status: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * MigrationResult
+         * @description What the migration did: the keys copied, and those skipped (already in the vault, or no legacy row).
+         */
+        MigrationResult: {
+            /** Copied */
+            copied: string[];
+            /** Skipped */
+            skipped: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * MigrationRun
+         * @description The keys to move and the approval a human gave for exactly that set.
+         */
+        MigrationRun: {
+            /**
+             * Approval Id
+             * Format: uuid
+             */
+            approval_id: string;
+            /** Keys */
+            keys: string[];
         } & {
             [key: string]: unknown;
         };
@@ -26472,6 +26565,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DependentRolesResponse"];
+                };
+            };
+        };
+    };
+    propose_secret_migration_api_secrets_migration_proposals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrationKeys"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationProposal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_secret_migration_api_secrets_migration_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrationRun"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

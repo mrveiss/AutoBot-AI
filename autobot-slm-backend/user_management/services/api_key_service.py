@@ -88,7 +88,7 @@ class APIKeyService(BaseService):
 
         Only the PBKDF2 digest is accepted; a key stored in any older format must be reissued.
         """
-        pepper = await resolve_hmac_api_key_secret()
+        pepper = await self._pepper_or_none()
         if not pepper:
             return None
         api_key = await self._find_by_hash(self._hash_key(plaintext_key, pepper))
@@ -98,6 +98,19 @@ class APIKeyService(BaseService):
         api_key.record_usage()
         await self.session.flush()
         return api_key
+
+    @staticmethod
+    async def _pepper_or_none() -> str | None:
+        """The pepper for a check, or ``None`` when the vault cannot be read (the key is refused: 401, not 500)."""
+        from services.slm_vault import SlmVaultError  # lazy: slm_vault imports user_management.services (cycle)
+
+        try:
+            return await resolve_hmac_api_key_secret()
+        except Exception as exc:
+            if not isinstance(exc, SlmVaultError):
+                raise
+            logger.warning("api-key: the pepper cannot be read (%s); the key is refused", type(exc).__name__)
+            return None
 
     async def _find_by_hash(self, key_hash: str) -> APIKey | None:
         query = select(APIKey).where(APIKey.key_hash == key_hash)
