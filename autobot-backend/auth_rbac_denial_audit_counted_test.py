@@ -22,6 +22,8 @@ not "nothing raised"; code that dropped the record silently satisfied both.
 
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import Future
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -69,15 +71,24 @@ def test_a_scheduled_denial_audit_records_the_event_and_counts_nothing():
     def capture(coro, *, name, loop):
         handed_over.append(coro.cr_frame.f_locals["event"])
         coro.close()
-        return object()  # a scheduled future
+        # the seam's contract is a concurrent.futures.Future (what run_coroutine_threadsafe returns); the
+        # registry calls add_done_callback on it, and a finished one is forgotten at once, leaking no entry
+        scheduled: Future = Future()
+        scheduled.set_result(None)
+        return scheduled
 
     before = _counter_value("role_denied", _EXPECTED_ERROR)
-    with (
-        patch.object(audit, "fire_and_forget_threadsafe", side_effect=capture),
-        patch.object(auth_rbac, "_get_security_layer", return_value=_layer()),
-    ):
-        with pytest.raises(HTTPException):
-            auth_rbac._deny_role_access({"username": "someone", "role": "viewer"}, ["admin"], "viewer", _request())
+    serving_loop = asyncio.new_event_loop()  # a remembered loop: without one the record IS lost, not scheduled
+    try:
+        with (
+            patch.object(audit, "_LOOP", serving_loop),
+            patch.object(audit, "fire_and_forget_threadsafe", side_effect=capture),
+            patch.object(auth_rbac, "_get_security_layer", return_value=_layer()),
+        ):
+            with pytest.raises(HTTPException):
+                auth_rbac._deny_role_access({"username": "someone", "role": "viewer"}, ["admin"], "viewer", _request())
+    finally:
+        serving_loop.close()
 
     assert [e.action for e in handed_over] == ["role_denied"], "the record was not handed to the service"
     assert "admin" in str(handed_over[0].metadata)
