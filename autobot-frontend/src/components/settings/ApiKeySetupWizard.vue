@@ -375,10 +375,9 @@ function closeWizard(): void {
 }
 
 .role-card .icon {
-  font-size: var(--text-2xl);
-  color: var(--color-primary);
   width: 32px;
-  text-align: center;
+  height: 32px;
+  color: var(--color-primary);
 }
 
 .role-info {
@@ -484,8 +483,9 @@ function closeWizard(): void {
 }
 
 .license-link .icon {
+  width: 0.8rem;
+  height: 0.8rem;
   margin-right: var(--spacing-xs);
-  font-size: 0.8rem;
 }
 
 .key-secrets-link {
@@ -543,9 +543,10 @@ function closeWizard(): void {
 }
 
 .empty-state .icon {
-  font-size: 2rem;
+  width: 2rem;
+  height: 2rem;
   color: var(--color-success);
-  margin-bottom: var(--spacing-sm);
+  margin: 0 auto var(--spacing-sm);
   display: block;
 }
 
