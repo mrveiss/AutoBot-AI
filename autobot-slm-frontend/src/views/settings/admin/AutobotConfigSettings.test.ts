@@ -210,10 +210,15 @@ describe('AutobotConfigSettings', () => {
 
 describe('autobotConfigSettings helpers', () => {
   it('changedEditableFields leaves out every read-only path, each with a stated reason', () => {
-    const base = { llm: { unified: 1 }, server_host: 'a', log_levels: { root: 'INFO' }, x: 1 }
-    const draft = { llm: { unified: 2 }, server_host: 'b', log_levels: { root: 'DEBUG' }, x: 2 }
-    expect(changedEditableFields('backend', base, draft)).toEqual({ x: 2 })
-    expect(changedEditableFields('logging', base, draft)).toEqual({ llm: { unified: 2 }, server_host: 'b', x: 2 })
+    // Each section gets only its own fields, so every assertion pins exactly that section's read-only paths.
+    const backendBase = { llm: { unified: 1 }, server_host: 'a', x: 1 }
+    const backendDraft = { llm: { unified: 2 }, server_host: 'b', x: 2 }
+    expect(changedEditableFields('backend', backendBase, backendDraft)).toEqual({ x: 2 })
+    const loggingBase = { log_levels: { root: 'INFO' }, level: 'INFO' }
+    const loggingDraft = { log_levels: { root: 'DEBUG' }, level: 'DEBUG' }
+    expect(changedEditableFields('logging', loggingBase, loggingDraft)).toEqual({ level: 'DEBUG' })
+    // A path is read-only only in its own section: the same names elsewhere are ordinary fields.
+    expect(changedEditableFields('ui', backendBase, backendDraft)).toEqual({ llm: { unified: 2 }, server_host: 'b', x: 2 })
     expect(readOnlyFor('backend', 'x')).toBeUndefined()
     for (const entry of Object.values(READ_ONLY_FIELDS)) expect(entry.reason.length).toBeGreaterThan(10)
   })
