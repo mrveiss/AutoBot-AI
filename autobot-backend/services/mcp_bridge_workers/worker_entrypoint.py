@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import inspect
 import json
 import logging
 import sys
@@ -91,7 +92,7 @@ async def _invoke_tool(bridge: Any, tool_name: str, arguments: Dict[str, Any]) -
         methods = getattr(route, "methods", set()) or set()
         if "POST" in methods and path.endswith(target_suffix):
             endpoint = route.endpoint
-            result = endpoint(arguments) if not asyncio.iscoroutinefunction(endpoint) else await endpoint(arguments)
+            result = endpoint(arguments) if not inspect.iscoroutinefunction(endpoint) else await endpoint(arguments)
             return result
     raise RuntimeError(f"tool {tool_name} not found on bridge {bridge.__name__}")
 

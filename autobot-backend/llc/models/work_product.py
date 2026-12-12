@@ -25,6 +25,8 @@ class LLCWorkProduct(Base):
     """
 
     __tablename__ = "llc_work_products"
+    # A work item's products, newest first (work_product_service.py); migration 20261208_130 (#22850).
+    __table_args__ = (sa.Index("ix_llc_work_products_work_item_created", "work_item_id", "created_at"),)
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

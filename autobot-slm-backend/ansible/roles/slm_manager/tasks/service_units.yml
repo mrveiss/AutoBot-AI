@@ -125,6 +125,30 @@
         - reload systemd
         - restart slm backend
 
+# #15648: the slm-admin-ui health probe, from the SAME task file on both entry points. Only the full role
+# rendered it (it used to live in main.yml), so a host updated by the builtin updater kept a unit that runs
+# `test -f <root>/autobot-slm-frontend/dist/index.html` -- and the publish's legacy-`dist/` removal
+# (roles/_shared/tasks/build_publish_slm_frontend.yml) refuses while any unit names that file. Placed before
+# the publish in Play 1 of update-all-nodes.yml, and `daemon_reload` below applies it immediately rather than
+# at handler flush. #14700: root-needing tasks declare `become` themselves, whoever includes this file.
+- name: "SLM | Deploy slm-admin-ui health monitor service"
+  ansible.builtin.template:
+    src: slm-admin-ui.service.j2
+    dest: "{{ slm_systemd_unit_dir }}/slm-admin-ui.service"
+    mode: "0644"
+  become: true
+  notify:
+    - reload systemd
+  tags: ['slm', 'backend', 'frontend', 'systemd']
+
+- name: "SLM | Enable slm-admin-ui service"
+  ansible.builtin.systemd:
+    name: slm-admin-ui
+    enabled: true
+    daemon_reload: true
+  become: true
+  tags: ['slm', 'backend', 'frontend', 'systemd']
+
 - name: "Ensure the application log directory exists (#20894)"
   ansible.builtin.include_tasks:
     file: ../../../_shared/tasks/ensure_app_log_dir.yml

@@ -9,6 +9,7 @@ orchestration.subagent_dispatcher (issue #10666 B3).
 """
 
 import asyncio
+import inspect
 import json
 import threading
 from dataclasses import dataclass, field
@@ -124,7 +125,7 @@ class SubagentDispatcher:
     async def _execute_task(self, task: SubagentDispatchTask) -> Any:
         """Execute a single subagent task, optionally with a reflection pass."""
         try:
-            if asyncio.iscoroutinefunction(task.func):
+            if inspect.iscoroutinefunction(task.func):
                 result = await task.func(*task.args, **task.kwargs)
             else:
                 result = task.func(*task.args, **task.kwargs)

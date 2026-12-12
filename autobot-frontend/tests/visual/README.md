@@ -32,6 +32,13 @@ the visual result.
 | Run with Storybook already started elsewhere | `SKIP_STORYBOOK_START=1 npm run test:visual` |
 | View HTML report after a failure | `npx playwright show-report` |
 
+## Which renderer is authoritative (#22910)
+
+CI runs the tests inside the official Playwright container (`mcr.microsoft.com/playwright`, tagged with the installed
+`@playwright/test` version) on hosted runners and on the self-hosted pool alike, so a baseline from either is
+comparable. Regenerate baselines the same way (the `regenerate_baselines` dispatch input), not on a developer machine,
+whose fonts and Chromium build differ.
+
 ## How it works
 
 1. `playwright.visual.config.ts` auto-starts Storybook on port 6006 (unless

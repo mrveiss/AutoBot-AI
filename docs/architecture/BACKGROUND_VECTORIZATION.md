@@ -20,10 +20,10 @@ The Background Vectorization System automatically converts knowledge base facts 
    - `/api/knowledge_base/vectorize_facts/status` - Check status
    - `/api/knowledge_base/vectorize_facts` - Manual/legacy mode
 
-3. **Frontend Integration** (`autobot-frontend/src/composables/useKnowledgeBase.ts`)
-   - `startBackgroundVectorization()` - Non-blocking start
+3. **Frontend Integration** (`autobot-frontend/src/composables/knowledge/useKnowledgeJobs.ts`, driven by `autobot-frontend/src/composables/useKnowledgeVectorization.ts` and, for the Knowledge Browser selection bar, `useKnowledgeBrowserSelection` / `KnowledgeBatchToolbar`)
    - `getVectorizationStatus()` - Status monitoring
    - `vectorizeFacts()` - Legacy manual mode
+   - No frontend wrapper exists for the non-blocking start endpoint; call it through the API client
 
 ## Configuration
 
@@ -202,15 +202,7 @@ INFO - Background vectorization complete: 391 vectorized, 0 skipped, 0 failed
 
 ```typescript
 // In Vue component
-import { useKnowledgeBase } from '@/composables/useKnowledgeBase'
-
-const { startBackgroundVectorization, getVectorizationStatus } = useKnowledgeBase()
-
-// Start vectorization
-const startVectorizing = async () => {
-  const result = await startBackgroundVectorization()
-  console.log(result.message)  // "Background vectorization started"
-}
+import { getVectorizationStatus } from '@/composables/knowledge/useKnowledgeJobs'
 
 // Monitor status
 const checkStatus = async () => {
@@ -291,7 +283,7 @@ batch_delay = 1.0  # Increase from 0.5
 - **Vector Dimensions Fix**: `docs/system-state.md`
 - **Redis Multi-Threading**: `ansible/templates/redis/redis-stack.conf.j2`
 - **Knowledge Base API**: `autobot-backend/api/knowledge.py`
-- **Frontend Composable**: `autobot-frontend/src/composables/useKnowledgeBase.ts`
+- **Frontend Composable**: `autobot-frontend/src/composables/knowledge/useKnowledgeJobs.ts`
 
 ---
 

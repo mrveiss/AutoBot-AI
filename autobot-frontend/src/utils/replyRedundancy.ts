@@ -13,18 +13,14 @@
  */
 
 import { stripProtocolTagsForDisplay } from './llmProtocolTags'
+import { wordTokenList } from './wordTokens'
 import { RESPOND_TOOL_TYPE } from './replyRedundancyConstants'
 
 type Entry = { sender?: string; text?: string; content?: string; metadata?: Record<string, unknown> | null }
 
 /** The text folded for comparison. A tool call is a step, not words: whole calls and markers go first (#21880). */
 export function normalizeReply(text: string | null | undefined): string {
-  return stripProtocolTagsForDisplay(text ?? '')
-    .normalize('NFKC')
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}\p{M}]+/u)
-    .filter(Boolean)
-    .join(' ')
+  return wordTokenList(stripProtocolTagsForDisplay(text ?? '').normalize('NFKC')).join(' ')
 }
 
 /** True when *narration* repeats *answer*: its tokens are a contiguous run of the answer's. */

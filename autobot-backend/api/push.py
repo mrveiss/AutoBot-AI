@@ -73,7 +73,7 @@ async def _check_ssrf(endpoint: str) -> None:
     """
     if not await is_public_url_async(endpoint):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Push endpoint is unresolvable or resolves to a private/internal address — SSRF rejected",
         )
 

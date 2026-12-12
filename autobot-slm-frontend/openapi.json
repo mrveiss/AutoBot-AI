@@ -6430,6 +6430,37 @@
         "title": "LedgerUnavailable",
         "type": "object"
       },
+      "LegacyEmailRow": {
+        "description": "One user the audit must look at. No email, ever.",
+        "properties": {
+          "collision_group": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collision Group"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "needs_normalising": {
+            "title": "Needs Normalising",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "needs_normalising"
+        ],
+        "title": "LegacyEmailRow",
+        "type": "object"
+      },
       "LogEntry": {
         "description": "Log entry from node events.",
         "properties": {
@@ -10688,6 +10719,56 @@
           "failed_restarts"
         ],
         "title": "RestartAllServicesResponse",
+        "type": "object"
+      },
+      "RewriteRequest": {
+        "description": "The ids a human approved, and the approval that says so.",
+        "properties": {
+          "approval_id": {
+            "format": "uuid",
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "user_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "approval_id",
+          "user_ids"
+        ],
+        "title": "RewriteRequest",
+        "type": "object"
+      },
+      "RewriteResponse": {
+        "description": "Counts only.",
+        "properties": {
+          "listed": {
+            "title": "Listed",
+            "type": "integer"
+          },
+          "rewritten": {
+            "title": "Rewritten",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "listed",
+          "rewritten",
+          "skipped"
+        ],
+        "title": "RewriteResponse",
         "type": "object"
       },
       "RoleDefinitionCreate": {
@@ -25024,6 +25105,122 @@
           }
         },
         "summary": "Get First Admin",
+        "tags": [
+          "health",
+          "internal"
+        ]
+      }
+    },
+    "/api/internal/legacy-emails": {
+      "get": {
+        "description": "Users whose stored email differs from its normalised form, or collides once normalised. Read only.",
+        "operationId": "list_legacy_emails_api_internal_legacy_emails_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-internal-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LegacyEmailRow"
+                  },
+                  "title": "Response List Legacy Emails Api Internal Legacy Emails Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Legacy Emails",
+        "tags": [
+          "health",
+          "internal"
+        ]
+      }
+    },
+    "/api/internal/legacy-emails/rewrite": {
+      "post": {
+        "description": "Rewrite the listed users' email, re-validated against the table now; a skipped id is never forced.",
+        "operationId": "rewrite_legacy_emails_api_internal_legacy_emails_rewrite_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-internal-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RewriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewriteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rewrite Legacy Emails",
         "tags": [
           "health",
           "internal"
