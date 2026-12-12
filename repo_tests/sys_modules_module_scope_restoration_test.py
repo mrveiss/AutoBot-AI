@@ -128,15 +128,34 @@ GRANDFATHERED = frozenset(
 
 
 def _module_scope_statements(statements):
-    """Every statement executed at import: descends `if`/`try`/`for`/`with`, stops at `def`/`class`."""
+    """Every statement executed at import: descends `if`/`try`/`for`/`with`, stops at `def`/`class`.
+
+    A `with patch.dict(sys.modules, ..)` body is not descended: the block restores the mapping on exit,
+    so nothing written inside it outlives the import.
+    """
     for stmt in statements:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
         yield stmt
+        if _restores_sys_modules_on_exit(stmt):
+            continue
         for field in ("body", "orelse", "finalbody"):
             yield from _module_scope_statements(getattr(stmt, field, []))
         for handler in getattr(stmt, "handlers", []):
             yield from _module_scope_statements(handler.body)
+
+
+def _restores_sys_modules_on_exit(stmt: ast.stmt) -> bool:
+    """True for `with patch.dict(sys.modules, ..):` - the whole mapping is restored when the block exits."""
+    if not isinstance(stmt, (ast.With, ast.AsyncWith)):
+        return False
+    return any(
+        isinstance(item.context_expr, ast.Call)
+        and _is_patch_dict(item.context_expr)
+        and bool(item.context_expr.args)
+        and _is_sys_modules(item.context_expr.args[0])
+        for item in stmt.items
+    )
 
 
 def _is_sys_modules(node: ast.AST) -> bool:
@@ -287,6 +306,23 @@ def test_a_with_block_patch_dict_and_a_function_scope_call_are_not_flagged() -> 
     inactive_src = "import sys\nfrom unittest.mock import patch\npatch.dict(sys.modules, {'x': 1})\n"
     for src in (with_src, def_src, inactive_src):
         assert not module_scope_sys_modules_call_writes(parse_cache.parse(src))
+
+
+_ENCLOSED_WRITE = (
+    "import sys\nimport pytest\nfrom unittest.mock import patch\n_P = pytest.MonkeyPatch()\n"
+    "with patch.dict(sys.modules):\n    _P.setitem(sys.modules, 'scratch', object())\n"
+    "    sys.modules['other'] = object()\n"
+)
+
+
+def test_a_write_inside_an_enclosing_patch_dict_is_restored_and_not_flagged() -> None:
+    """Negative control (#18181): the `with` restores `sys.modules` on exit; the same writes outside it still count."""
+    tree = parse_cache.parse(_ENCLOSED_WRITE)
+    assert not module_scope_sys_modules_call_writes(tree)
+    assert not module_scope_sys_modules_writes(tree)
+    outside = _ENCLOSED_WRITE.replace("with patch.dict(sys.modules):\n    ", "").replace("\n    ", "\n")
+    assert module_scope_sys_modules_call_writes(parse_cache.parse(outside))
+    assert module_scope_sys_modules_writes(parse_cache.parse(outside))
 
 
 def test_update_is_judged_by_the_restore_fallback_not_flagged_as_a_write() -> None:

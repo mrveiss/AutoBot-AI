@@ -29,7 +29,7 @@ _REAL_DIR = Path(__file__).resolve().parent
 @pytest.fixture
 def clean_modules():
     """Remove the scratch names before and after, so tests cannot leak into each other."""
-    names = ["scratchpkg", "scratchpkg.child", "scratchpkg.leaf"]
+    names = ["scratchpkg", "scratchpkg.child", "scratchpkg.leaf", "scratchpkg.sibling"]
     saved = {n: sys.modules[n] for n in names if n in sys.modules}
     for n in names:
         sys.modules.pop(n, None)
