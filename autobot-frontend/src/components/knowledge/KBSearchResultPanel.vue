@@ -73,17 +73,20 @@
         </li>
       </ul>
 
-      <p v-if="loadFailed" class="doc-load-error" role="alert">
-        <Icon name="exclamation-triangle" aria-hidden="true" /> {{ $t('knowledge.searchPanel.loadFailed') }}
-      </p>
-      <KBSearchDocViewer
-        :result="activeResult"
-        :content="viewerContent"
-        :query="query"
-        :loading="loadingDoc"
-        :repository="repository"
-        @open-similar="openSimilar"
-      />
+      <!-- One grid cell for the viewer column, so the load-failure notice never displaces the viewer. -->
+      <div class="viewer-column">
+        <p v-if="loadFailed" class="doc-load-error" role="alert">
+          <Icon name="exclamation-triangle" aria-hidden="true" /> {{ $t('knowledge.searchPanel.loadFailed') }}
+        </p>
+        <KBSearchDocViewer
+          :result="activeResult"
+          :content="viewerContent"
+          :query="query"
+          :loading="loadingDoc"
+          :repository="repository"
+          @open-similar="openSimilar"
+        />
+      </div>
     </div>
 
     <div v-else class="empty-state">
@@ -393,6 +396,18 @@ function scrollListItemIntoView(index: number): void {
   border-radius: var(--radius-xs);
   padding: var(--spacing-0) var(--spacing-px);
   font-weight: 600;
+}
+
+.viewer-column {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.viewer-column > :last-child {
+  flex: 1;
+  min-block-size: 0;
 }
 
 .doc-load-error {

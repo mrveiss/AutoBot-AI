@@ -118,6 +118,9 @@ describe('KBSearchResultPanel', () => {
       await flushPromises()
       expect(w.find('.doc-load-error').exists()).toBe(true)
       expect(w.get('.viewer-content').text()).toBe('short') // the excerpt is shown, flagged as such
+      // The notice shares the viewer's grid cell: the panel body keeps exactly two columns' worth of children.
+      expect(w.get('.panel-body').element.children).toHaveLength(2)
+      expect(w.get('.viewer-column').find('.doc-load-error').exists()).toBe(true)
       await w.findAll('[role="option"]')[0].trigger('click') // back to the ranked hit: a successful load clears it
       await flushPromises()
       expect(w.find('.doc-load-error').exists()).toBe(false)
