@@ -274,8 +274,10 @@ class StubSet:
         loaded ``pkg``. Popping the ``sys.modules`` key alone leaves that
         attribute pointing at the module, so a later ``from pkg import leaf``
         gets the stale copy. Only a parent that existed before the import needs
-        this: a parent we also own is discarded whole. What the parent held under that name BEFORE the
-        import (``attrs_before``) is what restore puts back, for every key the import added: a transitive
+        this: a parent we also own is discarded whole.
+
+        What the parent held under that name BEFORE the import (``attrs_before``)
+        is what restore puts back, for every key the import added. A transitive
         ``import pkg.sibling`` rebinds ``pkg.sibling`` over a value it already held.
         """
         parent_name, _, leaf = key.rpartition(".")

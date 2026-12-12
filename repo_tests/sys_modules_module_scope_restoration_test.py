@@ -158,10 +158,13 @@ def _restores_sys_modules_on_exit(stmt: ast.stmt) -> bool:
     )
 
 
+_SYS_NAMES = frozenset({"sys", "_sys"})  # `import sys` and the `import sys as _sys` alias the repo uses
+
+
 def _is_sys_modules(node: ast.AST) -> bool:
-    """`<anything>.modules`, or the string "sys.modules" that `patch.dict` also accepts."""
+    """`sys.modules` (or its `_sys` alias), or the string "sys.modules" that `patch.dict` also accepts."""
     if isinstance(node, ast.Attribute):
-        return node.attr == "modules"
+        return node.attr == "modules" and isinstance(node.value, ast.Name) and node.value.id in _SYS_NAMES
     return isinstance(node, ast.Constant) and node.value == "sys.modules"
 
 
@@ -396,3 +399,14 @@ def test_the_growth_check_finds_an_added_entry() -> None:
     """Known positive: the check must see an addition before its silence means anything."""
     planted = "autobot-backend/planted_leak_test.py"
     assert added_entries(GRANDFATHERED | {planted}, GRANDFATHERED) == [planted]
+
+
+def test_a_patch_dict_of_another_modules_attribute_is_not_a_sys_modules_restore() -> None:
+    """Negative control (#18181): `patch.dict(foo.modules)` does not restore sys.modules."""
+    src = (
+        "import sys\nfrom unittest.mock import patch\n"
+        "with patch.dict(foo.modules):\n    sys.modules['x'] = object()\n"
+    )
+    assert module_scope_sys_modules_writes(parse_cache.parse(src))
+    aliased = src.replace("foo.modules", "_sys.modules")
+    assert not module_scope_sys_modules_writes(parse_cache.parse(aliased))
