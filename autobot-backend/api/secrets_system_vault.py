@@ -179,6 +179,20 @@ async def rotate_system_vault_secret(
     return None  # pragma: no cover -- defensive, generator always yields
 
 
+async def system_vault_secret_name(secret_id: str) -> str | None:
+    """The stored name of a SYSTEM-vault secret; None when *secret_id* is not one (#23047)."""
+    from llc.deps import get_session
+
+    vault_id = _as_uuid(secret_id)
+    if vault_id is None or _coordinator_or_none() is None:
+        return None
+    async for session in get_session():
+        if not await _is_system_secret(session, vault_id):
+            return None
+        return (await session.execute(select(Secret.name).where(Secret.id == vault_id))).scalar_one_or_none()
+    return None  # pragma: no cover -- defensive, generator always yields
+
+
 async def _guarded_vault_delete(
     coordinator, session, vault_id: uuid.UUID, owner_id: str, confirmed_digest: str | None
 ) -> None:
