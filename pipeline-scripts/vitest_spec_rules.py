@@ -2,18 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Which frontend spec files a head adds or changes, and which Vitest package runs them (#21509).
+"""What a frontend package's Vitest config collects, read from the config itself (#21509, #22910).
 
-The pre-board lane's ``own-specs`` job runs a member's own new Vitest specs before the member boards a
-merge train, so a spec that only fails when it first executes fails in minutes and not inside the train.
-This module is the selection: given the paths a head changed, it names the specs Vitest would collect,
-grouped by the package (the directory that holds a ``vitest.config.*``) that runs them.
+Restored from the pre-board lane's own-specs selection (``preboard_guard_lane_specs.py``), keeping the rule reader
+and the glob matcher and dropping the selection of a head's changed specs, which ran only in that lane. What
+remains is what ``repo_tests/frontend_spec_rules_test.py`` needs for its census: whether Vitest would collect a
+package-relative path.
 
 What counts as collected is read from the package's own config, never restated here: the ``include`` and
 ``exclude`` arrays of the config's ``test`` object, with comments removed through the shared comment
 syntax. A config without ``include`` collects Vitest's default pattern, one without ``exclude`` gets
-Vitest's default excludes. A path that looks like a spec (``*.test.*`` / ``*.spec.*``) but that no package
-collects is returned apart, so the job can say so instead of dropping it unseen.
+Vitest's default excludes.
 """
 
 from __future__ import annotations
@@ -22,12 +21,6 @@ import re
 from pathlib import Path
 
 from tools.lint._comment_syntax import code_text
-
-#: Vitest's config file names, in the order it looks for them: ``configFiles`` in ``packages/vitest/src/constants.ts``
-#: (tags v5.0.0 and v5.0.5, and the installed 5.0.0 ``dist``) is ``['vitest.config', 'vite.config']`` crossed with
-#: ``['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs']``, the ``vitest.config`` family first.
-_CONFIG_EXTENSIONS = (".ts", ".mts", ".cts", ".js", ".mjs", ".cjs")
-CONFIG_NAMES = tuple(f"{stem}{ext}" for stem in ("vitest.config", "vite.config") for ext in _CONFIG_EXTENSIONS)
 
 #: A file name that looks like a spec; whether a package collects it is the config's call.
 SPEC_NAME = re.compile(r"\.(?:test|spec)\.[cm]?[jt]sx?$")
@@ -239,65 +232,7 @@ def package_rules(config_path: Path) -> tuple[list[str], list[str]]:
     return include_globs, exclude_globs
 
 
-def package_of(root: Path, path: str) -> str | None:
-    """The nearest directory above *path* (below the repository root) that holds a Vitest config."""
-    parent = Path(path).parent
-    while parent.as_posix() != ".":
-        if any((root / parent / name).is_file() for name in CONFIG_NAMES):
-            return parent.as_posix()
-        parent = parent.parent
-    return None
-
-
-def _config_file(root: Path, package: str) -> Path:
-    return next(root / package / name for name in CONFIG_NAMES if (root / package / name).is_file())
-
-
 def collected(rules: tuple[list[str], list[str]], relative: str) -> bool:
     """Whether Vitest would collect the package-relative *relative* under the ``(include, exclude)`` *rules*."""
     include, exclude = rules
     return glob_matches(relative, include) and not glob_matches(relative, exclude)
-
-
-def select_specs(root: Path, paths: list[str]) -> tuple[dict[str, list[str]], list[str], list[tuple[str, str]]]:
-    """``(by package, notices, unrun)`` for the changed spec files that still exist.
-
-    *by package* are the specs a package collects, relative to it. *notices* are full paths nobody is expected to
-    run: a spec outside every package (no config to judge it by), or one a package's own ``exclude`` rule skips on
-    purpose. *unrun* are ``(path, package)`` pairs inside a package that neither include nor exclude rules name:
-    a spec that looks like coverage and that no job runs.
-    """
-    selected: dict[str, list[str]] = {}
-    notices: list[str] = []
-    unrun: list[tuple[str, str]] = []
-    rules: dict[str, tuple[list[str], list[str]]] = {}
-    for path in sorted(set(paths)):
-        if not SPEC_NAME.search(path) or not (root / path).is_file():
-            continue
-        package = package_of(root, path)
-        if package is None:
-            notices.append(path)
-            continue
-        if package not in rules:
-            rules[package] = package_rules(_config_file(root, package))
-        relative = path[len(package) + 1 :]
-        if collected(rules[package], relative):
-            selected.setdefault(package, []).append(relative)
-        elif glob_matches(relative, rules[package][1]):
-            notices.append(path)
-        else:
-            unrun.append((path, package))
-    return selected, notices, unrun
-
-
-def slug_of(package: str) -> str:
-    """The file stem the selection of *package* is written under."""
-    return package.replace("/", "__")
-
-
-def write_selection(selected: dict[str, list[str]], out_dir: Path) -> None:
-    """``packages.txt`` (one package directory per line) and ``<slug>.txt`` (its specs, relative to it)."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "packages.txt").write_text("".join(f"{p}\n" for p in sorted(selected)), encoding="utf-8")
-    for package, files in selected.items():
-        (out_dir / f"{slug_of(package)}.txt").write_text("".join(f"{f}\n" for f in files), encoding="utf-8")
