@@ -64,7 +64,9 @@ def _git(cwd: Path, *args: str, sync_branch: str | None = None) -> subprocess.Co
         return git(cwd, *args, check=False)
     env = {**isolated_git_env(), "AUTOBOT_HOOK_SYNC_BRANCH": sync_branch}
     argv = ["git", "-C", str(cwd), *args]
-    return subprocess.run(argv, capture_output=True, text=True, env=env, check=False)  # nosec B603  # fixed argv
+    return subprocess.run(  # nosec B603 B607  # fixed argv, no shell
+        argv, capture_output=True, text=True, env=env, check=False
+    )
 
 
 def _seed(tmp_path: Path) -> Path:
@@ -139,7 +141,7 @@ class TestTheEventHooksConverge:
         _git(repo, "add", "-A")
         _git(repo, "commit", "--quiet", "-m", "other")
         _git(repo, "checkout", "main")
-        _install_hook(repo, "pre-push", _STALE_MANAGED)  # the checkout above may have synced it
+        _install_hook(repo, "pre-push", _STALE_MANAGED)  # reset to stale: the merge alone must sync it
         _git(repo, "merge", "--no-ff", "--no-edit", "other")
 
         assert live.read_text(encoding="utf-8") == _tracked_text()
