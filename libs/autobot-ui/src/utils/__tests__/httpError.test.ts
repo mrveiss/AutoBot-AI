@@ -1,7 +1,7 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 import { describe, it, expect } from 'vitest'
-import { HttpError, extractErrorInfo, httpErrorFrom, httpErrorText, isHttpClientError, isHttpError, parseJsonBody } from '../httpError'
+import { HttpError, detailText, extractErrorInfo, httpErrorFrom, httpErrorText, isHttpClientError, isHttpError, parseJsonBody } from '../httpError'
 
 describe('HttpError', () => {
   it('keeps the message every existing check reads, and adds status and details', () => {
@@ -14,9 +14,46 @@ describe('HttpError', () => {
     expect(e.detail).toBe('No such node')
   })
 
-  it('reads a structured detail as JSON and a missing one as null', () => {
-    expect(new HttpError(422, 'x', { detail: [{ loc: ['body'], msg: 'bad' }] }).detail).toBe('[{"loc":["body"],"msg":"bad"}]')
+  it('reads a string detail as is and a missing one as null', () => {
+    expect(new HttpError(409, 'x', { detail: 'Name taken' }).detail).toBe('Name taken')
     expect(new HttpError(500, 'x').detail).toBeNull()
+  })
+
+  it('reads the standard error envelope as its message, never as JSON (#22965)', () => {
+    const envelope = { error: { message: 'Multi-modal processing failed', code: 'MULTIMODAL_1', category: 'server_error', trace_id: 't' } }
+    expect(new HttpError(500, 'x', { detail: envelope }).detail).toBe('Multi-modal processing failed')
+    expect(HttpError.withDetail(500, 'x', envelope).message).toBe('Multi-modal processing failed')
+  })
+
+  it('reads any other object detail as null, never as JSON (#22965)', () => {
+    expect(new HttpError(422, 'x', { detail: [{ loc: ['body'] }] }).detail).toBeNull()
+    expect(new HttpError(422, 'x', { detail: [{ code: 1 }, null] }).detail).toBeNull()
+    expect(new HttpError(500, 'x', { detail: { code: 'WIP' } }).detail).toBeNull()
+    expect(new HttpError(500, 'x', { detail: { error: { code: 'X' } } }).detail).toBeNull()
+  })
+
+  it('joins FastAPI validation messages, prefixing the last loc element (#22965)', () => {
+    const detail = [
+      { loc: ['body', 'name'], msg: 'field required', type: 'missing' },
+      { loc: ['body', 'items', 0], msg: 'bad value', type: 'x' },
+      { msg: 'no loc' },
+    ]
+    expect(new HttpError(422, 'x', { detail }).detail).toBe('name: field required; 0: bad value; no loc')
+    expect(detailText([{ msg: 'bad' }])).toBe('bad')
+  })
+
+  it('withDetail with an unreadable object keeps the status message and the details', () => {
+    const e = HttpError.withDetail(500, 'Server Error', { code: 'WIP' })
+    expect(e.message).toBe('HTTP 500: Server Error')
+    expect(e.details).toEqual({ detail: { code: 'WIP' } })
+  })
+
+  it('detailText reads strings and envelopes only', () => {
+    expect(detailText('plain')).toBe('plain')
+    expect(detailText({ error: { message: 'm' } })).toBe('m')
+    expect(detailText({ error: { message: '' } })).toBeNull()
+    expect(detailText({ message: 'm' })).toBeNull()
+    expect(detailText(null)).toBeNull()
   })
 
   it('withDetail shows the detail text exactly and keeps status and details', () => {
@@ -65,8 +102,24 @@ describe('extractErrorInfo / httpErrorFrom', () => {
   it('takes error, then message, then detail from a JSON body', async () => {
     expect((await extractErrorInfo(res(400, '{"error":"e","detail":"d"}'))).message).toBe('e')
     expect((await extractErrorInfo(res(400, '{"message":"m"}'))).message).toBe('m')
-    expect((await extractErrorInfo(res(422, '{"detail":[{"msg":"bad"}]}'))).message).toBe('[{"msg":"bad"}]')
-    expect((await extractErrorInfo(res(400, '{"other":1}'))).message).toBe('{"other":1}')
+    expect((await extractErrorInfo(res(422, '{"detail":[{"msg":"bad"}]}'))).message).toBe('bad')
+    expect((await extractErrorInfo(res(500, '{"detail":{"error":{"message":"env","code":"C"}}}'))).message).toBe('env')
+  })
+
+  it('reads the message of a top-level error envelope', async () => {
+    const info = await extractErrorInfo(res(500, '{"error":{"message":"Disk full","code":"E_DISK"}}'))
+    expect(info.message).toBe('Disk full')
+    expect(info.message).not.toContain('{')
+  })
+
+  it('never renders an unrecognized object as JSON: it reads as the status text, or a generic message', async () => {
+    for (const body of ['{"other":1}', '{"error":{"code":"E"}}', '{"detail":[{"loc":["body"]}]}']) {
+      const withText = await extractErrorInfo(res(400, body, 'application/json', 'Bad Request'))
+      expect(withText.message).toBe('Bad Request')
+      expect(withText.message).not.toContain('{')
+      const bare = await extractErrorInfo(res(400, body))
+      expect(bare.message).not.toContain('{')
+    }
   })
 
   it('falls back to statusText with no details when the body is not JSON', async () => {
@@ -97,6 +150,9 @@ describe('httpErrorText', () => {
   it('shows the backend detail, never the raw HTTP text', () => {
     expect(httpErrorText(new HttpError(500, 'boom', { detail: 'Quota exceeded' }), 'fb')).toBe('Quota exceeded')
     expect(httpErrorText(new HttpError(500, 'boom'), 'fb')).toBe('fb')
+    const envelope = { error: { message: 'Processing failed', code: 'C', category: 'server_error', trace_id: 't' } }
+    expect(httpErrorText(new HttpError(500, 'boom', { detail: envelope }), 'fb')).toBe('Processing failed')
+    expect(httpErrorText(new HttpError(500, 'boom', { detail: { code: 'WIP' } }), 'fb')).toBe('fb')
   })
 
   it('uses the message of a plain Error, else the fallback', () => {

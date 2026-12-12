@@ -3785,7 +3785,8 @@
       "goalsUnit": "{count} objetivos",
       "workItemsUnit": "{count} itens de trabalho",
       "kbCollectionsUnit": "{count} coleções de conhecimento",
-      "createFailed": "Falha ao criar a empresa"
+      "createFailed": "Falha ao criar a empresa",
+      "tooLarge": "Os dados da empresa são grandes demais para enviar. Encurte a missão e tente novamente."
     },
     "ceoChat": {
       "selectCompany": "Selecione uma empresa para ver os tópicos."

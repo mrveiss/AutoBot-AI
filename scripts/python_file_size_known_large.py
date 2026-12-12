@@ -65,7 +65,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/analytics_precommit.py": 788,
     "autobot-backend/api/analytics_quality.py": 1713,
     "autobot-backend/api/analytics_root_cause_test.py": 628,
-    "autobot-backend/api/api_endpoint_migrations_test.py": 30485,
+    "autobot-backend/api/api_endpoint_migrations_test.py": 22709,
     "autobot-backend/api/auth.py": 646,
     "autobot-backend/api/batch_jobs.py": 856,  # #21653: 909 -> 867
     "autobot-backend/api/browser_mcp.py": 1320,
@@ -112,7 +112,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/mcp_registry.py": 1173,
     "autobot-backend/api/memory.py": 1512,
     "autobot-backend/api/monitoring.py": 1296,
-    "autobot-backend/api/multimodal.py": 831,
+    "autobot-backend/api/multimodal.py": 641,
     "autobot-backend/api/natural_language_search.py": 1256,
     "autobot-backend/api/npu_workers.py": 1481,
     "autobot-backend/api/orchestration.py": 608,

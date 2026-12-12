@@ -80,9 +80,10 @@ _NOT_SCHEDULER_IMPLEMENTATIONS = {
 def _discover_scheduler_files() -> list[str]:
     """Return background scheduler implementation paths relative to the backend root.
 
-    Excludes __pycache__, test files (test_*.py and *_test.py), api/ endpoint
-    modules, Alembic migrations (migrations/versions/*scheduler*.py are DB
-    migrations, not scheduler implementations), the registry file itself, and the
+    Excludes __pycache__, test files (test_*.py and *_test.py), the top-level tests/
+    tree (its helpers are test support, never a scheduler), api/ endpoint modules,
+    Alembic migrations (migrations/versions/*scheduler*.py are DB migrations, not
+    scheduler implementations), the registry file itself, and the
     support modules in ``_NOT_SCHEDULER_IMPLEMENTATIONS`` — only actual scheduler
     implementations.
     """
@@ -98,8 +99,8 @@ def _discover_scheduler_files() -> list[str]:
             continue
         if p.name.startswith("test_") or p.name.endswith("_test.py"):
             continue
-        if relative.parts[:1] == ("api",):
-            continue
+        if relative.parts[:1] in (("api",), ("tests",)):
+            continue  # endpoint modules, and test support (``tests/_scheduler_behaviour_doubles.py``)
         if "migrations" in relative.parts:
             continue
         if p.resolve() == _REGISTRY_PATH.resolve():
@@ -160,6 +161,12 @@ def _assert_discovery_population() -> None:
 def test_the_discovery_sweep_reached_the_backend_tree() -> None:
     """Population floor, evaluated before the registration assertion below."""
     _assert_discovery_population()
+
+
+def test_test_support_under_tests_is_never_a_scheduler() -> None:
+    """A helper such as ``tests/_scheduler_behaviour_doubles.py`` matches the glob but runs no job (#22963)."""
+    assert (_BACKEND_ROOT / "tests" / "_scheduler_behaviour_doubles.py").is_file()
+    assert [f for f in _discover_scheduler_files() if f.startswith("tests/")] == []
 
 
 def test_all_scheduler_files_registered() -> None:

@@ -9074,7 +9074,8 @@
       "goalsUnit": "{count} goals",
       "workItemsUnit": "{count} work items",
       "kbCollectionsUnit": "{count} KB collections",
-      "createFailed": "Failed to create company"
+      "createFailed": "Failed to create company",
+      "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
       "selectCompany": "Select a company to view threads."
@@ -11465,8 +11466,7 @@
       "capture": "The image could not be captured: {detail}",
       "unknown": "unknown reason",
       "noImage": "the camera or screen returned no picture",
-      "analysis": "The image could not be analysed.",
-      "analysisUnsuccessful": "The analysis did not succeed: {detail}"
+      "analysis": "The image could not be analysed."
     }
   },
   "driftPrune": {

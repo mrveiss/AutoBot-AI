@@ -4631,7 +4631,8 @@
       "goalsUnit": "{count} Ziele",
       "workItemsUnit": "{count} Arbeitselemente",
       "kbCollectionsUnit": "{count} Wissenssammlungen",
-      "createFailed": "Unternehmen konnte nicht erstellt werden"
+      "createFailed": "Unternehmen konnte nicht erstellt werden",
+      "tooLarge": "Die Unternehmensdaten sind zu groß zum Senden. Kürzen Sie die Mission und versuchen Sie es erneut."
     },
     "ceoChat": {
       "selectCompany": "Wählen Sie ein Unternehmen, um Threads anzuzeigen."

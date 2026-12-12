@@ -14,6 +14,7 @@
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ApiClient from '@/utils/ApiClient'
+import { extractApiErrorMessage } from '@/utils/errorExtract'
 import { getApiBase } from '@/config/ssot-config'
 import InteractiveScreenshot from '@/components/browser/InteractiveScreenshot.vue'
 import GUIAutomationControls from '@/components/vision/GUIAutomationControls.vue'
@@ -105,8 +106,7 @@ async function navigate(): Promise<void> {
     if (nav.viewportWidth) viewportWidth.value = nav.viewportWidth as number
     if (nav.viewportHeight) viewportHeight.value = nav.viewportHeight as number
   } catch (e: unknown) {
-    const err = e as { response?: { data?: { detail?: string } }; message?: string }
-    error.value = err?.response?.data?.detail ?? (e instanceof Error ? e.message : t('chat.visualBrowser.navigationFailed'))
+    error.value = extractApiErrorMessage(e, t('chat.visualBrowser.navigationFailed'))
     logger.error('Navigation failed:', e)
   } finally {
     loading.value = false

@@ -6,13 +6,13 @@
  * Issue #2861: Replaces `catch (err: any)` patterns with type-safe extraction.
  */
 
-import { RequestTimeoutError } from '@autobot/ui'
+import { detailText, RequestTimeoutError } from '@autobot/ui'
 import i18n from '@/i18n'
 
 interface AxiosLikeError {
   response?: {
     data?: {
-      detail?: string | { message?: string }
+      detail?: string | { message?: string; error?: { message?: string } }
       message?: string
     }
   }
@@ -33,6 +33,9 @@ export function extractApiErrorMessage(err: unknown, fallback: string): string {
     if (typeof detail === 'string' && detail) return detail
     // A structured detail ({code, message, ...}) is read as its message, never returned as the object.
     if (detail && typeof detail === 'object' && detail.message) return detail.message
+    // The standard error envelope ({error: {message, ...}}) is read as its message (#22965).
+    const enveloped = detailText(detail)
+    if (enveloped) return enveloped
     const message = err.response?.data?.message
     if (message) return message
   }

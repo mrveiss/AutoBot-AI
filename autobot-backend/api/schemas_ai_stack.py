@@ -87,7 +87,6 @@ class MultiModalResponse(BaseModel):
     confidence: float
     result_data: Metadata
     device_used: str | None = None
-    error_message: str | None = None
     persistence: Literal["stored", "unowned", "refused", "failed"] | None = None
 
 
