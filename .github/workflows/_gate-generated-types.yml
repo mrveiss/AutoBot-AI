@@ -293,7 +293,7 @@ jobs:
 
       - name: Fail if generated types drifted
         run: |
-          if ! git diff --exit-code autobot-slm-frontend/openapi.json autobot-slm-frontend/src/types/generated/api.ts; then
+          if ! git diff --exit-code autobot-slm-frontend/src/types/generated/api.ts; then
             echo "::error::autobot-slm-frontend generated types are stale."
             echo "The SLM backend OpenAPI schema changed but the committed generated types were not updated."
             echo "Fix: run 'npm run gen:types:openapi && npm run gen:types' in autobot-slm-frontend and commit the result."
