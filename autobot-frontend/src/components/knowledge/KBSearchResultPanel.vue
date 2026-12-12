@@ -73,6 +73,9 @@
         </li>
       </ul>
 
+      <p v-if="loadFailed" class="doc-load-error" role="alert">
+        <Icon name="exclamation-triangle" aria-hidden="true" /> {{ $t('knowledge.searchPanel.loadFailed') }}
+      </p>
       <KBSearchDocViewer
         :result="activeResult"
         :content="viewerContent"
@@ -126,6 +129,8 @@ const listRef = ref<HTMLElement | null>(null)
 const selectedIndex = ref(-1)
 const loadingDoc = ref(false)
 const viewerContent = ref('')
+// The newest document load failed: the viewer shows only the search excerpt, and says so.
+const loadFailed = ref(false)
 
 // A similar document opened from the viewer. It need not be in props.results, so it is held here and
 // wins over the ranked selection until the user selects a ranked hit again or the results change.
@@ -146,6 +151,7 @@ const snippetOf = (r: SearchResult) =>
 function resetViewer(): void {
   contentRequest++
   loadingDoc.value = false
+  loadFailed.value = false
   viewerContent.value = ''
 }
 
@@ -224,6 +230,7 @@ function selectResult(index: number): void {
 async function loadDocumentContent(document: KnowledgeDocument): Promise<void> {
   if (!document.id) return
   const request = ++contentRequest
+  loadFailed.value = false
   if (document.content && document.content.length >= FULL_CONTENT_MIN) {
     viewerContent.value = document.content
     loadingDoc.value = false
@@ -235,7 +242,10 @@ async function loadDocumentContent(document: KnowledgeDocument): Promise<void> {
     if (request === contentRequest) viewerContent.value = full?.content ?? document.content ?? ''
   } catch (err) {
     logger.error('Failed to load document content:', err)
-    if (request === contentRequest) viewerContent.value = document.content ?? ''
+    if (request === contentRequest) {
+      viewerContent.value = document.content ?? ''
+      loadFailed.value = true
+    }
   } finally {
     if (request === contentRequest) loadingDoc.value = false
   }
@@ -383,5 +393,14 @@ function scrollListItemIntoView(index: number): void {
   border-radius: var(--radius-xs);
   padding: var(--spacing-0) var(--spacing-px);
   font-weight: 600;
+}
+
+.doc-load-error {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin: 0 0 var(--spacing-sm);
+  color: var(--color-warning);
+  font-size: var(--text-sm);
 }
 </style>

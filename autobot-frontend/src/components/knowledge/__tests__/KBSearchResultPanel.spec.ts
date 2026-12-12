@@ -108,6 +108,21 @@ describe('KBSearchResultPanel', () => {
       return { w, repository }
     }
 
+    it('a failed document load says so instead of passing the excerpt off as the document', async () => {
+      const { w, repository } = mountWithSimilar()
+      await w.findAll('[role="option"]')[0].trigger('click')
+      await flushPromises()
+      expect(w.find('.doc-load-error').exists()).toBe(false) // the ranked document loaded
+      repository.getDocument.mockRejectedValueOnce(new Error('down')) // only the similar hit's load fails
+      await w.findAll('button').find((b) => b.text().includes('Open'))!.trigger('click')
+      await flushPromises()
+      expect(w.find('.doc-load-error').exists()).toBe(true)
+      expect(w.get('.viewer-content').text()).toBe('short') // the excerpt is shown, flagged as such
+      await w.findAll('[role="option"]')[0].trigger('click') // back to the ranked hit: a successful load clears it
+      await flushPromises()
+      expect(w.find('.doc-load-error').exists()).toBe(false)
+    })
+
     it('opens a similar hit outside the ranked results and shows its document', async () => {
       const { w, repository } = mountWithSimilar()
       await open(w)

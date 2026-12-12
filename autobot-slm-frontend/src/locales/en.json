@@ -4513,9 +4513,9 @@
     "loading": "Loading the AutoBot configuration...",
     "maskedHelp": "Secrets show as masked placeholders. Leave a placeholder as it is to keep the stored value.",
     "readOnly": {
-      "llm": "Read-only here: this is a combined view of the LLM settings. Change them in the LLM settings view.",
+      "llm": "Read-only: the backend's own LLM configuration (config.yaml). The SLM has no editor for it; the LLM settings view configures the fleet's LLM services, a separate setting that does not change this value.",
       "logLevels": "Read-only: the backend computes log levels, so a change made here would not be kept.",
-      "openEditor": "Open LLM settings",
+      "openEditor": "Open fleet LLM settings",
       "serverHost": "Read-only: this is the reported host, and the backend keeps the stored bind setting on save, so a change made here would not be kept."
     },
     "reload": "Reload",
