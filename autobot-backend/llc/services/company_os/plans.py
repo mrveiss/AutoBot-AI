@@ -25,6 +25,7 @@ from llc.services.base import LLCServiceBase
 
 from . import plan_breakdown, plan_map, plan_measure, plan_store
 from .errors import CompanyOsConflict, CompanyOsNotFound
+from .plan_convert_lines import refresh_outcomes
 from .plan_gate import GateReport, evaluate_plan_gate, map_errors
 from .plan_types import CompanyWorkflowPlan, Edge, Lane, PlanApprovalPolicy, Step, WorkflowPlanStatus
 
@@ -61,7 +62,10 @@ class CompanyOsPlanService(LLCServiceBase):
     async def get(
         self, session: AsyncSession, company_id: uuid.UUID, plan_key: str, revision: Optional[int] = None
     ) -> CompanyWorkflowPlan:
-        return plan_store.read_plan(await plan_store.load_row(session, company_id, plan_key, revision))
+        plan = plan_store.read_plan(await plan_store.load_row(session, company_id, plan_key, revision))
+        if plan.conversion is not None:  # a request decided after conversion changes the outcome (#20240)
+            await refresh_outcomes(session, company_id, plan.conversion.ai_line_proposals)
+        return plan
 
     async def list(
         self, session: AsyncSession, company_id: uuid.UUID, status: Optional[WorkflowPlanStatus] = None
