@@ -25,8 +25,9 @@ for extra in (str(ROOT), str(ROOT.parent)):
 
 from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
 
-PID = uuid.uuid4()
-VID = uuid.uuid4()
+# Fixed, not uuid4(): PID is part of parametrize ids, and every xdist worker must collect identical ids.
+PID = uuid.UUID("00000000-0000-4000-8000-0000000022a0")
+VID = uuid.UUID("00000000-0000-4000-8000-0000000022a1")
 
 
 class VaultClientError(Exception):
