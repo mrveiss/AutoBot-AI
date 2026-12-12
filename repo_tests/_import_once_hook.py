@@ -16,14 +16,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 #: Stateful libraries tracked wherever they live. ``cv2`` is left out: its package bootstrap pops and re-imports
-#: itself by design (cv2/__init__.py:26-28 and :151-153).
+#: itself by design (the package's own bootstrap loader in ``cv2/__init__.py``).
 #: No other entry re-executes a file on a plain import, read in the CI venv (torch 2.14.1, transformers 5.19.0):
 #: * torch/_dynamo/__init__.py has no exec_module, reload, sys.modules write or import_module call.
-#: * torch/__init__.py:3382-3404 resolves lazy submodules through ``importlib.import_module`` (one execution, then
-#:   cached), and :3309 only registers a device module object in sys.modules; no file is executed again.
-#: * transformers/utils/import_utils.py:2816-2819 ``_LazyModule._get_module`` is ``importlib.import_module`` (one
+#: * torch/__init__.py ``__getattr__`` resolves lazy submodules through ``importlib.import_module`` (one execution,
+#:   then cached), and ``_register_device_module`` only puts a module object in sys.modules; no file runs again.
+#: * transformers/utils/import_utils.py ``_LazyModule._get_module`` is ``importlib.import_module`` (one
 #:   execution). The two paths that DO re-execute a file are explicit calls, never made by an import:
-#:   ``direct_transformers_import`` (:2830-2846, no in-tree caller) and ``clear_import_cache`` (:3373).
+#:   ``direct_transformers_import`` (no in-tree caller) and ``clear_import_cache``.
 #: The sweep run that wires this hook in (after #22975 lands) is the evidence that holds on the real import.
 HEAVY = (
     "torch", "torchvision", "torchaudio", "transformers", "sentence_transformers", "open_clip", "onnxruntime",

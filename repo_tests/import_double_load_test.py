@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-import ast
 import os
 import tempfile
 from pathlib import Path
@@ -28,6 +27,7 @@ from repo_tests.import_hermeticity_test import REACH as _SWEEP_REACH
 from repo_tests.import_hermeticity_test import _probe, _selection
 
 from autobot_shared.testfile_names import is_test_filename
+from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import strip_trailing_comment
 
 _REPO_ROOT = repo_root()
@@ -69,7 +69,7 @@ def test_no_first_party_module_can_execute_twice_by_construction() -> None:
     for rel in REACH.examined(_REPO_ROOT):
         source = (_REPO_ROOT / rel).read_text(encoding="utf-8")
         parsed += 1
-        for item in detector.detect_file_level(ast.parse(source), rel):
+        for item in detector.detect_file_level(parse_cache.parse(source), rel):
             if item.metrics["rule"] in _STATIC_RULES:
                 found.append(item.description)
     REACH.completed(parsed, _REPO_ROOT)
