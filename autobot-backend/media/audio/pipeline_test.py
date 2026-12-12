@@ -83,11 +83,13 @@ class TestWhisperDevice:
     """AUTOBOT_WHISPER_DEVICE (#17778): cpu is byte-identical to the historical call."""
 
     def _torch(self, monkeypatch, cuda):
-        import sys
         import types
 
+        import media.audio.pipeline as module
+
         fake = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: cuda), float16="FP16")
-        monkeypatch.setitem(sys.modules, "torch", fake)
+        # torch is resolved through the shared loader, which caches process-wide: patch that seam (#22946).
+        monkeypatch.setattr(module, "lazy_torch", lambda *a, **k: fake)
 
     def test_default_is_auto_cuda_fp16_when_available(self, monkeypatch):
         monkeypatch.delenv("AUTOBOT_WHISPER_DEVICE", raising=False)
