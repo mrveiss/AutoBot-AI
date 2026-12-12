@@ -43,3 +43,16 @@ register_env_var(
         range=(0.1, 86400.0),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_ANALYTICS_DRAIN_TIMEOUT_SECONDS",
+        type=float,
+        default=15.0,
+        description=(
+            "Seconds an analytics task waits for its own fire-and-forget tasks to settle before cancelling them."
+        ),
+        component="celery",
+        range=(0.1, 600.0),
+    )
+)

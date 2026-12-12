@@ -45,7 +45,8 @@ class _FakeProcess:
     """Stands in for an asyncio subprocess; records whether it was killed."""
 
     def __init__(self, returncode=0, stdout=b"", stderr=b"", hang=False):
-        self.returncode = returncode
+        # A hung child has not exited: its returncode stays None until it is killed and reaped.
+        self.returncode = None if hang else returncode
         self._stdout = stdout
         self._stderr = stderr
         self._hang = hang
@@ -58,6 +59,13 @@ class _FakeProcess:
 
     def kill(self):
         self.killed = True
+        self.returncode = -9
+
+    async def wait(self):
+        """The reap kill_and_reap awaits after the kill (#20924)."""
+        if self.returncode is None:
+            self.returncode = 0
+        return self.returncode
 
 
 def _run_against(monkeypatch, process):

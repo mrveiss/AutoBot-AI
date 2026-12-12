@@ -474,50 +474,49 @@ async def _ensure_local_node() -> None:
 
 
 async def _ensure_admin_user():
-    """Create or sync the admin user.
-
-    When SLM_ADMIN_PASSWORD is set (Ansible-managed), ensures the
-    admin password always matches. SLM_ADMIN_PASSWORD_FILE seeds a fresh
-    install only (#19368); services/admin_seed_password.py resolves both.
-
-    Uses the user_management UserService and slm_users database (Issue #1900).
-    """
-    import secrets
-
-    from autobot_shared.user_management.user_service_errors import DuplicateUserError
-    from services.admin_password_sync import sync_admin_password_at_startup
-    from services.admin_seed_password import RANDOM_ADMIN_NOTICE, password_for_existing_admin, password_for_new_admin
+    """Create or sync the SLM admin (#1900); admin_seed_password.py resolves both password variables (#19368)."""
+    from autobot_shared.ssot_slm_admin import slm_admin_username
+    from services.admin_seed_password import password_for_existing_admin, password_for_new_admin
     from user_management.database import get_slm_session
     from user_management.services import TenantContext, UserService
 
+    username = slm_admin_username()
     async with get_slm_session() as db:
-        context = TenantContext(is_platform_admin=True)
-        user_service = UserService(db, context)
-
-        existing = await user_service.get_user_by_username("admin")
-
+        existing = await UserService(db, TenantContext(is_platform_admin=True)).get_user_by_username(username)
         if existing:
-            env_password = password_for_existing_admin()
-            if env_password:  # rehash + revoke older sessions only on a real change; an epoch outage logs, never aborts
-                await sync_admin_password_at_startup(db, existing, env_password)
-            return
+            await _sync_existing_admin(db, existing, password_for_existing_admin())
+        else:
+            await _create_admin(db, username, password_for_new_admin())
 
-        password = password_for_new_admin()
-        if not password:
-            password = secrets.token_urlsafe(16)
-            logger.critical(RANDOM_ADMIN_NOTICE)
 
-        try:
-            await user_service.create_user(
-                email="admin@slm.local",
-                username="admin",
-                password=password,
-                display_name="SLM Admin",
-                is_platform_admin=True,
-            )
-            logger.warning("Created default admin user (username: admin)")
-        except DuplicateUserError:
-            logger.info("Admin user already exists (race condition avoided)")
+async def _sync_existing_admin(db, existing, env_password) -> None:
+    """Rehash + revoke older sessions only on a real change; an epoch outage logs, never aborts."""
+    from services.admin_password_sync import sync_admin_password_at_startup
+
+    if env_password:
+        await sync_admin_password_at_startup(db, existing, env_password)
+
+
+async def _create_admin(db, username: str, password: str) -> None:
+    """Create the SLM admin; a generated password logs critical, a reserved name is refused like backend seed.py."""
+    import secrets
+
+    from autobot_shared.user_management.user_service_errors import ReservedUsernameError
+    from services.admin_seed_password import random_admin_notice
+    from user_management.services.admin_bootstrap import create_admin_user
+
+    if not password:
+        password = secrets.token_urlsafe(16)
+        logger.critical(random_admin_notice(username))
+    try:
+        created = await create_admin_user(db, password, username)
+    except ReservedUsernameError as exc:
+        logger.error("SLM_ADMIN_USERNAME %r refused, no admin created: %s", username, exc)
+        return
+    if created:
+        logger.warning("Created default admin user (username: %s)", username)
+    else:
+        logger.info("Admin user already exists (race condition avoided)")
 
 
 async def _ensure_internal_api_key() -> None:

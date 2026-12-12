@@ -32,6 +32,12 @@ For backward compatibility, all exports from the original unified_memory_manager
 are re-exported here.
 """
 
+from autobot_shared.sqlite_adapters import register_datetime_adapters
+
+# Every store under this package (and markdown_reference_system, which opens the same database) binds
+# datetimes to sqlite; register the explicit adapters once, before any of them can (#22933).
+register_datetime_adapters()
+
 # Memory Subsystems (exposed via MemoryManager properties)
 from .agent_diary import AgentDiaryService
 

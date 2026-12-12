@@ -41,5 +41,7 @@ async def handing_off_agent(session: AsyncSession, item: LLCWorkItem, current_us
 async def member_reviewer(session: AsyncSession, company_id: Any, reviewer_user_id: str) -> str:
     """The named reviewer, who must belong to the company; an unknown or malformed id reads the same."""
     if not await is_company_member(session, company_id, reviewer_user_id):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="The reviewer is not a member of this company")
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The reviewer is not a member of this company"
+        )
     return reviewer_user_id

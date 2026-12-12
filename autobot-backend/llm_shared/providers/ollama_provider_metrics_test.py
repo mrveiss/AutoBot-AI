@@ -83,8 +83,8 @@ async def _drive_one_request(spy: _SpyObserver):
 
     before = set(asyncio.all_tasks())
     response = await provider.chat_completion(request)
-    # base_provider.py's notify_* calls are fire-and-forget (asyncio.create_task);
-    # wait for anything still pending so the counts below are final.
+    # base_provider.py's notify_* calls are awaited inline, so nothing is normally pending;
+    # the drain stays for an observer that spawns a task, so the counts below are final.
     spawned = set(asyncio.all_tasks()) - before - {asyncio.current_task()}
     if spawned:
         await asyncio.wait_for(asyncio.gather(*spawned, return_exceptions=True), timeout=5.0)

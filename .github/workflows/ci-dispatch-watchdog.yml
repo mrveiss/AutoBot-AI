@@ -101,6 +101,11 @@ jobs:
         with:
           python-version-file: '.python-version'
 
+      # #23032: ci_stack_policy parses workflow YAML to tell "no per-PR CI by policy" from a
+      # dispatch failure; without PyYAML it fails closed and the policy never applies.
+      - name: Install PyYAML
+        run: pip install -c constraints/shared.txt pyyaml
+
       # Answers "may this workflow's GITHUB_TOKEN approve a parked run?" and
       # nothing else. It POSTs approve against a run that already succeeded,
       # which GitHub rejects on state grounds, so it has no side effect and is

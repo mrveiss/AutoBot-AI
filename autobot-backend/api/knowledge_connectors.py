@@ -26,6 +26,7 @@ Endpoints:
 """
 
 import asyncio
+import inspect
 import json
 import uuid
 from datetime import datetime
@@ -230,8 +231,7 @@ async def _list_connector_ids() -> List[str]:
     redis = get_redis_client(database="knowledge")
     pattern = "%s*" % _REDIS_KEY_PREFIX
     ids: List[str] = []
-    async_scan = hasattr(redis, "scan_iter") and asyncio.iscoroutinefunction(getattr(redis, "scan_iter", None))
-
+    async_scan = hasattr(redis, "scan_iter") and inspect.iscoroutinefunction(getattr(redis, "scan_iter", None))
     if async_scan:
         async for key in redis.scan_iter(match=pattern):
             key_str = key.decode("utf-8") if isinstance(key, bytes) else key

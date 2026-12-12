@@ -1,0 +1,82 @@
+# AutoBot - AI-Powered Automation Platform
+# Copyright (c) 2025 mrveiss
+# Author: mrveiss
+#
+# promtool rule tests for alerts-tts-throughput.yml (#22998).
+# Not named alerts-*.yml: see cgroup-memory.promtool-test.yml for why.
+#
+# Both alerts read a recorded series, so the suite feeds that series directly.
+---
+
+rule_files:
+  - alerts-tts-throughput.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Four in five syntheses below real time, held for fifteen minutes: fires. Not before.
+  - interval: 1m
+    input_series:
+      - series: "autobot_tts_below_realtime_ratio"
+        values: "0.8+0x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TTSSynthesisBelowRealTime
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: TTSSynthesisBelowRealTime
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: voice
+            exp_annotations:
+              summary: "TTS worker is producing audio slower than it plays back"
+              description: >
+                80% of TTS syntheses in the last 15 minutes
+                ran below 1.0x real time. Streamed playback cannot be continuous at this
+                rate. Check host load on the TTS node first — the worker is usually
+                starved rather than saturated — then voice acceleration and model size.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/12460"
+
+  # Half or fewer below real time is the healthy side of the threshold.
+  - interval: 1m
+    input_series:
+      - series: "autobot_tts_below_realtime_ratio"
+        values: "0.5+0x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: TTSSynthesisBelowRealTime
+        exp_alerts: []
+
+  # A median factor of 0.25x, held for ten minutes: critical.
+  - interval: 1m
+    input_series:
+      - series: "autobot_tts_realtime_factor_p50"
+        values: "0.25+0x30"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TTSRealTimeFactorCollapsed
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TTSRealTimeFactorCollapsed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: voice
+            exp_annotations:
+              summary: "TTS real-time factor has collapsed below 0.5x"
+              description: >
+                Median real-time factor is 0.25, so a 4-second sentence takes
+                more than 8 seconds to synthesize. The client pre-roll caps out at this
+                point and voice output is effectively unusable.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/12460"
+
+  # A factor of 1.0x keeps up with playback: no alert.
+  - interval: 1m
+    input_series:
+      - series: "autobot_tts_realtime_factor_p50"
+        values: "1+0x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: TTSRealTimeFactorCollapsed
+        exp_alerts: []

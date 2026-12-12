@@ -38,7 +38,16 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -48,6 +57,7 @@ jobs:
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
+      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
       - name: Set up Python from .python-version
         uses: actions/setup-python@v7
         with:
@@ -390,7 +400,7 @@ jobs:
           MANUAL="Open it by hand: gh pr create --base release --head ${BRANCH} --title \"chore(release): changelog for ${VERSION}\""
           # A repeat of `pr create` after a 502 cannot duplicate the PR (GitHub refuses a second open PR for one head
           # and base), but it fails with "already exists"; retry_gh_pr_create reads that as success and returns the PR.
-          if grep -q OPEN <<<"$(retry_gh pr view "${BRANCH}" --json state --jq '.state' 2>/dev/null)"; then
+          if grep -q OPEN <<<"$(retry_gh pr view "${BRANCH}" --json state --jq '.state')"; then
             echo "Changelog PR for ${BRANCH} already open."
           else
             if ! CREATE_ERR="$(retry_gh_pr_create "${BRANCH}" --base release \
