@@ -57564,23 +57564,23 @@ export interface components {
         };
         /**
          * AdvancedControlHealthResponse
-         * @description Response for GET /system/health.
+         * @description Response for GET /system/health; None fields mean unknown (the probe failed).
          */
         AdvancedControlHealthResponse: {
             /** Status */
             status: string;
             /** Desktop Streaming Available */
-            desktop_streaming_available: boolean;
+            desktop_streaming_available?: boolean | null;
             /** Novnc Available */
-            novnc_available: boolean;
+            novnc_available?: boolean | null;
             /** Active Streaming Sessions */
-            active_streaming_sessions: number;
+            active_streaming_sessions?: number | null;
             /** Pending Takeovers */
-            pending_takeovers: number;
+            pending_takeovers?: number | null;
             /** Active Takeovers */
-            active_takeovers: number;
+            active_takeovers?: number | null;
             /** Paused Tasks */
-            paused_tasks: number;
+            paused_tasks?: number | null;
         } & {
             [key: string]: unknown;
         };
