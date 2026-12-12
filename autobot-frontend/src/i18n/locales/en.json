@@ -4785,6 +4785,14 @@
       "copy": "Copy",
       "copied": "Copied"
     },
+    "similar": {
+      "title": "Similar documents",
+      "loading": "Finding similar documents…",
+      "empty": "No similar documents found.",
+      "failed": "Similar documents could not be loaded.",
+      "retry": "Try again",
+      "open": "Open"
+    },
     "abandonedUploads": {
       "title": "Abandoned uploads",
       "description": "Uploads that expired unfinished still take up disk space until an admin frees them.",
@@ -11388,6 +11396,7 @@
     "notReported": "Not reported",
     "run": "Run",
     "retry": "Retry",
+    "cancel": "Cancel",
     "cancelAndRemove": "Cancel and remove",
     "remove": "Remove",
     "loading": "Loading batch jobs…",
@@ -11414,6 +11423,7 @@
       "create": "The job could not be created.",
       "retry": "The job could not be run again.",
       "run": "The job could not be started.",
+      "cancel": "The job could not be cancelled.",
       "remove": "The job could not be removed."
     },
     "create": {

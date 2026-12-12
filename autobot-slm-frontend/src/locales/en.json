@@ -4503,5 +4503,31 @@
     "modal": {
       "closeDialog": "Close dialog"
     }
+  },
+  "autobotConfigSettings": {
+    "description": "Every section of the AutoBot configuration. Each section saves on its own.",
+    "failedToLoad": "Could not load the AutoBot configuration",
+    "failedToSave": "Could not save this section",
+    "invalidJson": "Not valid JSON",
+    "invalidNumber": "Enter a number",
+    "loading": "Loading the AutoBot configuration...",
+    "maskedHelp": "Secrets show as masked placeholders. Leave a placeholder as it is to keep the stored value.",
+    "reload": "Reload",
+    "save": "Save section",
+    "saved": "Section saved",
+    "sections": {
+      "backend": "Backend",
+      "chat": "Chat",
+      "developer": "Developer",
+      "knowledge_base": "Knowledge base",
+      "logging": "Logging",
+      "memory": "Memory",
+      "message_display": "Message display",
+      "security": "Security",
+      "ui": "Interface",
+      "voice_interface": "Voice interface"
+    },
+    "tabName": "AutoBot Config",
+    "title": "AutoBot Configuration"
   }
 }

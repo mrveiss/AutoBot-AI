@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["normalize_pattern_anchors"]
+__all__ = ["normalize_pattern_anchors", "strip_prose"]
 
 #: pydantic >= 2.12 emits the Rust-regex end anchor for a `Field(pattern=...)`
 #: that was authored with `$`.
@@ -57,3 +57,64 @@ def normalize_pattern_anchors(node: Any) -> Any:
     if isinstance(node, list):
         return [normalize_pattern_anchors(item) for item in node]
     return node
+
+
+#: Prose keywords: route docstrings and field descriptions land here, and a prose-only backend edit
+#: must not regenerate the committed ``api.ts`` (#22742).
+_PROSE_KEYS = frozenset({"description", "summary"})
+
+#: Keywords whose value maps NAMES (properties, paths, status codes, ...) to schemas. The names are
+#: data, never prose: a property literally called ``description`` must survive.
+_NAMED_MAPS = frozenset(
+    {
+        "properties",
+        "patternProperties",
+        "paths",
+        "schemas",
+        "responses",
+        "content",
+        "headers",
+        "parameters",
+        "requestBodies",
+        "securitySchemes",
+        "callbacks",
+        "links",
+        "encoding",
+        "mapping",
+        "$defs",
+        "definitions",
+        "dependentSchemas",
+    }
+)
+
+#: Keywords holding caller data (a default or example may itself have a ``description`` key). Every
+#: ``x-*`` OpenAPI extension is opaque vendor data too, see ``_strip_value``.
+_OPAQUE_KEYS = frozenset({"default", "example", "examples", "enum", "const"})
+
+
+def _strip_value(key: str, value: Any) -> Any:
+    """Strip prose below one keyword, honouring the name-map, opaque-data and ``x-*`` extension keywords."""
+    if key in _OPAQUE_KEYS or key.startswith("x-"):
+        return value
+    if key in _NAMED_MAPS and isinstance(value, dict):
+        return {name: strip_prose(child) for name, child in value.items()}
+    return strip_prose(value)
+
+
+def strip_prose(node: Any) -> Any:
+    """Drop string-valued ``description`` and ``summary`` keywords from an OpenAPI spec (#22742).
+
+    Applied only to the dumps that ``openapi-typescript`` reads (``dump_openapi`` and ``dump_slm_openapi`` in
+    ``scripts/audit_api_wiring.py``, and ``autobot-slm-backend/scripts/dump_openapi.py``; #22745), never to the
+    live ``/openapi.json``. Property, path and schema names, ``default``/``example`` data and every non-prose
+    keyword are left untouched.
+    """
+    if isinstance(node, list):
+        return [strip_prose(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    return {
+        key: _strip_value(key, value)
+        for key, value in node.items()
+        if not (key in _PROSE_KEYS and isinstance(value, str))
+    }
