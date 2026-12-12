@@ -119,16 +119,19 @@ def _trust_passed_to_the_action() -> list[tuple[str, str, str]]:
     return passed
 
 
-#: #23081: the one other trust value -- a python-suite shard's own route entry, which the route step makes true only
-#: for a pool shard of a trusted run (ci_shard_overflow_23081_test.py pins that derivation).
-_SHARD_TRUST = ("ci.yml", "python-shard", "${{ matrix.pool }}")
+#: #23081: the per-entry trust value -- a job's own route entry, which the route step makes true only for a pool
+#: entry of a trusted run (ci_shard_overflow_23081_test.py pins that derivation for both route lists).
+_ROUTE_TRUST = {
+    ("ci.yml", "python-shard", "${{ matrix.pool }}"),
+    ("ci.yml", "provision-packages", "${{ matrix.pool }}"),
+}
 
 
 def test_every_caller_passes_the_same_trust_expression_and_nothing_else() -> None:
     passed = _trust_passed_to_the_action()
     assert passed, "the population (callers passing `trusted`) must not read as empty"
-    assert _SHARD_TRUST in passed
-    assert [p for p in passed if p != _SHARD_TRUST and p[2] != "${{ needs.changes.outputs.heavy_runner }}"] == []
+    assert _ROUTE_TRUST <= set(passed)
+    assert [p for p in passed if p not in _ROUTE_TRUST and p[2] != "${{ needs.changes.outputs.heavy_runner }}"] == []
 
 
 def test_the_script_header_states_the_publish_boundary_the_action_enforces() -> None:

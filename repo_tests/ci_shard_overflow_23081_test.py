@@ -25,15 +25,19 @@ def _route_step() -> dict:
     return next(step for step in ci_document()["jobs"]["changes"]["steps"] if step.get("id") == "route")
 
 
-def _routes(tmp_path: Path, heavy: str, pool_shards: str) -> list[dict]:
+def _outputs(tmp_path: Path, heavy: str, pool_shards: str) -> dict[str, list[dict]]:
     step = _route_step()
     out = tmp_path / "github_output"
     out.write_text("", encoding="utf-8")
     env = {"PATH": "/usr/bin:/bin", "HEAVY": heavy, "POOL_SHARDS": pool_shards}
     env.update({"SHARD_COUNT": step["env"]["SHARD_COUNT"], "GITHUB_OUTPUT": str(out)})
     subprocess.run(["bash", "-c", step["run"]], env=env, check=True)  # nosec B603 B607  # fixed argv, no shell
-    (line,) = [ln for ln in out.read_text(encoding="utf-8").splitlines() if ln.startswith("shard_routes=")]
-    return json.loads(line.split("=", 1)[1])
+    lines = out.read_text(encoding="utf-8").splitlines()
+    return {k: json.loads(v) for k, v in (ln.split("=", 1) for ln in lines) if k.endswith("_routes")}
+
+
+def _routes(tmp_path: Path, heavy: str, pool_shards: str) -> list[dict]:
+    return _outputs(tmp_path, heavy, pool_shards)["shard_routes"]
 
 
 def test_the_route_count_is_the_shard_count() -> None:
@@ -63,3 +67,16 @@ def test_the_shard_reads_only_its_route_entry() -> None:
     assert ci_document()["jobs"]["changes"]["outputs"]["shard_routes"] == "${{ steps.route.outputs.shard_routes }}"
     (port,) = job["services"]["redis"]["ports"]
     assert port == "${{ matrix.pool && '6379' || '6379:6379' }}"
+
+
+@pytest.mark.parametrize(("heavy", "pool_shards"), [("true", "2"), ("true", ""), ("true", "0"), ("false", "2")])
+def test_provision_runs_once_per_runner_kind_the_shards_use(tmp_path: Path, heavy: str, pool_shards: str) -> None:
+    """A hosted overflow shard needs the hosted provision's .debs (#18102); a pool shard needs the host venv."""
+    out = _outputs(tmp_path, heavy, pool_shards)
+    kinds = sorted({json.dumps({"runner": r["runner"], "pool": r["pool"]}) for r in out["shard_routes"]})
+    assert sorted(json.dumps(r) for r in out["provision_routes"]) == kinds
+    job = ci_document()["jobs"]["provision-packages"]
+    assert job["strategy"]["matrix"]["include"] == "${{ fromJSON(needs.changes.outputs.provision_routes) }}"
+    assert ci_document()["jobs"]["changes"]["outputs"]["provision_routes"] == (
+        "${{ steps.route.outputs.provision_routes }}"
+    )

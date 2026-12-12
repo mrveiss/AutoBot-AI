@@ -50,10 +50,15 @@ def test_the_route_step_is_the_one_source_of_both_outputs() -> None:
     assert 'echo \'runner=["self-hosted","autobot-heavy"]\'' in run and 'runner="ubuntu-latest"' in run
 
 
-def test_shard_runs_on_its_route_from_the_one_route_step() -> None:
-    job = _jobs()["python-shard"]
+#: #23081: the jobs routed per matrix entry, each from its own list of the one route step.
+_ROUTED = {"python-shard": "shard_routes", "provision-packages": "provision_routes"}
+
+
+@pytest.mark.parametrize("name", sorted(_ROUTED))
+def test_routed_job_runs_on_its_entry_from_the_one_route_step(name: str) -> None:
+    job = _jobs()[name]
     assert job["runs-on"] == "${{ matrix.runner }}"
-    assert job["strategy"]["matrix"]["include"] == "${{ fromJSON(needs.changes.outputs.shard_routes) }}"
+    assert job["strategy"]["matrix"]["include"] == f"${{{{ fromJSON(needs.changes.outputs.{_ROUTED[name]}) }}}}"
 
 
 #: #22912: the jobs that may run on the host, each through the same gate output. short-check holds no secret;
@@ -69,9 +74,9 @@ def test_no_job_has_a_routing_expression_of_its_own() -> None:
             assert name == "changes", f"{name} names the pool by hand"
 
 
-@pytest.mark.parametrize("name", sorted(_HEAVY_JOBS - {"python-shard"}))
+@pytest.mark.parametrize("name", sorted(_HEAVY_JOBS - set(_ROUTED)))
 def test_every_self_hosted_job_selects_it_through_the_same_output(name: str) -> None:
-    """python-shard is the one per-shard route (#23081): test_shard_runs_on_its_route_from_the_one_route_step."""
+    """The per-entry routes (#23081) are test_routed_job_runs_on_its_entry_from_the_one_route_step."""
     assert _jobs()[name]["runs-on"] == _RUNNER
     assert "changes" in _jobs()[name]["needs"]
 

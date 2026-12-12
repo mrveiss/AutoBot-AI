@@ -137,10 +137,11 @@ jobs:
       # that branch is created by the coordinator from pull requests it already signed.
       trusted: ${{ steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true' || (github.ref == format('refs/heads/ci/pr-{0}', steps.pr.outputs.number) && github.sha == steps.pr.outputs.head-sha) }}
       # heavy_runner / runner (#22910, #22975): ONE routing decision for every job of the run, made by the `route` step.
-      # A trusted run puts ALL its jobs on the self-hosted `autobot-heavy` pool (the runners serialise them, which the
-      # owner accepted), and nothing else does. `runner` is the JSON `runs-on` value (a direct job reads
+      # A trusted run puts its jobs on the self-hosted `autobot-heavy` pool (the runners serialise them, which the
+      # owner accepted), and nothing else does; python-shard and provision-packages route per entry instead
+      # (#23081, below). `runner` is the JSON `runs-on` value (a direct job reads
       # `fromJSON(needs.changes.outputs.runner)`, a reusable workflow gets it as its `runner` input);
-      # `heavy_runner` is the same decision as a boolean (the shard Redis port, the suite's `trusted` input).
+      # `heavy_runner` is the same decision as a boolean.
       heavy_runner: ${{ steps.route.outputs.heavy_runner }}
       runner: ${{ steps.route.outputs.runner }}
       # #23074: the summary gates (a gate-verdict job) run on `autobot-light`, the SAME routing decision, so a
@@ -148,6 +149,8 @@ jobs:
       gate_runner: ${{ steps.route.outputs.gate_runner }}
       # #23081: per-shard {shard, runner, pool}, attached to python-shard's matrix through `include`.
       shard_routes: ${{ steps.route.outputs.shard_routes }}
+      # #23081: one {runner, pool} per runner kind in shard_routes, provision-packages' matrix.
+      provision_routes: ${{ steps.route.outputs.provision_routes }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
@@ -247,16 +250,26 @@ jobs:
         run: |
           pool="${POOL_SHARDS}"
           case "${pool}" in ''|*[!0-9]*) pool="${SHARD_COUNT}" ;; esac
+          pooled_route="\"runner\":[\"self-hosted\",\"autobot-heavy\"],\"pool\":true"
+          hosted_route="\"runner\":\"ubuntu-latest\",\"pool\":false"
           routes=""
+          pooled=""
+          hosted=""
           for shard in $(seq 1 "${SHARD_COUNT}"); do
             if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
-              route="\"runner\":[\"self-hosted\",\"autobot-heavy\"],\"pool\":true"
+              route="${pooled_route}"
+              pooled="{${pooled_route}}"
             else
-              route="\"runner\":\"ubuntu-latest\",\"pool\":false"
+              route="${hosted_route}"
+              hosted="{${hosted_route}}"
             fi
             routes="${routes:+${routes},}{\"shard\":${shard},${route}}"
           done
           echo "shard_routes=[${routes}]" >> "$GITHUB_OUTPUT"
+          # One provision-packages per runner kind the shards use: the pool one warms the host venv cache, the
+          # hosted one fetches the .debs a hosted shard installs offline (#18102).
+          provision="${pooled}${pooled:+${hosted:+,}}${hosted}"
+          echo "provision_routes=[${provision}]" >> "$GITHUB_OUTPUT"
           if [ "${HEAVY}" = "true" ]; then
             echo "heavy_runner=true" >> "$GITHUB_OUTPUT"
             echo 'runner=["self-hosted","autobot-heavy"]' >> "$GITHUB_OUTPUT"
@@ -561,13 +574,17 @@ jobs:
   # #18102: fetch the CI system packages ONCE per run, not once per shard (a slow mirror reddened random shards).
   # This job runs the setup action UNCHANGED, not a second copy of its apt retry logic, and warms the venv cache.
   provision-packages:
-    name: provision-packages
+    name: provision-packages${{ matrix.pool && ' (pool)' || '' }}
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true' }}
-    # #22912: it follows the shards onto the self-hosted host, where it builds the host venv cache once before they
-    # start. The apt archive steps are skipped on the host (it carries the tools); the setup action skips apt and the
-    # actions/cache round-trip there.
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    # #22912 / #23081: one entry per runner kind the shards route to. On the self-hosted host it builds the host
+    # venv cache once before the pool shards start; the apt archive steps are skipped there (it carries the tools)
+    # and the setup action skips apt and the actions/cache round-trip. On a hosted runner it fetches the .debs the
+    # hosted shards -- every shard of an untrusted run, the overflow shards of a trusted one -- install offline.
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.provision_routes) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v7
@@ -625,7 +642,7 @@ jobs:
 
     - uses: ./.github/actions/setup-python-suite
       with:
-        trusted: ${{ needs.changes.outputs.heavy_runner }}
+        trusted: ${{ matrix.pool }}
 
     - name: "Stage the apt archive for the cache (#18102)"
       if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
