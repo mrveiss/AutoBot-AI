@@ -196,3 +196,61 @@ async def test_a_grant_on_a_readable_unowned_conversation_still_binds(monkeypatc
     )
 
     assert session.owner == "mallory"
+
+
+# --- a missing history manager refuses; it never falls back to the grant (#22605) ---
+
+
+@pytest.mark.asyncio
+async def test_a_missing_manager_with_a_matching_grant_is_refused(monkeypatch):
+    """#22605: no manager means no durable owner to read, so the Redis grant is not consulted."""
+    from services.agent_terminal.conversation_owner import verified_conversation_owner
+
+    await _grant(monkeypatch, "conv-unowned", "mallory")
+
+    with pytest.raises(ConversationNotOwnedError):
+        await verified_conversation_owner(None, "conv-unowned")
+
+
+@pytest.mark.asyncio
+async def test_a_present_manager_with_the_durable_owner_is_allowed():
+    from services.agent_terminal.conversation_owner import verified_conversation_owner
+
+    assert await verified_conversation_owner(_ChatHistory(), "conv-alice") == "alice"
+
+
+@pytest.mark.asyncio
+async def test_the_gate_refuses_when_no_manager_is_present(monkeypatch):
+    """#22605: terminal sessions naming a conversation are refused while the service has no manager."""
+    await _grant(monkeypatch, "conv-unowned", "mallory")
+    manager = SessionManager(chat_history_manager=None)
+    manager._setup_pty_for_session = AsyncMock(return_value="pty-1")
+    manager._restore_pending_approval = AsyncMock()
+
+    with pytest.raises(ConversationNotOwnedError):
+        await manager.create_session(
+            agent_id="a", agent_role=AgentRole.CHAT_AGENT, conversation_id="conv-unowned", owner="mallory"
+        )
+
+    assert manager.sessions == {}
+    manager._restore_pending_approval.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_manager_leaves_the_implicit_owner_none_despite_a_grant(monkeypatch):
+    """#22664: conversation_owner does not fall back to the Redis grant without a manager."""
+    from services.agent_terminal.conversation_owner import conversation_owner
+
+    await _grant(monkeypatch, "conv-unowned", "mallory")
+
+    assert await conversation_owner(None, "conv-unowned") is None
+
+
+@pytest.mark.asyncio
+async def test_a_present_manager_still_falls_back_to_the_grant_for_an_unowned_conversation(monkeypatch):
+    """#22664 control: a readable but unowned conversation still resolves to the gate's grant (#17053)."""
+    from services.agent_terminal.conversation_owner import conversation_owner
+
+    await _grant(monkeypatch, "conv-unowned", "mallory")
+
+    assert await conversation_owner(_ChatHistory(), "conv-unowned") == "mallory"
