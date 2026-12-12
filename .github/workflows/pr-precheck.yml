@@ -1,0 +1,186 @@
+# Pre-stack check of ONE pull request's own tests, on GitHub-hosted runners only (#23083).
+#
+# A pull request's tests first ran inside a landing stack, so one PR's own defect cost every PR in that stack a 30 to 60
+# minute run. This dispatched workflow runs just the tests the PR touches (pipeline-scripts/targeted_tests.py, the ONE
+# selection) in about ten minutes, in parallel with other PRs, without competing with the stack for the self-hosted
+# pool: `runs-on` is a literal `ubuntu-latest` (repo_tests/pr_precheck_workflow_23083_test.py pins it).
+#
+# The head is validated by `pr-context` exactly as for ci.yml: a run whose commit or live head differs from `head_sha`
+# is cancelled, and a fork head runs only from the coordinator's `ci/pr-<N>` mirror (made after the owner's per-commit
+# approval, #20825). It uses no secret and writes nothing. The artifact `pr-precheck-result` is read by dev-skills
+# stack-land (dev-skills #178).
+#
+# `base_sha` is deliberately not an input (it would make this a "pins" workflow that needs a satellite filter key,
+# repo_tests/pr_dispatch_contract_test.py): the merge base with main is computed from the checkout.
+name: PR precheck
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this run is for
+        required: true
+        type: string
+      head_sha:
+        description: Head commit the caller read; the run cancels itself when the branch tip differs
+        required: true
+        type: string
+
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: write        # pr-context cancels a stale dispatch
+  pull-requests: read
+
+jobs:
+  pr-precheck:
+    name: PR's own tests
+    # Hosted only, on purpose (#23083): never `autobot-heavy` / `autobot-light`; the stack owns that pool.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RESULT_DIR: ${{ github.workspace }}/pr-precheck-out
+      PYTEST_MARKERS: not integration and not slow and not distributed and not performance
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The merge base with main, from the checkout: it is on main and an ancestor of the head by construction, which is
+      # what pr-context checks.
+      - name: Merge base with main
+        id: base
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          echo "sha=$(git merge-base origin/main HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/pr-context
+        id: pr
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ steps.base.outputs.sha }}
+
+      # Same rule as ci.yml's `trusted` output (#20825): a same-repository head, or a fork head the coordinator mirrored
+      # to `ci/pr-<N>` whose commit is the live head. pr-context already refuses every other fork head; this repeats it.
+      - name: Refuse an untrusted head
+        if: ${{ !(steps.pr.outputs.same-repo == 'true' || (github.ref == format('refs/heads/ci/pr-{0}', steps.pr.outputs.number) && github.sha == steps.pr.outputs.head-sha)) }}
+        run: |
+          echo "::error title=untrusted head::the head is a fork head that was not mirrored to ci/pr-N after owner approval"
+          exit 1
+
+      - name: Select the tests this pull request touches
+        id: select
+        env:
+          BASE_SHA: ${{ steps.pr.outputs.base-sha }}
+          HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
+        run: |
+          mkdir -p "$RESULT_DIR"
+          python3 pipeline-scripts/targeted_tests.py select --base "$BASE_SHA" --head "$HEAD_SHA" --out "$RESULT_DIR/selection.json"
+          echo "has_backend=$(grep -q . "$RESULT_DIR/selection.json.backend.txt" && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_slm=$(grep -q . "$RESULT_DIR/selection.json.slm.txt" && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "apps=$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["frontend"]))' "$RESULT_DIR/selection.json")" >> "$GITHUB_OUTPUT"
+
+      # The CI environment (#22924), not a copy of its install logic. `trusted` stays at its default 'false': this run
+      # never seals a cache into a self-hosted host.
+      - name: Set up the Python suite environment
+        if: ${{ steps.select.outputs.has_backend == 'true' || steps.select.outputs.has_slm == 'true' }}
+        id: suite
+        uses: ./.github/actions/setup-python-suite
+        with:
+          system-packages: 'false'
+          slm: ${{ steps.select.outputs.has_slm }}
+
+      # Only the selected files, never a directory or the suite. Every step runs to the end: all failures in one pass.
+      - name: Run the selected backend tests
+        id: pytest_backend
+        if: ${{ steps.select.outputs.has_backend == 'true' }}
+        run: |
+          mapfile -t FILES < "$RESULT_DIR/selection.json.backend.txt"
+          python -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" --tb=short -q -rfE \
+            2>&1 | tee "$RESULT_DIR/pytest-backend.log"
+          echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      # The SLM backend collides on package names with autobot-backend, so it is its own session under its own venv.
+      - name: Run the selected SLM backend tests
+        id: pytest_slm
+        if: ${{ steps.select.outputs.has_slm == 'true' }}
+        env:
+          SLM_PYTHON: ${{ steps.suite.outputs.slm-venv }}/bin/python
+        run: |
+          mapfile -t FILES < "$RESULT_DIR/selection.json.slm.txt"
+          "$SLM_PYTHON" -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" --tb=short -q -rfE \
+            2>&1 | tee "$RESULT_DIR/pytest-slm.log"
+          echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up the frontend toolchain
+        if: ${{ steps.select.outputs.apps != '' }}
+        uses: ./.github/actions/setup-frontend
+        with:
+          package-dirs: ${{ steps.select.outputs.apps }}
+          cache-dependency-path: |
+            autobot-frontend/package-lock.json
+            autobot-slm-frontend/package-lock.json
+
+      # Per package: `vitest related --run` on the changed files, as ci.yml's frontend-related-specs does.
+      - name: Run the related frontend specs
+        id: vitest
+        if: ${{ steps.select.outputs.apps != '' }}
+        env:
+          APPS: ${{ steps.select.outputs.apps }}
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          for app in $APPS; do
+            mapfile -t FILES < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["frontend"][sys.argv[2]]))' "$RESULT_DIR/selection.json" "$app")
+            echo "::group::${app}: vitest related on ${#FILES[@]} file(s)"
+            rc=0
+            (cd "$app" && npx --no-install vitest related --run --passWithNoTests \
+              --reporter=default --reporter=json --outputFile.json="$RESULT_DIR/vitest-${app}.json" "${FILES[@]}") < /dev/null || rc=$?
+            echo "rc_${app//-/_}=$rc" >> "$GITHUB_OUTPUT"
+            echo "::endgroup::"
+          done
+
+      - name: Write the verdict
+        id: verdict
+        if: ${{ always() && steps.select.conclusion == 'success' }}
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
+          RC_BACKEND: ${{ steps.pytest_backend.outputs.rc }}
+          RC_SLM: ${{ steps.pytest_slm.outputs.rc }}
+          APPS: ${{ steps.select.outputs.apps }}
+          RC_FRONTEND: ${{ steps.vitest.outputs.rc_autobot_frontend }}
+          RC_SLM_FRONTEND: ${{ steps.vitest.outputs.rc_autobot_slm_frontend }}
+        run: |
+          args=(--pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --selection "$RESULT_DIR/selection.json" --out "$RESULT_DIR/pr-precheck-result.json")
+          [ -n "$RC_BACKEND" ] && args+=(--pytest-log "$RESULT_DIR/pytest-backend.log" --rc "pytest-backend=$RC_BACKEND")
+          [ -n "$RC_SLM" ] && args+=(--pytest-log "$RESULT_DIR/pytest-slm.log" --rc "pytest-slm=$RC_SLM")
+          for app in $APPS; do
+            args+=(--vitest-json "${app}=$RESULT_DIR/vitest-${app}.json")
+          done
+          [ -n "$RC_FRONTEND" ] && args+=(--rc "vitest-autobot-frontend=$RC_FRONTEND")
+          [ -n "$RC_SLM_FRONTEND" ] && args+=(--rc "vitest-autobot-slm-frontend=$RC_SLM_FRONTEND")
+          status=0
+          python3 pipeline-scripts/targeted_tests.py verdict "${args[@]}" || status=$?
+          cat "$RESULT_DIR/pr-precheck-result.json"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the result
+        if: ${{ always() && steps.verdict.conclusion == 'success' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pr-precheck-result
+          path: ${{ env.RESULT_DIR }}/pr-precheck-result.json
+          if-no-files-found: error
+
+      - name: Fail when a selected test failed
+        if: ${{ always() && steps.verdict.outputs.status != '' && steps.verdict.outputs.status != '0' }}
+        run: |
+          echo "::error title=pr-precheck::a selected test failed; see pr-precheck-result.json"
+          exit 1

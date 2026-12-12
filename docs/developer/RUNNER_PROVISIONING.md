@@ -71,6 +71,15 @@ The general rule this suggests: when a tool is missing on a runner, check whethe
 
 Docker is deliberately **not** listed. Image builds stay on GitHub-hosted runners, where Docker and buildx ship preinstalled and hosted concurrency is worth more than runner locality (#15310).
 
+## Pre-stack check of one pull request (`pr-precheck.yml`, #23083)
+
+A pull request's own tests used to run first inside a landing stack, where one PR's defect cost every other PR in the stack a 30 to 60 minute run. `pr-precheck.yml` runs only the tests the PR touches, in about ten minutes, before it joins a stack.
+
+* **Hosted only.** Its single job is `runs-on: ubuntu-latest` and never the self-hosted pool, so it runs beside a landing stack instead of queueing behind it. `repo_tests/pr_precheck_workflow_23083_test.py` pins that, the 15 minute bound, and that pytest and vitest only ever receive the selected files.
+* **Dispatch.** `workflow_dispatch` with `pr_number` and `head_sha`. `pr-context` validates the head as for `ci.yml`: a run whose commit or live head differs from `head_sha` is cancelled, and a fork head runs only from the coordinator's `ci/pr-<N>` mirror after owner approval. No secrets.
+* **One selection.** `pipeline-scripts/targeted_tests.py` (`select`): the PR's changed test files; the siblings `<name>_test.py` / `test_<name>.py` of changed sources, beside them and under a `tests/` beside them; the guard test rows (`GUARD_TESTS`, the same rows as stack-land's `--precheck-targeted`); and, per frontend package, `vitest related` on the changed files (a `libs/autobot-ui` change selects both packages). An empty selection is the verdict `nothing-to-check`, printed as such.
+* **Result.** The artifact `pr-precheck-result` holds `{pr, head_sha, selected, failed, verdict}` (`verdict` is `pass`, `fail` or `nothing-to-check`); the job fails on `fail`. dev-skills stack-land reads it (dev-skills #178).
+
 ## Verifying
 
 After provisioning, confirm a job actually landed on a runner rather than falling back:
