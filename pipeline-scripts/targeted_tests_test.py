@@ -160,3 +160,22 @@ def test_the_verdict_command_is_green_for_an_empty_selection(tmp_path: Path) -> 
     out = tmp_path / "result.json"
     assert tt.main(["verdict", "--pr", "9", "--head-sha", "x", "--selection", str(selection), "--out", str(out)]) == 0
     assert json.loads(out.read_text(encoding="utf-8"))["verdict"] == "nothing-to-check"
+
+
+def test_a_pull_request_that_does_not_merge_is_the_conflict_verdict_and_fails(tmp_path: Path) -> None:
+    out = tmp_path / "result.json"
+    args = ["verdict", "--pr", "9", "--head-sha", "x", "--selection", str(tmp_path / "none.json"), "--out", str(out)]
+    assert tt.main([*args, "--merge-state", "conflict"]) == 1
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert result["verdict"] == "conflict" and result["failed"] == ["merge: conflict"]
+    assert "conflict" in tt.MERGE_STATES and "conflict" not in tt.GREEN_VERDICTS
+
+
+def test_a_stale_merge_ref_is_refused_as_a_failure_never_tested(tmp_path: Path) -> None:
+    sel = {"python": [], "frontend": {}}
+    result = tt.build_result("9", "x", sel, [], [], "stale")
+    assert result["verdict"] == "fail" and result["failed"] == ["merge: stale"]
+
+
+def test_conflict_outranks_a_nothing_to_check_selection() -> None:
+    assert tt.verdict_of({"python": [], "frontend": {}}, [], [], "conflict") == "conflict"

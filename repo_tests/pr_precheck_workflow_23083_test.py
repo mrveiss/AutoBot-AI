@@ -88,6 +88,32 @@ def test_the_ci_environment_comes_from_the_shared_composite_actions() -> None:
     assert "trusted" not in suite.get("with", {}), "a precheck run must never seal a host cache"
 
 
+def _step(name_part: str) -> Dict[str, Any]:
+    return next(s for j in _jobs().values() for s in j["steps"] if name_part in s.get("name", ""))
+
+
+def test_the_merge_ref_is_fetched_and_its_second_parent_must_be_the_pinned_head() -> None:
+    run = _step("merged onto main")["run"]
+    assert "refs/pull/${PR_NUMBER}/merge" in run
+    assert 'git rev-parse origin/pr-merge^2)" = "$HEAD_SHA"' in run, "a stale merge ref must be refused"
+    assert "merge-base --is-ancestor origin/pr-merge^1 origin/main" in run
+    assert "state=stale" in run and "state=conflict" in run and "mergeable" in run
+    assert "extraheader" in run, "the token must reach the fetch as a per-command header only"
+
+
+def test_pr_context_runs_before_the_merge_ref_is_fetched_and_selection_reads_the_merge_parents() -> None:
+    names = [s.get("name", s.get("uses", "")) for s in list(_jobs().values())[0]["steps"]]
+    assert names.index("./.github/actions/pr-context") < names.index(_step("merged onto main")["name"])
+    select = _step("Select the tests")
+    assert "--base origin/pr-merge^1 --head origin/pr-merge^2" in select["run"]
+    assert "steps.merge.outputs.state == 'ok'" in select["if"]
+
+
+def test_the_conflict_state_reaches_the_verdict() -> None:
+    verdict = _step("Write the verdict")
+    assert "--merge-state" in verdict["run"] and "steps.merge.outputs.state" in str(verdict["env"])
+
+
 def test_pytest_only_ever_receives_the_selected_files() -> None:
     calls = [m.group(1) for script in _run_scripts() for m in _PYTEST_CALL.finditer(script)]
     assert len(calls) == 2, f"expected the backend and SLM pytest calls, found {calls}"

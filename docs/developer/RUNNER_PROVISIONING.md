@@ -77,8 +77,9 @@ A pull request's own tests used to run first inside a landing stack, where one P
 
 * **Hosted only.** Its single job is `runs-on: ubuntu-latest` and never the self-hosted pool, so it runs beside a landing stack instead of queueing behind it. `repo_tests/pr_precheck_workflow_23083_test.py` pins that, the 15 minute bound, and that pytest and vitest only ever receive the selected files.
 * **Dispatch.** `workflow_dispatch` with `pr_number` and `head_sha`. `pr-context` validates the head as for `ci.yml`: a run whose commit or live head differs from `head_sha` is cancelled, and a fork head runs only from the coordinator's `ci/pr-<N>` mirror after owner approval. No secrets.
+* **Merged onto main.** After `pr-context`, it fetches GitHub's `refs/pull/<N>/merge`, retries while the ref is stale, refuses one whose second parent is not `head_sha` or whose first parent is not on `main`, and tests that merge commit; the changed files are `pr-merge^1...pr-merge^2`. A PR that does not merge (`mergeable == false` or no merge ref) gets the verdict `conflict` and fails.
 * **One selection.** `pipeline-scripts/targeted_tests.py` (`select`): the PR's changed test files; the siblings `<name>_test.py` / `test_<name>.py` of changed sources, beside them and under a `tests/` beside them; the guard test rows (`GUARD_TESTS`, the same rows as stack-land's `--precheck-targeted`); and, per frontend package, `vitest related` on the changed files (a `libs/autobot-ui` change selects both packages). An empty selection is the verdict `nothing-to-check`, printed as such.
-* **Result.** The artifact `pr-precheck-result` holds `{pr, head_sha, selected, failed, verdict}` (`verdict` is `pass`, `fail` or `nothing-to-check`); the job fails on `fail`. dev-skills stack-land reads it (dev-skills #178).
+* **Result.** The artifact `pr-precheck-result` holds `{pr, head_sha, selected, failed, verdict}` (`verdict` is `pass`, `fail`, `conflict` or `nothing-to-check`); the job fails on `fail`. dev-skills stack-land reads it (dev-skills #178).
 
 ## Verifying
 

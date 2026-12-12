@@ -5,6 +5,9 @@
 # selection) in about ten minutes, in parallel with other PRs, without competing with the stack for the self-hosted
 # pool: `runs-on` is a literal `ubuntu-latest` (repo_tests/pr_precheck_workflow_23083_test.py pins it).
 #
+# The tests run on the PR MERGED onto main (GitHub's merge ref, second parent pinned to `head_sha`); a PR that does not
+# merge gets the verdict `conflict`.
+#
 # The head is validated by `pr-context` exactly as for ci.yml: a run whose commit or live head differs from `head_sha`
 # is cancelled, and a fork head runs only from the coordinator's `ci/pr-<N>` mirror (made after the owner's per-commit
 # approval, #20825). It uses no secret and writes nothing. The artifact `pr-precheck-result` is read by dev-skills
@@ -75,14 +78,43 @@ jobs:
           echo "::error title=untrusted head::the head is a fork head that was not mirrored to ci/pr-N after owner approval"
           exit 1
 
-      - name: Select the tests this pull request touches
-        id: select
+      # Test the pull request MERGED onto current main, through GitHub's own merge ref (#23083): a defect that only shows
+      # against today's main (#22537) is invisible to a head-only check. The token reaches this one fetch as a
+      # per-command header and is never persisted. GitHub recomputes the merge ref asynchronously, so a stale one (its
+      # second parent is not `head_sha`) is retried, then refused, never tested. `state` is ok | conflict | stale.
+      - name: Check out the pull request merged onto main
+        id: merge
         env:
-          BASE_SHA: ${{ steps.pr.outputs.base-sha }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
           HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
         run: |
           mkdir -p "$RESULT_DIR"
-          python3 pipeline-scripts/targeted_tests.py select --base "$BASE_SHA" --head "$HEAD_SHA" --out "$RESULT_DIR/selection.json"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth#AUTHORIZATION: basic }"
+          state=conflict
+          for attempt in 1 2 3 4 5 6; do
+            mergeable=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .mergeable || echo unknown)
+            if [ "$mergeable" = "false" ]; then state=conflict; break; fi
+            if ! git -c http.extraheader="$auth" fetch --no-tags --quiet origin \
+                "+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pr-merge" 2>/dev/null; then
+              state=conflict; sleep 10; continue   # no merge ref (yet): a conflict, or GitHub still computing it
+            fi
+            if [ "$(git rev-parse origin/pr-merge^2)" = "$HEAD_SHA" ] && git merge-base --is-ancestor origin/pr-merge^1 origin/main; then
+              state=ok; break
+            fi
+            state=stale; sleep 10
+          done
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "merge state: $state"
+          if [ "$state" = ok ]; then git checkout --quiet --detach origin/pr-merge; fi
+
+      - name: Select the tests this pull request touches
+        id: select
+        if: ${{ steps.merge.outputs.state == 'ok' }}
+        run: |
+          # The pull request's own changes: the merge commit's first parent (main) to its second (the head).
+          python3 pipeline-scripts/targeted_tests.py select --base origin/pr-merge^1 --head origin/pr-merge^2 --out "$RESULT_DIR/selection.json"
           echo "has_backend=$(grep -q . "$RESULT_DIR/selection.json.backend.txt" && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "has_slm=$(grep -q . "$RESULT_DIR/selection.json.slm.txt" && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "apps=$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["frontend"]))' "$RESULT_DIR/selection.json")" >> "$GITHUB_OUTPUT"
@@ -148,17 +180,18 @@ jobs:
 
       - name: Write the verdict
         id: verdict
-        if: ${{ always() && steps.select.conclusion == 'success' }}
+        if: ${{ always() && steps.merge.conclusion == 'success' }}
         env:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
+          MERGE_STATE: ${{ steps.merge.outputs.state }}
           RC_BACKEND: ${{ steps.pytest_backend.outputs.rc }}
           RC_SLM: ${{ steps.pytest_slm.outputs.rc }}
           APPS: ${{ steps.select.outputs.apps }}
           RC_FRONTEND: ${{ steps.vitest.outputs.rc_autobot_frontend }}
           RC_SLM_FRONTEND: ${{ steps.vitest.outputs.rc_autobot_slm_frontend }}
         run: |
-          args=(--pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --selection "$RESULT_DIR/selection.json" --out "$RESULT_DIR/pr-precheck-result.json")
+          args=(--pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --selection "$RESULT_DIR/selection.json" --out "$RESULT_DIR/pr-precheck-result.json" --merge-state "$MERGE_STATE")
           [ -n "$RC_BACKEND" ] && args+=(--pytest-log "$RESULT_DIR/pytest-backend.log" --rc "pytest-backend=$RC_BACKEND")
           [ -n "$RC_SLM" ] && args+=(--pytest-log "$RESULT_DIR/pytest-slm.log" --rc "pytest-slm=$RC_SLM")
           for app in $APPS; do

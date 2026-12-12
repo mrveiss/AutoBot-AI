@@ -22,7 +22,8 @@ Selection (stdlib only, so a bare interpreter can run it):
   a changed source runs the specs that import it.
 
 Subcommands: ``select`` (changed files -> selection JSON) and ``verdict`` (selection + run outputs -> the
-``pr-precheck-result`` JSON). An empty selection is the verdict ``nothing-to-check``, said loudly.
+``pr-precheck-result`` JSON, verdict ``pass`` | ``fail`` | ``conflict`` | ``nothing-to-check``). An empty selection is
+``nothing-to-check``, said loudly.
 """
 
 from __future__ import annotations
@@ -132,24 +133,45 @@ def vitest_failures(report: dict, package: str) -> List[str]:
     return out
 
 
-def verdict_of(selection: Dict[str, object], failed: Sequence[str], broken_steps: Sequence[str]) -> str:
-    if failed or broken_steps:
+#: The merge ref states the workflow reports: tested (``ok``), no merge ref or ``mergeable == false`` (``conflict``),
+#: or a merge ref whose second parent is not the pinned head (``stale``: refused, never tested).
+MERGE_STATES = ("ok", "conflict", "stale")
+#: The verdicts that leave the job green; ``fail`` and ``conflict`` fail it.
+GREEN_VERDICTS = ("pass", "nothing-to-check")
+
+
+def verdict_of(
+    selection: Dict[str, object], failed: Sequence[str], broken_steps: Sequence[str], merge_state: str = "ok"
+) -> str:
+    if merge_state == "conflict":
+        return "conflict"
+    if failed or broken_steps or merge_state != "ok":
         return "fail"
     return "nothing-to-check" if is_empty(selection) else "pass"
 
 
-def build_result(pr: str, head_sha: str, selection: Dict[str, object], failed: List[str], broken: List[str]) -> dict:
+def build_result(
+    pr: str,
+    head_sha: str,
+    selection: Dict[str, object],
+    failed: List[str],
+    broken: List[str],
+    merge_state: str = "ok",
+) -> dict:
     """The ``pr-precheck-result`` document stack-land reads (dev-skills #178).
 
     A step that exited non-zero with no failing node id (a crash, a timeout, a failed merge) is named in ``failed`` as
-    ``<step>: exit <rc>``, so a red run never reads as an empty failure list.
+    ``<step>: exit <rc>``, so a red run never reads as an empty failure list. A merge ref that is not ``ok`` is named
+    ``merge: conflict`` / ``merge: stale``; ``conflict`` is its own verdict (the PR does not merge onto main).
     """
+    if merge_state != "ok":
+        broken = [f"merge: {merge_state}"] + broken
     return {
         "pr": pr,
         "head_sha": head_sha,
         "selected": selection,
         "failed": failed + broken,
-        "verdict": verdict_of(selection, failed, broken),
+        "verdict": verdict_of(selection, failed, broken, merge_state),
     }
 
 
@@ -204,10 +226,10 @@ def cmd_verdict(args: argparse.Namespace) -> int:
         if step_broken(step, code, ids):
             broken.append(f"{step}: exit {code}")
     failed = sorted(set(ids["pytest"] + ids["vitest"]))
-    result = build_result(args.pr, args.head_sha, selection, failed, broken)
+    result = build_result(args.pr, args.head_sha, selection, failed, broken, args.merge_state)
     Path(args.out).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     sys.stdout.write(f"verdict: {result['verdict']}; failed: {len(result['failed'])}\n")
-    return 1 if result["verdict"] == "fail" else 0
+    return 0 if result["verdict"] in GREEN_VERDICTS else 1
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -225,6 +247,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ver.add_argument("--out", required=True)
     ver.add_argument("--pytest-log", action="append")
     ver.add_argument("--vitest-json", action="append", help="<package>=<report path>")
+    ver.add_argument("--merge-state", choices=MERGE_STATES, default="ok")
     ver.add_argument("--rc", action="append", help="<step>=<exit code>; steps named pytest-* or vitest-*")
     ver.set_defaults(func=cmd_verdict)
     args = parser.parse_args(argv)
