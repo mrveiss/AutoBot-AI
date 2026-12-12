@@ -19,7 +19,7 @@
       <select v-model="targetId" class="handoff-select">
         <option value="" disabled>—</option>
         <template v-if="direction === 'to_agent'">
-          <option v-for="a in people.agents.value" :key="a.id" :value="a.id">{{ a.name }}</option>
+          <option v-for="a in people.agents.value" :key="a.id" :value="a.id">{{ people.optionText(a, t('llc.agent.cannotRun')) }}</option>
         </template>
         <template v-else>
           <option v-for="h in people.humans.value" :key="h.user_id" :value="h.user_id">

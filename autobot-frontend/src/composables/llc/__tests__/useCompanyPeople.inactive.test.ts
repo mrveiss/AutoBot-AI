@@ -70,3 +70,50 @@ describe('useCompanyPeople non-envelope members reply (#21096)', () => {
     expect(viewerCanManage.value).toBe(false)
   })
 })
+
+describe('useCompanyPeople keeps the run verdict on each agent (#20507)', () => {
+  beforeEach(() => get.mockReset())
+
+  it('carries can_run, the reason, title and adapter through nested org nodes', async () => {
+    const node = (id: string, extra: Record<string, unknown>) => ({ node_id: id, name: id, is_human: false, ...extra })
+    get.mockImplementation((url?: string) => {
+      if (String(url).includes('/members')) {
+        return Promise.resolve({ members: [], viewer_can_manage: false, viewer_role: 'member', viewer_grantable_roles: [] })
+      }
+      return Promise.resolve({
+        nodes: [
+          node('ceo', {
+            title: 'CEO',
+            adapter_type: '',
+            can_run: false,
+            cannot_run_reason: 'no adapter_config.agent_class configured',
+            children: [node('dev', { title: 'Engineer', adapter_type: 'autobot_agent', can_run: true })],
+          }),
+        ],
+      })
+    })
+    const { agents, load } = useCompanyPeople('c1')
+    await load()
+
+    expect(agents.value.map((a) => [a.id, a.can_run, a.cannot_run_reason ?? null, a.title, a.adapter_type])).toEqual([
+      ['ceo', false, 'no adapter_config.agent_class configured', 'CEO', ''],
+      ['dev', true, null, 'Engineer', 'autobot_agent'],
+    ])
+  })
+})
+
+describe('useCompanyPeople optionText (#20507)', () => {
+  it('marks the agent that cannot run, as the pickers render it', async () => {
+    get.mockImplementation((url?: string) =>
+      Promise.resolve(
+        String(url).includes('/members')
+          ? { members: [], viewer_can_manage: false, viewer_role: 'member', viewer_grantable_roles: [] }
+          : { nodes: [{ node_id: 'n1', name: 'CEO', is_human: false, can_run: false }] },
+      ),
+    )
+    const { agents, optionText, load } = useCompanyPeople('c1')
+    await load()
+
+    expect(optionText(agents.value[0], 'Cannot run')).toBe('CEO (Cannot run)')
+  })
+})
