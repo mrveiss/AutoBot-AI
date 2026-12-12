@@ -5,9 +5,10 @@
 """Startup reconciliation of sync jobs a crash or restart interrupted (extracted from main.py, #16375, #22946)."""
 
 import asyncio
-import logging
 
-logger = logging.getLogger(__name__)
+from autobot_shared.logging_manager import get_logger
+
+logger = get_logger(__name__)
 
 
 async def startup_reconcile() -> None:
