@@ -12,9 +12,10 @@ directly in a published contract — which is how `\\z` got there.
 
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Any, Iterator
 
-__all__ = ["normalize_pattern_anchors", "strip_prose"]
+__all__ = ["normalize_pattern_anchors", "pattern_defects", "publishable_spec", "strip_prose"]
 
 #: pydantic >= 2.12 emits the Rust-regex end anchor for a `Field(pattern=...)`
 #: that was authored with `$`.
@@ -118,3 +119,45 @@ def strip_prose(node: Any) -> Any:
         for key, value in node.items()
         if not (key in _PROSE_KEYS and isinstance(value, str))
     }
+
+
+def iter_patterns(node: Any, path: str = "$") -> Iterator[tuple[str, str]]:
+    """Yield ``(json_path, pattern)`` for every string-valued ``pattern`` keyword in *node*."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "pattern" and isinstance(value, str):
+                yield f"{path}.{key}", value
+            else:
+                yield from iter_patterns(value, f"{path}.{key}")
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            yield from iter_patterns(item, f"{path}[{index}]")
+
+
+def pattern_defects(spec: Any) -> list[str]:
+    """Every ``pattern`` a consumer would misread: a Rust ``\\z`` end anchor, or one Python cannot compile."""
+    defects = []
+    for path, value in iter_patterns(spec):
+        if value.endswith(_RUST_END_ANCHOR):
+            defects.append(f"{path}: {value!r} ends in the Rust anchor \\z")
+            continue
+        try:
+            re.compile(value)
+        except re.error as exc:
+            defects.append(f"{path}: {value!r} does not compile ({exc})")
+    return defects
+
+
+def publishable_spec(spec: Any) -> Any:
+    """*spec* as every codegen dump publishes it: anchors normalised, prose stripped, patterns checked.
+
+    The one composition all three dump paths use (``dump_openapi`` and ``dump_slm_openapi`` in
+    ``scripts/audit_api_wiring.py``, ``autobot-slm-backend/scripts/dump_openapi.py``). The spec is no longer
+    committed (#22745), so the dump is where its patterns are judged: a defect refuses the dump, and the
+    generated-types gate that dumps on every PR fails with it.
+    """
+    published = strip_prose(normalize_pattern_anchors(spec))
+    defects = pattern_defects(published)
+    if defects:
+        raise ValueError("the OpenAPI spec publishes patterns no consumer reads correctly:\n  " + "\n  ".join(defects))
+    return published

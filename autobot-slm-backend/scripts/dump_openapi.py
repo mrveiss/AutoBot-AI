@@ -29,7 +29,7 @@ for _path in (str(_REPO_ROOT), str(_BACKEND_ROOT)):
 
 
 def main() -> int:
-    from autobot_shared.openapi_schema import normalize_pattern_anchors, strip_prose
+    from autobot_shared.openapi_schema import publishable_spec
     from main import app
 
     # pydantic >= 2.12 emits the Rust end anchor `\\z` for a Field(pattern=...)
@@ -37,7 +37,8 @@ def main() -> int:
     # literal `z` -- `^(hour|day)\\z` then rejects "hour" and accepts "hourz".
     # Normalise before the spec becomes a published artifact (#12959 sweep).
     # Descriptions and docstrings are stripped by the one shared function the main app uses (#22742, #22745).
-    spec = strip_prose(normalize_pattern_anchors(app.openapi()))
+    # publishable_spec also refuses any pattern a consumer would misread (the spec is git-ignored, #22745).
+    spec = publishable_spec(app.openapi())
     json.dump(spec, sys.stdout, indent=2, sort_keys=True, ensure_ascii=False)
     sys.stdout.write("\n")
     return 0
