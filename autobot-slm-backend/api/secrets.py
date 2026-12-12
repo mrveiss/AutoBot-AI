@@ -38,6 +38,8 @@ from services.system_secrets_vault import (
     mirror_secret_to_vault,
     retrieve_secret,
 )
+from user_management.services.sso_secrets import SSOSecretsManager
+from user_management.services.vault_client import VaultClientError
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/secrets", tags=["secrets"])
@@ -82,6 +84,24 @@ async def list_secrets(
     return [SecretResponse.model_validate(s) for s in result.scalars().all()]
 
 
+async def _write_sso_vault_first(db: AsyncSession, key: str, value: str) -> None:
+    """Write an ``sso:provider:`` key to the vault BEFORE the row commits (#22630).
+
+    SSO reads the vault first, so a row committed ahead of a failed vault write
+    would leave SSO serving the old secret. On failure the pending row change is
+    rolled back and nothing is half-applied; no vault entry is deleted.
+    """
+    try:
+        await SSOSecretsManager(db).store_from_secret_key(key, value)
+    except VaultClientError as exc:
+        await db.rollback()
+        logger.error("SSO vault write failed for %s: %s", key, type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="vault write failed; nothing was changed",
+        ) from exc
+
+
 @router.post(
     "",
     response_model=SecretResponse,
@@ -109,6 +129,7 @@ async def create_secret(
         description=data.description,
     )
     db.add(secret)
+    await _write_sso_vault_first(db, data.key, data.value)
     await db.commit()
     await db.refresh(secret)
     _drop_pepper_cache_for(data.key)
@@ -198,6 +219,8 @@ async def update_secret(
         secret.category = data.category
     if data.description is not None:
         secret.description = data.description
+    if data.value is not None:
+        await _write_sso_vault_first(db, key, data.value)
 
     await db.commit()
     await db.refresh(secret)

@@ -47,7 +47,10 @@
     <!-- Step 2: API Key Status & Configuration -->
     <div v-if="currentStep === 2" class="step-content">
       <p class="step-description">{{ t('settings.apiKeys.configureKeysDescription') }}</p>
-      <div v-if="requiredKeys.length === 0" class="empty-state">
+      <p v-if="namesLoading" class="step-description" data-testid="names-loading">
+        {{ t('settings.apiKeys.loadingStatus') }}
+      </p>
+      <div v-else-if="requiredKeys.length === 0" class="empty-state">
         <Icon name="check-circle" />
         <p>{{ t('settings.apiKeys.noKeysRequired') }}</p>
       </div>
@@ -59,7 +62,10 @@
         >
           <div class="key-header">
             <div class="key-status">
-              <Icon :name="key.configured ? 'check-circle' : 'times-circle'" :class="key.configured ? 'status-ok' : 'status-missing'" />
+              <Icon
+                :name="key.configured ? 'check-circle' : 'times-circle'"
+                :class="statusClass(key)"
+              />
               <span class="key-name">{{ key.envVar }}</span>
               <span class="key-badge" :class="key.required ? 'required' : 'optional'">
                 {{ key.required ? t('settings.apiKeys.required') : t('settings.apiKeys.optional') }}
@@ -75,17 +81,9 @@
                 {{ t('settings.apiKeys.acceptLicense') }}
               </a>
             </div>
-            <div class="key-input-row">
-              <input
-                :type="key.visible ? 'text' : 'password'"
-                v-model="key.value"
-                :placeholder="key.configured ? '••••••••' : t('settings.apiKeys.enterKey')"
-                class="key-input"
-              />
-              <button class="toggle-visibility" @click="key.visible = !key.visible">
-                <Icon :name="key.visible ? 'eye-slash' : 'eye'" />
-              </button>
-            </div>
+            <router-link to="/secrets" class="key-secrets-link">
+              <Icon name="cog" /> {{ t('settings.apiKeys.setKeyLink') }}
+            </router-link>
           </div>
         </div>
       </div>
@@ -107,7 +105,7 @@
       </div>
       <div class="secrets-link">
         <Icon name="cog" />
-        <router-link to="/settings/secrets">
+        <router-link to="/secrets">
           {{ t('settings.apiKeys.manageInSecrets') }}
         </router-link>
       </div>
@@ -131,11 +129,9 @@
       </BaseButton>
       <BaseButton
         v-if="currentStep === totalSteps"
-        @click="saveAndClose"
-        :disabled="isSaving"
+        @click="closeWizard"
       >
-        <i :class="isSaving ? 'fas fa-spinner fa-spin' : 'save'"></i>
-        {{ t('settings.apiKeys.save') }}
+        {{ t('settings.apiKeys.done') }}
       </BaseButton>
     </template>
   </BaseModal>
@@ -143,7 +139,7 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
 import { BaseModal, BaseButton } from '@autobot/ui'
@@ -160,8 +156,17 @@ const emit = defineEmits<{
 
 const currentStep = ref(1)
 const totalSteps = 3
-const isSaving = ref(false)
+const configuredNames = ref<Set<string>>(new Set())
+const namesLoading = ref(false)
+const namesFailed = ref(false)
+// The system vault could not be listed: a key absent from the legacy list may still be stored there.
+const vaultUnavailable = ref(false)
 const selectedRoles = ref<string[]>([])
+
+interface SecretsListBody {
+  secrets?: { name?: string }[]
+  system_vault?: { available?: boolean; secrets?: { name?: string }[] }
+}
 
 interface KeyEntry {
   envVar: string
@@ -171,8 +176,6 @@ interface KeyEntry {
   licenseUrl: string
   required: boolean
   configured: boolean
-  value: string
-  visible: boolean
 }
 
 const steps = [
@@ -186,7 +189,7 @@ const availableRoles = [
   { id: 'ai-stack', name: 'AI Stack', description: 'Cloud LLM providers (OpenAI, Anthropic)', icon: 'brain' as const },
 ]
 
-const roleKeyMapping: Record<string, Omit<KeyEntry, 'configured' | 'value' | 'visible'>[]> = {
+const roleKeyMapping: Record<string, Omit<KeyEntry, 'configured'>[]> = {
   'tts-worker': [
     {
       envVar: 'HF_TOKEN',
@@ -224,7 +227,7 @@ const requiredKeys = computed<KeyEntry[]>(() => {
     for (const mapping of roleKeyMapping[roleId] ?? []) {
       if (!seen.has(mapping.envVar)) {
         seen.add(mapping.envVar)
-        keys.push({ ...mapping, configured: false, value: '', visible: false })
+        keys.push({ ...mapping, configured: configuredNames.value.has(mapping.envVar) })
       }
     }
   }
@@ -246,52 +249,57 @@ function prevStep(): void {
 }
 
 function keyStatus(key: KeyEntry): string {
-  if (key.value) return 'ready'
   if (key.configured) return 'ready'
+  if (namesLoading.value) return 'loading'
+  if (namesFailed.value || vaultUnavailable.value) return 'unknown'
   return key.required ? 'missing' : 'skipped'
+}
+
+// Only a confirmed absence is red; checking and unknown are warnings.
+function statusClass(key: KeyEntry): string {
+  const status = keyStatus(key)
+  if (status === 'ready') return 'status-ok'
+  return status === 'loading' || status === 'unknown' ? 'status-warning' : 'status-missing'
 }
 
 function keyStatusLabel(key: KeyEntry): string {
   const status = keyStatus(key)
   if (status === 'ready') return t('settings.apiKeys.statusReady')
+  if (status === 'loading') return t('settings.apiKeys.statusLoading')
+  if (status === 'unknown') return t('settings.apiKeys.statusUnknown')
   if (status === 'missing') return t('settings.apiKeys.statusMissing')
   return t('settings.apiKeys.statusSkipped')
 }
 
-async function saveAndClose(): Promise<void> {
-  isSaving.value = true
+// #22630: /secrets is the single credential home; the wizard only reads
+// which names are already configured (names, never values).
+async function loadConfiguredNames(): Promise<void> {
+  namesLoading.value = true
+  namesFailed.value = false
+  vaultUnavailable.value = false
   try {
-    const keysToSave = requiredKeys.value.filter((k) => k.value)
-    if (keysToSave.length > 0) {
-      await saveKeys(keysToSave)
-    }
-    emit('saved')
-    emit('update:modelValue', false)
+    const res = await apiClient.call('get', '/api/secrets/')
+    // Generated GET /api/secrets/ type promises a DataResponse envelope never sent (#18744); drop cast when fixed.
+    const data = res as unknown as SecretsListBody
+    const vault = data?.system_vault
+    const listed = [...(data?.secrets ?? []), ...(vault?.secrets ?? [])]
+    configuredNames.value = new Set(listed.map((s) => s.name).filter((n): n is string => !!n))
+    vaultUnavailable.value = vault?.available === false
   } catch (err) {
-    logger.error('Failed to save API keys:', err)
+    logger.error('Failed to load configured secret names:', err)
+    namesFailed.value = true
   } finally {
-    isSaving.value = false
+    namesLoading.value = false
   }
 }
 
-async function saveKeys(keys: KeyEntry[]): Promise<void> {
-  // Base URL + auth resolved by apiClient (#12363). rawRequest keeps the
-  // non-throwing per-key contract: a failure logs and continues to the next key.
-  for (const key of keys) {
-    const response = await apiClient.rawRequest(`/api/secrets/`, {
-      method: 'POST',
-      body: {
-        name: key.envVar,
-        value: key.value,
-        secret_type: 'api_key',
-        scope: 'general',
-        description: key.description,
-      },
-    })
-    if (!response.ok) {
-      logger.error('Failed to save key %s: %s', key.envVar, response.statusText)
-    }
-  }
+watch(currentStep, (step) => {
+  if (step === 2) void loadConfiguredNames()
+})
+
+function closeWizard(): void {
+  emit('saved')
+  emit('update:modelValue', false)
 }
 </script>
 
@@ -385,11 +393,10 @@ async function saveKeys(keys: KeyEntry[]): Promise<void> {
   display: none;
 }
 
-.role-card i {
-  font-size: var(--text-2xl);
-  color: var(--color-primary);
+.role-card .icon {
   width: 32px;
-  text-align: center;
+  height: 32px;
+  color: var(--color-primary);
 }
 
 .role-info {
@@ -494,33 +501,17 @@ async function saveKeys(keys: KeyEntry[]): Promise<void> {
   text-decoration: underline;
 }
 
-.license-link i {
+.license-link .icon {
+  width: 0.8rem;
+  height: 0.8rem;
   margin-right: var(--spacing-xs);
-  font-size: 0.8rem;
 }
 
-.key-input-row {
-  display: flex;
+.key-secrets-link {
+  display: inline-flex;
+  align-items: center;
   gap: var(--spacing-xs);
-}
-
-.key-input {
-  flex: 1;
-  padding: var(--spacing-sm);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-family: monospace;
-}
-
-.toggle-visibility {
-  padding: var(--spacing-sm);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  cursor: pointer;
+  color: var(--color-primary);
 }
 
 .summary-list {
@@ -570,10 +561,11 @@ async function saveKeys(keys: KeyEntry[]): Promise<void> {
   color: var(--text-secondary);
 }
 
-.empty-state i {
-  font-size: 2rem;
+.empty-state .icon {
+  width: 2rem;
+  height: 2rem;
   color: var(--color-success);
-  margin-bottom: var(--spacing-sm);
+  margin: 0 auto var(--spacing-sm);
   display: block;
 }
 
