@@ -44,6 +44,7 @@ from testkit.data_tree_isolation import isolate_chat_data_paths  # noqa: F401 --
 from testkit.data_tree_isolation import register_data_tree_guard
 from testkit.llm_failover_modules import load_coordinator as _load_coordinator
 from testkit.module_stubs import make_pkg_stub as _make_pkg_stub
+from testkit.torch_stub import configure_absent_torch_stub
 from testkit.module_stubs import real_load_and_bind as _real_load_and_bind
 from testkit.provider_key_vault_state import empty_reachable_provider_key_vault  # noqa: F401 -- autouse
 from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
@@ -104,19 +105,8 @@ for _mod in _SIMPLE_STUBS:
         except ImportError:
             sys.modules[_mod] = MagicMock()
 
-# #13162: a machine without torch has no CUDA either, and the stub must say so.
-# A bare MagicMock returns a truthy MagicMock from ``torch.cuda.is_available()``,
-# which sends production code down the GPU branch — where it formats MagicMock
-# device properties ("unsupported format string passed to MagicMock.__format__")
-# and compares MagicMock device capability against an int. Attribute access on
-# the parent stub auto-creates its own ``cuda`` child, so the ``torch.cuda``
-# sys.modules entry must be that same object or the two disagree.
-_torch_stub = sys.modules.get("torch")
-if isinstance(_torch_stub, MagicMock):
-    _torch_stub.cuda.is_available.return_value = False
-    _torch_stub.cuda.device_count.return_value = 0
-    _torch_stub.cuda.get_device_capability.return_value = (0, 0)
-    sys.modules["torch.cuda"] = _torch_stub.cuda
+# #13162, #23065: the absent-torch stub reports no CUDA and has a real Tensor class (testkit/torch_stub.py).
+configure_absent_torch_stub()
 
 # Celery stub — issue #4455; the shim lives in testkit/celery_stub.py (it grew past this
 # file's ceiling when `shared_task` and `Task` joined it, #19582).
