@@ -87,14 +87,19 @@ def test_every_host_publish_step_is_gated_on_the_trusted_input() -> None:
 
 
 def _heavy_runner_expression() -> str:
-    jobs = yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"]
-    return jobs["changes"]["outputs"]["heavy_runner"]
+    """The trust expression (#22975: the `route` step's HEAVY env), which `heavy_runner` is the output of."""
+    changes = yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"]["changes"]
+    assert changes["outputs"]["heavy_runner"] == "${{ steps.route.outputs.heavy_runner }}"
+    route = next(s for s in changes["steps"] if s.get("id") == "route")
+    return route["env"]["HEAVY"]
 
 
 def test_a_pull_request_event_can_never_be_trusted() -> None:
     expression = _heavy_runner_expression()
     events = set(re.findall(r"github\.event_name == '([a-z_]+)'", expression))
-    assert events == {"merge_group", "workflow_dispatch", "push"}, events
+    # #22975: ci.yml has no push trigger any more, and its merge_group trigger routes hosted on purpose (a queued
+    # group can carry another author's code), so the one event ci.yml ever trusts is workflow_dispatch.
+    assert events == {"workflow_dispatch"}, events
     assert "pull_request" not in expression
 
 
