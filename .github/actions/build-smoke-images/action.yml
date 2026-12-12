@@ -6,7 +6,8 @@
 #
 # Shared by docker-smoke-test.yml, hardened-smoke-test.yml and co-located-smoke.yml,
 # which each carried their own copy of the cache restore, three sequential
-# `docker buildx build` calls, the cache rotation and the main-only save.
+# `docker buildx build` calls and the cache rotation. The save is NOT here (#22910): it follows the smoke, in
+# save-smoke-images-cache, so an image that failed its smoke never overwrites the cache.
 #
 # While the images build, the third-party service images (postgres, redis,
 # chromadb, ...) are pulled in the background, so `docker compose up` no longer
@@ -19,6 +20,7 @@
 #     with:
 #       group: smoke                  # bake group: smoke | hardened
 #       cache-key-prefix: buildx-bake-smoke  # Actions cache key namespace
+# The calling step needs an `id`; its `cache-hit` and `cache-primary-key` outputs feed save-smoke-images-cache.
 
 name: Build smoke images
 description: >
@@ -36,6 +38,14 @@ inputs:
     description: 'Arguments placed before `pull` on the docker compose command line.'
     required: false
     default: '--env-file docker/.env.docker'
+
+outputs:
+  cache-hit:
+    description: 'true when the restore hit the exact key (nothing to save).'
+    value: ${{ steps.buildx-cache.outputs.cache-hit }}
+  cache-primary-key:
+    description: 'The key the layers are saved under.'
+    value: ${{ steps.buildx-cache.outputs.cache-primary-key }}
 
 runs:
   using: composite
@@ -95,12 +105,3 @@ runs:
         # Rotate so the next save holds only this build's layers.
         rm -rf /tmp/.buildx-cache
         mv /tmp/.buildx-cache-new /tmp/.buildx-cache
-
-    # #19308 review: restored everywhere, saved only by the nightly on main (#23060: no push run; a stack ref cannot share a cache -- a cache is readable only from its own ref, its base and the default branch -- so a stack save would only add eviction pressure). A save from every PR -- each
-    # dependency PR has a new key -- brought the eviction back under dependabot load.
-    - name: Save Docker layers (main only)
-      if: github.ref == 'refs/heads/main' && github.event_name == 'schedule' && steps.buildx-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
-      with:
-        path: /tmp/.buildx-cache
-        key: ${{ steps.buildx-cache.outputs.cache-primary-key }}

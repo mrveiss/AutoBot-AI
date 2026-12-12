@@ -1,0 +1,65 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Publish the `release-eligible` status on a pushed main SHA (#22979).
+#
+# This is post-merge bookkeeping, NOT CI: it runs no test, lint or guard. Owner rule (2026-12-09): CI runs only on the
+# landing stack, so a push to main starts no CI and a release promotes a GREEN main SHA whose eligibility comes from the
+# stack run that verified that exact tree. This job reads that run (.github/actions/verified-tree, which reports the
+# green `stack/*` ci.yml run whose tree equals the pushed tree) and publishes the verdict for release promotion
+# (pipeline-scripts/release_eligibility.py): success only for the tip of a green stack run, failure otherwise.
+# It holds `statuses: write` and nothing else, and checks out only trusted main.
+
+name: release-eligible
+
+on:
+  push:
+    branches: [ main ]
+
+# One run per pushed commit: a later push never cancels the verdict of an earlier one.
+concurrency:
+  group: release-eligible-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-eligible:
+    name: release-eligible
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      statuses: write
+    steps:
+      # Full history: the lookup compares trees of the stack tips against the pushed commit.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/verified-tree
+        id: carry
+        with:
+          token: ${{ github.token }}
+      - name: Publish release-eligible on the pushed SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CARRIED_RUN: ${{ steps.carry.outputs.source-run }}
+          CARRIED_MATCH: ${{ steps.carry.outputs.match }}
+        run: bash .github/actions/verified-tree/publish_release_eligible.sh

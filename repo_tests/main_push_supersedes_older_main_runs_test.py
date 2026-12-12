@@ -4,12 +4,12 @@
 # Author: mrveiss
 """A newer push to main cancels the superseded main runs of workflows needing no per-commit result (#22981).
 
-A stack landing pushes 4-5 main commits back to back; each queued a full set of main workflows and starved the
-runners. The workflows below cancel the run of an older main commit; ratchet-base-guard.yml keys per commit on
-purpose (#19283) and must NOT.
+A stack landing pushes 4-5 main commits back to back. CI no longer runs on a push to main (owner rule 2026-12-09), so
+only the post-merge automation below still listens to it. The workflows below cancel the run of an older main commit;
+ci.yml and ratchet-base-guard.yml have no push trigger, are never cancelled by a main push, and key per run.
 
-#23060: ci.yml and coverage.yml have NO push trigger (main is proven by the stack run whose tree equals it), so the
-former `ci` per-commit pin is replaced by the invariant pinned at the bottom of this file.
+#23060: ci.yml and coverage.yml have NO push trigger and ci.yml's group has no per-commit arm; both are pinned at the
+bottom of this file.
 """
 
 import re
@@ -21,32 +21,14 @@ yaml = pytest.importorskip("yaml", reason="PyYAML needed to parse the workflows"
 
 WORKFLOW_DIR = repo_root() / ".github" / "workflows"
 
+#: The workflows that still run on a push to main (post-merge automation, not CI: see no_ci_on_push_to_main_test.py)
+#: and need no per-commit result.
 SUPERSEDED_ON_MAIN_PUSH = [
-    "actionlint",
-    "ansible-file-references",
-    "ansible-role-facts-test",
-    "company-os-contract",
-    "company-os-workflow-e2e",
-    "constraint-drift",
-    "docs-liquid-tags",
-    "duplication-guard",
-    "frontend-codegen-drift",
-    "frontend-typecheck-regression",
-    "hardened-smoke-test",
-    "llm-optimization-real-torch",
-    "mcp-dxt-pack",
-    "phase_validation",
-    "slm-migration-gate",
-    "slm-postgres-copy",
-    "ssot-coverage",
-    "trajectory-eval",
-    "train-content-gate",
     "self-hosted-runner-health",
-    "pr-merge-conflict-gate",
 ]
 
 # Per-commit on purpose (#19283), or they publish something consumed later / queue by design.
-NEVER_CANCEL_ON_MAIN_PUSH = ["ratchet-base-guard"]
+NEVER_CANCEL_ON_MAIN_PUSH = ["ci", "ratchet-base-guard", "train-content-gate"]
 
 
 def _concurrency(name: str) -> dict:
@@ -175,37 +157,13 @@ def test_two_main_pushes_share_a_group_so_the_newer_cancels_the_older():
         assert _group(name, _context("push", run_id="1")) == _group(name, _context("push", run_id="2")), name
 
 
-# pr-merge-conflict-gate groups per event: its scheduled sweep never cancels (a cancelled sweep leaves later PRs
-# unchecked) and a push can only cancel another push, so its schedule/dispatch groups are not run-unique.
-PER_EVENT_GROUP = {"pr-merge-conflict-gate"}
-
-
 @pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
 @pytest.mark.parametrize("name", SUPERSEDED_ON_MAIN_PUSH)
 def test_a_schedule_or_dispatch_run_is_never_cancelled_by_a_main_push(name, event):
     push_group = _group(name, _context("push"))
     first, second = _group(name, _context(event, run_id="1")), _group(name, _context(event, run_id="2"))
     assert first != push_group, f"{name}.yml: a {event} run shares the main-push group"
-    if name in PER_EVENT_GROUP:
-        assert event == "workflow_dispatch" or not _eval(_concurrency(name)["cancel-in-progress"], _context(event))
-    else:
-        assert first != second, f"{name}.yml: {event} runs must each get their own group"
-
-
-# No `pr_number` dispatch input: it only ever runs for main, so there is no per-PR group to preserve.
-NO_PR_NUMBER_INPUT = PER_EVENT_GROUP | {"self-hosted-runner-health"}
-
-
-@pytest.mark.parametrize("name", [n for n in SUPERSEDED_ON_MAIN_PUSH if n not in NO_PR_NUMBER_INPUT])
-def test_a_dispatch_with_a_pr_number_keeps_the_per_pr_group_and_cancels(name):
-    ctx = _context("workflow_dispatch", pr_number="42")
-    assert _group(name, ctx).endswith("pr-42")
-    assert _eval(_concurrency(name)["cancel-in-progress"], ctx) is True
-
-
-def test_train_content_gate_groups_main_pushes_by_ref_not_sha():
-    group = _concurrency("train-content-gate")["group"]
-    assert "github.ref" in group and "github.sha" not in group
+    assert first != second, f"{name}.yml: {event} runs must each get their own group"
 
 
 @pytest.mark.parametrize("name", NEVER_CANCEL_ON_MAIN_PUSH)
@@ -226,3 +184,14 @@ def test_ci_and_coverage_have_no_push_trigger_on_main(name):
 
 def test_ci_concurrency_has_no_per_commit_push_arm():
     assert "github.sha" not in _concurrency("ci")["group"]
+
+
+def test_each_main_push_gets_its_own_train_content_group_keyed_on_its_commit():
+    """#22910: `train-landed` checks that THIS train reached main; a later train's push must not cancel it."""
+    first = {**_context("push"), "github.sha": "a" * 40}
+    second = {**_context("push"), "github.sha": "b" * 40}
+    assert _group("train-content-gate", first) != _group("train-content-gate", second)
+    assert _group("train-content-gate", first) == _group("train-content-gate", {**first, "github.run_id": "2"})
+    assert not _push_run_cancels("train-content-gate")
+    pr = {**_context("workflow_dispatch", pr_number="7"), "github.sha": "c" * 40}
+    assert _eval(_concurrency("train-content-gate")["cancel-in-progress"], pr) is True

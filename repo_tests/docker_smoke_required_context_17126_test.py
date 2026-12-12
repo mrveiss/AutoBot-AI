@@ -130,10 +130,11 @@ def test_a_docker_path_change_needs_the_build_to_have_passed() -> None:
 
 
 def test_the_build_still_runs_off_pull_requests() -> None:
-    """The real job runs on merge_group, schedule and a stack run (#23060, was a push to main) regardless of the filter."""
+    """The real job runs on merge_group, schedule and a stack run (#23060) regardless of the filter; a push to main starts no CI."""
     expr = " ".join(str(_ci()["jobs"]["changes"]["outputs"]["run_docker_smoke"]).split())
     assert "github.event_name == 'merge_group'" in expr
     assert "steps.pr.outputs.is-stack == 'true'" in expr
+    assert "'push'" not in expr, "no CI runs on a push to main (owner rule 2026-12-09)"
     assert "steps.dk.outputs.docker == 'true'" in expr
     # #23060: smoke, migrations and security all run unconditionally on every stack run (owner decision).
     outputs = _ci()["jobs"]["changes"]["outputs"]
