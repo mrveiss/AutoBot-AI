@@ -71,7 +71,7 @@ async def _audit_summary(role):
 async def _chat_list_org(role):
     validator = MagicMock(get_org_sessions=AsyncMock(return_value=[]))
     history = MagicMock(list_sessions_fast=AsyncMock(return_value=[]))
-    return await _outcome(chat_sessions._list_org_sessions(_user(role), validator, history, "req"))
+    return await _outcome(chat_sessions._list_org_sessions(_user(role), validator, history))
 
 
 async def _chat_clear_checkpoints(role):

@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import api.chat_sessions as chat_sessions
+import api.chat_sessions_pagination as chat_sessions_pagination
 from security.session_ownership import validate_session_ownership
 
 SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
@@ -35,9 +36,9 @@ def test_out_of_range_is_4xx_with_the_range_stated(client, query):
 
     assert response.status_code == 400
     reason = response.json()["detail"]["error"]["details"]["reason"]
-    assert reason == f"page must be >= 1 and per_page 1-{chat_sessions.CHAT_MESSAGES_MAX_PER_PAGE}"
+    assert reason == f"page must be >= 1 and per_page 1-{chat_sessions_pagination.CHAT_MAX_PER_PAGE}"
     assert "page must be >= 1" in reason
-    assert f"1-{chat_sessions.CHAT_MESSAGES_MAX_PER_PAGE}" in reason
+    assert f"1-{chat_sessions_pagination.CHAT_MAX_PER_PAGE}" in reason
 
 
 def test_out_of_range_is_not_logged_as_a_server_fault(client, caplog):
@@ -52,3 +53,69 @@ def test_out_of_range_is_not_logged_as_a_server_fault(client, caplog):
 @pytest.mark.parametrize("query", ["", "per_page=100", "page=2&per_page=1"])
 def test_valid_request_is_200(client, query):
     assert client.get(f"/api/chat/sessions/{SID}?{query}").status_code == 200
+
+
+# --- #22100: the list route and the messages route hold ONE bound ---------------------------------------------
+
+
+def _routes(client):
+    return ["/api/chat/sessions", f"/api/chat/sessions/{SID}"]
+
+
+SESSIONS = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
+
+
+@pytest.fixture
+def list_client(client, monkeypatch):
+    from api.chat_sessions import get_current_user
+
+    company = MagicMock()
+    company.listing.side_effect = lambda sessions: {"sessions": list(sessions), "count": len(sessions)}
+    monkeypatch.setattr(chat_sessions, "list_user_sessions", AsyncMock(return_value=list(SESSIONS)))
+    monkeypatch.setattr(chat_sessions, "resolve_company_scope", AsyncMock(return_value=company))
+    client.app.dependency_overrides[get_current_user] = lambda: {"username": "u"}
+    return client
+
+
+def test_both_routes_accept_the_bound(list_client):
+    bound = chat_sessions_pagination.CHAT_MAX_PER_PAGE
+    messages = list_client.get(f"/api/chat/sessions/{SID}?per_page={bound}")
+    listing = list_client.get(f"/api/chat/sessions?per_page={bound}")
+
+    assert messages.status_code == listing.status_code == 200
+    assert messages.json()["data"]["per_page"] == bound
+    assert listing.json()["data"]["per_page"] == bound  # echoed only once the list route honours the param
+
+
+def test_list_without_params_is_the_full_unchanged_list(list_client):
+    data = list_client.get("/api/chat/sessions").json()["data"]
+
+    assert data["sessions"] == SESSIONS
+    assert data["count"] == 3
+    assert "page" not in data and "per_page" not in data
+
+
+def test_list_page_slices_and_keeps_the_total_count(list_client):
+    data = list_client.get("/api/chat/sessions?page=2&per_page=1").json()["data"]
+
+    assert data["sessions"] == [{"id": "b"}]
+    assert data["count"] == 3
+    assert (data["page"], data["per_page"]) == (2, 1)
+
+
+def test_list_missing_partner_is_filled_for_slicing(list_client):
+    data = list_client.get("/api/chat/sessions?page=1").json()["data"]
+
+    assert data["sessions"] == SESSIONS
+    assert (data["page"], data["per_page"]) == (1, 50)
+
+
+@pytest.mark.parametrize("query", ["per_page=101", "per_page=0", "page=0", "page=-1"])
+def test_both_routes_refuse_past_the_bound_the_same_way(list_client, query):
+    bound = chat_sessions_pagination.CHAT_MAX_PER_PAGE
+    query = query.replace("101", str(bound + 1))
+    responses = [list_client.get(f"{path}?{query}") for path in _routes(list_client)]
+
+    assert [r.status_code for r in responses] == [400, 400]
+    reasons = {r.json()["detail"]["error"]["details"]["reason"] for r in responses}
+    assert reasons == {f"page must be >= 1 and per_page 1-{bound}"}

@@ -1144,6 +1144,9 @@ export interface paths {
          *     Query params:
          *         scope: "user" (default) | "org" | "team" | "shared"
          *         team_id: required when scope=team
+         *         page, per_page: opt-in (#22100). Absent: the full list. Given: the same bound as
+         *             ``GET /chat/sessions/{id}``, ``sessions`` sliced, page fields echoed. ``unassigned`` /
+         *             ``unassigned_count`` are never paged; ``count`` is the scoped total.
          */
         get: operations["list_sessions_api_chat_sessions_get"];
         put?: never;
@@ -100672,6 +100675,10 @@ export interface components {
             team_id?: string | null;
             /** Intentional Empty */
             intentional_empty?: boolean | null;
+            /** Page */
+            page?: number | null;
+            /** Per Page */
+            per_page?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -112048,6 +112055,8 @@ export interface operations {
             query?: {
                 scope?: string | null;
                 team_id?: string | null;
+                page?: number | null;
+                per_page?: number | null;
             };
             header?: never;
             path?: never;

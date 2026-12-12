@@ -123,15 +123,14 @@ class TestEveryListingRouteAppliesTheSameFilter:
     async def test_org_scope(self):
         validator = MagicMock(get_org_sessions=AsyncMock(return_value=[s["id"] for s in _ALL]))
         user = {"org_id": "org", "role": "admin"}
-        response = await chat_sessions._list_org_sessions(user, validator, _manager(), "r", ActiveCompany(CO_A))
-        data = _payload(response)
+        data, _ = await chat_sessions._list_org_sessions(user, validator, _manager(), ActiveCompany(CO_A))
         assert _ids(data["sessions"]) == {"a1", "a2"}  # the agent chat "ceo" is in the id list and still absent
         assert "b1" not in _ids(data["sessions"]) and "u1" in _ids(data["unassigned"])
 
     @pytest.mark.asyncio
     async def test_team_scope(self):
         validator = MagicMock(get_team_sessions=AsyncMock(return_value=["b1", "u1"]))
-        data = _payload(await chat_sessions._list_team_sessions("t", validator, _manager(), "r", ActiveCompany(CO_B)))
+        data, _ = await chat_sessions._list_team_sessions("t", validator, _manager(), ActiveCompany(CO_B))
         assert _ids(data["sessions"]) == {"b1"} and _ids(data["unassigned"]) == {"u1"}
 
     @pytest.mark.asyncio
@@ -143,8 +142,7 @@ class TestEveryListingRouteAppliesTheSameFilter:
             patch.object(chat_sessions, "get_auth_middleware") as auth,
         ):
             auth.return_value.get_user_from_request.return_value = dict(_USER)
-            response = await chat_sessions._list_shared_sessions(MagicMock(), "r", _manager(), ActiveCompany(CO_A))
-        data = _payload(response)
+            data, _ = await chat_sessions._list_shared_sessions(MagicMock(), _manager(), ActiveCompany(CO_A))
         assert _ids(data["sessions"]) == {"a1"} and _ids(data["unassigned"]) == {"u1"}
 
     @pytest.mark.asyncio
