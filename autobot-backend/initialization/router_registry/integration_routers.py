@@ -92,6 +92,14 @@ INTEGRATION_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         ["whatsapp"],
         "whatsapp",
     ),
+    # Env-held provider keys -> vault, behind an approval (#22614). Admin-gated at the router; lives here, not in
+    # core_routers.py, which is at its size ceiling.
+    (
+        "api.admin_provider_key_migration",
+        "",
+        ["admin", "provider-keys"],
+        "admin_provider_key_migration",
+    ),
 ]
 
 

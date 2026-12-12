@@ -20116,6 +20116,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/provider-keys/env-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Env Held Keys
+         * @description The provider-key names a migration would move (names only, never values).
+         */
+        get: operations["list_env_held_keys_api_admin_provider_keys_env_keys_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/provider-keys/migration-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose Provider Key Migration
+         * @description Propose moving every environment-held provider key into the vault: a request, not a move.
+         *
+         *     409 when no key is held only in the environment.
+         */
+        post: operations["propose_provider_key_migration_api_admin_provider_keys_migration_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analytics/dashboard/overview": {
         parameters: {
             query?: never;
@@ -77496,6 +77538,16 @@ export interface components {
          */
         EntryPoint: "org_chart" | "wizard_exit" | "workflow_area" | "replan";
         /**
+         * EnvKeysResponse
+         * @description Names of provider keys held in the environment and not yet in the vault. Never a value.
+         */
+        EnvKeysResponse: {
+            /** Names */
+            names: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * ErrorBudgetResetResponse
          * @description Response for POST /error-budgets/{component}/reset.
          */
@@ -82845,6 +82897,22 @@ export interface components {
             kb_collection_id: string | null;
             /** Pushed By */
             pushed_by: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * KeyMigrationResponse
+         * @description The PENDING approval created; nothing has been moved.
+         */
+        KeyMigrationResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+            /** Names */
+            names: string[];
         } & {
             [key: string]: unknown;
         };
@@ -137112,6 +137180,46 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    list_env_held_keys_api_admin_provider_keys_env_keys_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvKeysResponse"];
+                };
+            };
+        };
+    };
+    propose_provider_key_migration_api_admin_provider_keys_migration_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyMigrationResponse"];
                 };
             };
         };

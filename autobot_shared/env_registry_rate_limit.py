@@ -69,3 +69,43 @@ register_env_var(
         component="rate_limit",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_URLVOID_PLAN",
+        type=str,
+        default="basic",
+        description=(
+            "URLVoid (APIVoid) plan the key belongs to: basic, startup, growth or business (#22614). Sets the "
+            "monthly credit quota from the provider's published plan figures; an unknown name falls back to basic."
+        ),
+        component="rate_limit",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_URLVOID_DAILY_QUOTA",
+        type=int,
+        default=None,
+        description=(
+            "Optional URLVoid requests allowed per UTC day (#22614). Unset means no daily cap: the provider "
+            "publishes none. Once a set cap is spent, the threat-intel client returns a quota-exhausted result "
+            "without calling out and the status endpoint reports it."
+        ),
+        component="rate_limit",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_URLVOID_MONTHLY_QUOTA",
+        type=int,
+        default=None,
+        description=(
+            "URLVoid requests allowed per UTC month (#22614). Unset means the AUTOBOT_URLVOID_PLAN plan's monthly "
+            "credits; set it to override. Same exhaustion behaviour as the daily quota."
+        ),
+        component="rate_limit",
+    )
+)
