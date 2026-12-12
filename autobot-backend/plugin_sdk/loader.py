@@ -6,8 +6,8 @@
 
 from autobot_shared.plugin_sdk.loader import (
     PluginLoader,
-    _validate_config_against_schema,
     _validate_config_schema,
+    validate_config_against_schema,
     validate_plugin_config,
 )
 
@@ -15,7 +15,7 @@ from autobot_shared.plugin_sdk.loader import (
 # imports them via the bare path.
 __all__ = [
     "PluginLoader",
-    "_validate_config_against_schema",
+    "validate_config_against_schema",
     "_validate_config_schema",
     "validate_plugin_config",
 ]

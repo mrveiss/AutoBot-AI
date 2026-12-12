@@ -127,3 +127,31 @@ async def test_a_worker_that_does_not_win_the_lock_starts_no_watcher(monkeypatch
     monkeypatch.setattr(hrm, "_claim_watcher", lambda: False)
     await hrm.restore_hot_reload()
     assert fake.started == 0
+
+
+def test_the_real_lock_is_won_by_one_handle_and_lost_by_the_other(tmp_path):
+    path = tmp_path / "run" / "watcher.lock"
+    first, second = [], []
+    try:
+        assert hrm._claim_watcher(path, first) is True
+        assert hrm._claim_watcher(path, second) is False
+        assert hrm._claim_watcher(path, first) is True, "a worker that holds the lock keeps it"
+    finally:
+        import os
+
+        for fd in first + second:
+            os.close(fd)
+
+
+def test_an_unopenable_lock_path_means_not_claimed_and_never_raises(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x", encoding="utf-8")
+    assert hrm._claim_watcher(blocker / "watcher.lock", []) is False  # the parent is a file
+
+
+def test_a_symlinked_lock_path_is_refused(tmp_path):
+    target = tmp_path / "target"
+    target.write_text("x", encoding="utf-8")
+    link = tmp_path / "watcher.lock"
+    link.symlink_to(target)
+    assert hrm._claim_watcher(link, []) is False

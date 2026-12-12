@@ -13,7 +13,7 @@ import asyncio
 import concurrent.futures
 import fcntl
 import importlib
-import tempfile
+import os
 import time
 from pathlib import Path
 from typing import Any, Dict, Set
@@ -23,6 +23,7 @@ from watchdog.observers import Observer
 
 from autobot_shared.async_compat import fire_and_forget_threadsafe
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import shared_cache_path
 from autobot_shared.ssot_config import config
 from services.backend_restart import BackendRestart, schedule_backend_restart
 
@@ -247,7 +248,7 @@ class HotReloadManager:
         }
 
 
-#: The open lock file once this worker owns the watcher (a list, so it needs no ``global``).
+#: The lock file descriptor once this worker owns the watcher (a list, so it needs no ``global``).
 _WATCHER_LOCK: list = []
 
 # Global hot reload manager instance
@@ -284,17 +285,34 @@ async def restore_hot_reload() -> None:
         logger.warning("Hot reload watcher not restored: %s", exc, exc_info=True)
 
 
-def _claim_watcher() -> bool:
-    """Take the cross-process advisory lock that makes this worker the one watcher; False when another holds it."""
-    if _WATCHER_LOCK:
+def _lock_path() -> Path:
+    """One lock per checkout or install (``autobot_shared.paths.shared_cache_path``), never machine-global."""
+    return shared_cache_path("hot-reload-watcher.lock")
+
+
+def _claim_watcher(path: Path | None = None, held: list | None = None) -> bool:
+    """Take the cross-process advisory lock that makes this worker the one watcher.
+
+    False when another process holds it, and also when the lock file cannot be opened (permissions, a symlink
+    planted at the path, a read-only directory): a warning is logged and startup carries on without a watcher.
+    POSIX-only by design: the backend already imports ``fcntl`` at module scope (``utils/chromadb_store_repairs.py``).
+    """
+    held = _WATCHER_LOCK if held is None else held
+    if held:
         return True
-    handle = open(Path(tempfile.gettempdir()) / "autobot-hot-reload-watcher.lock", "a", encoding="utf-8")
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        handle.close()
+        target = path or _lock_path()
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)  # never follows a planted symlink
+    except OSError as exc:
+        logger.warning("Hot reload watcher lock unavailable (%s); no watcher in this worker", exc)
         return False
-    _WATCHER_LOCK.append(handle)  # held for the life of the process
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return False
+    held.append(fd)  # held for the life of the process
     return True
 
 

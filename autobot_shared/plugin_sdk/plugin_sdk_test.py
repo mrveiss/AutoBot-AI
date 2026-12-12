@@ -801,27 +801,27 @@ def test_validate_config_schema_rejects_invalid_type() -> None:
 
 
 def test_validate_config_against_schema_accepts_conforming() -> None:
-    from plugin_sdk.loader import _validate_config_against_schema
+    from plugin_sdk.loader import validate_config_against_schema
 
     schema = {
         "type": "object",
         "properties": {"host": {"type": "string"}, "port": {"type": "integer"}},
         "required": ["host"],
     }
-    _validate_config_against_schema("p", {"host": "localhost", "port": 8080}, schema)
+    validate_config_against_schema("p", {"host": "localhost", "port": 8080}, schema)
 
 
 def test_validate_config_against_schema_rejects_wrong_type() -> None:
-    from plugin_sdk.loader import _validate_config_against_schema
+    from plugin_sdk.loader import validate_config_against_schema
 
     schema = {"type": "object", "properties": {"port": {"type": "integer"}}}
     with pytest.raises(PluginLoadError, match="does not conform to config_schema"):
-        _validate_config_against_schema("p", {"port": "not-an-int"}, schema)
+        validate_config_against_schema("p", {"port": "not-an-int"}, schema)
 
 
 def test_validate_config_against_schema_field_level_detail() -> None:
     """Error message must name the offending field."""
-    from plugin_sdk.loader import _validate_config_against_schema
+    from plugin_sdk.loader import validate_config_against_schema
 
     schema = {
         "type": "object",
@@ -829,11 +829,11 @@ def test_validate_config_against_schema_field_level_detail() -> None:
         "required": ["timeout"],
     }
     with pytest.raises(PluginLoadError, match="timeout"):
-        _validate_config_against_schema("p", {}, schema)
+        validate_config_against_schema("p", {}, schema)
 
 
 def test_validate_config_against_schema_missing_required() -> None:
-    from plugin_sdk.loader import _validate_config_against_schema
+    from plugin_sdk.loader import validate_config_against_schema
 
     schema = {
         "type": "object",
@@ -841,7 +841,7 @@ def test_validate_config_against_schema_missing_required() -> None:
         "required": ["host"],
     }
     with pytest.raises(PluginLoadError):
-        _validate_config_against_schema("p", {}, schema)
+        validate_config_against_schema("p", {}, schema)
 
 
 # ---------------------------------------------------------------------------
@@ -920,14 +920,14 @@ def test_validate_config_valid_schema_with_unrenderable_properties() -> None:
     """A valid schema whose properties are nested objects (unrenderable by the
     UI form) must still pass load-time validation — renderability is a
     frontend concern, not a load gate (#11522 review m-6)."""
-    from plugin_sdk.loader import _validate_config_against_schema, _validate_config_schema
+    from plugin_sdk.loader import _validate_config_schema, validate_config_against_schema
 
     schema = {
         "type": "object",
         "properties": {"nested": {"type": "object", "properties": {"inner": {"type": "string"}}}},
     }
     _validate_config_schema("p", schema)  # must not raise
-    _validate_config_against_schema("p", {"nested": {"inner": "ok"}}, schema)  # must not raise
+    validate_config_against_schema("p", {"nested": {"inner": "ok"}}, schema)  # must not raise
 
 
 def test_validate_plugin_config_public_wrapper() -> None:

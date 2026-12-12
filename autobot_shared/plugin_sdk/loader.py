@@ -60,7 +60,7 @@ def _validate_config_schema(plugin_name: str, config_schema: Dict[str, Any]) -> 
         ) from exc
 
 
-def _validate_config_against_schema(
+def validate_config_against_schema(
     plugin_name: str,
     config: Dict[str, Any],
     config_schema: Dict[str, Any],
@@ -103,7 +103,7 @@ def validate_plugin_config(plugin_name: str, config: Dict[str, Any], config_sche
     """
     if not config_schema:
         return
-    _validate_config_against_schema(plugin_name, config, config_schema)
+    validate_config_against_schema(plugin_name, config, config_schema)
 
 
 def _module_is_importable(module_name: str) -> bool:
@@ -375,10 +375,10 @@ class PluginLoader:
             )
         if missing_optional:
             logger.info("Plugin %s loaded with optional env vars unset: %s", manifest.name, missing_optional)
-        if manifest.config_schema:  # GH#11522: validate config_schema and supplied config at load time
+        if manifest.config_schema:  # GH#11522; re-checks what boot already did: deliberate defence in depth
             _validate_config_schema(manifest.name, manifest.config_schema)
             if config:
-                _validate_config_against_schema(manifest.name, config, manifest.config_schema)
+                validate_config_against_schema(manifest.name, config, manifest.config_schema)
         return True
 
     async def unload_plugin(self, name: str) -> bool:
