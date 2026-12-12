@@ -461,6 +461,7 @@ python:
   # caller; the guards above (and autofix_types_dispatch_18500_test.py) read both.
   - '.github/actions/generated-types-autofix/action.yml'
   - '.github/actions/install-ci-requirements/action.yml'
+  - '.github/actions/build-smoke-images/action.yml'
   - '.github/workflows/dispatch-generated-types.yml'
   # #22114: the setup action is read by concrete literal (`setup_frontend_action_22114_test.py`) and declared as a glob
   # (`frontend_related_specs_22114_test.py`); one glob covers both.
