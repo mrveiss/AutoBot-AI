@@ -98,8 +98,8 @@ async def test_granted_entry_reads_back_granted(monkeypatch):
     result = await _call()
 
     assert fake.xrevrange_calls == [("plugin:capability:audit", 100)]
-    assert result["total"] == 1
-    entry = result["entries"][0]
+    assert result.total == 1
+    entry = result.entries[0]
     assert entry.granted is True
     assert entry.plugin_name == "demo-plugin"
     assert entry.capability == "kb:read"
@@ -115,7 +115,7 @@ async def test_denied_entry_still_reads_denied(monkeypatch):
 
     result = await _call()
 
-    entry = result["entries"][0]
+    entry = result.entries[0]
     assert entry.granted is False
     assert entry.plugin_name == "rogue-plugin"
     assert entry.capability == "filesystem:delete"
@@ -149,7 +149,7 @@ async def test_writer_mapping_round_trips(monkeypatch):
     _install(monkeypatch, [("1700000000000-0", written)])
     result = await _call()
 
-    entry = result["entries"][0]
+    entry = result.entries[0]
     assert entry.granted is True, f"writer wrote granted={written['granted']!r}, reader read False"
     assert entry.plugin_name == "demo-plugin"
     assert entry.capability == "kb:read"
@@ -167,7 +167,7 @@ async def test_bytes_fields_still_work(monkeypatch):
 
     result = await _call()
 
-    entry = result["entries"][0]
+    entry = result.entries[0]
     assert entry.granted is True
     assert entry.plugin_name == "legacy-plugin"
     assert entry.capability == "llm:call"
@@ -180,7 +180,7 @@ async def test_missing_fields_fall_back_to_documented_defaults(monkeypatch):
 
     result = await _call()
 
-    entry = result["entries"][0]
+    entry = result.entries[0]
     assert entry.plugin_name == "partial"
     assert entry.timestamp == ""
     assert entry.capability == ""
@@ -196,5 +196,26 @@ async def test_empty_stream_returns_no_entries(monkeypatch):
 
     result = await _call()
 
-    assert result["total"] == 0
-    assert result["entries"] == []
+    assert result.total == 0
+    assert result.entries == []
+
+
+def test_audit_route_validates_response_and_returns_200(monkeypatch):
+    """Through the real router, so response_model validation runs (#18809)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from auth_middleware import check_admin_permission
+
+    _install(monkeypatch, [("1700000000000-0", GRANTED_ENTRY), ("1700000000001-0", DENIED_ENTRY)])
+    app = FastAPI()
+    app.include_router(plugin_manager.router, prefix="/api")
+    app.dependency_overrides[check_admin_permission] = lambda: True
+
+    response = TestClient(app).get("/api/plugins/audit")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 2
+    assert [e["granted"] for e in body["entries"]] == [True, False]
+    assert body["entries"][0]["plugin_name"] == "demo-plugin"
