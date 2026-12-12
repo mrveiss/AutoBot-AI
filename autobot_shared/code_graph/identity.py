@@ -19,6 +19,7 @@ computed dotted module path) should go through :func:`module_path_from_rel_path`
 first.
 """
 
+import ast
 from pathlib import Path, PurePosixPath
 
 
@@ -33,6 +34,59 @@ def module_path_from_rel_path(rel_path: str) -> str:
     """
     posix_path = PurePosixPath(rel_path.replace("\\", "/"))
     return posix_path.with_suffix("").as_posix().replace("/", ".")
+
+
+def module_path_from_file(file_path: str | Path) -> str:
+    """Dotted module path of a source file, found by walking up ``__init__.py`` packages.
+
+    ``pkg/sub/mod.py`` -> ``pkg.sub.mod``; ``pkg/sub/__init__.py`` -> ``pkg.sub.__init__``
+    (the ``__init__`` tail is how :func:`resolve_import_from_module` knows a
+    module is a package). A file outside any package is just its stem.
+    """
+    path = Path(file_path).resolve()
+    parts = [path.stem]
+    parent = path.parent
+    while (parent / "__init__.py").is_file() and parent != parent.parent:
+        parts.append(parent.name)
+        parent = parent.parent
+    return ".".join(reversed(parts))
+
+
+def resolve_import_from_module(node: ast.ImportFrom, module_path: str | None) -> str | None:
+    """Absolute dotted module a ``from ... import`` statement imports FROM (#17583).
+
+    Relative imports (``node.level > 0``) resolve against *module_path*, the
+    importing file's own dotted path (``pkg.sub.mod``, or ``pkg.sub.__init__``
+    for a package). ``from .x import y`` in ``pkg.sub.mod`` -> ``pkg.sub.x``;
+    ``from . import y`` -> ``pkg.sub``; ``from ..z import y`` -> ``pkg.z``.
+    Returns ``""`` for the root package and ``None`` when a relative import
+    cannot be resolved (unknown *module_path*, or it climbs past the top).
+    """
+    if not node.level:
+        return node.module
+    if module_path is None:
+        return None
+    parts = module_path.split(".")
+    if node.level > len(parts):
+        return None
+    return ".".join(parts[: len(parts) - node.level] + ([node.module] if node.module else []))
+
+
+def import_from_targets(node: ast.ImportFrom, module_path: str | None) -> list[str]:
+    """Module edges one ``from ... import`` creates, absolute and level-aware (#17583).
+
+    ``from pkg.a import b`` -> ``["pkg.a"]`` (unchanged). ``from . import x``
+    (no module) -> one edge per name to the submodule ``<package>.x`` (a name
+    that is not a submodule still resolves to its package through a prefix
+    lookup); ``from . import *`` -> the package. Unresolvable -> ``[]``.
+    """
+    base = resolve_import_from_module(node, module_path)
+    if base is None:
+        return []
+    if node.module:
+        return [base]
+    names = [a.name for a in node.names if a.name != "*"]
+    return [f"{base}.{n}" if base else n for n in names] or ([base] if base else [])
 
 
 # Repo root: this file is autobot_shared/code_graph/identity.py.

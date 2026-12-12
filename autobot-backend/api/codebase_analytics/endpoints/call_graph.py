@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from api.source_scope import SourceIdQuery
 from autobot_shared.code_graph import compute_node_id, extract_dotted_callee, module_path_from_rel_path
 from autobot_shared.code_graph import resolve_callee as _shared_resolve_callee
+from autobot_shared.code_graph import resolve_import_from_module
 from autobot_shared.env_utils import blank_to_none, env_float
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -369,30 +370,20 @@ def _compute_func_identity(node_name: str, module_path: str, current_class: str 
     return func_id, full_name
 
 
-def _extract_import_context(tree: ast.AST) -> ImportContext:
-    """
-    Extract import context from an AST tree.
-
-    Issue #713: Build import map for cross-module resolution.
-
-    Args:
-        tree: Parsed AST tree
-
-    Returns:
-        ImportContext with all imports from the file
-    """
+def _extract_import_context(tree: ast.AST, module_path: str | None = None) -> ImportContext:
+    """Import map for cross-module resolution (#713); relative imports resolve against ``module_path`` (#17583)."""
     ctx = ImportContext()
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 ctx.add_import(module=alias.name, name=None, alias=alias.asname)
-        elif isinstance(node, ast.ImportFrom) and node.module:
+        elif isinstance(node, ast.ImportFrom) and (module := resolve_import_from_module(node, module_path)):
             for alias in node.names:
                 if alias.name == "*":
                     # Star import - can't track specific names
                     continue
-                ctx.add_import(module=node.module, name=alias.name, alias=alias.asname)
+                ctx.add_import(module=module, name=alias.name, alias=alias.asname)
 
     return ctx
 
@@ -594,7 +585,7 @@ async def _analyze_python_files(
                 continue
             tree = ast.parse(content)
             # Issue #713: Extract import context for cross-module resolution
-            import_context = _extract_import_context(tree)
+            import_context = _extract_import_context(tree, module_path)
             visitor = FunctionCallVisitor(
                 file_path=rel_path,
                 module_path=module_path,

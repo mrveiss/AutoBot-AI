@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
 from autobot_shared.async_compat import run_or_schedule
+from autobot_shared.code_graph import import_from_targets, module_path_from_file
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.repo_path import to_repo_relative
@@ -677,13 +678,13 @@ class AntiPatternDetector:
             tree = get_or_parse_ast(file_path, content)
             module_name = Path(file_path).stem
 
-            # Extract imports
-            imports = []
+            importer = module_path_from_file(file_path)
+            imports = []  # top-level names; relative imports resolved level-aware (#17583)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     imports.extend(alias.name.split(".")[0] for alias in node.names)
-                elif isinstance(node, ast.ImportFrom) and node.module:
-                    imports.append(node.module.split(".")[0])
+                elif isinstance(node, ast.ImportFrom):
+                    imports.extend(t.split(".")[0] for t in import_from_targets(node, importer))
 
             # Extract classes
             classes = []
