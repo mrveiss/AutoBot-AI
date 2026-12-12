@@ -47,13 +47,18 @@ So this model is checked against pytest itself, in
 module carrying one of every shape. A model of a collector is worthless if
 nothing ever compares it to the collector.
 
-ONE GUARDED PARSE, ONCE PER MODULE
+ONE GUARDED PARSE, AT MOST TWICE PER MODULE
 ----------------------------------
 ``_parse_source`` is the only place text becomes a tree, and every entry point
 goes through it, so a file the sweep cannot read fails by name instead of
-raising ``SyntaxError`` somewhere a caller might absorb. ``_scan`` takes its tree
-from ``_parsed``, the same cache base resolution reads, so each swept module is
-read and parsed exactly once per run rather than twice (#15007).
+raising ``SyntaxError`` somewhere a caller might absorb. ``_scan`` parses each
+swept module through ``_parse_module``, reduces it to a small summary of
+strings and counts (``_scan_module``) and drops the tree, so no tree outlives
+its module's turn (#23021). A module with an imported base is parsed at most
+twice: once in ``_scan_module`` and once more via ``_parsed`` in
+``_base_init_state``. Base resolution reads other modules through
+``_parsed`` / ``_module_classes``, which are bounded (``_PARSE_CACHE_SIZE``):
+an unbounded cache here kept ~4,600 trees and grew one xdist worker to ~3 GB.
 
 This module holds no budgets and asserts nothing about the repository. The
 numbers and the ratchet live in ``test_methods_in_uncollected_classes_test.py``;
@@ -65,6 +70,7 @@ from __future__ import annotations
 import ast
 import configparser
 import functools
+import os
 from pathlib import Path
 
 from repo_tests._paths import repo_root
@@ -143,12 +149,17 @@ def _parse_module(path: Path) -> ast.Module:
 def _test_modules() -> list[Path]:
     """Every file pytest's own ``python_files`` globs would consider."""
     patterns = _pytest_option("python_files")
-    return sorted(
-        path
-        for path in _REPO_ROOT.rglob("*.py")
-        if not _SKIP.intersection(path.relative_to(_REPO_ROOT).parts)
-        and any(path.match(pattern) for pattern in patterns)
-    )
+    found = []
+    for directory, dirnames, filenames in os.walk(_REPO_ROOT):
+        # Prune in place so a skipped tree (.git, .worktrees, node_modules, ...)
+        # is never descended into, rather than walked and filtered afterwards.
+        dirnames[:] = [name for name in dirnames if name not in _SKIP]
+        found.extend(
+            path
+            for path in (Path(directory) / name for name in filenames if name.endswith(".py"))
+            if any(path.match(pattern) for pattern in patterns)
+        )
+    return sorted(found)
 
 
 def _prefixes() -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -171,13 +182,19 @@ def _dotted(node: ast.AST) -> str:
 _PYTHONPATH_ROOTS = tuple((_REPO_ROOT / entry).resolve() for entry in _pytest_option("pythonpath"))
 
 
-@functools.lru_cache(maxsize=None)
+#: Bounded on purpose (#23021): base resolution revisits a handful of shared
+#: modules, so a small window keeps every repeat hit, while ``maxsize=None``
+#: retained every swept module's tree for the life of the worker.
+_PARSE_CACHE_SIZE = 64
+
+
+@functools.lru_cache(maxsize=_PARSE_CACHE_SIZE)
 def _parsed(path: Path) -> ast.Module:
-    """One parse per file, however many bases lead back to it."""
+    """One parse per file while it stays in the bounded window of recent bases."""
     return _parse_module(path)
 
 
-@functools.lru_cache(maxsize=None)
+@functools.lru_cache(maxsize=_PARSE_CACHE_SIZE)
 def _module_classes(path: Path) -> dict[str, ast.ClassDef]:
     """The top-level classes another module defines, keyed by name."""
     return {node.name: node for node in _parsed(path).body if isinstance(node, ast.ClassDef)}
@@ -448,38 +465,57 @@ def _scanned_test_functions(tree: ast.Module) -> int:
     return total
 
 
+_ModuleSummary = tuple[str, int, tuple[str, ...], tuple[str, ...], tuple[str, ...]]
+
+
+def _scan_module(module: Path) -> _ModuleSummary:
+    """One module's facts as strings and counts: the tree never leaves this call.
+
+    ``(tree_name, population, offenders, unresolved, stubs)``; ``tree_name`` is the
+    top-level directory name. Holding no ``ast`` node is what lets the caller keep thousands of these (#23021).
+    """
+    relative = module.relative_to(_REPO_ROOT)
+    function_prefixes, _ = _prefixes()
+    parsed = _parse_module(module)
+    offenders = tuple(
+        f"{relative}:{line} {name}.{method}" for name, method, line in _uncollected_from_tree(parsed, module)
+    )
+    stubs = tuple(
+        f"{relative}::{node.name}.{child.name}"
+        for node in parsed.body
+        if isinstance(node, ast.ClassDef) and _is_interface_stub(node)
+        for child in node.body
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith(function_prefixes)
+    )
+    return (
+        relative.parts[0],
+        _scanned_test_functions(parsed),
+        offenders,
+        tuple(_unresolved_base_sites(parsed, relative, module)),
+        stubs,
+    )
+
+
 @functools.lru_cache(maxsize=1)
 def _scan() -> tuple[dict[str, tuple[str, ...]], dict[str, int], tuple[str, ...], tuple[str, ...]]:
     """Walk every module once. Offenders, population, stubs and unresolved bases.
 
-    Cached because six assertions in this file need the same walk over ~2,000
-    modules, and repeating it made this the slowest test in the repository.
+    Cached because six assertions in this file need the same walk over the
+    repo's test modules, and repeating it made this the slowest test in the
+    repository. Only ``_scan_module`` summaries are kept, never parsed trees.
     """
     offenders: dict[str, list[str]] = {}
     population: dict[str, int] = {}
     stubs: list[str] = []
     unresolved: list[str] = []
-    function_prefixes, _ = _prefixes()
 
     for module in _test_modules():
-        relative = module.relative_to(_REPO_ROOT)
-        tree_name = relative.parts[0]
-        # _parsed, not _parse_module: base resolution reaches back into this same
-        # module through the cache, so the file is read and parsed exactly once.
-        parsed = _parsed(module)
-
-        population[tree_name] = population.get(tree_name, 0) + _scanned_test_functions(parsed)
-        for class_name, method, line in _uncollected_from_tree(parsed, module):
-            offenders.setdefault(tree_name, []).append(f"{relative}:{line} {class_name}.{method}")
-        unresolved.extend(_unresolved_base_sites(parsed, relative, module))
-        for node in parsed.body:
-            if isinstance(node, ast.ClassDef) and _is_interface_stub(node):
-                stubs.extend(
-                    f"{relative}::{node.name}.{child.name}"
-                    for child in node.body
-                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and child.name.startswith(function_prefixes)
-                )
+        tree_name, count, found, opaque, module_stubs = _scan_module(module)
+        population[tree_name] = population.get(tree_name, 0) + count
+        if found:
+            offenders.setdefault(tree_name, []).extend(found)
+        unresolved.extend(opaque)
+        stubs.extend(module_stubs)
     return (
         {tree: tuple(sites) for tree, sites in offenders.items()},
         population,
