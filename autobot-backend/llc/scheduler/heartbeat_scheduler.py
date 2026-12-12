@@ -31,7 +31,7 @@ import asyncio
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 try:
     from croniter import croniter as _croniter_cls
@@ -72,6 +72,7 @@ from .run_context import enrich_run_context
 from .run_key import ADAPTER_MAX_WAIT_SECONDS
 from .run_key import issue_run_key as _issue_run_key
 from .run_key import revoke_run_key as _revoke_run_key
+from .run_resume import requeue_run_for_resume
 from .run_status import RunSuperseded, latest_run_in, mark_running
 from .run_workspace import acquire_run_workspace, release_run_workspace, release_workspace_best_effort
 from .schedule_members import agent_due_members, drop_unschedulable_member, record_tick, reschedule_after_start
@@ -290,14 +291,7 @@ class LLCHeartbeatScheduler:
         logger.info("Heartbeat agent=%s re-queued in %.0fs (%s)", agent_id, retry_ts - time.time(), why)
 
     async def _handle_due_agent(self, agent_id: str, redis: Any) -> None:
-        """Create (or resume) a run record, dispatch adapter, advance sorted-set score.
-
-        Rate-limit retry path: if a ``rate_limited`` run exists for this agent,
-        resume it (reset to QUEUED) and dispatch with the preserved
-        ``context_snapshot`` rather than creating a fresh run.  This ensures
-        the agent picks up the same checked-out work item it was working on
-        when the rate limit was hit.
-        """
+        """Create or resume a run (a ``rate_limited`` one keeps its context_snapshot), dispatch, reschedule."""
         factory = get_async_session_factory()
         async with factory() as session:
             agent = await self._get_agent_config(session, agent_id)
@@ -306,73 +300,72 @@ class LLCHeartbeatScheduler:
                 return
 
             cron_expr = agent["heartbeat_cron"]
-
-            reason = await dispatch_block_reason(session, agent_id, agent.get("company_id"), agent.get("status"))
-            if reason is not None:
-                await note_refused_wake(session, agent.get("company_id"), agent_id, reason)
-                await self._reschedule(agent_id, cron_expr, redis)
+            gated, rate_limited_run = await self._wake_gate(session, agent_id, agent, cron_expr, redis)
+            if gated:
                 return
 
-            # Check for an active rate-limited run to resume.
-            rate_limited_run = await self._find_rate_limited_run(session, agent_id)
-
-            # #17726: a wake with nothing to do must not cost a run row, an
-            # adapter call or a model invocation. A rate-limited run is resumed
-            # regardless: it already holds a checked-out item, so its work
-            # exists by definition and the queue has nothing to say about it.
-            if rate_limited_run is None and not await self._has_pending_work(session, agent):
-                await self._record_idle_wake(agent_id, redis)
-                await self._reschedule(agent_id, cron_expr, redis)
+            prepared = await self._resume_or_create_run(session, agent, agent_id, rate_limited_run, redis)
+            if prepared is None:
                 return
-
-            if rate_limited_run is not None:
-                run = rate_limited_run
-                context = run.context_snapshot or {}
-                await session.execute(
-                    update(LLCHeartbeatRun)
-                    .where(LLCHeartbeatRun.id == run.id)
-                    .values(
-                        status=LLCRunStatus.QUEUED.value,
-                        retry_after=None,
-                    )
-                )
-                logger.info(
-                    "Resuming rate-limited run %s for agent %s (retry #%d)",
-                    run.id,
-                    agent_id,
-                    run.retry_count,
-                )
-            else:
-                context = {}
-                try:
-                    run = await self._create_run(
-                        session,
-                        agent=agent,
-                        source=HeartbeatInvocationSource.SCHEDULER,
-                    )
-                except ValueError as exc:
-                    logger.warning("Skipping heartbeat for agent %s (no organization): %s", agent_id, exc)
-                    await self._requeue(redis, agent_id, why="no organization")
-                    return
-
-                await enrich_run_context(agent, context, run)
-                logger.info("Heartbeat run %s created for agent %s", run.id, agent_id)
-
+            run, context = prepared
             # #16818: the run leases its workspace, or defers rather than sharing it.
             if not await acquire_run_workspace(session, agent, agent_id, run.id, context):
                 await self._requeue(redis, agent_id, why="workspace lease unavailable")
                 return
             await session.commit()
 
-        t = asyncio.create_task(
-            self._run_adapter(agent, run.id, context),
-            name=f"heartbeat-adapter-{agent_id}",
-        )
-        self._tasks.add(t)
-        t.add_done_callback(self._tasks.discard)
+        self._start_adapter_task(agent, agent_id, run.id, context)
 
         # The adapter task is running: a failed reschedule must not requeue and run the agent again (#20117).
         await reschedule_after_start("Heartbeat agent", self._reschedule, agent_id, cron_expr, redis, run_id=run.id)
+
+    async def _wake_gate(
+        self, session: AsyncSession, agent_id: str, agent: Dict[str, Any], cron_expr: str, redis: Any
+    ) -> Tuple[bool, Optional[Any]]:
+        """Dispatch gates; returns ``(handled, rate_limited_run)``, handled meaning the wake ended here."""
+        reason = await dispatch_block_reason(session, agent_id, agent.get("company_id"), agent.get("status"))
+        if reason is not None:
+            await note_refused_wake(session, agent.get("company_id"), agent_id, reason)
+            await self._reschedule(agent_id, cron_expr, redis)
+            return True, None
+
+        # Check for an active rate-limited run to resume.
+        rate_limited_run = await self._find_rate_limited_run(session, agent_id)
+
+        # #17726: a wake with nothing to do must not cost a run row, an adapter call or a
+        # model invocation. A rate-limited run is resumed regardless: it already holds a
+        # checked-out item, so its work exists by definition.
+        if rate_limited_run is None and not await self._has_pending_work(session, agent):
+            await self._record_idle_wake(agent_id, redis)
+            await self._reschedule(agent_id, cron_expr, redis)
+            return True, None
+        return False, rate_limited_run
+
+    async def _resume_or_create_run(
+        self, session: AsyncSession, agent: Dict[str, Any], agent_id: str, rate_limited_run: Any, redis: Any
+    ) -> Optional[Tuple[Any, Dict[str, Any]]]:
+        """Resume the rate-limited run or create a fresh one; ``(run, context)``, or None when requeued."""
+        if rate_limited_run is not None:
+            run = rate_limited_run
+            context = await requeue_run_for_resume(session, run)
+            logger.info("Resuming rate-limited run %s for agent %s (retry #%d)", run.id, agent_id, run.retry_count)
+            return run, context
+        context: Dict[str, Any] = {}
+        try:
+            run = await self._create_run(session, agent=agent, source=HeartbeatInvocationSource.SCHEDULER)
+        except ValueError as exc:
+            logger.warning("Skipping heartbeat for agent %s (no organization): %s", agent_id, exc)
+            await self._requeue(redis, agent_id, why="no organization")
+            return None
+        await enrich_run_context(agent, context, run)
+        logger.info("Heartbeat run %s created for agent %s", run.id, agent_id)
+        return run, context
+
+    def _start_adapter_task(self, agent: Dict[str, Any], agent_id: str, run_id: Any, context: Dict[str, Any]) -> None:
+        """Spawn the adapter task and track it until it finishes."""
+        t = asyncio.create_task(self._run_adapter(agent, run_id, context), name=f"heartbeat-adapter-{agent_id}")
+        self._tasks.add(t)
+        t.add_done_callback(self._tasks.discard)
 
     async def _reschedule(self, agent_id: str, cron_expr: str, redis: Any, *, run_id: Any = None) -> None:
         """Advance this agent's sorted-set score to its next fire time.
@@ -419,24 +412,24 @@ class LLCHeartbeatScheduler:
     async def _record_idle_wake(self, agent_id: str, redis: Any) -> None:
         """Leave evidence that a wake happened and found nothing (#17726).
 
-        The AC this satisfies is *distinguishable from a wake that never
-        happened*: with no run row, silence means both. A counter and a
-        timestamp per agent are the cheapest pair that separates them --
-        ``last_idle_wake_at`` answers "is it alive" and the count answers "how
-        much of its cadence is finding nothing", which is what tells an operator
-        the cadence is wrong. Deliberately not a log line per wake: at a
-        one-minute cron that is 1,440 lines a day per agent saying nothing
-        happened, and the ruling asked for no log noise.
+        The AC is *distinguishable from a wake that never happened*: with no run row, silence means both. A counter
+        and a timestamp per agent are the cheapest pair that separates them -- ``last_idle_wake_at`` answers "is it
+        alive" and the count answers "how much of its cadence finds nothing" (a wrong cadence). Not an INFO line
+        per wake (1,440 a day per agent at a one-minute cron): INFO on the first idle wake of a streak (``hincrby``
+        returns 1, the key had lapsed), DEBUG for the rest (#20122). The TTL slides (``expire`` is re-applied every
+        wake), so a continuously idle agent logs INFO once per streak; a fixed window would expire its record
+        mid-streak (#19190).
 
-        Never raises into the caller. A bookkeeping failure must not turn a free
-        wake into a skipped schedule advance.
+        Never raises: a bookkeeping failure must not skip the schedule advance.
         """
         try:
             key = f"{_IDLE_WAKE_KEY_PREFIX}{agent_id}"
-            await redis.hincrby(key, "count", 1)
+            count = await redis.hincrby(key, "count", 1)
             await redis.hset(key, "at", datetime.now(tz=timezone.utc).isoformat())
             await redis.expire(key, int(_IDLE_WAKE_TTL_SECONDS))
-            logger.info("Heartbeat wake skipped for agent %s: no eligible work (idle wake recorded)", agent_id)
+            (logger.info if count == 1 else logger.debug)(
+                "Heartbeat wake skipped for agent %s: no eligible work", agent_id
+            )
         except Exception:
             logger.warning("Could not record idle wake for agent %s", agent_id, exc_info=True)
 
