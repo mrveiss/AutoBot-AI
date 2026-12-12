@@ -29,23 +29,45 @@ from pathlib import Path
 
 import pytest
 
+from autobot_shared.plugin_sdk import loader as loader_module
 from autobot_shared.plugin_sdk.loader import PluginLoader
 
 _ENTRY = "plugins.core_plugins.demo_plugin.main"
 _PARENTS = ("plugins", "plugins.core_plugins", "plugins.core_plugins.demo_plugin")
 
 
-@pytest.fixture(autouse=True)
-def _clean_sys_modules():
-    """Leave sys.modules exactly as found — these tests install packages into it."""
-    touched = (_ENTRY, "plugins.core_plugins.demo_plugin.helper", *_PARENTS)
-    saved = {k: sys.modules.get(k) for k in touched}
-    yield
+def _bare_plugin_sdk() -> dict:
+    """The bare ``plugin_sdk`` / ``plugin_sdk.*`` entries of sys.modules, by value."""
+    return {k: sys.modules[k] for k in list(sys.modules) if k == "plugin_sdk" or k.startswith("plugin_sdk.")}
+
+
+def _restore_modules(saved: dict, bare_before: dict) -> None:
+    """The one teardown block for every sys.modules mutation these tests cause."""
+    for key in [k for k in _bare_plugin_sdk() if k not in bare_before]:
+        del sys.modules[key]  # bound by canonicalise_plugin_sdk where nothing was
+    for key, original in bare_before.items():
+        sys.modules[key] = original  # a genuine module it overwrote comes back as the same object
     for key, value in saved.items():
         if value is None:
             sys.modules.pop(key, None)
         else:
             sys.modules[key] = value
+
+
+@pytest.fixture(autouse=True)
+def _clean_sys_modules():
+    """Leave sys.modules exactly as found — these tests install packages into it.
+
+    ``_import_plugin_class`` runs ``canonicalise_plugin_sdk()``, which rebinds the documented bare ``plugin_sdk.*``
+    names to the canonical modules (#13677, by design), overwriting any separate copy another test loaded.
+    """
+    touched = (_ENTRY, "plugins.core_plugins.demo_plugin.helper", *_PARENTS)
+    saved = {k: sys.modules.get(k) for k in touched}
+    bare_before = _bare_plugin_sdk()
+    loader_module._FAILED_FILE_LOADS.clear()
+    yield
+    loader_module._FAILED_FILE_LOADS.clear()
+    _restore_modules(saved, bare_before)
 
 
 def _make_plugin(root: Path, *, module_name: str = "main", with_sibling_import: bool = False) -> Path:
@@ -122,17 +144,67 @@ def test_the_module_filename_comes_from_the_entry_point(tmp_path):
     assert module.VALUE == "loaded"
 
 
-def test_a_failed_exec_withdraws_the_synthetic_packages(tmp_path):
-    """Half a package tree left behind would make the NEXT plugin's import
-    resolve against a directory nobody chose."""
+def test_a_failed_exec_is_final_and_the_file_never_runs_again(tmp_path):
+    """The first failure is recorded; a second load must not execute the file a second time (#22946)."""
     plugin_dir = _make_plugin(tmp_path)
-    (plugin_dir / "main.py").write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+    counter = tmp_path / "executions.txt"
+    body = f"from pathlib import Path\nPath({str(counter)!r}).open('a').write('x')\nraise RuntimeError('boom')\n"
+    (plugin_dir / "main.py").write_text(body, encoding="utf-8")
     loader = PluginLoader(plugin_dirs=[tmp_path])
 
     assert loader._import_from_file(_ENTRY, plugin_dir) is None
-    for name in _PARENTS:
-        assert name not in sys.modules, f"{name} survived a failed load"
-    assert _ENTRY not in sys.modules
+    assert loader._import_from_file(_ENTRY, plugin_dir) is None
+    assert counter.read_text(encoding="utf-8") == "x", "the failed plugin file executed more than once"
+    assert sys.modules[_ENTRY] is None, "the failure is recorded the way the import system records one"
+
+
+def test_a_plugin_failing_inside_its_own_import_is_not_executed_again_by_the_fallback(tmp_path):
+    """ModuleNotFoundError from INSIDE the entry module means the file already ran once."""
+    exc = ModuleNotFoundError("No module named 'some_optional_dep'", name="some_optional_dep")
+    assert not loader_module._entry_module_missing(exc, _ENTRY)
+    assert loader_module._entry_module_missing(ModuleNotFoundError("x", name="plugins"), _ENTRY)
+    assert loader_module._entry_module_missing(ModuleNotFoundError("x", name=_ENTRY), _ENTRY)
+
+
+def test_a_direct_import_failing_on_a_missing_dependency_is_final_too(tmp_path, monkeypatch):
+    """An importable plugin that runs a side effect, then imports a missing dependency, is not run again (#22946)."""
+    counter = tmp_path / "direct_executions.txt"
+    body = f"from pathlib import Path\nPath({str(counter)!r}).open('a').write('x')\nimport planted_missing_dep_22946\n"
+    (tmp_path / "planted_direct_plugin_22946.py").write_text(body, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "planted_direct_plugin_22946", raising=False)
+    loader = PluginLoader(plugin_dirs=[tmp_path])
+
+    try:
+        assert loader._import_plugin_class("planted_direct_plugin_22946", tmp_path) is None
+        assert loader._import_plugin_class("planted_direct_plugin_22946", tmp_path) is None
+        assert counter.read_text(encoding="utf-8") == "x", "the failing plugin executed more than once"
+    finally:
+        sys.modules.pop("planted_direct_plugin_22946", None)
+
+
+def test_a_distinct_bare_plugin_sdk_module_survives_the_canonicalisation(tmp_path):
+    """A separate copy of ``plugin_sdk.base`` loaded before is overwritten by the loader, and put back by teardown."""
+    import types
+
+    planted = types.ModuleType("plugin_sdk.base")
+    before = _bare_plugin_sdk()
+    original = sys.modules.get("plugin_sdk.base")
+    sys.modules["plugin_sdk.base"] = planted
+    bare_before = _bare_plugin_sdk()
+    try:
+        PluginLoader(plugin_dirs=[tmp_path])._import_plugin_class("planted_absent_entry_22946", tmp_path)
+        assert (
+            sys.modules["plugin_sdk.base"] is not planted
+        ), "the loader no longer overwrites: this test proves nothing"
+        _restore_modules({}, bare_before)
+        assert sys.modules["plugin_sdk.base"] is planted
+    finally:
+        if original is None:
+            sys.modules.pop("plugin_sdk.base", None)
+        else:
+            sys.modules["plugin_sdk.base"] = original
+        _restore_modules({}, before)
 
 
 def test_an_existing_real_package_is_not_replaced(tmp_path):

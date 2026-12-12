@@ -161,18 +161,20 @@ jobs:
       run_code_quality: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.cq.outputs.backend == 'true' }}
       run_startup_smoke: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.startup_smoke == 'true' }}
       run_unit_tests: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
-      # A merge group builds the images unconditionally; a stack or pull request builds them only when an image
-      # input changed.
+      # #23060: a stack run (its tree is what lands on main) builds the images unconditionally, as a push to main
+      # did (and docker-smoke-test.yml before it); a pull request builds them only when an image input changed.
       run_docker_smoke: >-
         ${{ github.event_name == 'merge_group'
+            || steps.pr.outputs.is-stack == 'true'
             || steps.gp.outputs.self == 'true'
             || steps.dk.outputs.docker == 'true' }}
       run_api_wiring: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.wiring == 'true' }}
       # `!= 'false'`, not `== 'true'`: an empty output still RUNS the check (#13862).
-      # #22820: a pull request runs the ~19 min matrix only when `gate-paths.yml` `migrations` matched; a merge group
-      # runs it unconditionally (as run_docker_smoke does). Schedule: scheduled-migration.
+      # #22820: a pull request runs the ~19 min matrix only when `gate-paths.yml` `migrations` matched; a stack run
+      # (#23060) and a merge group run it unconditionally (as run_docker_smoke does). Schedule: scheduled-migration.
       run_migrations: >-
         ${{ github.event_name == 'merge_group'
+            || steps.pr.outputs.is-stack == 'true'
             || steps.gp.outputs.self == 'true'
             || steps.gp.outputs.migrations != 'false' }}
       # #22820: the pure alembic/schema tests of the matrix. The app-importing ones run on `run_migrations`.
@@ -183,8 +185,9 @@ jobs:
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
       run_precommit_sweep: ${{ steps.docs.outputs.precommit_sweep == 'true' }}
       run_security: >-
-        ${{ (steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true')
-            && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true') }}
+        ${{ steps.pr.outputs.is-stack == 'true'
+            || (steps.pr.outputs.is-pr == 'true'
+                && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true')) }}
       run_deps_scan: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' }}
       run_static_analysis: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.static_analysis == 'true' }}
       codeql_languages: ${{ steps.langs.outputs.languages }}
@@ -303,7 +306,7 @@ jobs:
       # One dorny step per filter file, each with a distinct id. `base` is the dispatched run's merge base
       # (`inputs.base_sha`, validated by pr-context above) or the merge group's base on EVERY step:
       # dorny/paths-filter errors on a merge_group event unless it is given, and a failed `changes` job fails
-      # every gate closed (#14054). It is empty on push, so push behaviour is unchanged.
+      # every gate closed (#14054). There is no push run (#23060).
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: gp
         with:

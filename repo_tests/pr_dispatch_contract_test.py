@@ -151,6 +151,7 @@ def test_ci_is_dispatched_and_the_other_events_keep_their_groups() -> None:
     ci = load(WORKFLOWS / "ci.yml")
     group = ci["concurrency"]["group"]
     assert "push" not in group, "ci.yml has no push trigger: CI runs only on the landing stack"
+    assert "github.event_name" not in group and "github.sha" not in group, "no push run, so no per-commit arm (#23060)"
     assert "github.ref" in group, "a stack run keys on its own ref"
     assert ci["concurrency"]["cancel-in-progress"] == "${{ inputs.pr_number != '' }}"
     assert "run-name" in ci and "inputs.head_sha" in ci["run-name"]

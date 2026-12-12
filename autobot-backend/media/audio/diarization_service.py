@@ -13,18 +13,17 @@ from typing import Any, List, Optional, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import get_pinned_revision
+from llm_shared.torch_loader import LazyAttr, modules_available
 
 logger = get_logger(__name__)
 
-# Lazy imports - Pyannote is optional and heavy
-_pyannote_available = False
+# Pyannote is optional and heavy (it imports torch): resolved on first use through the shared loader, so a
+# failed first import is recorded once and never re-run (#22946).
 _pipeline: Optional[Any] = None
-
-try:
-    from pyannote.audio import Pipeline
-
-    _pyannote_available = True
-except ImportError:
+Pipeline = LazyAttr("pyannote.audio", "Pipeline")
+# Top-level name: find_spec on a dotted name imports the parent package, pulling pyannote in at API import.
+_pyannote_available = modules_available("pyannote")
+if not _pyannote_available:
     logger.warning("Pyannote not available. Install with: pip install pyannote.audio")
 
 
