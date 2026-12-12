@@ -19,11 +19,12 @@ from functools import cached_property
 from pathlib import Path
 from typing import Annotated, Optional
 
-from pydantic import ConfigDict, ValidationInfo, field_validator
+from pydantic import ConfigDict, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode
 
 from autobot_shared import postgres_identity as pg
 from autobot_shared.fleet_constants import DEFAULT_HEARTBEAT_INTERVAL
+from autobot_shared.secret_file import read_secret_file
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.service_registry_core import DeploymentMode, resolve_deployment_mode
 from autobot_shared.ssot_config import config as _ssot_config
@@ -37,6 +38,7 @@ _BOOL_WORDS = frozenset({"1", "0", "true", "false", "yes", "no", "on", "off", "t
 # Filename for the auto-generated persistent keys file inside data_dir.
 # Issue #1726 — keeps keys stable across restarts when env vars are absent.
 _SLM_KEYS_FILE = ".slm_keys"
+_PERSISTED_KEY_NAMES = ("SLM_SECRET_KEY", "SLM_ENCRYPTION_KEY")
 
 # Candidate env files, most general first. /etc/autobot/db-credentials.env is
 # written by Ansible as 0600 autobot:autobot, so only the service user and root
@@ -384,62 +386,70 @@ class Settings(RedactedReprMixin, BaseSettings):
             logger.error("Failed to read SLM keys file %s: %s", path, exc)
             return {}
 
-    def _write_persisted_keys(self, secret_key: str, encryption_key: str) -> None:
-        """Write generated keys to the persisted-keys file (mode 0600).
+    def _write_persisted_keys(self, keys: dict) -> None:
+        """Write the keys this process GENERATED to the persisted-keys file (mode 0600).
 
+        Never pass a file- or env-sourced value: only generated (or already persisted) ones (#19368).
         Issue #1726.
         """
         path = self._keys_file_path()
         path.parent.mkdir(parents=True, exist_ok=True)
+        lines = [f"{name}={keys[name]}\n" for name in _PERSISTED_KEY_NAMES if keys.get(name)]
         content = (
             "# AutoBot SLM — auto-generated persistent keys\n"
-            "# Generated once on first startup when env vars are absent.\n"
-            "# Do NOT commit this file. Protect it like a password.\n"
-            f"SLM_SECRET_KEY={secret_key}\n"
-            f"SLM_ENCRYPTION_KEY={encryption_key}\n"
+            "# Only keys generated here are stored; keys from the environment or a *_FILE are never copied.\n"
+            "# Do NOT commit this file. Protect it like a password.\n" + "".join(lines)
         )
         path.write_text(content, encoding="utf-8")
         path.chmod(stat.S_IRUSR | stat.S_IWUSR)  # 0600
         logger.info("SLM persistent keys written to %s", path)
 
+    @model_validator(mode="after")
+    def _apply_jwt_secret_file(self) -> "Settings":
+        """SLM_JWT_SECRET_FILE wins over SLM_SECRET_KEY and the persisted key (#19368).
+
+        The hardened overlay mounts the secret and clears nothing else, so the mounted file is the
+        operator's explicit choice. Set but unreadable or empty raises: no fallback to a generated key.
+        """
+        path = os.getenv("SLM_JWT_SECRET_FILE", "")
+        if path:
+            self.secret_key = read_secret_file("SLM_JWT_SECRET_FILE", path)
+            logger.info("JWT secret taken from SLM_JWT_SECRET_FILE; tokens signed with another key stop verifying.")
+        return self
+
+    def _resolve_key(self, name: str, attr: str, persisted: dict, generated: dict) -> None:
+        """Fill *attr* from the persisted file, else generate it and record it in *generated*."""
+        if getattr(self, attr):
+            return
+        if persisted.get(name):
+            setattr(self, attr, persisted[name])
+            logger.info("%s loaded from persisted keys file.", name)
+            return
+        generated[name] = secrets.token_urlsafe(48)
+        setattr(self, attr, generated[name])
+
     def validate_secrets(self) -> None:
-        """Ensure secret_key and encryption_key are set and persistent.
+        """Ensure secret_key and encryption_key are set; persist only the ones generated here.
 
         Priority:
-          1. SLM_SECRET_KEY / SLM_ENCRYPTION_KEY environment variables
+          1. SLM_JWT_SECRET_FILE (secret_key only), SLM_SECRET_KEY / SLM_ENCRYPTION_KEY env vars
              (set by Ansible via EnvironmentFile=/etc/autobot/slm-secrets.env)
           2. Persisted keys file at <data_dir>/.slm_keys
-             (created automatically on first startup when env vars are absent)
+          3. Generated, then written to the persisted keys file. A value from 1 is never written (#19368).
 
         Issue #1726 — random keys caused token invalidation on every restart.
         """
-        both_set = self.secret_key and self.encryption_key
-        persisted = {} if both_set else self._load_persisted_keys()
-        need_write = False
-
-        if not self.secret_key:
-            if persisted.get("SLM_SECRET_KEY"):
-                self.secret_key = persisted["SLM_SECRET_KEY"]
-                logger.info("SLM_SECRET_KEY loaded from persisted keys file.")
-            else:
-                self.secret_key = secrets.token_urlsafe(48)
-                need_write = True
-
-        if not self.encryption_key:
-            if persisted.get("SLM_ENCRYPTION_KEY"):
-                self.encryption_key = persisted["SLM_ENCRYPTION_KEY"]
-                logger.info("SLM_ENCRYPTION_KEY loaded from persisted keys file.")
-            else:
-                self.encryption_key = secrets.token_urlsafe(48)
-                need_write = True
-
-        if need_write:
-            self._write_persisted_keys(self.secret_key, self.encryption_key)
+        persisted = {} if (self.secret_key and self.encryption_key) else self._load_persisted_keys()
+        generated: dict = {}
+        self._resolve_key("SLM_SECRET_KEY", "secret_key", persisted, generated)
+        self._resolve_key("SLM_ENCRYPTION_KEY", "encryption_key", persisted, generated)
+        if generated:
+            self._write_persisted_keys({**persisted, **generated})
             logger.warning(
-                "SLM secret keys were not set via environment variables. "
-                "Keys have been auto-generated and saved to %s. "
-                "For production deployments use Ansible or set "
-                "SLM_SECRET_KEY and SLM_ENCRYPTION_KEY explicitly.",
+                "SLM keys %s were not configured and were auto-generated and saved to %s. "
+                "For production deployments use Ansible or set SLM_SECRET_KEY, SLM_JWT_SECRET_FILE "
+                "and SLM_ENCRYPTION_KEY explicitly.",
+                ", ".join(sorted(generated)),
                 self._keys_file_path(),
             )
 
