@@ -31,7 +31,7 @@ from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import strip_trailing_comment
 
 _REPO_ROOT = repo_root()
-_TREES = ("autobot-backend", "autobot_shared", "autobot-slm-backend")
+_TREES = ("autobot-backend", "autobot-slm-backend", "autobot_shared")
 _SKIP_PARTS = {"tests", "testkit", "node_modules", "venv", ".venv", "__pycache__", "fixtures"}
 _STATIC_RULES = {"retry_after_failed_import", "module_re_execution", "two_import_names"}
 
