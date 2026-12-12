@@ -19,10 +19,16 @@ Every producer -- ``emit``, ``emit_security``, ``emit_compliance``,
 """
 
 import asyncio
+import concurrent.futures
+import threading
 import time
 from typing import Any, Dict, List
 
-from autobot_shared.async_compat import fire_and_forget_threadsafe
+from autobot_shared.async_compat import (
+    fire_and_forget_threadsafe,
+    pending_background_tasks,
+    prune_closed_loop_dispatches,
+)
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 
@@ -50,6 +56,9 @@ logger = get_logger(__name__)
 AUDIT_DURABLE_TIMEOUT_SECONDS = env_float_clamped(
     "AUTOBOT_AUDIT_DURABLE_TIMEOUT_SECONDS", 5.0, 0.1, 60.0, positive_finite=True
 )
+
+#: Name every background audit write carries (``run_redis_write(..., label=...)``); :func:`drain` finds them by it.
+AUDIT_TASK_NAME = "audit"
 
 #: The serving loop, captured the first time a record is made on it, so a
 #: producer on a thread with no loop of its own can hand its write over.
@@ -131,7 +140,7 @@ async def record_committed(event: AuditEvent) -> bool:
         logger.error("audit: durable write of %s timed out after %ss", event.action, AUDIT_DURABLE_TIMEOUT_SECONDS)
         record_audit_write_failure_safely(event.action, "timeout")
         return False
-    run_redis_write(_after_commit(event), label="audit")
+    run_redis_write(_after_commit(event), label=AUDIT_TASK_NAME)
     return written
 
 
@@ -164,6 +173,57 @@ def _remember_loop() -> asyncio.AbstractEventLoop | None:
     return _LOOP
 
 
+#: Writes handed over from a thread with no loop of its own, with the loop each runs on. The helper that
+#: hands them over keeps only a bare future, and the loop's task for one carries no audit name, so
+#: :func:`drain` and the testkit hook would otherwise never see it (#23031).
+_CROSS_THREAD_WRITES: dict["concurrent.futures.Future[Any]", asyncio.AbstractEventLoop] = {}
+_CROSS_THREAD_LOCK = threading.Lock()
+
+
+def _track_cross_thread(future: "concurrent.futures.Future[Any]", loop: asyncio.AbstractEventLoop) -> None:
+    """Register *future* until it is done; the callback runs at once if it already is."""
+    prune_closed_loop_dispatches(_CROSS_THREAD_WRITES, _CROSS_THREAD_LOCK)
+    with _CROSS_THREAD_LOCK:
+        _CROSS_THREAD_WRITES[future] = loop
+
+    def _forget(done: "concurrent.futures.Future[Any]") -> None:
+        with _CROSS_THREAD_LOCK:
+            _CROSS_THREAD_WRITES.pop(done, None)
+
+    future.add_done_callback(_forget)
+
+
+def _hand_to_loop(event: AuditEvent) -> bool:
+    """Hand the write to the remembered serving loop from a thread without one."""
+    loop = _LOOP
+    future = fire_and_forget_threadsafe(record(event), name=AUDIT_TASK_NAME, loop=loop)
+    if future is None or loop is None:
+        return False
+    _track_cross_thread(future, loop)
+    return True
+
+
+def pending_audit_loops() -> set[asyncio.AbstractEventLoop]:
+    """Loops that own an in-flight audit write, background or handed over from another thread."""
+    loops = {t.get_loop() for t in pending_background_tasks() if t.get_name() == AUDIT_TASK_NAME and not t.done()}
+    prune_closed_loop_dispatches(_CROSS_THREAD_WRITES, _CROSS_THREAD_LOCK)
+    with _CROSS_THREAD_LOCK:
+        loops.update(loop for future, loop in _CROSS_THREAD_WRITES.items() if not future.done())
+    return loops
+
+
+def pending_cross_thread_write_futures() -> frozenset["concurrent.futures.Future[Any]"]:
+    """The handed-over writes still unfinished, by identity (the leak guard cannot see these tasks)."""
+    prune_closed_loop_dispatches(_CROSS_THREAD_WRITES, _CROSS_THREAD_LOCK)
+    with _CROSS_THREAD_LOCK:
+        return frozenset(future for future in _CROSS_THREAD_WRITES if not future.done())
+
+
+def pending_cross_thread_writes() -> int:
+    """How many handed-over writes are still unfinished."""
+    return len(pending_cross_thread_write_futures())
+
+
 def emit(event: AuditEvent) -> bool:
     """Schedule :func:`record` without waiting; safe from any thread.
 
@@ -176,9 +236,38 @@ def emit(event: AuditEvent) -> bool:
     -- was recorded as a COMPLIANCE event whose action was the event's repr.
     """
     if _remember_loop() is None:
-        return fire_and_forget_threadsafe(record(event), name="audit", loop=_LOOP) is not None
-    run_redis_write(record(event), label="audit")
+        return _hand_to_loop(event)
+    run_redis_write(record(event), label=AUDIT_TASK_NAME)
     return True
+
+
+def _pending_writes(loop: asyncio.AbstractEventLoop) -> list["asyncio.Future[Any]"]:
+    """Audit writes still in flight on *loop* (background or cross-thread), never the task that is asking."""
+    me = asyncio.current_task()
+    writes: list[asyncio.Future[Any]] = [
+        task
+        for task in pending_background_tasks()
+        if task.get_name() == AUDIT_TASK_NAME and not task.done() and task.get_loop() is loop and task is not me
+    ]
+    with _CROSS_THREAD_LOCK:
+        handed = [f for f, owner in _CROSS_THREAD_WRITES.items() if owner is loop and not f.done()]
+    return writes + [asyncio.wrap_future(f, loop=loop) for f in handed]
+
+
+async def drain(timeout: float = AUDIT_DURABLE_TIMEOUT_SECONDS) -> None:
+    """Wait until the background audit writes started on the running loop have finished (#23031).
+
+    :func:`emit` and :func:`record_committed` return before the Redis projection and the threat
+    analysis land, so a caller that must not leave work behind -- a test that exercises audited
+    code (the testkit hook), and the shutdown flush once wired (tracked in #23031) -- awaits this.
+    Writes started while draining are awaited too. It never
+    raises and never cancels: a write's own failure is already logged and counted by :func:`record`,
+    and one still running after *timeout* seconds is left to run.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while (pending := _pending_writes(loop)) and (left := deadline - loop.time()) > 0:
+        await asyncio.wait(pending, timeout=left)
 
 
 # ---------------------------------------------------------------------------
