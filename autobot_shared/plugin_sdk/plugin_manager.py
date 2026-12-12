@@ -22,7 +22,7 @@ from .base import PluginManifest, PluginRegistry, PluginStatus
 from .enable_gate import EnableGate
 from .hooks import HookRegistry
 from .lifecycle import enable_attributed
-from .loader import PluginLoader, validate_config_against_schema
+from .loader import PluginLoader, validate_plugin_config
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +107,7 @@ class PluginManager:
         try:
             config = await asyncio.wait_for(self._config_provider(manifest.name), CONFIG_LOOKUP_TIMEOUT_S)
             if config and manifest.config_schema:
-                validate_config_against_schema(manifest.name, config, manifest.config_schema)
+                validate_plugin_config(manifest.name, config, manifest.config_schema)
             return config
         except Exception as exc:
             logger.warning(

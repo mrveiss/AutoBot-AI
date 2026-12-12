@@ -59,7 +59,7 @@ def test_schema_validation_still_actually_works_on_first_use() -> None:
     jsonschema and produces real results, not a silently-broken no-op."""
     script = (
         "import sys\n"
-        "from autobot_shared.plugin_sdk.loader import _validate_config_schema, validate_config_against_schema\n"
+        "from autobot_shared.plugin_sdk.loader import _validate_config_schema, _validate_config_against_schema\n"
         "from autobot_shared.plugin_sdk.base import PluginLoadError\n"
         "_validate_config_schema('p', {'type': 'object', 'properties': {'x': {'type': 'string'}}})\n"
         "assert 'jsonschema' in sys.modules\n"
@@ -69,7 +69,7 @@ def test_schema_validation_still_actually_works_on_first_use() -> None:
         "except PluginLoadError:\n"
         "    pass\n"
         "try:\n"
-        "    validate_config_against_schema('p', {'x': 5}, {'type': 'object', 'properties': {'x': {'type': 'string'}}})\n"
+        "    _validate_config_against_schema('p', {'x': 5}, {'type': 'object', 'properties': {'x': {'type': 'string'}}})\n"
         "    raise SystemExit('expected PluginLoadError for a non-conforming config')\n"
         "except PluginLoadError:\n"
         "    pass\n"
