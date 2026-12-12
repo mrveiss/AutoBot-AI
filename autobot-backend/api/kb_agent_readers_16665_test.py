@@ -63,7 +63,7 @@ def _retrieval_agent():
 
 
 def _request(user_id):
-    return SimpleNamespace(payload={"query": "q", "top_k": 5, "min_score": 0.0}, metadata={"user_id": user_id})
+    return SimpleNamespace(payload={"query": "q", "top_k": 5, "min_score": 0.0}, metadata={}, user_id=user_id)
 
 
 @pytest.mark.asyncio
@@ -145,3 +145,16 @@ async def test_kb_search_task_reads_as_the_triggering_user_and_denies_without_on
     assert PRIVATE_A in text_of(await run({"user_id": "alice"}))
     assert PRIVATE_A not in text_of(await run({"user_id": "bob"}))
     assert PRIVATE_A not in text_of(await run({}))
+
+
+def test_a_wire_set_metadata_user_is_not_a_verified_user():
+    """#19815: ``metadata.user_id`` is forgeable on the wire; only the producer-only field names a user."""
+    from agents.base_agent_types import deserialize_agent_request, serialize_agent_request
+    from agents.request_user import request_user_id
+
+    sent = deserialize_agent_request(
+        '{"request_id": "r", "agent_type": "a", "action": "x", "payload": {}, '
+        '"metadata": {"user_id": "alice"}, "user_id": "alice"}'
+    )
+    assert request_user_id(sent) is None
+    assert "user_id" not in serialize_agent_request(sent)
