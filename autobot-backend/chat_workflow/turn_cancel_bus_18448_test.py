@@ -40,7 +40,9 @@ async def _no_local_turn(_session_id, _reason):
 async def _running_turn(monkeypatch, session_id):
     fake = _FakeGraph()
     monkeypatch.setattr(graph_module, "get_compiled_graph", AsyncMock(return_value=fake))
-    stream = ChatWorkflowManager()._process_via_graph(session_id, "hi", {})
+    mgr = ChatWorkflowManager()
+    mgr._persist_workflow_messages = AsyncMock()  # #22018: the unfinished turn's record is not under test here
+    stream = mgr._process_via_graph(session_id, "hi", {})
     await stream.__anext__()
     await asyncio.wait_for(fake.llm_started.wait(), 2)
     return fake, stream
