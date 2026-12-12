@@ -1036,9 +1036,9 @@ def _decode_images_for_matching(screen_b64: str, template_b64: str) -> tuple:
     screen_array = np.frombuffer(screen_data, dtype=np.uint8)
     template_array = np.frombuffer(template_data, dtype=np.uint8)
 
-    screen_img = cv2.imdecode(screen_array, cv2.IMREAD_COLOR)
-    template_img = cv2.imdecode(template_array, cv2.IMREAD_COLOR)
-    return screen_img, template_img
+    decoded = (cv2.imdecode(arr, cv2.IMREAD_COLOR) for arr in (screen_array, template_array))
+    # opencv 5.1 returns an empty array, not None, for a failed decode (#22721)
+    return tuple(None if img is None or img.size == 0 else img for img in decoded)
 
 
 def _build_match_result(max_val: float, max_loc: tuple, template_img, threshold: float) -> Dict[str, object]:
