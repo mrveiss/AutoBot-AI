@@ -32091,7 +32091,7 @@ export interface paths {
         put?: never;
         /**
          * Send an Outlook message
-         * @description Send a message, after the egress governance gate (#14270).
+         * @description Send a message; the integration runs the egress governance gate (#14270, #21867).
          */
         post: operations["send_email_api_integrations_microsoft365_messages_post"];
         delete?: never;
