@@ -156,6 +156,18 @@ def test_package_import_does_not_import_llm_shared_or_llc_kb() -> None:
     assert_import_leaks_nothing("import llc.scheduler", _BLOCKED_PREFIXES)
 
 
+def test_run_status_does_not_import_the_stalled_run_sweep() -> None:
+    """``run_status`` imports alone, without the sweep's celery task module (#19642).
+
+    It shares the stall deadline with the sweep through ``run_liveness``; importing the
+    sweep itself would pull in ``workspace_lease`` and the task machinery per claim.
+    """
+    assert_import_leaks_nothing(
+        "import llc.scheduler.run_status",
+        ("llc.scheduler.stalled_run_sweep", "llc.services.workspace_lease"),
+    )
+
+
 def test_package_import_does_not_import_the_scheduler_classes(isolated_llc_scheduler) -> None:
     """Package import must pull in the two task modules and nothing else."""
     import llc.scheduler  # noqa: F401

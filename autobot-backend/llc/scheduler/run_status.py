@@ -19,7 +19,8 @@ from models.agent_org import AgentOrgNode
 
 from ..models.enums import LLCRunStatus
 from ..models.heartbeat_run import LLCHeartbeatRun
-from .stalled_run_sweep import run_age_anchor, stall_cutoff
+from ..services.run_checkouts import ReleaseWhy, drop_released_fences, release_checkouts_for_run
+from .run_liveness import run_age_anchor, stall_cutoff
 
 logger = get_logger(__name__)
 
@@ -29,6 +30,12 @@ ACTIVE_RUN_STATUSES = (LLCRunStatus.QUEUED.value, LLCRunStatus.RUNNING.value)
 
 #: Written to a run that lost the claim to another RUNNING run of the same agent.
 SUPERSEDED_REASON = "superseded: the agent already has a RUNNING run (#19582)"
+
+#: Why and by whom a superseded run's checkouts are released: the system, returning the items to the queue.
+_SUPERSEDED_RELEASE = ReleaseWhy(reason=LLCRunStatus.SKIPPED.value, source="run_superseded")
+
+#: Written to a run refused because its agent has no ``agent_org_nodes`` row to lock (#19642).
+NO_ORG_NODE_REASON = "the agent has no org-node row; the run was not claimed"
 
 
 class RunSuperseded(Exception):
@@ -90,7 +97,7 @@ def _claim_running(run_id: UUID) -> Any:
     )
 
 
-async def _lock_agent(session: AsyncSession, agent_id: str) -> None:
+async def _lock_agent(session: AsyncSession, agent_id: str) -> bool:
     """Row-lock the agent's ``agent_org_nodes`` row until this transaction ends.
 
     Serializes claims per agent (#19582 review). Without it, two claims for
@@ -99,28 +106,55 @@ async def _lock_agent(session: AsyncSession, agent_id: str) -> None:
     it, the second claim waits for the first to commit, and its UPDATE -- a new
     statement, so a new snapshot -- sees that RUNNING row. SQLite renders no
     ``FOR UPDATE``; it serializes writers on the database lock instead.
+
+    Returns whether a row was locked: ``False`` means the agent has none (#19642).
     """
-    await session.execute(
+    locked = await session.execute(
         select(AgentOrgNode.id).where(AgentOrgNode.agent_id == agent_id).order_by(AgentOrgNode.id).with_for_update()
     )
+    return locked.first() is not None
+
+
+async def _refusal_reason(session: AsyncSession, run_id: UUID, agent_id: str) -> Optional[str]:
+    """Why the claim was refused (``None`` if it was taken); the caller commits."""
+    if not await _lock_agent(session, agent_id):
+        if agent_id:
+            logger.warning("Run %s of agent %r not claimed: the agent has no org-node row to lock", run_id, agent_id)
+        else:
+            logger.warning("Run %s not claimed: run row missing, so there is no agent to lock", run_id)
+        return NO_ORG_NODE_REASON
+    claimed = await session.execute(_claim_running(run_id))
+    return None if claimed.rowcount != 0 else SUPERSEDED_REASON
 
 
 async def claim_running(session: AsyncSession, run_id: UUID, agent_id: str) -> bool:
-    """Take the per-agent RUNNING claim for *run_id* in *session*; the caller commits."""
-    await _lock_agent(session, agent_id)
-    claimed = await session.execute(_claim_running(run_id))
-    return claimed.rowcount != 0
+    """Take the per-agent RUNNING claim for *run_id* in *session*; the caller commits.
+
+    ``False`` when the agent has no ``agent_org_nodes`` row (#19642): there is nothing
+    to serialize on, so the claim is refused rather than taken unserialized -- a run of
+    an agent that is not in the org does not start.
+    """
+    return await _refusal_reason(session, run_id, agent_id) is None
 
 
-async def _mark_superseded(session: AsyncSession, run_id: UUID) -> None:
-    """Close out a run that lost the claim as SKIPPED, with the reason on the row."""
-    await session.execute(
-        update(LLCHeartbeatRun)
-        .where(LLCHeartbeatRun.id == run_id)
-        .values(status=LLCRunStatus.SKIPPED.value, finished_at=datetime.now(tz=timezone.utc), error=SUPERSEDED_REASON)
-    )
+async def _mark_superseded(session: AsyncSession, run_id: UUID, reason: str) -> None:
+    """Close out a run that lost the claim as SKIPPED, with *reason* on the row.
+
+    A claim may already have stamped this run on work items (``live_run_id`` falls back to a QUEUED run), and a
+    SKIPPED run is never swept, so its checkouts are released here through the one shared release, in the same
+    transaction as the status write; the fences are dropped after the commit (#21476).
+    """
+    run = await session.get(LLCHeartbeatRun, run_id)
+    if run is None:
+        logger.warning("Run %s: superseded run row missing; nothing to release", run_id)
+        return
+    run.status = LLCRunStatus.SKIPPED.value
+    run.finished_at = datetime.now(tz=timezone.utc)
+    run.error = reason
+    released = await release_checkouts_for_run(session, run, _SUPERSEDED_RELEASE)
     await session.commit()
-    logger.info("Run %s not started: %s", run_id, SUPERSEDED_REASON)
+    await drop_released_fences(released)
+    logger.info("Run %s not started: %s (released %d checkout(s))", run_id, reason, len(released))
 
 
 async def mark_running(factory: Any, run_id: UUID) -> Optional[int]:
@@ -156,9 +190,10 @@ async def _claim_or_supersede(session: AsyncSession, run_id: UUID) -> int:
         select(LLCHeartbeatRun.retry_count, LLCHeartbeatRun.agent_id).where(LLCHeartbeatRun.id == run_id)
     )
     row = result.first()
-    if not await claim_running(session, run_id, row.agent_id if row else ""):
-        await _mark_superseded(session, run_id)
-        raise RunSuperseded(SUPERSEDED_REASON)
+    reason = await _refusal_reason(session, run_id, row.agent_id if row else "")
+    if reason is not None:
+        await _mark_superseded(session, run_id, reason)
+        raise RunSuperseded(reason)
     return (row.retry_count if row else 0) or 0
 
 

@@ -22,12 +22,12 @@ from unittest.mock import patch
 
 import pytest
 
-from llc.models.enums import LLCRunStatus
+from llc.models.enums import LLCRunStatus, WorkItemStatus
 from llc.models.heartbeat_run import LLCHeartbeatRun
 from llc.models.work_item import LLCWorkItem
 from llc.scheduler import stalled_run_sweep
 from llc.scheduler.heartbeat_scheduler import LLCHeartbeatScheduler
-from llc.scheduler.run_status import RunSuperseded, mark_running
+from llc.scheduler.run_status import NO_ORG_NODE_REASON, SUPERSEDED_REASON, RunSuperseded, mark_running
 from llc.tests import test_event_wakes_19582 as base
 from llc.tests.test_event_wakes_19582 import _COMPANY, _agent, _assign, _item, _runs, _update_assignee
 from models.agent_org import AgentOrgNode
@@ -92,11 +92,55 @@ async def test_only_a_live_running_run_supersedes_a_new_run(
         with pytest.raises(RunSuperseded):
             await mark_running(factory, new)
         expected = LLCRunStatus.SKIPPED.value
+        async with factory() as session:
+            assert (await session.get(LLCHeartbeatRun, new)).error == SUPERSEDED_REASON
     else:
         assert await mark_running(factory, new) == 0
         expected = LLCRunStatus.RUNNING.value
     async with factory() as session:
         assert (await session.get(LLCHeartbeatRun, new)).status == expected
+
+
+async def test_an_agent_with_no_org_node_row_is_refused_the_claim(factory, caplog) -> None:  # noqa: ANN001
+    """#19642: nothing to row-lock means the claim is refused, loudly, not taken unserialized."""
+    ghost = AgentOrgNode(id=uuid.uuid4(), agent_id="ghost-agent", name="Ghost", company_id=_COMPANY)  # never added
+    run_id = await _queued_run(factory, ghost)
+    with caplog.at_level("WARNING"), pytest.raises(RunSuperseded):
+        await mark_running(factory, run_id)
+    assert "ghost-agent" in caplog.text and str(run_id) in caplog.text
+    async with factory() as session:
+        row = await session.get(LLCHeartbeatRun, run_id)
+    assert row.status == LLCRunStatus.SKIPPED.value and row.error == NO_ORG_NODE_REASON
+
+
+async def test_a_superseded_run_with_no_row_still_raises_run_superseded(factory, caplog) -> None:  # noqa: ANN001
+    """#21476: a missing run row keeps the old behaviour -- RunSuperseded, not the failure path."""
+    missing = uuid.uuid4()
+    with (
+        caplog.at_level("WARNING"),
+        patch("llc.scheduler.run_status._mark_failed") as failed,
+        pytest.raises(RunSuperseded),
+    ):
+        await mark_running(factory, missing)
+    failed.assert_not_called()
+    assert str(missing) in caplog.text and "superseded run row missing; nothing to release" in caplog.text
+
+
+async def test_a_superseded_run_releases_the_checkouts_it_was_stamped_with(factory) -> None:  # noqa: ANN001
+    """#21476: a SKIPPED run is never swept, so the item it holds must go back to the queue with it."""
+    node = await _agent(factory)
+    await _old_run(factory, node, LLCRunStatus.RUNNING.value, _FRESH)
+    queued = await _queued_run(factory, node)
+    item_id = await _item(factory, assignee=str(node.id))
+    async with factory() as session:
+        item = await session.get(LLCWorkItem, item_id)
+        item.status, item.checkout_run_id = WorkItemStatus.IN_PROGRESS, str(queued)
+        await session.commit()
+    with pytest.raises(RunSuperseded):
+        await mark_running(factory, queued)
+    async with factory() as session:
+        item = await session.get(LLCWorkItem, item_id)
+    assert item.checkout_run_id is None and item.status == WorkItemStatus.READY
 
 
 # -- MEDIUM 1 + 2: a wake that cannot start never fails the user's write ------------------
