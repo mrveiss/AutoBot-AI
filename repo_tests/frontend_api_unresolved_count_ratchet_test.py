@@ -71,7 +71,8 @@ def raised_unresolved(root: Path, sha: str | None = None) -> dict[str, tuple[int
 
 def test_the_unresolved_count_was_not_raised_against_the_base() -> None:
     now = head_counts(repo_root())
-    assert set(now) == set(_COUNT_FILES) and all(n > 0 for n in now.values()), now  # known positive: it read both
+    # Reach, not findings: both specs were read and declare the constant (head_counts asserts each); 0 is a valid count.
+    assert set(now) == set(_COUNT_FILES), now
     raised = raised_unresolved(repo_root())
     assert not raised, (
         f"UNRESOLVED_COUNT rose against the base (base, now): {raised}. Wire the new call to a served route or "

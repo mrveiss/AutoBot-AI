@@ -332,7 +332,7 @@ def test_dump_slm_openapi_strips_prose_with_the_shared_function(tmp_path, monkey
     assert dumped["paths"]["/api/foo"]["get"] == {"x-k": "kept"}
     assert dumped["components"]["schemas"]["Foo"] == {"properties": {"description": {}}}  # a field NAMED description
     shared = sys.modules["autobot_shared.openapi_schema"]  # loaded by the audit module itself
-    assert audit.strip_prose is shared.strip_prose, "a second copy of the strip function"
+    assert audit.publishable_spec is shared.publishable_spec, "a second copy of the publication function"
 
 
 # ------------------------------------------- trailing template placeholder ----

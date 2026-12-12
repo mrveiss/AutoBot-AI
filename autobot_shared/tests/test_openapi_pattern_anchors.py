@@ -99,6 +99,22 @@ def test_an_uncompilable_pattern_refuses_the_dump():
         publishable_spec(spec)
 
 
+def test_a_pattern_key_inside_caller_data_is_not_judged_as_a_constraint():
+    """A ``default``/``example`` value or ``x-*`` extension holding ``{"pattern": "["}`` is data (#22742 review)."""
+    spec = {
+        "schemas": {
+            "S": {
+                "default": {"pattern": "["},
+                "example": {"pattern": "^(a\\z"},
+                "x-meta": {"pattern": "("},
+                "properties": {"p": {"type": "string", "pattern": "^ok$"}},
+            }
+        }
+    }
+    assert pattern_defects(spec) == []
+    assert publishable_spec(spec)["schemas"]["S"]["default"] == {"pattern": "["}  # data passes through unchanged
+
+
 def test_a_clean_spec_is_published_with_its_patterns_intact():
     spec = {"paths": {"/a": {"get": {"summary": "prose", "parameters": [{"schema": {"pattern": "^[a-z]+$"}}]}}}}
     assert publishable_spec(spec) == {"paths": {"/a": {"get": {"parameters": [{"schema": {"pattern": "^[a-z]+$"}}]}}}}

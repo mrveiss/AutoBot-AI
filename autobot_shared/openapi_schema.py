@@ -122,9 +122,15 @@ def strip_prose(node: Any) -> Any:
 
 
 def iter_patterns(node: Any, path: str = "$") -> Iterator[tuple[str, str]]:
-    """Yield ``(json_path, pattern)`` for every string-valued ``pattern`` keyword in *node*."""
+    """Yield ``(json_path, pattern)`` for every string-valued ``pattern`` schema keyword in *node*.
+
+    Caller data under ``default``/``example``/``enum``/``const`` and every ``x-*`` extension is opaque
+    (the ``strip_prose`` rule): a ``{"pattern": ...}`` inside a default value is data, not a constraint.
+    """
     if isinstance(node, dict):
         for key, value in node.items():
+            if key in _OPAQUE_KEYS or key.startswith("x-"):
+                continue
             if key == "pattern" and isinstance(value, str):
                 yield f"{path}.{key}", value
             else:
