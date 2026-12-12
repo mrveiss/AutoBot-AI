@@ -4516,7 +4516,7 @@
       "llm": "Read-only here: this is a combined view of the LLM settings. Change them in the LLM settings view.",
       "logLevels": "Read-only: the backend computes log levels, so a change made here would not be kept.",
       "openEditor": "Open LLM settings",
-      "serverHost": "Read-only: the backend computes the server host, so a change made here would not be kept."
+      "serverHost": "Read-only: this is the reported host, and the backend keeps the stored bind setting on save, so a change made here would not be kept."
     },
     "reload": "Reload",
     "save": "Save section",

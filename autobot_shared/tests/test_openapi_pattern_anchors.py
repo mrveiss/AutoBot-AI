@@ -115,6 +115,16 @@ def test_a_pattern_key_inside_caller_data_is_not_judged_as_a_constraint():
     assert publishable_spec(spec)["schemas"]["S"]["default"] == {"pattern": "["}  # data passes through unchanged
 
 
+@pytest.mark.parametrize("name", ["default", "example", "examples", "enum", "const", "x-trace"])
+def test_a_property_named_like_an_opaque_keyword_is_still_a_schema(name):
+    """Under ``properties`` the key is a NAME: its uncompilable ``pattern`` is a real constraint (#22742 review)."""
+    spec = {"schemas": {"S": {"properties": {name: {"type": "string", "pattern": "["}}}}}
+    defects = pattern_defects(spec)
+    assert len(defects) == 1 and f"properties.{name}.pattern" in defects[0]
+    with pytest.raises(ValueError):
+        publishable_spec(spec)
+
+
 def test_a_clean_spec_is_published_with_its_patterns_intact():
     spec = {"paths": {"/a": {"get": {"summary": "prose", "parameters": [{"schema": {"pattern": "^[a-z]+$"}}]}}}}
     assert publishable_spec(spec) == {"paths": {"/a": {"get": {"parameters": [{"schema": {"pattern": "^[a-z]+$"}}]}}}}

@@ -124,8 +124,10 @@ def strip_prose(node: Any) -> Any:
 def iter_patterns(node: Any, path: str = "$") -> Iterator[tuple[str, str]]:
     """Yield ``(json_path, pattern)`` for every string-valued ``pattern`` schema keyword in *node*.
 
-    Caller data under ``default``/``example``/``enum``/``const`` and every ``x-*`` extension is opaque
-    (the ``strip_prose`` rule): a ``{"pattern": ...}`` inside a default value is data, not a constraint.
+    Caller data under the ``default``/``example``/``enum``/``const`` keywords and every ``x-*`` extension is
+    opaque (the ``strip_prose`` rule): a ``{"pattern": ...}`` inside a default value is data, not a constraint.
+    Under a named map (``properties`` and the rest of ``_NAMED_MAPS``) the keys are names, not keywords, so each
+    child is walked as a schema: a property called ``example`` or ``default`` is still judged.
     """
     if isinstance(node, dict):
         for key, value in node.items():
@@ -133,6 +135,9 @@ def iter_patterns(node: Any, path: str = "$") -> Iterator[tuple[str, str]]:
                 continue
             if key == "pattern" and isinstance(value, str):
                 yield f"{path}.{key}", value
+            elif key in _NAMED_MAPS and isinstance(value, dict):
+                for name, child in value.items():
+                    yield from iter_patterns(child, f"{path}.{key}.{name}")
             else:
                 yield from iter_patterns(value, f"{path}.{key}")
     elif isinstance(node, list):

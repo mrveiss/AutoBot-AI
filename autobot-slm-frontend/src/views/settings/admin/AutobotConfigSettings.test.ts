@@ -148,16 +148,19 @@ describe('AutobotConfigSettings', () => {
     expect(wrapper.find('[data-test="readonly-link-server_host"]').exists()).toBe(false)
   })
 
-  it('never sends a read-only field, even when the draft differs from the baseline', async () => {
+  it('never sends a read-only field, even when the draft of one was changed', async () => {
     const wrapper = await mountView()
+    // The read-only editors do not exist in the DOM, so change the drafts the way a stale editor would.
+    const vm = wrapper.vm as unknown as { drafts: Record<string, Record<string, unknown>> }
+    vm.drafts.backend.llm = { unified: { provider: 'changed' } }
+    vm.drafts.backend.server_host = 'changed.example'
+    vm.drafts.logging.log_levels = { root: 'DEBUG' }
     await wrapper.find('[data-test="section-backend"] textarea').setValue('["http://b.example"]')
     await wrapper.find('[data-test="save-backend"]').trigger('click')
+    await wrapper.find('[data-test="save-logging"]').trigger('click')
     await flushPromises()
+    expect(api.updateSettings).toHaveBeenCalledTimes(1)
     expect(api.updateSettings).toHaveBeenCalledWith({ backend: { cors_origins: ['http://b.example'] } })
-    for (const [path] of Object.entries(READ_ONLY_FIELDS)) {
-      const [section, field] = path.split('.')
-      for (const call of api.updateSettings.mock.calls) expect(call[0][section]?.[field]).toBeUndefined()
-    }
   })
 
   it('keeps a section save disabled until its own request settles, and sends no duplicate', async () => {

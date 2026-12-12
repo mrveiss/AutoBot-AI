@@ -49,11 +49,13 @@ export const READ_ONLY_FIELDS: Readonly<Record<string, ReadOnlyField>> = {
     linkTo: { name: 'settings-admin-llm' },
   },
   'backend.server_host': {
-    reason: 'computed by the backend on load and dropped on save (config_service / config_save_normalize)',
+    reason:
+      'the reported dial host, not the bind setting: on save the backend restores the value stored in ' +
+      'config.yaml (config_service._keep_persisted_bind_host), so an edit would be discarded',
     noteKey: 'autobotConfigSettings.readOnly.serverHost',
   },
   'logging.log_levels': {
-    reason: 'computed by the backend on load and dropped on save (config_service / config_save_normalize)',
+    reason: 'generated at runtime and dropped on save (config_save_normalize.normalize_logging_for_save)',
     noteKey: 'autobotConfigSettings.readOnly.logLevels',
   },
 }

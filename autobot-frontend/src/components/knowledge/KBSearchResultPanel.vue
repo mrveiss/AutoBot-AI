@@ -142,19 +142,26 @@ const titleOf = (r: SearchResult) =>
 const snippetOf = (r: SearchResult) =>
   highlightSnippet(r.highlights?.[0] ?? r.document?.content?.substring(0, 200) ?? '', props.query)
 
+/** Empty the viewer and drop any load still in flight, so a late answer cannot refill it. */
+function resetViewer(): void {
+  contentRequest++
+  loadingDoc.value = false
+  viewerContent.value = ''
+}
+
 watch(
   () => props.results,
   () => {
     selectedIndex.value = -1
     openedSimilar.value = null
-    viewerContent.value = ''
+    resetViewer()
   },
 )
 
 watch(selectedIndex, async (idx) => {
   openedSimilar.value = null
   if (idx < 0) {
-    viewerContent.value = ''
+    resetViewer()
     return
   }
   const result = props.results[idx]
@@ -170,8 +177,8 @@ function handleKeydown(event: KeyboardEvent): void {
   if (event.key === 'Enter' && event.target instanceof HTMLButtonElement) return
   const last = props.results.length - 1
   const moves: Record<string, () => void> = {
-    ArrowDown: () => (selectedIndex.value = Math.min(selectedIndex.value + 1, last)),
-    ArrowUp: () => (selectedIndex.value = Math.max(selectedIndex.value - 1, 0)),
+    ArrowDown: () => moveTo(Math.min(selectedIndex.value + 1, last)),
+    ArrowUp: () => moveTo(Math.max(selectedIndex.value - 1, 0)),
     Enter: openSelected,
     Escape: () => emit('close'),
   }
@@ -193,8 +200,24 @@ async function openSimilar(hit: SearchResult): Promise<void> {
   await loadDocumentContent(hit.document)
 }
 
+/**
+ * Select a ranked hit. When the index does not change (re-click, or an arrow at either end) the
+ * selectedIndex watcher does not run, so a similar document shown meanwhile is replaced here.
+ */
+function moveTo(index: number): void {
+  if (index !== selectedIndex.value) {
+    selectedIndex.value = index
+    return
+  }
+  const result = props.results[index]
+  if (!openedSimilar.value || !result?.document) return
+  openedSimilar.value = null
+  resetViewer()
+  void loadDocumentContent(result.document)
+}
+
 function selectResult(index: number): void {
-  selectedIndex.value = index
+  moveTo(index)
   nextTick(() => panelRef.value?.focus())
 }
 
