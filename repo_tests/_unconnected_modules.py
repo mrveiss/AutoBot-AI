@@ -15,7 +15,9 @@ the dotted name, relative imports included.
 WHAT A CALLER IS
 ----------------
 * another production ``.py`` file that imports the module (``import a.b``, ``from a import b``,
-  ``from a.b import x``, relative forms resolved against the importer's package) or names it as a
+  ``from a.b import x``, relative forms resolved against the importer's package; in a script directory
+  -- one whose name is not an identifier, such as ``auto-tools`` -- a bare ``import b`` or ``from b import x``
+  names the sibling ``b.py``, because ``python script.py`` puts that directory on ``sys.path``) or names it as a
   dotted string (``importlib.import_module("a.b")``, the router registry's string entries);
 * a production non-Python file (shell, YAML, systemd unit, Jinja, TOML, Dockerfile, Makefile)
   that names the dotted module (``python -m a.b``, ``uvicorn a.b:app``, a celery ``include``) or
@@ -106,8 +108,26 @@ def _statements(text: str):
         yield stripped
 
 
+def _is_script_dir(rel: str) -> bool:
+    """True when *rel* sits in a dashed directory, which cannot be a package: its scripts import siblings bare."""
+    parent = rel.split("/")[-2] if rel.count("/") else ""
+    return bool(parent) and not parent.isidentifier()
+
+
+def _with_sibling_names(rel: str, refs: set[str]) -> set[str]:
+    """*refs* plus each as a sibling of *rel*: ``import b`` in ``d/a.py`` also names ``d.b`` (script dirs only)."""
+    prefix = ".".join(_package_parts(rel))
+    if not prefix or not _is_script_dir(rel):
+        return refs
+    return refs | {f"{prefix}.{ref}" for ref in refs}
+
+
 def import_refs(rel: str, text: str) -> set[str]:
     """Every dotted module name *text* (the source of *rel*) imports or names."""
+    return _with_sibling_names(rel, _direct_refs(rel, text))
+
+
+def _direct_refs(rel: str, text: str) -> set[str]:
     refs: set[str] = set()
     pkg = _package_parts(rel)
     for stmt in _statements(text):

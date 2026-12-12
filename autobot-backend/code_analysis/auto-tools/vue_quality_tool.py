@@ -14,6 +14,10 @@ Author: AutoBot Code Analysis Suite
 Date: 2025-08-12
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
 import json
 import logging
 import re

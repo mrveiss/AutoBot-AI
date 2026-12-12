@@ -45,6 +45,7 @@ __all__ = [
     "apirouter_prefix",
     "include_router_prefixes",
     "module_included_router_files",
+    "imported_module_file",
     "RELATIVE_ROUTER_IMPORT_RE",
     "ROUTER_CONFIG_ENTRY_RE",
     "ROUTER_IMPORT_ALIAS_RE",
@@ -308,6 +309,24 @@ def resolve_registry_target_prefixes(backend_dir: Path, entries: Iterable[Tuple[
     return {**nested, **targets}
 
 
+def imported_module_file(backend_dir: Path, importer: Path, module_path: str) -> Path:
+    """The ``.py`` file *importer* names by ``from <module_path> import ...``.
+
+    An absolute path is read from *backend_dir*; a relative one (``.read_routes``, ``..pkg.x``) from
+    *importer*'s package, one leading dot per level, as Python resolves it. Reading a relative path
+    from *backend_dir* named no file, so a router a module includes through ``from .x import router``
+    was served but never seen as mounted.
+    """
+    dots = len(module_path) - len(module_path.lstrip("."))
+    if not dots:
+        return backend_dir.joinpath(*module_path.split(".")).with_suffix(".py")
+    base = importer.parent
+    for _ in range(dots - 1):
+        base = base.parent
+    rest = module_path[dots:]
+    return base.joinpath(*rest.split(".")).with_suffix(".py") if rest else base / "__init__.py"
+
+
 def module_included_router_files(
     backend_dir: Path, module_file: Path, mount_prefix: str, _seen: frozenset[Path] = frozenset()
 ) -> Dict[Path, List[str]]:
@@ -335,7 +354,7 @@ def module_included_router_files(
 
     files: Dict[Path, List[str]] = {}
     for module_path, alias in ROUTER_IMPORT_ALIAS_RE.findall(source):
-        child = backend_dir.joinpath(*module_path.split(".")).with_suffix(".py")
+        child = imported_module_file(backend_dir, module_file, module_path)
         if alias not in mounted or child in seen or not child.is_file():
             continue
         for inc_prefix in mount_prefixes.get(alias, [""]):

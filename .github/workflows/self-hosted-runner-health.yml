@@ -61,6 +61,12 @@ permissions:
   contents: read
   actions: read
 
+# #22981: only push runs share a group, so a newer push to main cancels the superseded main-push run; schedule and
+# dispatch runs get a group of their own (the run id) and are never cancelled by a push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
 jobs:
   check:
     # ubuntu-latest, never the self-hosted pool: a runner-outage detector that

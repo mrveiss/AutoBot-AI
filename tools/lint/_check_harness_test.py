@@ -157,3 +157,66 @@ def test_tracked_modes_raises_on_an_empty_listing(repo: Path) -> None:
 def test_tracked_modes_ignores_an_inherited_git_dir(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_DIR", str(repo / "nowhere"))
     assert tracked_modes(repo, "*.sh")
+
+
+def _bad_lines(path: Path, root: Path) -> list[str]:
+    return [
+        f"{path.name}:{n}" for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) if "BAD" in line
+    ]
+
+
+def test_rel_posix_is_repo_relative_inside_and_as_given_outside(tmp_path: Path) -> None:
+    inside = tmp_path / "pkg" / "m.py"
+    inside.parent.mkdir()
+    inside.write_text("", encoding="utf-8")
+    assert harness.rel_posix(inside, tmp_path.resolve()) == "pkg/m.py"
+    assert harness.rel_posix(Path("/elsewhere/m.py"), tmp_path.resolve()) == "/elsewhere/m.py"
+
+
+def test_hit_findings_joins_label_parts_with_an_em_dash(tmp_path: Path) -> None:
+    path = tmp_path / "m.py"
+    assert harness.hit_findings("h", path, tmp_path.resolve(), [(3, "P1", "msg")]) == ["[h] m.py:3: P1 \u2014 msg"]
+    assert harness.hit_findings("h", path, tmp_path.resolve(), [(4, "only")]) == ["[h] m.py:4: only"]
+
+
+def test_hit_findings_shows_a_path_outside_the_repo_as_given(tmp_path: Path) -> None:
+    outside = Path("/elsewhere/m.py")
+    assert harness.hit_findings("h", outside, tmp_path.resolve(), [(3, "P1", "msg")]) == [
+        "[h] /elsewhere/m.py:3: P1 \u2014 msg"
+    ]
+
+
+def test_collect_python_counts_reached_files_and_flattens_findings(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.py"
+    bad.write_text("x = 1\nBAD\n", encoding="utf-8")
+    clean = tmp_path / "clean.py"
+    clean.write_text("x = 1\n", encoding="utf-8")
+    assert harness.collect_python([str(bad), str(clean)], tmp_path, _bad_lines) == (2, ["bad.py:2"])
+
+
+def test_run_hit_hook_maps_hits_to_exit_codes_and_log_lines(repo: Path, caplog: pytest.LogCaptureFixture) -> None:
+    anchor = repo / "tools" / "lint" / "x.py"
+    bad = repo / "bad.py"
+    bad.write_text("BAD\n", encoding="utf-8")
+    clean = repo / "clean.py"
+    clean.write_text("ok\n", encoding="utf-8")
+
+    def scan(path: Path, root: Path) -> list[tuple[int, str]]:
+        return [(1, "found")] if "BAD" in path.read_text(encoding="utf-8") else []
+
+    def run(target: Path) -> int:
+        return harness.run_hit_hook("probe-hook", scan, [str(target)], anchor=anchor, summary=lambda n: f"{n} hit(s)")
+
+    assert run(clean) == harness.EXIT_CLEAN
+    assert caplog.text == ""
+    assert run(bad) == harness.EXIT_FOUND
+    assert "[probe-hook] bad.py:1: found" in caplog.text
+    assert "1 hit(s)" in caplog.text
+
+
+def test_repo_root_or_exit_dies_with_fatal_outside_a_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        harness.repo_root_or_exit()
+    assert str(exc.value).startswith("FATAL: cannot locate the repo root")

@@ -295,6 +295,24 @@ def test_lambda_parameter_shadows_an_import_alias():
     assert found == [(3, "asyncio.run")]
 
 
+def test_lambda_in_a_class_does_not_see_the_class_level_import():
+    src = "import asyncio as aio\nclass K:\n    import json as aio\n    f = lambda: aio.run(1)\n    g = aio.dumps(2)\n"
+    found = [(c.lineno, n) for c, n in rule.private_loop_calls(parse_cache.parse(src))]
+    assert found == [(4, "asyncio.run")]
+
+
+def test_lambda_default_in_a_class_resolves_against_the_class_scope():
+    src = "import json as aio\nclass K:\n    import asyncio as aio\n    f = lambda x=aio.run(1): x\n"
+    found = [(c.lineno, n) for c, n in rule.private_loop_calls(parse_cache.parse(src))]
+    assert found == [(4, "asyncio.run")]
+
+
+def test_module_level_lambda_still_sees_the_module_import():
+    src = "import asyncio as aio\nf = lambda: aio.run(1)\n"
+    found = [(c.lineno, n) for c, n in rule.private_loop_calls(parse_cache.parse(src))]
+    assert found == [(2, "asyncio.run")]
+
+
 def test_nested_function_inherits_enclosing_imports():
     src = (
         "def outer():\n    import asyncio as aio\n    from celery import shared_task as task\n\n"
@@ -303,6 +321,40 @@ def test_nested_function_inherits_enclosing_imports():
     tree = parse_cache.parse(src)
     assert rule.is_task_module(tree)
     assert [name for _, name in rule.private_loop_calls(tree)] == ["asyncio.run"]
+
+
+def test_shared_task_from_an_unrelated_origin_is_not_a_task():
+    src = "from unrelated import shared_task as task\n\n@task\ndef f():\n    pass\n"
+    assert not rule.is_task_module(parse_cache.parse(src))
+    src = "import unrelated as u\n\n@u.shared_task\ndef f():\n    pass\n"
+    assert not rule.is_task_module(parse_cache.parse(src))
+
+
+def test_an_origin_that_only_contains_celery_or_app_is_not_a_task():
+    for src in (
+        "from unrelated.celery import shared_task\n\n@shared_task\ndef f():\n    pass\n",
+        "from app import shared_task\n\n@shared_task\ndef f():\n    pass\n",
+        "from app import task\n\n@task\ndef f():\n    pass\n",
+    ):
+        assert not rule.is_task_module(parse_cache.parse(src)), src
+
+
+def test_project_celery_app_and_bare_names_are_still_tasks():
+    for src in (
+        "from celery_app import celery_app\n\n@celery_app.task\ndef f():\n    pass\n",
+        "@shared_task\ndef f():\n    pass\n",
+        "@app.task(bind=True)\ndef f(self):\n    pass\n",
+        "from celery import shared_task\n\n@shared_task\ndef f():\n    pass\n",
+    ):
+        assert rule.is_task_module(parse_cache.parse(src)), src
+
+
+def test_package_qualified_celery_app_and_plain_celery_import_are_tasks():
+    for src in (
+        "from autobot_backend.celery_app import celery_app\n\n@celery_app.task\ndef f():\n    pass\n",
+        "import celery\n\n@celery.shared_task\ndef f():\n    pass\n",
+    ):
+        assert rule.is_task_module(parse_cache.parse(src)), src
 
 
 def test_decorator_match_is_on_whole_components_not_a_suffix():

@@ -36,3 +36,17 @@ register_env_var(
         range=(1, 3600),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DISABLE_EXTERNAL_APIS",
+        type=bool,
+        default=False,
+        description=(
+            "Privacy-first switch (#19822). On: the guarded egress path refuses any public (external) "
+            "address; AutoBot-internal, private-network and local-model (Ollama) targets stay allowed "
+            "(http_egress_guard.py). Replaces the unread DISABLE_EXTERNAL_APIS."
+        ),
+        component="ai_stack",
+    )
+)

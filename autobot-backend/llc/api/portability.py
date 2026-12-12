@@ -90,7 +90,7 @@ async def preview_import(
     try:
         result = await svc.preview_import(body.template, target_company_id=body.target_company_id)
     except LLCImportError:
-        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_ENTITY)
+        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_CONTENT)
     return ImportPreviewResponse(**result)
 
 
@@ -121,6 +121,6 @@ async def execute_import(
     except ImportNeedsApprovalError as exc:
         raise http_refusal(status.HTTP_409_CONFLICT, exc, scope="portability.execute_import") from None
     except LLCImportError:
-        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_ENTITY)
+        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_CONTENT)
     await session.commit()
     return ImportExecuteResponse(**result)
