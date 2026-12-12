@@ -113,7 +113,9 @@ def lazy_torch(required: bool = True, error_message: Optional[str] = None) -> An
             if _torch is None and _torch_error is None:
                 try:
                     import torch as _t  # noqa: PLC0415
-                except Exception as exc:  # noqa: BLE001 - torch init can raise AssertionError; cache it so it is never re-imported (#22946)
+                except Exception as exc:  # noqa: BLE001 - classified below; transient errors are re-raised uncached
+                    if not (isinstance(exc, (ImportError, RuntimeError)) or _failed_inside_torch(exc)):
+                        raise  # a transient OSError/MemoryError outside torch must not poison the process (#22946)
                     _torch_error = exc
                     record_failure("torch", exc)
                 else:
@@ -191,6 +193,11 @@ class LazyAttr:
         self._error: Optional[Exception] = None
         self._lock = threading.Lock()
 
+    @property
+    def failure(self) -> Optional[Exception]:
+        """The memoised first failure of this proxy (import or attribute lookup), or ``None``."""
+        return self._error
+
     def _import_once(self) -> None:
         """Import the package, then look up the attribute; a failed attribute never poisons the package record."""
         try:
@@ -220,7 +227,7 @@ class LazyAttr:
         # Dunder and own-slot probes (copy, pickle, inspect.unwrap, hasattr) must never trigger the import.
         if name == "__version__":
             return getattr(self._resolve(), name)
-        if name.startswith("__") or name in ("_module", "_attr", "_target", "_error", "_lock"):
+        if name.startswith("__") or name in ("_module", "_attr", "_target", "_error", "_lock", "failure"):
             raise AttributeError(name)
         return getattr(self._resolve(), name)
 

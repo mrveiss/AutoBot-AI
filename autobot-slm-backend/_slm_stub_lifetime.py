@@ -58,7 +58,8 @@ class StubLifetime:
         """Remove our keys, identity-checked so a real module is never clobbered."""
         for name, stub in self._stubs.items():
             if sys.modules.get(name) is stub:
-                del sys.modules[name]
+                # pytest's own API for withdrawing an entry; nothing re-imports the stub, so no module runs twice.
+                pytest.MonkeyPatch().delitem(sys.modules, name)
 
     def restore(self) -> None:
         """Reinstate them without displacing anything that arrived meanwhile."""

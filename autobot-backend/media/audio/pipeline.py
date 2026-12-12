@@ -116,6 +116,11 @@ def whisper_device() -> str:
     return "cuda" if whisper_device_kwargs().get("device") else "cpu"
 
 
+def whisper_dependency_failed() -> bool:
+    """True when importing transformers (or its pipeline export) already failed once in this process (#22946)."""
+    return recorded_failure("transformers") is not None or isinstance(getattr(hf_pipeline, "failure", None), Exception)
+
+
 def whisper_loadable() -> bool:
     """Cheap, NON-loading probe: is the pinned Whisper loaded, or worth trying to load?
 
@@ -127,7 +132,7 @@ def whisper_loadable() -> bool:
     """
     if _whisper_pipeline is not None or _whisper_integrity_error is not None:
         return True
-    if not _TRANSFORMERS_AVAILABLE or recorded_failure("transformers") is not None:
+    if not _TRANSFORMERS_AVAILABLE or whisper_dependency_failed():
         return False  # missing, or its import already failed once in this process (#22946)
     if time.monotonic() < _whisper_retry_at:
         return False

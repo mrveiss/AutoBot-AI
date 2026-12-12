@@ -100,17 +100,25 @@ class MultiModalPerformanceMonitor:
         self._gpu_available = value
 
     def _probe_gpu(self) -> None:
-        """Discover CUDA and record the device properties; the caller holds ``_gpu_probe_lock``."""
-        available = cuda_available()
-        if available:
-            self.device_properties = torch.cuda.get_device_properties(0)
-            self.total_gpu_memory = self.device_properties.total_memory
-            logger.info(
-                "GPU Performance Monitor initialized: %s (%.1fGB)",
-                self.device_properties.name,
-                self.total_gpu_memory / 1024**3,
-            )
-        else:
+        """Discover CUDA and record the device properties; the caller holds ``_gpu_probe_lock``.
+
+        A probe that fails records "no GPU" and logs: it is not retried on every read.
+        """
+        available = False
+        try:
+            available = cuda_available()
+            if available:
+                self.device_properties = torch.cuda.get_device_properties(0)
+                self.total_gpu_memory = self.device_properties.total_memory
+                logger.info(
+                    "GPU Performance Monitor initialized: %s (%.1fGB)",
+                    self.device_properties.name,
+                    self.total_gpu_memory / 1024**3,
+                )
+        except Exception as exc:  # noqa: BLE001 - a broken CUDA probe must degrade to CPU-only monitoring
+            logger.warning("GPU probe failed, monitoring CPU only: %s", exc)
+            available = False
+        if not available:
             logger.warning("GPU not available - performance monitoring limited to CPU metrics")
         self._gpu_available = available
 

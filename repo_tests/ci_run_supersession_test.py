@@ -198,3 +198,38 @@ def test_the_real_workflows_report_only_coverage_as_commit_keyed(sup):
     assert "ci.yml" not in keyed, "#23060: ci.yml has no push run, so its group is ref-keyed"
     assert keyed["coverage.yml"] is None
     assert "self-hosted-runner-health.yml" not in keyed
+
+
+# #23061 review: a group keyed on ``github.run_id`` for one event gives every run of that event its own group.
+VISUAL_GROUP = (
+    "  group: visual-${{ github.event_name }}-"
+    "${{ github.event_name == 'workflow_dispatch' && github.run_id || github.sha }}\n"
+)
+
+
+def _run_specific(sup, group_line):
+    return sup.run_specific_group_events(f"on: push\n\nconcurrency:\n{group_line}  cancel-in-progress: true\n\njobs: {{}}\n")
+
+
+def test_a_run_id_arm_names_its_event_and_a_ref_group_names_none(sup):
+    assert _run_specific(sup, VISUAL_GROUP) == frozenset({"workflow_dispatch"})
+    assert _run_specific(sup, REF_GROUP) == frozenset()
+
+
+def test_two_dispatches_on_one_commit_of_a_run_id_group_do_not_supersede_each_other(sup):
+    older = _run(1, 60, event="workflow_dispatch", head_branch="a", head_sha="a" * 40)
+    newer = _run(2, 30, event="workflow_dispatch", head_branch="b", head_sha="a" * 40)
+    paths = sup.ConcurrencyPaths({WITH_GROUP}, {WITH_GROUP: None}, {WITH_GROUP: frozenset({"workflow_dispatch"})})
+
+    assert sup.concurrency_group_key(older, paths.per_commit, paths.run_specific) != sup.concurrency_group_key(
+        newer, paths.per_commit, paths.run_specific
+    )
+    assert _select(sup, [older, newer], paths) == []
+
+
+def test_another_event_of_a_run_id_group_workflow_still_groups_per_commit(sup):
+    older = _run(1, 60, event="push", head_branch="main", head_sha="a" * 40)
+    newer = _run(2, 30, event="push", head_branch="main", head_sha="a" * 40)
+    paths = sup.ConcurrencyPaths({WITH_GROUP}, {WITH_GROUP: None}, {WITH_GROUP: frozenset({"workflow_dispatch"})})
+
+    assert [r["run_number"] for r in _select(sup, [older, newer], paths)] == [1]

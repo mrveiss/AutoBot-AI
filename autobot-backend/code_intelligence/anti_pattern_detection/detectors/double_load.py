@@ -23,7 +23,7 @@ half lives in ``repo_tests/_import_once_hook.py``.
 
 import ast
 import re
-from typing import Iterator, List, Optional, Sequence, Set, Tuple
+from typing import Iterator, List, Optional, Sequence, Tuple
 
 from ..models import AntiPatternResult
 from ..severity_utils import get_double_load_severity
@@ -149,9 +149,8 @@ class DoubleLoadDetector:
         """``del sys.modules[x]``, ``sys.modules.pop(x)`` and ``importlib.reload(x)``."""
         out = []
         reload_names = _imported_reload_names(tree)
-        withdrawals = _identity_checked_deletes(tree)
         for node in ast.walk(tree):
-            what = None if id(node) in withdrawals else _re_execution(node, reload_names)
+            what = _re_execution(node, reload_names)
             if what:
                 out.append(_result(RE_EXEC, file_path, what, [(node.lineno, what)]))
         return out
@@ -177,41 +176,6 @@ class DoubleLoadDetector:
 def _ends_the_flow(body: Sequence[ast.stmt]) -> bool:
     """True when a handler leaves the block (return/raise/continue/break): what follows is not a retry."""
     return bool(body) and isinstance(body[-1], (ast.Return, ast.Raise, ast.Continue, ast.Break))
-
-
-def _identity_checked_deletes(tree: ast.AST) -> Set[int]:
-    """``id`` of each ``del sys.modules[k]`` that sits directly under ``if sys.modules.get(k) is <obj>:``.
-
-    That removes the one object the code itself installed (a stub), never a module that was executed, so no
-    module can run a second time because of it. Anything not identity-checked on the same key still counts.
-    """
-    safe: Set[int] = set()
-    for node in ast.walk(tree):
-        key = _identity_checked_key(node) if isinstance(node, ast.If) else None
-        if key is None:
-            continue
-        for stmt in node.body:
-            if isinstance(stmt, ast.Delete) and all(_deletes_modules_key(t, key) for t in stmt.targets):
-                safe.add(id(stmt))
-    return safe
-
-
-def _identity_checked_key(node: ast.If) -> Optional[str]:
-    test = node.test
-    if not (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Is)):
-        return None
-    left = test.left
-    if isinstance(left, ast.Call) and ast.unparse(left.func) == "sys.modules.get" and left.args:
-        return ast.unparse(left.args[0])
-    return None
-
-
-def _deletes_modules_key(target: ast.expr, key: str) -> bool:
-    return (
-        isinstance(target, ast.Subscript)
-        and ast.unparse(target.value) == "sys.modules"
-        and ast.unparse(target.slice) == key
-    )
 
 
 def _imported_reload_names(tree: ast.AST) -> frozenset:

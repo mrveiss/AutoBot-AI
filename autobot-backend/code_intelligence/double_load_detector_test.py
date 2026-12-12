@@ -125,14 +125,10 @@ def test_the_analyzer_runs_the_detector():
     assert any(f.pattern_type is AntiPatternType.DOUBLE_LOAD for f in found)
 
 
-def test_an_identity_checked_stub_withdrawal_is_not_a_re_execution_but_an_unchecked_delete_is():
-    """Contrast pair: removing the one object this code installed runs no module twice; any other delete may."""
+def test_a_del_of_sys_modules_is_reported_even_under_an_identity_check():
+    """No exemption, however the delete is guarded."""
     checked = "import sys\nif sys.modules.get(name) is stub:\n    del sys.modules[name]\n"
-    other_key = "import sys\nif sys.modules.get(a) is stub:\n    del sys.modules[b]\n"
-    unchecked = "import sys\nif name in sys.modules:\n    del sys.modules[name]\n"
-    assert RE_EXEC not in _rules(checked)
-    assert RE_EXEC in _rules(other_key)
-    assert RE_EXEC in _rules(unchecked)
+    assert RE_EXEC in _rules(checked)
 
 
 def test_a_retry_nested_in_a_handler_is_reported_once():
