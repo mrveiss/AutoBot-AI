@@ -21,7 +21,8 @@ logger = get_logger(__name__)
 # failed first import is recorded once and never re-run (#22946).
 _pipeline: Optional[Any] = None
 Pipeline = LazyAttr("pyannote.audio", "Pipeline")
-_pyannote_available = modules_available("pyannote.audio")
+# Top-level name: find_spec on a dotted name imports the parent package, pulling pyannote in at API import.
+_pyannote_available = modules_available("pyannote")
 if not _pyannote_available:
     logger.warning("Pyannote not available. Install with: pip install pyannote.audio")
 

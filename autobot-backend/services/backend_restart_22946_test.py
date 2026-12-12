@@ -103,3 +103,32 @@ async def test_hot_reload_schedules_a_restart_and_leaves_sys_modules_alone(slm):
     assert await manager.reload_module("not_registered") is None
     await backend_restart._pending
     assert len(slm.actions) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_request_after_dispatch_started_gets_its_own_restart_pass(slm):
+    gate = asyncio.Event()
+    original = slm.node_service_action
+
+    async def held(node_id, service, action):
+        await gate.wait()  # the first pass is mid-dispatch until released
+        return await original(node_id, service, action)
+
+    slm.node_service_action = held
+    first = await backend_restart.schedule_backend_restart("first")
+    await asyncio.sleep(0.01)  # the flush delay is 0: the first pass is now dispatching
+    second = await backend_restart.schedule_backend_restart("second")
+    assert first.scheduled and second.scheduled, "a request after dispatch started must not join the dispatched pass"
+    gate.set()
+    await backend_restart._pending
+    assert len(slm.actions) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_slm_lookup_failure_is_unavailable_not_an_internal_error(slm):
+    async def down():
+        raise ConnectionError("slm unreachable")
+
+    slm.get_role_owners = down
+    with pytest.raises(backend_restart.BackendRestartUnavailable):
+        await backend_restart.schedule_backend_restart("x")

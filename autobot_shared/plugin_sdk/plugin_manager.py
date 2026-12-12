@@ -14,7 +14,7 @@ Issue #3278 - Plugin and extension system for third-party integrations.
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, List
+from typing import Any, Awaitable, Callable, Dict, List
 
 from .base import PluginManifest, PluginRegistry, PluginStatus
 from .enable_gate import EnableGate
@@ -39,6 +39,7 @@ class PluginManager:
         credential_resolvers: Dict[str, Callable[[str], str]] | None = None,
         trusted_roots: List[Path] | None = None,
         enable_gate: EnableGate | None = None,
+        config_provider: Callable[[str], Awaitable[Dict[str, Any] | None]] | None = None,
     ) -> None:
         """
         Initialize plugin manager.
@@ -52,8 +53,11 @@ class PluginManager:
                            into a plugin whose real path lies under one.
             enable_gate: when given, only the plugins it admits are imported at
                          startup (#17421); the rest are discovered but never loaded.
+            config_provider: plugin name -> its persisted configuration (or None), handed to the
+                             plugin at startup load so a restart does not reset it (#22946).
         """
         self._enable_gate = enable_gate
+        self._config_provider = config_provider
         self._gated: List[str] = []
         #: The host's background start-retry task (#17421); cancelled by ``shutdown()``.
         self.start_retry_task: asyncio.Task[Any] | None = None
@@ -84,6 +88,10 @@ class PluginManager:
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
+
+    async def _config_for(self, plugin_name: str) -> Dict[str, Any] | None:
+        """The plugin's persisted configuration, or None when no provider is wired or none was saved (#22946)."""
+        return await self._config_provider(plugin_name) if self._config_provider else None
 
     async def startup(self) -> None:
         """
@@ -139,7 +147,7 @@ class PluginManager:
             try:
                 if not await self._still_admitted(manifest.name):
                     continue
-                plugin = await self._loader.load_plugin(manifest)
+                plugin = await self._loader.load_plugin(manifest, await self._config_for(manifest.name))
                 if plugin and not await self._still_admitted(manifest.name):
                     await self._loader.unload_plugin(manifest.name)  # disabled while it loaded (#17421)
                 elif plugin:

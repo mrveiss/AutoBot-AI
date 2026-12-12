@@ -20,6 +20,8 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
+import aiohttp
+
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.backend_start_marker import BACKEND_UNIT
 from autobot_shared.logging_manager import get_logger
@@ -52,20 +54,29 @@ class BackendRestart:
 _lock = asyncio.Lock()
 _pending: asyncio.Task | None = None
 _pending_nodes: tuple[str, ...] = ()
+#: ``started`` is True once the pending pass has begun sending restarts. A request after that needs a pass of its
+#: own: the dispatched pass restarts a node that may already have loaded the code the request changed.
+_dispatch = {"started": False}
 
 
 async def _backend_node_ids() -> tuple[str, ...]:
     client = get_slm_client()
     if client is None:
         raise BackendRestartUnavailable("SLM client is not initialised")
-    owners = (await client.get_role_owners()).get(BACKEND_ROLE) or []
+    try:
+        owners = (await client.get_role_owners()).get(BACKEND_ROLE) or []
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as exc:  # an SLM outage: 503, not 500
+        raise BackendRestartUnavailable("SLM role lookup failed") from exc
     if not owners:
         raise BackendRestartUnavailable(f"No node holds the '{BACKEND_ROLE}' role")
     return tuple(owners)
 
 
-async def _restart_after_flush(nodes: tuple[str, ...], reason: str) -> None:
+async def _restart_after_flush(nodes: tuple[str, ...], reason: str, after: asyncio.Task | None = None) -> None:
+    if after is not None:
+        await asyncio.wait([after])  # the earlier, already-dispatched pass finishes first
     await asyncio.sleep(RESPONSE_FLUSH_DELAY_SECONDS)
+    _dispatch["started"] = True
     client = get_slm_client()
     if client is None:
         logger.error("Backend restart (%s) not sent: the SLM client is gone", reason)
@@ -81,15 +92,20 @@ async def _restart_after_flush(nodes: tuple[str, ...], reason: str) -> None:
 async def schedule_backend_restart(reason: str) -> BackendRestart:
     """Schedule one restart of every backend node after the current response.
 
-    Requests made while one is pending join it (``scheduled=False``). The check, the node lookup and the
+    Requests made while one is pending and not yet dispatched join it (``scheduled=False``); one made after
+    dispatch started gets its own pass, queued behind the current one. The check, the node lookup and the
     assignment sit under one lock, so concurrent requests cannot schedule two restarts. Raises
     ``BackendRestartUnavailable`` when the SLM cannot be asked, so a caller reports that rather than
     claiming a restart.
     """
     global _pending, _pending_nodes  # noqa: PLW0603
     async with _lock:
-        if _pending is not None and not _pending.done():
+        running = _pending is not None and not _pending.done()
+        if running and not _dispatch["started"]:
             return BackendRestart(scheduled=False, nodes=_pending_nodes)
         _pending_nodes = await _backend_node_ids()
-        _pending = fire_and_forget(_restart_after_flush(_pending_nodes, reason), name="backend-restart")
+        _dispatch["started"] = False
+        _pending = fire_and_forget(
+            _restart_after_flush(_pending_nodes, reason, _pending if running else None), name="backend-restart"
+        )
         return BackendRestart(scheduled=True, nodes=_pending_nodes)

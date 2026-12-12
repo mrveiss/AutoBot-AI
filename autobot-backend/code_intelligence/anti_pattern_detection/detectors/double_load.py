@@ -135,7 +135,7 @@ class DoubleLoadDetector:
     def _retries_of(self, stmt: ast.Try, later: Sequence[ast.stmt], file_path: str) -> List[AntiPatternResult]:
         """Imports that are direct statements of the ``try`` body, imported again on the failure path."""
         again = list(_imports_in([s for h in stmt.handlers for s in h.body]))
-        if not stmt.handlers or any(not _ends_the_flow(h.body) for h in stmt.handlers):
+        if stmt.handlers and any(not _ends_the_flow(h.body) for h in stmt.handlers):  # handler-free: failure propagates
             again += list(_imports_in(later))
         out = []
         for line, module in _imports_in([s for s in stmt.body if isinstance(s, (ast.Import, ast.ImportFrom))]):

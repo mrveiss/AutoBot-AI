@@ -51,7 +51,7 @@ Two postures, one validator (#14016): the contract is the docstring of [`securit
 
 **Boundary:** the install endpoint. Loading executes arbitrary Python by design
 ([`loader.py`](../../autobot_shared/plugin_sdk/loader.py) — `import_module` (:525), then the
-`spec_from_file_location` (:599) fallback). No load-time sandbox exists or is intended.
+`spec_from_file_location` (:600) fallback). No load-time sandbox exists or is intended.
 
 **Canonical enforcement:** every route in
 [`autobot-backend/plugin_manager.py`](../../autobot-backend/plugin_manager.py) carries a

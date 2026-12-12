@@ -21,7 +21,7 @@ from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
-from llm_shared.torch_loader import LazyAttr, modules_available, recorded_failure
+from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
 # pulled torch in at module import time (#22946).
@@ -102,7 +102,7 @@ def whisper_device_kwargs() -> dict:
         return {}
     if choice == "cpu":
         return {}
-    import torch
+    torch = lazy_torch()  # a failed torch import is recorded once, not retried after the load-retry deadline
 
     if not torch.cuda.is_available():
         return {}
@@ -118,7 +118,11 @@ def whisper_device() -> str:
 
 def whisper_dependency_failed() -> bool:
     """True when importing transformers (or its pipeline export) already failed once in this process (#22946)."""
-    return recorded_failure("transformers") is not None or isinstance(getattr(hf_pipeline, "failure", None), Exception)
+    return (
+        recorded_failure("transformers") is not None
+        or recorded_failure("torch") is not None
+        or isinstance(getattr(hf_pipeline, "failure", None), Exception)
+    )
 
 
 def whisper_loadable() -> bool:

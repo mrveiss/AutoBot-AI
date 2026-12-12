@@ -154,6 +154,18 @@ def run_specific_group_events(text: str) -> FrozenSet[str]:
     return frozenset(_RUN_SPECIFIC_RE.findall(group.group(1))) if group else frozenset()
 
 
+def input_keyed_group_events(text: str) -> FrozenSet[str]:
+    """Events whose group depends on a dispatch ``inputs.*`` value, so the run alone does not name its group.
+
+    ``coverage.yml`` holds ``pr-<N>`` when ``inputs.pr_number`` is set and a per-commit group otherwise; the
+    run record carries no inputs. Such a dispatch is ambiguous, so it is treated as its own group rather than
+    guessed to share the commit's (#22946 review).
+    """
+    block = _CONCURRENCY_BLOCK_RE.search(text)
+    group = _GROUP_VALUE_RE.search(block.group(1)) if block else None
+    return frozenset({"workflow_dispatch"}) if group and "inputs." in group.group(1) else frozenset()
+
+
 def per_commit_group_events(text: str) -> Optional[FrozenSet[str]]:
     """Events whose concurrency group is keyed on the commit, for one workflow's text; empty when none.
 
@@ -211,7 +223,7 @@ def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
         events = per_commit_group_events(text)
         if events is None or events:
             per_commit[path] = events
-        if run_events := run_specific_group_events(text):
+        if run_events := run_specific_group_events(text) | input_keyed_group_events(text):
             run_specific[path] = run_events
     return ConcurrencyPaths(paths, per_commit, run_specific)
 

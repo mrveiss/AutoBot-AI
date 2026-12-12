@@ -30,6 +30,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.plugin_sdk import PluginManager, PluginManifest
 from autobot_shared.plugin_sdk.credential_binding import is_under_trusted_root
+from plugin_config_store import load_plugin_config
 from plugin_enable_state import (
     SOURCE_BUNDLED,
     SOURCE_GRANDFATHERED,
@@ -160,7 +161,11 @@ class DatabaseEnableGate:
 def build_plugin_manager() -> PluginManager:
     """The startup host: origin-bound credential resolvers (#18094) and the enable gate (#17421)."""
     return PluginManager(
-        plugin_search_dirs(), plugin_credential_resolvers(), trusted_plugin_roots(), DatabaseEnableGate()
+        plugin_search_dirs(),
+        plugin_credential_resolvers(),
+        trusted_plugin_roots(),
+        DatabaseEnableGate(),
+        config_provider=load_plugin_config,  # a restart re-imports each plugin with the config it had (#22946)
     )
 
 

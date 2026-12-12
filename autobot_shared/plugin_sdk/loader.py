@@ -526,7 +526,8 @@ class PluginLoader:
         except ModuleNotFoundError as exc:
             if not _entry_module_missing(exc, entry_point):
                 logger.error("Plugin module %s failed inside its own import: %s", entry_point, exc)
-                return None  # the file was found and ran once; a second execution would repeat its effects
+                record_failed_file_load(entry_point, exc)  # ran once; the failure is final, no second execution
+                return None
             logger.debug(
                 "importlib.import_module(%r) failed (%s); attempting file-path fallback",
                 entry_point,

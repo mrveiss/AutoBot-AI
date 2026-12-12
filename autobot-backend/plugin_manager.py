@@ -10,7 +10,6 @@ FastAPI endpoints for managing plugins at runtime.
 Issue #730 - Plugin SDK for extensible tool architecture.
 """
 
-import json
 import threading
 from typing import Dict, List
 
@@ -33,6 +32,8 @@ from autobot_shared.plugin_sdk.lifecycle import RestartRequired, enable_attribut
 from autobot_shared.plugin_sdk.loader import validate_plugin_config
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from plugin_config_store import load_plugin_config as _load_plugin_config
+from plugin_config_store import save_plugin_config as _save_plugin_config
 from plugin_enable_state import decide_plugin_enabled, plugin_decision_message, require_enabled
 from plugin_install import install_from_git, install_from_zip
 from plugin_paths import plugin_search_dirs, trusted_plugin_roots
@@ -342,7 +343,9 @@ async def reload_plugin(
             )
         return {
             "status": "accepted",
-            "message": f"Backend {restart.describe()}; plugin {plugin_name} loads its current code when it comes back up",
+            "message": (
+                f"Backend {restart.describe()}; plugin {plugin_name} loads its current code when it comes back up"
+            ),
         }
 
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Plugin not found: {plugin_name}")
@@ -661,18 +664,3 @@ def _audit_field(data: Dict, name: str, default: str = "") -> str:
     """
     value = decode_redis_value(data.get(name))
     return default if value is None else value
-
-
-async def _save_plugin_config(plugin_name: str, config: Dict) -> None:
-    """Save plugin configuration to Redis."""
-    redis = await get_async_redis_client(database="main")
-    key = f"plugin:config:{plugin_name}"
-    await redis.set(key, json.dumps(config))
-
-
-async def _load_plugin_config(plugin_name: str) -> Dict | None:
-    """Load plugin configuration from Redis."""
-    redis = await get_async_redis_client(database="main")
-    key = f"plugin:config:{plugin_name}"
-    data = await redis.get(key)
-    return json.loads(data) if data else None

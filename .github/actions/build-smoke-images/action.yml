@@ -110,7 +110,7 @@ runs:
         wait "$pull_pid" || pull_rc=$?
         if [ "$pull_rc" -ne 0 ]; then
           cat "$pull_log"
-          echo "::error::docker compose pull of the service images failed after ${pull_attempts} attempts (exit ${pull_rc}; log above)"
+          echo "::error::docker compose pull of the service images failed (up to ${pull_attempts} attempts; exit ${pull_rc}; log above)"
           exit "$pull_rc"
         fi
         echo "Service images pulled."

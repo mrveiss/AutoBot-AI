@@ -52,6 +52,10 @@ POSITIVE = [
 ]
 
 NEGATIVE = [
+    (
+        RETRY,
+        "try:\n    import tiny\nfinally:\n    pass\nimport tiny\n",
+    ),  # handler-free: a failure propagates before the later import
     (RETRY, "try:\n    import torch\nexcept ImportError:\n    torch = None\n"),
     (RETRY, "def f():\n    try:\n        import cv2\n    except ImportError:\n        return None\n    import cv2\n"),
     (RETRY, "try:\n    import a\nexcept ImportError:\n    import b\n"),
@@ -106,7 +110,9 @@ def test_a_marked_reload_is_still_reported_there_is_no_exemption(source):
 
 
 def test_a_marked_retry_and_a_marked_second_name_are_still_reported():
-    retry = "try:\n    import torch  # double-load: ok (x)\nexcept ImportError:\n    import torch  # double-load: ok (x)\n"
+    retry = (
+        "try:\n    import torch  # double-load: ok (x)\nexcept ImportError:\n    import torch  # double-load: ok (x)\n"
+    )
     two = "import os, sys\nsys.path.insert(0, os.path.dirname(__file__))  # double-load: ok (x)\n"
     assert RETRY in _rules(retry)
     assert TWO_NAMES in _rules(two)

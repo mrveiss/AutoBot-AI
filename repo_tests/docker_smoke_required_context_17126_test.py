@@ -141,6 +141,14 @@ def _evaluate(expression: object, outputs: dict[str, str], *, event: str = "") -
     return bool(eval(python, {"__builtins__": {}}, {"_ref": lambda name: refs.get(name, "")}))  # noqa: S307
 
 
+def _without_stack_clause(expression: object) -> str:
+    """The expression with every ``steps.pr.outputs.is-stack == 'true'`` operand (and its ``||``) removed."""
+    text = " ".join(str(expression).split())
+    return text.replace("steps.pr.outputs.is-stack == 'true' || ", "").replace(
+        " || steps.pr.outputs.is-stack == 'true'", ""
+    )
+
+
 _PATH_SCOPED_SECURITY = (
     "${{ steps.pr.outputs.is-pr == 'true' && (steps.gp.outputs.self == 'true'"
     " || steps.gp.outputs.security_scope == 'true') }}"
@@ -163,9 +171,26 @@ def test_the_build_still_runs_off_pull_requests() -> None:
     assert "steps.dk.outputs.docker == 'true'" in expr
     # #23060: smoke, migrations and security all run unconditionally on every stack run (owner decision).
     outputs = _ci()["jobs"]["changes"]["outputs"]
-    stack_only = {"steps.pr.outputs.is-stack": "true"}  # every other output false or empty: no path-scoped input
+    # Every path-scoped input is explicitly 'false' (a missing one reads '', and `migrations != 'false'` is true for ''):
+    # only the stack clause can make these true.
+    stack_only = {
+        "steps.pr.outputs.is-stack": "true",
+        "steps.pr.outputs.is-pr": "false",
+        "steps.gp.outputs.self": "false",
+        "steps.gp.outputs.migrations": "false",
+        "steps.gp.outputs.security_scope": "false",
+        "steps.dk.outputs.docker": "false",
+    }
     for name in ("run_docker_smoke", "run_migrations", "run_security"):
         assert _evaluate(outputs[name], stack_only, event="workflow_dispatch"), f"{name} skipped on a stack run"
+        # Contrast: the same expression without its stack clause must reject the stack-only inputs.
+        no_stack = _without_stack_clause(outputs[name])
+        assert no_stack != " ".join(str(outputs[name]).split()), f"{name} has no stack clause to remove"
+        assert not _evaluate(
+            no_stack, stack_only, event="workflow_dispatch"
+        ), f"{name} runs on a stack without its clause"
+    # Separate case, the empty-output fail-safe: a missing migrations output still runs the check (#13862).
+    assert _evaluate(_without_stack_clause(outputs["run_migrations"]), {}, event="workflow_dispatch")
     schedule = yaml.safe_load((repo_root() / _WORKFLOWS / "scheduled-docker-smoke.yml").read_text(encoding="utf-8"))
     assert schedule["jobs"]["docker-smoke"]["uses"].endswith("/_gate-docker-smoke.yml")
     assert "if" not in schedule["jobs"]["docker-smoke"], "a scheduled run has no diff: it must build unconditionally"

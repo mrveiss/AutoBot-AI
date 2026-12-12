@@ -208,7 +208,9 @@ VISUAL_GROUP = (
 
 
 def _run_specific(sup, group_line):
-    return sup.run_specific_group_events(f"on: push\n\nconcurrency:\n{group_line}  cancel-in-progress: true\n\njobs: {{}}\n")
+    return sup.run_specific_group_events(
+        f"on: push\n\nconcurrency:\n{group_line}  cancel-in-progress: true\n\njobs: {{}}\n"
+    )
 
 
 def test_a_run_id_arm_names_its_event_and_a_ref_group_names_none(sup):
@@ -233,3 +235,28 @@ def test_another_event_of_a_run_id_group_workflow_still_groups_per_commit(sup):
     paths = sup.ConcurrencyPaths({WITH_GROUP}, {WITH_GROUP: None}, {WITH_GROUP: frozenset({"workflow_dispatch"})})
 
     assert [r["run_number"] for r in _select(sup, [older, newer], paths)] == [1]
+
+
+# #23061 review: coverage.yml holds ``pr-<N>`` for a dispatch that sets ``inputs.pr_number``; the run record carries no inputs.
+INPUT_GROUP = "  group: cov-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || format('{0}-{1}', github.event_name, github.sha) }}\n"
+
+
+def _input_keyed(sup, group_line):
+    return sup.input_keyed_group_events(
+        f"on: push\n\nconcurrency:\n{group_line}  cancel-in-progress: true\n\njobs: {{}}\n"
+    )
+
+
+def test_an_inputs_arm_marks_dispatch_ambiguous_and_a_plain_group_does_not(sup):
+    assert _input_keyed(sup, INPUT_GROUP) == frozenset({"workflow_dispatch"})
+    assert _input_keyed(sup, VISUAL_GROUP) == frozenset()
+    assert _input_keyed(sup, REF_GROUP) == frozenset()
+
+
+def test_the_real_coverage_workflow_dispatch_is_ambiguous_and_never_a_predecessor(sup):
+    paths = sup.concurrency_workflow_paths(str(repo_root() / ".github" / "workflows"))
+    coverage = next(p for p in paths if p.endswith("coverage.yml"))
+    assert paths.run_specific[coverage] == frozenset({"workflow_dispatch"})
+    older = _run(1, 60, event="workflow_dispatch", head_branch="a", head_sha="a" * 40, path=coverage)
+    newer = _run(2, 30, event="workflow_dispatch", head_branch="b", head_sha="a" * 40, path=coverage)
+    assert _select(sup, [older, newer], paths) == []

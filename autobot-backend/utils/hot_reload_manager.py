@@ -260,6 +260,19 @@ async def stop_hot_reload() -> None:
     await hot_reload_manager.stop()
 
 
+async def restore_hot_reload() -> None:
+    """Start the watcher at boot when both development settings allow it (#22946).
+
+    A watched save restarts the backend, which ends the process that owned the observer and its registrations;
+    without this the second save would do nothing until a developer called ``/start`` again. ``start()`` and
+    ``register_module`` log their own failures, so nothing here raises.
+    """
+    if not hot_reload_allowed():
+        return
+    await hot_reload_manager.start()
+    hot_reload_manager.register_chat_workflow_modules()
+
+
 async def reload_chat_workflow() -> Dict[str, BackendRestart]:
     """Schedule the restart for the chat workflow modules"""
     return await hot_reload_manager.reload_chat_workflow()

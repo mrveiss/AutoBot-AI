@@ -23,9 +23,11 @@ from repo_tests import _import_hermeticity_scope as scope
 from repo_tests._import_once_hook import hook_source
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
-from tools.lint._comment_syntax import strip_trailing_comment
+from repo_tests.import_hermeticity_test import _MODULES_ENV, _SANDBOX, _SWEEP_ENV
 from repo_tests.import_hermeticity_test import REACH as _SWEEP_REACH
-from repo_tests.import_hermeticity_test import _MODULES_ENV, _SANDBOX, _SWEEP_ENV, _probe, _selection
+from repo_tests.import_hermeticity_test import _probe, _selection
+
+from tools.lint._comment_syntax import strip_trailing_comment
 
 _REPO_ROOT = repo_root()
 _TREES = ("autobot-backend", "autobot_shared", "autobot-slm-backend")
@@ -80,12 +82,14 @@ def _sandbox_with_hook(tmp: str, roots: list[str]) -> str:
     return tmp
 
 
-def _run_planted(files: dict[str, str], module: str) -> tuple[bool, str]:
+def _run_planted(files: dict[str, str], module: str, links: dict[str, str] | None = None) -> tuple[bool, str]:
     with tempfile.TemporaryDirectory() as tmp:
         for name, source in files.items():
             target = Path(tmp, name)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source, encoding="utf-8")
+        for alias, target_name in (links or {}).items():
+            os.symlink(Path(tmp, target_name), Path(tmp, alias))
         sandbox = _sandbox_with_hook(tempfile.mkdtemp(dir=tmp), [tmp, os.path.realpath(tmp)])
         return _probe(tmp, module, sandbox_dir=sandbox)
 
@@ -145,6 +149,28 @@ def test_control_one_direct_file_execution_is_clean() -> None:
     assert ok, f"a single direct execution was reported as a double load: {detail}"
 
 
+_TWO_FILES = (
+    "import importlib.util, os\n"
+    "for name in ('planted_target', 'planted_alias'):\n"
+    "    path = os.path.join(os.path.dirname(__file__), name + '.py')\n"
+    "    spec = importlib.util.spec_from_file_location(name, path)\n"
+    "    spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
+)
+
+
+def test_control_one_file_executed_through_a_symlink_alias_is_caught() -> None:
+    files = {"planted_target.py": "VALUE = 1\n", "planted_driver7.py": _TWO_FILES}
+    ok, detail = _run_planted(files, "planted_driver7", links={"planted_alias.py": "planted_target.py"})
+    assert not ok, "one file executed under its own path and a symlink alias was reported clean"
+    assert "double load" in detail and "planted_target.py" in detail, detail
+
+
+def test_control_two_distinct_files_are_not_one_execution() -> None:
+    files = {"planted_target.py": "VALUE = 1\n", "planted_alias.py": "VALUE = 2\n", "planted_driver8.py": _TWO_FILES}
+    ok, detail = _run_planted(files, "planted_driver8")
+    assert ok, f"two different files were reported as a double load: {detail}"
+
+
 def test_control_a_module_imported_twice_normally_is_clean() -> None:
     driver = "import planted_once\nimport planted_once\nfrom planted_once import VALUE\n"
     ok, detail = _run_planted({"planted_once.py": "VALUE = 1\n", "planted_driver4.py": driver}, "planted_driver4")
@@ -180,7 +206,7 @@ def test_no_module_executes_twice_when_imported_in_the_sandbox() -> None:
         for entry in examined:
             ok, detail = _probe(entry.path_entry(_REPO_ROOT), entry.module, sandbox_dir=sandbox)
             probed += 1
-            if not ok and "double load" in detail:
+            if not ok and ("double load" in detail or detail.startswith("TIMEOUT")):  # a hang is not a clean probe
                 failures.append(f"{entry.tree}  {entry.module}  {detail}")
     assert probed == len(examined), f"probed {probed} of {len(examined)} selected modules"
     assert not failures, "module(s) executed twice in one process:\n" + "\n".join(failures)
@@ -193,7 +219,9 @@ def _code_of(run: str) -> str:
 
 def test_the_hermeticity_sweep_workflow_runs_the_double_load_guard() -> None:
     """The guard only protects what a run executes: the sweep's pytest step must name this file (#22946)."""
-    workflow = yaml.safe_load((_REPO_ROOT / ".github/workflows/import-hermeticity-sweep.yml").read_text(encoding="utf-8"))
+    workflow = yaml.safe_load(
+        (_REPO_ROOT / ".github/workflows/import-hermeticity-sweep.yml").read_text(encoding="utf-8")
+    )
     runs = [step.get("run", "") for job in workflow["jobs"].values() for step in job.get("steps", [])]
     code = [_code_of(run) for run in runs if "pytest" in run]
     assert any("repo_tests/import_double_load_test.py" in c for c in code), "no pytest step runs the guard"

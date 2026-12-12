@@ -36,7 +36,7 @@ import importlib.abc as _abc
 import importlib.util as _util
 import sys as _sys
 
-_ROOTS = @ROOTS@
+_ROOTS = [os.path.realpath(_r) for _r in @ROOTS@]
 _HEAVY = frozenset(@HEAVY@)
 _EXECUTED = {}
 _DOUBLE = []
@@ -58,7 +58,8 @@ def _record(name, origin):
 
 
 def _watch(spec):
-    loader, origin = spec.loader, spec.origin
+    loader = spec.loader
+    origin = os.path.realpath(spec.origin) if spec.origin else spec.origin  # a symlink alias is the same file
     run = getattr(loader, "exec_module", None)
     if run is None or getattr(loader, "_once_watched", False) or not _tracked(spec.name, origin):
         return

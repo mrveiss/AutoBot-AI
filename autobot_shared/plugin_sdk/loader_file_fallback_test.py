@@ -147,6 +147,23 @@ def test_a_plugin_failing_inside_its_own_import_is_not_executed_again_by_the_fal
     assert loader_module._entry_module_missing(ModuleNotFoundError("x", name=_ENTRY), _ENTRY)
 
 
+def test_a_direct_import_failing_on_a_missing_dependency_is_final_too(tmp_path, monkeypatch):
+    """An importable plugin that runs a side effect, then imports a missing dependency, is not run again (#22946)."""
+    counter = tmp_path / "direct_executions.txt"
+    body = f"from pathlib import Path\nPath({str(counter)!r}).open('a').write('x')\nimport planted_missing_dep_22946\n"
+    (tmp_path / "planted_direct_plugin_22946.py").write_text(body, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "planted_direct_plugin_22946", raising=False)
+    loader = PluginLoader(plugin_dirs=[tmp_path])
+
+    try:
+        assert loader._import_plugin_class("planted_direct_plugin_22946", tmp_path) is None
+        assert loader._import_plugin_class("planted_direct_plugin_22946", tmp_path) is None
+        assert counter.read_text(encoding="utf-8") == "x", "the failing plugin executed more than once"
+    finally:
+        sys.modules.pop("planted_direct_plugin_22946", None)
+
+
 def test_an_existing_real_package_is_not_replaced(tmp_path):
     """`plugins` may already be a genuine package. Overwriting it would redirect
     every later import in the process to the plugin tree."""

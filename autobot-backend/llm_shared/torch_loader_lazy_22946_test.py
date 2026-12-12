@@ -153,7 +153,7 @@ def test_lazyattr_caches_success_and_memoises_failure(monkeypatch):
 
     def fake_import(name):
         seen.append(name)
-        raise AssertionError("Artifact of type=precompile already registered")
+        raise RuntimeError("Artifact of type=precompile already registered")
 
     monkeypatch.setattr(torch_loader.importlib, "import_module", fake_import)
     proxy = LazyAttr("broken_ml")
@@ -250,7 +250,9 @@ def test_a_failure_from_a_non_torch_frame_does_not_poison_torch(monkeypatch):
     except AssertionError as exc:
         failure = exc
     monkeypatch.setattr(torch_loader.importlib, "import_module", lambda name: (_ for _ in ()).throw(failure))
-    with pytest.raises(ImportError):
+    with pytest.raises(
+        AssertionError
+    ):  # outside torch's frames the classifier calls it transient: re-raised, not cached
         LazyAttr("pyannote.audio", "Pipeline").anything
     assert torch_loader.recorded_failure("torch") is None
-    assert torch_loader.recorded_failure("pyannote.audio") is failure
+    assert torch_loader.recorded_failure("pyannote.audio") is None

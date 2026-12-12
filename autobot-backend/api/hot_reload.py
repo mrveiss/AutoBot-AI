@@ -49,7 +49,9 @@ async def reload_chat_workflow():
         if scheduled:
             message = f"Backend {scheduled[0].describe()} for {len(tickets)} chat workflow module(s)"
         elif tickets:
-            message = f"A backend {next(iter(tickets.values())).describe()}; {len(tickets)} chat workflow module(s) covered"
+            message = (
+                f"A backend {next(iter(tickets.values())).describe()}; {len(tickets)} chat workflow module(s) covered"
+            )
         else:
             message = "Nothing scheduled: no chat workflow module is registered"
         return ReloadResponse(
@@ -193,10 +195,10 @@ async def probe_hot_reload(
 ) -> ComponentHealth:
     """Issue #3333 / #12459: probe registration for the hot-reload file watcher.
 
-    The watcher is dev-only tooling — nothing starts it automatically at
-    boot (only the admin-only ``POST /hot-reload/start`` endpoint does), so
-    "not running" is the expected steady state in every deployment,
-    including production. Report ``not_applicable`` rather than
+    The watcher is dev-only tooling — it starts at boot only when both
+    ``AUTOBOT_HOT_RELOAD`` and ``AUTOBOT_DEBUG_MODE`` are on (#22946), or via the
+    admin-only ``POST /hot-reload/start`` endpoint, so "not running" is the
+    expected steady state in every deployment, including production. Report ``not_applicable`` rather than
     ``degraded`` so this opt-in dev feature never drags overall
     system-health down.
     """
