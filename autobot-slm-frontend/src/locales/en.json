@@ -2614,6 +2614,14 @@
     "disablePolicy": "Disable policy: {name}",
     "enablePolicy": "Enable policy: {name}"
   },
+  "secretsHomeLink": {
+    "checking": "Checking...",
+    "configured": "Configured.",
+    "manage": "Manage on the Secrets page",
+    "notConfigured": "Not configured.",
+    "setAfterSave": "Save the provider first, then set this credential on the Secrets page.",
+    "statusUnavailable": "Status unavailable"
+  },
   "settings": {
     "aPISettings": {
       "aPIEndpoints": "API Endpoints",
@@ -3079,7 +3087,6 @@
         "lastSuccessValue0": "Last success: {value0}",
         "lastSyncValue0": "Last sync: {value0}",
         "ldapLdapCompanyCom389": "ldap://ldap.company.com:389",
-        "leaveBlankToKeepCurrent": "(leave blank to keep current)",
         "manageSingleSignOnProvidersFor": "Manage single sign-on providers for user authentication",
         "mapIdPClaimsToAutoBotUser": "Map IdP claims to AutoBot user fields",
         "name": "name",
@@ -3129,6 +3136,8 @@
         "cancel": "Cancel",
         "category": "Category",
         "categoryApiToken": "API Token",
+        "categorySso": "SSO",
+        "categoryLlm": "LLM",
         "categoryService": "Service",
         "categorySystem": "System",
         "confirmDeleteSecret": "Delete secret \"{key}\"? This cannot be undone.",
@@ -4133,9 +4142,13 @@
       },
       "mCPTool": {
         "acrossValue0Bridges": "Across {value0} bridges",
+        "actionFailed": "Could not update bridge {name}: {message}",
         "availableTools": "Available Tools",
         "bridge": "Bridge:",
+        "disable": "Disable",
+        "disabled": "Disabled",
         "eNDPOINT": "ENDPOINT:",
+        "enable": "Enable",
         "fEATURES": "FEATURES:",
         "features": "Features",
         "healthStatus": "Health Status",
@@ -4147,7 +4160,9 @@
         "noMCPBridgesFound": "No MCP bridges found",
         "noMCPToolsFound": "No MCP tools found",
         "overallMCPSystemHealth": "Overall MCP System Health",
+        "refreshFailed": "{name} was updated, but the bridge list could not be refreshed. Reload to see its current state.",
         "refreshNow": "Refresh Now",
+        "reload": "Reload",
         "responseTime": "Response Time",
         "retry": "Retry",
         "schema": "Schema",
