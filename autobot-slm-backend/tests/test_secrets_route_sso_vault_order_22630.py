@@ -9,27 +9,19 @@ A vault failure must roll the row back and answer 502 with nothing half-applied.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _slm_secrets_route_loader import load_secrets_route
 
 from testkit.fake_async_session import FakeAsyncSession
 
-ROOT = Path(__file__).resolve().parents[1]
 KEY = "sso:provider:00000000-0000-4000-8000-000000000001:client_secret"
 
 
 def _load_route():
-    for extra in (str(ROOT), str(ROOT.parent)):
-        if extra not in sys.path:
-            sys.path.insert(0, extra)
-    spec = importlib.util.spec_from_file_location("_real_secrets_api_22630", ROOT / "api/secrets.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """The real route, through the one secrets-route loader (conftest stubs ``models`` session-wide)."""
+    return load_secrets_route("_real_secrets_api_22630")
 
 
 class _Row:
