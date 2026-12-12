@@ -20,13 +20,19 @@ import CodebaseImpactPanel from '../CodebaseImpactPanel.vue'
 import en from '@/i18n/locales/en.json'
 
 const get = vi.fn()
-vi.mock('@/utils/ApiClient', () => ({ default: { get: (...a: unknown[]) => get(...a) } }))
-vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
+// The panel calls the typed `apiClient.call('get', path, { query })`; `get` records `(path, options)`.
+vi.mock('@/utils/ApiClient', () => ({
+  default: { call: (method: string, ...a: unknown[]) => get(...a) },
+}))
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
-function mountPanel() {
+const SOURCE = 'src-1'
+const withSourceId = (url: string) => `${url}${url.includes('?') ? '&' : '?'}source_id=${SOURCE}`
+
+function mountPanel(scoper: (url: string) => string = withSourceId) {
   return mount(CodebaseImpactPanel, {
+    props: { withSourceId: scoper },
     global: { plugins: [i18n], stubs: { Icon: true, EmptyState: { props: ['title'], template: '<div class="empty-state">{{ title }}</div>' } } },
   })
 }
@@ -138,6 +144,25 @@ describe('CodebaseImpactPanel', () => {
     await analyze(wrapper, 'my.pkg.Widget')
 
     expect(get).toHaveBeenCalledTimes(1)
-    expect(String(get.mock.calls[0][0])).toContain('node_id=my.pkg.Widget')
+    expect(get.mock.calls[0][0]).toBe('/api/analytics/codebase/impact')
+    expect(get.mock.calls[0][1].query).toMatchObject({ node_id: 'my.pkg.Widget' })
+  })
+
+  it('sends the selected code source with the request (#21010)', async () => {
+    get.mockResolvedValue(COMPLETE)
+    const wrapper = mountPanel()
+
+    await analyze(wrapper)
+
+    expect(get.mock.calls[0][1].query.source_id).toBe(SOURCE)
+  })
+
+  it('does not call the endpoint without a selected source (#21010)', async () => {
+    const wrapper = mountPanel((url) => url)
+
+    await analyze(wrapper)
+
+    expect(get).not.toHaveBeenCalled()
+    expect(wrapper.find('.impact-error').exists()).toBe(true)
   })
 })

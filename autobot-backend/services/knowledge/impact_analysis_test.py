@@ -11,6 +11,7 @@ against is the *actual* persisted graph, not a hand-built one — the true
 transitive set is known by construction of each fixture.
 """
 
+import asyncio
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -26,6 +27,13 @@ requires_tree_sitter = pytest.mark.skipif(not tree_sitter_available, reason="tre
 
 from services.knowledge.code_indexer import CodeIndexer
 from services.knowledge.impact_analysis import find_impact
+
+SOURCE = "src-a"
+
+
+def _n(path_id: str) -> str:
+    """The persisted node id of a module-path id: ``<source>:<module path>`` (#21010)."""
+    return f"{SOURCE}:{path_id}"
 
 
 class _FakeCollection:
@@ -65,7 +73,27 @@ def _fake_where_matches(meta: dict, where: dict | None) -> bool:
 def _make_indexer(collection: _FakeCollection, tmp_path: Path) -> CodeIndexer:
     embed_model = MagicMock()
     embed_model.get_text_embedding = MagicMock(side_effect=lambda text: [float(len(text) % 7)] * 4)
-    return CodeIndexer(collection=collection, embed_model=embed_model, cache_file=tmp_path / ".cache.json")
+    return CodeIndexer(
+        collection=collection, embed_model=embed_model, source_id=SOURCE, cache_file=tmp_path / ".cache.json"
+    )
+
+
+def _write_chain_sources(tmp_path: Path) -> None:
+    """Sync on purpose: async callers run it through asyncio.to_thread."""
+    (tmp_path / "a_leaf.py").write_bytes(b"def target_fn() -> None:\n    pass\n")
+    (tmp_path / "b_caller_a.py").write_bytes(b"def caller_one() -> None:\n    target_fn()\n")
+    (tmp_path / "c_caller_b.py").write_bytes(b"def caller_two() -> None:\n    caller_one()\n")
+    (tmp_path / "d_caller_c.py").write_bytes(b"def caller_three() -> None:\n    caller_two()\n")
+    (tmp_path / "e_other.py").write_bytes(b"def unrelated() -> None:\n    pass\n")
+
+
+async def _index_chain_fixture(tmp_path: Path) -> _FakeCollection:
+    """Write the a..e chain fixture under tmp_path and index it."""
+    await asyncio.to_thread(_write_chain_sources, tmp_path)
+    collection = _FakeCollection()
+    result = await _make_indexer(collection, tmp_path).index_directory(str(tmp_path))
+    assert result.failed == 0
+    return collection
 
 
 # ---------------------------------------------------------------------------
@@ -87,20 +115,15 @@ async def test_find_impact_exact_transitive_set(tmp_path) -> None:
     ``code_indexer_test.py::test_find_callers_traversal`` relies on, not a
     property of this module.
     """
-    (tmp_path / "a_leaf.py").write_bytes(b"def target_fn() -> None:\n    pass\n")
-    (tmp_path / "b_caller_a.py").write_bytes(b"def caller_one() -> None:\n    target_fn()\n")
-    (tmp_path / "c_caller_b.py").write_bytes(b"def caller_two() -> None:\n    caller_one()\n")
-    (tmp_path / "d_caller_c.py").write_bytes(b"def caller_three() -> None:\n    caller_two()\n")
-    (tmp_path / "e_other.py").write_bytes(b"def unrelated() -> None:\n    pass\n")
+    collection = await _index_chain_fixture(tmp_path)
 
-    collection = _FakeCollection()
-    indexer = _make_indexer(collection, tmp_path)
-    result = await indexer.index_directory(str(tmp_path))
-    assert result.failed == 0
+    impact = await find_impact(collection, root_id=_n("a_leaf.target_fn"), source_id=SOURCE, max_depth=5)
 
-    impact = await find_impact(collection, root_id="a_leaf.target_fn", max_depth=5)
-
-    assert set(impact.reached) == {"b_caller_a.caller_one", "c_caller_b.caller_two", "d_caller_c.caller_three"}
+    assert set(impact.reached) == {
+        _n("b_caller_a.caller_one"),
+        _n("c_caller_b.caller_two"),
+        _n("d_caller_c.caller_three"),
+    }
     assert impact.resolved_edge_count == 3
     assert impact.unresolved_edge_count == 0
     assert impact.depth_capped is False
@@ -111,19 +134,24 @@ async def test_find_impact_exact_transitive_set(tmp_path) -> None:
 async def test_find_impact_seeds_members_so_method_callers_reachable(tmp_path) -> None:
     """Asking about the class must still find a caller that only invokes one
     of its methods (#13471's binding requirement: seed root + members)."""
-    (tmp_path / "a_widget.py").write_bytes(b"class Widget:\n" b"    def render(self) -> None:\n" b"        pass\n")
-    (tmp_path / "b_caller_d.py").write_bytes(b"def caller_four() -> None:\n" b"    w = Widget()\n" b"    w.render()\n")
+    await asyncio.to_thread(
+        (tmp_path / "a_widget.py").write_bytes, b"class Widget:\n" b"    def render(self) -> None:\n" b"        pass\n"
+    )
+    await asyncio.to_thread(
+        (tmp_path / "b_caller_d.py").write_bytes,
+        b"def caller_four() -> None:\n" b"    w = Widget()\n" b"    w.render()\n",
+    )
 
     collection = _FakeCollection()
     indexer = _make_indexer(collection, tmp_path)
     result = await indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    impact = await find_impact(collection, root_id="a_widget.Widget", max_depth=5)
+    impact = await find_impact(collection, root_id=_n("a_widget.Widget"), source_id=SOURCE, max_depth=5)
 
-    assert "b_caller_d.caller_four" in impact.reached
-    assert "a_widget.Widget.render" in impact.seed_ids
-    assert "a_widget.Widget" in impact.seed_ids
+    assert _n("b_caller_d.caller_four") in impact.reached
+    assert _n("a_widget.Widget.render") in impact.seed_ids
+    assert _n("a_widget.Widget") in impact.seed_ids
 
 
 # ---------------------------------------------------------------------------
@@ -137,8 +165,9 @@ async def test_find_impact_handles_cycles(tmp_path) -> None:
     """func_a calls func_b and func_b calls func_a. The walk must terminate
     (the test itself would hang past its timeout otherwise) and must still
     report the edge that closes the cycle."""
-    (tmp_path / "cyclic.py").write_bytes(
-        b"def func_a() -> None:\n" b"    func_b()\n\n" b"def func_b() -> None:\n" b"    func_a()\n"
+    await asyncio.to_thread(
+        (tmp_path / "cyclic.py").write_bytes,
+        b"def func_a() -> None:\n" b"    func_b()\n\n" b"def func_b() -> None:\n" b"    func_a()\n",
     )
 
     collection = _FakeCollection()
@@ -146,13 +175,13 @@ async def test_find_impact_handles_cycles(tmp_path) -> None:
     result = await indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    impact = await find_impact(collection, root_id="cyclic.func_a", max_depth=5)
+    impact = await find_impact(collection, root_id=_n("cyclic.func_a"), source_id=SOURCE, max_depth=5)
 
-    assert impact.reached == ["cyclic.func_b"]
+    assert impact.reached == [_n("cyclic.func_b")]
     assert impact.depth_capped is False
     assert impact.resolved_edge_count == 2
-    pairs = {(e["source_id"], e["target_id"]) for e in impact.edges}
-    assert pairs == {("cyclic.func_b", "cyclic.func_a"), ("cyclic.func_a", "cyclic.func_b")}
+    pairs = {(e["caller_id"], e["target_id"]) for e in impact.edges}
+    assert pairs == {(_n("cyclic.func_b"), _n("cyclic.func_a")), (_n("cyclic.func_a"), _n("cyclic.func_b"))}
 
 
 # ---------------------------------------------------------------------------
@@ -170,22 +199,22 @@ async def test_find_impact_reports_ambiguous_edge_not_silently_dropped(tmp_path)
     definitions are known before ``c_caller_amb.py`` resolves its call —
     otherwise the ambiguity (2 candidates) would look like a 0-candidate
     unresolved call instead (see the ordering note on the exact-set test)."""
-    (tmp_path / "a_process_one.py").write_bytes(b"def process() -> None:\n    pass\n")
-    (tmp_path / "b_process_two.py").write_bytes(b"def process() -> None:\n    pass\n")
-    (tmp_path / "c_caller_amb.py").write_bytes(b"def call_process() -> None:\n    process()\n")
+    await asyncio.to_thread((tmp_path / "a_process_one.py").write_bytes, b"def process() -> None:\n    pass\n")
+    await asyncio.to_thread((tmp_path / "b_process_two.py").write_bytes, b"def process() -> None:\n    pass\n")
+    await asyncio.to_thread((tmp_path / "c_caller_amb.py").write_bytes, b"def call_process() -> None:\n    process()\n")
 
     collection = _FakeCollection()
     indexer = _make_indexer(collection, tmp_path)
     result = await indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    impact = await find_impact(collection, root_id="a_process_one.process", max_depth=3)
+    impact = await find_impact(collection, root_id=_n("a_process_one.process"), source_id=SOURCE, max_depth=3)
 
     assert impact.reached == []
     assert impact.resolved_edge_count == 0
     assert impact.unresolved_edge_count == 1
     skipped = impact.skipped_edges[0]
-    assert skipped["source_id"] == "c_caller_amb.call_process"
+    assert skipped["caller_id"] == _n("c_caller_amb.call_process")
     assert skipped["target_name"] == "process"
     assert skipped["origin"] == "ambiguous"
     assert skipped["candidate_count"] == 2
@@ -205,29 +234,29 @@ async def test_find_impact_depth_cap_is_visible(tmp_path) -> None:
     depth limit, not a fixture-wiring gap. Filenames prefixed a../e.. so each
     callee's file is indexed before its caller's (see the ordering note on
     the exact-set test)."""
-    (tmp_path / "a_leaf2.py").write_bytes(b"def target_fn2() -> None:\n    pass\n")
-    (tmp_path / "b_hop1.py").write_bytes(b"def hop_one() -> None:\n    target_fn2()\n")
-    (tmp_path / "c_hop2.py").write_bytes(b"def hop_two() -> None:\n    hop_one()\n")
-    (tmp_path / "d_hop3.py").write_bytes(b"def hop_three() -> None:\n    hop_two()\n")
-    (tmp_path / "e_hop4.py").write_bytes(b"def hop_four() -> None:\n    hop_three()\n")
+    await asyncio.to_thread((tmp_path / "a_leaf2.py").write_bytes, b"def target_fn2() -> None:\n    pass\n")
+    await asyncio.to_thread((tmp_path / "b_hop1.py").write_bytes, b"def hop_one() -> None:\n    target_fn2()\n")
+    await asyncio.to_thread((tmp_path / "c_hop2.py").write_bytes, b"def hop_two() -> None:\n    hop_one()\n")
+    await asyncio.to_thread((tmp_path / "d_hop3.py").write_bytes, b"def hop_three() -> None:\n    hop_two()\n")
+    await asyncio.to_thread((tmp_path / "e_hop4.py").write_bytes, b"def hop_four() -> None:\n    hop_three()\n")
 
     collection = _FakeCollection()
     indexer = _make_indexer(collection, tmp_path)
     result = await indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    capped = await find_impact(collection, root_id="a_leaf2.target_fn2", max_depth=2)
-    assert set(capped.reached) == {"b_hop1.hop_one", "c_hop2.hop_two"}
+    capped = await find_impact(collection, root_id=_n("a_leaf2.target_fn2"), source_id=SOURCE, max_depth=2)
+    assert set(capped.reached) == {_n("b_hop1.hop_one"), _n("c_hop2.hop_two")}
     assert capped.depth_capped is True
-    assert capped.depth_capped_frontier == ["c_hop2.hop_two"]
+    assert capped.depth_capped_frontier == [_n("c_hop2.hop_two")]
     assert capped.max_depth == 2
     assert capped.depth_reached == 2
 
-    uncapped = await find_impact(collection, root_id="a_leaf2.target_fn2", max_depth=10)
+    uncapped = await find_impact(collection, root_id=_n("a_leaf2.target_fn2"), source_id=SOURCE, max_depth=10)
     assert set(uncapped.reached) == {
-        "b_hop1.hop_one",
-        "c_hop2.hop_two",
-        "d_hop3.hop_three",
-        "e_hop4.hop_four",
+        _n("b_hop1.hop_one"),
+        _n("c_hop2.hop_two"),
+        _n("d_hop3.hop_three"),
+        _n("e_hop4.hop_four"),
     }
     assert uncapped.depth_capped is False

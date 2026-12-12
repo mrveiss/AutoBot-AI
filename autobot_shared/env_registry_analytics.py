@@ -313,3 +313,59 @@ register_env_var(
         range=(1, None),
     )
 )
+
+# Short on purpose: the running job refreshes its claim every third of this, so a claim left by
+# a crashed or restarted worker expires within it instead of blocking the source for a day.
+INDEX_CLAIM_TTL_DEFAULT_S = 120
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S",
+        type=int,
+        default=INDEX_CLAIM_TTL_DEFAULT_S,
+        description=(
+            "Seconds a per-source run claim on a codebase index job lives in "
+            "Redis, and how recent a job's last sign of life must be to count as running. The "
+            "running job refreshes the claim every third of this; a claim left by a crashed "
+            "worker expires within it. Read by api/codebase_analytics/index_dedup.py (#23018)."
+        ),
+        component="analytics",
+    )
+)
+
+# Only serialises two workers enqueueing the same source at once; it never outlives that moment.
+INDEX_ENQUEUE_MARK_TTL_DEFAULT_S = 10
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_ENQUEUE_MARK_TTL_S",
+        type=int,
+        default=INDEX_ENQUEUE_MARK_TTL_DEFAULT_S,
+        description=(
+            "Seconds the per-source enqueue mark of a codebase index job lives in Redis. A worker "
+            "holds it only while it appends and persists a queue entry; a request that finds it held "
+            "is answered as queued without a second entry. Read by "
+            "api/codebase_analytics/index_dedup.py (#23018)."
+        ),
+        component="analytics",
+        range=(1, None),
+    )
+)
+
+# One short re-read when two workers race for the same source and the winner has not written its claim yet.
+INDEX_CONTENDED_RETRY_DEFAULT_S = 0.5
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_CONTENDED_RETRY_S",
+        type=float,
+        default=INDEX_CONTENDED_RETRY_DEFAULT_S,
+        description=(
+            "Seconds POST /index waits before re-reading the holder of a source whose claim it lost "
+            "to another worker that has not named its task yet. Read by "
+            "api/codebase_analytics/endpoints/indexing.py (#23018)."
+        ),
+        component="analytics",
+        range=(0.0, None),
+    )
+)

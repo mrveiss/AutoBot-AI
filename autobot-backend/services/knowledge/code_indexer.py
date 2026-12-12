@@ -34,17 +34,25 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from autobot_shared.code_graph import ResolvedCall, compute_node_id, module_path_from_rel_path, resolve_call
+from api.source_scope import require_source_id
+from autobot_shared.code_graph import ResolvedCall, compute_node_id, resolve_call
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import scrubbed_git_env
-from services.knowledge.code_call_sites import add_call_site, call_site_metadata, decode_edge_metadata
+from services.knowledge.code_call_sites import add_call_site
 from services.knowledge.code_graph_provenance import (  # noqa: F401  (re-exported: existing importers use this module)
-    _PROVENANCE_ID,
     _PROVENANCE_RECORD_TYPE,
     GraphProvenance,
     load_graph_provenance,
+    provenance_id,
 )
+from services.knowledge.code_graph_records import (
+    _build_edge_batch,
+    _build_edge_metadata,
+    _node_document,
+    _node_metadata,
+)
+from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where, scoped_module_path
 from services.knowledge.code_index_versioning import (  # noqa: F401  (EXTRACTOR_VERSION re-exported)
     EXTRACTOR_VERSION,
     cache_version,
@@ -131,11 +139,12 @@ def _make_node_id(name: str, module_path: str, parent_class: str | None = None) 
     return compute_node_id(name, module_path, parent_class)
 
 
-def extract_python(source_path: str, content: bytes) -> dict:
+def extract_python(source_path: str, content: bytes, source_id: str) -> dict:
     """Two-pass tree-sitter extraction for Python.
 
     *source_path* must be project-relative (e.g. ``"services/knowledge/code_indexer.py"``);
-    it is used to derive the module path both passes key nodes/edges on.
+    it is used to derive the module path both passes key nodes/edges on, namespaced by the
+    registry *source_id* (#21010).
 
     Returns {"nodes": [...], "edges": [...]}.
     """
@@ -150,7 +159,7 @@ def extract_python(source_path: str, content: bytes) -> dict:
     parser = Parser(lang)
     tree = parser.parse(content)
 
-    module_path = module_path_from_rel_path(source_path)
+    module_path = scoped_module_path(source_id, source_path)
     nodes: dict[str, dict] = {}
     edges: list[dict] = []
     seen_edges: dict[tuple[str, str], dict] = {}
@@ -329,7 +338,7 @@ def _js_call_graph(
         _js_call_graph(child, module_path, source_path, edges, seen, current_scope, current_class)
 
 
-def extract_javascript(source_path: str, content: bytes) -> dict:
+def extract_javascript(source_path: str, content: bytes, source_id: str) -> dict:
     """Two-pass extraction for JavaScript/TypeScript. *source_path* must be project-relative."""
     try:
         import tree_sitter_javascript as tsjs
@@ -342,7 +351,7 @@ def extract_javascript(source_path: str, content: bytes) -> dict:
     parser = Parser(lang)
     tree = parser.parse(content)
 
-    module_path = module_path_from_rel_path(source_path)
+    module_path = scoped_module_path(source_id, source_path)
     nodes: dict[str, dict] = {}
     edges: list[dict] = []
     seen_edges: dict[tuple[str, str], dict] = {}
@@ -403,10 +412,12 @@ class CodeIndexer:
         self,
         collection: Any,
         embed_model: Any,
+        source_id: str,  # the REGISTRY source every record is stamped with and every read is filtered by (#21010)
         cache_file: Path | None = None,  # None: the shared user cache (index_cache_paths, #19553)
     ) -> None:
         self._collection = collection
         self._embed_model = embed_model
+        self._source_id = require_source_id(source_id, "code-graph index")
         self._cache_file = cache_file or code_index_hashes()
         # #21316: read once per indexer, not per cache save (saved after every file).
         self._grammar_versions = installed_grammar_versions()
@@ -416,6 +427,10 @@ class CodeIndexer:
         # run; lazily seeded (#13469) so cross-file/cross-run call resolution
         # does not require every source file to be reprocessed on every run.
         self._known_ids: set[str] | None = None
+
+    def _cache_key(self, rel_path: str) -> str:
+        """The hash-cache key of *rel_path* in THIS source: two sources share one cache file (#21010)."""
+        return f"{self._source_id}{NODE_NAMESPACE_SEP}{rel_path}"
 
     async def index_file(
         self,
@@ -454,7 +469,7 @@ class CodeIndexer:
         None on skip/failure. Split from index_file() to keep it under 30 lines."""
         if not force:
             current_hash = self._compute_hash(file_path)
-            if current_hash and self._hash_cache.get(rel_path) == current_hash:
+            if current_hash and self._hash_cache.get(self._cache_key(rel_path)) == current_hash:
                 result.skipped += 1
                 return None
         try:
@@ -465,7 +480,7 @@ class CodeIndexer:
             result.failed += 1
             result.errors.append(str(e))
             return None
-        extracted = _EXTRACTORS[ext](rel_path, content)
+        extracted = _EXTRACTORS[ext](rel_path, content, self._source_id)
         if extracted.get("dep_error"):
             result.failed += 1
             result.errors.append(f"{rel_path}: missing dependency — {extracted['dep_error']}")
@@ -485,7 +500,7 @@ class CodeIndexer:
             from code_intelligence.fingerprinting.graph_shape import shape_matches  # noqa: PLC0415
         except Exception:  # pragma: no cover - defensive
             return False
-        return shape_matches(self._hash_cache.get(_SIGNATURE_KEY_PREFIX + rel_path), current)
+        return shape_matches(self._hash_cache.get(_SIGNATURE_KEY_PREFIX + self._cache_key(rel_path)), current)
 
     @staticmethod
     def _shape_of(extracted: dict) -> str | None:
@@ -509,7 +524,7 @@ class CodeIndexer:
         return (
             [n["id"] for n in nodes],
             [_node_document(n, rel_path) for n in nodes],
-            [_node_metadata(n, rel_path) for n in nodes],
+            [_node_metadata(n, rel_path, self._source_id) for n in nodes],
         )
 
     def _edge_refresh_batch(self, edges: list[dict], rel_path: str) -> tuple[list, list, list]:
@@ -526,11 +541,11 @@ class CodeIndexer:
         ids: list[str] = []
         documents: list[str] = []
         metadatas: list[dict] = []
-        for source_id, calls in self._resolve_edges(edges).items():
+        for caller_id, calls in self._resolve_edges(edges).items():
             for edge, resolved in calls:
-                ids.append(f"edge::{source_id}::{edge['target_name']}")
+                ids.append(f"edge::{caller_id}::{edge['target_name']}")
                 documents.append(f"CALLS {edge['target_name']}")
-                metadatas.append(_build_edge_metadata(source_id, edge, resolved, rel_path))
+                metadatas.append(_build_edge_metadata(caller_id, edge, resolved, rel_path, self._source_id))
         return ids, documents, metadatas
 
     async def _refresh_line_ranges(self, rel_path: str, extracted: dict, result: CodeIndexResult) -> bool:
@@ -603,10 +618,10 @@ class CodeIndexer:
     def _update_hash_cache(self, file_path: str, rel_path: str, shape: str | None = None) -> None:
         new_hash = self._compute_hash(file_path)
         if new_hash:
-            self._hash_cache[rel_path] = new_hash
+            self._hash_cache[self._cache_key(rel_path)] = new_hash
             # A missing fingerprint clears any stored one, so the next run takes
             # the full path rather than comparing against a stale fingerprint.
-            key = _SIGNATURE_KEY_PREFIX + rel_path
+            key = _SIGNATURE_KEY_PREFIX + self._cache_key(rel_path)
             if shape:
                 self._hash_cache[key] = shape
             else:
@@ -683,7 +698,7 @@ class CodeIndexer:
         try:
             await asyncio.to_thread(
                 self._collection.upsert,
-                ids=[_PROVENANCE_ID],
+                ids=[provenance_id(self._source_id)],
                 embeddings=[embedding],
                 documents=[document],
                 metadatas=[{"record_type": _PROVENANCE_RECORD_TYPE, **asdict(provenance)}],
@@ -720,8 +735,15 @@ class CodeIndexer:
         totals = await self._count_graph_records()
         if totals is None:
             return None
+        return await self._provenance_record(root_dir, aggregate, totals)
+
+    async def _provenance_record(
+        self, root_dir: str, aggregate: CodeIndexResult, totals: "tuple[int, int, int]"
+    ) -> GraphProvenance:
+        """Build the record from the graph totals and the run's own outcome (#13508)."""
         nodes, edges, resolved = totals
         return GraphProvenance(
+            source_id=self._source_id,
             root_dir=str(Path(root_dir).resolve()),
             indexed_at_commit=await asyncio.to_thread(_git_head_commit, root_dir),
             indexed_at=datetime.now(timezone.utc).isoformat(),
@@ -745,9 +767,13 @@ class CodeIndexer:
         with numbers this run could not verify.
         """
         try:
-            node_ids = await asyncio.to_thread(self._collection.get, where={"record_type": {"$eq": "node"}}, include=[])
+            node_ids = await asyncio.to_thread(
+                self._collection.get, where=graph_where(self._source_id, {"record_type": {"$eq": "node"}}), include=[]
+            )
             edge_records = await asyncio.to_thread(
-                self._collection.get, where={"record_type": {"$eq": "edge"}}, include=["metadatas"]
+                self._collection.get,
+                where=graph_where(self._source_id, {"record_type": {"$eq": "edge"}}),
+                include=["metadatas"],
             )
         except Exception as exc:
             logger.warning("code_indexer: could not count graph records: %s (#13508)", exc)
@@ -800,19 +826,14 @@ class CodeIndexer:
     async def _seed_known_ids_from_collection(self) -> set[str]:
         """Return the set of node ids already upserted into the collection (#13469).
 
-        The where-clause only scopes to this indexer's own records
-        (``source == "autobot_code"``, shared with edge documents and with
-        pre-#13469 node records); the client-side filter on ``node_kind``
-        (present only on node records, never on edge ones) is what actually
-        separates the two, so this seeds correctly whether or not a given
-        record carries the new ``record_type`` field — required for
-        cross-run backward compatibility with collections indexed before
-        this PR.
+        Only THIS source's records seed it (#21010): the resolver's suffix scan walks these ids, so a
+        collection-wide seed would resolve a call into another source's node. Legacy unscoped rows carry no
+        ``source_id`` and are not seeded; the client-side ``node_kind`` filter keeps edge documents out.
         """
         try:
             existing = await asyncio.to_thread(
                 self._collection.get,
-                where={"source": "autobot_code"},
+                where=graph_where(self._source_id, {"source": {"$eq": "autobot_code"}}),
                 include=["metadatas"],
             )
             ids = existing.get("ids") or []
@@ -863,7 +884,7 @@ class CodeIndexer:
         for that node's outgoing edge documents to avoid extra model calls),
         None on failure."""
         content = _node_document(node, rel_path)
-        metadata: dict[str, Any] = _node_metadata(node, rel_path)
+        metadata: dict[str, Any] = _node_metadata(node, rel_path, self._source_id)
         try:
             embedding = await asyncio.to_thread(self._embed_model.get_text_embedding, content)
             await asyncio.to_thread(
@@ -885,7 +906,9 @@ class CodeIndexer:
         node_embeddings: dict[str, list[float]],
     ) -> bool:
         """Upsert resolved call edges as their own documents (#13469)."""
-        ids, embeddings, documents, metadatas = _build_edge_batch(resolved_by_source, rel_path, node_embeddings)
+        ids, embeddings, documents, metadatas = _build_edge_batch(
+            resolved_by_source, rel_path, node_embeddings, self._source_id
+        )
         if not ids:
             return True
         try:
@@ -971,8 +994,8 @@ def _git_head_commit(root_dir: str) -> str:
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 
 
-async def graph_commits_behind(collection: Any, root_dir: str) -> "int | None":
-    """How many commits *root_dir*'s HEAD is ahead of the indexed commit.
+async def graph_commits_behind(collection: Any, root_dir: str, source_id: str) -> "int | None":
+    """How many commits *root_dir*'s HEAD is ahead of *source_id*'s indexed commit.
 
     ``None`` means unanswerable, and it is deliberately returned in more cases
     than "no record":
@@ -987,7 +1010,7 @@ async def graph_commits_behind(collection: Any, root_dir: str) -> "int | None":
     ``0`` therefore means current, and only that. Answered without re-walking the
     repo: one ``rev-list --count``.
     """
-    provenance = await load_graph_provenance(collection)
+    provenance = await load_graph_provenance(collection, source_id)
     if provenance is None or not provenance.indexed_at_commit:
         return None
     if not provenance.is_current_extractor:
@@ -1007,104 +1030,3 @@ async def graph_commits_behind(collection: Any, root_dir: str) -> "int | None":
     if not counted.isdigit():
         return None
     return int(counted)
-
-
-def _node_metadata(node: dict, rel_path: str) -> dict[str, Any]:
-    """The metadata persisted for one node record.
-
-    Shared with the #13509 refresh path, which rewrites the full record rather
-    than a `line` patch — so the skip path stores exactly what a full index
-    would, and the two cannot drift.
-    """
-    return {
-        "source": "autobot_code",
-        "record_type": "node",
-        "node_kind": node["kind"],
-        "node_name": node["name"],
-        "source_path": rel_path,
-        "line": str(node.get("line", 0)),
-        "parent": node.get("parent") or "",
-        "origin": "extracted",
-    }
-
-
-def _node_document(node: dict, rel_path: str) -> str:
-    """The text embedded for one node record.
-
-    Shared with the #13509 refresh path so the two can never drift: that path
-    rewrites this string when a line moves *without* re-embedding, which is only
-    sound while both sides format it identically.
-    """
-    return f"{node['kind'].upper()} {node['name']}\n" f"File: {rel_path} line {node.get('line', 0)}"
-
-
-def _build_edge_batch(
-    resolved_by_source: dict[str, list[tuple[dict, ResolvedCall]]],
-    rel_path: str,
-    node_embeddings: dict[str, list[float]],
-) -> tuple[list[str], list[list[float]], list[str], list[dict]]:
-    """Flatten resolved edges into ChromaDB upsert-shaped parallel lists.
-
-    Edge documents are never semantically searched, so each reuses its
-    source node's already-computed embedding instead of paying for another
-    embedding-model call (#13469).
-    """
-    ids: list[str] = []
-    embeddings: list[list[float]] = []
-    documents: list[str] = []
-    metadatas: list[dict] = []
-    for source_id, calls in resolved_by_source.items():
-        fallback_embedding = node_embeddings.get(source_id)
-        if fallback_embedding is None:
-            continue  # source node's own upsert failed; nothing to embed the edge with
-        for edge, resolved in calls:
-            ids.append(f"edge::{source_id}::{edge['target_name']}")
-            embeddings.append(fallback_embedding)
-            documents.append(f"CALLS {edge['target_name']}")
-            metadatas.append(_build_edge_metadata(source_id, edge, resolved, rel_path))
-    return ids, embeddings, documents, metadatas
-
-
-def _build_edge_metadata(source_id: str, edge: dict, resolved: ResolvedCall, rel_path: str) -> dict[str, Any]:
-    """Build the metadata for one persisted call-edge document (#13469).
-
-    ``target_id`` is "" (not None — ChromaDB metadata values must be scalar)
-    when unresolved; ``resolved``/``candidate_count`` give callers a coverage
-    count instead of the invented confidence score #13482 Q2 rejected.
-    """
-    return {
-        "source": "autobot_code",
-        "record_type": "edge",
-        "kind": edge["kind"],
-        "source_id": source_id,
-        "target_id": resolved.target_id or "",
-        "target_name": edge["target_name"],
-        "origin": resolved.origin,
-        "resolved": resolved.resolved,
-        "candidate_count": resolved.candidate_count,
-        "source_path": rel_path,
-        # #13471/#21317: call-site lines within source_path (call_line, call_lines, dropped_call_sites),
-        # consumed by impact analysis to report "where do I click" for every site, not the callee's def line.
-        **call_site_metadata(edge),
-    }
-
-
-async def find_callers(collection: Any, target_id: str) -> list[dict[str, Any]]:
-    """Return every persisted "calls" edge whose target resolved to *target_id* (#13469).
-
-    The first real consumer of the persisted edge documents: an exact
-    metadata lookup, not a scan of the (now-removed) CSV ``calls`` string
-    nothing could parse. ``source_id`` on each returned edge is a node id
-    from the same collection, so callers can chain this to walk the graph.
-    """
-    result = await asyncio.to_thread(
-        collection.get,
-        where={
-            "$and": [
-                {"record_type": {"$eq": "edge"}},
-                {"target_id": {"$eq": target_id}},
-            ]
-        },
-        include=["metadatas"],
-    )
-    return [decode_edge_metadata(meta) for meta in result.get("metadatas") or []]

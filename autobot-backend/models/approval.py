@@ -356,6 +356,19 @@ Index(
     postgresql_where=text(PENDING_STALE_SYNC_FILES_WHERE),
 ).ddl_if(dialect="postgresql")
 
+
+#: One PENDING unscoped code-graph cleanup proposal per graph collection, enforced by the database (#21010):
+#: the propose route reads for an open proposal and then creates one, so two requests can both create.
+PENDING_CODE_GRAPH_UNSCOPED_INDEX = "uq_approvals_pending_code_graph_unscoped_delete"
+PENDING_CODE_GRAPH_UNSCOPED_WHERE = "status = 'pending' AND context ->> 'action' = 'code_graph_unscoped_delete'"
+Index(
+    PENDING_CODE_GRAPH_UNSCOPED_INDEX,
+    Approval.context["collection"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_CODE_GRAPH_UNSCOPED_WHERE),
+).ddl_if(dialect="postgresql")
+
+
 #: One PENDING sync-removal proposal per kind, project root and fact batch, enforced by the database (#20028): the
 #: sync proposes on every run and two runs can both pass the "already proposed" read.
 PENDING_KB_SYNC_REMOVAL_INDEX = "uq_approvals_pending_kb_sync_removal"

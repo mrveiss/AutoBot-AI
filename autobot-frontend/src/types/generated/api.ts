@@ -7195,6 +7195,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/chroma/code-graph-unscoped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Unscoped Code Graph Rows
+         * @description How many legacy rows carry no code source (read-only); ``available`` False means the graph was unreadable.
+         */
+        get: operations["count_unscoped_code_graph_rows_api_knowledge_chroma_code_graph_unscoped_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/chroma/code-graph-unscoped/cleanup-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose Unscoped Code Graph Cleanup
+         * @description Propose deleting the legacy unscoped rows -- a request, not a deletion.
+         *
+         *     Refused when the graph is unreadable or holds no unscoped row, so a reviewer is never asked to decide on
+         *     something that could not execute. The handler re-reads the rows when the proposal is approved.
+         */
+        post: operations["propose_unscoped_code_graph_cleanup_api_knowledge_chroma_code_graph_unscoped_cleanup_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge/chroma/collections": {
         parameters: {
             query?: never;
@@ -9659,14 +9702,17 @@ export interface paths {
         put?: never;
         /**
          * Index Code
-         * @description Index source files in *root_dir* via AST-based CodeIndexer (#4835).
+         * @description Index a registered code source's files via AST-based CodeIndexer (#4835, #21010).
          *
          *     #4835 closed once with this body complete and undecorated — no HTTP trigger,
          *     while the status route below reported on a job nothing could start.
          *
-         *     Body (all optional):
-         *       ``root_dir`` — directory to scan (default: project root)
-         *       ``force``    — skip hash cache and re-index everything (default: false)
+         *     Body:
+         *       ``source_id`` — REQUIRED: the registered code source to index; its checkout is the directory
+         *                       scanned, and every node and edge is stamped with it (#21010).
+         *       ``force``     — skip hash cache and re-index everything (default: false)
+         *
+         *     A source indexed before #21010 has no scoped rows: re-running this for it writes them.
          *
          *     Returns immediately with task_id. Use /index/code/status/{task_id} to poll (#4912).
          */
@@ -23606,15 +23652,12 @@ export interface paths {
          * Analyze Impact
          * @description Return what transitively calls *node_id*.
          *
-         *     CROSS-SOURCE (#20513): the code-graph collection is not tagged with a code
-         *     source. ``CodeIndexer`` writes ``source``/``source_path``/``node_name`` and, on
-         *     edges, a ``source_id`` that is the *caller node's* id, not a registry source;
-         *     ``POST /api/knowledge_base/index/code`` takes a directory, not a source. So
-         *     this walk cannot be filtered to one source, and node ids are path-based, so the
-         *     same id in two sources is one node here. Every response says so
-         *     (``source_scope``) instead of implying a scoped answer.
+         *     SCOPED (#21010): the walk reads ONE registered source. ``source_id`` is required and every graph read
+         *     is filtered by it; node ids are namespaced per source, so the same path in two sources is two nodes,
+         *     and legacy rows that carry no source are never returned. Authorisation of the source is the router's
+         *     ``require_source_access`` dependency, as for every other source-scoped route.
          *
-         *     A 200 with ``indexed: false`` rather than a 404 when the graph is missing:
+         *     A 200 with ``indexed: false`` rather than a 404 when the source has no graph:
          *     "the code graph has not been built" is a different answer from "that node
          *     does not exist", and collapsing them would send an operator hunting for a
          *     typo in their node id.
@@ -56303,10 +56346,10 @@ export interface paths {
          *     Redis as a lookup key.  Callers must save the token immediately.
          *
          *     Valid scopes: ``kb``, ``memory``, ``agents``, ``code``.  The ``code``
-         *     scope is admin-equivalent: it reads the code graph (symbols, callers,
-         *     paths) across all indexed sources, like the admin-gated analytics
-         *     routes.  ``code.similar`` reads unowned, public and shared sources and
-         *     refuses another owner's private source.
+         *     scope is per source: ``source_id`` is required, and only sources
+         *     readable without an owner identity (unowned and public) are
+         *     served, until the token records its minting principal (#22437); an
+         *     owned private or shared source is refused.
          */
         post: operations["create_mcp_token_api_mcp_tokens_post"];
         delete?: never;
@@ -70404,7 +70447,7 @@ export interface components {
         CreateTokenRequest: {
             /**
              * Scopes
-             * @description List of scopes: kb, memory, agents, code. The code scope grants read access to the code graph across ALL indexed sources (equivalent to the admin-gated analytics routes); code.similar reads unowned, public and shared sources and refuses another owner's private source.
+             * @description List of scopes: kb, memory, agents, code. The code scope is per source: source_id is required, and only sources readable without an owner identity (unowned and public) are served, until the token records its minting principal (#22437); an owned private or shared source is refused.
              */
             scopes: string[];
             /**
@@ -106427,6 +106470,34 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * UnscopedCodeGraphCleanupResponse
+         * @description The PENDING approval created; nothing has been deleted (#21010).
+         */
+        UnscopedCodeGraphCleanupResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+            /** Unscoped */
+            unscoped: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * UnscopedCodeGraphResponse
+         * @description Legacy code-graph rows with no code source. ``available`` False: the graph could not be read (#21010).
+         */
+        UnscopedCodeGraphResponse: {
+            /** Available */
+            available: boolean;
+            /** Unscoped */
+            unscoped: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** UnsubscribeRequest */
         UnsubscribeRequest: {
             /** Endpoint */
@@ -120272,6 +120343,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    count_unscoped_code_graph_rows_api_knowledge_chroma_code_graph_unscoped_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnscopedCodeGraphResponse"];
+                };
+            };
+        };
+    };
+    propose_unscoped_code_graph_cleanup_api_knowledge_chroma_code_graph_unscoped_cleanup_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnscopedCodeGraphCleanupResponse"];
                 };
             };
         };
@@ -141638,7 +141749,9 @@ export interface operations {
     };
     analyze_impact_api_analytics_codebase_impact_get: {
         parameters: {
-            query?: {
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
                 /** @description Exact graph node id to walk back from */
                 node_id?: string | null;
                 /** @description Symbol name (bare, Class.method or node id) instead of node_id; an ambiguous name returns its candidates, never a guess */

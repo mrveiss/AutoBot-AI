@@ -12,41 +12,60 @@ raises, so a test that runs a query path against it also proves that path never 
 
 from typing import Any
 
-PROVENANCE_ID = "code_graph::provenance"
+from services.knowledge.code_graph_provenance import provenance_id
+
+LEGACY_PROVENANCE_ID = "code_graph::provenance"
+
+#: Two registered sources whose files share paths: the same ``pkg/a.py`` is a different node in each (#21010).
+SOURCE = "src-a"
+OTHER_SOURCE = "src-b"
 
 #: A full-length commit id the sample provenance record names.
 DEFAULT_COMMIT = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"  # pragma: allowlist secret
 
 
-def node(node_id: str, name: str, kind: str = "function", parent: str = "", path: str = "") -> tuple[str, dict]:
+def nid(path_id: str, source_id: str = SOURCE) -> str:
+    """The persisted node id of a module-path id in *source_id*: ``<source>:<module path>``."""
+    return f"{source_id}:{path_id}"
+
+
+def node(
+    path_id: str, name: str, kind: str = "function", parent: str = "", path: str = "", source_id: str = SOURCE
+) -> tuple[str, dict]:
     meta = {
+        "source": "autobot_code",
         "record_type": "node",
+        "source_id": source_id,
         "node_kind": kind,
         "node_name": name,
-        "source_path": path or node_id.rsplit(".", 1)[0].replace(".", "/") + ".py",
+        "source_path": path or path_id.rsplit(".", 1)[0].replace(".", "/") + ".py",
         "line": "1",
-        "parent": parent,
+        "parent": nid(parent, source_id) if parent else "",
     }
-    return node_id, meta
+    return nid(path_id, source_id), meta
 
 
-def edge(source_id: str, target_id: str, target_name: str) -> tuple[str, dict]:
+def edge(caller: str, target: str, target_name: str, source_id: str = SOURCE) -> tuple[str, dict]:
+    caller_id = nid(caller, source_id)
     meta = {
+        "source": "autobot_code",
         "record_type": "edge",
         "kind": "calls",
         "source_id": source_id,
-        "target_id": target_id,
+        "caller_id": caller_id,
+        "target_id": nid(target, source_id),
         "target_name": target_name,
         "resolved": True,
         "candidate_count": 1,
         "call_line": 3,
     }
-    return f"edge::{source_id}::{target_name}", meta
+    return f"edge::{caller_id}::{target_name}", meta
 
 
-def provenance(commit: str = DEFAULT_COMMIT) -> tuple[str, dict]:
-    return PROVENANCE_ID, {
+def provenance(commit: str = DEFAULT_COMMIT, source_id: str = SOURCE) -> tuple[str, dict]:
+    return provenance_id(source_id), {
         "record_type": "graph_provenance",
+        "source_id": source_id,
         "root_dir": "/srv/checkout/project",
         "indexed_at_commit": commit,
         "indexed_at": "2026-11-11T10:00:00+00:00",
@@ -55,19 +74,52 @@ def provenance(commit: str = DEFAULT_COMMIT) -> tuple[str, dict]:
 
 #: A small graph: ``pkg.b.caller`` calls ``pkg.a.target``, ``pkg.d.top`` calls ``pkg.b.caller``,
 #: and ``helper`` is defined in two modules (an ambiguous bare name).
-def sample_records(commit: str | None = DEFAULT_COMMIT) -> list[tuple[str, dict]]:
+def sample_records(commit: str | None = DEFAULT_COMMIT, source_id: str = SOURCE) -> list[tuple[str, dict]]:
+    s = source_id
     records = [
-        node("pkg.a.target", "target"),
-        node("pkg.a.helper", "helper"),
-        node("pkg.b.helper", "helper"),
-        node("pkg.b.caller", "caller"),
-        node("pkg.d.top", "top"),
-        node("pkg.c.Widget", "Widget", kind="class"),
-        node("pkg.c.Widget.render", "render", kind="method", parent="pkg.c.Widget"),
-        edge("pkg.b.caller", "pkg.a.target", "target"),
-        edge("pkg.d.top", "pkg.b.caller", "caller"),
+        node("pkg.a.target", "target", source_id=s),
+        node("pkg.a.helper", "helper", source_id=s),
+        node("pkg.b.helper", "helper", source_id=s),
+        node("pkg.b.caller", "caller", source_id=s),
+        node("pkg.d.top", "top", source_id=s),
+        node("pkg.c.Widget", "Widget", kind="class", source_id=s),
+        node("pkg.c.Widget.render", "render", kind="method", parent="pkg.c.Widget", source_id=s),
+        edge("pkg.b.caller", "pkg.a.target", "target", source_id=s),
+        edge("pkg.d.top", "pkg.b.caller", "caller", source_id=s),
     ]
-    return records + ([provenance(commit)] if commit else [])
+    return records + ([provenance(commit, s)] if commit else [])
+
+
+def legacy_records() -> list[tuple[str, dict]]:
+    """Rows written before #21010: no ``source_id`` on nodes; an edge's ``source_id`` is its CALLER node id."""
+    legacy_node = (
+        "pkg.a.target",
+        {
+            "source": "autobot_code",
+            "record_type": "node",
+            "node_kind": "function",
+            "node_name": "target",
+            "source_path": "pkg/a.py",
+            "line": "1",
+            "parent": "",
+        },
+    )
+    legacy_edge = (
+        "edge::pkg.b.caller::target",
+        {
+            "source": "autobot_code",
+            "record_type": "edge",
+            "kind": "calls",
+            "source_id": "pkg.b.caller",
+            "target_id": "pkg.a.target",
+            "target_name": "target",
+            "resolved": True,
+            "candidate_count": 1,
+            "call_line": 3,
+        },
+    )
+    legacy_provenance = (LEGACY_PROVENANCE_ID, {"record_type": "graph_provenance", "root_dir": "/srv/old"})
+    return [legacy_node, legacy_edge, legacy_provenance]
 
 
 #: Collection methods that mutate; touching one on the fake fails the test.
@@ -92,9 +144,12 @@ class FakeGraphCollection:
     def count(self) -> int:
         return len(self._records)
 
-    def get(self, ids: list[str] | None = None, where: dict | None = None, include: Any = None) -> dict:
+    def get(
+        self, ids: list[str] | None = None, where: dict | None = None, include: Any = None, limit: int | None = None
+    ) -> dict:
         self.reads += 1
         hits = [(i, m) for i, m in self._records if (ids is None or i in ids) and _matches(m, where)]
+        hits = hits if limit is None else hits[:limit]
         return {"ids": [i for i, _ in hits], "metadatas": [m for _, m in hits]}
 
     def __getattr__(self, name: str) -> Any:

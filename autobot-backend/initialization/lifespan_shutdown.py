@@ -322,6 +322,34 @@ async def stop_periodic_schedulers(app: FastAPI, report: "_ShutdownReport") -> N
         logger.info("✅ Pricing cache scheduler stopped")
 
 
+async def _stop_backfill(app: FastAPI, report: "_ShutdownReport") -> None:
+    """#21010: the startup code-graph backfill runs on its own task: stop it before the executor and pools go."""
+    try:
+        from initialization.code_graph_backfill import stop_code_graph_backfill
+
+        await stop_code_graph_backfill(app)
+    except Exception as _bf_err:
+        report.failed("Code-graph backfill stop", _bf_err)
+
+
+async def _stop_metrics(app: FastAPI, report: "_ShutdownReport") -> None:
+    """Issue #11638: stop the metrics collection loop and cancel its task. Helper for stop_background_loops."""
+    try:
+        from api.analytics import analytics_controller
+
+        await analytics_controller.metrics_collector.stop_collection()
+        logger.info("✅ Metrics collection stopped")
+    except Exception as _mc_err:
+        report.failed("Metrics collection stop", _mc_err)
+    try:
+        metrics_task = getattr(app.state, "metrics_collection_task", None)
+        if metrics_task is not None and not metrics_task.done():
+            metrics_task.cancel()
+            await asyncio.gather(metrics_task, return_exceptions=True)
+    except Exception as _mt_err:
+        report.failed("Metrics task cancel", _mt_err)
+
+
 async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None:
     """Stop the process adapter, the autonomous loop and metrics collection."""
     # Issue #1748: Stop process adapter dispatcher
@@ -337,21 +365,8 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     except Exception as _al_err:
         report.failed("Autonomous loop shutdown", _al_err)
 
-    # Issue #11638: Stop metrics collection loop and cancel its task
-    try:
-        from api.analytics import analytics_controller
-
-        await analytics_controller.metrics_collector.stop_collection()
-        logger.info("✅ Metrics collection stopped")
-    except Exception as _mc_err:
-        report.failed("Metrics collection stop", _mc_err)
-    try:
-        metrics_task = getattr(app.state, "metrics_collection_task", None)
-        if metrics_task is not None and not metrics_task.done():
-            metrics_task.cancel()
-            await asyncio.gather(metrics_task, return_exceptions=True)
-    except Exception as _mt_err:
-        report.failed("Metrics task cancel", _mt_err)
+    await _stop_metrics(app, report)
+    await _stop_backfill(app, report)
 
     # #16965: cancel the presence-registry sync loop.
     try:

@@ -20,7 +20,7 @@ from api.codebase_analytics.source_models import SourceAccess
 from autobot_shared.ssot_config import config
 from mcp_server import code_graph_tools
 from mcp_server.autobot_server import AutoBotMCPServer
-from testkit.fake_graph_collection import DEFAULT_COMMIT, FakeGraphCollection
+from testkit.fake_graph_collection import DEFAULT_COMMIT, OTHER_SOURCE, SOURCE, FakeGraphCollection, nid, sample_records
 from testkit.pattern_store_fakes import install_pattern_fakes
 
 SECRET = "code-tools-secret"  # pragma: allowlist secret
@@ -31,10 +31,11 @@ EXPECTED_TOOLS = {"code.resolve_symbol", "code.affected", "code.similar"}
 
 @pytest.fixture(autouse=True)
 def _graph():
-    collection = FakeGraphCollection()
+    collection = FakeGraphCollection(sample_records(source_id=SOURCE) + sample_records(source_id=OTHER_SOURCE))
     with (
         patch.object(config.misc, "mcp_token", SECRET),
         patch.object(cgq, "get_existing_code_graph_collection", return_value=collection),
+        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=_source(None))),
     ):
         yield collection
 
@@ -72,14 +73,14 @@ async def test_a_token_without_the_code_scope_is_denied_every_code_tool(name):
 
 @pytest.mark.asyncio
 async def test_resolve_returns_all_candidates_for_an_ambiguous_symbol():
-    answer = _payload(await _call("code.resolve_symbol", {"symbol": "helper"}))
+    answer = _payload(await _call("code.resolve_symbol", {"symbol": "helper", "source_id": SOURCE}))
     assert answer["status"] == "ambiguous" and answer["node_id"] is None
-    assert [c["node_id"] for c in answer["candidates"]] == ["pkg.a.helper", "pkg.b.helper"]
+    assert [c["node_id"] for c in answer["candidates"]] == [nid("pkg.a.helper"), nid("pkg.b.helper")]
 
 
 @pytest.mark.asyncio
 async def test_resolve_reports_an_unknown_symbol_as_not_found():
-    answer = _payload(await _call("code.resolve_symbol", {"symbol": "no_such_symbol"}))
+    answer = _payload(await _call("code.resolve_symbol", {"symbol": "no_such_symbol", "source_id": SOURCE}))
     assert (answer["status"], answer["candidates"]) == ("not_found", [])
 
 
@@ -88,29 +89,34 @@ async def test_resolve_reports_an_unknown_symbol_as_not_found():
 
 @pytest.mark.asyncio
 async def test_affected_by_symbol_is_what_the_service_returns():
-    tool = _payload(await _call("code.affected", {"symbol": "target"}))
-    assert tool == await cgq.query_affected(symbol="target")
-    assert tool["reached"] == ["pkg.b.caller", "pkg.d.top"] and tool["indexed_at_commit"] == DEFAULT_COMMIT
+    tool = _payload(await _call("code.affected", {"symbol": "target", "source_id": SOURCE}))
+    assert tool == await cgq.query_affected(SOURCE, symbol="target")
+    assert tool["reached"] == [nid("pkg.b.caller"), nid("pkg.d.top")] and tool["indexed_at_commit"] == DEFAULT_COMMIT
 
 
 @pytest.mark.asyncio
 async def test_affected_by_node_id_equals_the_http_route_answer():
-    tool = _payload(await _call("code.affected", {"node_id": "pkg.a.target", "expected_commit": "0" * 40}))
-    route = await impact.analyze_impact(node_id="pkg.a.target", symbol=None, max_depth=None, expected_commit="0" * 40)
+    target = nid("pkg.a.target")
+    tool = _payload(await _call("code.affected", {"node_id": target, "source_id": SOURCE, "expected_commit": "0" * 40}))
+    route = await impact.analyze_impact(
+        source_id=SOURCE, node_id=target, symbol=None, max_depth=None, expected_commit="0" * 40
+    )
     assert tool == json.loads(route.body)
-    assert tool["reached"] == ["pkg.b.caller", "pkg.d.top"]
+    assert tool["reached"] == [nid("pkg.b.caller"), nid("pkg.d.top")]
 
 
 @pytest.mark.asyncio
 async def test_affected_flags_a_stale_graph_explicitly():
-    answer = _payload(await _call("code.affected", {"symbol": "target", "expected_commit": "0" * 40}))
+    answer = _payload(
+        await _call("code.affected", {"symbol": "target", "source_id": SOURCE, "expected_commit": "0" * 40})
+    )
     assert (answer["stale"], answer["freshness"]) == (True, "stale")
     assert answer["indexed_at_commit"] == DEFAULT_COMMIT and answer["reached"]
 
 
 @pytest.mark.asyncio
 async def test_affected_on_an_ambiguous_symbol_returns_candidates_not_a_guess():
-    answer = _payload(await _call("code.affected", {"symbol": "helper"}))
+    answer = _payload(await _call("code.affected", {"symbol": "helper", "source_id": SOURCE}))
     assert answer["status"] == "ambiguous" and answer["impact"] is None and "reached" not in answer
 
 
@@ -118,10 +124,12 @@ async def test_affected_on_an_ambiguous_symbol_returns_candidates_not_a_guess():
 @pytest.mark.parametrize(
     "arguments",
     [
-        {},
-        {"symbol": "a", "node_id": "pkg.a.target"},
-        {"symbol": "target", "max_depth": 99},
-        {"symbol": "target", "expected_commit": "HEAD"},
+        {"source_id": SOURCE},
+        {"source_id": SOURCE, "symbol": "a", "node_id": "pkg.a.target"},
+        {"source_id": SOURCE, "symbol": "target", "max_depth": 99},
+        {"source_id": SOURCE, "symbol": "target", "expected_commit": "HEAD"},
+        {"symbol": "target"},
+        {"symbol": "target", "source_id": "../etc"},
     ],
 )
 async def test_affected_rejects_bad_arguments_as_invalid_params(arguments):
@@ -131,8 +139,8 @@ async def test_affected_rejects_bad_arguments_as_invalid_params(arguments):
 @pytest.mark.asyncio
 async def test_lists_are_capped_and_the_cut_is_reported():
     with patch.object(code_graph_tools, "CODE_TOOL_MAX_ITEMS", 1):
-        answer = _payload(await _call("code.affected", {"symbol": "target"}))
-    assert answer["reached"] == ["pkg.b.caller"] and answer["omitted"] == {"reached": 1, "edges": 1}
+        answer = _payload(await _call("code.affected", {"symbol": "target", "source_id": SOURCE}))
+    assert answer["reached"] == [nid("pkg.b.caller")] and answer["omitted"] == {"reached": 1, "edges": 1}
 
 
 # --- similar --------------------------------------------------------------------------------------
@@ -220,12 +228,35 @@ async def test_running_every_read_tool_end_to_end_never_writes_to_the_graph(_gra
     install_pattern_fakes(monkeypatch, analyzer=analyzer, search=pattern_search)
     with patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=_source(None))):
         for name, arguments in (
-            ("code.resolve_symbol", {"symbol": "helper"}),
-            ("code.affected", {"symbol": "target"}),
-            ("code.affected", {"node_id": "pkg.a.target"}),
+            ("code.resolve_symbol", {"symbol": "helper", "source_id": SOURCE}),
+            ("code.affected", {"symbol": "target", "source_id": SOURCE}),
+            ("code.affected", {"node_id": nid("pkg.a.target"), "source_id": SOURCE}),
             ("code.similar", {"code": "def f(): pass", "source_id": "src-a"}),
         ):
             response = await _call(name, arguments)
             assert "result" in response, (name, response)
             assert "attempted a write" not in json.dumps(response)
     assert _graph.reads > 0 and pattern_search.await_count == 1
+
+
+# --- source scope (#21010) -------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_affected_for_one_source_never_returns_the_others_nodes():
+    mine = _payload(await _call("code.affected", {"symbol": "target", "source_id": SOURCE}))
+    theirs = _payload(await _call("code.affected", {"symbol": "target", "source_id": OTHER_SOURCE}))
+    assert mine["reached"] == [nid("pkg.b.caller"), nid("pkg.d.top")]
+    assert theirs["reached"] == [nid("pkg.b.caller", OTHER_SOURCE), nid("pkg.d.top", OTHER_SOURCE)]
+    assert f"{OTHER_SOURCE}:" not in json.dumps(mine) and f"{SOURCE}:" not in json.dumps(theirs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, arguments", [("code.affected", {"symbol": "target"}), ("code.resolve_symbol", {"symbol": "x"})]
+)
+async def test_a_private_source_of_another_owner_is_refused_without_reading_the_graph(_graph, name, arguments):
+    with patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=_source("alice"))):
+        answer = _payload(await _call(name, {**arguments, "source_id": "alice-src"}))
+    assert answer == {"error": "Code source not found", "source_id": "alice-src"}
+    assert _graph.reads == 0

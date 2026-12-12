@@ -119,8 +119,13 @@ import EmptyState from '@/components/ui/EmptyState.vue'
 import { ref } from 'vue'
 import { useImpactAnalysis } from '@/composables/analytics/useImpactAnalysis'
 
+// The route requires the code source (#21010); the view that owns the source selection scopes the call.
+const props = defineProps<{ withSourceId: (url: string) => string }>()
+
 const nodeId = ref('')
-const { loading, error, result, notIndexed, isPartial, callerCount, analyze } = useImpactAnalysis()
+const { loading, error, result, notIndexed, isPartial, callerCount, analyze } = useImpactAnalysis({
+  withSourceId: props.withSourceId,
+})
 
 async function run(): Promise<void> {
   await analyze(nodeId.value)

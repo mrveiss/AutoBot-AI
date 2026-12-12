@@ -19,6 +19,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from api.knowledge_code_indexing import trigger_code_graph_index
 from api.source_scope import CROSS_SOURCE_OPENAPI
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -183,44 +184,31 @@ def _create_sync_cleanup(task_id: str):
     return _cleanup
 
 
-async def _trigger_indexing(source: CodeSource) -> None:
+async def _start_or_queue_indexing(source: CodeSource) -> dict:
+    """Start the indexing subprocess now, or queue it behind the running job (#1133).
+
+    Goes through the one admission check, so a source already running or queued is
+    neither started nor queued twice (#22435).
+    """
+    from .indexing import start_or_queue_index
+
+    return await start_or_queue_index(source.id, source.clone_path, requested_by="sync")
+
+
+async def _trigger_indexing(source: CodeSource) -> bool:
     """Queue an indexing job for the source's clone path (#1133).
 
-    Uses _run_indexing_subprocess (#1180) to avoid ChromaDB SIGSEGV
-    in the main process, and sets _current_indexing_task_id so
-    /index/current reports the running job.
+    Runs _run_indexing_subprocess (#1180; avoids ChromaDB SIGSEGV), sets _current_indexing_task_id for /index/current.
+    Returns False when admission did not resolve (it raised, or answered "syncing": nothing started or
+    queued), so a caller with a one-shot marker can clear it; ``already_running`` and ``queued`` are successes.
     """
+    resolved = False
     try:
-        from ..scanner import (
-            _active_tasks,
-            _current_indexing_task_id,
-            _index_queue,
-            _persist_queue_entry,
-            _run_indexing_subprocess,
-            _tasks_lock,
-        )
-        from .indexing import _create_cleanup_callback
-
-        task_id = str(uuid.uuid4())
-        async with _tasks_lock:
-            if _current_indexing_task_id is None:
-                import api.codebase_analytics.scanner as _scanner
-
-                _scanner._current_indexing_task_id = task_id
-                task = asyncio.create_task(_run_indexing_subprocess(task_id, source.clone_path, source_id=source.id))
-                _active_tasks[task_id] = task
-                task.add_done_callback(_create_cleanup_callback(task_id))
-            else:
-                entry = {
-                    "source_id": source.id,
-                    "root_path": source.clone_path,
-                    "queued_at": datetime.now(tz=timezone.utc).isoformat(),
-                    "requested_by": "sync",
-                }
-                _index_queue.append(entry)
-                await _persist_queue_entry(entry)
+        resolved = (await _start_or_queue_indexing(source)).get("status") != "syncing"
     except Exception as exc:
         logger.warning("Could not trigger indexing for %s: %s", source.id, exc)
+    await trigger_code_graph_index(source.id, source.clone_path)
+    return resolved
 
 
 # ---------------------------------------------------------------------------

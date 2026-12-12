@@ -12,15 +12,22 @@ from dataclasses import dataclass
 from dataclasses import fields as dataclass_fields
 from typing import Any
 
+from api.source_scope import require_source_id
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_index_versioning import EXTRACTOR_VERSION, grammar_versions_json
 
 logger = get_logger(__name__)
 
-# One provenance document per collection, at a fixed id so a run overwrites the
-# previous record instead of accumulating history.
+# One provenance document per code SOURCE (#21010), at a fixed id so a run overwrites the
+# previous record instead of accumulating history. ``_PROVENANCE_ID`` is the id of the single
+# per-collection record written before #21010: it describes no source, so no reader returns it.
 _PROVENANCE_ID = "code_graph::provenance"
 _PROVENANCE_RECORD_TYPE = "graph_provenance"
+
+
+def provenance_id(source_id: str) -> str:
+    """The id of *source_id*'s provenance record (#21010)."""
+    return f"{_PROVENANCE_ID}::{require_source_id(source_id, 'code-graph provenance read')}"
 
 
 @dataclass
@@ -41,6 +48,7 @@ class GraphProvenance:
     readable — a missing field must degrade one value, not the whole record.
     """
 
+    source_id: str = ""
     root_dir: str = ""
     indexed_at_commit: str = ""
     indexed_at: str = ""
@@ -77,8 +85,8 @@ class GraphProvenance:
         return self.extractor_version == EXTRACTOR_VERSION and self.grammar_versions == grammar_versions_json()
 
 
-async def load_graph_provenance(collection: Any) -> "GraphProvenance | None":
-    """Return how the graph in *collection* was built, or ``None`` if unknown.
+async def load_graph_provenance(collection: Any, source_id: str) -> "GraphProvenance | None":
+    """Return how *source_id*'s graph in *collection* was built, or ``None`` if unknown.
 
     ``None`` covers every uncertain case — no record, an unreadable store, a
     record this build cannot parse. A collection indexed before #13508 has no
@@ -89,7 +97,7 @@ async def load_graph_provenance(collection: Any) -> "GraphProvenance | None":
     loop would otherwise stall it.
     """
     try:
-        found = await asyncio.to_thread(collection.get, ids=[_PROVENANCE_ID], include=["metadatas"])
+        found = await asyncio.to_thread(collection.get, ids=[provenance_id(source_id)], include=["metadatas"])
     except Exception as exc:
         logger.warning("code_indexer: could not read graph provenance: %s", exc)
         return None

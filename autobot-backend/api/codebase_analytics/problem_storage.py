@@ -18,6 +18,7 @@ from autobot_shared.logging_manager import get_logger
 from utils.file_categorization import FILE_CATEGORY_CODE
 
 from .chromadb_storage import CHROMADB_BATCH_SIZE
+from .index_fence import ensure_lease
 from .storage import get_code_collection_async
 
 logger = get_logger(__name__)
@@ -77,6 +78,7 @@ async def _upsert_problem_chunk(collection, ids: list, documents: list, metadata
     before #18055 every problem went in a single call, so one failure lost the
     whole run.
     """
+    await ensure_lease()
     try:
         await collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
         return True
@@ -91,6 +93,7 @@ async def _upsert_problem_chunk(collection, ids: list, documents: list, metadata
         if fresh is None:
             logger.error("Cannot retry — collection unavailable (#1712)")
             return False
+        await ensure_lease()
         try:
             await fresh.upsert(ids=ids, documents=documents, metadatas=metadatas)
             logger.info("Retry stored %d problems after stale collection", len(ids))

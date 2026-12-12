@@ -60,6 +60,7 @@ from .file_counter import (
     _log_incremental_stats,
 )
 from .file_pipeline import _iterate_and_process_files
+from .index_fence import RunSuperseded, bind_run, ensure_lease
 from .indexing_executor import _get_indexing_executor  # noqa: F401
 from .indexing_executor import _run_in_indexing_thread
 from .indexing_phases import _create_progress_updater as _ip_create_progress_updater
@@ -81,7 +82,7 @@ from .progress_tracker import (
 from .progress_tracker import _update_task_batch_info as _pt_update_task_batch_info
 from .progress_tracker import _update_task_phase as _pt_update_task_phase
 from .progress_tracker import _update_task_stats as _pt_update_task_stats
-from .run_status import STATUS_COMPLETED, STATUS_FAILED, record_run_finished
+from .run_status import STATUS_CANCELLED, STATUS_COMPLETED, STATUS_FAILED, record_run_finished
 from .stats_aggregation import _aggregate_from_file_result  # noqa: F401
 from .stats_aggregation import (  # noqa: F401
     _aggregate_all_results,
@@ -128,7 +129,7 @@ _tasks_lock = asyncio.Lock()
 # Threading lock for synchronous callbacks
 _tasks_sync_lock = threading.Lock()
 
-_current_indexing_task_id: str | None = None
+# The running job id lives in endpoints/indexing.py (current_indexing_task_id); a copy here went stale (#23018).
 
 # FIFO queue of pending indexing jobs (#1133)
 # Each item: {"source_id": str, "root_path": str, "queued_at": str, "requested_by": str}
@@ -324,6 +325,8 @@ async def scan_codebase(
             source_id,
         )
 
+    except RunSuperseded:
+        raise
     except Exception as e:
         logger.error("Error scanning codebase: %s", e)
         raise HTTPException(status_code=500, detail="Codebase scan failed")
@@ -376,6 +379,41 @@ async def _run_indexing_subprocess(task_id: str, root_path: str, source_id: str 
 # =============================================================================
 
 
+async def _run_cross_file_rules(task_id: str, root_path: str, source_id: str | None, update_progress) -> None:
+    """#6747: run the cross-file rules (LSP + consolidation) and persist findings to ChromaDB.
+
+    The findings surface in /codebase/problems alongside the per-file results. Imported lazily
+    so a missing dep doesn't break the per-file pipeline. A lost claim (#22435) is not a skip.
+    """
+    try:
+        from api.codebase_analytics.cross_file_analysis import analyze_cross_file_with_outcome
+
+        await ensure_lease()
+        outcome = await analyze_cross_file_with_outcome(
+            root_path, source_id=source_id, progress_callback=update_progress
+        )
+        if not outcome.ran:
+            # #18067: a pass that never ran is not "no findings".
+            logger.warning("[Task %s] Cross-file rules did not run: %s", task_id, outcome.reason)
+    except RunSuperseded:
+        raise
+    except Exception as exc:
+        logger.warning("[Task %s] Cross-file analysis skipped: %s", task_id, exc)
+
+
+async def _end_superseded(task_id: str, key: str) -> None:
+    """End a run that lost its source claim (#22435): stop, say so once, never report a failure.
+
+    Only this run's own task state is written; the source's run record and stored data now
+    belong to the run that holds the claim, and the supervisor's terminal report is a
+    no-op against a live newer run.
+    """
+    logger.warning("[Task %s] Index claim on %s is held by another run: stopping as superseded", task_id, key)
+    async with _tasks_lock:
+        indexing_tasks.setdefault(task_id, {}).update(status=STATUS_CANCELLED, error="superseded by a newer run")
+    await _save_task_to_redis_bound(task_id)
+
+
 async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str | None = None):
     """Background task: Index codebase with real-time progress updates.
 
@@ -402,6 +440,7 @@ async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str
             _update_task_stats_bound(task_id, **kwargs)
 
         update_progress = _create_progress_updater(task_id, update_phase, update_batch_info)
+        bind_run(source_id, root_path, task_id)
 
         analysis_results, hardcodes_stored = await _ip_run_indexing_phases(
             task_id,
@@ -422,26 +461,10 @@ async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str
         # mutates in-process state; persist it here.
         await _save_task_to_redis_bound(task_id)
 
+        await ensure_lease()
         await _verify_chromadb_storage(task_id, analysis_results)
-
-        # #6747: Run cross-file rules (LSP + consolidation) over the scanned
-        # root and persist findings to ChromaDB so they surface in
-        # /codebase/problems alongside the per-file results.  Imported lazily
-        # so a missing dep doesn't break the existing per-file pipeline.
-        try:
-            from api.codebase_analytics.cross_file_analysis import (
-                analyze_cross_file_with_outcome,
-            )
-
-            outcome = await analyze_cross_file_with_outcome(
-                root_path, source_id=source_id, progress_callback=update_progress
-            )
-            if not outcome.ran:
-                # #18067: a pass that never ran is not "no findings".
-                logger.warning("[Task %s] Cross-file rules did not run: %s", task_id, outcome.reason)
-        except Exception as exc:
-            logger.warning("[Task %s] Cross-file analysis skipped: %s", task_id, exc)
-
+        await _run_cross_file_rules(task_id, root_path, source_id, update_progress)
+        await ensure_lease()
         _mark_task_completed_bound(task_id, analysis_results, hardcodes_stored, "chromadb")
         update_phase("finalize", "completed")
         await _save_task_to_redis_bound(task_id)
@@ -449,6 +472,8 @@ async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str
         await record_run_finished(source_id, task_id, STATUS_COMPLETED)
         logger.info("[Task %s] Indexing completed successfully", task_id)
 
+    except RunSuperseded as lost:
+        await _end_superseded(task_id, str(lost))
     except Exception as e:
         logger.error("[Task %s] Indexing failed: %s", task_id, e, exc_info=True)
         _mark_task_failed_bound(task_id, e)

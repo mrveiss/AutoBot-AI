@@ -124,6 +124,9 @@ async def start_background_workers(app: FastAPI) -> None:
 
     await start_approval_expiry_scheduler(app)
     await adopt_chat_shares()
+    from initialization.code_graph_backfill import start_code_graph_backfill
+
+    start_code_graph_backfill(app)  # #21010: refill the per-source graph
 
 
 async def adopt_chat_shares() -> None:

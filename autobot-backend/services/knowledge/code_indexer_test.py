@@ -18,12 +18,20 @@ except ImportError:
 
 requires_tree_sitter = pytest.mark.skipif(not tree_sitter_available, reason="tree-sitter-python not installed")
 
+from services.knowledge.code_graph_records import find_callers
 from services.knowledge.code_indexer import (
     CodeIndexer,
     _make_node_id,
     extract_python,
-    find_callers,
 )
+
+SOURCE = "src-a"
+
+
+def _n(path_id: str, source_id: str = SOURCE) -> str:
+    """The persisted node id of a module-path id: ``<source>:<module path>`` (#21010)."""
+    return f"{source_id}:{path_id}"
+
 
 SIMPLE_PYTHON = b"""
 def greet(name: str) -> str:
@@ -52,9 +60,9 @@ def _all_upserted(indexer: CodeIndexer) -> list[tuple[str, dict]]:
     return pairs
 
 
-def _find_edge(indexer: CodeIndexer, source_id: str, target_name: str) -> dict | None:
+def _find_edge(indexer: CodeIndexer, caller_id: str, target_name: str) -> dict | None:
     for _nid, meta in _all_upserted(indexer):
-        is_match = meta.get("source_id") == source_id and meta.get("target_name") == target_name
+        is_match = meta.get("caller_id") == caller_id and meta.get("target_name") == target_name
         if meta.get("record_type") == "edge" and is_match:
             return meta
     return None
@@ -71,28 +79,28 @@ def test_make_node_id_is_stable_and_dotted() -> None:
 
 @requires_tree_sitter
 def test_extract_python_finds_function_nodes() -> None:
-    result = extract_python("module.py", SIMPLE_PYTHON)
+    result = extract_python("module.py", SIMPLE_PYTHON, SOURCE)
     node_names = [n["name"] for n in result["nodes"]]
     assert "greet" in node_names
 
 
 @requires_tree_sitter
 def test_extract_python_finds_class_nodes() -> None:
-    result = extract_python("module.py", SIMPLE_PYTHON)
+    result = extract_python("module.py", SIMPLE_PYTHON, SOURCE)
     node_names = [n["name"] for n in result["nodes"]]
     assert "Greeter" in node_names
 
 
 @requires_tree_sitter
 def test_extract_python_finds_call_edge() -> None:
-    result = extract_python("module.py", SIMPLE_PYTHON)
+    result = extract_python("module.py", SIMPLE_PYTHON, SOURCE)
     edge_pairs = [(e["source"], e["target_name"]) for e in result["edges"]]
     assert any(target == "greet" for _, target in edge_pairs)
 
 
 @requires_tree_sitter
 def test_extract_python_no_duplicate_edges() -> None:
-    result = extract_python("module.py", SIMPLE_PYTHON)
+    result = extract_python("module.py", SIMPLE_PYTHON, SOURCE)
     pairs = [(e["source"], e["target_name"]) for e in result["edges"]]
     assert len(pairs) == len(set(pairs))
 
@@ -103,7 +111,7 @@ def _make_indexer(tmp_path: Path):
     embed_model = MagicMock()
     embed_model.get_text_embedding = MagicMock(return_value=[0.1] * 384)
     cache_file = tmp_path / ".code_index_hashes.json"
-    return CodeIndexer(collection=collection, embed_model=embed_model, cache_file=cache_file)
+    return CodeIndexer(collection=collection, embed_model=embed_model, source_id=SOURCE, cache_file=cache_file)
 
 
 @requires_tree_sitter
@@ -216,6 +224,24 @@ async def test_index_directory_unsupported_extension_skipped(tmp_path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _fresh_cache_file(tmp_path: Path) -> Path:
+    """Shared cache path with any stale process-level lock for it cleared."""
+    import services.knowledge.code_indexer as _ci_mod
+
+    cache_file = tmp_path / ".code_index_hashes.json"
+    _ci_mod._CACHE_FILE_LOCKS.pop(str(cache_file), None)
+    return cache_file
+
+
+def _make_cache_sharing_indexer(cache_file: Path) -> CodeIndexer:
+    return CodeIndexer(
+        collection=MagicMock(upsert=MagicMock()),
+        embed_model=MagicMock(get_text_embedding=MagicMock(return_value=[0.1] * 384)),
+        source_id=SOURCE,
+        cache_file=cache_file,
+    )
+
+
 @requires_tree_sitter
 @pytest.mark.asyncio
 async def test_concurrent_index_directory_preserves_all_cache_entries(tmp_path) -> None:
@@ -230,23 +256,10 @@ async def test_concurrent_index_directory_preserves_all_cache_entries(tmp_path) 
     await asyncio.to_thread(_write_sources, tmp_path, files)
 
     # Both indexers share the same cache file (mirrors production behaviour).
-    cache_file = tmp_path / ".code_index_hashes.json"
+    cache_file = _fresh_cache_file(tmp_path)
 
-    # Clear any stale process-level lock for this cache path before the test.
-    import services.knowledge.code_indexer as _ci_mod
-
-    _ci_mod._CACHE_FILE_LOCKS.pop(str(cache_file), None)
-
-    indexer_a = CodeIndexer(
-        collection=MagicMock(upsert=MagicMock()),
-        embed_model=MagicMock(get_text_embedding=MagicMock(return_value=[0.1] * 384)),
-        cache_file=cache_file,
-    )
-    indexer_b = CodeIndexer(
-        collection=MagicMock(upsert=MagicMock()),
-        embed_model=MagicMock(get_text_embedding=MagicMock(return_value=[0.1] * 384)),
-        cache_file=cache_file,
-    )
+    indexer_a = _make_cache_sharing_indexer(cache_file)
+    indexer_b = _make_cache_sharing_indexer(cache_file)
 
     # Run both concurrently — the lock must serialise the load+index+save cycle.
     await asyncio.gather(
@@ -261,78 +274,68 @@ async def test_concurrent_index_directory_preserves_all_cache_entries(tmp_path) 
 
 
 # ---------------------------------------------------------------------------
-# index_code endpoint — path traversal validation (#4894)
+# index_code endpoint — takes a registered source, never a caller-chosen directory (#21010, #4894)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_index_code_rejects_out_of_root_path(tmp_path) -> None:
-    """POST /index/code must return 400 when root_dir is outside PROJECT_ROOT."""
-    from unittest.mock import patch
+@pytest.mark.parametrize(
+    "body", [{}, {"source_id": ""}, {"source_id": "*"}, {"source_id": "../etc"}, {"root_dir": "/etc"}]
+)
+async def test_index_code_refuses_a_missing_or_malformed_source(body) -> None:
+    """No source, or one that could reach another namespace, is a 422 before anything is queued."""
+    from unittest.mock import AsyncMock, patch
 
-    import pytest
     from fastapi import HTTPException
 
     from api.knowledge_population import index_code
 
-    with patch("constants.path_constants.PATH") as mock_path:
-        mock_path.PROJECT_ROOT = str(tmp_path / "project")
+    with patch("auth_middleware.get_current_user", AsyncMock(return_value={"username": "admin"})):
         with pytest.raises(HTTPException) as exc_info:
-            await index_code({"root_dir": "/etc"})
-    assert exc_info.value.status_code == 400
-    assert "project root" in exc_info.value.detail
+            await index_code(body, {"username": "admin"})
+    assert exc_info.value.status_code == 422
 
 
 @pytest.mark.asyncio
-async def test_index_code_rejects_prefix_confusion_path(tmp_path) -> None:
-    """root_dir=/tmp/projectroot_evil must not match /tmp/projectroot."""
-    from unittest.mock import patch
+async def test_index_code_refuses_a_source_the_caller_may_not_use() -> None:
+    """The source is authorised like every analytics route's: an unknown or private one is a 404."""
+    from unittest.mock import AsyncMock, patch
 
-    import pytest
     from fastapi import HTTPException
 
     from api.knowledge_population import index_code
 
-    project = tmp_path / "projectroot"
-    evil = tmp_path / "projectroot_evil"
-
-    with patch("constants.path_constants.PATH") as mock_path:
-        mock_path.PROJECT_ROOT = str(project)
-        with pytest.raises(HTTPException) as exc_info:
-            await index_code({"root_dir": str(evil)})
-    assert exc_info.value.status_code == 400
-
-
-@pytest.mark.asyncio
-async def test_index_code_accepts_project_root_itself(tmp_path) -> None:
-    """root_dir equal to PROJECT_ROOT is allowed and proceeds to indexing."""
-    from unittest.mock import AsyncMock, MagicMock, patch
-
-    from api.knowledge_population import index_code
-
-    project = tmp_path / "project"
-    await asyncio.to_thread(project.mkdir)
-
-    mock_result = MagicMock(success=0, failed=0, skipped=0, errors=[])
-    mock_indexer = MagicMock()
-    mock_indexer.index_directory = AsyncMock(return_value=mock_result)
-
-    mock_doc_svc = MagicMock()
-    mock_doc_svc.initialize = AsyncMock(return_value=True)
-    mock_doc_svc._collection = MagicMock()
-    mock_doc_svc._embed_model = MagicMock()
-
+    denied = HTTPException(status_code=404, detail="Code source not found")
     with (
-        patch("constants.path_constants.PATH") as mock_path,
-        patch("services.knowledge.doc_indexer.get_doc_indexer_service", return_value=mock_doc_svc),
-        patch("services.knowledge.code_indexer.CodeIndexer", return_value=mock_indexer),
+        patch("auth_middleware.get_current_user", AsyncMock(return_value={"username": "admin"})),
+        patch("api.codebase_analytics.endpoints.shared.authorize_source_access", AsyncMock(side_effect=denied)),
     ):
-        mock_path.PROJECT_ROOT = str(project)
-        response = await index_code({"root_dir": str(project)})
+        with pytest.raises(HTTPException) as exc_info:
+            await index_code({"source_id": "src-private"}, {"username": "admin"})
+    assert exc_info.value.status_code == 404
 
-    # #4912: index_code now enqueues a background task and returns immediately.
-    assert response["status"] == "queued"
-    assert response["task_id"]
+
+@pytest.mark.asyncio
+async def test_index_code_indexes_the_sources_own_checkout_stamped_with_its_id(tmp_path) -> None:
+    """The directory is the source's checkout and the source id travels to the indexer."""
+    from unittest.mock import AsyncMock, patch
+
+    from api.knowledge_population import index_code
+
+    checkout = tmp_path / "checkout"
+    await asyncio.to_thread(checkout.mkdir)
+    started = MagicMock()
+    with (
+        patch("auth_middleware.get_current_user", AsyncMock(return_value={"username": "admin"})),
+        patch("api.codebase_analytics.endpoints.shared.authorize_source_access", AsyncMock()),
+        patch("api.codebase_analytics.endpoints.shared.resolve_scan_root", AsyncMock(return_value=checkout)),
+        patch("services.knowledge.task_status_manager.TaskStatusManager.create_task", AsyncMock()),
+        patch("api.knowledge_code_indexing.start_code_indexing", started),
+    ):
+        response = await index_code({"source_id": "src-a", "force": True}, {"username": "admin"})
+
+    assert response["status"] == "queued" and response["task_id"]
+    started.assert_called_once_with(response["task_id"], "src-a", str(checkout), True)
 
 
 @requires_tree_sitter
@@ -362,47 +365,14 @@ class MyClass:
     assert result.success > 0
 
     upserted_ids = [nid for nid, _meta in _all_upserted(indexer)]
-    assert "mymod.MyClass.run" in upserted_ids, f"Expected 'mymod.MyClass.run' in upserted IDs, got: {upserted_ids}"
-    assert "mymod.MyClass.helper" in upserted_ids
+    assert _n("mymod.MyClass.run") in upserted_ids, f"Expected 'mymod.MyClass.run' in upserted IDs, got: {upserted_ids}"
+    assert _n("mymod.MyClass.helper") in upserted_ids
 
-    edge = _find_edge(indexer, source_id="mymod.MyClass.run", target_name="helper")
+    edge = _find_edge(indexer, caller_id=_n("mymod.MyClass.run"), target_name="helper")
     assert edge is not None, f"Expected an edge run->helper, got ids: {upserted_ids}"
-    assert edge["target_id"] == "mymod.MyClass.helper"
+    assert edge["target_id"] == _n("mymod.MyClass.helper")
     assert edge["origin"] == "extracted"
     assert edge["resolved"] is True
-
-
-@pytest.mark.asyncio
-async def test_index_code_accepts_subdir_of_project_root(tmp_path) -> None:
-    """root_dir within PROJECT_ROOT is allowed and proceeds to indexing."""
-    from unittest.mock import AsyncMock, MagicMock, patch
-
-    from api.knowledge_population import index_code
-
-    project = tmp_path / "project"
-    subdir = project / "autobot-backend" / "services"
-    await asyncio.to_thread(subdir.mkdir, parents=True)
-
-    mock_result = MagicMock(success=0, failed=0, skipped=0, errors=[])
-    mock_indexer = MagicMock()
-    mock_indexer.index_directory = AsyncMock(return_value=mock_result)
-
-    mock_doc_svc = MagicMock()
-    mock_doc_svc.initialize = AsyncMock(return_value=True)
-    mock_doc_svc._collection = MagicMock()
-    mock_doc_svc._embed_model = MagicMock()
-
-    with (
-        patch("constants.path_constants.PATH") as mock_path,
-        patch("services.knowledge.doc_indexer.get_doc_indexer_service", return_value=mock_doc_svc),
-        patch("services.knowledge.code_indexer.CodeIndexer", return_value=mock_indexer),
-    ):
-        mock_path.PROJECT_ROOT = str(project)
-        response = await index_code({"root_dir": str(subdir)})
-
-    # #4912: index_code now enqueues a background task and returns immediately.
-    assert response["status"] == "queued"
-    assert response["task_id"]
 
 
 # ---------------------------------------------------------------------------
@@ -422,7 +392,7 @@ async def test_index_file_dep_error_counts_as_failed(tmp_path) -> None:
     dep_error_result = {"nodes": [], "edges": [], "dep_error": "tree-sitter-python not installed"}
     original = _ci_mod._EXTRACTORS[".py"]
     try:
-        _ci_mod._EXTRACTORS[".py"] = lambda path, content: dep_error_result
+        _ci_mod._EXTRACTORS[".py"] = lambda path, content, source_id: dep_error_result
         result = await indexer.index_file(str(src), root_dir=str(tmp_path))
     finally:
         _ci_mod._EXTRACTORS[".py"] = original
@@ -455,14 +425,14 @@ async def test_ambiguous_and_unresolved_calls_recorded_honestly(tmp_path) -> Non
     result = await indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    ambiguous = _find_edge(indexer, source_id="b_caller.caller", target_name="process")
+    ambiguous = _find_edge(indexer, caller_id=_n("b_caller.caller"), target_name="process")
     assert ambiguous is not None
     assert ambiguous["origin"] == "ambiguous"
     assert ambiguous["target_id"] == ""
     assert ambiguous["resolved"] is False
     assert ambiguous["candidate_count"] == 2
 
-    unresolved = _find_edge(indexer, source_id="b_caller.caller", target_name="totally_unknown_function")
+    unresolved = _find_edge(indexer, caller_id=_n("b_caller.caller"), target_name="totally_unknown_function")
     assert unresolved is not None
     assert unresolved["origin"] == "inferred"
     assert unresolved["target_id"] == ""
@@ -497,8 +467,8 @@ class _FakeCollection:
             self._records[nid] = meta
 
     def get(self, where: dict | None = None, include: list[str] | None = None) -> dict:
-        matched = [meta for meta in self._records.values() if _fake_where_matches(meta, where)]
-        return {"ids": list(self._records.keys()), "metadatas": matched}
+        matched = [(nid, meta) for nid, meta in self._records.items() if _fake_where_matches(meta, where)]
+        return {"ids": [nid for nid, _ in matched], "metadatas": [meta for _, meta in matched]}
 
 
 def _fake_where_matches(meta: dict, where: dict | None) -> bool:
@@ -507,6 +477,14 @@ def _fake_where_matches(meta: dict, where: dict | None) -> bool:
     if "$and" in where:
         return all(_fake_where_matches(meta, clause) for clause in where["$and"])
     return all(meta.get(key) == (val["$eq"] if isinstance(val, dict) else val) for key, val in where.items())
+
+
+def _make_fake_indexer(collection: "_FakeCollection", tmp_path: Path) -> CodeIndexer:
+    embed_model = MagicMock()
+    embed_model.get_text_embedding = MagicMock(side_effect=lambda text: [float(len(text) % 7)] * 4)
+    return CodeIndexer(
+        collection=collection, embed_model=embed_model, source_id=SOURCE, cache_file=tmp_path / ".cache.json"
+    )
 
 
 @requires_tree_sitter
@@ -519,7 +497,9 @@ async def test_find_callers_traversal(tmp_path) -> None:
     collection = _FakeCollection()
     embed_model = MagicMock()
     embed_model.get_text_embedding = MagicMock(side_effect=lambda text: [float(len(text) % 7)] * 4)
-    indexer = CodeIndexer(collection=collection, embed_model=embed_model, cache_file=tmp_path / ".cache.json")
+    indexer = CodeIndexer(
+        collection=collection, embed_model=embed_model, source_id=SOURCE, cache_file=tmp_path / ".cache.json"
+    )
 
     files = {
         "helpers.py": b"def helper() -> None:\n    pass\n",
@@ -532,9 +512,9 @@ async def test_find_callers_traversal(tmp_path) -> None:
     result = await indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    callers = await find_callers(collection, target_id="helpers.helper")
-    caller_ids = {edge["source_id"] for edge in callers}
-    assert caller_ids == {"service_a.run_a", "service_b.run_b"}
+    callers = await find_callers(collection, target_id=_n("helpers.helper"), source_id=SOURCE)
+    caller_ids = {edge["caller_id"] for edge in callers}
+    assert caller_ids == {_n("service_a.run_a"), _n("service_b.run_b")}
     assert all(edge["origin"] in ("extracted", "inferred") for edge in callers)
 
 
@@ -547,25 +527,22 @@ async def test_known_ids_seeded_across_reindex_runs(tmp_path) -> None:
     seeding known ids from the collection, this would regress to "unresolved"
     every run after the first."""
     collection = _FakeCollection()
-    embed_model = MagicMock()
-    embed_model.get_text_embedding = MagicMock(side_effect=lambda text: [float(len(text) % 7)] * 4)
-
     files = {
         "helpers.py": b"def helper() -> None:\n    pass\n",
         "service_a.py": b"def run_a() -> None:\n    helper()\n",
     }
     await asyncio.to_thread(_write_sources, tmp_path, files)
 
-    first_indexer = CodeIndexer(collection=collection, embed_model=embed_model, cache_file=tmp_path / ".cache.json")
+    first_indexer = _make_fake_indexer(collection, tmp_path)
     await first_indexer.index_directory(str(tmp_path))
 
     # New file added; helpers.py/service_a.py are unchanged and will be
     # skipped by the hash cache on this second, independent CodeIndexer run.
     await asyncio.to_thread(_write_sources, tmp_path, {"service_c.py": b"def run_c() -> None:\n    helper()\n"})
-    second_indexer = CodeIndexer(collection=collection, embed_model=embed_model, cache_file=tmp_path / ".cache.json")
+    second_indexer = _make_fake_indexer(collection, tmp_path)
     result = await second_indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    callers = await find_callers(collection, target_id="helpers.helper")
-    caller_ids = {edge["source_id"] for edge in callers}
-    assert "service_c.run_c" in caller_ids
+    callers = await find_callers(collection, target_id=_n("helpers.helper"), source_id=SOURCE)
+    caller_ids = {edge["caller_id"] for edge in callers}
+    assert _n("service_c.run_c") in caller_ids

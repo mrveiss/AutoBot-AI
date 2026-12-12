@@ -9,9 +9,8 @@ Codebase indexing endpoints
 import asyncio
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -19,7 +18,6 @@ from api.source_scope import SourceIdQuery, require_source_id
 from auth_middleware import get_current_user
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
 from constants.path_constants import PATH
 from security.human_admin import HUMAN_ADMIN_DEPENDENCIES
 
@@ -53,9 +51,25 @@ class IndexCodebaseRequest(BaseModel):
 
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 
+from ..index_dedup import (
+    CONTENDED,
+    INDEX_CONTENDED_RETRY_S,
+    KEEPALIVE_INTERVAL_S,
+    claim_queued,
+    claim_run,
+    entry_key,
+    find_queued,
+    queued_position,
+    release_queued,
+    release_run,
+    running_task_for,
+    source_key,
+    start_keepalive,
+)
+from ..index_target import _SyncNeeded, _validate_and_get_path
+from ..progress_tracker import _remove_queue_key_redis
 from ..scanner import (
     _active_tasks,
-    _current_indexing_task_id,
     _index_queue,
     _load_task_from_redis,
     _persist_queue_entry,
@@ -70,130 +84,229 @@ logger = get_logger(__name__)
 
 router = APIRouter()
 
+# The one live copy of the running job's id (#23018): read it through current_indexing_task_id().
+_current_indexing_task_id: str | None = None
+
+
+def current_indexing_task_id() -> str | None:
+    """The task id of the job running in this process, or None."""
+    return _current_indexing_task_id
+
+
+_DRAIN_RETRY_MAX = 5  # passes, one claim-expiry apart, before the queue waits for the next finished job
+
 _NO_JOB_FOR_SOURCE = "No indexing job is currently running for this source"
 
 
-async def _check_existing_task_and_queue(source_id: str | None, root_path_for_queue: str) -> JSONResponse | None:
-    """If a job is running, enqueue the request and return a queued response.
+def _job_is_running() -> bool:
+    """Whether this process has an indexing task in flight."""
+    task_id = current_indexing_task_id()
+    if task_id is None:
+        return False
+    task = _active_tasks.get(task_id)
+    return task is not None and not task.done()
 
-    Returns None when no job is running (caller should start a new job).
-    Issue #1133: queuing replaces the old "already_running" rejection.
-    Issue #1717: persists queue entry to Redis for restart survival.
+
+def _already_running_body(task_id: str) -> dict:
+    """The running job's identity, so the caller follows it instead of starting another (#22435)."""
+    return {
+        "task_id": task_id,
+        "status": "already_running",
+        "message": (
+            "An indexing job for this source is already running. Poll "
+            f"/api/analytics/codebase/index/status/{task_id} for progress."
+        ),
+    }
+
+
+async def _settle_contended(key: str) -> dict:
+    """Another worker won the claim and has not named its task: re-read once, else tell the caller to poll."""
+    await asyncio.sleep(INDEX_CONTENDED_RETRY_S)
+    if holder := await running_task_for(key):
+        return _already_running_body(holder)
+    return {
+        "task_id": None,
+        "status": "syncing",
+        "message": "Another worker is starting an indexing job for this source; it will show as running shortly.",
+    }
+
+
+def _queued_body(position: int) -> dict:
+    return {
+        "task_id": None,
+        "status": "queued",
+        "position": position,
+        "message": (
+            f"Queued behind current job (position {position}). "
+            "The job will start automatically when the running job finishes."
+        ),
+    }
+
+
+async def _enqueue_once(key: str, source_id: str | None, root_path: str, requested_by: str) -> dict:
+    """Queue this source behind the running job, or report its existing position (idempotent).
+
+    Issue #1717: persists the queue entry to Redis for restart survival.
     """
-    if _current_indexing_task_id is None:
-        return None
-    existing_task = _active_tasks.get(_current_indexing_task_id)
-    if existing_task is None or existing_task.done():
-        return None
-    # A job is running — add to FIFO queue
-    position = len(_index_queue) + 1
+    mark = await claim_queued(key, _index_queue)
+    if mark is None:
+        position = await queued_position(key, _index_queue)
+        logger.info("Indexing already queued (position %d): %s", position, root_path)
+        return _queued_body(position)
     entry = {
         "source_id": source_id,
-        "root_path": root_path_for_queue,
+        "root_path": root_path,
         "queued_at": datetime.now(tz=timezone.utc).isoformat(),
-        "requested_by": "api",
+        "requested_by": requested_by,
     }
     _index_queue.append(entry)
     await _persist_queue_entry(entry)
-    logger.info("Indexing queued (position %d): %s", position, root_path_for_queue)
-    return JSONResponse(
-        {
-            "task_id": None,
-            "status": "queued",
-            "position": position,
-            "message": (
-                f"Queued behind current job (position {position}). "
-                "The job will start automatically when the running "
-                "job finishes."
-            ),
-        }
-    )
+    await release_queued(key, mark)  # the queue entry now says it is queued
+    logger.info("Indexing queued (position %d): %s", len(_index_queue), root_path)
+    return _queued_body(len(_index_queue))
 
 
-class _SyncNeeded:
-    """Sentinel returned when a code source needs syncing before indexing."""
+async def _launch_job(task_id: str, key: str, root_path: str, source_id: str | None) -> None:
+    """Start the indexing task for a claimed source and wire its cleanup. Caller holds the lock.
 
-    def __init__(self, source):
-        self.source = source
-
-
-async def _validate_and_get_path(
-    request: IndexCodebaseRequest,
-) -> "str | _SyncNeeded":
-    """Validate request and return the resolved index path (Issue #398 + #1133).
-
-    Returns the path string when ready. Returns a ``_SyncNeeded`` sentinel when
-    the source's clone directory does not exist and a sync must run first.
+    A launch that raises gives the claim and the running-job id back before re-raising.
     """
-    if request.source_id:
-        from ..source_storage import get_source
-
-        source = await get_source(request.source_id)
-        if source is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Source {request.source_id} not found",
-            )
-        if not source.clone_path:
-            from ..source_models import SourceStatus
-            from ..source_paths import make_clone_path
-
-            source.clone_path = make_clone_path(source.id)
-            source.status = SourceStatus.SYNCING
-            from ..source_storage import save_source as _save
-
-            await _save(source)
-
-        if not Path(source.clone_path).is_dir():
-            return _SyncNeeded(source)
-
-        return source.clone_path
-    if request.root_path:
-        try:
-            safe_path_str = validate_path(request.root_path, must_exist=True, allowed_roots=PROJECT_ALLOWED_ROOTS)
-            target_path = Path(safe_path_str)
-        except (ValueError, PermissionError):
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid or inaccessible path",
-            )
-        try:
-            if not target_path.is_dir():
-                raise HTTPException(
-                    status_code=400,
-                    detail="Path is not a directory",
-                )
-        except OSError:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot access path",
-            )
-        return str(target_path.resolve())
-    # Unreachable through the route: the request model refuses a body naming neither.
-    raise HTTPException(status_code=400, detail="exactly one of source_id and root_path is required")
-
-
-def _start_next_queued_job() -> None:
-    """Dequeue and start the next pending indexing job (#1133, #1717)."""
     global _current_indexing_task_id
-    if not _index_queue:
-        return
-    next_job = _index_queue.popleft()
-    # Remove from Redis queue (#1717: keep in-memory and Redis in sync)
-    fire_and_forget(_pop_queue_entry_redis(), name="codebase-index-pop-queue-entry")
-    next_path = next_job.get("root_path", str(PATH.PROJECT_ROOT))
-    next_source_id = next_job.get("source_id")
-    next_task_id = str(uuid.uuid4())
-    _current_indexing_task_id = next_task_id
-    task = asyncio.get_running_loop().create_task(
-        _run_indexing_subprocess(next_task_id, next_path, source_id=next_source_id)
-    )
-    _active_tasks[next_task_id] = task
-    task.add_done_callback(_create_cleanup_callback(next_task_id))
-    logger.info("Auto-started queued job %s for %s", next_task_id, next_path)
+    task = None
+    try:
+        _current_indexing_task_id = task_id
+        task = asyncio.get_running_loop().create_task(_run_indexing_subprocess(task_id, root_path, source_id=source_id))
+        _active_tasks[task_id] = task
+        task.add_done_callback(_create_cleanup_callback(task_id, key))
+        start_keepalive(key, task_id, task)
+    except Exception:
+        if task is not None:
+            task.cancel()
+        if _current_indexing_task_id == task_id:
+            _current_indexing_task_id = None
+        _active_tasks.pop(task_id, None)
+        await release_run(key, task_id)
+        raise
 
 
-def _create_cleanup_callback(task_id: str):
+async def _admit(key: str, source_id: str | None, root_path: str, requested_by: str) -> dict | None:
+    """Admit one request under the lock: follow, queue or start. None = the claim was contended."""
+    if holder := await running_task_for(key):
+        return _already_running_body(holder)
+    if _job_is_running():
+        return await _enqueue_once(key, source_id, root_path, requested_by)
+    if (position := await find_queued(key, _index_queue)) is not None:
+        # Queued already, possibly by another worker: the queue consumer promotes it and drops the entry as it starts.
+        fire_and_forget(_start_next_queued_job(), name="codebase-index-promote-queued")
+        return _queued_body(position)
+    task_id = str(uuid.uuid4())
+    if holder := await claim_run(key, task_id):
+        return None if holder == CONTENDED else _already_running_body(holder)
+    await _launch_job(task_id, key, root_path, source_id)
+    logger.info("Indexing task %s started for %s", task_id, root_path)
+    return {
+        "task_id": task_id,
+        "status": "started",
+        "message": (
+            f"Indexing started in background. Poll /api/analytics/codebase/index/status/{task_id} for progress."
+        ),
+    }
+
+
+async def start_or_queue_index(source_id: str | None, root_path: str, requested_by: str = "api") -> dict:
+    """The one admission check for an index request: start, follow the running job, or queue once.
+
+    One job per source (#22435): a source already running anywhere starts nothing and
+    queues nothing, it is answered with the running job's task id; a source already
+    queued is answered with its existing position. Every caller that starts or queues
+    indexing (POST /index, the post-sync trigger, the auto-index hook) comes through here.
+    """
+    key = source_key(source_id, root_path)
+    async with _tasks_lock:
+        body = await _admit(key, source_id, root_path, requested_by)
+    return body if body is not None else await _settle_contended(key)
+
+
+async def _purge_queued_duplicates(key: str) -> None:
+    """Drop the entries still queued for a source that is starting now: here, and in Redis only that source's."""
+    kept = [entry for entry in _index_queue if entry_key(entry) != key]
+    _index_queue.clear()
+    _index_queue.extend(kept)
+    await _remove_queue_key_redis(key)
+
+
+async def _requeue(job: dict) -> None:
+    """Put a dequeued entry back, in this process and in Redis, behind the others."""
+    _index_queue.append(job)
+    await _persist_queue_entry(job)
+
+
+async def _start_queued_entry(job: dict) -> bool:
+    """Start one dequeued entry. False = not started: its source already runs, or the launch failed (re-queued)."""
+    path = job.get("root_path") or str(PATH.PROJECT_ROOT)
+    key = source_key(job.get("source_id"), path)
+    task_id = str(uuid.uuid4())
+    if holder := await claim_run(key, task_id):
+        if holder == CONTENDED:  # the winner has not named its task: not a live holder, keep the entry for a retry
+            logger.info("Queued job for %s kept: its claim is contended", path)
+            await _requeue(job)
+        else:
+            logger.info("Dropped queued job for %s: already running as %s", path, holder)
+        return False
+    await _purge_queued_duplicates(key)
+    try:
+        await _launch_job(task_id, key, path, job.get("source_id"))
+    except Exception as exc:
+        logger.warning("Launching the queued index job for %s failed, entry re-queued: %s", key, exc)
+        await _requeue(job)
+        return False
+    logger.info("Auto-started queued job %s for %s", task_id, path)
+    return True
+
+
+async def _drain_once() -> bool:
+    """Try the queued entries in order until one starts. True = one started or a job runs."""
+    for _ in range(len(_index_queue)):
+        if not _index_queue or _job_is_running():
+            break
+        job = _index_queue.popleft()
+        await _pop_queue_entry_redis(job)  # #1717: this entry, by value; never another worker's head
+        if await _start_queued_entry(job):
+            return True
+    return _job_is_running()
+
+
+async def _start_next_queued_job(attempt: int = 0) -> None:
+    """Dequeue and start the next pending indexing job (#1133, #1717).
+
+    An entry whose source already runs is dropped, and so is any later entry of the source
+    that starts, so a duplicate never causes a second run (#22435). An entry that fails to
+    launch or whose claim is contended goes to the back of the queue and the next one is
+    tried; a pass that leaves entries queued with nothing running is retried after a delay,
+    a bounded number of times, so an accepted job is not left waiting for a finish that
+    never comes.
+    """
+    async with _tasks_lock:
+        running = await _drain_once()
+        stalled = bool(_index_queue) and not running
+    if stalled and attempt < _DRAIN_RETRY_MAX:
+        fire_and_forget(_retry_drain(attempt + 1), name="codebase-index-drain-retry")
+    elif stalled:
+        logger.warning("Queued index jobs still waiting after %d retries; the next finished job starts them", attempt)
+
+
+async def _retry_drain(attempt: int) -> None:
+    await asyncio.sleep(KEEPALIVE_INTERVAL_S)
+    await _start_next_queued_job(attempt)
+
+
+async def _finish_job(task_id: str, key: str) -> None:
+    """Release the source claim, then start the next queued job."""
+    await release_run(key, task_id)
+    await _start_next_queued_job()
+
+
+def _create_cleanup_callback(task_id: str, key: str):
     """Create cleanup callback for task completion (Issue #398 + #1133: auto-dequeue)."""
 
     def cleanup_task(t):
@@ -202,7 +315,7 @@ def _create_cleanup_callback(task_id: str):
             _active_tasks.pop(task_id, None)
             if _current_indexing_task_id == task_id:
                 _current_indexing_task_id = None
-            _start_next_queued_job()
+        fire_and_forget(_finish_job(task_id, key), name="codebase-index-finish-job")
         logger.info("🧹 Task %s cleaned up", task_id)
 
     return cleanup_task
@@ -222,8 +335,6 @@ async def index_codebase(http_request: Request, request: IndexCodebaseRequest):
     Requires exactly one of source_id (code source registry) or root_path (#20513).
     Returns immediately with a task_id. If another job is running, queues the request.
     """
-    global _current_indexing_task_id
-
     # Issue #12358: the source_id here arrives in the request body, so the
     # router-level require_source_access dependency (path/query only) cannot see
     # it. Authorize it explicitly before resolving the source's clone path.
@@ -260,30 +371,7 @@ async def index_codebase(http_request: Request, request: IndexCodebaseRequest):
     source_id = request.source_id
     logger.info("Indexing path: %s", root_path)
 
-    async with _tasks_lock:
-        queued_response = await _check_existing_task_and_queue(source_id, root_path)
-        if queued_response:
-            return queued_response
-
-        task_id = str(uuid.uuid4())
-        _current_indexing_task_id = task_id
-        task = asyncio.create_task(_run_indexing_subprocess(task_id, root_path, source_id=source_id))
-        _active_tasks[task_id] = task
-
-    task.add_done_callback(_create_cleanup_callback(task_id))
-    logger.info("Indexing task %s started for %s", task_id, root_path)
-
-    return JSONResponse(
-        {
-            "task_id": task_id,
-            "status": "started",
-            "message": (
-                "Indexing started in background. Poll "
-                "/api/analytics/codebase/index/status/"
-                f"{task_id} for progress."
-            ),
-        }
-    )
+    return JSONResponse(await start_or_queue_index(source_id, root_path))
 
 
 @router.get("/index/status/{task_id}", dependencies=[Depends(get_current_user)])

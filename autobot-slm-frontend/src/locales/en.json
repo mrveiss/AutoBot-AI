@@ -4441,6 +4441,14 @@
         "title": "Empty vector collections",
         "unreadable": "These collections could not be counted and are not reported empty: {names}"
       },
+      "codeGraph": {
+        "count": "{count} legacy code-graph rows carry no code source.",
+        "empty": "No unscoped code-graph rows found.",
+        "loadErrorFallback": "Failed to count unscoped code-graph rows",
+        "subtitle": "Code-graph rows written before the graph was scoped to a code source. No reader returns them. Deletion is only PROPOSED here; the rows are re-read when the request is approved.",
+        "title": "Unscoped code-graph rows",
+        "unreadable": "The code graph could not be read, so the rows are not reported as zero."
+      },
       "loading": "Loading…",
       "propose": "Propose cleanup",
       "proposeErrorFallback": "Failed to create the approval request",

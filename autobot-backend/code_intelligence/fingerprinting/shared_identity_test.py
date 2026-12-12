@@ -230,11 +230,15 @@ class Service:
 
 
 def _graph_ids(source: str, rel_path: str) -> set:
-    """Node ids ``code_indexer`` produces for *source* — the other side of the join."""
+    """Node ids ``code_indexer`` produces for *source* — the other side of the join.
+
+    The graph namespaces every id with its registry source (``<source>:<module path>``, #21010); the
+    fingerprinter's ids are the bare module-path form, so the join is on what follows the namespace.
+    """
     from services.knowledge.code_indexer import extract_python
 
-    extracted = extract_python(rel_path, source.encode("utf-8"))
-    return {node["id"] for node in extracted["nodes"]}
+    extracted = extract_python(rel_path, source.encode("utf-8"), "src-a")
+    return {node["id"].removeprefix("src-a:") for node in extracted["nodes"]}
 
 
 @pytest.mark.skipif(

@@ -130,6 +130,7 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
     "20261124_123": (("approvals", "uq_approvals_pending_stale_sync_files_cleanup"),),
     "20261124_124": (("approvals", "uq_approvals_pending_chat_company"),),
     "20261124_125": (("approvals", "uq_approvals_pending_workflow_grant_remap"),),
+    "20261124_127": (("approvals", "uq_approvals_pending_code_graph_unscoped_delete"),),
     "20261205_129": (("approvals", "uq_approvals_pending_kb_sync_removal"),),
     "20261208_130": (
         ("secrets", "ix_secrets_owner_scope"),

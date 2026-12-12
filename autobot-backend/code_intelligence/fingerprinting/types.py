@@ -104,9 +104,12 @@ class CodeFragment:
         """Canonical code-graph id for this fragment (#13470).
 
         The same function computes the same id here, in ``code_indexer`` and in
-        ``call_graph``, so a clone finding can be joined to the node the graph
-        holds for it. Empty when this fragment has no entity name — a fragment
-        that names nothing cannot be identified.
+        ``call_graph``, but the graph stores ids per code source (#21010):
+        ``<source_id>:<module>.<name>``. A fragment does not know its source, so
+        this id is the source-LESS tail: to join a finding to its graph node, the
+        caller that knows the source prefixes ``f"{source_id}:"`` (see
+        ``services.knowledge.code_graph_scope.scoped_module_path``). Empty when this
+        fragment has no entity name — a fragment that names nothing cannot be identified.
 
         The path is made project-relative first. The detector walks with
         ``rglob`` from whatever root it was given, which in production is

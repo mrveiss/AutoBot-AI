@@ -23,10 +23,10 @@ from pathlib import Path
 import pytest
 
 from autobot_shared.isolated_git import isolated_git_env
+from services.knowledge.code_graph_provenance import provenance_id
 from services.knowledge.code_indexer import (
     _CACHE_VERSION_KEY,
     _EXTRACTORS,
-    _PROVENANCE_ID,
     EXTRACTOR_VERSION,
     CodeIndexer,
     CodeIndexResult,
@@ -38,6 +38,9 @@ from services.knowledge.code_indexer import (
 )
 
 _EMBED_DIM = 384
+SOURCE = "src-a"
+OTHER_SOURCE = "src-b"
+_PID = provenance_id(SOURCE)
 
 
 class _FakeEmbedModel:
@@ -51,6 +54,15 @@ class _FakeEmbedModel:
         if self.fail:
             raise RuntimeError("embedding model unavailable")
         return [0.1] * self.dim
+
+
+def _where_matches(meta: dict, where: dict | None) -> bool:
+    """Equality, ``$eq`` and ``$and``: the shapes the graph reads issue, each scoped by ``source_id`` (#21010)."""
+    if not where:
+        return True
+    if "$and" in where:
+        return all(_where_matches(meta, clause) for clause in where["$and"])
+    return all(meta.get(key) == (cond["$eq"] if isinstance(cond, dict) else cond) for key, cond in where.items())
 
 
 class _FakeCollection:
@@ -85,8 +97,7 @@ class _FakeCollection:
             raise RuntimeError("store unavailable")
         if ids is not None:
             return {"metadatas": [self.records[i] for i in ids if i in self.records]}
-        wanted = (where or {}).get("record_type", {}).get("$eq")
-        matched = [(k, m) for k, m in self.records.items() if m.get("record_type") == wanted]
+        matched = [(k, m) for k, m in self.records.items() if _where_matches(m, where)]
         return {"ids": [k for k, _ in matched], "metadatas": [m for _, m in matched]}
 
 
@@ -94,6 +105,7 @@ def _indexer(collection, embed_model=None, cache_file=None):
     return CodeIndexer(
         collection=collection,
         embed_model=embed_model or _FakeEmbedModel(),
+        source_id=SOURCE,
         cache_file=cache_file or Path("/tmp/unused-13508.json"),
     )
 
@@ -101,6 +113,7 @@ def _indexer(collection, embed_model=None, cache_file=None):
 def _provenance(**overrides) -> dict:
     base = {
         "record_type": "graph_provenance",
+        "source_id": SOURCE,
         "indexed_at_commit": "a" * 40,
         "indexed_at": "2026-08-09T00:00:00+00:00",
         "extractor_version": EXTRACTOR_VERSION,
@@ -124,11 +137,11 @@ def _provenance(**overrides) -> dict:
 
 def test_a_collection_with_no_provenance_reads_as_unknown():
     """The constraint the issue is explicit about: pre-existing graphs are not fresh."""
-    assert asyncio.run(load_graph_provenance(_FakeCollection())) is None
+    assert asyncio.run(load_graph_provenance(_FakeCollection(), SOURCE)) is None
 
 
 def test_an_unreadable_store_reads_as_unknown_rather_than_raising():
-    assert asyncio.run(load_graph_provenance(_FakeCollection(fail_on_get=True))) is None
+    assert asyncio.run(load_graph_provenance(_FakeCollection(fail_on_get=True), SOURCE)) is None
 
 
 def test_a_record_from_an_older_schema_still_loads_field_by_field():
@@ -140,7 +153,7 @@ def test_a_record_from_an_older_schema_still_loads_field_by_field():
     """
     partial = {"record_type": "graph_provenance", "indexed_at_commit": "a" * 40, "nodes": 7}
 
-    loaded = asyncio.run(load_graph_provenance(_FakeCollection({_PROVENANCE_ID: partial})))
+    loaded = asyncio.run(load_graph_provenance(_FakeCollection({_PID: partial}), SOURCE))
 
     assert loaded is not None
     assert loaded.nodes == 7
@@ -149,7 +162,7 @@ def test_a_record_from_an_older_schema_still_loads_field_by_field():
 
 def test_unrecognised_extra_fields_do_not_break_reading():
     """A newer writer adding a field must not make the record unreadable to this build."""
-    loaded = asyncio.run(load_graph_provenance(_FakeCollection({_PROVENANCE_ID: _provenance(some_future="x")})))
+    loaded = asyncio.run(load_graph_provenance(_FakeCollection({_PID: _provenance(some_future="x")}), SOURCE))
 
     assert loaded is not None
     assert loaded.nodes == 500
@@ -159,9 +172,13 @@ def test_unrecognised_extra_fields_do_not_break_reading():
 
 
 def _graph_records(nodes: int = 2, edges: int = 2, resolved: int = 1) -> dict:
-    records = {f"n{i}": {"record_type": "node"} for i in range(nodes)}
+    records = {f"n{i}": {"record_type": "node", "source_id": SOURCE} for i in range(nodes)}
     for i in range(edges):
-        records[f"e{i}"] = {"record_type": "edge", "resolved": "true" if i < resolved else "false"}
+        records[f"e{i}"] = {
+            "record_type": "edge",
+            "source_id": SOURCE,
+            "resolved": "true" if i < resolved else "false",
+        }
     return records
 
 
@@ -179,7 +196,7 @@ def test_the_provenance_record_is_embedded_with_the_real_model():
 
     asyncio.run(_indexer(collection)._write_provenance(".", CodeIndexResult()))
 
-    written = [u for u in collection.upserts if u["ids"] == [_PROVENANCE_ID]]
+    written = [u for u in collection.upserts if u["ids"] == [_PID]]
     assert written, "provenance was rejected by a collection that already had a dimension"
     assert len(written[0]["embeddings"][0]) == _EMBED_DIM
 
@@ -201,7 +218,7 @@ def test_an_unavailable_embed_model_records_nothing_rather_than_a_placeholder():
     asyncio.run(_indexer(collection, embed_model=_FakeEmbedModel(fail=True))._write_provenance(".", CodeIndexResult()))
 
     assert collection.upserts == []
-    assert asyncio.run(load_graph_provenance(collection)) is None
+    assert asyncio.run(load_graph_provenance(collection, SOURCE)) is None
 
 
 # ------------------------------------------------------------ what it records
@@ -217,7 +234,7 @@ def test_the_totals_describe_the_graph_not_the_run():
 
     asyncio.run(_indexer(collection)._write_provenance(".", CodeIndexResult(success=0)))
 
-    loaded = asyncio.run(load_graph_provenance(collection))
+    loaded = asyncio.run(load_graph_provenance(collection, SOURCE))
     assert (loaded.nodes, loaded.edges) == (5, 4)
     assert (loaded.resolved_edges, loaded.unresolved_edges) == (3, 1)
     assert loaded.resolution_rate == 0.75
@@ -237,7 +254,7 @@ def test_an_incremental_run_does_not_report_the_graph_as_empty():
     asyncio.run(indexer._write_provenance(".", CodeIndexResult(success=5)))
     asyncio.run(indexer._write_provenance(".", CodeIndexResult(success=0, skipped=5)))
 
-    loaded = asyncio.run(load_graph_provenance(collection))
+    loaded = asyncio.run(load_graph_provenance(collection, SOURCE))
     assert loaded.nodes == 5, "an incremental run erased the graph's node count"
     assert loaded.resolution_rate == 0.75
 
@@ -253,14 +270,14 @@ def test_a_run_that_stored_nothing_is_visible_as_such():
 
     asyncio.run(_indexer(collection)._write_provenance(".", CodeIndexResult(success=0, failed=4)))
 
-    loaded = asyncio.run(load_graph_provenance(collection))
+    loaded = asyncio.run(load_graph_provenance(collection, SOURCE))
     assert (loaded.last_run_nodes_stored, loaded.last_run_failures) == (0, 4)
     assert loaded.nodes == 0
 
 
 def test_an_uncountable_store_leaves_the_previous_record_alone():
     """Rather than replacing it with numbers this run could not verify."""
-    collection = _FakeCollection({_PROVENANCE_ID: _provenance()})
+    collection = _FakeCollection({_PID: _provenance()})
     collection.fail_on_get = True
 
     asyncio.run(_indexer(collection)._write_provenance(".", CodeIndexResult()))
@@ -273,7 +290,7 @@ def test_the_record_names_the_tree_it_describes():
 
     asyncio.run(_indexer(collection)._write_provenance(".", CodeIndexResult()))
 
-    assert asyncio.run(load_graph_provenance(collection)).root_dir == str(Path(".").resolve())
+    assert asyncio.run(load_graph_provenance(collection, SOURCE)).root_dir == str(Path(".").resolve())
 
 
 def test_provenance_overwrites_rather_than_accumulates():
@@ -284,9 +301,9 @@ def test_provenance_overwrites_rather_than_accumulates():
     asyncio.run(indexer._write_provenance(".", CodeIndexResult()))
     asyncio.run(indexer._write_provenance(".", CodeIndexResult()))
 
-    assert [u["ids"] for u in collection.upserts if u["ids"] == [_PROVENANCE_ID]] == [
-        [_PROVENANCE_ID],
-        [_PROVENANCE_ID],
+    assert [u["ids"] for u in collection.upserts if u["ids"] == [_PID]] == [
+        [_PID],
+        [_PID],
     ]
 
 
@@ -332,13 +349,13 @@ def test_index_directory_writes_a_record_reflecting_the_tree_it_walked(tmp_path)
     (tmp_path / "s.sh").write_text("echo hi\n", encoding="utf-8")
     collection = _FakeCollection(_graph_records(nodes=3, edges=2, resolved=2))
     indexer = _CountingIndexer(
-        collection=collection, embed_model=_FakeEmbedModel(), cache_file=tmp_path / "hashes.json"
+        collection=collection, embed_model=_FakeEmbedModel(), source_id=SOURCE, cache_file=tmp_path / "hashes.json"
     )
 
     result = asyncio.run(indexer.index_directory(str(tmp_path)))
 
     assert (result.files_with_extractor, result.files_total) == (2, 3)
-    loaded = asyncio.run(load_graph_provenance(collection))
+    loaded = asyncio.run(load_graph_provenance(collection, SOURCE))
     assert loaded is not None, "index_directory did not record provenance"
     assert (loaded.files_with_extractor, loaded.files_total) == (2, 3)
     assert loaded.extractor_coverage == 2 / 3
@@ -372,14 +389,14 @@ def git_repo(tmp_path):
 
 
 def _behind(records: dict, repo) -> "int | None":
-    return asyncio.run(graph_commits_behind(_FakeCollection(records), str(repo)))
+    return asyncio.run(graph_commits_behind(_FakeCollection(records), str(repo), SOURCE))
 
 
 def test_a_consumer_learns_the_distance_without_rewalking_the_repo(git_repo):
     """AC: "graph is N commits behind HEAD", from the record plus one git call."""
     repo, first_commit = git_repo
 
-    assert _behind({_PROVENANCE_ID: _provenance(indexed_at_commit=first_commit, root_dir=str(repo))}, repo) == 1
+    assert _behind({_PID: _provenance(indexed_at_commit=first_commit, root_dir=str(repo))}, repo) == 1
 
 
 def test_a_current_graph_reports_zero_not_unknown(git_repo):
@@ -392,7 +409,7 @@ def test_a_current_graph_reports_zero_not_unknown(git_repo):
         env=isolated_git_env(),
     ).stdout.strip()
 
-    assert _behind({_PROVENANCE_ID: _provenance(indexed_at_commit=head, root_dir=str(repo))}, repo) == 0
+    assert _behind({_PID: _provenance(indexed_at_commit=head, root_dir=str(repo))}, repo) == 0
 
 
 def test_a_commit_absent_from_this_history_is_unanswerable_not_zero(git_repo):
@@ -403,7 +420,7 @@ def test_a_commit_absent_from_this_history_is_unanswerable_not_zero(git_repo):
     """
     repo, _ = git_repo
 
-    assert _behind({_PROVENANCE_ID: _provenance(indexed_at_commit="b" * 40, root_dir=str(repo))}, repo) is None
+    assert _behind({_PID: _provenance(indexed_at_commit="b" * 40, root_dir=str(repo))}, repo) is None
 
 
 def test_a_graph_built_by_another_extractor_version_is_unanswerable(git_repo):
@@ -422,7 +439,7 @@ def test_a_graph_built_by_another_extractor_version_is_unanswerable(git_repo):
     ).stdout.strip()
     record = _provenance(indexed_at_commit=head, root_dir=str(repo), extractor_version=EXTRACTOR_VERSION + 1)
 
-    assert _behind({_PROVENANCE_ID: record}, repo) is None
+    assert _behind({_PID: record}, repo) is None
 
 
 def test_a_record_describing_another_tree_is_unanswerable(git_repo):
@@ -433,29 +450,24 @@ def test_a_record_describing_another_tree_is_unanswerable(git_repo):
     """
     repo, first_commit = git_repo
 
-    assert (
-        _behind({_PROVENANCE_ID: _provenance(indexed_at_commit=first_commit, root_dir="/some/other/tree")}, repo)
-        is None
-    )
+    assert _behind({_PID: _provenance(indexed_at_commit=first_commit, root_dir="/some/other/tree")}, repo) is None
 
 
 def test_a_commit_that_is_not_a_sha_never_reaches_git(git_repo):
     """The one untrusted string on this path is validated at the boundary."""
     repo, _ = git_repo
 
-    assert (
-        _behind({_PROVENANCE_ID: _provenance(indexed_at_commit="--upload-pack=evil", root_dir=str(repo))}, repo) is None
-    )
+    assert _behind({_PID: _provenance(indexed_at_commit="--upload-pack=evil", root_dir=str(repo))}, repo) is None
 
 
 def test_no_provenance_is_unanswerable(git_repo):
     repo, _ = git_repo
 
-    assert asyncio.run(graph_commits_behind(_FakeCollection(), str(repo))) is None
+    assert asyncio.run(graph_commits_behind(_FakeCollection(), str(repo), SOURCE)) is None
 
 
 def test_a_non_git_directory_is_unanswerable_not_an_error(tmp_path):
-    assert _behind({_PROVENANCE_ID: _provenance(root_dir=str(tmp_path))}, tmp_path) is None
+    assert _behind({_PID: _provenance(root_dir=str(tmp_path))}, tmp_path) is None
 
 
 # --------------------------------------- a version bump invalidates the cache
@@ -516,3 +528,26 @@ def test_a_corrupt_cache_file_is_discarded_not_fatal(tmp_path):
     cache.write_text("{not json", encoding="utf-8")
 
     assert _indexer(_FakeCollection(), cache_file=cache)._hash_cache == {}
+
+
+# ------------------------------------------------------- one record per code source (#21010)
+
+
+def test_each_source_has_its_own_provenance_record():
+    """Two sources index into one collection; neither overwrites or reads the other's build record."""
+    collection = _FakeCollection(_graph_records())
+    other = {"record_type": "graph_provenance", "source_id": OTHER_SOURCE, "indexed_at_commit": "c" * 40}
+    collection.records[provenance_id(OTHER_SOURCE)] = other
+
+    asyncio.run(_indexer(collection)._write_provenance(".", CodeIndexResult()))
+
+    assert asyncio.run(load_graph_provenance(collection, SOURCE)).source_id == SOURCE
+    assert asyncio.run(load_graph_provenance(collection, OTHER_SOURCE)).indexed_at_commit == "c" * 40
+
+
+def test_the_legacy_collection_wide_record_is_never_read_as_a_sources():
+    """The pre-scoping record describes no source; no source's provenance may be answered from it."""
+    legacy = {"record_type": "graph_provenance", "indexed_at_commit": "a" * 40}
+    collection = _FakeCollection({"code_graph::provenance": legacy})
+
+    assert asyncio.run(load_graph_provenance(collection, SOURCE)) is None

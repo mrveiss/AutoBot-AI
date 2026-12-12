@@ -21,6 +21,7 @@ from autobot_shared.runtime_data_paths import chromadb_data_dir
 from autobot_shared.ssot_config import config
 from utils.file_categorization import FILE_CATEGORY_CODE
 
+from .index_fence import RunSuperseded, ensure_lease
 from .progress_tracker import FILE_HASH_REDIS_PREFIX
 from .storage import (
     get_code_collection_async,
@@ -272,6 +273,7 @@ async def _clear_redis_codebase_cache(task_id: str, source_id: str | None = None
     Issue #398: Extracted from _initialize_chromadb_collection.
     Issue #1710: When source_id is provided, only clear keys for that source.
     """
+    await ensure_lease()
     try:
         redis_client = await get_async_redis_client(database="analytics")
         if redis_client:
@@ -292,16 +294,9 @@ async def _clear_redis_codebase_cache(task_id: str, source_id: str | None = None
                 ]
             if keys_to_delete:
                 await redis_client.delete(*keys_to_delete)
-                logger.info(
-                    "[Task %s] Cleared %d Redis cache entries",
-                    task_id,
-                    len(keys_to_delete),
-                )
+                logger.info("[Task %s] Cleared %d Redis cache entries", task_id, len(keys_to_delete))
         else:
-            logger.info(
-                "[Task %s] No Redis client, skipping cache clear",
-                task_id,
-            )
+            logger.info("[Task %s] No Redis client, skipping cache clear", task_id)
     except Exception as e:
         logger.error(
             "[Task %s] Error clearing Redis cache: %s",
@@ -330,26 +325,15 @@ async def _delete_source_documents(collection, task_id: str, source_id: str):
             batch_size = 5000
             for i in range(0, len(ids_to_delete), batch_size):
                 batch = ids_to_delete[i : i + batch_size]
+                await ensure_lease()
                 await collection.delete(ids=batch)
-            logger.info(
-                "[Task %s] Deleted %d documents for source %s",
-                task_id,
-                len(ids_to_delete),
-                source_id,
-            )
+            logger.info("[Task %s] Deleted %d documents for source %s", task_id, len(ids_to_delete), source_id)
         else:
-            logger.info(
-                "[Task %s] No existing documents for source %s",
-                task_id,
-                source_id,
-            )
+            logger.info("[Task %s] No existing documents for source %s", task_id, source_id)
+    except RunSuperseded:
+        raise
     except Exception as del_exc:
-        logger.warning(
-            "[Task %s] Could not delete source %s docs: %s",
-            task_id,
-            source_id,
-            del_exc,
-        )
+        logger.warning("[Task %s] Could not delete source %s docs: %s", task_id, source_id, del_exc)
 
 
 async def _drop_and_create_collection(async_client, collection_name: str, collection_meta: dict, task_id: str):
@@ -357,6 +341,7 @@ async def _drop_and_create_collection(async_client, collection_name: str, collec
 
     Issue #1213: Extracted from _recreate_chromadb_collection.
     """
+    await ensure_lease()
     try:
         await async_client.delete_collection(collection_name)
         logger.info("[Task %s] Dropped ChromaDB collection '%s'", task_id, collection_name)
@@ -402,14 +387,10 @@ async def _recreate_chromadb_collection(task_id: str, source_id: str | None = No
             return collection
 
         return await _drop_and_create_collection(async_client, collection_name, collection_meta, task_id)
-
+    except RunSuperseded:
+        raise  # a lost claim ends the run superseded, never as a failed init to retry (#22435)
     except Exception as e:
-        logger.error(
-            "[Task %s] Failed to recreate collection: %s",
-            task_id,
-            e,
-            exc_info=True,
-        )
+        logger.error("[Task %s] Failed to recreate collection: %s", task_id, e, exc_info=True)
         return None
 
 
@@ -780,6 +761,7 @@ async def _upsert_with_stale_retry(
     Issue #540: Uses upsert to update preserved codebase_stats entries.
     Issue #1249: Extracted from _store_single_batch for length compliance.
     """
+    await ensure_lease()
     try:
         await code_collection.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
     except Exception as e:
@@ -794,6 +776,7 @@ async def _upsert_with_stale_retry(
             new_collection = await get_code_collection_async()
             if new_collection is None:
                 raise
+            await ensure_lease()
             await new_collection.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
         else:
             raise
@@ -1069,6 +1052,8 @@ async def _process_batches_parallel(
         results = await asyncio.gather(*parallel_tasks, return_exceptions=True)
 
         for result in results:
+            if isinstance(result, RunSuperseded):
+                raise result
             if isinstance(result, Exception):
                 logger.error("[Task %s] Batch storage error: %s", task_id, result)
             else:
@@ -1299,6 +1284,7 @@ async def _store_hardcodes_to_redis(
     if not hardcodes:
         logger.info("[Task %s] No hardcodes to store", task_id)
         return 0
+    await ensure_lease()
 
     redis_client = await get_redis_connection()
     if not redis_client:

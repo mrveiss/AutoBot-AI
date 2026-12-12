@@ -183,6 +183,14 @@ def tag_source(response: Response, source_id: str) -> None:
 _auto_index_inflight: set[str] = set()
 
 
+async def _start_auto_index(source_id: str, source) -> None:
+    """Trigger indexing; nothing started or queued means the next request retries."""
+    from .sources import _trigger_indexing  # noqa: PLC0415
+
+    if not await _trigger_indexing(source):
+        _auto_index_inflight.discard(source_id)
+
+
 async def trigger_auto_index_if_unindexed(source_id: "str | None") -> None:
     """Fire-and-forget background indexing for a source with no index yet.
 
@@ -207,10 +215,9 @@ async def trigger_auto_index_if_unindexed(source_id: "str | None") -> None:
         if not source or not source.clone_path:
             return
 
-        from .sources import _trigger_indexing  # noqa: PLC0415
-
-        await _trigger_indexing(source)
+        await _start_auto_index(source_id, source)
     except Exception as exc:
+        _auto_index_inflight.discard(source_id)
         logger.debug("Auto-index trigger failed for %s: %s", source_id, exc)
 
 

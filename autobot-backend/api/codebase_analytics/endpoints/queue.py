@@ -18,12 +18,12 @@ from autobot_shared.logging_manager import get_logger
 
 from ..scanner import (
     _active_tasks,
-    _current_indexing_task_id,
     _index_queue,
     _remove_queue_entries_redis,
     _tasks_lock,
     indexing_tasks,
 )
+from .indexing import current_indexing_task_id
 
 logger = get_logger(__name__)
 
@@ -58,10 +58,11 @@ async def get_index_queue():
     """
     async with _tasks_lock:
         running = None
-        if _current_indexing_task_id is not None:
-            task = _active_tasks.get(_current_indexing_task_id)
+        task_id = current_indexing_task_id()
+        if task_id is not None:
+            task = _active_tasks.get(task_id)
             if task and not task.done():
-                running = _build_running_info(_current_indexing_task_id)
+                running = _build_running_info(task_id)
         queue_snapshot = list(_index_queue)
 
     return JSONResponse(

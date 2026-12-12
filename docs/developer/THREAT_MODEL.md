@@ -134,8 +134,8 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
 
 ## 7. MCP `code` scope (code graph)
 
-**Boundary:** a token with the `code` scope vs. the code graph, which is not tagged by source: the scope reads symbols and callers from ALL indexed sources, like the admin-gated `/impact` route (#21010). Tokens record no minting principal, so there is no call-time admin re-check.
-**Invariant:** `code.similar` authorizes as an ownerless principal: unowned, public and shared sources are readable; another owner's private source is refused.
+**Boundary:** a token with the `code` scope vs. the code graph, which is stored per source (#21010): `source_id` is required on every `code.*` call. Tokens record no minting principal (#22437), so there is no call-time owner re-check.
+**Invariant:** `code.*` authorizes as an ownerless principal: only sources readable without an owner identity are served: unowned and public ones. An owned source that is private or shared is refused, because the ownerless principal maps to a sentinel id (`shared.py` `caller_owner_id`) that `source_storage.py` `_is_visible` admits to a shared source only if it is in `shared_with`, which it never is.
 
 ## Cross-cutting
 

@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 from api.codebase_analytics.endpoints import sources as sources_ep
 from api.codebase_analytics.source_models import CodeSource, SourceStatus
+from api.knowledge_code_indexing import trigger_code_graph_index
 
 
 class TestAutoIndexLocalSource:
@@ -93,3 +94,40 @@ class TestAutoIndexLocalSource:
 
         assert response.status_code == 201
         trigger_mock.assert_awaited_once()
+
+
+class TestCodeGraphIndexAfterSync:
+    """#21010: a sync or clone starts the per-source code-graph index, or /impact stays indexed:false."""
+
+    async def test_graph_index_is_queued_for_that_source(self, tmp_path):
+        source = CodeSource(name="p", source_type="local", clone_path=str(tmp_path))
+        queue = AsyncMock(return_value="task-1")
+        with patch("api.knowledge_code_indexing.queue_code_index", queue):
+            await trigger_code_graph_index(source.id, source.clone_path)
+        queue.assert_awaited_once_with(source.id, str(tmp_path))
+
+    async def test_a_queue_failure_is_logged_not_raised(self, tmp_path):
+        source = CodeSource(name="p", source_type="local", clone_path=str(tmp_path))
+        with patch("api.knowledge_code_indexing.queue_code_index", AsyncMock(side_effect=RuntimeError("down"))):
+            await trigger_code_graph_index(source.id, source.clone_path)
+
+    async def test_trigger_indexing_starts_it_even_when_the_scanner_queue_fails(self, tmp_path):
+        source = CodeSource(name="p", source_type="local", clone_path=str(tmp_path))
+        admit = AsyncMock(side_effect=RuntimeError("lock"))
+        with (
+            patch.object(sources_ep, "_start_or_queue_indexing", admit),
+            patch.object(sources_ep, "trigger_code_graph_index", AsyncMock()) as graph_mock,
+        ):
+            resolved = await sources_ep._trigger_indexing(source)
+        admit.assert_awaited_once()
+        graph_mock.assert_awaited_once_with(source.id, source.clone_path)
+        assert resolved is False
+
+    async def test_an_unresolved_admission_is_reported_so_the_one_shot_marker_can_clear(self, tmp_path):
+        source = CodeSource(name="p", source_type="local", clone_path=str(tmp_path))
+        for status, expected in (("syncing", False), ("queued", True), ("already_running", True), ("started", True)):
+            with (
+                patch.object(sources_ep, "_start_or_queue_indexing", AsyncMock(return_value={"status": status})),
+                patch.object(sources_ep, "trigger_code_graph_index", AsyncMock()),
+            ):
+                assert await sources_ep._trigger_indexing(source) is expected

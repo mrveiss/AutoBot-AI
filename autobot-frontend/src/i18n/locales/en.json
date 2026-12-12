@@ -1784,7 +1784,9 @@
         "depth": "depth reached",
         "noCallersTitle": "No callers found",
         "noCallersBody": "Nothing in the indexed graph calls this node.",
-        "skippedHeading": "Show {count} unresolved edge(s)"
+        "skippedHeading": "Show {count} unresolved edge(s)",
+        "needsNodeId": "A node id is required.",
+        "needsSource": "Select a code source first."
       },
       "shared": {
         "lines": "{count} line | {count} lines",
