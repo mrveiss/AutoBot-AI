@@ -15,6 +15,10 @@ name: Python suite, frontend-only change (reusable body)
 on:
   workflow_call:
     inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
       base_sha:
         description: The pull request's merge base, which the down-only ratchets compare with (#19283).
         required: true
@@ -30,18 +34,33 @@ permissions:
 jobs:
   frontend-guards:
     name: Python guards for a frontend-only change
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 120
+    # #22975: the old 60 min work bound plus the 60 min the memory lease may wait (CI_MEM_LEASE_TIMEOUT_S); each step after the lease carries the old bound itself.
     outputs:
       ok: ${{ steps.done.outputs.ok }}
     env:
       PYTEST_FAULTHANDLER_TIMEOUT_S: 600
+      # #22975: see PYTEST_WORKER_MB in ci.yml's python-shard job (OOM-killed 3.1-3.5 GB workers: 1 worker on the pool until #23021).
+      PYTEST_WORKER_MB: 3584
+      CI_MEMORY_RESERVE_MB: 1536
+      # #22975: host-wide memory admission, same settings and defaults as ci.yml's python-shard job (scripts/ci/mem_lease.sh).
+      CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
+      CI_MEM_LEASE_SHARD_MB: ${{ vars.CI_MEM_LEASE_SHARD_MB || '5120' }}
+      CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
+      CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
+      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '4200' }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
 
+      - name: Lease memory on the shared host (#22975)
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_SHARD_MB"
+
       - name: Ratchet base (#19283)
+        timeout-minutes: 60
         env:
           EVENT_BASE: ${{ inputs.base_sha }}
         run: |
@@ -51,13 +70,26 @@ jobs:
           fi
 
       - uses: ./.github/actions/setup-python-suite
+        timeout-minutes: 60
 
       - name: Enforce reach-floor staleness on merge trains and on main (#19282, #22110, #22147)
+        timeout-minutes: 60
         # The same rule the python shards enforce in ci.yml, from the same script, so a frontend-only train
         # head loses no stale-floor failure: it fails on train-*, merge_group and main pushes, warns elsewhere.
         run: python3 pipeline-scripts/reach_audit_scope.py
 
+      - name: Size the xdist workers to the runner's memory limit (#22975)
+        timeout-minutes: 60
+        id: budget
+        if: ${{ runner.environment == 'self-hosted' }}
+        env:
+          CI_WORKER_MB: ${{ env.PYTEST_WORKER_MB }}
+        run: bash scripts/ci/cgroup_memory_budget.sh
+
       - name: Run the frontend-subject and global guards, and the non-component test roots
+        timeout-minutes: 60
+        env:
+          XDIST_WORKERS: ${{ steps.budget.outputs.workers }}
         run: |
           mapfile -t GUARDS < <(python pipeline-scripts/guard_subjects_report.py --list-modules-for frontend)
           test "${#GUARDS[@]}" -gt 0
@@ -65,11 +97,16 @@ jobs:
             tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks \
             autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit \
             autobot-infrastructure/shared/tests libs \
-            -n auto --dist loadscope \
+            -n "${XDIST_WORKERS:-auto}" --dist loadscope \
             -m "not integration and not slow and not distributed and not performance" \
             --tb=short -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" -q -rs
 
+      - name: Release the memory lease (#22975)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: bash scripts/ci/mem_lease.sh release
+
       # Positive evidence for the `python-suite` gate: reached only when every step above passed.
       - name: Record that every step passed
+        timeout-minutes: 60
         id: done
         run: echo "ok=true" >> "$GITHUB_OUTPUT"

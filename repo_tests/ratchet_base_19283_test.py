@@ -148,15 +148,17 @@ def test_an_unfetched_event_base_refuses(tmp_path, monkeypatch) -> None:
         base_commit(repo)
 
 
-def test_no_later_merge_can_cancel_a_push_to_main():
-    """#19283 review: the backstop is main's push run, so it must not share a cancellable
-    group. Per-ref, GitHub's `queue: single` cancelled the pending push when the next merge
-    queued, and the next merge's base already held the raise."""
+def test_no_later_run_can_cancel_a_stack_run():
+    """#19283 review, restated for the landing stack (no CI runs on a push to main, owner rule 2026-12-09).
+
+    The backstop for a raise a pull request's own run missed is the stack run, which diffs from the main commit the stack
+    was cut from. A stack run has no pull request number, so its group is its own `stack/<ts>` ref and is never cancelled.
+    """
     import yaml  # noqa: PLC0415
 
     ci = yaml.safe_load((Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     group = ci["concurrency"]["group"]
-    assert "github.event_name == 'push' && github.sha" in group, f"push runs must key on their commit: {group!r}"
+    assert "github.ref" in group and "push" not in group, f"a stack run keys on its own ref: {group!r}"
     assert ci["concurrency"]["cancel-in-progress"] == "${{ inputs.pr_number != '' }}"
 
 
