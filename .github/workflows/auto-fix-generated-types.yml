@@ -33,6 +33,10 @@ on:
         description: "'true' when the pull request's head lives in this repository"
         type: string
         default: ''
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22910)"
+        type: string
+        default: '"ubuntu-latest"'
     secrets:
       AUTOBOT_PUSH_TOKEN:
         description: "Push token used by the checkout so a regenerated-types report can trigger checks"
@@ -53,7 +57,7 @@ permissions:
 
 jobs:
   autofix-types:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}  # #22910: the pool on a trusted run
     # #14153: fork-hostile by construction — this job pushes a commit back to
     # the PR branch, which needs write access to the head repo that a fork PR
     # never grants. Skip rather than fail. (auto-fix-formatting.yml carried the
@@ -75,6 +79,10 @@ jobs:
           # `approve-parked-runs` job below repairs that fallback case
           # immediately instead of leaving it parked.
           token: ${{ secrets.AUTOBOT_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
+          # #22910: this job no longer pushes (#15362), so the token is used to fetch and is not left in .git/config for
+          # the steps that run PR-branch code on a persistent pool host. Residual: the checkout itself still reads the
+          # PR branch with that token; a push here would have to pass the token explicitly, as the repin workflows do.
+          persist-credentials: false
 
 
       # The steps are the generated-types-autofix composite action, shared with the
@@ -124,7 +132,7 @@ jobs:
   approve-parked-runs:
     needs: autofix-types
     if: inputs.same_repo == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}  # #22910: the pool on a trusted run
     timeout-minutes: 15
     permissions:
       contents: read
@@ -137,6 +145,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false   # #22910: gh uses GH_TOKEN; no git push here
+
+      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
