@@ -76,6 +76,15 @@ def is_cacheable_failure(exc: BaseException) -> bool:
     return isinstance(exc, (ImportError, RuntimeError)) or _failed_inside_torch(exc)
 
 
+def is_cacheable_lookup_failure(exc: BaseException) -> bool:
+    """Whether a failed attribute lookup on an imported package is permanent (#22946).
+
+    A missing export (``AttributeError``) does not change while the package stays loaded, so it is remembered
+    like an import failure; a lazy submodule import behind the attribute is classified by ``is_cacheable_failure``.
+    """
+    return isinstance(exc, AttributeError) or is_cacheable_failure(exc)
+
+
 def record_failure(module: str, exc: Exception, *, package_wide: bool = True) -> None:
     """Record *exc* as the one failure of *module*'s package.
 
@@ -222,7 +231,7 @@ class LazyAttr:
         try:
             self._target = getattr(target, self._attr) if self._attr else target
         except Exception as exc:  # noqa: BLE001 - the lazy export's submodule failed; the package itself imported
-            if not is_cacheable_failure(exc):
+            if not is_cacheable_lookup_failure(exc):
                 raise
             self._error = exc
             record_failure(self._module, exc, package_wide=False)

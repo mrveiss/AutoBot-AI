@@ -123,3 +123,10 @@ def test_one_classifier_decides_for_both_sites():
     assert torch_loader.is_cacheable_failure(RuntimeError("x"))
     assert not torch_loader.is_cacheable_failure(OSError("x"))
     assert not torch_loader.is_cacheable_failure(MemoryError())
+
+
+def test_a_missing_export_is_cached_but_a_transient_lookup_error_is_not():
+    assert torch_loader.is_cacheable_lookup_failure(AttributeError("missing"))
+    assert torch_loader.is_cacheable_lookup_failure(ImportError("x"))
+    assert not torch_loader.is_cacheable_lookup_failure(OSError("x"))
+    assert not torch_loader.is_cacheable_failure(AttributeError("missing")), "the import site stays narrow"
