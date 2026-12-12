@@ -141,10 +141,39 @@ def test_permissions_hold_no_write_scope_beyond_the_stale_dispatch_cancel() -> N
         assert writes <= _ALLOWED_WRITE, f"unexpected write scope(s): {sorted(writes - _ALLOWED_WRITE)}"
 
 
-def test_no_secret_is_read_and_the_token_is_not_persisted() -> None:
-    assert "secrets." not in _TEXT.replace("# ", "#"), "pr-precheck.yml reads a secret"
+def test_no_secret_is_read_but_the_automatic_token_and_the_token_is_not_persisted() -> None:
+    used = set(re.findall(r"secrets\.(\w+)", "\n".join(strings(_DOC))))
+    assert used <= {"GITHUB_TOKEN"}, f"pr-precheck.yml reads a secret: {sorted(used)}"
     checkout = next(s for j in _jobs().values() for s in j["steps"] if s.get("uses", "").startswith("actions/checkout"))
     assert checkout["with"]["persist-credentials"] is False
+
+
+def test_the_job_has_the_hosted_redis_service_ci_gives_its_pytest_shards() -> None:
+    job = _jobs()["pr-precheck"]
+    redis = job["services"]["redis"]
+    assert redis["image"] == "ghcr.io/mrveiss/ci-redis:7-alpine"
+    assert redis["ports"] == ["6379:6379"], "hosted runners keep the fixed port mapping"
+    assert "redis-cli ping" in redis["options"] and "--health-retries 10" in redis["options"]
+
+
+def test_pytest_gets_the_shard_faulthandler_timeout() -> None:
+    assert _jobs()["pr-precheck"]["env"]["PYTEST_FAULTHANDLER_TIMEOUT_S"] == 600
+    for script in _run_scripts():
+        if "-m pytest" in script:
+            assert '-o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S"' in script
+
+
+def test_the_setup_outcomes_reach_the_verdict() -> None:
+    verdict = _step("Write the verdict")
+    assert "steps.suite.outcome" in str(verdict["env"]) and "steps.frontend_setup.outcome" in str(verdict["env"])
+    assert verdict["run"].count("--setup-outcome") == 2
+    assert "pytest-backend=$RESULT_DIR" in verdict["run"] and "pytest-slm=$RESULT_DIR" in verdict["run"]
+
+
+def test_a_failed_fetch_is_infra_unless_the_ref_was_stale_and_only_mergeable_false_is_conflict() -> None:
+    run = _step("merged onto main")["run"]
+    assert run.count("state=conflict") == 1 and 'mergeable" = "false"' in run
+    assert "state=infra" in run and '[ "$state" = stale ] || state=infra' in run
 
 
 def test_the_result_artifact_is_named_for_stack_land_and_uploaded_even_when_red() -> None:

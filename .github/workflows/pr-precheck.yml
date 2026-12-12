@@ -8,6 +8,15 @@
 # The tests run on the PR MERGED onto main (GitHub's merge ref, second parent pinned to `head_sha`); a PR that does not
 # merge gets the verdict `conflict`.
 #
+# A `nothing-to-check` verdict (the PR changes no file that selects a test) is NOT a pass: the job is green but the PR
+# is UNCHECKED, and the artifact never says `pass` for it; a consumer (stack-land) must treat it as unchecked.
+#
+# Trust: like ci.yml, the setup actions and scripts run from the checked-out tree, which after the merge-ref checkout is
+# the PR's own. Trust is therefore the same as ci.yml's (a same-repository head, or a fork head the coordinator mirrored
+# after owner approval); main's copies of `.github/actions` are not substituted, because a local `uses:` must live in the
+# workspace and the composite actions call each other (and `scripts/ci`) by workspace path, so a side copy would still
+# run the PR's nested actions.
+#
 # The head is validated by `pr-context` exactly as for ci.yml: a run whose commit or live head differs from `head_sha`
 # is cancelled, and a fork head runs only from the coordinator's `ci/pr-<N>` mirror (made after the owner's per-commit
 # approval, #20825). It uses no secret and writes nothing. The artifact `pr-precheck-result` is read by dev-skills
@@ -45,8 +54,24 @@ jobs:
     # Hosted only, on purpose (#23083): never `autobot-heavy` / `autobot-light`; the stack owns that pool.
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The same Redis service container ci.yml's python-shard gives its pytest session (image mirror, health check),
+    # on the hosted port mapping; without it every Redis-dependent selected test is a false red.
+    services:
+      redis:
+        image: ghcr.io/mrveiss/ci-redis:7-alpine
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       RESULT_DIR: ${{ github.workspace }}/pr-precheck-out
+      PYTEST_FAULTHANDLER_TIMEOUT_S: 600
       PYTEST_MARKERS: not integration and not slow and not distributed and not performance
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
@@ -81,7 +106,8 @@ jobs:
       # Test the pull request MERGED onto current main, through GitHub's own merge ref (#23083): a defect that only shows
       # against today's main (#22537) is invisible to a head-only check. The token reaches this one fetch as a
       # per-command header and is never persisted. GitHub recomputes the merge ref asynchronously, so a stale one (its
-      # second parent is not `head_sha`) is retried, then refused, never tested. `state` is ok | conflict | stale.
+      # second parent is not `head_sha`) is retried, then refused, never tested. `state` is ok | conflict (mergeable is false) |
+      # stale (the ref's second parent is not the head) | infra (no usable ref although mergeable was not false).
       - name: Check out the pull request merged onto main
         id: merge
         env:
@@ -92,13 +118,14 @@ jobs:
           mkdir -p "$RESULT_DIR"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::${auth#AUTHORIZATION: basic }"
-          state=conflict
+          state=infra
           for attempt in 1 2 3 4 5 6; do
             mergeable=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .mergeable || echo unknown)
             if [ "$mergeable" = "false" ]; then state=conflict; break; fi
             if ! git -c http.extraheader="$auth" fetch --no-tags --quiet origin \
                 "+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pr-merge" 2>/dev/null; then
-              state=conflict; sleep 10; continue   # no merge ref (yet): a conflict, or GitHub still computing it
+              [ "$state" = stale ] || state=infra   # no merge ref (yet): GitHub still computing it, or the fetch failed
+              sleep 10; continue
             fi
             if [ "$(git rev-parse origin/pr-merge^2)" = "$HEAD_SHA" ] && git merge-base --is-ancestor origin/pr-merge^1 origin/main; then
               state=ok; break
@@ -135,7 +162,8 @@ jobs:
         if: ${{ steps.select.outputs.has_backend == 'true' }}
         run: |
           mapfile -t FILES < "$RESULT_DIR/selection.json.backend.txt"
-          python -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" --tb=short -q -rfE \
+          python -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" \
+            -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" --tb=short -q -rfE \
             2>&1 | tee "$RESULT_DIR/pytest-backend.log"
           echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
 
@@ -147,11 +175,13 @@ jobs:
           SLM_PYTHON: ${{ steps.suite.outputs.slm-venv }}/bin/python
         run: |
           mapfile -t FILES < "$RESULT_DIR/selection.json.slm.txt"
-          "$SLM_PYTHON" -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" --tb=short -q -rfE \
+          "$SLM_PYTHON" -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" \
+            -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" --tb=short -q -rfE \
             2>&1 | tee "$RESULT_DIR/pytest-slm.log"
           echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
 
       - name: Set up the frontend toolchain
+        id: frontend_setup
         if: ${{ steps.select.outputs.apps != '' }}
         uses: ./.github/actions/setup-frontend
         with:
@@ -185,15 +215,18 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
           MERGE_STATE: ${{ steps.merge.outputs.state }}
+          SETUP_PYTHON: ${{ steps.suite.outcome }}
+          SETUP_FRONTEND: ${{ steps.frontend_setup.outcome }}
           RC_BACKEND: ${{ steps.pytest_backend.outputs.rc }}
           RC_SLM: ${{ steps.pytest_slm.outputs.rc }}
           APPS: ${{ steps.select.outputs.apps }}
           RC_FRONTEND: ${{ steps.vitest.outputs.rc_autobot_frontend }}
           RC_SLM_FRONTEND: ${{ steps.vitest.outputs.rc_autobot_slm_frontend }}
         run: |
-          args=(--pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --selection "$RESULT_DIR/selection.json" --out "$RESULT_DIR/pr-precheck-result.json" --merge-state "$MERGE_STATE")
-          [ -n "$RC_BACKEND" ] && args+=(--pytest-log "$RESULT_DIR/pytest-backend.log" --rc "pytest-backend=$RC_BACKEND")
-          [ -n "$RC_SLM" ] && args+=(--pytest-log "$RESULT_DIR/pytest-slm.log" --rc "pytest-slm=$RC_SLM")
+          args=(--pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --selection "$RESULT_DIR/selection.json" --out "$RESULT_DIR/pr-precheck-result.json" --merge-state "$MERGE_STATE"
+                 --setup-outcome "python=$SETUP_PYTHON" --setup-outcome "frontend=$SETUP_FRONTEND")
+          [ -n "$RC_BACKEND" ] && args+=(--pytest-log "pytest-backend=$RESULT_DIR/pytest-backend.log" --rc "pytest-backend=$RC_BACKEND")
+          [ -n "$RC_SLM" ] && args+=(--pytest-log "pytest-slm=$RESULT_DIR/pytest-slm.log" --rc "pytest-slm=$RC_SLM")
           for app in $APPS; do
             args+=(--vitest-json "${app}=$RESULT_DIR/vitest-${app}.json")
           done

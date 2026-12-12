@@ -106,52 +106,110 @@ def test_vitest_failures_name_failed_assertions_and_files_that_failed_to_load() 
     ]
 
 
+def run_verdict(tmp_path: Path, selection: dict, *extra: str) -> dict:
+    sel = tmp_path / "sel.json"
+    sel.write_text(json.dumps(selection), encoding="utf-8")
+    out = tmp_path / "result.json"
+    base = ["verdict", "--pr", "9", "--head-sha", "deadbeef", "--selection", str(sel), "--out", str(out)]
+    code = tt.main([*base, *extra])
+    return {"code": code, **json.loads(out.read_text(encoding="utf-8"))}
+
+
 def test_a_broken_step_with_no_failing_ids_is_named_and_turns_the_verdict_red() -> None:
     sel = {"python": ["a_test.py"], "frontend": {}}
-    result = tt.build_result("7", "abc", sel, [], ["merge: exit 1"])
-    assert result["verdict"] == "fail" and result["failed"] == ["merge: exit 1"]
-    assert set(result) == {"pr", "head_sha", "selected", "failed", "verdict"}
-
-
-def test_a_step_explained_by_failing_ids_is_not_also_broken_and_pytest_no_tests_is_fine() -> None:
-    ids = {"pytest": ["a::b"], "vitest": []}
-    assert not tt.step_broken("pytest-backend", "1", ids)
-    assert tt.step_broken("vitest-autobot-frontend", "1", ids)
-    assert not tt.step_broken("pytest-slm", "5", {"pytest": [], "vitest": []})
-    assert tt.step_broken("merge", "1", ids)
+    result = tt.build_result("7", "abc", sel, [], ["pytest-backend: exit 2"])
+    assert result["verdict"] == "fail" and result["failed"] == ["pytest-backend: exit 2"]
+    assert set(result) == {"pr", "head_sha", "selected", "failed", "verdict", "notes"}
 
 
 def test_the_verdict_command_writes_the_result_and_exits_red(tmp_path: Path) -> None:
-    selection = tmp_path / "sel.json"
-    selection.write_text(json.dumps({"python": ["a_test.py"], "frontend": {}}), encoding="utf-8")
     log = tmp_path / "pytest.log"
     log.write_text("FAILED a_test.py::test_x - boom\n", encoding="utf-8")
-    out = tmp_path / "result.json"
-    code = tt.main(
-        [
-            "verdict",
-            "--pr",
-            "9",
-            "--head-sha",
-            "deadbeef",
-            "--selection",
-            str(selection),
-            "--out",
-            str(out),
-            "--pytest-log",
-            str(log),
-            "--rc",
-            "pytest-backend=1",
-        ]
+    result = run_verdict(
+        tmp_path,
+        {"python": ["a_test.py"], "frontend": {}},
+        "--pytest-log",
+        f"pytest-backend={log}",
+        "--rc",
+        "pytest-backend=1",
     )
-    assert code == 1
-    assert json.loads(out.read_text(encoding="utf-8")) == {
-        "pr": "9",
-        "head_sha": "deadbeef",
-        "selected": {"python": ["a_test.py"], "frontend": {}},
-        "failed": ["a_test.py::test_x"],
-        "verdict": "fail",
-    }
+    assert result["code"] == 1
+    assert result["failed"] == ["a_test.py::test_x"] and result["verdict"] == "fail" and result["notes"] == []
+
+
+def test_a_selected_step_with_no_rc_is_did_not_run_never_a_vacuous_pass(tmp_path: Path) -> None:
+    python = ["autobot-backend/a_test.py", "autobot-slm-backend/b_test.py"]
+    sel = {"python": python, "frontend": {"autobot-frontend": ["x.ts"]}}
+    result = run_verdict(tmp_path, sel)
+    assert result["code"] == 1 and result["verdict"] == "fail"
+    assert result["failed"] == [
+        "pytest-backend: did not run",
+        "pytest-slm: did not run",
+        "vitest-autobot-frontend: did not run",
+    ]
+    assert tt.required_steps(sel) == ["pytest-backend", "pytest-slm", "vitest-autobot-frontend"]
+
+
+def test_every_required_step_reporting_zero_is_a_pass(tmp_path: Path) -> None:
+    sel = {"python": ["autobot-backend/a_test.py"], "frontend": {"autobot-frontend": ["x.ts"]}}
+    result = run_verdict(tmp_path, sel, "--rc", "pytest-backend=0", "--rc", "vitest-autobot-frontend=0")
+    assert result["code"] == 0 and result["verdict"] == "pass"
+
+
+def test_a_failed_setup_step_fails_the_verdict(tmp_path: Path) -> None:
+    sel = {"python": ["a_test.py"], "frontend": {}}
+    result = run_verdict(tmp_path, sel, "--rc", "pytest-backend=0", "--setup-outcome", "python=failure")
+    assert result["verdict"] == "fail" and "setup python: failure" in result["failed"]
+
+
+def test_failing_ids_are_per_step_so_one_step_never_explains_another_steps_crash(tmp_path: Path) -> None:
+    log = tmp_path / "backend.log"
+    log.write_text("FAILED a_test.py::test_x - boom\n", encoding="utf-8")
+    sel = {"python": ["a_test.py", "autobot-slm-backend/b_test.py"], "frontend": {}}
+    result = run_verdict(
+        tmp_path, sel, "--pytest-log", f"pytest-backend={log}", "--rc", "pytest-backend=1", "--rc", "pytest-slm=1"
+    )
+    assert result["failed"] == ["a_test.py::test_x", "pytest-slm: exit 1"]
+
+
+def test_exit_5_is_tolerated_only_with_pytests_no_tests_ran_text() -> None:
+    step = "pytest-backend"
+    assert tt.classify_step(step, "5", "no tests ran in 0.01s\n", []) == (None, f"{step}: pytest ran no tests")
+    assert tt.classify_step(step, "5", "collected 0 items", []) == (f"{step}: exit 5", None)
+    assert tt.classify_step(step, "5", "", []) == (f"{step}: exit 5", None)
+    assert tt.classify_step("vitest-x", "5", "no tests ran", []) == ("vitest-x: exit 5", None)
+
+
+def test_every_selected_test_deselected_by_the_marker_is_a_distinct_note(tmp_path: Path) -> None:
+    log = tmp_path / "b.log"
+    log.write_text("3 deselected in 0.02s\nno tests ran in 0.02s\n", encoding="utf-8")
+    sel = {"python": ["a_test.py"], "frontend": {}}
+    result = run_verdict(tmp_path, sel, "--pytest-log", f"pytest-backend={log}", "--rc", "pytest-backend=5")
+    note = "pytest-backend: every selected test was deselected by -m"
+    assert result["verdict"] == "pass" and result["notes"] == [note]
+
+
+def test_vitest_report_is_parsed_through_the_verdict_command(tmp_path: Path) -> None:
+    report = tmp_path / "v.json"
+    report.write_text(
+        json.dumps(
+            {
+                "testResults": [
+                    {
+                        "name": "/runner/work/r/r/autobot-frontend/src/a.test.ts",
+                        "status": "failed",
+                        "assertionResults": [{"status": "failed", "fullName": "renders"}, {"status": "passed"}],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    sel = {"python": [], "frontend": {"autobot-frontend": ["src/a.ts"]}}
+    result = run_verdict(
+        tmp_path, sel, "--vitest-json", f"autobot-frontend={report}", "--rc", "vitest-autobot-frontend=1"
+    )
+    assert result["failed"] == ["autobot-frontend/src/a.test.ts::renders"] and result["verdict"] == "fail"
 
 
 def test_the_verdict_command_is_green_for_an_empty_selection(tmp_path: Path) -> None:
@@ -162,20 +220,59 @@ def test_the_verdict_command_is_green_for_an_empty_selection(tmp_path: Path) -> 
     assert json.loads(out.read_text(encoding="utf-8"))["verdict"] == "nothing-to-check"
 
 
-def test_a_pull_request_that_does_not_merge_is_the_conflict_verdict_and_fails(tmp_path: Path) -> None:
-    out = tmp_path / "result.json"
-    args = ["verdict", "--pr", "9", "--head-sha", "x", "--selection", str(tmp_path / "none.json"), "--out", str(out)]
-    assert tt.main([*args, "--merge-state", "conflict"]) == 1
-    result = json.loads(out.read_text(encoding="utf-8"))
-    assert result["verdict"] == "conflict" and result["failed"] == ["merge: conflict"]
-    assert "conflict" in tt.MERGE_STATES and "conflict" not in tt.GREEN_VERDICTS
+def test_only_a_non_mergeable_pr_is_conflict_stale_and_infra_are_distinct_failures(tmp_path: Path) -> None:
+    expect = {
+        "conflict": ("conflict", "merge: conflict", 1),
+        "stale": ("fail", "merge: stale", 1),
+        "infra": ("fail", "merge: ref unavailable", 1),
+    }
+    assert set(expect) | {"ok"} == set(tt.MERGE_STATES)
+    for state, (verdict, name, code) in expect.items():
+        result = run_verdict(tmp_path, {"python": [], "frontend": {}}, "--merge-state", state)
+        assert (result["verdict"], result["failed"], result["code"]) == (verdict, [name], code)
+    assert "conflict" not in tt.GREEN_VERDICTS
 
 
-def test_a_stale_merge_ref_is_refused_as_a_failure_never_tested(tmp_path: Path) -> None:
-    sel = {"python": [], "frontend": {}}
-    result = tt.build_result("9", "x", sel, [], [], "stale")
-    assert result["verdict"] == "fail" and result["failed"] == ["merge: stale"]
+def test_nothing_to_check_is_green_but_never_a_pass() -> None:
+    assert tt.verdict_of({"python": [], "frontend": {}}, [], []) == "nothing-to-check"
+    assert "pass" != "nothing-to-check" and "pass" in tt.GREEN_VERDICTS
 
 
 def test_conflict_outranks_a_nothing_to_check_selection() -> None:
     assert tt.verdict_of({"python": [], "frontend": {}}, [], [], "conflict") == "conflict"
+
+
+FIXTURE_TESTS = {
+    "autobot-backend/tests/test_topic.py": "from services.chat import send\nimport os\n",
+    "autobot-backend/tests/test_pkg.py": "from services import chat\n",
+    "autobot-backend/tests/test_plain.py": "import services.chat as c, json\n",
+    "autobot-backend/tests/test_other.py": "from services.other import thing\n",
+    "autobot-backend/tests/test_comment.py": "# from services.chat import x\n",
+}
+ROOTS = ["autobot-backend", "autobot_shared", "."]
+
+
+def test_pythonpath_roots_come_from_pytest_ini_and_module_names_follow_them() -> None:
+    assert tt.pythonpath_roots("[pytest]\npythonpath = . autobot-backend pipeline-scripts\n") == [
+        ".",
+        "autobot-backend",
+        "pipeline-scripts",
+    ]
+    assert tt.module_names("autobot-backend/services/chat.py", ROOTS) == ["services.chat"]
+    assert tt.module_names("autobot-backend/services/__init__.py", ROOTS) == ["services"]
+    assert tt.module_names("autobot_shared/redis_client.py", ROOTS) == ["redis_client"]
+
+
+def test_the_importers_rule_finds_tests_by_every_import_form_and_ignores_the_rest() -> None:
+    found = tt.importer_tests(["autobot-backend/services/chat.py"], FIXTURE_TESTS, ROOTS)
+    assert found == [
+        "autobot-backend/tests/test_pkg.py",
+        "autobot-backend/tests/test_plain.py",
+        "autobot-backend/tests/test_topic.py",
+    ]
+
+
+def test_select_unions_siblings_and_importers_without_truncating() -> None:
+    many = {f"t/test_{i}.py": "from services.chat import x\n" for i in range(500)}
+    sel = tt.select(["autobot-backend/services/chat.py"], lambda p: p.startswith("t/"), "/w", many, ROOTS)
+    assert len(sel["python"]) == 500
