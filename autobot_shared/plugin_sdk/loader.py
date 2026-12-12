@@ -28,6 +28,7 @@ from autobot_shared.testfile_names import is_test_filename
 
 from .base import BasePlugin, PluginLoadError, PluginManifest, PluginRegistry, PluginStatus
 from .credential_binding import bound_resolver
+from .file_load_guard import _FAILED_FILE_LOADS, _entry_module_missing
 from .hooks import validate_hook_names
 from .lifecycle import RestartRequired, initialize_attributed, reverse_registrations, rollback_failed_load
 from .registry import get_registry
@@ -36,16 +37,6 @@ if TYPE_CHECKING:
     import jsonschema  # noqa: F401  # forward-ref for string annotations only
 
 logger = logging.getLogger(__name__)
-
-#: Entry points whose file was executed once and failed. The first failure is final: nothing executes that
-#: file again in this process (#22946), the same rule ``llm_shared.torch_loader`` applies to heavy imports.
-_FAILED_FILE_LOADS: Dict[str, Exception] = {}
-
-
-def _entry_module_missing(exc: ModuleNotFoundError, entry_point: str) -> bool:
-    """True when the entry module (or a parent package of it) is what was not found, so no file ran."""
-    name = exc.name or ""
-    return bool(name) and (entry_point == name or entry_point.startswith(name + "."))
 
 # #17138: jsonschema is imported lazily, inside the two functions below, not
 # at module level. This module is reached from api/secrets.py's import graph
@@ -623,7 +614,7 @@ class PluginLoader:
             except Exception as exc:
                 logger.warning("File-path fallback failed for %r at %s: %s", entry_point, path, exc)
                 _FAILED_FILE_LOADS[entry_point] = exc
-                sys.modules[entry_point] = None  # the import system's marker for "failed, do not import again"
+                sys.modules[entry_point] = None  # type: ignore[assignment]  # marks "failed, do not import again"
                 return None
 
         return None

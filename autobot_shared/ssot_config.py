@@ -2034,8 +2034,6 @@ class FeatureConfig(RedactedSettings, CompanyOsFeatureFlags):
     unified_config: bool = Field(default=True, alias="AUTOBOT_USE_UNIFIED_CONFIG")
     semantic_chunking: bool = Field(default=True, alias="AUTOBOT_SEMANTIC_CHUNKING")
     debug_mode: bool = Field(default=False, alias="AUTOBOT_DEBUG_MODE")
-    # Dev-only file watcher that schedules a backend restart on a save (#22946): off by default, and refused
-    # unless debug_mode is also on (utils/hot_reload_manager.hot_reload_allowed).
     hot_reload: bool = Field(default=False, alias="AUTOBOT_HOT_RELOAD")
 
     # #13625: permit connector egress to RFC-1918/ULA addresses, for deployments
