@@ -14,8 +14,8 @@ cumulative, and G6 reads the stored preview of the plan, never the database.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from models.approval import ApprovalType
 
@@ -36,9 +36,53 @@ from .plan_types import (
 
 @dataclass(frozen=True)
 class Missing:
+    """One open criterion. ``code`` is stable and ``params`` fill it; ``message`` is the English fallback (#20396).
+
+    The client renders ``llc.workflowPlanner.gate.blockers.<code>`` with ``params`` and falls back to ``message``
+    for a code it does not know. Build one through ``blocker`` so the message is derived from the same params.
+    """
+
     gate: str
     message: str
     step: Optional[str] = None
+    code: str = ""
+    params: Dict[str, Any] = field(default_factory=dict)
+
+
+#: code -> English text; the single source of the fallback ``message``, mirrored by ``gate.blockers`` in the locales.
+BLOCKER_TEXT: Dict[str, str] = {
+    "g1_map_error": "{detail}",
+    "g1_handoffs_mismatch": "Handoffs mismatch: they must equal the cross-lane edges exactly",
+    "g2_step_no_metric": "Step \"{step_key}\" has no metric",
+    "g2_no_one_number": "The owner has not picked a One Number with a baseline",
+    "g3_no_one_number": "No One Number, so no chosen step to break down",
+    "g3_no_current_sub_step": "Step \"{step_key}\" has no current sub-step",
+    "g3_no_proposed_sub_step": "Step \"{step_key}\" has no proposed sub-step",
+    "g3_replaces_not_current": "Sub-step \"{sub_step}\" replaces \"{replaced}\", which is not current",
+    "g4_no_one_number": "No One Number, so no chosen step to label",
+    "g4_sub_step_no_label": "Proposed sub-step \"{sub_step}\" has no label",
+    "g4_edge_case_no_handling": "Edge case \"{edge_case}\" has no handling",
+    "g5_by_hand_not_acknowledged": "The owner has not acknowledged the By Hand sub-steps",
+    "g5_ai_sub_step_no_policy": "AI sub-step \"{sub_step}\" is not covered by a workflow_gate approval policy",
+    "g6_no_preview": "No conversion preview exists yet: request one",
+    "g6_preview_stale": "The preview is out of date: request a new one",
+    "g6_preview_mismatch": "The approved preview no longer matches this company: request and approve a new one",
+    "g6_preview_error": "{detail}",
+    "g6_not_a_process_node": "{label} sub-step \"{sub_step}\" is not a process node",
+    "g6_by_hand_unplaced": "By Hand sub-step \"{sub_step}\" is neither a person-held node nor documented",
+    "g6_by_hand_agent_executed": "By Hand sub-step \"{sub_step}\" must not be agent-executed",
+    "g6_handoff_no_treatment": "Handoff \"{handoff}\" has no treatment",
+    "g6_edge_case_no_treatment": "Edge case \"{edge_case}\" has no treatment",
+    "g7_not_approved": "An owner or admin has not approved this preview",
+    "converted_not_committed": "The conversion has not been committed",
+}
+
+
+def blocker(code: str, step: Optional[str] = None, **params: Any) -> Missing:
+    """A ``Missing`` for ``code``; its gate is the code's prefix and its English message is ``BLOCKER_TEXT[code]``."""
+    prefix = code.split("_", 1)[0]
+    gate = prefix if prefix == "converted" else prefix.upper()
+    return Missing(gate, BLOCKER_TEXT[code].format(**params), step, code, params)
 
 
 GateCheck = Callable[[CompanyWorkflowPlan], List[Missing]]
@@ -110,19 +154,19 @@ def derive_handoffs(
 
 
 def _g1_map(plan: CompanyWorkflowPlan) -> List[Missing]:
-    found = [Missing("G1", msg) for msg in map_errors(plan.lanes, plan.steps, plan.edges)]
+    found = [blocker("g1_map_error", detail=msg) for msg in map_errors(plan.lanes, plan.steps, plan.edges)]
     stored = sorted((h.key, h.from_lane, h.to_lane) for h in plan.handoffs)
     derived = sorted((h.key, h.from_lane, h.to_lane) for h in derive_handoffs(plan.steps, plan.edges))
     if stored != derived:
-        found.append(Missing("G1", "handoffs mismatch: they must equal the cross-lane edges exactly"))
+        found.append(blocker("g1_handoffs_mismatch"))
     return found
 
 
 def _g2_measured(plan: CompanyWorkflowPlan) -> List[Missing]:
     have = {m.step_key for m in plan.step_metrics}
-    found = [Missing("G2", f"step {s.key!r} has no metric", s.key) for s in plan.steps if s.key not in have]
+    found = [blocker("g2_step_no_metric", s.key, step_key=s.key) for s in plan.steps if s.key not in have]
     if plan.one_number is None:
-        found.append(Missing("G2", "the owner has not picked a One Number with a baseline"))
+        found.append(blocker("g2_no_one_number"))
     return found
 
 
@@ -133,35 +177,33 @@ def _chosen_sub_steps(plan: CompanyWorkflowPlan, state: SubStepState) -> list:
 
 def _g3_broken_down(plan: CompanyWorkflowPlan) -> List[Missing]:
     if plan.one_number is None:
-        return [Missing("G3", "no One Number, so no chosen step to break down")]
+        return [blocker("g3_no_one_number")]
     step = plan.one_number.step_key
     current = _chosen_sub_steps(plan, SubStepState.CURRENT)
     found = []
     if not current:
-        found.append(Missing("G3", f"step {step!r} has no current sub-step", step))
+        found.append(blocker("g3_no_current_sub_step", step, step_key=step))
     if not _chosen_sub_steps(plan, SubStepState.PROPOSED):
-        found.append(Missing("G3", f"step {step!r} has no proposed sub-step", step))
+        found.append(blocker("g3_no_proposed_sub_step", step, step_key=step))
     keys = {s.key for s in current}
     for s in _chosen_sub_steps(plan, SubStepState.PROPOSED):
         found += [
-            Missing("G3", f"sub-step {s.key!r} replaces {r!r}, which is not current", step)
-            for r in s.replaces
-            if r not in keys
+            blocker("g3_replaces_not_current", step, sub_step=s.key, replaced=r) for r in s.replaces if r not in keys
         ]
     return found
 
 
 def _g4_labeled(plan: CompanyWorkflowPlan) -> List[Missing]:
     if plan.one_number is None:
-        return [Missing("G4", "no One Number, so no chosen step to label")]
+        return [blocker("g4_no_one_number")]
     step = plan.one_number.step_key
     found = [
-        Missing("G4", f"proposed sub-step {s.key!r} has no label", step)
+        blocker("g4_sub_step_no_label", step, sub_step=s.key)
         for s in _chosen_sub_steps(plan, SubStepState.PROPOSED)
         if s.classification is None
     ]
     found += [
-        Missing("G4", f"edge case {c.key!r} has no handling", step)
+        blocker("g4_edge_case_no_handling", step, edge_case=c.key)
         for c in plan.edge_cases
         if c.step_key == step and not (c.handling or "").strip()
     ]
@@ -177,12 +219,12 @@ def _g5_people_safe(plan: CompanyWorkflowPlan) -> List[Missing]:
     proposed = _chosen_sub_steps(plan, SubStepState.PROPOSED)
     found: List[Missing] = []
     if any(s.classification is Label.BY_HAND for s in proposed) and plan.by_hand_acknowledged_at is None:
-        found.append(Missing("G5", "the owner has not acknowledged the By Hand sub-steps", step))
+        found.append(blocker("g5_by_hand_not_acknowledged", step))
     covered = {
         k for p in plan.approval_policies if p.approval_type is ApprovalType.WORKFLOW_GATE for k in p.sub_step_keys
     }
     found += [
-        Missing("G5", f"AI sub-step {s.key!r} is not covered by a workflow_gate approval policy", step)
+        blocker("g5_ai_sub_step_no_policy", step, sub_step=s.key)
         for s in proposed
         if s.classification is Label.AI and s.key not in covered
     ]
@@ -198,17 +240,15 @@ def _preview_sub_step_gaps(plan: CompanyWorkflowPlan, conv: PlanConversion) -> L
         if s.classification is None:
             continue
         if s.classification is not Label.BY_HAND and s.key not in process:
-            found.append(Missing("G6", f"{s.classification.value} sub-step {s.key!r} is not a process node", step))
+            found.append(blocker("g6_not_a_process_node", step, label=s.classification.value, sub_step=s.key))
         if s.classification is Label.BY_HAND and s.key not in process and s.key not in documented:
-            found.append(
-                Missing("G6", f"By Hand sub-step {s.key!r} is neither a person-held node nor documented", step)
-            )
+            found.append(blocker("g6_by_hand_unplaced", step, sub_step=s.key))
         if (
             s.classification is Label.BY_HAND
             and s.key in process
             and process[s.key].executor is not ProcessExecutor.PERSON
         ):
-            found.append(Missing("G6", f"By Hand sub-step {s.key!r} must not be agent-executed", step))
+            found.append(blocker("g6_by_hand_agent_executed", step, sub_step=s.key))
     return found
 
 
@@ -217,12 +257,12 @@ def _preview_treatment_gaps(plan: CompanyWorkflowPlan, conv: PlanConversion) -> 
     handled = {t.handoff_key for t in conv.handoff_treatments}
     cases = {t.edge_case_key for t in conv.edge_case_treatments}
     found = [
-        Missing("G6", f"handoff {h.key!r} has no treatment", step)
+        blocker("g6_handoff_no_treatment", step, handoff=h.key)
         for h in plan.handoffs
         if step in (h.from_step, h.to_step) and h.key not in handled
     ]
     found += [
-        Missing("G6", f"edge case {c.key!r} has no treatment", step)
+        blocker("g6_edge_case_no_treatment", step, edge_case=c.key)
         for c in plan.edge_cases
         if c.step_key == step and c.key not in cases
     ]
@@ -233,22 +273,22 @@ def _g6_preview(plan: CompanyWorkflowPlan) -> List[Missing]:
     """A stored preview exists, covers the chosen step, and the graph validator has no error in it."""
     conv = plan.conversion
     if conv is None:
-        return [Missing("G6", "no conversion preview exists yet: request one")]
+        return [blocker("g6_no_preview")]
     step = plan.one_number.step_key if plan.one_number else None
-    found = [Missing("G6", msg, step) for msg in conv.contract_errors + conv.preview_errors]
+    found = [blocker("g6_preview_error", step, detail=msg) for msg in conv.contract_errors + conv.preview_errors]
     return found + _preview_sub_step_gaps(plan, conv) + _preview_treatment_gaps(plan, conv)
 
 
 def _g7_approved(plan: CompanyWorkflowPlan) -> List[Missing]:
     if plan.approved_at is None or plan.approved_by is None:
-        return [Missing("G7", "an owner or admin has not approved this preview")]
+        return [blocker("g7_not_approved")]
     return []
 
 
 def _g_converted(plan: CompanyWorkflowPlan) -> List[Missing]:
     conv = plan.conversion
     if conv is None or conv.status is not ConversionStatus.COMMITTED or conv.converted_at is None:
-        return [Missing("converted", "the conversion has not been committed")]
+        return [blocker("converted_not_committed")]
     return []
 
 

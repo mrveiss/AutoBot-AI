@@ -79557,7 +79557,10 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** GateItem */
+        /**
+         * GateItem
+         * @description ``code`` and ``params`` drive the translated text; ``message`` is the English fallback (#20396).
+         */
         GateItem: {
             /** Gate */
             gate: string;
@@ -79565,6 +79568,12 @@ export interface components {
             message: string;
             /** Step */
             step?: string | null;
+            /** Code */
+            code?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
         } & {
             [key: string]: unknown;
         };

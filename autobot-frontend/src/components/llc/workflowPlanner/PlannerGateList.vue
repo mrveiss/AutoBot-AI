@@ -10,11 +10,11 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseBadge } from '@autobot/ui'
-import { gateRows, type GateRowState } from '@/composables/llc/workflowPlanGate'
+import { blockerText, gateRows, type GateRowState } from '@/composables/llc/workflowPlanGate'
 import type { GateResponse, PlanStatus } from '@/composables/llc/workflowPlanTypes'
 
 const props = defineProps<{ status: PlanStatus; gate: GateResponse }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 const rows = computed(() => gateRows(props.status, props.gate))
 const VARIANT: Record<GateRowState, 'success' | 'error' | 'neutral'> = { met: 'success', open: 'error', pending: 'neutral' }
@@ -32,7 +32,7 @@ function title(id: string): string {
         <span class="text-sm text-autobot-text-primary">{{ title(row.id) }}</span>
       </div>
       <ul v-if="row.messages.length" class="ms-6 list-disc text-sm text-autobot-text-secondary" :data-testid="`gate-${row.id}-missing`">
-        <li v-for="m in row.messages" :key="m">{{ m }}</li>
+        <li v-for="m in row.items" :key="`${m.step ?? ''}-${m.code}-${m.message}`">{{ blockerText(m, { t, te }) }}</li>
       </ul>
     </li>
   </ul>

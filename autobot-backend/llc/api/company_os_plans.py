@@ -29,7 +29,7 @@ from llc.deps import SESSION_DEP
 from llc.services.authz import NotAuthorisedError
 from llc.services.company_os.errors import CompanyOsError, ConversionBlocked
 from llc.services.company_os.plan_convert import PlanConversionService
-from llc.services.company_os.plan_gate import map_warnings
+from llc.services.company_os.plan_gate import Missing, map_warnings
 from llc.services.company_os.plan_types import (
     CompanyWorkflowPlan,
     EdgeCase,
@@ -80,9 +80,13 @@ _conversion = PlanConversionService()
 def _gate_error(exc: Exception) -> HTTPException:
     """409 with ``{missing:[{gate, message, step}]}`` while a gate is open (FR-6.3); else the usual mapping."""
     if isinstance(exc, ConversionBlocked):
-        items = [GateItem(gate=m.gate, message=m.message, step=m.step).model_dump() for m in exc.missing]
+        items = [_gate_item(m).model_dump() for m in exc.missing]
         return HTTPException(status.HTTP_409_CONFLICT, detail={"missing": items})
     return http_error(exc)
+
+
+def _gate_item(m: Missing) -> GateItem:
+    return GateItem(gate=m.gate, message=m.message, step=m.step, code=m.code, params=m.params)
 
 
 async def _write(session: AsyncSession, call: Awaitable[T]) -> T:
@@ -181,7 +185,7 @@ async def get_gate(
     ctx: TenantContext = Depends(require_org_context),
 ) -> GateResponse:
     report = await _read(_plans.gate_report(session, ctx.org_id, plan_key))
-    items = [GateItem(gate=m.gate, message=m.message, step=m.step) for m in report.missing]
+    items = [_gate_item(m) for m in report.missing]
     return GateResponse(status=report.status, next_status=report.next_status, missing=items)
 
 
