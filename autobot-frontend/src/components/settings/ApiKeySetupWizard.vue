@@ -374,7 +374,7 @@ function closeWizard(): void {
   display: none;
 }
 
-.role-card i {
+.role-card .icon {
   font-size: var(--text-2xl);
   color: var(--color-primary);
   width: 32px;
@@ -483,7 +483,7 @@ function closeWizard(): void {
   text-decoration: underline;
 }
 
-.license-link i {
+.license-link .icon {
   margin-right: var(--spacing-xs);
   font-size: 0.8rem;
 }
@@ -542,7 +542,7 @@ function closeWizard(): void {
   color: var(--text-secondary);
 }
 
-.empty-state i {
+.empty-state .icon {
   font-size: 2rem;
   color: var(--color-success);
   margin-bottom: var(--spacing-sm);
