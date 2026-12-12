@@ -128,7 +128,7 @@ const passwordChangeUserId = computed(() => {
 
 // Both branches name a route the SLM serves — see `/api/slm-users/{user_id}/
 // change-password` and `/api/autobot-users/{user_id}/change-password` in
-// `autobot-slm-frontend/openapi.json`. There is no third namespace: the
+// the generated `src/types/generated/api.ts` paths. There is no third namespace: the
 // `legacy` branch this used to carry named `/api/users/...`, which no SLM
 // router mounts (#15533).
 const passwordChangeApiEndpoint = computed(() => {

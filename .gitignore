@@ -569,6 +569,8 @@ autobot-slm-backend/ansible/tests/inventory/group_vars/
 
 # Offline OpenAPI dump for the main app (npm run gen:types:openapi); regenerated, never committed (#12363)
 /autobot-frontend/openapi.json
+# The SLM schema dump (npm run gen:types:openapi in autobot-slm-frontend); regenerated, never committed (#22745)
+/autobot-slm-frontend/openapi.json
 
 # Per-session handoff notes (docs/developer/SESSION_END.md); never committed (#21676)
 .notes/
