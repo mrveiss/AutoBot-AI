@@ -317,6 +317,11 @@ async def cancel_embedding_switch(
     outcome = await request_switch_cancel(actor=_actor(current_user))
     if outcome == "none":
         raise HTTPException(status_code=409, detail="no embedding-model switch is running")
+    if outcome == "orphaned":
+        raise HTTPException(
+            status_code=409,
+            detail="a switch claim is held but its state record is missing; it cannot be cancelled and clears when the claim lapses",
+        )
     if outcome == "too_late":
         raise HTTPException(status_code=409, detail="the switch is past cutover and can no longer be cancelled")
     return DataResponse(data=_switch_data(await switch_status()))
