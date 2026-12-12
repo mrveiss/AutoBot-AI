@@ -126,3 +126,10 @@ def test_no_module_executes_twice_when_imported_in_the_sandbox() -> None:
             if not ok and "double load" in detail:
                 failures.append(f"{entry.tree}  {entry.module}  {detail}")
     assert not failures, "module(s) executed twice in one process:\n" + "\n".join(failures)
+
+
+def test_the_hermeticity_sweep_workflow_runs_the_double_load_guard() -> None:
+    """The guard only protects what a run executes: the sweep's pytest step must name this file (#22946)."""
+    text = (_REPO_ROOT / ".github/workflows/import-hermeticity-sweep.yml").read_text(encoding="utf-8")
+    assert "repo_tests/import_double_load_test.py" in text
+    assert {"repo_tests/import_double_load_test.py", "repo_tests/_import_once_hook.py"} <= scope.SELF_FILES
