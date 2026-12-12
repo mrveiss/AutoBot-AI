@@ -37,11 +37,7 @@
 /api/knowledge_base/documents/{p}/similar
 
 # --- #12364: analytics/code-intelligence redesign, deferred ---
-/api/code-intelligence/analysis/{p}
 /api/code-intelligence/batch-analyze
-/api/code-intelligence/compare
-/api/code-intelligence/history
-/api/code-intelligence/trends
 
 # #12432: the 3 sub-router parametrized WS routes previously baselined here
 # (advanced-control/ws/monitoring, advanced-control/ws/desktop/{p},
