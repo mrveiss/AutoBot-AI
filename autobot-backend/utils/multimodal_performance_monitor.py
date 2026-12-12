@@ -13,7 +13,7 @@ Issue #473: Added Prometheus metrics integration for unified monitoring.
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import psutil
@@ -79,19 +79,40 @@ class MultiModalPerformanceMonitor:
         # Monitoring state
         self.last_optimization = 0.0
         self.metrics_history: deque = deque(maxlen=1000)
-        self.gpu_available = cuda_available()
+        # CUDA discovery imports torch, so it waits for the first reader of ``gpu_available`` (#22946): the
+        # module-level singleton must not pull torch in when the API modules import it.
+        self._gpu_probe_lock = threading.Lock()
+        self._gpu_available: Optional[bool] = None
+        self.device_properties: Any = None
+        self.total_gpu_memory = 0
 
-        if self.gpu_available:
+    @property
+    def gpu_available(self) -> bool:
+        """Whether CUDA is usable; probed once, on first read."""
+        if self._gpu_available is None:
+            with self._gpu_probe_lock:  # not ``_lock``: callers read this while holding it
+                if self._gpu_available is None:
+                    self._probe_gpu()
+        return bool(self._gpu_available)
+
+    @gpu_available.setter
+    def gpu_available(self, value: bool) -> None:
+        self._gpu_available = value
+
+    def _probe_gpu(self) -> None:
+        """Discover CUDA and record the device properties; the caller holds ``_gpu_probe_lock``."""
+        available = cuda_available()
+        if available:
             self.device_properties = torch.cuda.get_device_properties(0)
             self.total_gpu_memory = self.device_properties.total_memory
-            gpu_gb = self.total_gpu_memory / 1024**3
             logger.info(
                 "GPU Performance Monitor initialized: %s (%.1fGB)",
                 self.device_properties.name,
-                gpu_gb,
+                self.total_gpu_memory / 1024**3,
             )
         else:
             logger.warning("GPU not available - performance monitoring limited to CPU metrics")
+        self._gpu_available = available
 
     def _trim_memory_tracker_history(self) -> None:
         """Trim memory tracker to keep only recent history (Issue #315: extracted)."""

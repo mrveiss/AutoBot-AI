@@ -255,10 +255,16 @@ async def _startup_seed() -> None:
 
 async def _startup_reconcile() -> None:
     """Lifespan step (#16375 extraction): reconcile jobs a crash or restart interrupted."""
+    # One import of api.code_sync: a failed first import is never re-run by a second ``from api.code_sync import``
+    # (#22946), and every step below needs it anyway.
+    try:
+        from api.code_sync import reconcile_stale_fleet_sync_jobs, resume_update_all_orchestration
+    except Exception:
+        logger.exception("Failed to import the code-sync reconcilers; skipping startup reconciliation")
+        return
+
     # Reconcile stale fleet sync jobs from prior crash (#1729)
     try:
-        from api.code_sync import reconcile_stale_fleet_sync_jobs
-
         reconciled = await reconcile_stale_fleet_sync_jobs()
         if reconciled:
             logger.warning("Reconciled %d stale fleet sync job(s)", reconciled)
@@ -269,8 +275,6 @@ async def _startup_reconcile() -> None:
 
     # Resume any update-all fleet stage interrupted by SLM self-update restart (#9971)
     try:
-        from api.code_sync import resume_update_all_orchestration
-
         await resume_update_all_orchestration()
     except Exception:
         logger.exception("Failed to resume update-all orchestration")

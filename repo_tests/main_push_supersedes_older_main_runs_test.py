@@ -173,17 +173,40 @@ def test_per_commit_workflows_do_not_cancel_on_a_main_push(name):
     assert not _push_run_cancels(name)
 
 
+def _on_triggers(workflow: dict) -> dict:
+    """The ``on:`` block of a parsed workflow (YAML 1.1 reads a bare ``on`` key as ``True``)."""
+    return workflow.get("on", workflow.get(True)) or {}
+
+
+def _group_names_the_commit(workflow: dict) -> bool:
+    return "github.sha" in str((workflow.get("concurrency") or {}).get("group", ""))
+
+
+_WITH_PUSH_AND_DISPATCH = "on:\n  push:\n    branches: [main]\n  workflow_dispatch:\njobs: {}\n"
+_WITHOUT_PUSH_OR_DISPATCH = "on:\n  merge_group:\njobs: {}\n"
+_SHA_GROUP = "concurrency:\n  group: wf-${{ github.sha }}\njobs: {}\n"
+_REF_GROUP = "concurrency:\n  group: wf-${{ github.ref }}\njobs: {}\n"
+
+
+def test_the_trigger_and_group_checks_trip_on_a_contrast_pair():
+    """Each guard below must fail its planted bad workflow and pass its planted good one."""
+    bad, good = yaml.safe_load(_WITH_PUSH_AND_DISPATCH), yaml.safe_load(_WITHOUT_PUSH_OR_DISPATCH)
+    assert "push" in _on_triggers(bad) and "push" not in _on_triggers(good)
+    assert "workflow_dispatch" in _on_triggers(bad) and "workflow_dispatch" not in _on_triggers(good)
+    assert _group_names_the_commit(yaml.safe_load(_SHA_GROUP))
+    assert not _group_names_the_commit(yaml.safe_load(_REF_GROUP))
+
+
 @pytest.mark.parametrize("name", ["ci", "coverage"])
 def test_ci_and_coverage_have_no_push_trigger_on_main(name):
     """#23060: a push to main starts no ci.yml or coverage.yml run; the stack run proving the tree is the evidence."""
-    triggers = yaml.safe_load((WORKFLOW_DIR / f"{name}.yml").read_text(encoding="utf-8"))
-    triggers = triggers.get("on", triggers.get(True))  # YAML 1.1 reads a bare `on` key as True
+    triggers = _on_triggers(yaml.safe_load((WORKFLOW_DIR / f"{name}.yml").read_text(encoding="utf-8")))
     assert "push" not in triggers, f"{name}.yml declares a push trigger"
     assert "workflow_dispatch" in triggers, f"{name}.yml lost its dispatch trigger"
 
 
 def test_ci_concurrency_has_no_per_commit_push_arm():
-    assert "github.sha" not in _concurrency("ci")["group"]
+    assert not _group_names_the_commit({"concurrency": _concurrency("ci")})
 
 
 def test_each_main_push_gets_its_own_train_content_group_keyed_on_its_commit():

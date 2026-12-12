@@ -22,7 +22,8 @@ half lives in ``repo_tests/_import_once_hook.py``.
 """
 
 import ast
-from typing import Iterator, List, Optional, Sequence, Tuple
+import re
+from typing import Iterator, List, Optional, Sequence, Set, Tuple
 
 from ..models import AntiPatternResult
 from ..severity_utils import get_double_load_severity
@@ -59,18 +60,35 @@ def _imports_in(nodes: Sequence[ast.stmt], *, into_defs: bool = False) -> Iterat
         todo[:0] = list(ast.iter_child_nodes(node))
 
 
-def _under_type_checking(node: ast.If) -> bool:
-    return "TYPE_CHECKING" in ast.unparse(node.test)
+def _is_type_checking(expr: ast.expr) -> bool:
+    """``TYPE_CHECKING`` or ``<alias>.TYPE_CHECKING`` (``typing.TYPE_CHECKING``)."""
+    return (isinstance(expr, ast.Name) and expr.id == "TYPE_CHECKING") or (
+        isinstance(expr, ast.Attribute) and expr.attr == "TYPE_CHECKING"
+    )
+
+
+def _runs_at_import(node: ast.If) -> Optional[List[ast.stmt]]:
+    """The branch of a ``TYPE_CHECKING`` guard that executes at import, or ``None`` if *node* is not such a guard.
+
+    ``if TYPE_CHECKING:`` runs only its ``else``; ``if not TYPE_CHECKING:`` runs only its body.
+    """
+    test = node.test
+    if _is_type_checking(test):
+        return node.orelse
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not) and _is_type_checking(test.operand):
+        return node.body
+    return None
 
 
 def _module_level_imports(body: Sequence[ast.stmt]) -> Iterator[_Site]:
     """Imports that run when the module is imported (not defs, not ``if TYPE_CHECKING``)."""
     for stmt in body:
-        if isinstance(stmt, ast.If) and _under_type_checking(stmt):
-            yield from _module_level_imports(stmt.orelse)
+        guarded = _runs_at_import(stmt) if isinstance(stmt, ast.If) else None
+        if guarded is not None:
+            yield from _module_level_imports(guarded)
         elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
             yield from _imports_in([stmt])
-        elif isinstance(stmt, (ast.Try, ast.If, ast.With, ast.For, ast.While)):
+        elif isinstance(stmt, (ast.Try, ast.If, ast.With, ast.For, ast.While, ast.ClassDef)):
             yield from _module_level_imports(_child_blocks(stmt))
 
 
@@ -90,8 +108,6 @@ def _blocks(tree: ast.AST) -> Iterator[Sequence[ast.stmt]]:
             block = getattr(node, name, None)
             if isinstance(block, list) and block and isinstance(block[0], ast.stmt):
                 yield block
-        for handler in getattr(node, "handlers", []):
-            yield handler.body
 
 
 class DoubleLoadDetector:
@@ -119,7 +135,7 @@ class DoubleLoadDetector:
     def _retries_of(self, stmt: ast.Try, later: Sequence[ast.stmt], file_path: str) -> List[AntiPatternResult]:
         """Imports that are direct statements of the ``try`` body, imported again on the failure path."""
         again = list(_imports_in([s for h in stmt.handlers for s in h.body]))
-        if all(not _ends_the_flow(h.body) for h in stmt.handlers):
+        if not stmt.handlers or any(not _ends_the_flow(h.body) for h in stmt.handlers):
             again += list(_imports_in(later))
         out = []
         for line, module in _imports_in([s for s in stmt.body if isinstance(s, (ast.Import, ast.ImportFrom))]):
@@ -132,8 +148,10 @@ class DoubleLoadDetector:
     def detect_re_execution(self, tree: ast.AST, file_path: str) -> List[AntiPatternResult]:
         """``del sys.modules[x]``, ``sys.modules.pop(x)`` and ``importlib.reload(x)``."""
         out = []
+        reload_names = _imported_reload_names(tree)
+        withdrawals = _identity_checked_deletes(tree)
         for node in ast.walk(tree):
-            what = _re_execution(node)
+            what = None if id(node) in withdrawals else _re_execution(node, reload_names)
             if what:
                 out.append(_result(RE_EXEC, file_path, what, [(node.lineno, what)]))
         return out
@@ -161,14 +179,58 @@ def _ends_the_flow(body: Sequence[ast.stmt]) -> bool:
     return bool(body) and isinstance(body[-1], (ast.Return, ast.Raise, ast.Continue, ast.Break))
 
 
-def _re_execution(node: ast.AST) -> Optional[str]:
+def _identity_checked_deletes(tree: ast.AST) -> Set[int]:
+    """``id`` of each ``del sys.modules[k]`` that sits directly under ``if sys.modules.get(k) is <obj>:``.
+
+    That removes the one object the code itself installed (a stub), never a module that was executed, so no
+    module can run a second time because of it. Anything not identity-checked on the same key still counts.
+    """
+    safe: Set[int] = set()
+    for node in ast.walk(tree):
+        key = _identity_checked_key(node) if isinstance(node, ast.If) else None
+        if key is None:
+            continue
+        for stmt in node.body:
+            if isinstance(stmt, ast.Delete) and all(_deletes_modules_key(t, key) for t in stmt.targets):
+                safe.add(id(stmt))
+    return safe
+
+
+def _identity_checked_key(node: ast.If) -> Optional[str]:
+    test = node.test
+    if not (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Is)):
+        return None
+    left = test.left
+    if isinstance(left, ast.Call) and ast.unparse(left.func) == "sys.modules.get" and left.args:
+        return ast.unparse(left.args[0])
+    return None
+
+
+def _deletes_modules_key(target: ast.expr, key: str) -> bool:
+    return (
+        isinstance(target, ast.Subscript)
+        and ast.unparse(target.value) == "sys.modules"
+        and ast.unparse(target.slice) == key
+    )
+
+
+def _imported_reload_names(tree: ast.AST) -> frozenset:
+    """Local names bound to ``importlib.reload`` by ``from importlib import reload [as x]``."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "importlib":
+            names.update(a.asname or a.name for a in node.names if a.name == "reload")
+    return frozenset(names)
+
+
+def _re_execution(node: ast.AST, reload_names: frozenset = frozenset()) -> Optional[str]:
     if isinstance(node, ast.Delete):
         for target in node.targets:
             if isinstance(target, ast.Subscript) and ast.unparse(target.value) == "sys.modules":
                 return "del sys.modules[...]"
     if isinstance(node, ast.Call):
         func = ast.unparse(node.func)
-        if func in ("sys.modules.pop", "importlib.reload", "reload"):
+        if func in ("sys.modules.pop", "importlib.reload") or func in reload_names:
             return func
     return None
 
@@ -181,8 +243,18 @@ def _puts_own_dir_on_path(node: ast.AST) -> bool:
     if not isinstance(node, ast.Call) or ast.unparse(node.func) not in ("sys.path.insert", "sys.path.append"):
         return False
     text = ast.unparse(node)
-    hops = text.count("dirname(") + text.count(".parent") + text.count("..")
+    hops = _path_hops(text)
     return "__file__" in text and hops == 1
+
+
+_PARENT_ATTR = re.compile(r"\.parent(?!s)\b")
+_PARENTS_INDEX = re.compile(r"\.parents\[(\d+)\]")
+
+
+def _path_hops(text: str) -> int:
+    """Directory levels climbed: each ``dirname(``/``.parent``/``..`` is one; ``.parents[n]`` is ``n + 1``."""
+    hops = text.count("dirname(") + len(_PARENT_ATTR.findall(text)) + text.count("..")
+    return hops + sum(int(n) + 1 for n in _PARENTS_INDEX.findall(text))
 
 
 _DESCRIPTIONS = {

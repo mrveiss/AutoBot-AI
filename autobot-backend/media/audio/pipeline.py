@@ -21,7 +21,7 @@ from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
-from llm_shared.torch_loader import LazyAttr, modules_available
+from llm_shared.torch_loader import LazyAttr, modules_available, recorded_failure
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
 # pulled torch in at module import time (#22946).
@@ -120,14 +120,16 @@ def whisper_loadable() -> bool:
     """Cheap, NON-loading probe: is the pinned Whisper loaded, or worth trying to load?
 
     Safe on the event loop: it never touches the model. False when transformers is
-    missing, the model is unpinned, or a recent load failure is still inside its
+    missing or already known not to import, the model is unpinned, or a recent load failure is still inside its
     retry window. True after an integrity failure, deliberately -- the caller must
     reach :func:`get_whisper_pipeline` and see the error rather than treat a
     tampered model as merely absent.
     """
     if _whisper_pipeline is not None or _whisper_integrity_error is not None:
         return True
-    if not _TRANSFORMERS_AVAILABLE or time.monotonic() < _whisper_retry_at:
+    if not _TRANSFORMERS_AVAILABLE or recorded_failure("transformers") is not None:
+        return False  # missing, or its import already failed once in this process (#22946)
+    if time.monotonic() < _whisper_retry_at:
         return False
     from autobot_shared.pinned_model_registry import get_pinned_revision
 

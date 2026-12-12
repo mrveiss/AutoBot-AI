@@ -38,6 +38,17 @@ POSITIVE = [
     (TWO_NAMES, "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n"),
     (EAGER, "import torch\n"),
     (EAGER, "try:\n    from transformers import CLIPModel\nexcept ImportError:\n    CLIPModel = None\n"),
+    # #23061 review: polarity of the guard, class bodies, one-of-many handlers, bare reload, one parent hop.
+    (EAGER, "from typing import TYPE_CHECKING\nif not TYPE_CHECKING:\n    import torch\n"),
+    (EAGER, "import typing\nif typing.TYPE_CHECKING:\n    pass\nelse:\n    import torch\n"),
+    (EAGER, "class Model:\n    import torch\n"),
+    (
+        RETRY,
+        "try:\n    import torch\nexcept ImportError:\n    pass\nexcept RuntimeError:\n    raise\nimport torch\n",
+    ),
+    (RE_EXEC, "from importlib import reload\nreload(m)\n"),
+    (TWO_NAMES, "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parent))\n"),
+    (TWO_NAMES, "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parents[0]))\n"),
 ]
 
 NEGATIVE = [
@@ -51,6 +62,14 @@ NEGATIVE = [
     (EAGER, "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import torch\n"),
     (EAGER, "def f():\n    import torch\n    return torch\n"),
     (EAGER, "import asyncio\nfrom sqlalchemy.ext import asyncio as sa_asyncio\n"),
+    (EAGER, "from typing import TYPE_CHECKING\nif not TYPE_CHECKING:\n    pass\nelse:\n    import torch\n"),
+    (EAGER, "class Model:\n    def load(self):\n        import torch\n"),
+    (
+        RETRY,
+        "try:\n    import torch\nexcept ImportError:\n    raise\nexcept RuntimeError:\n    raise\nimport torch\n",
+    ),
+    (RE_EXEC, "def reload(value):\n    return value\nreload(1)\n"),
+    (TWO_NAMES, "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"),
 ]
 
 
@@ -104,3 +123,21 @@ def test_the_analyzer_runs_the_detector():
     source = "try:\n    import torch\nexcept ImportError:\n    import torch\n"
     found = AntiPatternSuiteAnalyzer()._run_file_level_detections(ast.parse(source), "s.py")
     assert any(f.pattern_type is AntiPatternType.DOUBLE_LOAD for f in found)
+
+
+def test_an_identity_checked_stub_withdrawal_is_not_a_re_execution_but_an_unchecked_delete_is():
+    """Contrast pair: removing the one object this code installed runs no module twice; any other delete may."""
+    checked = "import sys\nif sys.modules.get(name) is stub:\n    del sys.modules[name]\n"
+    other_key = "import sys\nif sys.modules.get(a) is stub:\n    del sys.modules[b]\n"
+    unchecked = "import sys\nif name in sys.modules:\n    del sys.modules[name]\n"
+    assert RE_EXEC not in _rules(checked)
+    assert RE_EXEC in _rules(other_key)
+    assert RE_EXEC in _rules(unchecked)
+
+
+def test_a_retry_nested_in_a_handler_is_reported_once():
+    source = (
+        "try:\n    import a\nexcept ImportError:\n"
+        "    try:\n        import torch\n    except ImportError:\n        import torch\n"
+    )
+    assert _rules(source).count(RETRY) == 1

@@ -141,6 +141,17 @@ def workflow_paths_matching(directory: str, predicate: Callable[[str], bool]) ->
 _CONCURRENCY_BLOCK_RE = re.compile(r"^concurrency\s*:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", re.MULTILINE)
 _GROUP_VALUE_RE = re.compile(r"^[ \t]+group\s*:\s*(.+)$", re.MULTILINE)
 _PUSH_ONLY_SHA_RE = re.compile(r"github\.event_name\s*==\s*'push'\s*&&\s*github\.sha")
+_RUN_SPECIFIC_RE = re.compile(r"github\.event_name\s*==\s*'(\w+)'\s*&&\s*github\.run_id")
+
+
+def run_specific_group_events(text: str) -> FrozenSet[str]:
+    """Events whose group is keyed on ``github.run_id`` (``github.event_name == 'X' && github.run_id``).
+
+    Every run of such an event holds a group of its own, so none supersedes another, even on one commit.
+    """
+    block = _CONCURRENCY_BLOCK_RE.search(text)
+    group = _GROUP_VALUE_RE.search(block.group(1)) if block else None
+    return frozenset(_RUN_SPECIFIC_RE.findall(group.group(1))) if group else frozenset()
 
 
 def per_commit_group_events(text: str) -> Optional[FrozenSet[str]]:
@@ -167,10 +178,17 @@ class ConcurrencyPaths(set):
     """
 
     per_commit: Dict[str, Optional[FrozenSet[str]]]
+    run_specific: Dict[str, FrozenSet[str]]
 
-    def __init__(self, paths: Set[str], per_commit: Dict[str, Optional[FrozenSet[str]]]) -> None:
+    def __init__(
+        self,
+        paths: Set[str],
+        per_commit: Dict[str, Optional[FrozenSet[str]]],
+        run_specific: Optional[Dict[str, FrozenSet[str]]] = None,
+    ) -> None:
         super().__init__(paths)
         self.per_commit = per_commit
+        self.run_specific = run_specific or {}
 
 
 def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
@@ -184,14 +202,18 @@ def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
     if paths is None:
         return None
     per_commit: Dict[str, Optional[FrozenSet[str]]] = {}
+    run_specific: Dict[str, FrozenSet[str]] = {}
     for path in paths:
         try:
-            events = per_commit_group_events(Path(path).read_text(encoding="utf-8"))
+            text = Path(path).read_text(encoding="utf-8")
         except OSError:
             continue
+        events = per_commit_group_events(text)
         if events is None or events:
             per_commit[path] = events
-    return ConcurrencyPaths(paths, per_commit)
+        if run_events := run_specific_group_events(text):
+            run_specific[path] = run_events
+    return ConcurrencyPaths(paths, per_commit, run_specific)
 
 
 def run_has_concurrency_group(run: Dict[str, Any], concurrency_paths: Optional[Set[str]]) -> bool:
@@ -208,7 +230,9 @@ def _pull_request_number(run: Dict[str, Any]) -> Optional[int]:
 
 
 def concurrency_group_key(
-    run: Dict[str, Any], per_commit: Optional[Dict[str, Optional[FrozenSet[str]]]] = None
+    run: Dict[str, Any],
+    per_commit: Optional[Dict[str, Optional[FrozenSet[str]]]] = None,
+    run_specific: Optional[Dict[str, FrozenSet[str]]] = None,
 ) -> Tuple[Any, Any, Any]:
     """The identity a concurrency group actually has (#13439, #18036).
 
@@ -226,9 +250,12 @@ def concurrency_group_key(
 
     A workflow whose group names ``github.sha`` (*per_commit*, from
     :func:`concurrency_workflow_paths`) keys on the commit instead: runs on two
-    commits hold two groups, so the older is not a predecessor of the newer (#22946).
+    commits hold two groups, so the older is not a predecessor of the newer (#22946). An event the group keys
+    on ``github.run_id`` (*run_specific*) is its own group per run: it never has a predecessor.
     """
     path = str(run.get("path") or "")
+    if run_specific and run.get("event") in run_specific.get(path, ()):
+        return (run.get("workflow_id"), f"run:{run.get('id')}", run.get("event"))
     if per_commit and path in per_commit:
         events = per_commit[path]
         if events is None or run.get("event") in events:
@@ -252,7 +279,10 @@ def _same_repo_concurrency_groups(
     for run in runs:
         if not run_is_same_repo(run, repository) or not run_has_concurrency_group(run, concurrency_paths):
             continue
-        groups.setdefault(concurrency_group_key(run, getattr(concurrency_paths, "per_commit", None)), []).append(run)
+        key = concurrency_group_key(
+            run, getattr(concurrency_paths, "per_commit", None), getattr(concurrency_paths, "run_specific", None)
+        )
+        groups.setdefault(key, []).append(run)
     return groups
 
 

@@ -22,7 +22,9 @@ import yaml
 from repo_tests import _import_hermeticity_scope as scope
 from repo_tests._import_once_hook import hook_source
 from repo_tests._paths import repo_root
+from repo_tests._reach import declare
 from tools.lint._comment_syntax import strip_trailing_comment
+from repo_tests.import_hermeticity_test import REACH as _SWEEP_REACH
 from repo_tests.import_hermeticity_test import _MODULES_ENV, _SANDBOX, _SWEEP_ENV, _probe, _selection
 
 _REPO_ROOT = repo_root()
@@ -31,15 +33,27 @@ _SKIP_PARTS = {"tests", "testkit", "node_modules", "venv", ".venv", "__pycache__
 _STATIC_RULES = {"retry_after_failed_import", "module_re_execution", "two_import_names"}
 
 
-def _first_party_sources():
+def _first_party_paths(root: Path) -> list[str]:
+    """Repo-relative first-party sources the static half parses; empty on a tree that holds none."""
+    found = []
     for tree in _TREES:
-        for path in sorted((_REPO_ROOT / tree).rglob("*.py")):
-            rel = path.relative_to(_REPO_ROOT)
+        for path in sorted((root / tree).rglob("*.py")):
+            rel = path.relative_to(root)
             if _SKIP_PARTS & set(rel.parts) or path.name.endswith("_test.py") or path.name.startswith("test_"):
                 continue
-            if path.name == "conftest.py":
-                continue
-            yield rel.as_posix(), path.read_text(encoding="utf-8")
+            if path.name != "conftest.py":
+                found.append(rel.as_posix())
+    return found
+
+
+REACH = declare(
+    "double-load-static-sources",
+    discover=_first_party_paths,
+    floor=3500,  # 3951 found when written; pinned until it lands, then the base computes it (#19676)
+    growth=0,
+    what="first-party source files",
+    roots=_TREES,
+)
 
 
 def test_no_first_party_module_can_execute_twice_by_construction() -> None:
@@ -47,14 +61,15 @@ def test_no_first_party_module_can_execute_twice_by_construction() -> None:
     from code_intelligence.anti_pattern_detection.detectors.double_load import DoubleLoadDetector
 
     detector = DoubleLoadDetector()
-    found = []
-    for rel, source in _first_party_sources():
+    found, parsed = [], 0
+    for rel in REACH.examined(_REPO_ROOT):
+        source = (_REPO_ROOT / rel).read_text(encoding="utf-8")
+        parsed += 1
         for item in detector.detect_file_level(ast.parse(source), rel):
             if item.metrics["rule"] in _STATIC_RULES:
                 found.append(item.description)
-    assert (
-        not found
-    ), "module(s) can execute twice in one process (fix it):\n" + "\n".join(found)
+    REACH.completed(parsed, _REPO_ROOT)
+    assert not found, "module(s) can execute twice in one process (fix it):\n" + "\n".join(found)
 
 
 def _sandbox_with_hook(tmp: str, roots: list[str]) -> str:
@@ -106,10 +121,46 @@ def test_control_a_reload_is_caught() -> None:
     assert "planted_reloaded.py" in detail, detail
 
 
+_DIRECT = (
+    "import importlib.util, os\n"
+    "path = os.path.join(os.path.dirname(__file__), 'planted_direct.py')\n"
+    "for _ in range(%d):\n"
+    "    spec = importlib.util.spec_from_file_location('planted_direct', path)\n"
+    "    spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
+)
+
+
+def test_control_two_direct_file_executions_are_caught() -> None:
+    files = {"planted_direct.py": "VALUE = 1\n", "planted_driver5.py": _DIRECT % 2}
+    ok, detail = _run_planted(files, "planted_driver5")
+    assert not ok, "one file executed twice through spec.loader.exec_module was reported clean"
+    assert "planted_direct.py" in detail, detail
+
+
+def test_control_one_direct_file_execution_is_clean() -> None:
+    files = {"planted_direct.py": "VALUE = 1\n", "planted_driver6.py": _DIRECT % 1}
+    ok, detail = _run_planted(files, "planted_driver6")
+    assert ok, f"a single direct execution was reported as a double load: {detail}"
+
+
 def test_control_a_module_imported_twice_normally_is_clean() -> None:
     driver = "import planted_once\nimport planted_once\nfrom planted_once import VALUE\n"
     ok, detail = _run_planted({"planted_once.py": "VALUE = 1\n", "planted_driver4.py": driver}, "planted_driver4")
     assert ok, f"a cached re-import was reported as a double load: {detail}"
+
+
+def _require_reached(population: list, examined: list) -> None:
+    """A sweep that selected nothing clears no module: fail it, whatever the findings say."""
+    assert population, "the sweep population is empty: the runtime half examined nothing"
+    assert examined, "the selection is empty: the runtime half examined nothing"
+
+
+def test_control_an_empty_population_or_selection_is_refused() -> None:
+    with pytest.raises(AssertionError, match="population is empty"):
+        _require_reached([], [])
+    with pytest.raises(AssertionError, match="selection is empty"):
+        _require_reached([object()], [])
+    _require_reached([object()], [object()])
 
 
 @pytest.mark.skipif(
@@ -118,15 +169,18 @@ def test_control_a_module_imported_twice_normally_is_clean() -> None:
 )
 def test_no_module_executes_twice_when_imported_in_the_sandbox() -> None:
     """Runtime half over the hermeticity sweep's population (or a pull request's subset of it)."""
-    population = scope.entries(_REPO_ROOT)
+    population = _SWEEP_REACH.examined(_REPO_ROOT)
     examined = _selection(_REPO_ROOT, population, os.environ.get(_MODULES_ENV, ""))
-    failures = []
+    _require_reached(population, examined)
+    failures, probed = [], 0
     with tempfile.TemporaryDirectory() as tmp:
         sandbox = _sandbox_with_hook(tmp, [str(_REPO_ROOT)])
         for entry in examined:
             ok, detail = _probe(entry.path_entry(_REPO_ROOT), entry.module, sandbox_dir=sandbox)
+            probed += 1
             if not ok and "double load" in detail:
                 failures.append(f"{entry.tree}  {entry.module}  {detail}")
+    assert probed == len(examined), f"probed {probed} of {len(examined)} selected modules"
     assert not failures, "module(s) executed twice in one process:\n" + "\n".join(failures)
 
 

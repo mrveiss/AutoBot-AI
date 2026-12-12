@@ -65,15 +65,20 @@ def _failed_inside_torch(exc: BaseException) -> bool:
     return False
 
 
-def record_failure(module: str, exc: Exception) -> None:
+def record_failure(module: str, exc: Exception, *, package_wide: bool = True) -> None:
     """Record *exc* as the one failure of *module*'s package.
+
+    ``package_wide=False`` is for a failure to resolve ONE attribute of an importable package (its submodule
+    behind that export failed): the package itself imported, so its other exports stay usable and only torch,
+    if the failure ran through torch's frames, is recorded.
 
     It is copied to torch only when the traceback runs through torch's own frames: a plain
     ``ModuleNotFoundError`` for an uninstalled optional package (pyannote, vllm) says nothing about torch,
     and must not make ``lazy_torch()`` raise on a host where torch works.
     """
     top = _top(module)
-    _FAILED.setdefault(top, exc)
+    if package_wide:
+        _FAILED.setdefault(top, exc)
     if top in _TORCH_DEPENDENT and _failed_inside_torch(exc):
         _FAILED.setdefault("torch", exc)
 
@@ -108,7 +113,7 @@ def lazy_torch(required: bool = True, error_message: Optional[str] = None) -> An
             if _torch is None and _torch_error is None:
                 try:
                     import torch as _t  # noqa: PLC0415
-                except (ImportError, RuntimeError) as exc:
+                except Exception as exc:  # noqa: BLE001 - torch init can raise AssertionError; cache it so it is never re-imported (#22946)
                     _torch_error = exc
                     record_failure("torch", exc)
                 else:
@@ -186,18 +191,27 @@ class LazyAttr:
         self._error: Optional[Exception] = None
         self._lock = threading.Lock()
 
+    def _import_once(self) -> None:
+        """Import the package, then look up the attribute; a failed attribute never poisons the package record."""
+        try:
+            target = importlib.import_module(self._module)
+        except Exception as exc:  # noqa: BLE001 - torch init can raise AssertionError, not only ImportError
+            self._error = exc
+            record_failure(self._module, exc)
+            return
+        try:
+            self._target = getattr(target, self._attr) if self._attr else target
+        except Exception as exc:  # noqa: BLE001 - the lazy export's submodule failed; the package itself imported
+            self._error = exc
+            record_failure(self._module, exc, package_wide=False)
+
     def _resolve(self) -> Any:
         if self._target is None and self._error is None:
             with self._lock:
                 if self._target is None and self._error is None:
                     self._error = recorded_failure(self._module)
                 if self._target is None and self._error is None:
-                    try:
-                        target = importlib.import_module(self._module)
-                        self._target = getattr(target, self._attr) if self._attr else target
-                    except Exception as exc:  # noqa: BLE001 - torch init can raise AssertionError, not only ImportError
-                        self._error = exc
-                        record_failure(self._module, exc)
+                    self._import_once()
         if self._error is not None:
             raise ImportError(f"{self._module} is not importable: {self._error!r}") from self._error
         return self._target

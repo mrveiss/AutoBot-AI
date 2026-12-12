@@ -28,6 +28,7 @@ behaviour is the premise, not the assertion. The merge tooling's `MUST_RUN` list
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -129,6 +130,30 @@ def test_a_docker_path_change_needs_the_build_to_have_passed() -> None:
         assert proc.returncode == 1, (detail, proc.stdout)
 
 
+_REFERENCE = re.compile(r"(?:steps\.\w+\.outputs\.[\w-]+|github\.event_name)")
+
+
+def _evaluate(expression: object, outputs: dict[str, str], *, event: str = "") -> bool:
+    """Evaluate a ci.yml ``${{ }}`` expression of ``==``/``!=``/``&&``/``||`` over step outputs (missing = '')."""
+    text = " ".join(str(expression).replace("${{", " ").replace("}}", " ").split())
+    python = _REFERENCE.sub(lambda m: f"_ref({m.group(0)!r})", text).replace("&&", " and ").replace("||", " or ")
+    refs = {**outputs, "github.event_name": event}
+    return bool(eval(python, {"__builtins__": {}}, {"_ref": lambda name: refs.get(name, "")}))  # noqa: S307
+
+
+_PATH_SCOPED_SECURITY = (
+    "${{ steps.pr.outputs.is-pr == 'true' && (steps.gp.outputs.self == 'true'"
+    " || steps.gp.outputs.security_scope == 'true') }}"
+)
+
+
+def test_the_stack_evaluator_rejects_the_previous_path_scoped_security_expression() -> None:
+    """Contrast pair: the old expression skips security on a stack run, the evaluator must say so."""
+    stack_only = {"steps.pr.outputs.is-stack": "true"}
+    assert not _evaluate(_PATH_SCOPED_SECURITY, stack_only)
+    assert _evaluate(_PATH_SCOPED_SECURITY, {"steps.pr.outputs.is-pr": "true", "steps.gp.outputs.self": "true"})
+
+
 def test_the_build_still_runs_off_pull_requests() -> None:
     """The real job runs on merge_group, schedule and a stack run (#23060) regardless of the filter; a push to main starts no CI."""
     expr = " ".join(str(_ci()["jobs"]["changes"]["outputs"]["run_docker_smoke"]).split())
@@ -138,8 +163,9 @@ def test_the_build_still_runs_off_pull_requests() -> None:
     assert "steps.dk.outputs.docker == 'true'" in expr
     # #23060: smoke, migrations and security all run unconditionally on every stack run (owner decision).
     outputs = _ci()["jobs"]["changes"]["outputs"]
-    for name in ("run_migrations", "run_security"):
-        assert "steps.pr.outputs.is-stack == 'true'" in " ".join(str(outputs[name]).split()), name
+    stack_only = {"steps.pr.outputs.is-stack": "true"}  # every other output false or empty: no path-scoped input
+    for name in ("run_docker_smoke", "run_migrations", "run_security"):
+        assert _evaluate(outputs[name], stack_only, event="workflow_dispatch"), f"{name} skipped on a stack run"
     schedule = yaml.safe_load((repo_root() / _WORKFLOWS / "scheduled-docker-smoke.yml").read_text(encoding="utf-8"))
     assert schedule["jobs"]["docker-smoke"]["uses"].endswith("/_gate-docker-smoke.yml")
     assert "if" not in schedule["jobs"]["docker-smoke"], "a scheduled run has no diff: it must build unconditionally"

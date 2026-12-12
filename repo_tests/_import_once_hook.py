@@ -5,7 +5,8 @@
 A module that executes twice in one process runs its import-time side effects twice. A heavy library whose
 first import failed part-way is the worst case: nothing is left in ``sys.modules``, the next importer re-runs
 the half-finished initialisation and dies somewhere else. The hook counts executions per ``__file__``; a
-second execution -- under the same name (a retry, a reload, a ``sys.modules`` pop) or a second name -- fails
+second execution -- under the same name (a retry, a reload, a ``sys.modules`` pop), a second name, or a
+direct ``spec_from_file_location`` + ``exec_module`` -- fails
 the probe, naming the file and both module names. It tracks first-party files under the roots given and the
 heavy libraries below; the static half is ``DoubleLoadDetector``.
 """
@@ -32,6 +33,7 @@ HEAVY = (
 _HOOK = """
 import atexit as _atexit
 import importlib.abc as _abc
+import importlib.util as _util
 import sys as _sys
 
 _ROOTS = @ROOTS@
@@ -92,6 +94,18 @@ def _report():
         os._exit(1)
 
 
+_spec_from_file_location = _util.spec_from_file_location
+
+
+def _direct_spec(name, location=None, *args, **kwargs):
+    """A file loaded by hand (``spec.loader.exec_module``, as plugin_sdk/loader.py does) is counted too."""
+    spec = _spec_from_file_location(name, location, *args, **kwargs)
+    if spec is not None:
+        _watch(spec)
+    return spec
+
+
+_util.spec_from_file_location = _direct_spec
 _sys.meta_path.insert(0, _OnceFinder())
 _atexit.register(_report)
 """
