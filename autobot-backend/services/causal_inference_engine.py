@@ -30,10 +30,8 @@ from datetime import datetime, timezone
 from typing import List
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.status_enums import Severity as CausalSeverity
 from context_aware_decision.counterfactual_reasoner import CounterfactualReasoner
-from knowledge.temporal_search import TemporalSearchService
 from services.causal_inference_models import (  # noqa: F401 -- re-exported
     CausalAnalysisReport,
     Intervention,
@@ -44,6 +42,7 @@ from services.root_cause_analyzer import (
     CausalEvent,
     RootCauseAnalyzer,
     RootCauseReport,
+    ensure_temporal_initialized,
 )
 
 logger = get_logger(__name__)
@@ -86,13 +85,7 @@ class CausalInferenceEngine:
 
     async def _ensure_initialized(self) -> None:
         """Lazily initialize Redis and temporal service."""
-        if self.redis_client is None:
-            try:
-                self.redis_client = await get_async_redis_client(database="knowledge")
-                self.temporal_service = TemporalSearchService(self.redis_client)
-            except Exception as e:
-                logger.error("Failed to initialize Redis client: %s", e)
-                raise
+        await ensure_temporal_initialized(self)
 
     async def analyze_failure(self, task_id: str, error_description: str | None = None) -> CausalAnalysisReport:
         """

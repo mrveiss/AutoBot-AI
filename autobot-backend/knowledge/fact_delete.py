@@ -1,0 +1,112 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""``delete_fact`` and its two projections, split out of ``facts.py`` (#21261).
+
+Order: the vector goes FIRST, the durable row and the Redis mappings after. A failed vector delete returns
+``status: error`` with the row still in place, so the fact stays findable and a retry finishes the job; the
+reverse order left a vector no row pointed at, still returned by search, with a success reported. If the vector
+goes and the row delete then fails, the fact is merely unsearchable (re-vectorizable), never a stale hit.
+
+Each failed vector delete is counted on ``kb:stats`` as ``vector_delete_failures``. The cached fact rows are
+dropped only when a store may have changed: a refused delete changed nothing, so it does not invalidate.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Dict
+
+from autobot_shared.content_digest import fact_dedup_key
+from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX
+from autobot_shared.logging_manager import get_logger
+from knowledge.category_quarantine import unindex_deleted_fact
+from knowledge.fact_aggregate import invalidate_fact_rows
+
+logger = get_logger(__name__)
+
+#: ``kb:stats`` field counting vector deletes that failed (a stale-vector risk an operator can read).
+FACT_NOT_FOUND = "Fact not found"  # delete_fact message when the fact is absent; callers compare against this
+VECTOR_DELETE_FAILURES_STAT = "vector_delete_failures"
+
+_VECTOR_FAILED = "Vector delete failed; the fact was not deleted and can be retried"
+_ROW_FAILED_AFTER_VECTOR = (
+    "The vector was deleted but the fact row delete failed; the fact is unsearchable until re-vectorized"
+)
+
+
+class FactDeleteMixin:
+    """The delete path of the knowledge base's facts."""
+
+    async def _cleanup_fact_mappings(self, fact_id: str, content: str, metadata: Dict[str, Any]) -> None:
+        """Clean up Redis mappings for a deleted fact (#620, #688): content hash, unique key, session and ownership."""
+        if content:
+            await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % fact_dedup_key(content))
+
+        if unique_key := metadata.get("unique_key"):
+            await asyncio.to_thread(self.redis_client.delete, "unique_key:man_page:%s" % unique_key)
+
+        await asyncio.to_thread(self.redis_client.delete, "%s%s" % (FACT_ORIGIN_SESSION_PREFIX, fact_id))
+        if getattr(self, "ownership_manager", None):  # #16685: None when not initialised -- skip, never crash
+            await self.ownership_manager.cleanup_ownership_indexes(fact_id, metadata)
+
+    async def _delete_fact_from_vector_store(self, fact_id: str) -> None:
+        """Delete the fact's vector (#620). RAISES on failure: the caller must not report a delete that left it."""
+        if self.vector_store:
+            await asyncio.to_thread(self.vector_store.delete, fact_id)
+
+    async def _vector_delete_or_none(self, fact_id: str) -> dict | None:
+        """``None`` when the vector is gone; else the error result, after counting the failure durably."""
+        try:
+            await self._delete_fact_from_vector_store(fact_id)
+            return None
+        except Exception as exc:
+            logger.error("Could not delete vector for fact %s, fact kept: %s", fact_id, exc)
+            await self._increment_stat(VECTOR_DELETE_FAILURES_STAT)
+            return {"status": "error", "message": _VECTOR_FAILED}
+
+    async def _delete_row_and_projections(self, fact_id: str, content: str, metadata: Dict[str, Any]) -> bool:
+        """Row first (#15663: it is the fact), then projections; ``False`` when a concurrent delete won."""
+        removed, category_id = await self._durable_delete(fact_id)  # #21984: the category held at the DEL
+        if not removed:
+            return False
+        await self._cleanup_fact_mappings(fact_id, content, metadata)
+        await asyncio.gather(self._decrement_stat("total_facts"), self._decrement_stat("total_vectors"))
+        await unindex_deleted_fact(self.redis(), fact_id, category_id)  # #21984: last; logs, never fails the delete
+        return True
+
+    async def delete_fact(self, fact_id: str, *, _skip_bm25_refresh: bool = False) -> dict:
+        """Delete a fact: vector first, then row and mappings (#620, #21261).
+
+        ``_skip_bm25_refresh``: bulk callers set it and call ``_schedule_bm25_refresh()`` once after (#2079).
+        Returns ``{"status": "success", ...}`` or ``{"status": "error", "message": ...}``;
+        a vector failure keeps the fact.
+        """
+        self.ensure_initialized()
+        try:
+            current = await self._read_fact_for_write(fact_id)
+            if current is None:
+                return {"status": "error", "message": FACT_NOT_FOUND}
+            if (failed := await self._vector_delete_or_none(fact_id)) is not None:
+                return failed  # nothing changed: no invalidation
+        except Exception as e:
+            logger.error("Failed to delete fact %s: %s", fact_id, e)
+            return {"status": "error", "message": "Knowledge operation failed"}
+        return await self._finish_delete(fact_id, current, _skip_bm25_refresh)
+
+    async def _finish_delete(self, fact_id: str, current: tuple, skip_bm25_refresh: bool) -> dict:
+        """The row and projections after the vector is gone; invalidates the cached rows since a store changed."""
+        decoded, metadata = current
+        try:
+            if not await self._delete_row_and_projections(fact_id, decoded.get("content", ""), metadata):
+                return {"status": "error", "message": FACT_NOT_FOUND}
+            if not skip_bm25_refresh:
+                self._schedule_bm25_refresh()
+            logger.info("Deleted fact %s", fact_id)
+            return {"status": "success", "fact_id": fact_id, "action": "deleted"}
+        except Exception as e:
+            logger.error("Fact %s: %s: %s", fact_id, _ROW_FAILED_AFTER_VECTOR, e)
+            return {"status": "error", "message": _ROW_FAILED_AFTER_VECTOR}
+        finally:
+            invalidate_fact_rows(self)

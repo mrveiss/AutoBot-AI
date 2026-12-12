@@ -20,9 +20,10 @@ from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX, reserved_fact_id_error
 from autobot_shared.logging_manager import get_logger
-from knowledge.category_quarantine import sync_fact_quarantine, unindex_deleted_fact
+from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
+from knowledge.fact_delete import FactDeleteMixin
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable here
     _apply_usage_fields,
@@ -358,7 +359,7 @@ def _apply_provenance_defaults(metadata: Dict[str, Any]) -> None:
             metadata[field] = default
 
 
-class FactsMixin(FactProjectionMixin, FactSharingMixin):
+class FactsMixin(FactDeleteMixin, FactProjectionMixin, FactSharingMixin):
     """
     Facts management mixin for knowledge base.
 
@@ -1149,85 +1150,6 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
 
         except Exception as e:
             logger.error("Failed to update fact %s: %s", fact_id, e)
-            return {"status": "error", "message": "Knowledge operation failed"}
-
-    async def _cleanup_fact_mappings(self, fact_id: str, content: str, metadata: Dict[str, Any]) -> None:
-        """Clean up Redis mappings for a deleted fact. Issue #620 and #688.
-
-        Removes content hash, unique key, session tracking mappings, and
-        ownership indexes to prevent memory leaks.
-
-        Args:
-            fact_id: ID of the fact being deleted
-            content: Fact content for hash cleanup
-            metadata: Fact metadata for unique key cleanup
-        """
-        if content:
-            await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % fact_dedup_key(content))
-
-        if unique_key := metadata.get("unique_key"):
-            await asyncio.to_thread(self.redis_client.delete, "unique_key:man_page:%s" % unique_key)
-
-        await asyncio.to_thread(self.redis_client.delete, "%s%s" % (FACT_ORIGIN_SESSION_PREFIX, fact_id))
-        # Issue #688: Clean up ownership indexes
-        if getattr(self, "ownership_manager", None):  # #16685: None when not initialised -- skip, never crash
-            await self.ownership_manager.cleanup_ownership_indexes(fact_id, metadata)
-
-    async def _delete_fact_from_vector_store(self, fact_id: str) -> None:
-        """Delete fact from ChromaDB vector store. Issue #620.
-
-        Args:
-            fact_id: ID of the fact to delete from vector store
-        """
-        if self.vector_store:
-            try:
-                await asyncio.to_thread(self.vector_store.delete, fact_id)
-            except Exception as e:
-                logger.warning("Could not delete vector for fact %s: %s", fact_id, e)
-
-    @invalidates_fact_rows
-    async def delete_fact(self, fact_id: str, *, _skip_bm25_refresh: bool = False) -> dict:
-        """Delete a fact from Redis and ChromaDB. Issue #620.
-
-        Args:
-            fact_id: ID of the fact to delete
-            _skip_bm25_refresh: If True, skip per-item BM25 stats
-                refresh. Callers doing bulk deletes should set this
-                and call ``_schedule_bm25_refresh()`` once after the
-                batch completes (#2079).
-
-        Returns:
-            Dict with status
-        """
-        self.ensure_initialized()
-
-        try:
-            current = await self._read_fact_for_write(fact_id)
-            if current is None:
-                return {"status": "error", "message": "Fact not found"}
-
-            decoded, metadata = current
-            content = decoded.get("content", "")
-            # #15663: the row is the fact, so removing it is what makes the delete real; projections after.
-            removed, category_id = await self._durable_delete(fact_id)  # #21984: the category held at the DEL
-            if not removed:
-                return {"status": "error", "message": "Fact not found"}
-            await self._cleanup_fact_mappings(fact_id, content, metadata)
-            await self._delete_fact_from_vector_store(fact_id)
-
-            await asyncio.gather(
-                self._decrement_stat("total_facts"),
-                self._decrement_stat("total_vectors"),
-            )
-            await unindex_deleted_fact(self.redis(), fact_id, category_id)  # #21984: last; logs, never fails the delete
-
-            if not _skip_bm25_refresh:
-                self._schedule_bm25_refresh()
-            logger.info("Deleted fact %s", fact_id)
-            return {"status": "success", "fact_id": fact_id, "action": "deleted"}
-
-        except Exception as e:
-            logger.error("Failed to delete fact %s: %s", fact_id, e)
             return {"status": "error", "message": "Knowledge operation failed"}
 
     # Method references needed from other mixins
