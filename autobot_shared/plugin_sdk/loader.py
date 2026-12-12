@@ -28,7 +28,7 @@ from autobot_shared.testfile_names import is_test_filename
 
 from .base import BasePlugin, PluginLoadError, PluginManifest, PluginRegistry, PluginStatus
 from .credential_binding import bound_resolver
-from .file_load_guard import _FAILED_FILE_LOADS, _entry_module_missing
+from .file_load_guard import _FAILED_FILE_LOADS, _entry_module_missing, record_failed_file_load
 from .hooks import validate_hook_names
 from .lifecycle import RestartRequired, initialize_attributed, reverse_registrations, rollback_failed_load
 from .registry import get_registry
@@ -613,8 +613,7 @@ class PluginLoader:
                 return module
             except Exception as exc:
                 logger.warning("File-path fallback failed for %r at %s: %s", entry_point, path, exc)
-                _FAILED_FILE_LOADS[entry_point] = exc
-                sys.modules[entry_point] = None  # type: ignore[assignment]  # marks "failed, do not import again"
+                record_failed_file_load(entry_point, exc)
                 return None
 
         return None
