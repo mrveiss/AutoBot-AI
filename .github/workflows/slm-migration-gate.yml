@@ -168,6 +168,9 @@ jobs:
         # runner.py targets the 'slm' database (DATABASE_URL).
         # user_management models target 'slm_users' (separate DB).
         # Both must exist before the runner or any model create_all is called.
+        env:
+          # The runner maps a free host port for the service container; psql must read it, not assume 5432 (#22946).
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
         run: |
           PGPASSWORD=slmtest psql -h 127.0.0.1 -U slmtest -d postgres \
             -c "CREATE DATABASE slm;" \

@@ -92,7 +92,6 @@ GRANDFATHERED = frozenset(
         "autobot-backend/chat_workflow/cot_events_test.py",
         "autobot-backend/chat_workflow/graph_inject_warning_test.py",
         "autobot-backend/chat_workflow/tool_loop_detection_test.py",
-        "autobot-backend/code_intelligence/anti_pattern_detector_test.py",
         "autobot-backend/constants/network_constants.py",
         "autobot-backend/knowledge_sync_incremental_test.py",
         "autobot-backend/llc/tests/test_autobot_agent_adapter.py",

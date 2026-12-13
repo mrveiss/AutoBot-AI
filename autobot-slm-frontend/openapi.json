@@ -30928,7 +30928,7 @@
     },
     "/api/nodes/{node_id}/services/{service_name}/restart": {
       "post": {
-        "description": "Restart a service on a node.\n\nFor services that bind to specific ports, this will:\n1. Stop the service\n2. Kill any orphaned processes on the port\n3. Start the service\n\nThis ensures orphaned processes don't block the service from starting.",
+        "description": "Restart a service on a node; a service with a known port is stopped, its orphans killed, then started.\n\nRestarting the user backend records its start time first, as the builtin updater does (#17421, #22946).",
         "operationId": "restart_service_api_nodes__node_id__services__service_name__restart_post",
         "parameters": [
           {
