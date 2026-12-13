@@ -174,10 +174,7 @@ class AgentTerminalService(InterpretationOwnershipMixin):
 
     def _assess_command(self, command: str) -> tuple:
         """Assess command risk and interactivity (Issue #281: extracted)."""
-        executor = SecureCommandExecutor(
-            policy=self.security_policy,
-            use_docker_sandbox=False,
-        )
+        executor = SecureCommandExecutor(policy=self.security_policy, use_docker_sandbox=False)
 
         risk, reasons = executor.assess_command_risk(command)
         is_interactive, interactive_reasons = is_interactive_command(command)

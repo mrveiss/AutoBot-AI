@@ -37,7 +37,7 @@ from .session_state import (
     session_is_closed,
     session_key,
 )
-from .session_workspace import owner_key, release_workspace, shell_in_workspace, stamp_workspace
+from .session_workspace import owner_key, release_workspace_hold, shell_in_workspace, stamp_workspace
 
 logger = get_logger(__name__)
 
@@ -425,7 +425,7 @@ class SessionManager:
         if not owner:
             return
         try:
-            await release_workspace(owner, f"agent:{session_id}")
+            await release_workspace_hold(owner, f"agent:{session_id}")
         except Exception:
             logger.exception(
                 "Could not release the workspace %s of session %s; its lease will expire", owner, session_id

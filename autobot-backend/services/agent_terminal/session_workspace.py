@@ -245,12 +245,12 @@ async def shell_for_chat(
     workspace_dir = await conversation_workspace(chat_history_manager, conversation_id, caller, holder)
     pty = shell_in_workspace(pty_session_id, workspace_dir, manager)
     if pty is None:
-        await release_workspace(workspace_owner(conversation_id), holder)
+        await release_workspace_hold(workspace_owner(conversation_id), holder)
         raise _unavailable("the shell could not be started in the session workspace")
     return pty
 
 
-async def release_workspace(owner: str, holder: str) -> None:
+async def release_workspace_hold(owner: str, holder: str) -> None:
     """*holder* is done with *owner*'s workspace. The lease is released only when no holder on any worker is left."""
     users = _holders.get(owner, set())
     users.discard(holder)

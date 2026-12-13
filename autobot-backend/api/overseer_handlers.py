@@ -33,7 +33,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from chat_history import ChatHistoryManager
 from security.session_ownership import build_owner_metadata
-from services.agent_terminal.session_workspace import release_workspace, workspace_owner
+from services.agent_terminal.session_workspace import release_workspace_hold, workspace_owner
 
 logger = get_logger(__name__)
 
@@ -165,7 +165,7 @@ class OverseerWebSocketHandler:
     async def _release_workspace(self) -> None:
         """This socket is done with the chat's workspace; a failure is logged and never fails the disconnect."""
         try:
-            await release_workspace(workspace_owner(self.session_id), f"overseer:{self.session_id}")
+            await release_workspace_hold(workspace_owner(self.session_id), f"overseer:{self.session_id}")
         except Exception:
             logger.exception("[OverseerWS] Could not release the workspace of session %s", self.session_id)
 

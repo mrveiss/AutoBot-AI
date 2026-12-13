@@ -233,7 +233,7 @@ async def test_a_live_shell_keeps_its_lease_alive_between_commands_and_the_beat_
 
     assert leasing.taken.await_count > taken_at_start, "the lease is renewed with no command running"
     beat = session_workspace._heartbeats["chat:conv-1"]
-    await session_workspace.release_workspace("chat:conv-1", "agent:s-1")
+    await session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1")
     await asyncio.sleep(0)
     assert beat.cancelled() or beat.done()
     assert "chat:conv-1" not in session_workspace._heartbeats

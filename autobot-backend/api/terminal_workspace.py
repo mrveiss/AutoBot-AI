@@ -13,7 +13,7 @@ from services.agent_terminal.session_workspace import (
     HEARTBEAT_INTERVAL_S,
     WorkspaceUnavailable,
     owner_key,
-    release_workspace,
+    release_workspace_hold,
     require_chat_owner,
     session_workspace_dir,
 )
@@ -82,7 +82,8 @@ class TerminalWorkspaceMixin:
     async def _release_workspace(self) -> None:
         """Hand this terminal's hold on the workspace back; a failure is logged and never fails the cleanup."""
         try:
-            await release_workspace(owner_key(self.conversation_id, self.principal_id), f"terminal:{self.session_id}")
+            owner = owner_key(self.conversation_id, self.principal_id)
+            await release_workspace_hold(owner, f"terminal:{self.session_id}")
         except Exception:
             logger.exception("Could not release the workspace of terminal %s; the lease will expire", self.session_id)
 

@@ -42,7 +42,7 @@ from .models import REFUSAL_KEY, WORKSPACE_KEY, AgentTerminalSession
 from .session_workspace import (
     WorkspaceUnavailable,
     owner_key,
-    release_workspace,
+    release_workspace_hold,
     session_workspace_dir,
     shell_in_workspace,
 )
@@ -196,7 +196,7 @@ class CommandExecutor:
         pty = shell_in_workspace(session.pty_session_id, workspace_dir)
         if pty is None:
             logger.error("Failed to create PTY session %s", session.pty_session_id)
-            await release_workspace(
+            await release_workspace_hold(
                 owner_key(session.conversation_id, session.principal_id), f"agent:{session.session_id}"
             )
         return pty
