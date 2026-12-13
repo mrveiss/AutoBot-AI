@@ -196,7 +196,12 @@ function pendingReply(entries: Record<string, { status: string; secondsLeft?: nu
   )
   return {
     success: true,
-    data: { success: true, count: Object.keys(pending_captchas).length, timestamp: new Date(serverNow).toISOString(), pending_captchas },
+    data: {
+      success: true,
+      count: Object.keys(pending_captchas).length,
+      timestamp: new Date(serverNow).toISOString(),
+      pending_captchas,
+    },
   }
 }
 
@@ -235,7 +240,7 @@ describe('loadPendingCaptchas (#22215)', () => {
     expect(state.left).toBeLessThanOrEqual(45)
   })
 
-  it.each([-120_000, 120_000])('restores the server-derived time under a %i ms workstation clock skew', async (skew) => {
+  it.each([-120_000, 120_000])('restores the server-derived time under a %i ms clock skew', async (skew) => {
     get.mockResolvedValue(pendingReply({ w: { status: 'pending', secondsLeft: 45 } }, skew))
 
     const left = await withCaptchaStatus(async (api) => {
