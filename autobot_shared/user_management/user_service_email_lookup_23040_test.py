@@ -87,3 +87,14 @@ async def test_a_username_lookup_is_unchanged_a_plain_lower():
     await service.get_user_by_username("Bob")
 
     assert _compared_values(execute) == {"bob"}
+
+
+def test_the_shared_predicate_is_what_every_lookup_site_uses():
+    """One home: the three lookups (user service, SLM SSO, person link) all build ``email_matches``."""
+    from sqlalchemy import column
+
+    from autobot_shared.user_management.email_normalization import email_matches
+
+    params = email_matches(column("email"), "Straße@corp.com").compile().params
+    values = {item for value in params.values() for item in (value if isinstance(value, list) else [value])}
+    assert values == {"strasse@corp.com", "straße@corp.com"}

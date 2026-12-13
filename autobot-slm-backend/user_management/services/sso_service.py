@@ -17,12 +17,12 @@ import secrets
 import uuid
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_constants import TTL_10_MINUTES
 from autobot_shared.user_management import sso_account_policy as account_policy
-from autobot_shared.user_management.email_normalization import normalize_email
+from autobot_shared.user_management.email_normalization import email_matches, normalize_email
 from user_management.models.role import Role
 from user_management.models.sso import SSOProvider, SSOProviderType, UserSSOLink
 from user_management.models.user import User
@@ -639,8 +639,8 @@ class SSOService(BaseService):
         return result.scalar_one_or_none()
 
     async def _find_user_by_email(self, email: str) -> User | None:
-        """Find user by email, case and compatibility forms folded (#18395), so a variant links instead of cloning."""
-        query = select(User).where(func.lower(User.email) == normalize_email(email)).limit(2)
+        """Find a user by email across case, compatibility forms (#18395) and a legacy lower() row (#23040)."""
+        query = select(User).where(email_matches(User.email, email)).limit(2)
         rows = (await self.session.execute(query)).scalars().all()
         _refuse_if(account_policy.ambiguous_email_refusal(rows))  # never guess which duplicate to sign in to
         return next(iter(rows), None)

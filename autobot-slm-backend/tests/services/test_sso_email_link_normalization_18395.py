@@ -12,19 +12,26 @@ No database runs: the comparison is ``lower(column) == <normalised input>``, so 
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy import column
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_sso_service import SSOService, _make_full_provider, _sso_mod  # noqa: E402
 
 
-class _LoweredColumn:
-    """Stands in for ``func.lower(column)``: ``== value`` records the value it was compared with."""
+def _user_with_real_email_column() -> SimpleNamespace:
+    """The conftest stubs the models, so give the lookup a real SQL column to build its predicate on."""
+    return SimpleNamespace(email=column("email"))
 
-    def __eq__(self, other):
-        return ("lower(email) ==", other)
+
+def _compared_with(select: MagicMock) -> set[str]:
+    """The strings ``lower(email)`` was compared with in the WHERE the service built (#18395, #23040)."""
+    params = select.return_value.where.call_args.args[0].compile().params
+    flat = [x for v in params.values() for x in (v if isinstance(v, (list, tuple)) else [v])]
+    return {x for x in flat if isinstance(x, str)}
 
 
 def _service(existing) -> tuple[SSOService, AsyncMock]:
@@ -43,11 +50,24 @@ class TestEmailLinkLookupNormalises:
         select = MagicMock()
         with (
             patch.object(_sso_mod, "select", select),
-            patch.object(_sso_mod, "func", MagicMock(lower=lambda _c: _LoweredColumn())),
+            patch.object(_sso_mod, "User", _user_with_real_email_column()),
         ):
             assert await service._find_user_by_email(variant) is existing
-        assert select.return_value.where.call_args.args[0] == ("lower(email) ==", "bob@corp.com")
+        assert "bob@corp.com" in _compared_with(select)
         execute.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_legacy_eszett_row_is_linked_not_cloned(self):
+        """#23040: SQL ``lower()`` keeps the eszett of a legacy ``Straße@corp.com`` row, so the casefolded form alone
+        (``strasse@corp.com``) never matched it and SSO created a second account. Its lower() form is compared too."""
+        service, _ = _service(MagicMock(email="Straße@corp.com"))
+        select = MagicMock()
+        with (
+            patch.object(_sso_mod, "select", select),
+            patch.object(_sso_mod, "User", _user_with_real_email_column()),
+        ):
+            await service._find_user_by_email("Straße@corp.com")
+        assert {"strasse@corp.com", "straße@corp.com"} <= _compared_with(select)
 
     @pytest.mark.asyncio
     async def test_a_new_account_stores_the_normalised_email(self):

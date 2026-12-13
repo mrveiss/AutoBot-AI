@@ -17,6 +17,9 @@ so a row that matched before normalisation existed keeps matching (#23040).
 """
 
 import unicodedata
+from typing import Any
+
+from sqlalchemy import func
 
 
 def normalize_email(email: str) -> str:
@@ -33,3 +36,11 @@ def email_match_forms(email: str) -> tuple[str, ...]:
     as before #22503. Both are derived here, from the one normaliser, so Python and SQL agree on what is "the same".
     """
     return tuple(dict.fromkeys((normalize_email(email), email.lower(), email.strip().lower())))
+
+
+def email_matches(column: Any, email: str) -> Any:
+    """SQL predicate: *column* holds *email* in any form ``lower()`` can give it (``email_match_forms``, #23040).
+
+    The one place a lookup compares an email column: user_service, the SLM SSO lookup and the person link.
+    """
+    return func.lower(column).in_(email_match_forms(email))
