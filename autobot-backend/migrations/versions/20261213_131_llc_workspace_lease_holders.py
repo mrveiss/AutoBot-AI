@@ -11,9 +11,9 @@ A chat's workspace is used by up to three surfaces (agent terminal, user termina
 worker. The lease is released when the last one closes, so that count has to live on the lease, not in one
 worker's memory: a close on worker B must never release a lease worker A still uses.
 
-``NO DATA LOSS``: additive only. The column is a text array that defaults to empty, so existing rows (run
-leases, which have no holders) are filled with ``'{}'`` and nothing is rewritten or deleted. Idempotent
-(``has_column``) for a database built by ``create_all``. ``downgrade`` is a no-op: the column is ORM-owned.
+``NO DATA LOSS``: additive only: a text-array column defaulting to empty, so existing rows (run leases) are
+filled with ``'{}'`` and nothing is rewritten. Idempotent (``has_column``). ``downgrade`` drops the column when
+present, like 129 and 130.
 
 Chain: descends from ``20261208_130`` (main's head). A single head is required, so this one is re-parented
 whenever the revisions before it change.
@@ -44,6 +44,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Deliberate no-op: the column is ORM-owned, and upgrade() skips it on a create_all-built database, so a drop
-    # here would also destroy holders this revision never created.
-    pass
+    if has_table("llc_workspace_leases") and has_column("llc_workspace_leases", "holders"):
+        op.drop_column("llc_workspace_leases", "holders")

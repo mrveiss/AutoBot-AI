@@ -9,8 +9,8 @@ import time
 from fastapi import HTTPException, Request
 
 from autobot_shared.logging_manager import get_logger
-from llc.services.workspace_lease import LEASE_TTL_SECONDS
 from services.agent_terminal.session_workspace import (
+    HEARTBEAT_INTERVAL_S,
     WorkspaceUnavailable,
     owner_key,
     release_workspace,
@@ -23,7 +23,6 @@ logger = get_logger(__name__)
 
 #: Messages that use the shell, so renew its workspace lease; renewal runs at most once per interval.
 WORKSPACE_USING_MESSAGES = frozenset({"input", "terminal_stdin"})
-WORKSPACE_RENEW_INTERVAL_S = LEASE_TTL_SECONDS // 8  # the worker's heartbeat keeps a live shell's lease between inputs
 
 
 async def require_terminal_chat_owner(http_request: Request, conversation_id: str | None, owner: str | None) -> None:
@@ -70,7 +69,7 @@ class TerminalWorkspaceMixin:
         if not self.pty_process:  # no shell, so no use of the workspace to keep alive
             await self.send_message({"type": "error", "content": "command not run: the terminal has no shell"})
             return False
-        if time.monotonic() - self._last_renewal < WORKSPACE_RENEW_INTERVAL_S:
+        if time.monotonic() - self._last_renewal < HEARTBEAT_INTERVAL_S:
             return True
         try:
             await self._lease_workspace()

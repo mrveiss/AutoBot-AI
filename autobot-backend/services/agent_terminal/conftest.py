@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 import pytest_asyncio
 
-from api import terminal_handlers
 from llc.services.workspace_lease import session_workspace_path
 from services.agent_terminal import session_workspace
 from services.agent_terminal.workspace_23105_support import config_for
@@ -42,6 +41,8 @@ async def _no_holders():
 @pytest.fixture
 def pty_manager(monkeypatch):
     """The PTY manager, recording the cwd each shell is started in."""
+    from api import terminal_handlers  # only the tests that start a shell need the terminal API
+
     manager = MagicMock()
     manager.get_session.return_value = None
     manager.create_session.return_value = MagicMock()

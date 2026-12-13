@@ -20,7 +20,7 @@ from typing import Any, Optional
 
 from sqlalchemy.exc import IntegrityError
 
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from constants.path_constants import PATH
@@ -47,7 +47,9 @@ GENERIC_REFUSAL = "the session workspace is unavailable"
 
 #: How often a worker renews the lease of a workspace one of its shells is using, so an idle or long-running shell
 #: never lets it expire (and the sweep never proposes a live directory for disposal).
-HEARTBEAT_INTERVAL_S = env_int("LLC_WORKSPACE_HEARTBEAT_SECONDS", LEASE_TTL_SECONDS // 8)
+HEARTBEAT_INTERVAL_S = env_int_clamped(
+    "LLC_WORKSPACE_HEARTBEAT_SECONDS", LEASE_TTL_SECONDS // 8, 1, max(1, LEASE_TTL_SECONDS - 1)
+)
 
 #: owner -> the surfaces on THIS worker using that owner's workspace: it drives the heartbeat. Whether the lease is
 #: released is decided by the holders recorded on the lease itself, which every worker shares.
@@ -168,10 +170,14 @@ async def _beat(owner: str, company: uuid.UUID, root: Path) -> None:
         holders = _holders.get(owner)
         if not holders:
             return
+        holder = next(iter(holders))
         try:
-            await _take_lease(company, owner, root, next(iter(holders)))
-        except WorkspaceUnavailable:
+            await _take_lease(company, owner, root, holder)
+        except Exception:  # a DB or other fault must not end the beat: the next one retries
             logger.exception("Could not renew the workspace lease of %s; the next beat retries", owner)
+            continue
+        if holder not in _holders.get(owner, ()):
+            await _release_in_db(owner, holder)  # released mid-beat: undo the holder the renewal re-added
 
 
 async def _leased_directory(company: uuid.UUID, owner: str, holder: str) -> str:
@@ -179,7 +185,8 @@ async def _leased_directory(company: uuid.UUID, owner: str, holder: str) -> str:
     lease = await _take_lease(company, owner, root, holder)
     directory = _session_directory(lease.path, root)
     _holders.setdefault(owner, set()).add(holder)
-    if owner not in _heartbeats:
+    beat = _heartbeats.get(owner)
+    if beat is None or beat.done():
         _heartbeats[owner] = asyncio.create_task(_beat(owner, company, root))
     return directory
 
@@ -253,6 +260,10 @@ async def release_workspace(owner: str, holder: str) -> None:
         beat = _heartbeats.pop(owner, None)
         if beat:
             beat.cancel()
+    await _release_in_db(owner, holder)
+
+
+async def _release_in_db(owner: str, holder: str) -> None:
     async with get_async_session_factory()() as db:
         await release_holder(db, owner, holder, SESSION_RELEASE_REASON)
         await db.commit()

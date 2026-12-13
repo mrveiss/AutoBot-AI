@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The workspaces-root env var (#23105), registered apart from the large backend registry."""
+"""The workspace env vars (#23105), registered apart from the large backend registry."""
 
 from autobot_shared.env_registry import EnvVarSpec, register_env_var
 
@@ -15,6 +15,29 @@ register_env_var(
             "Root of the per-session workspaces (<root>/<company>/<session>) a chat's agent commands and terminals "
             "run in (#23105). Must be outside the installation root; relative paths resolve against the base "
             "directory. Empty: no session gets a workspace, so no chat or terminal command runs."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="LLC_WORKSPACE_LEASE_TTL_SECONDS",
+        type=int,
+        default=4 * 60 * 60,
+        description="How long a workspace lease lives without a renewal, in seconds (#16818, #23105).",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="LLC_WORKSPACE_HEARTBEAT_SECONDS",
+        type=int,
+        default=4 * 60 * 60 // 8,
+        description=(
+            "How often a worker renews the lease of a workspace a live shell uses (#23105). Default: one eighth of "
+            "the lease TTL; clamped to 1 .. TTL-1 seconds."
         ),
         component="backend",
     )

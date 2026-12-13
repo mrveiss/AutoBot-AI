@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from api import terminal_workspace as terminal_workspace_module
 from api.terminal_workspace import require_terminal_chat_owner
@@ -237,6 +237,54 @@ async def test_a_live_shell_keeps_its_lease_alive_between_commands_and_the_beat_
     await asyncio.sleep(0)
     assert beat.cancelled() or beat.done()
     assert "chat:conv-1" not in session_workspace._heartbeats
+
+
+@pytest.mark.asyncio
+async def test_a_database_error_in_one_beat_does_not_end_the_heartbeat(leasing, monkeypatch):
+    monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    real_take = session_workspace._take_lease
+    calls = {"n": 0}
+
+    async def flaky(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OperationalError("SELECT", {}, Exception("connection lost"))
+        return await real_take(*args, **kwargs)
+
+    monkeypatch.setattr(session_workspace, "_take_lease", flaky)
+    await asyncio.sleep(0.15)
+
+    assert calls["n"] >= 2, "the beat after the failed one still renews"
+    assert not session_workspace._heartbeats["chat:conv-1"].done()
+
+
+@pytest.mark.asyncio
+async def test_a_finished_heartbeat_is_restarted_by_the_next_shell(leasing):
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    dead = session_workspace._heartbeats["chat:conv-1"]
+    dead.cancel()
+    await asyncio.gather(dead, return_exceptions=True)
+
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "shell:s-2")
+
+    assert session_workspace._heartbeats["chat:conv-1"] is not dead
+
+
+@pytest.mark.asyncio
+async def test_a_lease_released_mid_beat_does_not_keep_a_ghost_holder(leasing, monkeypatch):
+    monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    real_take = session_workspace._take_lease
+
+    async def released_meanwhile(*args, **kwargs):
+        session_workspace._holders["chat:conv-1"].discard("agent:s-1")
+        return await real_take(*args, **kwargs)
+
+    monkeypatch.setattr(session_workspace, "_take_lease", released_meanwhile)
+    await asyncio.sleep(0.05)
+
+    assert leasing.released.await_args.args[1:3] == ("chat:conv-1", "agent:s-1")
 
 
 @pytest.mark.asyncio
