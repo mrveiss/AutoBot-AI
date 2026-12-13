@@ -510,6 +510,21 @@ class ActivityEventType(str, Enum):
     BUDGET_PROVISIONED = "budget.provisioned"
     BUDGET_LIMIT_UPDATED = "budget.limit_updated"
 
+    # Company OS (#20101): processes, workflow graphs, role skills and the CEO designation. The workflow
+    # values are the strings WorkflowService already writes ("workflow.updated"/"workflow.deleted").
+    PROCESS_CREATED = "process.created"
+    PROCESS_UPDATED = "process.updated"
+    PROCESS_DELETED = "process.deleted"
+    WORKFLOW_CREATED = "workflow.created"
+    WORKFLOW_UPDATED = "workflow.updated"
+    WORKFLOW_DELETED = "workflow.deleted"
+    WORKFLOW_GRAPH_REPLACED = "workflow.graph_replaced"
+    ROLE_SKILL_GRANTED = "role_skill.granted"
+    ROLE_SKILL_REVOKED = "role_skill.revoked"
+    COMPANY_CEO_SET = "company_ceo.set"
+    COMPANY_CEO_CLEARED = "company_ceo.cleared"
+    COMPANY_CEO_RETIRED = "company_ceo.retired"
+
 
 class WorkflowStatus(str, Enum):
     """Lifecycle of a workflow *definition* (#14210).
