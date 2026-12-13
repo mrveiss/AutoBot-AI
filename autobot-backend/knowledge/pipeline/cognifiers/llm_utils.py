@@ -18,6 +18,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.pipeline.models.entity import Entity
 from llm_shared.admission import AdmissionPriority, is_admission_timeout
+from llm_shared.response_failure import response_failed
 
 logger = get_logger(__name__)
 
@@ -29,20 +30,6 @@ _R = TypeVar("_R")
 # chunk indices, which per-chunk fallback then has to recover (#11012).
 _BATCH_MAX_TOKENS_PER_CHUNK = env_int("AUTOBOT_COGNIFIER_BATCH_MAX_TOKENS_PER_CHUNK", 1024)
 _BATCH_MAX_TOKENS_CAP = env_int("AUTOBOT_COGNIFIER_BATCH_MAX_TOKENS_CAP", 8192)
-
-
-def response_failed(response: Any, *, what: str) -> bool:
-    """True (and logged at WARNING) when an LLM response carries an error (#21917).
-
-    Background callers run at ``AdmissionPriority.BACKGROUND``; an admission timeout comes back as
-    ``LLMResponse(content="", error=...)`` rather than raising, so each caller must treat it as the same
-    transient failure as a raised exception instead of parsing the empty content.
-    """
-    error = getattr(response, "error", None)
-    if not error:
-        return False
-    logger.warning("%s: LLM call returned an error response (transient): %s", what, error)
-    return True
 
 
 async def _extract_each(chunks: List[Any], extract_one: Callable[[Any], Awaitable[List[_R]]]) -> List[_R]:
