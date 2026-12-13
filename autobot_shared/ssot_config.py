@@ -1244,6 +1244,7 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
     # Well-known sub-directories (relative to base_dir unless absolute); override via AUTOBOT_PLUGINS_DIR etc.
     plugins_dir: str = Field(default="plugins", alias="AUTOBOT_PLUGINS_DIR")
     data_dir: str = Field(default="data", alias="AUTOBOT_DATA_DIR")
+    workspaces_dir: str = Field(default="", alias="AUTOBOT_WORKSPACES_DIR")  # #23105: session workspaces root
     logs_dir: str = Field(default=LOGS_DIR_DEFAULT, alias="AUTOBOT_LOGS_DIR")  # #20894: unset -> resolver
     models_dir: str = Field(default="models", alias="AUTOBOT_MODELS_DIR")
     docs_dir: str = Field(default="docs", alias="AUTOBOT_DOCS_DIR")
@@ -1262,7 +1263,6 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
     # Override via AUTOBOT_VNC_PASSWD_FILE env var (always set explicitly by
     # roles/backend/templates/backend.env.j2 on a real deployment — this
     # default only governs the unset case, e.g. local dev/tests).
-    #
     # #14319: VNC runs under its own dedicated service account
     # (roles/vnc/defaults/main.yml vnc_user), not the shared 'autobot'
     # operational identity — this default follows that account.

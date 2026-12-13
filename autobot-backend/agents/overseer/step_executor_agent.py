@@ -27,6 +27,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from security.command_patterns import check_dangerous_patterns, is_safe_command
 from services import pty_command
+from services.agent_terminal.session_workspace import WorkspaceUnavailable, shell_for_chat
 from utils.command_utils import execute_shell_command_streaming
 
 from .command_explanation_service import (
@@ -142,6 +143,7 @@ class StepExecutorAgent:
         session_id: str,
         pty_session_id: str | None = None,
         explanation_service: CommandExplanationService | None = None,
+        chat_history_manager=None,
     ):
         """
         Initialize the StepExecutorAgent.
@@ -150,12 +152,14 @@ class StepExecutorAgent:
             session_id: The chat session ID (conversation_id)
             pty_session_id: PTY session ID for terminal execution (usually same as session_id)
             explanation_service: Optional custom explanation service
+            chat_history_manager: Names the chat's company, hence its workspace (#23105)
         """
         self.session_id = session_id
         # PTY session ID is usually the conversation_id
         self.pty_session_id = pty_session_id or session_id
         self.explanation_service = explanation_service or get_command_explanation_service()
         self._command_executor = None
+        self.chat_history_manager = chat_history_manager
 
     def _validate_command(self, command: str) -> Tuple[bool, str | None]:
         """
@@ -514,25 +518,11 @@ class StepExecutorAgent:
                 key_findings=["See output above for details."],
             )
 
-    def _live_pty(self):
-        """The step's PTY, created if missing or dead; None if no PTY can be had."""
+    async def _live_pty(self):
+        """The step's PTY in its chat's workspace (#23105); ``WorkspaceUnavailable`` if the chat has none."""
         if not PTY_AVAILABLE or not simple_pty_manager:
-            logger.warning("[StepExecutor] PTY not available")
             return None
-        try:
-            pty = simple_pty_manager.get_session(self.pty_session_id)
-            if pty and pty.is_alive():
-                return pty
-            logger.warning("[StepExecutor] PTY session %s not found or not alive", self.pty_session_id)
-            from constants.path_constants import PATH
-
-            pty = simple_pty_manager.create_session(self.pty_session_id, str(PATH.PROJECT_ROOT), pipefail=True)
-            if not pty:
-                logger.error("[StepExecutor] Failed to create PTY session")
-            return pty or None
-        except Exception as e:
-            logger.error("[StepExecutor] Error preparing PTY: %s", e)
-            return None
+        return await shell_for_chat(simple_pty_manager, self.chat_history_manager, self.session_id, self.pty_session_id)
 
     async def _interrupt(self, pty) -> None:
         """Ctrl+C the step's timed-out command in its own shell -- nothing else is written (#17078)."""
@@ -577,7 +567,11 @@ class StepExecutorAgent:
         task_id = f"exec_{self.pty_session_id}_{int(time.time())}"
 
         # Try PTY execution first (preferred - shows in user's terminal)
-        pty = self._live_pty()
+        try:
+            pty = await self._live_pty()
+        except WorkspaceUnavailable as exc:
+            yield StepChunk(task_id, 0, "error", f"command not run: {exc}", True)
+            return
         if pty is not None:
             async for chunk in self._stream_pty_execution(pty, command, task_id):
                 yield chunk

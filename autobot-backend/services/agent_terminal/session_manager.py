@@ -37,7 +37,7 @@ from .session_state import (
     session_is_closed,
     session_key,
 )
-from .session_workspace import stamp_workspace
+from .session_workspace import release_conversation_workspace, shell_in_workspace, stamp_workspace
 
 logger = get_logger(__name__)
 
@@ -82,22 +82,11 @@ class SessionManager:
         """
         from services.simple_pty import simple_pty_manager
 
-        existing_pty = simple_pty_manager.get_session(pty_session_id)
-
-        if existing_pty and existing_pty.is_alive() and existing_pty.start_cwd == workspace_dir:
-            logger.info(f"Reusing existing ALIVE PTY session {pty_session_id} for agent terminal {session_id}")
-            return pty_session_id
-        if existing_pty:
-            logger.warning(
-                "PTY session %s is dead or started outside the workspace %s; recreating", pty_session_id, workspace_dir
-            )
-            simple_pty_manager.close_session(pty_session_id)
-        pty = simple_pty_manager.create_session(pty_session_id, initial_cwd=workspace_dir, pipefail=True)
-        if pty:
-            logger.info(f"Created PTY session {pty_session_id} for agent terminal {session_id}")
-            return pty_session_id
-        logger.warning(f"Failed to create PTY session for agent terminal {session_id}")
-        return None
+        if shell_in_workspace(simple_pty_manager, pty_session_id, workspace_dir) is None:
+            logger.warning(f"Failed to create PTY session for agent terminal {session_id}")
+            return None
+        logger.info(f"PTY session {pty_session_id} ready in its workspace for agent terminal {session_id}")
+        return pty_session_id
 
     def _register_pty_with_terminal_manager(self, pty_session_id: str, conversation_id: str, owner: str | None) -> None:
         """
@@ -396,6 +385,8 @@ class SessionManager:
             cached = self.sessions.pop(session_id, None)
         if cached is None and not redis_closed:
             return False
+        if cached is not None:
+            await release_conversation_workspace(cached.conversation_id)
         logger.info("Closed agent terminal session %s", session_id)
         return True
 

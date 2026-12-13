@@ -35,8 +35,8 @@ from api.schemas_terminal import SecurityLevel
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import CommandRisk
 from chat_history import ChatHistoryManager
-from constants.path_constants import PATH
 from constants.threshold_constants import TimingConstants
+from services.agent_terminal.session_workspace import conversation_workspace
 from services.agent_terminal.utils import security_warning_payload
 from services.simple_pty import simple_pty_manager
 from services.terminal_completion_service import TerminalCompletionService
@@ -119,17 +119,16 @@ class TerminalWebSocket:
         # Tab completion service (Issue #3279)
         self._completion_service = TerminalCompletionService()
 
-        # Initialize PTY process if security level allows
-        if security_level != SecurityLevel.RESTRICTED:
-            self._init_pty_process()
+        self.workspace_dir: str | None = None  # the chat's leased workspace the shell starts in (#23105)
 
-    def _init_pty_process(self):
-        """Initialize PTY process using SimplePTY"""
+    async def _init_pty_process(self):
+        """Initialize the PTY in the chat's company workspace; with none, no shell (never the install root, #23105)."""
+        if self.security_level == SecurityLevel.RESTRICTED:
+            return
         try:
-            from services.simple_pty import simple_pty_manager
-
+            self.workspace_dir = await conversation_workspace(self.chat_history_manager, self.conversation_id)
             # Create PTY session with SimplePTY manager
-            self.pty_process = simple_pty_manager.create_session(self.session_id, initial_cwd=str(PATH.PROJECT_ROOT))
+            self.pty_process = simple_pty_manager.create_session(self.session_id, initial_cwd=self.workspace_dir)
 
             if self.pty_process:
                 logger.info(f"PTY initialized successfully for session {self.session_id}")
@@ -229,6 +228,7 @@ class TerminalWebSocket:
     async def start(self):
         """Start the terminal session"""
         self.active = True
+        await self._init_pty_process()
 
         # Phase 3: Start async output sender task for queue-based delivery
         self._output_sender_task = asyncio.create_task(self._async_output_sender())
@@ -356,6 +356,8 @@ class TerminalWebSocket:
             text = message.get("text", "")
             cursor_pos = message.get("cursor", len(text))
             cwd = message.get("cwd") or self._get_session_cwd()
+            if not cwd:
+                raise ValueError("no workspace to complete in")
 
             result = await self._completion_service.get_completions(text, cursor_pos, cwd)
 
@@ -380,14 +382,9 @@ class TerminalWebSocket:
                 }
             )
 
-    def _get_session_cwd(self) -> str:
-        """Return the PTY process current working directory, or project root."""
-        try:
-            if self.pty_process and hasattr(self.pty_process, "cwd"):
-                return self.pty_process.cwd or str(PATH.PROJECT_ROOT)
-        except Exception:
-            pass
-        return str(PATH.PROJECT_ROOT)
+    def _get_session_cwd(self) -> str | None:
+        """The directory the shell started in (its chat's workspace), or None: never the installation root."""
+        return self.workspace_dir
 
     def _extract_completion_prefix(self, text: str, cursor_pos: int) -> str:
         """

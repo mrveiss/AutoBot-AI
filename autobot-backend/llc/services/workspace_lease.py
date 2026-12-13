@@ -31,8 +31,9 @@ disagree with them (AC5).
 
 import logging
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional, Sequence
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -132,22 +133,50 @@ async def lease_for_path(session: AsyncSession, path: str) -> Optional[LLCWorksp
     return result.scalars().first()
 
 
-async def company_workspace_path(
-    session: AsyncSession, company_id: UUID, now: Optional[datetime] = None
-) -> Optional[str]:
-    """The path of the company's most recently acquired live workspace lease, or None (#23105).
+#: Written to a chat session's lease when the session closes.
+SESSION_RELEASE_REASON = "chat session closed: workspace released (#23105)"
+SESSION_PURPOSE = "chat session workspace (#23105)"
 
-    The one answer to "where does this company's work happen": a chat's agent commands run here rather than in
-    the installation root. A company with no live lease has no workspace, and the caller must refuse, not guess.
+
+def session_workspace_path(root: Path, company_id: UUID, owner: str) -> str:
+    """The directory a session's workspace lease is on: ``<root>/<company>/<id derived from the owner>``.
+
+    Session-scoped, not company-scoped: a lease is one holder per path, so two concurrent chats of one company
+    sharing a directory would collide on it, and one chat's close would release the other's workspace. The name is
+    derived from the owner, so it is stable across the session and never carries caller-chosen characters.
     """
+    return str(root / str(company_id) / str(uuid5(company_id, owner)))
+
+
+async def acquire_session_workspace(
+    session: AsyncSession, *, company_id: UUID, owner: str, root: Path, now: Optional[datetime] = None
+) -> LLCWorkspaceLease:
+    """The session's OWN lease on its workspace directory: taken once, then renewed for as long as it is used (#23105).
+
+    ``acquire_lease`` does the taking, so capacity and the live-path rule apply unchanged. A path held live by
+    anyone else raises ``WorkspaceLeaseHeld``: another run's lease is never borrowed. A lease this owner already
+    holds is renewed, not re-taken. It carries no heartbeat run (the column is optional): a chat is not a run.
+    """
+    path = session_workspace_path(root, company_id, owner)
+    held = await lease_for_path(session, path)
+    moment = _now(now)
+    if held is not None and held.owner == owner and held.is_live(moment):
+        held.expires_at = moment + timedelta(seconds=LEASE_TTL_SECONDS)
+        return held
+    return await acquire_lease(session, company_id=company_id, path=path, owner=owner, purpose=SESSION_PURPOSE, now=now)
+
+
+async def release_for_owner(
+    session: AsyncSession, owner: str, reason: str, now: Optional[datetime] = None
+) -> list[LLCWorkspaceLease]:
+    """Release every live lease *owner* holds (a closed chat session's workspace)."""
     result = await session.execute(
-        live_lease_select(now)
-        .where(LLCWorkspaceLease.company_id == company_id)
-        .order_by(LLCWorkspaceLease.acquired_at.desc())
-        .limit(1)
+        select(LLCWorkspaceLease).where(LLCWorkspaceLease.owner == owner, LLCWorkspaceLease.released_at.is_(None))
     )
-    lease = result.scalars().first()
-    return lease.path if lease else None
+    leases = list(result.scalars().all())
+    for lease in leases:
+        release_lease(lease, reason, now=now)
+    return leases
 
 
 async def acquire_lease(
@@ -268,7 +297,11 @@ __all__ = [
     "WorkspaceCapacityExhausted",
     "WorkspaceLeaseHeld",
     "acquire_lease",
-    "company_workspace_path",
+    "SESSION_PURPOSE",
+    "SESSION_RELEASE_REASON",
+    "acquire_session_workspace",
+    "release_for_owner",
+    "session_workspace_path",
     "expired_lease_select",
     "lease_for_path",
     "live_lease_count",

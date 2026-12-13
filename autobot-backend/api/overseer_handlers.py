@@ -140,6 +140,7 @@ class OverseerWebSocketHandler:
             self.executor = StepExecutorAgent(
                 session_id=self.session_id,
                 pty_session_id=self.session_id,  # PTY session uses same ID
+                chat_history_manager=self.chat_history,
             )
 
             logger.info("[OverseerWS] Connected: session=%s", self.session_id)
