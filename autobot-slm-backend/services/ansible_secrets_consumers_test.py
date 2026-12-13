@@ -10,9 +10,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib.util
-import sys
 import types
 from pathlib import Path
+
+import services
 
 _SOURCE = Path(__file__).resolve().parent / "ansible_secrets.py"
 _VALUE = "value-that-must-not-appear"  # nosec B105  # test fixture
@@ -28,12 +29,12 @@ def _load(monkeypatch, retrieve=None):
         yield object()
 
     fakes = {
-        "services.database": types.SimpleNamespace(db_service=types.SimpleNamespace(session=_session)),
-        "services.slm_vault": types.SimpleNamespace(SlmVaultError=_VaultError),
-        "services.system_secrets_vault": types.SimpleNamespace(retrieve_secret=retrieve),
+        "database": types.SimpleNamespace(db_service=types.SimpleNamespace(session=_session)),
+        "slm_vault": types.SimpleNamespace(SlmVaultError=_VaultError),
+        "system_secrets_vault": types.SimpleNamespace(retrieve_secret=retrieve),
     }
-    for name, module in fakes.items():
-        monkeypatch.setitem(sys.modules, name, module)
+    for name, fake in fakes.items():  # ``from services import <name>`` binds the package attribute, no import
+        monkeypatch.setattr(services, name, fake, raising=False)
     spec = importlib.util.spec_from_file_location("_ansible_secrets_consumers", _SOURCE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

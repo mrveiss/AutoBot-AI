@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
+from services import slm_vault
 from services.api_key_pepper import (
     HMAC_PEPPER_KEY,
     SECRETS_PAGE_PATH,
@@ -102,12 +103,10 @@ class APIKeyService(BaseService):
     @staticmethod
     async def _pepper_or_none() -> str | None:
         """The pepper for a check, or ``None`` when the vault cannot be read (the key is refused: 401, not 500)."""
-        from services.slm_vault import SlmVaultError  # lazy: slm_vault imports user_management.services (cycle)
-
         try:
             return await resolve_hmac_api_key_secret()
         except Exception as exc:
-            if not isinstance(exc, SlmVaultError):
+            if not isinstance(exc, slm_vault.SlmVaultError):
                 raise
             logger.warning("api-key: the pepper cannot be read (%s); the key is refused", type(exc).__name__)
             return None

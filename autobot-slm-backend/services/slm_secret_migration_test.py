@@ -47,7 +47,8 @@ def _load(monkeypatch, name: str, relative: str):
     spec = importlib.util.spec_from_file_location(name, _SLM_ROOT / relative)
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, name, module)
-    spec.loader.exec_module(module)
+    with _slm_double.import_seams():
+        spec.loader.exec_module(module)
     return module
 
 
@@ -58,8 +59,6 @@ def env(monkeypatch):
     client.ApprovalRefused = _Refused
     client.post_to_queue, client.claim_at_queue, client.report = AsyncMock(), AsyncMock(), AsyncMock()
     monkeypatch.setitem(sys.modules, "services.slm_approval_client", client)
-    sso_names = SimpleNamespace(_SECRET_TYPE="sso-credential")  # pragma: allowlist secret -- a type label
-    monkeypatch.setitem(sys.modules, "user_management.services.sso_secrets", sso_names)
     resolver = _load(monkeypatch, "services.system_secrets_vault", "services/system_secrets_vault.py")
     monkeypatch.setattr(resolver, "_legacy_get", AsyncMock(side_effect=lambda _s, key: VALUES.get(key)))
     migration = _load(monkeypatch, "_slm_secret_migration_under_test", "services/slm_secret_migration.py")

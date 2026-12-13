@@ -70,7 +70,8 @@ def _load_real_module(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
     sys.modules[name] = module
-    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    with _slm_double.import_seams():  # the consumers' ``from services import slm_vault`` style imports resolve
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
     return module
 
 

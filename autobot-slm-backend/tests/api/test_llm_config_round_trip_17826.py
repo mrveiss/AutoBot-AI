@@ -129,13 +129,15 @@ async def _no_db():
     yield None
 
 
-def _install_stubs(monkeypatch, vault: SimpleNamespace) -> None:
+def _install_stubs(monkeypatch, vault: SimpleNamespace) -> types.ModuleType:
+    """Stub the imports ``llm_secrets`` needs, load it; return the ``vault_client`` stub it holds."""
     _module(monkeypatch, "sqlalchemy", select=_Select)
     _module(monkeypatch, "sqlalchemy.ext")
     _module(monkeypatch, "sqlalchemy.ext.asyncio", AsyncSession=type("AsyncSession", (), {}))
     _module(monkeypatch, "models")
     _module(monkeypatch, "models.database", Node=object, Setting=_Setting)
-    _module(monkeypatch, "services")
+    # a placeholder vault: ``from services import slm_vault`` binds this attribute; the SLM double replaces it
+    _module(monkeypatch, "services", slm_vault=SimpleNamespace())
     _module(monkeypatch, "services.auth", require_permission=lambda _permission: _allow)
     _module(monkeypatch, "services.database", get_db=_no_db)
     _module(monkeypatch, "services.encryption", encrypt_data=lambda v: f"ENC[{v}]", decrypt_data=lambda v: v)
@@ -152,7 +154,7 @@ def _install_stubs(monkeypatch, vault: SimpleNamespace) -> None:
     _module(monkeypatch, "user_management")
     _module(monkeypatch, "user_management.services")
     copy_id = _load_abs(monkeypatch, "_vault_copy_id_17826", _BACKEND / "vault_copy_id.py")
-    _module(
+    client = _module(
         monkeypatch,
         "user_management.services.vault_client",
         copy_id_or_none=lambda raw, *, label: copy_id.parse_copy_id(raw, label=label),
@@ -165,6 +167,7 @@ def _install_stubs(monkeypatch, vault: SimpleNamespace) -> None:
         vault_list=AsyncMock(return_value=[]),
     )
     _load(monkeypatch, "user_management.services.llm_secrets", "user_management/services/llm_secrets.py")
+    return client
 
 
 @pytest.fixture()
@@ -174,7 +177,7 @@ def vault() -> SimpleNamespace:
 
 @pytest.fixture()
 def client_for(monkeypatch, vault):
-    _install_stubs(monkeypatch, vault)
+    vault_client = _install_stubs(monkeypatch, vault)
     slm_double = _install_slm_vault(monkeypatch)  # after the stubs, so its error class derives from the stub's
     llm_config = _load(monkeypatch, "_llm_config_under_test_17826", "api/llm_config.py")
 
@@ -189,6 +192,7 @@ def client_for(monkeypatch, vault):
         return TestClient(app)
 
     build.slm = slm_double
+    build.vault_client = vault_client
     return build
 
 
@@ -377,7 +381,7 @@ def test_a_failed_key_delete_is_a_503_and_the_save_does_not_commit(client_for, s
 
 
 def test_a_failed_earlier_copy_delete_is_a_503_and_the_save_does_not_commit(client_for, slm, vault, monkeypatch):
-    uvc = sys.modules["user_management.services.vault_client"]
+    uvc = client_for.vault_client
     monkeypatch.setattr(uvc, "delete_backend_copy", AsyncMock(side_effect=uvc.VaultClientError("down")), raising=False)
     stored = [{"name": "openai", "enabled": True}, {"name": "gone", "api_key_vault_id": str(uuid.uuid4())}]
     db = _Db({"llm_providers": json.dumps(stored)})
@@ -416,7 +420,7 @@ def test_an_unrelated_keyless_provider_alongside_a_removal_is_refused_with_the_p
 def test_a_failed_vault_delete_for_the_second_dropped_provider_calls_no_backend_delete(
     client_for, slm, vault, monkeypatch
 ):
-    uvc = sys.modules["user_management.services.vault_client"]
+    uvc = client_for.vault_client
     backend = AsyncMock(return_value=True)
     monkeypatch.setattr(uvc, "delete_backend_copy", backend, raising=False)
     fail = slm.module.SlmVaultError("down")
@@ -435,7 +439,7 @@ def test_a_failed_vault_delete_for_the_second_dropped_provider_calls_no_backend_
 
 
 def test_a_phase_two_backend_failure_on_a_later_provider_is_a_503_and_rolls_back(client_for, slm, vault, monkeypatch):
-    uvc = sys.modules["user_management.services.vault_client"]
+    uvc = client_for.vault_client
     backend = AsyncMock(side_effect=[True, uvc.VaultClientError("down")])
     monkeypatch.setattr(uvc, "delete_backend_copy", backend, raising=False)
     monkeypatch.setattr(slm.module, "delete_secret", AsyncMock(side_effect=[True, True]))

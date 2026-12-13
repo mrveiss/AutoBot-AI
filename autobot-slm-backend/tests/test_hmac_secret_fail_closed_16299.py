@@ -143,6 +143,9 @@ def svc(monkeypatch):
         m = types.ModuleType(name)
         m.__dict__.update(vars(mod))
         monkeypatch.setitem(sys.modules, name, m)
+    # ``from services import slm_vault`` binds this attribute (the real vault needs a database to import)
+    slm = types.SimpleNamespace(SlmVaultError=_SlmVaultError)
+    monkeypatch.setattr(sys.modules["services"], "slm_vault", slm, raising=False)
     pepper = _load("_api_key_pepper_19120", "services/api_key_pepper.py", monkeypatch)
     pepper.invalidate_pepper_cache()
     monkeypatch.setitem(sys.modules, "services.api_key_pepper", pepper)
@@ -315,9 +318,6 @@ class _SlmVaultError(Exception):
 
 def _unreadable_vault(monkeypatch):
     """The fallback read fails with SlmVaultError."""
-    slm = types.ModuleType("services.slm_vault")
-    slm.SlmVaultError = _SlmVaultError
-    monkeypatch.setitem(sys.modules, "services.slm_vault", slm)
 
     async def refuse(session, key):
         raise _SlmVaultError("the fallback vault read failed")

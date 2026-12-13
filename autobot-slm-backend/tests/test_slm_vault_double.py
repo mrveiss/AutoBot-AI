@@ -22,11 +22,11 @@ import importlib.util
 import os
 import sys
 import types
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from testkit.fake_async_session import FakeAsyncSession
 
@@ -41,6 +41,14 @@ _PACKAGE_DIRS = {
 }
 # What a stubbed ``vault_client`` still needs for the vault's consumers to import from it.
 _CLIENT_NAMES = ("delete_backend_copy", "vault_rewrap_kek", "vault_read", "vault_list", "VaultSecretNotFound")
+# Modules that hold the vault as a module attribute (``from services import slm_vault``), by import name.
+_CONSUMERS = (
+    "services.system_secrets_vault",
+    "services.ansible_secrets",
+    "user_management.services.sso_secrets",
+    "user_management.services.llm_secrets",
+    "user_management.services.sso_rotation",
+)
 ROOT_KEY_ENV = "AUTOBOT_SECRETS_ROOT_KEY"  # pragma: allowlist secret -- the env var's name
 
 
@@ -163,8 +171,44 @@ def _patch_rows(monkeypatch, double: Double) -> None:
         monkeypatch.setattr(module, name, fn)
 
 
-def install(monkeypatch) -> Double:
-    """Load the real ``services.slm_vault`` over in-memory rows, bind it where consumers import it; return it."""
+@contextmanager
+def import_seams():
+    """Let a consumer be loaded by path: its module-level ``from <package> import <name>`` imports resolve.
+
+    The consumers hold the vault as ``from services import slm_vault`` and the legacy client as
+    ``from user_management.services import vault_client``. Under the conftest stubs neither package yields the real
+    module, so for the load ``services.slm_vault`` is a placeholder (unless a double is installed: ``install`` binds
+    it into the loaded consumer per test), ``vault_client`` is what ``sys.modules`` holds for it, and the stubbed
+    package gets its real search path so the leaf ``sso_secret_names`` imports. Only attributes are patched.
+    """
+    services = sys.modules.get("services")
+    package = sys.modules.get("user_management.services")
+    client = sys.modules.get("user_management.services.vault_client")
+    with ExitStack() as stack:
+        if services is not None and getattr(services, "slm_vault", None) is None:  # an installed double stays
+            stack.enter_context(patch.object(services, "slm_vault", SimpleNamespace(), create=True))
+        if package is not None:
+            path = [str(_PACKAGE_DIRS["user_management.services"])]
+            stack.enter_context(patch.object(package, "__path__", path, create=True))
+            if client is not None:
+                stack.enter_context(patch.object(package, "vault_client", client, create=True))
+        yield
+
+
+def _bind_consumers(monkeypatch, module, extra) -> None:
+    """Point the ``slm_vault`` attribute of every already-loaded consumer (and each of *extra*) at *module*."""
+    for consumer in (*(sys.modules.get(name) for name in _CONSUMERS), *extra):
+        if consumer is not None and hasattr(consumer, "slm_vault"):
+            monkeypatch.setattr(consumer, "slm_vault", module)
+
+
+def install(monkeypatch, *consumers) -> Double:
+    """Load the real ``services.slm_vault`` over in-memory rows, bind it where consumers import it; return it.
+
+    A consumer imports it as ``from services import slm_vault``, so each already-loaded one (the modules in
+    ``_CONSUMERS`` plus any passed as *consumers*) gets its ``slm_vault`` attribute patched; one loaded after
+    this call finds the double through the ``services`` package.
+    """
     monkeypatch.setenv(ROOT_KEY_ENV, base64.urlsafe_b64encode(os.urandom(32)).decode())
     holder: list = [None]
     _make_packages_importable(monkeypatch)
@@ -176,4 +220,5 @@ def install(monkeypatch) -> Double:
     package = sys.modules.get("services") or types.ModuleType("services")
     monkeypatch.setitem(sys.modules, "services", package)
     monkeypatch.setattr(package, "slm_vault", module, raising=False)
+    _bind_consumers(monkeypatch, module, consumers)
     return double

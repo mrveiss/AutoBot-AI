@@ -32,32 +32,16 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services import slm_vault
+from user_management.services import vault_client
+from user_management.services.sso_secret_names import SSO_SECRET_TYPE as _SECRET_TYPE
+from user_management.services.sso_secret_names import sso_vault_name as _vault_name
+
 logger = logging.getLogger(__name__)
-
-
-def _slm_vault():
-    """The SLM vault module, resolved at call time: one import for the whole module instead of one per function.
-
-    Kept out of the module header because ``services.slm_vault`` imports ``user_management.services`` (the cycle
-    ``api_key_service`` documents) and callers' tests replace ``services.slm_vault`` in ``sys.modules`` per test.
-    """
-    from services import slm_vault
-
-    return slm_vault
 
 
 # Sensitive fields extracted from provider config before persistence.
 SENSITIVE_FIELDS: list[str] = ["client_secret", "bind_password"]
-
-# Vault secret type label stored with each secret entry. This is a category
-# label for the `secret_type` API field, NOT a credential — Bandit B105 fires
-# only because the variable name contains "SECRET".
-_SECRET_TYPE = "sso-credential"  # nosec B105  # type label, not a hardcoded secret
-
-
-def _vault_name(provider_id: uuid.UUID, field: str) -> str:
-    """Canonical vault secret name — mirrors the legacy SystemSecret key."""
-    return f"sso:provider:{provider_id}:{field}"
 
 
 def _vault_id_config_key(field: str) -> str:
@@ -130,7 +114,6 @@ class SSOSecretsManager:
         self, provider_id: uuid.UUID, field: str, value: str, actor: str | None, sanitized: dict
     ) -> None:
         """Seal one field in the SLM vault and swap its plaintext in *sanitized* for the vault name."""
-        slm_vault = _slm_vault()
         name = _vault_name(provider_id, field)
         try:
             operation = await slm_vault.set_secret(
@@ -152,7 +135,6 @@ class SSOSecretsManager:
 
     async def retrieve_secret(self, provider_id: uuid.UUID, field: str) -> str | None:
         """Return the plaintext secret, resolved on every call: the SLM vault first, then the legacy reads."""
-        slm_vault = _slm_vault()
         name = _vault_name(provider_id, field)
         if await slm_vault.readable_or_refuse(None, name):  # raises when an entry exists the key cannot open
             value = await slm_vault.get_secret(None, name)
@@ -162,11 +144,10 @@ class SSOSecretsManager:
 
     async def _retrieve_legacy(self, provider_id: uuid.UUID, field: str) -> str | None:
         """Read what an earlier version stored: a main-backend System vault copy, then the SystemSecret row."""
-        from user_management.services.vault_client import is_configured
 
         # Rollout fallback: vault not provisioned → read straight from legacy.
         # strict: legacy is the PRIMARY store here, so corruption must raise.
-        if not is_configured():
+        if not vault_client.is_configured():
             return await _legacy_retrieve(self._session, provider_id, field, strict=True)
         value = await self._read_backend_copy(provider_id, field)
         if value is not None:
@@ -175,7 +156,6 @@ class SSOSecretsManager:
 
     async def _read_backend_copy(self, provider_id: uuid.UUID, field: str) -> str | None:
         """The main backend's copy: by the id in the provider's config, else found by name; ``None`` on any miss."""
-        from user_management.services.vault_client import VaultClientError, VaultSecretNotFound, vault_read
 
         vault_id = await self._resolve_vault_id(provider_id, field)
         if vault_id is None:
@@ -183,16 +163,15 @@ class SSOSecretsManager:
         if vault_id is None:
             return None
         try:
-            return await vault_read(vault_id)
-        except VaultSecretNotFound:
+            return await vault_client.vault_read(vault_id)
+        except vault_client.VaultSecretNotFound:
             logger.warning("unified-vault: secret not found, falling back; field=%s provider=%s", field, provider_id)
-        except VaultClientError as exc:
+        except vault_client.VaultClientError as exc:
             logger.error("unified-vault: read failed field=%s: %s; falling back", field, type(exc).__name__)
         return None
 
     async def _delete_slm_entries(self, provider_id: uuid.UUID, actor: str | None) -> set[str]:
         """Remove the provider's entries from the SLM vault (each audited); the fields that had one."""
-        slm_vault = _slm_vault()
         removed: set[str] = set()
         for field in SENSITIVE_FIELDS:  # a delete needs no key, so an unusable root key must not leave an entry
             name = _vault_name(provider_id, field)
@@ -205,7 +184,6 @@ class SSOSecretsManager:
 
         A field whose only copy was an earlier one (no vault entry) is audited as a legacy delete.
         """
-        slm_vault = _slm_vault()
         in_vault = await self._delete_slm_entries(provider_id, actor)
         earlier = await self._delete_backend_copies(provider_id) | await self._delete_legacy(provider_id)
         for field in sorted(earlier - in_vault):
@@ -213,16 +191,15 @@ class SSOSecretsManager:
 
     async def _delete_backend_copies(self, provider_id: uuid.UUID) -> set[str]:
         """Remove the main backend's copies, when it is provisioned (else only legacy rows exist); the fields hit."""
-        from user_management.services.vault_client import delete_backend_copy, is_configured
 
         removed: set[str] = set()
-        if not is_configured():
+        if not vault_client.is_configured():
             return removed
         for field in SENSITIVE_FIELDS:
             vault_id = await self._resolve_vault_id(provider_id, field)
             if vault_id is None:
                 vault_id = await self._find_vault_id_by_name(provider_id, field)
-            if vault_id is not None and await delete_backend_copy(vault_id):
+            if vault_id is not None and await vault_client.delete_backend_copy(vault_id):
                 removed.add(field)
                 logger.info("unified-vault: deleted SSO secret field=%s provider=%s", field, provider_id)
         return removed
@@ -253,9 +230,8 @@ class SSOSecretsManager:
             provider = row.scalar_one_or_none()
             if provider is None:
                 return None
-            from user_management.services.vault_client import copy_id_or_none
 
-            return copy_id_or_none(
+            return vault_client.copy_id_or_none(
                 provider.config.get(_vault_id_config_key(field)), label=f"provider={provider_id} field={field}"
             )
         except Exception as exc:
@@ -269,15 +245,14 @@ class SSOSecretsManager:
 
     async def _find_vault_id_by_name(self, provider_id: uuid.UUID, field: str) -> uuid.UUID | None:
         """Scan vault listing to find a secret by canonical name (slow path)."""
-        from user_management.services.vault_client import VaultClientError, vault_list
 
         target = _vault_name(provider_id, field)
         try:
-            entries = await vault_list()
+            entries = await vault_client.vault_list()
             for entry in entries:
                 if entry.get("name") == target:
                     return uuid.UUID(entry["id"])
-        except VaultClientError:
+        except vault_client.VaultClientError:
             pass
         return None
 

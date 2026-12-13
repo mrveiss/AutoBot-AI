@@ -39,6 +39,8 @@ logger = get_logger(__name__)
 CLI_ACTOR = "operator-cli"
 
 
+# CLI entry point (``python -m migrations.migrate_system_secrets_to_vault``): the function-local imports below keep
+# ``--help`` and the missing-configuration check free of sqlalchemy and the SLM services, loaded only when a run starts.
 def _require_env() -> None:
     """Abort with a clear message when required env vars are missing."""
     missing = []

@@ -17,6 +17,8 @@ import os
 import re
 from pathlib import Path
 
+from services import database, slm_vault, system_secrets_vault
+
 logger = logging.getLogger(__name__)
 
 # Maps SLM secrets-store keys to the Ansible extra_var names they become
@@ -86,14 +88,11 @@ class DeploySecretRefused(DeploySecretUnavailable):
 
 async def _read_deploy_secrets(session) -> dict[str, str]:
     """Each stored secret as its Ansible var; a vault refusal raises DeploySecretRefused naming the key."""
-    from services.slm_vault import SlmVaultError
-    from services.system_secrets_vault import retrieve_secret
-
     extra: dict[str, str] = {}
     for key, ansible_var in _SECRET_TO_ANSIBLE_VAR.items():
         try:
-            value = await retrieve_secret(session, key)
-        except SlmVaultError as exc:
+            value = await system_secrets_vault.retrieve_secret(session, key)
+        except slm_vault.SlmVaultError as exc:
             raise DeploySecretRefused(key, exc) from exc
         except Exception as exc:
             raise DeploySecretUnavailable(key, exc) from exc
@@ -110,10 +109,8 @@ async def fetch_deploy_secrets() -> dict[str, str]:
     raises :class:`DeploySecretRefused` naming the key; any other error :class:`DeploySecretUnavailable`.
     Playbook runs use :func:`resolve_deploy_secrets`, which fails only the consumers.
     """
-    from services.database import db_service
-
     try:
-        async with db_service.session() as session:
+        async with database.db_service.session() as session:
             return await _read_deploy_secrets(session)
     except DeploySecretUnavailable:
         raise

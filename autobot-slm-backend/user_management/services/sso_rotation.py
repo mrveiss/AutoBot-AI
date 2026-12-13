@@ -39,19 +39,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.time_utils import utc_timestamp
+from services import slm_vault
+from user_management.services import vault_client
+from user_management.services.sso_secret_names import SSO_SECRET_TYPE, sso_vault_name
 
 logger = logging.getLogger(__name__)
-
-
-def _slm_vault():
-    """The SLM vault module, resolved at call time: one import for the whole module instead of one per function.
-
-    Kept out of the module header because ``services.slm_vault`` imports ``user_management.services`` (the cycle
-    ``api_key_service`` documents) and callers' tests replace ``services.slm_vault`` in ``sys.modules`` per test.
-    """
-    from services import slm_vault
-
-    return slm_vault
 
 
 # ---------------------------------------------------------------------------
@@ -142,14 +134,21 @@ async def _write_audit(
         logger.warning("SSO rotation audit write failed: %s", type(exc).__name__)
 
 
-async def _update_provider_config(session: AsyncSession, provider_id: uuid.UUID, updates: dict[str, Any]) -> None:
-    """Merge *updates* into the provider's config JSONB and flush."""
+async def _load_provider(session: AsyncSession, provider_id: uuid.UUID) -> Any:
+    """The provider row; ``SSORotationError`` when it does not exist."""
+    # Function-local: the SSO model package is a stubbed module in the unit tests, read per call (one site, not four).
     from user_management.models.sso import SSOProvider
 
     row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
     provider = row.scalar_one_or_none()
     if provider is None:
         raise SSORotationError(f"SSO provider {provider_id} not found")
+    return provider
+
+
+async def _update_provider_config(session: AsyncSession, provider_id: uuid.UUID, updates: dict[str, Any]) -> None:
+    """Merge *updates* into the provider's config JSONB and flush."""
+    provider = await _load_provider(session, provider_id)
     provider.config = {**provider.config, **updates}
     await session.flush()
 
@@ -183,15 +182,9 @@ def check_staleness(provider_id: uuid.UUID, config: dict[str, Any], fields: list
 
 async def _backend_vault_id(session: AsyncSession, provider_id: uuid.UUID, field: str) -> uuid.UUID:
     """The main-backend vault id a provider's field is held under; ``SSORotationError`` when it holds none."""
-    from user_management.models.sso import SSOProvider
-    from user_management.services.vault_client import copy_id_or_none
-
-    row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
-    provider = row.scalar_one_or_none()
-    if provider is None:
-        raise SSORotationError(f"SSO provider {provider_id} not found")
+    provider = await _load_provider(session, provider_id)
     stored = provider.config.get(_vault_id_key(field))
-    copy_id = copy_id_or_none(stored, label=f"provider={provider_id} field={field}")
+    copy_id = vault_client.copy_id_or_none(stored, label=f"provider={provider_id} field={field}")
     if copy_id is None:
         raise SSORotationError(
             f"field {field!r} has no usable vault_id in config for provider {provider_id}: "
@@ -202,7 +195,6 @@ async def _backend_vault_id(session: AsyncSession, provider_id: uuid.UUID, field
 
 async def _slm_located(name: str) -> dict[str, Any]:
     """Where a just-rewrapped SLM vault entry is held; the route answers with its id, as rotate_value does."""
-    slm_vault = _slm_vault()
     entry = await slm_vault.get_entry(None, name)
     if entry is None:  # the entry went between the rewrap and this read
         raise SSORotationError(f"KEK rotation: vault entry {name} vanished after the rewrap")
@@ -222,19 +214,16 @@ async def rotate_kek(
     The sealed plaintext is unchanged (key-hygiene rotation only).
     Returns metadata from the vault response.
     """
-    slm_vault = _slm_vault()
-    from user_management.services.sso_secrets import _vault_name
-    from user_management.services.vault_client import VaultClientError, vault_rewrap_kek
 
-    name = _vault_name(provider_id, field)
+    name = sso_vault_name(provider_id, field)
     try:
         if await slm_vault.rewrap_secret(None, name, new_root_key_b64, actor=actor_id or slm_vault.SERVICE_ACTOR):
             located = await _slm_located(name)
             return await _finish_rewrap(session, provider_id, field, actor_id, located)
         # Not in the SLM vault: an entry saved by an earlier version, held under an id in the main backend.
         vault_id = await _backend_vault_id(session, provider_id, field)
-        meta = await vault_rewrap_kek(vault_id, new_root_key_b64)
-    except (VaultClientError, slm_vault.SlmVaultError) as exc:
+        meta = await vault_client.vault_rewrap_kek(vault_id, new_root_key_b64)
+    except (vault_client.VaultClientError, slm_vault.SlmVaultError) as exc:
         raise SSORotationError(f"KEK rotation failed for provider {provider_id} field {field}: {exc}") from exc
     return await _finish_rewrap(session, provider_id, field, actor_id, {"vault_id": str(vault_id), **meta})
 
@@ -265,18 +254,12 @@ async def rotate_value(
     actor; the rotation is timestamped in the provider config. Consumers resolve on use, so the new
     value is served at once.
     """
-    slm_vault = _slm_vault()
-    from user_management.models.sso import SSOProvider
-    from user_management.services.sso_secrets import _SECRET_TYPE, _vault_name
+    await _load_provider(session, provider_id)
 
-    row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
-    if row.scalar_one_or_none() is None:
-        raise SSORotationError(f"SSO provider {provider_id} not found")
-
-    name = _vault_name(provider_id, field)
+    name = sso_vault_name(provider_id, field)
     try:
         operation = await slm_vault.set_secret(
-            None, name, new_value, secret_type=_SECRET_TYPE, actor=actor_id or slm_vault.SERVICE_ACTOR
+            None, name, new_value, secret_type=SSO_SECRET_TYPE, actor=actor_id or slm_vault.SERVICE_ACTOR
         )
     except slm_vault.SlmVaultError as exc:
         raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: {exc}") from exc

@@ -46,18 +46,11 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services import slm_vault
+from user_management.services import vault_client
+from user_management.services.sso_secret_names import SSO_SECRET_TYPE
+
 logger = logging.getLogger(__name__)
-
-
-def _slm_vault():
-    """The SLM vault module, resolved at call time: one import for the whole module instead of one per function.
-
-    Kept out of the module header because ``services.slm_vault`` imports ``user_management.services`` (the cycle
-    ``api_key_service`` documents) and callers' tests replace ``services.slm_vault`` in ``sys.modules`` per test.
-    """
-    from services import slm_vault
-
-    return slm_vault
 
 
 #: Auth-bootstrap credential — gates access to the vault this module talks to.
@@ -80,9 +73,7 @@ def is_migratable(key: str) -> bool:
 def _vault_kind(key: str) -> tuple[str, str]:
     """The SLM vault ``(secret_type, category)`` a migrated *key* is stored under."""
     if key.startswith(_SSO_KEY_PREFIX):
-        from user_management.services.sso_secrets import _SECRET_TYPE as sso_type
-
-        return sso_type, "sso"
+        return SSO_SECRET_TYPE, "sso"
     return _SECRET_TYPE, "system"
 
 
@@ -106,11 +97,10 @@ async def _find_vault_entries_by_name(name: str) -> list[dict]:
     ``secret_type="api_key"``. A name match alone therefore does not mean the
     entry is ours, so callers that write must check the type (#14759).
     """
-    from user_management.services.vault_client import VaultClientError, vault_list
 
     try:
-        entries = await vault_list()
-    except VaultClientError:
+        entries = await vault_client.vault_list()
+    except vault_client.VaultClientError:
         return []
     return [e for e in entries if e.get("name") == name]
 
@@ -147,7 +137,6 @@ async def _slm_vault_get(session: AsyncSession, key: str) -> str | None:
     """The key's value in the SLM's own vault, or ``None`` (not there, or the vault is not configured)."""
     if key in IRREDUCIBLE_KEYS:
         return None  # the auth-bootstrap key stays in system_secrets
-    slm_vault = _slm_vault()
     if not await slm_vault.readable_or_refuse(session, key):  # raises when an entry exists the key cannot open
         return None
     return await slm_vault.get_secret(session, key)
@@ -177,30 +166,23 @@ async def retrieve_secret(session: AsyncSession, key: str) -> str | None:
 
 async def _fallback_vault_read(key: str) -> str | None:
     """*key*'s copy in the main backend's System vault; ``SlmVaultError`` when it exists but cannot be read."""
-    from user_management.services.vault_client import (
-        VaultClientError,
-        VaultSecretNotFound,
-        is_configured,
-        vault_read,
-    )
 
-    if not is_configured():
+    if not vault_client.is_configured():
         return None
 
     vault_id = await _find_vault_id_by_name(key, expected_type=_SECRET_TYPE)
     if vault_id is None:
         return None
     try:
-        return await vault_read(vault_id)
-    except VaultSecretNotFound:
+        return await vault_client.vault_read(vault_id)
+    except vault_client.VaultSecretNotFound:
         return None
-    except VaultClientError as exc:
+    except vault_client.VaultClientError as exc:
         # The key is NOT logged: _find_vault_id_by_name withholds the same value as a CodeQL-traced
         # secret source. The caller knows which key it asked for; the exception type is the diagnostic.
         # A copy that exists but cannot be read is a REFUSAL, never "not found": the caller must not treat
         # it as an absent secret and render it blank (#22630).
         logger.warning("system-secrets-vault: read failed (%s)", type(exc).__name__)
-        slm_vault = _slm_vault()
         raise slm_vault.SlmVaultError(f"the fallback vault read failed ({type(exc).__name__})") from exc
 
 
@@ -215,12 +197,10 @@ async def delete_vault_copy(key: str) -> None:
     if key in IRREDUCIBLE_KEYS:
         return  # never touches the vault for the auth-bootstrap key
 
-    from user_management.services.vault_client import delete_backend_copy, is_configured
-
-    if not is_configured():
+    if not vault_client.is_configured():
         return
     vault_id = await _find_vault_id_by_name(key, expected_type=_SECRET_TYPE)
-    if vault_id is not None and await delete_backend_copy(vault_id):
+    if vault_id is not None and await vault_client.delete_backend_copy(vault_id):
         logger.info("system-secrets-vault: deleted vault copy key=%s", key)
 
 
@@ -234,7 +214,6 @@ async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None 
     """
     if not is_migratable(key) or key.startswith(_SSO_KEY_PREFIX):
         return False
-    slm_vault = _slm_vault()
     if not slm_vault.root_key_usable():
         return False
     try:
@@ -249,7 +228,6 @@ async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None 
 
 async def _create_in_vault(session: AsyncSession, key: str, plaintext: str, actor: str | None) -> bool:
     """Create *key*'s vault entry from its legacy value, never replacing one: ``False`` when it already exists."""
-    slm_vault = _slm_vault()
     secret_type, category = _vault_kind(key)
     try:
         await slm_vault.set_secret(
@@ -277,7 +255,6 @@ async def migrate_key_to_vault(session: AsyncSession, key: str, *, actor: str | 
     """
     if not is_migratable(key):
         return False
-    slm_vault = _slm_vault()
     if not slm_vault.root_key_usable() or await slm_vault.has_secret(session, key):
         return False
     plaintext = await _legacy_get(session, key)

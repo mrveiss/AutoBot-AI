@@ -12,11 +12,9 @@ Loads ``llm_secrets.py`` directly via importlib, stubs out the
 ``vault_client`` module, and drives the public functions in isolation
 so no live autobot-backend or DB is required.
 
-Stub strategy: the lazy imports inside llm_secrets.py resolve from
-``sys.modules[_UVC_KEY]`` at call time.  All tests operate on the *live*
-stub object retrieved via ``sys.modules[_UVC_KEY]`` (the ``uvc`` fixture),
-not on a stale module-level reference, so the tests work regardless of
-whether test_sso_vault_client.py registered its own stub first.
+Stub strategy: llm_secrets.py holds ``vault_client`` as a module attribute bound at load to whatever stub is
+live then (``sys.modules[_UVC_KEY]``, whether this file or test_sso_vault_client.py registered it first).
+All tests operate on that bound object (the ``uvc`` fixture), so patching it is what the module sees.
 """
 
 from __future__ import annotations
@@ -31,6 +29,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 _BACKEND = Path(__file__).parent.parent.parent
+import test_slm_vault_double as _slm_double  # noqa: E402
 from test_slm_vault_double import install as _install_slm_vault  # noqa: E402
 
 _TYPE_LLM = "llm-api-key"
@@ -94,7 +93,8 @@ def _load_llm_secrets():
         _BACKEND / "user_management/services/llm_secrets.py",
     )
     mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    with _slm_double.import_seams():
+        spec.loader.exec_module(mod)  # type: ignore[union-attr]
     return mod
 
 
@@ -108,8 +108,8 @@ _llm_sec = _load_llm_secrets()
 
 @pytest.fixture()
 def uvc():
-    """Return the live vault_client stub from sys.modules."""
-    return sys.modules[_UVC_KEY]
+    """The vault_client stub the module under test holds."""
+    return _llm_sec.vault_client
 
 
 # ---------------------------------------------------------------------------
@@ -131,7 +131,7 @@ _NAME = "llm:provider:openai:api_key"  # pragma: allowlist secret -- the vault e
 @pytest.fixture()
 def slm(monkeypatch):
     """The SLM vault over in-memory rows, with its real envelope."""
-    return _install_slm_vault(monkeypatch)
+    return _install_slm_vault(monkeypatch, _llm_sec)
 
 
 def _store(slm_double, name: str, value: str):

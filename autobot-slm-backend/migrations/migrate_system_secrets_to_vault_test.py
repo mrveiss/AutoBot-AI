@@ -67,7 +67,8 @@ def _load_real_module(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
     sys.modules[name] = module
-    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    with _slm_double.import_seams():  # the vault consumers' package-attribute imports resolve
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
     return module
 
 
@@ -145,8 +146,6 @@ def migration_env(monkeypatch, tmp_path):
         vault = _slm_double.install(monkeypatch)
         client = _fake_approval_client()
         sys.modules["services.slm_approval_client"] = client
-        sso_names = SimpleNamespace(_SECRET_TYPE="sso-credential")  # pragma: allowlist secret -- a type label
-        sys.modules["user_management.services.sso_secrets"] = sso_names
         mig, sso = _load_product_modules()
 
         db_url = f"sqlite+aiosqlite:///{tmp_path / 'system_secrets_migration_test.db'}"

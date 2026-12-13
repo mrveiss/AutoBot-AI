@@ -349,12 +349,13 @@ _SSO_KEY = f"sso:provider:{_PROVIDER_ID}:client_secret"  # pragma: allowlist sec
 
 
 def _load_sso_secrets():
-    """The real ``sso_secrets`` module, loaded by path (its imports are sqlalchemy and the stdlib only)."""
+    """The real ``sso_secrets`` module, loaded by path (vault imports bound to the installed double)."""
     spec = importlib.util.spec_from_file_location(
         "_sso_secrets_under_test", _BACKEND_ROOT / "user_management" / "services" / "sso_secrets.py"
     )
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with _slm_double.import_seams():  # the installed vault stays; the package-attribute imports resolve
+        spec.loader.exec_module(module)
     return module
 
 
