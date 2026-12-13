@@ -82,10 +82,7 @@ def _scan() -> tuple[set[str], int]:
     for base in _SCANNED:
         for path in base.rglob("*.py"):
             rel = path.relative_to(root).as_posix()
-            if (
-                is_test_filename(path.name)
-                or any(part in f"/{rel}" for part in _EXCLUDED_PARTS)
-            ):
+            if is_test_filename(path.name) or any(part in f"/{rel}" for part in _EXCLUDED_PARTS):
                 continue
             try:
                 found.update(f"{rel}::{name}" for name in _unchecked(path.read_text(encoding="utf-8")))
