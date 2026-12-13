@@ -131,6 +131,7 @@ def test_the_converted_jobs_are_exactly_the_expected_ones() -> None:
         "_gate-startup-import-smoke.yml": 1,
         "company-os-workflow-e2e.yml": 1,
         "import-hermeticity-sweep.yml": 1,
+        "pr-precheck.yml": 1,  # #23083: the hosted pre-check, system-packages false
     }
 
 
