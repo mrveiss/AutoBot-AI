@@ -35,9 +35,6 @@ for _module, _flag in registry_module._FEATURE_GATED_MODULES.values():  # featur
     importlib.import_module(_module)
 
 _RECEIVER = re.compile(r"^(self\.)?(cfg|config)(\.config)?$")
-#: Legacy names a git connector still reads for the credential its schema calls ``key``; the vocabulary
-#: classifies them as credentials, so the read is intentional. Every other BROAD hit must be declared.
-_LEGACY_CREDENTIAL_READS = {kind: frozenset({"token"}) for kind in ("gitlab", "gitea", "forgejo")}
 
 
 def config_reads(source: str) -> set[str]:
@@ -84,11 +81,10 @@ def _types() -> list[str]:
 
 def _accounted(connector_type: str) -> frozenset[str]:
     klass = ConnectorRegistry.registered_types()[connector_type]
-    declared = frozenset(getattr(klass, "__plain_config_fields__", ()))
     return (
-        declared
+        frozenset(n.lower() for n in getattr(klass, "__plain_config_fields__", ()))
+        | frozenset(n.lower() for n in getattr(klass, "__legacy_credential_fields__", ()))
         | frozenset(n.lower() for n in sensitive_fields_for(connector_type) or ())
-        | _LEGACY_CREDENTIAL_READS.get(connector_type, frozenset())
     )
 
 
@@ -101,9 +97,25 @@ def test_every_credential_looking_config_read_is_declared(connector_type):
         missing = undeclared_credential_reads(path.read_text(encoding="utf-8"), _accounted(connector_type))
         assert missing == [], (
             "%s reads %s, which the shared vocabulary treats as credentials: add them to its auth schema's "
-            "__sensitive_fields__ if they are, or to __plain_config_fields__ if they are plain settings"
-            % (path.name, missing)
+            "__sensitive_fields__ or its __legacy_credential_fields__ if they are, or to __plain_config_fields__ "
+            "if they are plain settings" % (path.name, missing)
         )
+
+
+@pytest.mark.parametrize("connector_type", _types())
+def test_no_key_is_declared_both_a_legacy_credential_and_plain(connector_type):
+    klass = ConnectorRegistry.registered_types()[connector_type]
+    both = {n.lower() for n in klass.__plain_config_fields__} & {n.lower() for n in klass.__legacy_credential_fields__}
+    assert both == set(), "%s declares %s as both plain and a legacy credential" % (connector_type, sorted(both))
+
+
+@pytest.mark.parametrize("connector_type", ["gitlab", "gitea", "forgejo"])
+def test_a_declared_legacy_alias_is_a_credential_whatever_the_vocabulary_says(connector_type):
+    from services.connector_credential_scan import credential_matcher_for
+
+    matches = credential_matcher_for(connector_type)
+    assert matches("token") and matches("TOKEN") and matches("key")
+    assert not matches("gitlab_url")
 
 
 def test_the_guard_reaches_every_registered_connector_type():

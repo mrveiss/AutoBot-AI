@@ -48,8 +48,7 @@ _CHECKPOINT_TTL_SECONDS = 86400
 
 _JOB_TTL_S = 86400  # 24 h
 
-# Issue #12659: TTL for per-source last-modified timestamps (_store_ts()/_load_ts(), Redis-backed incremental sync
-# in confluence, gitlab, jira, slack, gdrive, nextcloud, ...).
+# Issue #12659: TTL for per-source last-modified timestamps (_store_ts()/_load_ts()).
 _TS_REDIS_TTL_SECONDS = 86400 * 30  # 30 days
 CONNECTOR_SOURCE_TYPE = "connector"  # metadata.source_type of every connector-synced fact; retention exempts it
 
@@ -86,6 +85,7 @@ class AbstractConnector(ABC):
     connector_type: str = ""
     tier: int = 0
     __plain_config_fields__: frozenset = frozenset()  # credential-looking config names that are plain settings (#22629)
+    __legacy_credential_fields__: frozenset = frozenset()  # aliases old records still hold a credential under (#22629)
     config_version: int = 1
 
     # Issue #12659: Redis key prefix used by _load_ts()/_store_ts(). Defaults

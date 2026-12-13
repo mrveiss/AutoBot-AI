@@ -71,15 +71,17 @@ def sensitive_fields_for(connector_type: str) -> frozenset[str] | None:
 def credential_matcher_for(connector_type: str) -> Callable[[Any], bool]:
     """A predicate: does a config key of *connector_type* name a credential? (#22629)
 
-    True for a name in the auth schema's ``__sensitive_fields__`` (any case), or for a name the shared
-    ``MatchPolicy.BROAD`` vocabulary catches (``autobot_shared.secret_redaction``) that the connector class does not
-    list in its ``__plain_config_fields__``. A legacy alias (a git record written with ``token``) and a nested or
-    unschema'd config (``external_adapter.source_config``) are caught by the vocabulary, not by a private list.
+    Case-insensitive. True for a name in the auth schema's ``__sensitive_fields__`` or the class's
+    ``__legacy_credential_fields__`` (aliases old records still hold a credential under), whatever the vocabulary
+    says; or for a name the shared ``MatchPolicy.BROAD`` vocabulary catches (``autobot_shared.secret_redaction``)
+    that the class does not list in its ``__plain_config_fields__``. A nested or unschema'd config
+    (``external_adapter.source_config``) is caught by the vocabulary, not by a private list.
     """
     schema = sensitive_fields_for(connector_type) or frozenset()
     klass = ConnectorRegistry.get_registered_class(connector_type)
     plain = frozenset(name.lower() for name in getattr(klass, "__plain_config_fields__", ()))
-    sensitive = frozenset(name.lower() for name in schema)
+    legacy = frozenset(name.lower() for name in getattr(klass, "__legacy_credential_fields__", ()))
+    sensitive = frozenset(name.lower() for name in schema) | legacy
 
     def matches(key: Any) -> bool:
         if not isinstance(key, str):
