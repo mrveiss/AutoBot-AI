@@ -106,7 +106,9 @@ def _boundary(next_module: str | None) -> None:
     running = _SAMPLER["module"]
     if running is not None:
         start_peak, start_current = _SAMPLER["start"]
-        _MODULE_GROWTH[running] = (max(peak - start_peak, current - start_current), peak)
+        growth = max(peak - start_peak, current - start_current)
+        # a module split across several runs on one worker (xdist load) sums its visits
+        _MODULE_GROWTH[running] = (_MODULE_GROWTH.get(running, (0.0, 0.0))[0] + growth, peak)
     _SAMPLER["module"], _SAMPLER["start"] = next_module, (peak, current)
     _append_line(next_module, peak, current)
 

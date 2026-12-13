@@ -119,3 +119,20 @@ def test_crashed_worker_last_lines_are_printed(tmp_path):
     assert "CRASHED, last report lines" in out, out
     assert '"running": "test_crash.py"' in out, out
     assert not list(tmp_path.glob("autobot-worker-rss-*.jsonl"))
+
+
+def test_repeat_visits_to_one_module_sum_their_growth(monkeypatch):
+    from repo_tests import worker_rss_report as rss
+
+    samples = iter([(10.0, 10.0), (15.0, 15.0), (15.0, 15.0), (22.0, 22.0), (22.0, 22.0)])
+    current = {}
+    monkeypatch.setattr(rss, "_peak_mb", lambda: current["s"][0])
+    monkeypatch.setattr(rss, "_current_mb", lambda: current["s"][1])
+    monkeypatch.setitem(rss._SAMPLER, "path", None)
+    monkeypatch.setitem(rss._SAMPLER, "module", None)
+    monkeypatch.setattr(rss, "_MODULE_GROWTH", {})
+    # visit a (+5), visit b, visit a again (+7): a must total 12, not 7
+    for module in ("a", "b", "a", None):
+        current["s"] = next(samples)
+        rss._boundary(module)
+    assert rss._MODULE_GROWTH["a"][0] == pytest.approx(12.0)
