@@ -292,6 +292,6 @@ def test_worker_template_guard_flags_a_rendering_task_and_ignores_a_comment() ->
         "# see templates/tts-worker.py.j2:210\n"
         "- name: Include code only\n"
         "  ansible.builtin.include_tasks: code_only.yml\n"
-        '  when: "tts-worker.py.j2" is defined\n'
+        "  when: '\"tts-worker.py.j2\" is defined'\n"
     )
     assert _tasks_rendering_worker_template(comment_only) == []
