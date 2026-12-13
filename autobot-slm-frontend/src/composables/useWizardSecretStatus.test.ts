@@ -95,5 +95,19 @@ describe('useWizardSecretStatus over the real HTTP seam (#23103)', () => {
       expect(hfPlaceholderKey.value).toBe('setupWizardView.keyAlreadySetPlaceholder')
       expect(secretsStepLabelKey.value).toBe('setupWizardView.continue')
     })
+
+    it('refreshAfterSave marks a typed key set even when the status reload fails', async () => {
+      mockRaw.mockResolvedValue(jsonResponse([]))
+      const { values, loadSecretStatus, refreshAfterSave, secretIsSet, secretsStepLabelKey } = setup('hf_abc')
+      await loadSecretStatus()
+      expect(secretIsSet.value.hf_token).toBe(false)
+
+      mockRaw.mockRejectedValue(new Error('network down'))
+      await expect(refreshAfterSave()).resolves.toBeUndefined()
+
+      expect(values.value.hf_token).toBe('')
+      expect(secretIsSet.value.hf_token).toBe(true)
+      expect(secretsStepLabelKey.value).toBe('setupWizardView.continue')
+    })
   })
 })

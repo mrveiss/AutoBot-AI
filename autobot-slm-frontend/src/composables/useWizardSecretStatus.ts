@@ -42,9 +42,13 @@ export function useWizardSecretStatus(
     }
   }
 
-  // After a save: drop the typed plaintext and re-read set/unset status.
+  // After a save: saveSecrets upserts only non-blank values, so mark those keys set
+  // (survives a failed reload), drop the typed plaintext, then re-read status.
   async function refreshAfterSave(): Promise<void> {
-    for (const key of keys) values.value[key] = ''
+    for (const key of keys) {
+      if (values.value[key]?.trim()) secretIsSet.value[key] = true
+      values.value[key] = ''
+    }
     await loadSecretStatus()
   }
 
