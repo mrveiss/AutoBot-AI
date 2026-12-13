@@ -144,11 +144,16 @@ jobs:
             # an unreadable GitHub: infra and retry, never read as a base other than main.
             if ! pr=$(retry_gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.mergeable) \(.base.ref)"' 2>/dev/null) \
                 || ! [[ "$pr" =~ ^(true|false|null)\ [^[:space:]]+$ ]]; then
+              echo "::warning title=pr-precheck::attempt ${attempt}: could not read the pull request from the API (${pr:-no output})"
               pr="unknown unknown"
             fi
             read -r mergeable base_ref <<< "$pr"
             if [ "$mergeable" = "false" ]; then state=conflict; break; fi
-            if [ "$base_ref" = unknown ]; then state=infra; sleep 10; continue; fi   # GitHub unreadable: not the PR's fault
+            if [ "$base_ref" = unknown ]; then   # GitHub unreadable: not the PR's fault
+              state=infra
+              if [ "$attempt" -lt 6 ]; then sleep 10; fi
+              continue
+            fi
             if [ "$base_ref" != main ]; then
               echo "::error title=pr-precheck::the pull request targets ${base_ref}, not main"; state=stale; break
             fi
