@@ -43,12 +43,26 @@ async def test_generator_returns_skill_package():
             "skill_py": VALID_SKILL_PY,
         }
     )
+    mock_response.error = None
     mock_llm.chat = AsyncMock(return_value=mock_response)
     gen = SkillGenerator(llm=mock_llm)
     pkg = await gen.generate("parse PDF documents")
     assert pkg["name"] == "pdf-parser"
     assert "parse_pdf" in pkg["skill_md"]
     assert pkg["manifest"]["tools"] == ["parse_pdf"]
+
+
+@pytest.mark.anyio
+async def test_generator_raises_on_failed_llm_response():
+    """A returned LLM failure surfaces as ValueError naming the error, not as a JSON parse error (#22602)."""
+    mock_response = AsyncMock()
+    mock_response.content = ""
+    mock_response.error = "admission timeout"
+    mock_llm = AsyncMock()
+    mock_llm.chat = AsyncMock(return_value=mock_response)
+    gen = SkillGenerator(llm=mock_llm)
+    with pytest.raises(ValueError, match="LLM call failed: admission timeout"):
+        await gen.generate("parse PDF documents")
 
 
 @pytest.mark.anyio
