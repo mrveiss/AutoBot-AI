@@ -21,7 +21,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from testkit.module_stubs import StubSet
+from testkit import module_stubs
+from testkit.module_stubs import RealLoadError, StubSet, real_load_and_bind
 
 _REAL_DIR = Path(__file__).resolve().parent
 
@@ -29,7 +30,7 @@ _REAL_DIR = Path(__file__).resolve().parent
 @pytest.fixture
 def clean_modules():
     """Remove the scratch names before and after, so tests cannot leak into each other."""
-    names = ["scratchpkg", "scratchpkg.child", "scratchpkg.leaf"]
+    names = ["scratchpkg", "scratchpkg.child", "scratchpkg.leaf", "scratchpkg.sibling"]
     saved = {n: sys.modules[n] for n in names if n in sys.modules}
     for n in names:
         sys.modules.pop(n, None)
@@ -294,3 +295,100 @@ def test_evict_only_stubs_leaves_a_genuine_module_in_place(clean_modules):
     stubs.restore()
     assert sys.modules["scratchpkg"] is stub
     assert sys.modules["scratchpkg.child"] is genuine
+
+
+def test_import_real_restore_unbinds_the_leaf_from_a_preexisting_parent(clean_modules, tmp_path, monkeypatch):
+    """The import binds ``parent.leaf``; restore must drop it, or ``from parent import leaf`` is stale."""
+    pkg_dir = tmp_path / "scratchpkg"
+    pkg_dir.mkdir()
+    (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
+    (pkg_dir / "leaf.py").write_text("X = 1\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    parent = importlib.import_module("scratchpkg")
+    assert "scratchpkg.leaf" not in sys.modules and not hasattr(parent, "leaf")
+
+    stubs = StubSet()
+    stubs.evict("scratchpkg.leaf", descendants=False)
+    assert stubs.import_real("scratchpkg.leaf").X == 1
+    assert parent.leaf.X == 1
+
+    stubs.restore()
+    assert "scratchpkg.leaf" not in sys.modules
+    assert not hasattr(parent, "leaf"), "restore left the leaf bound on its parent package"
+
+
+def test_import_real_restore_keeps_a_value_a_transitive_import_rebinds(clean_modules, tmp_path, monkeypatch):
+    """``leaf`` imports ``scratchpkg.sibling``: the import rebinds ``scratchpkg.sibling`` over a value the
+    package already held. Restore puts that value back, it does not delete the attribute."""
+    pkg_dir = tmp_path / "scratchpkg"
+    pkg_dir.mkdir()
+    (pkg_dir / "__init__.py").write_text("sibling = 'held-before'\n", encoding="utf-8")
+    (pkg_dir / "leaf.py").write_text("import scratchpkg.sibling\n", encoding="utf-8")
+    (pkg_dir / "sibling.py").write_text("Y = 1\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    parent = importlib.import_module("scratchpkg")
+    assert parent.sibling == "held-before"
+
+    stubs = StubSet()
+    stubs.import_real("scratchpkg.leaf")
+    assert parent.sibling.Y == 1  # the import rebound it to the submodule
+
+    stubs.restore()
+    assert "scratchpkg.sibling" not in sys.modules and "scratchpkg.leaf" not in sys.modules
+    assert parent.sibling == "held-before", "restore deleted a value the package held before the import"
+    assert not hasattr(parent, "leaf")
+
+
+# ------------------------------------------- #23065: a real-source failure is loud
+
+
+@pytest.fixture
+def scratch_module():
+    """Drop the scratch module name around a test, so a failed assertion cannot leak it."""
+    name = "scratch_real_load_probe"
+    sys.modules.pop(name, None)
+    yield name
+    sys.modules.pop(name, None)
+
+
+def test_a_real_source_import_error_fails_loudly_naming_the_module(scratch_module, tmp_path):
+    source = tmp_path / "probe.py"
+    source.write_text("import a_package_that_is_not_installed_23065\n", encoding="utf-8")
+
+    with pytest.raises(RealLoadError, match=scratch_module) as caught:
+        real_load_and_bind(scratch_module, source)
+
+    assert "a_package_that_is_not_installed_23065" in str(caught.value), "the original error must be named"
+    assert isinstance(caught.value.__cause__, ImportError)
+    assert scratch_module not in sys.modules, "a failed load must not leave a half-executed module behind"
+
+
+def test_a_failed_real_load_puts_the_previous_stub_back(scratch_module, tmp_path):
+    source = tmp_path / "probe.py"
+    source.write_text("raise ValueError('boom')\n", encoding="utf-8")
+    previous = module_stubs.make_pkg_stub(scratch_module)
+    sys.modules[scratch_module] = previous
+
+    with pytest.raises(RealLoadError, match="ValueError: boom"):
+        real_load_and_bind(scratch_module, source)
+
+    assert sys.modules[scratch_module] is previous
+
+
+def test_an_allowlisted_optional_dependency_still_stubs(scratch_module, tmp_path, monkeypatch):
+    source = tmp_path / "probe.py"
+    source.write_text("import an_optional_package_23065\n", encoding="utf-8")
+    monkeypatch.setattr(module_stubs, "OPTIONAL_REAL_LOAD_DEPENDENCIES", frozenset({"an_optional_package_23065"}))
+
+    real_load_and_bind(scratch_module, source)
+
+    assert isinstance(sys.modules[scratch_module], types.ModuleType)
+    assert "__file__" not in vars(sys.modules[scratch_module]), "the optional gap must yield a stub, not a real load"
+
+
+def test_a_missing_source_file_still_stubs(scratch_module, tmp_path):
+    real_load_and_bind(scratch_module, tmp_path / "does_not_exist.py")
+
+    assert scratch_module in sys.modules
