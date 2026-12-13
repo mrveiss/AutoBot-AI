@@ -441,8 +441,8 @@ These four modules move legacy secret stores onto the envelope store (`autobot_s
 Nothing in the running product imports them: only the migration tests do, which is why a sweep sees them as unwired.
 None has a CLI, a `__main__` block or an API route, and no builtin maintenance or updater step calls them yet. The
 supported invocation is therefore the entry function itself, awaited once inside a maintenance step that owns one
-database session and commits it after the call. Wiring them into the builtin maintenance path is not done by this section
-and needs its own issue under #10088.
+database session and commits it after the call. Wiring them into the builtin maintenance path is not done by this section;
+it is tracked in #23122 (under #10088).
 
 Common rules for all four:
 
