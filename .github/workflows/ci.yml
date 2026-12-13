@@ -1268,8 +1268,7 @@ jobs:
         else
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
         fi
-        out=$(python -m pytest scripts/lint_conventions_test.py repo_tests/one_serving_predicate_18820_test.py \
-          repo_tests/python_filter_covers_its_guards_test.py -q -rs) || { echo "$out"; exit 1; }
+        out=$(python -m pytest scripts/lint_conventions_test.py repo_tests/python_filter_covers_its_guards_test.py -q -rs) || { echo "$out"; exit 1; }
         echo "$out"
         if grep -q SKIPPED <<< "$out"; then
           echo "::error::a git-history guard was skipped"

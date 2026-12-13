@@ -319,7 +319,7 @@ def test_one_pr_cannot_raise_both_the_frozen_total_and_the_list() -> None:
     assert FROZEN_TOTAL <= base_total, f"FROZEN_TOTAL {FROZEN_TOTAL}; the base has {base_total}"
 
 
-def test_the_main_baseline_reader_reads_both_sizes() -> None:
+def test_the_base_baseline_reader_reads_both_sizes() -> None:
     """Control for the base check above: the parser finds the numbers in a file shaped like the real one."""
     source = 'ALLOWLIST: dict[str, str] = {\n    "a::b::c::d": "x",\n    "e::f::g::h": "y",\n}\n\nFROZEN_TOTAL = 2\n'
     assert _frozen(source) == (2, 2)
