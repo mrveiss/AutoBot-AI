@@ -106,6 +106,26 @@ def test_a_full_pool_blocks_then_times_out_with_an_error(tmp_path):
     assert [r[:2] for r in _ledger(tmp_path)] == [["lease", "r1"]]  # the timed-out waiter row is gone
 
 
+def test_a_start_just_before_a_second_boundary_still_waits_the_whole_timeout(tmp_path):
+    """#23053: whole-second epochs truncate the start down and gave up up to one poll early (1.06 s of a 2 s timeout)."""
+    owner = _live_owner(tmp_path)
+    _seed(tmp_path, [f"lease r1 600 {_now()} {owner} 7/job"])
+    while time.time() % 1 < 0.9:  # start in the last tenth of a second, the case that truncated a whole second away
+        time.sleep(0.01)
+    started = time.monotonic()
+    blocked = _run(tmp_path, ["acquire", "500"], runner="r2", timeout_s=2)
+    assert blocked.returncode != 0
+    assert time.monotonic() - started >= 2
+
+
+def test_a_runner_name_matches_only_itself(tmp_path):
+    """#23053: `.` survives encoding; as a grep pattern `r.1` also matched `rx1` and dropped its lease."""
+    owner = _live_owner(tmp_path)
+    _seed(tmp_path, [f"lease rx1 300 {_now()} {owner} 7/job", f"lease r.1 300 {_now()} {owner} 8/job"])
+    assert _run(tmp_path, ["release"], runner="r.1").returncode == 0
+    assert [r[:2] for r in _ledger(tmp_path)] == [["lease", "rx1"]]
+
+
 def test_a_blocked_acquire_proceeds_once_room_is_released(tmp_path):
     owner = _live_owner(tmp_path)
     _seed(tmp_path, [f"lease r1 600 {_now()} {owner} 7/job"])

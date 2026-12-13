@@ -20,6 +20,8 @@ _WAIT_MIN = 60
 #: (workflow, job, per-job MB variable, repository-variable default, work bound in minutes)
 #: python, javascript-typescript, actions: the most legs the CodeQL matrix can have
 _LANGUAGES = 3
+#: CI_MEM_LEASE_MAX_AGE_S default: the longest heavy job's timeout (frontend-guards, 60 work + 60 wait minutes)
+_MAX_AGE_S = 7200
 _HEAVY = [
     ("ci.yml", "python-shard", "CI_MEM_LEASE_SHARD_MB", "5120", 35),
     ("_python-frontend-guards.yml", "frontend-guards", "CI_MEM_LEASE_SHARD_MB", "5120", 60),
@@ -63,13 +65,19 @@ def test_waiting_for_a_lease_does_not_spend_the_work_budget(workflow, name, var,
     doc, job = _job(workflow, name)
     env = {**(doc.get("env") or {}), **(job.get("env") or {})}
     assert env["CI_MEM_LEASE_TIMEOUT_S"] == "${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}"
-    assert env["CI_MEM_LEASE_MAX_AGE_S"] == "${{ vars.CI_MEM_LEASE_MAX_AGE_S || '4200' }}"
+    assert env["CI_MEM_LEASE_MAX_AGE_S"] == f"${{{{ vars.CI_MEM_LEASE_MAX_AGE_S || '{_MAX_AGE_S}' }}}}"
     assert job["timeout-minutes"] == work_min + _WAIT_MIN
     names = [s.get("name") for s in job["steps"]]
     after = job["steps"][names.index(_ACQUIRE) + 1 :]
     for step in after:
         if step.get("name") != _RELEASE:
             assert step["timeout-minutes"] == work_min, step.get("name") or step.get("uses")
+
+
+def test_no_lease_is_age_reaped_while_its_job_can_still_run():
+    """#23053: a lease lives at most as long as its job; a smaller max age reaps a running job's lease."""
+    longest_s = max(_job(workflow, name)[1]["timeout-minutes"] * 60 for workflow, name, *_ in _HEAVY)
+    assert _MAX_AGE_S >= longest_s
 
 
 def test_codeql_legs_run_one_at_a_time():
