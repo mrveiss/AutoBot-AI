@@ -20,7 +20,8 @@ What counts, and what does not
   ``from p.child import X`` and ``p/__init__`` does ``from a import Y``, so ``Y`` is read from a
   half-initialised ``a``) is out of this guard's scope. Recording ancestor edges would make every
   ``from pkg.sub import x`` inside a facade package a cycle through ``pkg/__init__``, which is
-  the facade population #23095 tracks, and it needs an owner decision on the baseline.
+  the facade population #23095 tracks. #23095 adds ancestor edges once those facades are fixed,
+  so only the real ordering cycles remain to count.
 * No facade exemption: a child importing its own package's ``__init__`` (``from pkg import sub``
   where ``pkg/__init__`` imports the child) is an edge like any other and counts as a cycle (owner
   decision, #17586); the known ones are baselined against #23095.
