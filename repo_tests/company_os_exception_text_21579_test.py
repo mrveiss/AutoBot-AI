@@ -27,9 +27,9 @@ from repo_tests._reach import declare
 
 _BASELINE = "repo_tests/_company_os_exception_text_baseline.py"
 _TABLE = "COMPANY_OS_EXCEPTION_TEXT_SITES"
-#: Measured 297 non-test modules (2026-11-23, #22106); growth 20 makes the pin mid-window (297 - 10). A new guard pins
-#: `floor=` until it lands on the base (#19676).
-_LLC_FILES_FLOOR = 287
+#: Measured 306 non-test modules (2026-12-13, run 49115481548; #20226 adds attachment_orphans); window [286, 306]
+#: with growth 20, so the pin is mid-window (306 - 10). A new guard pins `floor=` until it lands on the base (#19676).
+_LLC_FILES_FLOOR = 296
 
 REACH_LLC_EXCEPTION_TEXT_FILES = declare(
     "llc-exception-text-sweep-files-21579",
