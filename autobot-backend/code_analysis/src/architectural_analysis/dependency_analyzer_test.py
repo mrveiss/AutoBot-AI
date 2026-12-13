@@ -72,3 +72,42 @@ def test_a_real_cycle_through_from_dot_import_is_still_found():
         "pkg.b": _deps("from . import a", "pkg.b"),
     }
     assert _DEPS.detect_circular_dependencies(graph) != []
+
+
+def test_from_package_import_submodule_also_yields_the_submodule():
+    known = {"pkg", "pkg.sub", "pkg.sub.leaf"}
+    assert _DEPS.extract_module_dependencies(ast.parse("from pkg import sub"), "app.main", known) == ["pkg", "pkg.sub"]
+    got = _DEPS.extract_module_dependencies(ast.parse("from pkg.sub import leaf, helper"), "app.main", known)
+    assert got == ["pkg.sub", "pkg.sub.leaf"]  # `helper` is an attribute, not a module
+
+
+def test_relative_from_import_of_a_submodule_also_yields_the_submodule():
+    known = {"pkg.a", "pkg.a.b"}
+    got = _DEPS.extract_module_dependencies(ast.parse("from .a import b"), "pkg.mod", known)
+    assert got == ["pkg.a", "pkg.a.b"]
+
+
+def test_without_known_modules_the_submodule_edge_is_not_invented():
+    assert _DEPS.extract_module_dependencies(ast.parse("from pkg import sub"), "app.main") == ["pkg"]
+
+
+async def test_three_import_forms_in_one_package_resolve_to_two_different_edges_and_one_dropped_form(tmp_path):
+    """#17586 contrast fixture: same-package ``x`` vs a top-level ``x``, and the form #17583 dropped entirely.
+
+    ``from .x import y`` and ``from x import y`` name different modules and must not share an edge;
+    ``from . import x`` must produce an edge at all (the pre-#17583 analyser dropped it).
+    """
+    _write(tmp_path, "x.py", "y = 'top-level'\n")
+    _write(tmp_path, "pkg/__init__.py", "")
+    _write(tmp_path, "pkg/x.py", "y = 'in-package'\n")
+    _write(tmp_path, "pkg/relative_from.py", "from .x import y\n")
+    _write(tmp_path, "pkg/absolute_from.py", "from x import y\n")
+    _write(tmp_path, "pkg/relative_package_member.py", "from . import x\n")
+
+    components = await ComponentDiscovery().discover_components(str(tmp_path), ["**/*.py"])
+    graph = {c.graph_key: c.dependencies for c in components if c.component_type == "module"}
+
+    assert graph["pkg.relative_from"] == ["pkg.x"]
+    assert graph["pkg.absolute_from"] == ["x"]
+    assert graph["pkg.relative_package_member"] == ["pkg.x"]
+    assert graph["pkg.relative_from"] != graph["pkg.absolute_from"]
