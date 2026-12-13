@@ -6,8 +6,9 @@
   retry, re-execution and second-name findings are the failures. There is no baseline and no exemption: any
   double load fails.
 * Runtime: ``_import_once_hook`` inside the import-hermeticity sandbox counts executions per ``__file__``
-  and fails the probe naming the file and both module names. The controls prove it can fail; the full-
-  population sweep runs when ``AUTOBOT_IMPORT_HERMETICITY_SWEEP`` is set, as the hermeticity sweep does.
+  and fails the probe naming the file and both module names. The controls here prove it can fail; the
+  full-population run is ``import_double_load_sweep.py``, which only the hermeticity sweep workflow runs (its
+  name matches no ``python_files`` pattern, so the shards never collect it and nothing skips, owner 2026-12-13).
 """
 
 from __future__ import annotations
@@ -22,9 +23,7 @@ from repo_tests import _import_hermeticity_scope as scope
 from repo_tests._import_once_hook import hook_source
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
-from repo_tests.import_hermeticity_test import _MODULES_ENV, _SANDBOX, _SWEEP_ENV
-from repo_tests.import_hermeticity_test import REACH as _SWEEP_REACH
-from repo_tests.import_hermeticity_test import _probe, _selection
+from repo_tests.import_hermeticity_test import _SANDBOX, _probe
 
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
@@ -33,6 +32,7 @@ from tools.lint._comment_syntax import strip_trailing_comment
 _REPO_ROOT = repo_root()
 _TREES = ("autobot-backend", "autobot-slm-backend", "autobot_shared")
 _SKIP_PARTS = {"tests", "testkit", "node_modules", "venv", ".venv", "__pycache__", "fixtures"}
+_SWEEP_FILE = "repo_tests/import_double_load_sweep.py"
 _STATIC_RULES = {"retry_after_failed_import", "module_re_execution", "two_import_names"}
 
 
@@ -191,27 +191,6 @@ def test_control_an_empty_population_or_selection_is_refused() -> None:
     _require_reached([object()], [object()])
 
 
-@pytest.mark.skipif(
-    not os.environ.get(_SWEEP_ENV),
-    reason=f"the sweep runs in CI; set {_SWEEP_ENV}=1 to run it, one interpreter per module",
-)
-def test_no_module_executes_twice_when_imported_in_the_sandbox() -> None:
-    """Runtime half over the hermeticity sweep's population (or a pull request's subset of it)."""
-    population = _SWEEP_REACH.examined(_REPO_ROOT)
-    examined = _selection(_REPO_ROOT, population, os.environ.get(_MODULES_ENV, ""))
-    _require_reached(population, examined)
-    failures, probed = [], 0
-    with tempfile.TemporaryDirectory() as tmp:
-        sandbox = _sandbox_with_hook(tmp, [str(_REPO_ROOT)])
-        for entry in examined:
-            ok, detail = _probe(entry.path_entry(_REPO_ROOT), entry.module, sandbox_dir=sandbox)
-            probed += 1
-            if not ok and ("double load" in detail or detail.startswith("TIMEOUT")):  # a hang is not a clean probe
-                failures.append(f"{entry.tree}  {entry.module}  {detail}")
-    assert probed == len(examined), f"probed {probed} of {len(examined)} selected modules"
-    assert not failures, "module(s) executed twice in one process:\n" + "\n".join(failures)
-
-
 def _code_of(run: str) -> str:
     """A shell ``run`` block with its comments stripped, so a path named only in a comment does not count."""
     return "\n".join(strip_trailing_comment(line, ("#",), escapes=True) for line in run.splitlines())
@@ -224,5 +203,13 @@ def test_the_hermeticity_sweep_workflow_runs_the_double_load_guard() -> None:
     )
     runs = [step.get("run", "") for job in workflow["jobs"].values() for step in job.get("steps", [])]
     code = [_code_of(run) for run in runs if "pytest" in run]
-    assert any("repo_tests/import_double_load_test.py" in c for c in code), "no pytest step runs the guard"
-    assert {"repo_tests/import_double_load_test.py", "repo_tests/_import_once_hook.py"} <= scope.SELF_FILES
+    for guard in ("repo_tests/import_double_load_test.py", _SWEEP_FILE):
+        assert any(guard in c for c in code), f"no pytest step runs {guard}"
+    assert {"repo_tests/import_double_load_test.py", _SWEEP_FILE, "repo_tests/_import_once_hook.py"} <= scope.SELF_FILES
+
+
+def test_the_sweep_only_half_is_never_collected_by_the_suite() -> None:
+    """The full-population half runs only where the sweep sets it up; a `*_test.py` name would put it in the shards."""
+    name = Path(_SWEEP_FILE).name
+    assert (_REPO_ROOT / _SWEEP_FILE).is_file()
+    assert not (name.startswith("test_") or name.endswith("_test.py")), f"{name} matches pytest's python_files"

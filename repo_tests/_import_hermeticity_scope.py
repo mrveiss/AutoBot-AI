@@ -81,6 +81,7 @@ SELF_FILES: frozenset[str] = frozenset(
         "repo_tests/import_hermeticity_known_offenders.py",
         "repo_tests/import_hermeticity_test.py",
         "repo_tests/import_double_load_test.py",
+        "repo_tests/import_double_load_sweep.py",
         "repo_tests/_import_once_hook.py",
     }
 )
