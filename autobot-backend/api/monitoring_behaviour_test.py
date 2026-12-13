@@ -504,15 +504,25 @@ def test_updating_a_known_threshold_replaces_it_and_reports_the_old_value(client
     assert mon.perf.performance_baselines == {"gpu_util": 90}
 
 
-def test_an_unknown_threshold_is_created_and_stored_then_a_repeat_updates_it(client, mon) -> None:
-    mon.perf.performance_baselines = {}
+def test_an_unknown_threshold_key_is_refused_with_422_and_stores_nothing(client, mon) -> None:
+    mon.perf.performance_baselines = {"cpu_load": 4.0}
 
-    created = client.post(f"{_MON}/thresholds/update", json=_THRESHOLD).json()
-    repeated = client.post(f"{_MON}/thresholds/update", json=_THRESHOLD).json()
+    response = client.post(f"{_MON}/thresholds/update", json=_THRESHOLD)
 
-    assert (created["status"], created["threshold_key"], created["new_value"]) == ("created", "gpu_util", 90.0)
-    assert mon.perf.performance_baselines == {"gpu_util": 90}
-    assert (repeated["status"], repeated["old_value"], repeated["new_value"]) == ("updated", 90, 90.0)
+    assert response.status_code == 422
+    assert "gpu_util" not in response.text
+    assert mon.perf.performance_baselines == {"cpu_load": 4.0}
+
+
+@pytest.mark.parametrize("field", ["category", "metric"])
+@pytest.mark.parametrize("bad", ["x" * 65, "Upper", "has space", "dash-ed", ""])
+def test_an_overlong_or_invalid_threshold_key_part_is_a_422(client, mon, field, bad) -> None:
+    mon.perf.performance_baselines = {"gpu_util": 80.0}
+
+    response = client.post(f"{_MON}/thresholds/update", json={**_THRESHOLD, field: bad})
+
+    assert response.status_code == 422
+    assert mon.perf.performance_baselines == {"gpu_util": 80.0}
 
 
 def test_a_threshold_with_an_unknown_comparison_is_refused_and_changes_nothing(client, mon) -> None:

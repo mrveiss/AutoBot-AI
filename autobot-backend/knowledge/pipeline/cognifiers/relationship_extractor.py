@@ -19,11 +19,13 @@ from knowledge.pipeline.cognifiers.llm_utils import (
     batched_chunk_extract,
     build_entity_map,
     parse_llm_json_response,
+    response_failed,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.models.relationship import Relationship, RelationType
 from knowledge.pipeline.registry import TaskRegistry
+from llm_shared.admission import AdmissionPriority
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
@@ -302,10 +304,15 @@ class RelationshipExtractor(BaseCognifier):
         prompt = RELATIONSHIP_EXTRACTION_PROMPT.format(entities=entity_list, text=chunk.content)
         try:
             response = await self.llm.chat(
-                [{"role": "user", "content": prompt}], llm_type=LLMType.EXTRACTION, structured_output=True
+                [{"role": "user", "content": prompt}],
+                llm_type=LLMType.EXTRACTION,
+                structured_output=True,
+                priority=AdmissionPriority.BACKGROUND,
             )
         except Exception as e:
             logger.error("Relationship extraction LLM call failed (transient): %s", e)
+            return []
+        if response_failed(response, what="Relationship extraction"):
             return []
         parsed = parse_llm_json_response(response.content, strict=True)
         raw_rels = parsed if isinstance(parsed, list) else []

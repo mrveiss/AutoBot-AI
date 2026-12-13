@@ -484,7 +484,7 @@ def _role_procedure_result(
 # =========================================================================
 
 # Patterns to classify post_sync_cmd segments
-_BUILD_PATTERNS = re.compile(r"npm run build|webpack|vite build", re.IGNORECASE)
+_BUILD_PATTERNS = re.compile(r"npm run build|webpack|vite build|build-publish-slm-frontend", re.IGNORECASE)
 _SCHEMA_PATTERNS = re.compile(r"alembic upgrade|migrate|db upgrade", re.IGNORECASE)
 _INSTALL_PATTERNS = re.compile(r"pip install|npm install|yarn install", re.IGNORECASE)
 

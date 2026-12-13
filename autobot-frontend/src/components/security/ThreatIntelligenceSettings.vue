@@ -6,8 +6,16 @@
       <p class="settings-subtitle">{{ t('security.threatSettings.subtitle') }}</p>
     </div>
 
+    <!-- A failed load is shown as a failure, never as default values (retry via the button below) -->
+    <BaseAlert
+      v-if="loadFailed"
+      variant="error"
+      :message="t('security.threatSettings.loadFailed')"
+      class="load-alert"
+    />
+
     <!-- Current Status -->
-    <div class="status-banner" :class="status.any_service_configured ? 'active' : 'inactive'">
+    <div v-if="loaded" class="status-banner" :class="status.any_service_configured ? 'active' : 'inactive'">
       <span class="status-icon">{{ status.any_service_configured ? '🛡️' : '⚠️' }}</span>
       <span class="status-text">
         {{ status.any_service_configured
@@ -16,110 +24,68 @@
       </span>
     </div>
 
-    <!-- VirusTotal Settings -->
-    <div class="settings-section">
+    <!-- Provider sections: status only, keys live on /secrets -->
+    <div v-for="provider in loaded ? providers : []" :key="provider.id" class="settings-section" :data-provider="provider.id">
       <div class="section-header">
         <div class="service-info">
-          <h3>{{ t('security.threatSettings.virusTotalIntegration') }}</h3>
-          <span class="service-badge" :class="status.virustotal?.configured ? 'configured' : 'not-configured'">
-            {{ status.virustotal?.configured ? t('security.threatSettings.configured') : t('security.threatSettings.notConfigured') }}
-          </span>
+          <h3>{{ t(provider.titleKey) }}</h3>
+          <BaseBadge
+            :variant="isConfigured(provider.id) ? 'success' : 'error'"
+            :label="isConfigured(provider.id)
+              ? t('security.threatSettings.configured')
+              : t('security.threatSettings.notConfigured')"
+          />
         </div>
-        <a href="https://www.virustotal.com/gui/my-apikey" target="_blank" class="external-link">
+        <a :href="provider.keyUrl" target="_blank" rel="noopener noreferrer" class="external-link">
           {{ t('security.threatSettings.getApiKey') }}
         </a>
       </div>
       <div class="section-content">
-        <p class="service-description">
-          {{ t('security.threatSettings.virusTotalDesc') }}
-        </p>
-        <div class="form-group">
-          <label for="vt-api-key">{{ t('security.threatSettings.apiKeyLabel') }}</label>
-          <div class="input-group">
-            <input
-              id="vt-api-key"
-              v-model="virusTotalApiKey"
-              :type="showVtKey ? 'text' : 'password'"
-              :placeholder="t('security.threatSettings.vtApiKeyPlaceholder')"
-              class="form-input"
-            />
-            <BaseButton variant="secondary" size="sm" @click="showVtKey = !showVtKey">
-              {{ showVtKey ? '👁️' : '👁️‍🗨️' }}
-            </BaseButton>
-          </div>
-          <p class="form-hint">{{ t('security.threatSettings.vtEnvHint') }}</p>
-        </div>
-        <div v-if="status.virustotal?.configured" class="service-stats">
-          <div class="stat">
+        <p class="service-description">{{ t(provider.descKey) }}</p>
+        <BaseAlert
+          v-if="quotaOf(provider.id)?.exhausted"
+          variant="warning"
+          :message="t('security.threatSettings.quotaExhausted')"
+          class="quota-alert"
+        />
+        <div v-if="isConfigured(provider.id)" class="service-stats">
+          <div v-if="limitsOf(provider.id)?.requests_per_minute" class="stat">
             <span class="stat-label">{{ t('security.threatSettings.rateLimit') }}</span>
-            <span class="stat-value">{{ t('security.threatSettings.reqPerMin', { count: status.virustotal?.requests_per_minute || 4 }) }}</span>
+            <span class="stat-value">{{
+              t('security.threatSettings.reqPerMin', {
+                count: limitsOf(provider.id)?.requests_per_minute,
+              })
+            }}</span>
           </div>
           <div class="stat">
             <span class="stat-label">{{ t('security.threatSettings.remaining') }}</span>
-            <span class="stat-value">{{ t('security.threatSettings.requestsCount', { count: status.virustotal?.remaining_requests || 0 }) }}</span>
+            <span class="stat-value">{{
+              t('security.threatSettings.requestsCount', {
+                count: limitsOf(provider.id)?.remaining_requests ?? 0,
+              })
+            }}</span>
+          </div>
+          <div v-for="period in quotaPeriods(provider.id)" :key="period.id" class="stat">
+            <span class="stat-label">{{ t(period.labelKey) }}</span>
+            <span class="stat-value">{{ period.text }}</span>
           </div>
         </div>
+        <BaseButton variant="outline" size="sm" :as="RouterLink" to="/secrets">
+          {{ t('security.threatSettings.manageKey') }}
+        </BaseButton>
       </div>
     </div>
 
-    <!-- URLVoid Settings -->
-    <div class="settings-section">
-      <div class="section-header">
-        <div class="service-info">
-          <h3>{{ t('security.threatSettings.urlVoidIntegration') }}</h3>
-          <span class="service-badge" :class="status.urlvoid?.configured ? 'configured' : 'not-configured'">
-            {{ status.urlvoid?.configured ? t('security.threatSettings.configured') : t('security.threatSettings.notConfigured') }}
-          </span>
-        </div>
-        <a href="https://www.urlvoid.com/api/" target="_blank" class="external-link">
-          {{ t('security.threatSettings.getApiKey') }}
-        </a>
-      </div>
-      <div class="section-content">
-        <p class="service-description">
-          {{ t('security.threatSettings.urlVoidDesc') }}
-        </p>
-        <div class="form-group">
-          <label for="uv-api-key">{{ t('security.threatSettings.apiKeyLabel') }}</label>
-          <div class="input-group">
-            <input
-              id="uv-api-key"
-              v-model="urlVoidApiKey"
-              :type="showUvKey ? 'text' : 'password'"
-              :placeholder="t('security.threatSettings.uvApiKeyPlaceholder')"
-              class="form-input"
-            />
-            <BaseButton variant="secondary" size="sm" @click="showUvKey = !showUvKey">
-              {{ showUvKey ? '👁️' : '👁️‍🗨️' }}
-            </BaseButton>
-          </div>
-          <p class="form-hint">{{ t('security.threatSettings.uvEnvHint') }}</p>
-        </div>
-        <div v-if="status.urlvoid?.configured" class="service-stats">
-          <div class="stat">
-            <span class="stat-label">{{ t('security.threatSettings.rateLimit') }}</span>
-            <span class="stat-value">{{ t('security.threatSettings.reqPerMin', { count: status.urlvoid?.requests_per_minute || 10 }) }}</span>
-          </div>
-          <div class="stat">
-            <span class="stat-label">{{ t('security.threatSettings.remaining') }}</span>
-            <span class="stat-value">{{ t('security.threatSettings.requestsCount', { count: status.urlvoid?.remaining_requests || 0 }) }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Cache Settings -->
-    <div class="settings-section">
+    <!-- Cache -->
+    <div v-if="loaded" class="settings-section">
       <div class="section-header">
         <div class="service-info">
           <h3>{{ t('security.threatSettings.cacheSettings') }}</h3>
-          <span class="service-badge configured">{{ t('security.threatSettings.cacheActive') }}</span>
+          <BaseBadge variant="success" :label="t('security.threatSettings.cacheActive')" />
         </div>
       </div>
       <div class="section-content">
-        <p class="service-description">
-          {{ t('security.threatSettings.cacheDesc') }}
-        </p>
+        <p class="service-description">{{ t('security.threatSettings.cacheDesc') }}</p>
         <div class="cache-stats">
           <div class="stat">
             <span class="stat-label">{{ t('security.threatSettings.cacheEntries') }}</span>
@@ -130,49 +96,35 @@
             <span class="stat-value">{{ t('security.threatSettings.cacheTtlValue') }}</span>
           </div>
         </div>
-        <BaseButton variant="secondary" @click="clearCache" :disabled="loading">
-          {{ t('security.threatSettings.clearCache') }}
-        </BaseButton>
       </div>
     </div>
 
-    <!-- Domain Security Settings -->
-    <div class="settings-section">
+    <!-- Domain Security (read-only: no write endpoint exists) -->
+    <div v-if="loaded" class="settings-section">
       <div class="section-header">
         <div class="service-info">
           <h3>{{ t('security.threatSettings.domainSecuritySettings') }}</h3>
         </div>
       </div>
       <div class="section-content">
-        <p class="service-description">
-          {{ t('security.threatSettings.domainSecurityDesc') }}
-        </p>
+        <p class="service-description">{{ t('security.threatSettings.domainSecurityDesc') }}</p>
         <div class="domain-settings">
           <div class="setting-row">
-            <label>
-              <input type="checkbox" v-model="domainSettings.requireHttps" />
-              {{ t('security.threatSettings.requireHttps') }}
-            </label>
+            <span class="stat-label">{{ t('security.threatSettings.requireHttps') }}</span>
+            <span class="stat-value">{{ flagText(domainSettings.requireHttps) }}</span>
             <span class="setting-hint">{{ t('security.threatSettings.requireHttpsHint') }}</span>
           </div>
           <div class="setting-row">
-            <label>
-              <input type="checkbox" v-model="domainSettings.checkDns" />
-              {{ t('security.threatSettings.dnsVerification') }}
-            </label>
+            <span class="stat-label">{{ t('security.threatSettings.dnsVerification') }}</span>
+            <span class="stat-value">{{ flagText(domainSettings.checkDns) }}</span>
             <span class="setting-hint">{{ t('security.threatSettings.dnsVerificationHint') }}</span>
           </div>
           <div class="setting-row">
-            <label>{{ t('security.threatSettings.maxRedirects') }}</label>
-            <input
-              type="number"
-              v-model.number="domainSettings.maxRedirects"
-              min="0"
-              max="10"
-              class="form-input-small"
-            />
+            <span class="stat-label">{{ t('security.threatSettings.maxRedirects') }}</span>
+            <span class="stat-value">{{ domainSettings.maxRedirects }}</span>
           </div>
         </div>
+        <p class="setting-hint">{{ t('security.threatSettings.domainSettingsReadOnly') }}</p>
       </div>
     </div>
 
@@ -180,33 +132,24 @@
     <div class="info-box">
       <div class="info-icon">ℹ️</div>
       <div class="info-content">
-        <h4>{{ t('security.threatSettings.settingUpApiKeys') }}</h4>
-        <p>
-          {{ t('security.threatSettings.apiKeysInfo') }}
-        </p>
-        <pre class="code-block">VIRUSTOTAL_API_KEY=your_api_key_here
-URLVOID_API_KEY=your_api_key_here</pre>
-        <p>
-          {{ t('security.threatSettings.restartHint') }}
-        </p>
+        <h4>{{ t('security.threatSettings.keyLocationTitle') }}</h4>
+        <p>{{ t('security.threatSettings.keyLocationInfo') }}</p>
       </div>
     </div>
 
     <!-- Actions -->
     <div class="settings-actions">
-      <BaseButton @click="saveSettings" :disabled="loading">
-        {{ loading ? t('security.threatSettings.saving') : t('security.threatSettings.saveSettings') }}
-      </BaseButton>
       <BaseButton variant="secondary" @click="refreshStatus" :disabled="loading">
-        {{ t('security.threatSettings.refreshStatus') }}
+        {{ loadFailed ? t('security.threatSettings.retry') : t('security.threatSettings.refreshStatus') }}
       </BaseButton>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { BaseButton } from '@autobot/ui'
-import { ref, reactive, onMounted } from 'vue'
+import { BaseAlert, BaseBadge, BaseButton } from '@autobot/ui'
+import { reactive, ref, onMounted } from 'vue'
+import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
 import apiClient from '@/utils/ApiClient'
@@ -215,27 +158,88 @@ import { getApiBase } from '@/config/ssot-config'
 const { t } = useI18n()
 const logger = createLogger('ThreatIntelligenceSettings')
 
-// State
+interface QuotaPeriod { limit: number; used: number | null; exhausted: boolean }
+interface ProviderStatus {
+  configured?: boolean
+  requests_per_minute?: number
+  remaining_requests?: number
+  quota?: { day?: QuotaPeriod; month?: QuotaPeriod; exhausted?: boolean } | null
+}
+
+const providers = [
+  {
+    id: 'virustotal',
+    titleKey: 'security.threatSettings.virusTotalIntegration',
+    descKey: 'security.threatSettings.virusTotalDesc',
+    keyUrl: 'https://www.virustotal.com/gui/my-apikey'
+  },
+  {
+    id: 'urlvoid',
+    titleKey: 'security.threatSettings.urlVoidIntegration',
+    descKey: 'security.threatSettings.urlVoidDesc',
+    keyUrl: 'https://www.urlvoid.com/api/'
+  }
+] as const
+type ProviderId = (typeof providers)[number]['id']
+
 const loading = ref(false)
-const showVtKey = ref(false)
-const showUvKey = ref(false)
-const virusTotalApiKey = ref('')
-const urlVoidApiKey = ref('')
+const loaded = ref(false) // true only once both requests returned; values shown are never defaults
+const loadFailed = ref(false)
 
 const status = reactive({
   any_service_configured: false,
-  virustotal: null as Record<string, unknown> | null,
-  urlvoid: null as Record<string, unknown> | null,
+  virustotal: null as ProviderStatus | null,
+  urlvoid: null as ProviderStatus | null,
   cache_stats: null as Record<string, unknown> | null
 })
 
-const domainSettings = reactive({
-  requireHttps: true,
-  checkDns: true,
-  maxRedirects: 5
-})
+const domainSettings = reactive({ requireHttps: true, checkDns: true, maxRedirects: 5 })
 
-// Methods
+function limitsOf(id: ProviderId): ProviderStatus | null {
+  return status[id]
+}
+
+function isConfigured(id: ProviderId): boolean {
+  return Boolean(status[id]?.configured)
+}
+
+function quotaOf(id: ProviderId) {
+  return status[id]?.quota ?? null
+}
+
+function flagText(value: boolean): string {
+  return value ? t('security.threatSettings.enabledValue') : t('security.threatSettings.disabledValue')
+}
+
+function quotaText(period: QuotaPeriod): string {
+  if (period.used === null) return t('security.threatSettings.quotaUnknown', { limit: period.limit })
+  return t('security.threatSettings.quotaUsed', { used: period.used, limit: period.limit })
+}
+
+function quotaPeriods(id: ProviderId) {
+  const quota = quotaOf(id)
+  const rows = [
+    { id: 'day', labelKey: 'security.threatSettings.quotaDaily', period: quota?.day },
+    { id: 'month', labelKey: 'security.threatSettings.quotaMonthly', period: quota?.month }
+  ]
+  return rows.flatMap((r) => (r.period ? [{ id: r.id, labelKey: r.labelKey, text: quotaText(r.period) }] : []))
+}
+
+function applyStatus(data: Record<string, unknown>) {
+  status.any_service_configured = data.any_service_configured as boolean
+  status.virustotal = data.virustotal as ProviderStatus | null
+  status.urlvoid = data.urlvoid as ProviderStatus | null
+  status.cache_stats = data.cache_stats as Record<string, unknown> | null
+}
+
+function applyDomainStats(data: Record<string, unknown>) {
+  const stats = (data.stats as Record<string, unknown>) || {}
+  const settings = (stats.settings as Record<string, unknown>) || {}
+  domainSettings.requireHttps = (settings.require_https as boolean) ?? true
+  domainSettings.checkDns = (settings.check_dns as boolean) ?? true
+  domainSettings.maxRedirects = (settings.max_redirects as number) ?? 5
+}
+
 async function refreshStatus() {
   loading.value = true
   try {
@@ -243,58 +247,22 @@ async function refreshStatus() {
       apiClient.get(`${getApiBase()}/security/threat-intel/status`),
       apiClient.get(`${getApiBase()}/security/domain-security/stats`)
     ])
-
     const statusData = (statusResponse as { data?: Record<string, unknown> }).data
-    if (statusData) {
-      status.any_service_configured = statusData.any_service_configured as boolean
-      status.virustotal = statusData.virustotal as Record<string, unknown> | null
-      status.urlvoid = statusData.urlvoid as Record<string, unknown> | null
-      status.cache_stats = statusData.cache_stats as Record<string, unknown> | null
-    }
-
     const statsData = (statsResponse as { data?: Record<string, unknown> }).data
-    if (statsData?.success) {
-      const stats = (statsData.stats as Record<string, unknown>) || {}
-      const settings = (stats.settings as Record<string, unknown>) || {}
-      domainSettings.requireHttps = (settings.require_https as boolean) ?? true
-      domainSettings.checkDns = (settings.check_dns as boolean) ?? true
-      domainSettings.maxRedirects = (settings.max_redirects as number) ?? 5
-    }
+    if (!statusData || !statsData?.success) throw new Error('threat intel status response was empty')
+    applyStatus(statusData)
+    applyDomainStats(statsData)
+    loaded.value = true
+    loadFailed.value = false
   } catch (error) {
     logger.error('Failed to fetch threat intel status', error)
+    loaded.value = false
+    loadFailed.value = true
   } finally {
     loading.value = false
   }
 }
 
-async function saveSettings() {
-  loading.value = true
-  try {
-    // Note: API key changes require updating environment variables
-    // This is just for domain settings
-    logger.info('Settings saved (domain settings only - API keys require env vars)')
-    await refreshStatus()
-  } catch (error) {
-    logger.error('Failed to save settings', error)
-  } finally {
-    loading.value = false
-  }
-}
-
-async function clearCache() {
-  loading.value = true
-  try {
-    // Would need a backend endpoint for this
-    logger.info('Cache clear requested')
-    await refreshStatus()
-  } catch (error) {
-    logger.error('Failed to clear cache', error)
-  } finally {
-    loading.value = false
-  }
-}
-
-// Lifecycle
 onMounted(() => {
   refreshStatus()
 })
@@ -383,24 +351,6 @@ onMounted(() => {
   margin: var(--spacing-0);
 }
 
-.service-badge {
-  padding: var(--spacing-1) var(--spacing-2);
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  text-transform: uppercase;
-}
-
-.service-badge.configured {
-  background: var(--color-success-bg);
-  color: var(--color-success);
-}
-
-.service-badge.not-configured {
-  background: var(--color-error-bg);
-  color: var(--color-error);
-}
-
 .external-link {
   font-size: var(--text-sm);
   color: var(--text-link);
@@ -423,76 +373,19 @@ onMounted(() => {
   line-height: var(--leading-normal);
 }
 
-/* Form Elements */
-.form-group {
-  margin-bottom: var(--spacing-4);
-}
-
-.form-group label {
-  display: block;
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  color: var(--text-secondary);
-  margin-bottom: var(--spacing-2);
-}
-
-.input-group {
-  display: flex;
-  gap: var(--spacing-2);
-}
-
-.form-input {
-  flex: 1;
-  padding: var(--spacing-2) var(--spacing-3);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-  font-family: var(--font-mono);
-  background: var(--bg-input);
-  color: var(--text-primary);
-}
-
-.form-input:focus {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus);
-}
-.form-input:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-
-.form-input-small {
-  width: 80px;
-  padding: var(--spacing-1-5) var(--spacing-2);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-  background: var(--bg-input);
-  color: var(--text-primary);
-}
-
-.form-hint {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  margin: var(--spacing-2) 0 0;
-}
-
-.form-hint code {
-  background: var(--bg-tertiary);
-  padding: var(--spacing-0-5) var(--spacing-1-5);
-  border-radius: var(--radius-default);
-  font-family: var(--font-mono);
-}
-
 /* Service Stats */
 .service-stats,
 .cache-stats {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--spacing-8);
   padding: var(--spacing-3);
   background: var(--bg-secondary);
   border-radius: var(--radius-md);
+  margin-bottom: var(--spacing-4);
+}
+
+.quota-alert {
   margin-bottom: var(--spacing-4);
 }
 
@@ -524,26 +417,6 @@ onMounted(() => {
   gap: var(--spacing-4);
 }
 
-.setting-row label {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.setting-row input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--color-primary);
-}
-
-.setting-hint {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-
 /* Info Box */
 .info-box {
   display: flex;
@@ -571,25 +444,6 @@ onMounted(() => {
   color: var(--text-secondary);
   margin: 0 0 var(--spacing-2);
   line-height: var(--leading-normal);
-}
-
-.info-content code {
-  background: var(--color-info-bg-hover);
-  padding: var(--spacing-0-5) var(--spacing-1-5);
-  border-radius: var(--radius-default);
-  font-size: var(--text-xs);
-  font-family: var(--font-mono);
-}
-
-.code-block {
-  background: var(--code-bg);
-  color: var(--code-text);
-  padding: var(--spacing-3);
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-  font-family: var(--font-mono);
-  overflow-x: auto;
-  margin: var(--spacing-2) 0;
 }
 
 /* Actions */
