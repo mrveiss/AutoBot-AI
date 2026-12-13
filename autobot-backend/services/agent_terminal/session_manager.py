@@ -37,6 +37,7 @@ from .session_state import (
     session_is_closed,
     session_key,
 )
+from .session_workspace import stamp_workspace
 
 logger = get_logger(__name__)
 
@@ -65,7 +66,7 @@ class SessionManager:
         self.sessions: Dict[str, AgentTerminalSession] = {}
         self._sessions_lock = asyncio.Lock()  # Protect concurrent session access
 
-    def _create_or_reuse_pty_session(self, pty_session_id: str, session_id: str) -> str | None:
+    def _create_or_reuse_pty_session(self, pty_session_id: str, session_id: str, workspace_dir: str) -> str | None:
         """
         Create a new PTY session or reuse an existing alive one.
 
@@ -74,11 +75,11 @@ class SessionManager:
         Args:
             pty_session_id: Desired PTY session ID
             session_id: Agent session ID for logging
+            workspace_dir: The chat's company workspace the shell starts in (#23105)
 
         Returns:
             PTY session ID if successful, None otherwise
         """
-        from constants.path_constants import PATH
         from services.simple_pty import simple_pty_manager
 
         existing_pty = simple_pty_manager.get_session(pty_session_id)
@@ -90,7 +91,7 @@ class SessionManager:
                 )
                 simple_pty_manager.close_session(pty_session_id)
 
-            pty = simple_pty_manager.create_session(pty_session_id, initial_cwd=str(PATH.PROJECT_ROOT), pipefail=True)
+            pty = simple_pty_manager.create_session(pty_session_id, initial_cwd=workspace_dir, pipefail=True)
             if pty:
                 logger.info(f"Created PTY session {pty_session_id} for agent terminal {session_id}")
                 return pty_session_id
@@ -137,22 +138,30 @@ class SessionManager:
         session_id: str,
         conversation_id: str | None,
         owner: str | None = None,
+        metadata: Metadata | None = None,
     ) -> str | None:
         """Helper for create_session. Ref: #1088.
 
-        Creates or reuses a PTY session and registers it for WebSocket logging.
+        Creates or reuses a PTY session in the chat's company workspace (#23105) and registers it for WebSocket
+        logging. With no workspace, no PTY is created and ``metadata`` carries the stated reason.
 
         Args:
             session_id: Agent session ID
             conversation_id: Optional conversation ID for logging linkage
             owner: Authenticated creator's username (#14989/#14960)
+            metadata: The session's metadata; the resolved workspace or the refusal reason is written into it
 
         Returns:
             PTY session ID if successful, None otherwise
         """
         try:
+            workspace_dir = await stamp_workspace(
+                self.chat_history_manager, conversation_id, metadata if metadata is not None else {}
+            )
+            if workspace_dir is None:
+                return None
             desired_pty_id = conversation_id or session_id
-            pty_session_id = self._create_or_reuse_pty_session(desired_pty_id, session_id)
+            pty_session_id = self._create_or_reuse_pty_session(desired_pty_id, session_id, workspace_dir)
             if pty_session_id and conversation_id:
                 self._register_pty_with_terminal_manager(pty_session_id, conversation_id, owner)
             return pty_session_id
@@ -195,7 +204,8 @@ class SessionManager:
         """
         session_id = str(uuid.uuid4())
         owner = await self._owner_for(conversation_id, owner)
-        pty_session_id = await self._setup_pty_for_session(session_id, conversation_id, owner)
+        metadata = dict(metadata or {})
+        pty_session_id = await self._setup_pty_for_session(session_id, conversation_id, owner, metadata)
 
         session = AgentTerminalSession(
             session_id=session_id,
@@ -204,7 +214,7 @@ class SessionManager:
             conversation_id=conversation_id,
             tenant_id=tenant_id,
             host=host,
-            metadata=metadata or {},
+            metadata=metadata,
             pty_session_id=pty_session_id,
             owner=owner,  # #17053: the one record the REST ownership checks read
         )

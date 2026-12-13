@@ -132,6 +132,24 @@ async def lease_for_path(session: AsyncSession, path: str) -> Optional[LLCWorksp
     return result.scalars().first()
 
 
+async def company_workspace_path(
+    session: AsyncSession, company_id: UUID, now: Optional[datetime] = None
+) -> Optional[str]:
+    """The path of the company's most recently acquired live workspace lease, or None (#23105).
+
+    The one answer to "where does this company's work happen": a chat's agent commands run here rather than in
+    the installation root. A company with no live lease has no workspace, and the caller must refuse, not guess.
+    """
+    result = await session.execute(
+        live_lease_select(now)
+        .where(LLCWorkspaceLease.company_id == company_id)
+        .order_by(LLCWorkspaceLease.acquired_at.desc())
+        .limit(1)
+    )
+    lease = result.scalars().first()
+    return lease.path if lease else None
+
+
 async def acquire_lease(
     session: AsyncSession,
     *,
@@ -250,6 +268,7 @@ __all__ = [
     "WorkspaceCapacityExhausted",
     "WorkspaceLeaseHeld",
     "acquire_lease",
+    "company_workspace_path",
     "expired_lease_select",
     "lease_for_path",
     "live_lease_count",

@@ -21,7 +21,6 @@ import asyncio
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
-from constants.path_constants import PATH
 from constants.threshold_constants import TimingConstants
 
 # Names, not the module: this package is imported first by its own conftest, before `services.pty_command` is bound on
@@ -40,6 +39,7 @@ from services.pty_command import (  # noqa: F401
 from type_defs.common import Metadata
 
 from .models import AgentTerminalSession
+from .session_workspace import REFUSAL_KEY, WORKSPACE_KEY
 from .utils import is_interactive_command
 
 logger = get_logger(__name__)
@@ -167,9 +167,11 @@ class CommandExecutor:
         logger.warning(
             f"[PTY_WRITE] PTY session {session.pty_session_id} not alive (exists={pty is not None}), recreating..."
         )
-        new_pty = simple_pty_manager.create_session(
-            session.pty_session_id, initial_cwd=str(PATH.PROJECT_ROOT), pipefail=True
-        )
+        workspace_dir = session.metadata.get(WORKSPACE_KEY)
+        if not workspace_dir:
+            logger.error("Not recreating PTY session %s: the session has no company workspace", session.pty_session_id)
+            return None
+        new_pty = simple_pty_manager.create_session(session.pty_session_id, initial_cwd=workspace_dir, pipefail=True)
         if not new_pty:
             logger.error(f"Failed to recreate PTY session {session.pty_session_id}")
             return None
@@ -401,7 +403,7 @@ class CommandExecutor:
             pty = None
         start = pty.transcript_position() if pty else 0
         if pty is None or not pty.write_input(typed_input(typed, marker)):
-            return self._build_pty_error_result("Failed to write command to PTY")
+            return self._build_pty_error_result(session.metadata.get(REFUSAL_KEY) or "Failed to write command to PTY")
         return await self._collect_typed_result(session, command, typed, (pty, start, marker), timeout)
 
     async def _collect_typed_result(
