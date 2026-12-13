@@ -66,14 +66,12 @@ class CertificateStatus:
 # Issue #694: Centralized config consolidation
 def _get_vm_definitions() -> Dict[str, str]:
     """Get VM definitions from SSOT config with fallback."""
-    try:
-        from autobot_shared.ssot_config import get_config
+    from autobot_shared.ssot_config import VMConfig, get_config
 
+    try:
         return get_config().vm_definitions
     except Exception:
         # Fallback for standalone PKI tool usage - use SSOT defaults
-        from autobot_shared.ssot_config import VMConfig
-
         vm = VMConfig()
         return {
             "main-host": vm.main,
