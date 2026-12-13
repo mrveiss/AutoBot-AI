@@ -584,7 +584,7 @@ const {
   importTreeError,
   progressPercent,
   progressStatus,
-  progressState,
+  progressState, reportStatus,
   hasAnyResults,
   availableCategories,
   smellsForPanel, smellsExport, smellsStale, smellsError, smellsLoading, smellCategory, selectSmellCategory, loadSmellProblems, resetSmells,
@@ -748,7 +748,7 @@ const {
   rootPath,
   analyzing,
   progressPercent,
-  progressStatus,
+  progressStatus, reportStatus,
   selectedSource,
   withSourceId,
   sourceKey: () => sourceIdParam.value,
@@ -812,7 +812,7 @@ const { exportReport, exportSection } = useCodebaseExport({
     'hardcodes': hardcodeAnalysis as Ref<unknown>,
   },
   exportingReport,
-  progressStatus,
+  progressStatus, reportStatus,
   withSourceId,
   notify,
   t,
@@ -903,7 +903,7 @@ const runFullAnalysis = async () => {
   ])
   const succeeded = scanRunner.completedCount.value
   const total = scanRunner.totalCount.value
-  progressStatus.value = t('analytics.codebase.status.analysisComplete', { succeeded, total })
+  reportStatus(t('analytics.codebase.status.analysisComplete', { succeeded, total }), 'scansCompleted')
   if (scanRunner.failedCount.value > 0) {
     const failedNames = scanRunner.results.value
       .filter(r => r.status === 'failed')

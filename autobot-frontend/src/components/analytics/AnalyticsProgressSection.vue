@@ -190,18 +190,29 @@ defineEmits<{
   stop: []
 }>()
 
+const STATE_ICONS: Partial<Record<AnalyticsProgressState, string>> = {
+  panelsLoaded: 'check-circle',
+  indexingCompleted: 'check-circle',
+  scansCompleted: 'check-circle',
+  panelsPartial: 'times-circle',
+  panelsFailed: 'times-circle',
+  indexingFailed: 'times-circle',
+  indexingCancelled: 'times-circle',
+  exportFailed: 'times-circle',
+}
+
+const PANEL_STATES: AnalyticsProgressState[] = ['panelsLoaded', 'panelsPartial', 'panelsFailed']
+
 /** The icon comes from the state enum, never from substrings of the translated text (#23115). */
 function stateIcon(state: AnalyticsProgressState): string {
-  if (state === 'panelsLoaded') return 'check-circle'
-  if (state === 'panelsPartial' || state === 'panelsFailed') return 'times-circle'
-  return 'info-circle'
+  return STATE_ICONS[state] ?? 'info-circle'
 }
 
 /** The heading says what the line counts: panel loads after a scan, the indexing status otherwise. */
 const idleHeading = computed(() =>
-  props.progressState === 'idle'
-    ? t('analytics.codebase.progress.indexingStatus')
-    : t('analytics.codebase.progress.panelsStatus'),
+  PANEL_STATES.includes(props.progressState)
+    ? t('analytics.codebase.progress.panelsStatus')
+    : t('analytics.codebase.progress.indexingStatus'),
 )
 
 /** Get icon class for a job phase based on its status. */

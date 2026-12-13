@@ -3,11 +3,13 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 /**
- * What the analytics progress line reports (#23115): the page's own panel loads, never the indexing run.
+ * What the analytics progress line reports (#23115): the state of the last outcome, never parsed from its text.
  */
 import { ref, watch, type Ref } from 'vue'
 
-export type AnalyticsProgressState = 'idle' | 'panelsLoaded' | 'panelsPartial' | 'panelsFailed'
+export type AnalyticsProgressState =
+  | 'idle' | 'panelsLoaded' | 'panelsPartial' | 'panelsFailed'
+  | 'indexingCompleted' | 'indexingFailed' | 'indexingCancelled' | 'scansCompleted' | 'exportFailed'
 
 type Translate = (key: string, params?: Record<string, unknown>) => string
 
@@ -22,7 +24,8 @@ export function useAnalyticsProgressState(progressStatus: Ref<string>, t: Transl
   // Any other status text resets the state (sync, so the reporters below can set it right after their text).
   watch(progressStatus, () => { progressState.value = 'idle' }, { flush: 'sync' })
 
-  const report = (text: string, state: AnalyticsProgressState) => {
+  /** The one writer of a status line that carries an outcome: text and state are set together. */
+  const reportStatus = (text: string, state: AnalyticsProgressState) => {
     progressStatus.value = text
     progressState.value = state
   }
@@ -31,16 +34,16 @@ export function useAnalyticsProgressState(progressStatus: Ref<string>, t: Transl
     const failed = runner.failedCount.value
     const total = runner.totalCount.value
     if (failed > 0) {
-      report(t('analytics.codebase.status.loadPartialFailed', { failed, total }), 'panelsPartial')
+      reportStatus(t('analytics.codebase.status.loadPartialFailed', { failed, total }), 'panelsPartial')
       return
     }
     const loaded = runner.completedCount.value
-    report(t('analytics.codebase.status.panelsLoaded', { loaded, total }), 'panelsLoaded')
+    reportStatus(t('analytics.codebase.status.panelsLoaded', { loaded, total }), 'panelsLoaded')
   }
 
   function reportPanelLoadFailed(error: string): void {
-    report(t('analytics.codebase.status.loadFailed', { error }), 'panelsFailed')
+    reportStatus(t('analytics.codebase.status.loadFailed', { error }), 'panelsFailed')
   }
 
-  return { progressState, reportPanelLoads, reportPanelLoadFailed }
+  return { progressState, reportStatus, reportPanelLoads, reportPanelLoadFailed }
 }
