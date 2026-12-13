@@ -121,11 +121,7 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
   ruling one call site at a time. Consequence: `superadmin` is admitted because its entry is derived from
   admin's set (#19125, owner decision 2026-10-21: "Super admin is the highest form of admin") —
   grant or change it in `ROLE_PERMISSIONS`, not in the gate. `desktop_ws_role_gate_17054_test.py` asserts
-  both the table's answer and the socket's.
-- **The SLM console route** (`autobot-slm-backend/api/vnc_proxy.py`, `/ws/vnc/{credential_id}`, #22144) is gated
-  by an admin session plus `SERVICE_MANAGEMENT`; the backend service token is refused (4003); the JWT is accepted
-  only in the `bearer` subprotocol, never `?token=` (4001), so it stays out of the nginx access log; and the target
-  set is only the operator-registered VNC credentials, host and port read from their rows, never the request.
+  both the table's answer and the socket's. SLM console route (#22144): [`VNC_MCP_ARCHITECTURE.md`](VNC_MCP_ARCHITECTURE.md).
 
 ## 6. Memory graph / Graph-RAG ownership
 

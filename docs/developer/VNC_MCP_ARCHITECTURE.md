@@ -82,6 +82,8 @@ through its own origin, because its strict CSP (`connect-src 'self'`) blocks a d
   `NodeCredential` and `Node` rows (`services/vnc_proxy_target.py`), never from the request, so it is not an open relay.
 - The socket is authenticated first (`_authenticate_websocket_token`), then must be an admin session holding
   `service.management`, as the VNC credential routes require. An unknown, inactive or foreign id closes `4404`.
+  The backend service token is refused (`4003`). The JWT is accepted only in the `bearer` subprotocol, never
+  `?token=` (`4001`), so it stays out of the nginx access log.
 - The upstream connect passes `assert_egress_policy` (the credential origins are registered as internal origins)
   and refuses redirects. TLS to the node is verified unless `SLM_VERIFY_SSL=false`, as every SLM node call.
 - `vnc_credentials` returns this relative path as `websocket_url`, never the node address.
