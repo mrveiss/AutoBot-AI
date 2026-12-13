@@ -89,16 +89,17 @@ def predictor_for_root(scan_root: Path, factory: Callable[[str], Any]) -> Option
 
 def _problem_from(risk_assessment: Any) -> Optional[Dict]:
     """The scan finding for a high-risk assessment, else None."""
-    risk = risk_assessment.overall_risk
+    risk = risk_assessment.risk_score
     if risk < HIGH_RISK_THRESHOLD:
         return None
-    recommendations = risk_assessment.recommendations
+    tips = [risk_assessment.recommendation] if risk_assessment.recommendation else []
+    tips += risk_assessment.prevention_tips
     return {
         "type": "bug_prediction_high_risk",
         "severity": (Severity.HIGH if risk >= CRITICAL_RISK_THRESHOLD else Severity.MEDIUM).value,
         "line": 1,
         "description": (f"High bug risk score: {risk:.0f}/100. Risk level: {risk_assessment.risk_level.value}"),
-        "suggestion": "; ".join(recommendations[:3]) if recommendations else "Review code complexity",
+        "suggestion": "; ".join(tips[:3]) if tips else "Review code complexity",
     }
 
 

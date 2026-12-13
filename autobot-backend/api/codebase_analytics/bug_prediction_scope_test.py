@@ -6,12 +6,12 @@
 
 import logging
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from api.codebase_analytics import bug_prediction_scope as scope
 from autobot_shared.isolated_git import make_repo
+from code_intelligence.bug_predictor import FileRiskAssessment, RiskLevel
 
 
 @pytest.fixture(autouse=True)
@@ -34,10 +34,11 @@ class _Predictor:
         self.root = root
 
     def analyze_file(self, file_path: str):
-        return SimpleNamespace(
-            overall_risk=90,
-            recommendations=[f"built for {self.root}"],
-            risk_level=SimpleNamespace(value="critical"),
+        return FileRiskAssessment(
+            file_path=file_path,
+            risk_score=90,
+            risk_level=RiskLevel.CRITICAL,
+            recommendation=f"built for {self.root}",
         )
 
 
