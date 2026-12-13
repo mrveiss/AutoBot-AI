@@ -1,0 +1,14 @@
+# Background-task leak baseline (#23031). Shrink-only: entries are removed as leaks are fixed, never added.
+# Produced from the guard's terminal summary of the full-tree CI run (run 48716837393), sorted, one nodeid per line.
+autobot-backend/chat_workflow/conversation_history_cache_failure_21847_test.py::test_a_failed_invalidation_still_loads_the_durable_history
+autobot-backend/chat_workflow/conversation_history_cache_failure_21847_test.py::test_a_timed_out_cache_write_never_leaves_the_old_history_readable
+autobot-backend/initialization/mesh_brain_scheduler_wiring_12816_test.py::TestFlagGating::test_disabled_by_default_does_not_start
+autobot-backend/initialization/mesh_brain_scheduler_wiring_12816_test.py::TestFlagGating::test_enabled_starts_the_scheduler
+autobot-backend/initialization/mesh_brain_scheduler_wiring_12816_test.py::TestFlagGating::test_startup_failure_is_non_fatal
+autobot-backend/llc/tests/test_approval_enforcement_8214.py::test_sprint_close_approval_runs_the_close_flow
+autobot-backend/metrics/metrics_system_e2e_test.py::test_system_monitoring
+autobot-backend/services/agent_terminal/pending_claim_20059_test.py::test_a_failed_queue_write_releases_the_slot
+autobot-backend/services/knowledge/code_indexer_test.py::test_index_code_accepts_project_root_itself
+autobot-backend/services/knowledge/code_indexer_test.py::test_index_code_accepts_subdir_of_project_root
+autobot-backend/tests/test_container_pool.py::TestWarmContainerPool::test_acquire_returns_warm_container
+autobot-backend/tests/unit/chat_workflow/test_chat_command_hold_19950.py::test_a_turn_cancelled_during_the_queue_write_does_not_strand_the_session

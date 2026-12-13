@@ -84,8 +84,39 @@ async def test_terminate_stores_principal_id_not_username(harness):
     assert audits[0]["action"] == action_name(AuditAction.AGENT_TERMINATE)
 
 
-def test_actor_falls_back_to_username_without_principal_claim():
-    assert heartbeat._actor_id({"username": "svc"}) == "svc"
+def test_actor_is_an_admitted_service_name_and_refuses_a_bare_username_21368():
+    """#21368: no ``or "unknown"`` / username fallback; a service is named, an identity-less caller is a 401."""
+    assert heartbeat._actor_id({"username": "service:slm", "service": True}) == "service:slm"
+    for bare in ({"username": "svc"}, {"username": "dev-user", "role": "admin"}):
+        with pytest.raises(HTTPException) as refused:
+            heartbeat._actor_id(bare)
+        assert refused.value.status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["pause", "resume", "terminate"])
+async def test_a_caller_with_no_principal_is_refused_and_nothing_is_stored_21368(harness, route):
+    audits, session, scheduler, install = harness
+    state = _state(HeartbeatStatus.PAUSED if route == "resume" else HeartbeatStatus.ACTIVE, paused_by="principal-1")
+    before = dict(vars(state))
+    install(state)
+    bodies = {"pause": AgentPauseRequest(), "resume": AgentResumeRequest(), "terminate": AgentTerminateRequest()}
+    with pytest.raises(HTTPException) as refused:
+        await getattr(heartbeat, f"{route}_agent")("a1", bodies[route], session, scheduler, SCOPE, {"username": "x"})
+    assert refused.value.status_code == 401
+    assert vars(state) == before
+    assert audits == []
+
+
+@pytest.mark.asyncio
+async def test_an_admitted_service_pauses_under_its_service_name_21368(harness):
+    audits, session, scheduler, install = harness
+    state = _state(HeartbeatStatus.ACTIVE)
+    install(state)
+    svc = {"username": "service:slm", "role": "service", "service": True}
+    await heartbeat.pause_agent("a1", AgentPauseRequest(reason="r"), session, scheduler, SCOPE, svc)
+    assert state.paused_by == "service:slm"
+    assert audits[0]["user_id"] == "service:slm"
 
 
 @pytest.mark.asyncio
