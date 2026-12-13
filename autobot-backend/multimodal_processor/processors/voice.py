@@ -21,7 +21,7 @@ from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from config import get_config_section
-from llm_shared.torch_loader import lazy_torch
+from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
 from media.audio.decode import decode_audio_bytes, decode_audio_bytes_async
 from media.audio.pipeline import get_whisper_pipeline, transcribe_array, whisper_device, whisper_loadable
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
@@ -49,19 +49,13 @@ def _get_torch():
     return lazy_torch()
 
 
-# Import models for audio processing
-try:
-    import librosa
-    from transformers import (
-        Wav2Vec2ForCTC,
-        Wav2Vec2Processor,
-    )
-
-    AUDIO_MODELS_AVAILABLE = True
-except ImportError:
-    AUDIO_MODELS_AVAILABLE = False
-    logger = get_logger(__name__)
-    logger.warning("Audio models not available. Install with: pip install transformers librosa")
+# Audio models, resolved on first use: importing transformers here pulled torch in at module import time (#22946).
+librosa = LazyAttr("librosa")
+Wav2Vec2ForCTC = LazyAttr("transformers", "Wav2Vec2ForCTC")
+Wav2Vec2Processor = LazyAttr("transformers", "Wav2Vec2Processor")
+AUDIO_MODELS_AVAILABLE = modules_available("transformers", "librosa")
+if not AUDIO_MODELS_AVAILABLE:
+    get_logger(__name__).warning("Audio models not available. Install with: pip install transformers librosa")
 
 logger = get_logger(__name__)
 
