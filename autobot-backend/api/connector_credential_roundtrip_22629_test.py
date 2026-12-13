@@ -404,3 +404,62 @@ async def test_a_non_blank_nested_credential_on_a_type_without_a_store_is_still_
     stored = {"source_config": {"password": "old"}}  # pragma: allowlist secret
     cfg, request, _ = await _apply("external_adapter", stored, sent, None)
     assert request.config["source_config"]["password"] == "rotated-by-hand"  # pragma: allowlist secret
+
+
+# --------------------------------------------------------------------------------------------------
+# The instance-host check refuses BEFORE the store is written; empty containers keep; 0/False are values
+# --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("secret_id", ["s1", None], ids=["rotate", "create"])
+async def test_a_credential_change_with_a_refused_host_leaves_the_store_and_record_untouched(secret_id):
+    from fastapi import HTTPException
+
+    from api import knowledge_connectors as mod
+    from knowledge.connectors.models import ConnectorConfig
+    from knowledge.schemas.connectors import UpdateConnectorRequest
+
+    stored = {"gitlab_url": "https://gl.example.org"}
+    cfg = ConnectorConfig(connector_id="c1", connector_type="gitlab", name="n", config=copy.deepcopy(stored))
+    cfg.secret_id, cfg.owner_id = secret_id, "u1"
+    request = UpdateConnectorRequest(config={"gitlab_url": "http://127.0.0.1:9", "key": "new-key"})
+    store = _Store()
+
+    async def load(_connector_id):
+        return cfg
+
+    with (
+        patch.object(cav, "get_credential_store", return_value=store),
+        patch.object(mod, "_load_connector", load),
+        patch("knowledge.connectors.base.instance_host_egress", return_value=False),
+    ):
+        with pytest.raises(HTTPException) as err:
+            await mod.update_connector("c1", request)
+    assert err.value.status_code == 422 and "gitlab_url" in err.value.detail
+    assert store.saved == {} and cfg.secret_id == secret_id and cfg.auth_type is None and cfg.config == stored
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("empty", [{}, []], ids=["dict", "list"])
+async def test_an_empty_container_under_a_credential_name_keeps_the_stored_value(empty):
+    stored = {"extra_service_token": "kept-value"}  # pragma: allowlist secret
+    cfg, request, _ = await _apply("external_adapter", stored, {"extra_service_token": empty}, None)
+    assert request.config == stored
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [0, False], ids=["zero", "false"])
+async def test_zero_and_false_under_a_credential_name_are_values_not_blanks(value):
+    stored = {"extra_service_token": "kept-value"}  # pragma: allowlist secret
+    cfg, request, _ = await _apply("external_adapter", stored, {"extra_service_token": value}, None)
+    assert request.config == {"extra_service_token": value}
+
+
+@pytest.mark.asyncio
+async def test_the_shape_refusal_message_fits_lists_and_objects():
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as err:
+        await _apply("external_adapter", {"source_config": {"password": "p"}}, {"source_config": "flat"}, None)
+    assert "list or object" in err.value.detail and "reshaping its list" not in err.value.detail

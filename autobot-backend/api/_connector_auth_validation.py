@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+import copy
+from typing import Any, Awaitable, Callable
 
 from fastapi import HTTPException
 
@@ -75,14 +76,19 @@ def _holds_credential(value: Any, matches: Callable[[Any], bool]) -> bool:
 
 
 def _is_blank(value: Any) -> bool:
-    """None, or a string with nothing but whitespace: "keep the current value", never "erase it"."""
+    """None, whitespace, or an empty container: "keep the current value", never "erase it". 0 and False are values."""
+    if isinstance(value, (dict, list)):
+        return not value
     return value is None or (isinstance(value, str) and not value.strip())
 
 
 def _refuse_reshape() -> HTTPException:
     return HTTPException(
         status_code=422,
-        detail="This config change would drop or move a stored credential; re-enter it instead of reshaping its list",
+        detail=(
+            "This config change would drop or move a stored credential; "
+            "re-enter it instead of changing the shape of the list or object that holds it"
+        ),
     )
 
 
@@ -189,14 +195,18 @@ async def _save_credentials(cfg: Any, auth_cls: type, new_creds: dict, owner_id:
     cfg.auth_type = cfg.auth_type or auth_cls.__name__
 
 
-async def apply_credential_update(cfg: Any, request: Any) -> None:
+async def apply_credential_update(
+    cfg: Any, request: Any, check_candidate: Callable[[Any], Awaitable[None]] | None = None
+) -> None:
     """Route the credential fields of an update into the credential store, never into the stored config (#22629).
 
     A blank or null value means "keep the current credential", at every depth. A new value is validated against
     the auth schema, then rotates the stored secret or, for a record with none yet, creates it. Every other stored
     credential-named key, at any depth, is carried into the new config when the request omits or blanks it: the
     served config hides them, so an edit that round-trips it must not delete them. Everything that can refuse
-    the update runs BEFORE the store is touched, so a refused update leaves no rotated or orphaned secret.
+    the update runs BEFORE the store is touched, so a refused update leaves no rotated or orphaned secret:
+    *check_candidate* (the caller's own checks, e.g. the instance-host egress check) sees a copy of the record
+    carrying the merged config and may raise.
     """
     if request.config is None:
         return
@@ -207,6 +217,10 @@ async def apply_credential_update(cfg: Any, request: Any) -> None:
     canon = {name.lower(): name for name in sensitive}
     rest, new_creds = _split_request(request.config, matches, canon) if schema_backed else (dict(request.config), {})
     merged = _carry_credentials(cfg.config or {}, rest, matches, frozenset(k.lower() for k in new_creds))
+    if check_candidate is not None:
+        candidate = copy.copy(cfg)
+        candidate.config = merged
+        await check_candidate(candidate)
     if new_creds:
         errors = validate_config_against_schema(auth_cls, {**rest, **new_creds})
         if errors:
