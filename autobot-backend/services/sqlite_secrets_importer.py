@@ -29,7 +29,6 @@ import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +36,7 @@ from autobot_shared.secrets_envelope import derive_vault_key, seal, wrap_dek
 from autobot_shared.secrets_vault import VaultKind, VaultRef
 from models.secret import Secret
 from models.secret_grant import SecretGrant
+from services.legacy_secrets_migrator import existing_markers
 
 if TYPE_CHECKING:  # typing only — avoid a hard cryptography import at module load
     from cryptography.fernet import Fernet, MultiFernet
@@ -70,9 +70,7 @@ def _read_active_rows(sqlite_path: str) -> list[dict]:
 
 async def _existing_markers(session: AsyncSession) -> set[str]:
     """Source ids already imported (so a re-run is idempotent)."""
-    marker = Secret.extra_data[_MARKER].astext
-    rows = (await session.execute(select(marker).where(marker.isnot(None)))).scalars().all()
-    return {r for r in rows if r}
+    return await existing_markers(session, _MARKER)
 
 
 def _build_secret_grant(row: dict, plaintext: bytes, owner: uuid.UUID, root_key: bytes) -> tuple[Secret, SecretGrant]:

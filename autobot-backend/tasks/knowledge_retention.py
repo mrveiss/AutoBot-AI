@@ -20,6 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import is_fact_key, is_retention_exempt, retention_exemption_rules
 from services.audit.audit import AuditCategory
 from tasks.retention_audit import emit_deletion_audit
@@ -30,6 +31,17 @@ logger = get_logger(__name__)
 _KB_RETENTION_DAYS = ssot_config.kb_retention_days
 
 _FACT_PATTERN = "fact:*"
+
+
+class KBRetentionRunFailed(RuntimeError):
+    """A retention run ended with ``errors > 0``; ``result`` holds the run counts (#22352)."""
+
+    def __init__(self, result: Dict[str, int]):
+        super().__init__(result)  # args == (result,) so Celery/pickle rebuilds via cls(result)
+        self.result = result
+
+    def __str__(self) -> str:
+        return f"KB retention run failed: {self.result}"
 
 
 def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[str, int]], int]:
@@ -67,6 +79,24 @@ def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[s
         if cursor == 0:
             break
     return candidates, skipped
+
+
+async def _delete_expired_fact(kb, fact_id: str, age_days: int, retention_days: int) -> str:
+    """``deleted``, ``skipped`` (already gone: idempotent) or ``error``.
+
+    ``error`` keeps the fact, e.g. when its vector delete failed (#21261).
+    """
+    result = await kb.delete_fact(fact_id, _skip_bm25_refresh=True)
+    if result.get("status") == "success":
+        emit_deletion_audit(
+            fact_id, "kb_entry", {"age_days": age_days, "retention_days": retention_days}, AuditCategory.KNOWLEDGE
+        )
+        logger.debug("Deleted KB fact %s (age=%dd)", fact_id, age_days)
+        return "deleted"
+    if result.get("message") == FACT_NOT_FOUND:
+        return "skipped"
+    logger.warning("KB retention could not delete fact %s: %s", fact_id, result.get("message"))
+    return "error"
 
 
 async def _async_cleanup_expired_kb_entries(retention_days: int, dry_run: bool = False) -> Dict[str, int]:
@@ -115,19 +145,10 @@ async def _async_cleanup_expired_kb_entries(retention_days: int, dry_run: bool =
                 logger.info("[DRY RUN] Would delete KB fact %s (age=%dd)", fact_id, age_days)
                 deleted_entries += 1
             else:
-                result = await kb.delete_fact(fact_id, _skip_bm25_refresh=True)
-                if result.get("status") == "success":
-                    emit_deletion_audit(
-                        fact_id,
-                        "kb_entry",
-                        {"age_days": age_days, "retention_days": retention_days},
-                        AuditCategory.KNOWLEDGE,
-                    )
-                    deleted_entries += 1
-                    logger.debug("Deleted KB fact %s (age=%dd)", fact_id, age_days)
-                else:
-                    # Already deleted or not found — idempotent
-                    skipped += 1
+                outcome = await _delete_expired_fact(kb, fact_id, age_days, retention_days)
+                deleted_entries += outcome == "deleted"
+                skipped += outcome == "skipped"
+                errors += outcome == "error"
         except Exception as exc:
             errors += 1
             logger.error("Error deleting KB fact %s: %s", fact_id, exc)
@@ -159,4 +180,8 @@ def cleanup_expired_kb_entries(self, retention_days: int = None, dry_run: bool =
     """
     if retention_days is None:
         retention_days = _KB_RETENTION_DAYS
-    return run_in_worker_loop(_async_cleanup_expired_kb_entries(retention_days, dry_run))
+    result = run_in_worker_loop(_async_cleanup_expired_kb_entries(retention_days, dry_run))
+    if result.get("errors", 0) > 0:
+        # Raising lets Celery record FAILURE (as analytics_tasks does); the counts ride in the exception (#22352).
+        raise KBRetentionRunFailed(result)
+    return result

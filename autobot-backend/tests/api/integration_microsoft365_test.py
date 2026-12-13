@@ -13,8 +13,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api import integration_microsoft365 as m365
-from integrations.base import IntegrationHealth, IntegrationStatus
+from integrations.base import IntegrationConfig, IntegrationHealth, IntegrationStatus
+from integrations.microsoft365_integration import Microsoft365Integration
 from knowledge.connectors import oauth_flow
+from services.gateway.egress_governor import EgressVerdict, egress_governor
 
 PREFIX = "/integrations/microsoft365"
 
@@ -136,11 +138,33 @@ def test_send_email(admin, integration):
 
 
 def test_send_email_denied_by_egress_policy(admin, integration):
-    verdict = MagicMock(allowed=False)
-    with patch.object(m365.egress_governor, "gate", new=AsyncMock(return_value=verdict)):
+    """#21867: the integration gates the send; the route turns its denial into a 403."""
+    integration.execute_action.return_value = {"ok": False, "error": "egress_denied", "reason": "denied by approver"}
+    resp = admin.post(f"{PREFIX}/messages", json={"to": ["a@example.invalid"], "subject": "s", "body": "b"})
+    assert resp.status_code == 403 and "denied by approver" not in resp.text
+
+
+@pytest.fixture
+def real_integration(admin, integration):
+    """The REAL integration behind the route, with only the Graph transport stubbed."""
+    config = IntegrationConfig(name="m365", provider="microsoft365", token="t", base_url="https://graph.invalid/v1.0")
+    real = Microsoft365Integration(config)
+    real._make_graph_request = AsyncMock(return_value={"status_code": 202})
+    integration.cls.return_value = real
+    return real
+
+
+@pytest.mark.parametrize("allowed,status_code", [(True, 200), (False, 403)])
+def test_send_email_is_evaluated_exactly_once_through_the_route(admin, real_integration, allowed, status_code):
+    """#21867: the real integration crosses the governor once per send; a denial is a 403 and sends nothing."""
+    verdict = EgressVerdict(allowed=allowed, reason="r", rule="approver")
+    with patch.object(egress_governor, "evaluate", new=AsyncMock(return_value=verdict)) as evaluate:
         resp = admin.post(f"{PREFIX}/messages", json={"to": ["a@example.invalid"], "subject": "s", "body": "b"})
-    assert resp.status_code == 403
-    integration.execute_action.assert_not_awaited()
+
+    assert resp.status_code == status_code
+    assert evaluate.await_count == 1
+    assert evaluate.await_args.kwargs["platform"] == "microsoft365"
+    assert real_integration._make_graph_request.await_count == (1 if allowed else 0)
 
 
 def test_health(admin, integration):

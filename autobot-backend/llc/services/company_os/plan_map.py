@@ -65,6 +65,11 @@ def _prune_to_steps(plan: CompanyWorkflowPlan) -> None:
         s.model_copy(update={"lane_key": lane_of[s.step_key]}) for s in plan.sub_steps if s.step_key in lane_of
     ]
     plan.edge_cases = [c for c in plan.edge_cases if c.step_key in lane_of]
+    trim_policies_to_sub_steps(plan)
+
+
+def trim_policies_to_sub_steps(plan: CompanyWorkflowPlan) -> None:
+    """Drop from every approval policy the sub-steps the plan no longer has."""
     kept = {s.key for s in plan.sub_steps}
     plan.approval_policies = [
         p.model_copy(update={"sub_step_keys": [k for k in p.sub_step_keys if k in kept]})

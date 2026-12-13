@@ -28,39 +28,33 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.missing_dep import MissingDep as _MissingDep
 from knowledge.backends import BaseClient, BaseCollection
 from knowledge.backends.where_filter import matches_where
 from knowledge.hnsw_prefetch import attach_prefetcher
+from llm_shared.torch_loader import LazyAttr, modules_available
 from utils.async_initializable import AsyncInitializable
 
 # FAISS and ChromaDB are imported as whole-module objects (faiss.IndexFlatL2(),
 # faiss.StandardGpuResources(), etc.) so optional_import() — which extracts
 # individual symbols — cannot replace these blocks without refactoring all
 # 15+ call sites.  MissingDep is applied at the module level below instead.
-# FAISS import with graceful fallback
-try:
-    import faiss
+# faiss and chromadb resolve on first use through the shared loader: a failed first import is recorded once
+# and never re-run by a second importer (#22946). Availability is a find_spec answer, not an import.
+faiss = LazyAttr("faiss")
+chromadb = LazyAttr("chromadb")
+FAISS_AVAILABLE = modules_available("faiss")
+CHROMADB_AVAILABLE = modules_available("chromadb")
 
-    if hasattr(faiss, "StandardGpuResources"):
-        FAISS_GPU_AVAILABLE = True
-        FAISS_AVAILABLE = True
-    else:
-        FAISS_GPU_AVAILABLE = False
-        FAISS_AVAILABLE = True
-except ImportError as _e:
-    FAISS_AVAILABLE = False
-    FAISS_GPU_AVAILABLE = False
-    faiss = _MissingDep("faiss", _e)  # type: ignore[assignment]
 
-# ChromaDB import
-try:
-    import chromadb
+def faiss_gpu_available() -> bool:
+    """True when the installed faiss build exposes ``StandardGpuResources`` (imports faiss on first call)."""
+    if not FAISS_AVAILABLE:
+        return False
+    try:
+        return hasattr(faiss._resolve(), "StandardGpuResources")
+    except ImportError:
+        return False
 
-    CHROMADB_AVAILABLE = True
-except ImportError as _e:
-    CHROMADB_AVAILABLE = False
-    chromadb = _MissingDep("chromadb", _e)  # type: ignore[assignment]
 
 logger = get_logger(__name__)
 
@@ -172,11 +166,11 @@ class GPUVectorIndex:
             async with self._lock:
                 # Check for WSL environment - GPU operations can hang in WSL
                 is_wsl = self._detect_wsl()
-                use_gpu = self.config.use_gpu and FAISS_GPU_AVAILABLE and not is_wsl
+                use_gpu = self.config.use_gpu and faiss_gpu_available() and not is_wsl
 
                 if is_wsl and self.config.use_gpu:
                     logger.info("WSL environment detected - using CPU mode " "(GPU operations may hang in WSL)")
-                elif self.config.use_gpu and not FAISS_GPU_AVAILABLE and not is_wsl:
+                elif self.config.use_gpu and not faiss_gpu_available() and not is_wsl:
                     # #15163: distinguish "no GPU present" (use_gpu was never
                     # set, or _initialize_gpu_index below fails and says so)
                     # from this case -- GPU requested, but the installed
@@ -694,7 +688,7 @@ class GPUVectorIndex:
         """
         cpu_index = await asyncio.to_thread(faiss.read_index, str(load_dir / "index.faiss"))
 
-        if self.config.use_gpu and FAISS_GPU_AVAILABLE:
+        if self.config.use_gpu and faiss_gpu_available():
             self.gpu_resources = faiss.StandardGpuResources()
             self.index = faiss.index_cpu_to_gpu(self.gpu_resources, self.config.gpu_device, cpu_index)
             self.backend = SearchBackend.FAISS_GPU
@@ -775,7 +769,7 @@ class GPUVectorIndex:
             "total_vectors": self.index.ntotal if self.index else 0,
             "embedding_dim": self.config.embedding_dim,
             "is_trained": self.is_trained,
-            "gpu_available": FAISS_GPU_AVAILABLE,
+            "gpu_available": faiss_gpu_available(),
             "faiss_available": FAISS_AVAILABLE,
         }
 
@@ -1214,7 +1208,7 @@ __all__ = [
     "SearchBackend",
     "get_hybrid_vector_search",
     "FAISS_AVAILABLE",
-    "FAISS_GPU_AVAILABLE",
+    "faiss_gpu_available",
 ]
 
 # ---------------------------------------------------------------------------
