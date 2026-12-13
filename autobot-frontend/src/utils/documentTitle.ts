@@ -3,12 +3,25 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
+import { watch } from 'vue'
 import i18n from '@/i18n'
+
+let currentPageTitle = ''
+
+function renderTitle(): void {
+  if (!currentPageTitle) return
+  document.title = `${currentPageTitle} - ${i18n.global.t('common.appName')}`
+}
+
+// The router's first navigation can run before initI18n() has loaded the locale messages, so the
+// title is re-rendered whenever the loaded locales or the active locale change (#23102).
+watch(() => [i18n.global.locale.value, i18n.global.availableLocales.join(',')], renderTitle)
 
 /**
  * Set the browser tab title to "<page> - <product name>" (#19982).
  * The product name comes from the `common.appName` locale key, never a literal.
  */
 export function setDocumentTitle(pageTitle: string): void {
-  document.title = `${pageTitle} - ${i18n.global.t('common.appName')}`
+  currentPageTitle = pageTitle
+  renderTitle()
 }
