@@ -295,7 +295,7 @@ class AnthropicProvider(BaseProvider):
             )
         new_client = self._new_client(api_key=api_key)  # built first: a raise leaves the old client usable
         old_client, self._client, self._client_key = self._client, new_client, api_key
-        retire_client(old_client)
+        retire_client(self, old_client)
         return new_client
 
     def _new_client(self, **credential: str):

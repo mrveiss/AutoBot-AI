@@ -40,7 +40,6 @@ def test_a_failed_rebuild_leaves_the_old_client_open_and_the_next_call_gets_a_wo
     provider = _provider(monkeypatch)
     first = provider._ensure_client()
     monkeypatch.delitem(vault_mod._hydrated_keys, "GROQ_API_KEY")
-    monkeypatch.setattr("services.vault_bound_key.resolve_vault_bound", lambda *a, **k: "")
     monkeypatch.setattr("llm_shared.providers.groq.resolve_provider_key", lambda *a, **k: "")
     with pytest.raises(ValueError):
         provider._ensure_client()
@@ -50,3 +49,18 @@ def test_a_failed_rebuild_leaves_the_old_client_open_and_the_next_call_gets_a_wo
     second = provider._ensure_client()
     assert second is not first
     assert second.closed is False
+
+
+def test_a_client_in_use_across_a_rotation_is_not_closed_under_the_call(monkeypatch) -> None:
+    import services.provider_key_vault as vault_mod
+
+    provider = _provider(monkeypatch)
+    in_flight = provider._ensure_client()  # a streaming call holds this client
+    monkeypatch.setitem(vault_mod._hydrated_keys, "GROQ_API_KEY", "rotated-key")
+    rotated = provider._ensure_client()
+    assert rotated is not in_flight
+    assert in_flight.closed is False  # the call continues on the key it started with
+    monkeypatch.setitem(vault_mod._hydrated_keys, "GROQ_API_KEY", "rotated-again")
+    provider._ensure_client()
+    assert in_flight.closed is True  # closed once a further rotation has passed
+    assert rotated.closed is False

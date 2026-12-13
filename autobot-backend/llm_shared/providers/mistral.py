@@ -112,7 +112,7 @@ class MistralProvider(BaseProvider):
             )
         new_client = AsyncOpenAI(api_key=api_key, base_url=self._resolve_base_url())  # built first (see anthropic)
         old_client, self._client, self._client_key = self._client, new_client, api_key
-        retire_client(old_client)
+        retire_client(self, old_client)
         return new_client
 
     def _build_params(self, request: LLMRequest, model: str, *, stream: bool) -> Dict[str, Any]:

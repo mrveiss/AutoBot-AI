@@ -17,8 +17,8 @@ from typing import Any
 from autobot_shared.async_compat import fire_and_forget
 
 
-def retire_client(client: Any) -> None:
-    """Close a replaced SDK client best-effort: scheduled, never awaited, never raising."""
+def _close_best_effort(client: Any) -> None:
+    """Close an SDK client: scheduled, never awaited, never raising."""
     close = getattr(client, "aclose", None) or getattr(client, "close", None)
     if client is None or close is None:
         return
@@ -33,6 +33,21 @@ def retire_client(client: Any) -> None:
         return
 
 
+def retire_client(owner: Any, client: Any) -> None:
+    """Replace the client *owner* parked at the previous rotation with *client*, and close the former.
+
+    A call that picked up the old client before a rotation may still be streaming on it, so a replaced
+    client is parked for one more rotation instead of closed at once: that call finishes on the key it
+    started with. Only a call that outlives a whole further rotation can still be cut off.
+    """
+    parked = getattr(owner, _PARKED_ATTR, None)
+    setattr(owner, _PARKED_ATTR, client)
+    _close_best_effort(parked)
+
+
+_PARKED_ATTR = "_parked_client"
+
+
 class KeyRotatingClientMixin:
     """Put before ``OpenAICompatibleProvider`` in the bases; overrides only ``_ensure_client``."""
 
@@ -45,5 +60,5 @@ class KeyRotatingClientMixin:
             return self._client
         new_client = self._create_client()  # may raise (key withdrawn): the old client must stay usable
         old_client, self._client, self._client_key = self._client, new_client, key
-        retire_client(old_client)
+        retire_client(self, old_client)
         return new_client
