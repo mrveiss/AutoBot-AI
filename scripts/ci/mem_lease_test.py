@@ -131,6 +131,14 @@ def test_a_runner_name_matches_only_itself(tmp_path):
     assert [r[:2] for r in _ledger(tmp_path)] == [["lease", "rx1"]]
 
 
+def test_runner_names_equal_as_numbers_stay_different_names(tmp_path):
+    """#23053: awk compared `01` and `1` as numbers; the release of `1` must keep the lease of `01`."""
+    owner = _live_owner(tmp_path)
+    _seed(tmp_path, [f"lease 01 300 {_now()} {owner} 7/job", f"lease 1 300 {_now()} {owner} 8/job"])
+    assert _run(tmp_path, ["release"], runner="1").returncode == 0
+    assert [r[:2] for r in _ledger(tmp_path)] == [["lease", "01"]]
+
+
 def test_a_blocked_acquire_proceeds_once_room_is_released(tmp_path):
     owner = _live_owner(tmp_path)
     _seed(tmp_path, [f"lease r1 600 {_now()} {owner} 7/job"])

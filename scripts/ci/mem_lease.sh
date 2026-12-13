@@ -100,7 +100,8 @@ write_ledger() {
 # True when this runner is the oldest waiter and its request fits next to the granted leases.
 admissible() {
   awk -v me="$me" -v mb="$1" -v pool="$CI_MEM_POOL_MB" \
-    '$1 == "lease" {used += $3} $1 == "waiting" && head == "" {head = $2} END {exit !(head == me && used + mb <= pool)}' <<<"$2"
+    '$1 == "lease" {used += $3} $1 == "waiting" && head == "" {head = $2}
+     END {exit !((head "") == (me "") && used + mb <= pool)}' <<<"$2"
 }
 
 # One attempt under the lock: 0 = lease written, 1 = keep waiting (the queue row is kept), 3 = ledger error.
@@ -120,10 +121,11 @@ try_admit() {
 
 locked() { ( flock 9; "$@" ) 9>"$lockfile"; }
 
-# Field-literal matches on the encoded runner name: it may contain `.`, which a grep pattern reads as any character.
-has_waiter() { awk -v me="$me" '$1 == "waiting" && $2 == me {found = 1} END {exit !found}' <<<"$1"; }
+# Field-literal, string-typed matches on the encoded runner name: it may contain `.`, which a grep pattern reads
+# as any character, and may look numeric (`01` vs `1`), which awk would compare as numbers.
+has_waiter() { awk -v me="$me" '$1 == "waiting" && ($2 "") == (me "") {found = 1} END {exit !found}' <<<"$1"; }
 
-without_rows() { awk -v me="$me" -v kinds="$1" 'index(" " kinds " ", " " $1 " ") == 0 || $2 != me'; }
+without_rows() { awk -v me="$me" -v kinds="$1" 'index(" " kinds " ", " " $1 " ") == 0 || ($2 "") != (me "")'; }
 
 drop_own() { write_ledger "$(without_rows "lease waiting" <"$ledger")"; }
 
