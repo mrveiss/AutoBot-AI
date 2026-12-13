@@ -19,15 +19,15 @@ import type { components } from '@/types/generated/api'
 
 const logger = createLogger('useCaptchaStatus')
 
-/** Backend shape of `GET /captcha/pending` (source of truth: generated api.ts). */
-type CaptchaPendingData = components['schemas']['CaptchaPendingData']
+/** Backend envelope of `GET /captcha/pending` (source of truth: generated api.ts). */
+type CaptchaPendingReply = components['schemas']['DataResponse_CaptchaPendingData_']
+type CaptchaPendingEntry = components['schemas']['CaptchaPendingEntry']
 
-/**
- * The countdown a restored CAPTCHA starts from. `GET /captcha/pending` reports only each id and its
- * status, not the deadline, so this mirrors the backend's default wait (`CaptchaHumanLoop`, 120 s); the
- * backend's own timeout still decides when the wait ends (#22215).
- */
-const RESTORED_CAPTCHA_TIMEOUT_SECONDS = 120
+/** Whole seconds left until `expiresAt`; 0 when it is unknown or already past. */
+function secondsUntil(expiresAt: string | null | undefined): number {
+  const deadline = expiresAt ? Date.parse(expiresAt) : NaN
+  return Number.isNaN(deadline) ? 0 : Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+}
 
 // ============================================================================
 // Types
@@ -202,30 +202,29 @@ export function useCaptchaStatus() {
    * Show a CAPTCHA that was already waiting when this view mounted (#22215).
    *
    * Events only announce a CAPTCHA once, so a reload would lose one still awaiting a human. The pending
-   * route lists `{captcha_id: {status}}`; the first still-pending one is shown unless an event already
-   * put one on screen. The route carries no URL or screenshot, so the card shows what it has.
+   * route returns the `DataResponse` envelope with `{captcha_id: {status, url, captcha_type, expires_at}}`
+   * (#22232); the first still-pending, unexpired one is shown unless an event already put one on screen.
    */
   async function loadPendingCaptchas() {
     pendingLoadFailed.value = false
     try {
-      // The route returns `CaptchaPendingData` flat (a JSONResponse), while its response_model wraps it in
-      // `DataResponse`; read either so a later switch to the wrapped body does not blank the card.
-      const reply = (await apiClient.call('get', '/api/captcha/pending')) as unknown as
-        | CaptchaPendingData
-        | { data?: CaptchaPendingData | null }
+      const reply = (await apiClient.call('get', '/api/captcha/pending')) as unknown as CaptchaPendingReply
       if (disposed) return
-      const data = ('data' in reply && reply.data ? reply.data : reply) as CaptchaPendingData
-      const pending = (data?.pending_captchas ?? {}) as Record<string, { status?: string }>
-      const id = Object.keys(pending).find((key) => pending[key]?.status === 'pending' && !endedCaptchaIds.has(key))
-      if (!id || activeCaptcha.value) return
+      const pending = reply.data?.pending_captchas ?? {}
+      const isRestorable = ([id, entry]: [string, CaptchaPendingEntry]) =>
+        entry.status === 'pending' && !endedCaptchaIds.has(id) && secondsUntil(entry.expires_at) > 0
+      const found = Object.entries(pending).find(isRestorable)
+      if (!found || activeCaptcha.value) return
+      const [id, entry] = found
       handleCaptchaDetected({
         captcha_id: id,
-        url: '',
-        captcha_type: 'unknown',
-        timeout_seconds: RESTORED_CAPTCHA_TIMEOUT_SECONDS,
-        timestamp: data.timestamp ?? '',
+        url: entry.url,
+        captcha_type: entry.captcha_type,
+        timeout_seconds: entry.timeout_seconds,
+        timestamp: reply.data?.timestamp ?? '',
         message: '',
       })
+      timeRemaining.value = secondsUntil(entry.expires_at)
     } catch (error) {
       if (disposed) return
       pendingLoadFailed.value = true

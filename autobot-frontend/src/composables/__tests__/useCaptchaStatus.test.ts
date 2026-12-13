@@ -176,6 +176,26 @@ describe('captchaTypeLabelKeyFor', () => {
   })
 })
 
+/** The declared `DataResponse[CaptchaPendingData]` body, with `expires_at` `secondsLeft` from now (#22232). */
+function pendingReply(entries: Record<string, { status: string; secondsLeft?: number }>) {
+  const pending_captchas = Object.fromEntries(
+    Object.entries(entries).map(([id, { status, secondsLeft = 90 }]) => [
+      id,
+      {
+        status,
+        url: `https://example.test/${id}`,
+        captcha_type: 'recaptcha',
+        timeout_seconds: 120,
+        expires_at: new Date(Date.now() + secondsLeft * 1000).toISOString(),
+      },
+    ]),
+  )
+  return {
+    success: true,
+    data: { success: true, count: Object.keys(pending_captchas).length, timestamp: 't0', pending_captchas },
+  }
+}
+
 describe('loadPendingCaptchas (#22215)', () => {
   const get = apiClient.call as unknown as ReturnType<typeof vi.fn>
 
@@ -185,12 +205,7 @@ describe('loadPendingCaptchas (#22215)', () => {
   })
 
   it('calls GET /captcha/pending and shows the first still-pending CAPTCHA', async () => {
-    get.mockResolvedValue({
-      success: true,
-      count: 2,
-      timestamp: 't0',
-      pending_captchas: { done: { status: 'solved' }, waiting: { status: 'pending' } },
-    })
+    get.mockResolvedValue(pendingReply({ done: { status: 'solved' }, waiting: { status: 'pending' } }))
 
     const shown = await withCaptchaStatus(async (api) => {
       await api.loadPendingCaptchas()
@@ -199,22 +214,47 @@ describe('loadPendingCaptchas (#22215)', () => {
 
     expect(get).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending')
     expect(shown?.captcha_id).toBe('waiting')
-    expect(shown?.timeout_seconds).toBeGreaterThan(0)
+    expect(shown?.timeout_seconds).toBe(120)
   })
 
-  it('reads the DataResponse-wrapped body the contract declares as well', async () => {
-    get.mockResolvedValue({ success: true, data: { success: true, count: 1, timestamp: 't0', pending_captchas: { w: { status: 'pending' } } } })
+  it('restores the URL, type and remaining time from the entry', async () => {
+    get.mockResolvedValue(pendingReply({ w: { status: 'pending', secondsLeft: 45 } }))
+
+    const state = await withCaptchaStatus(async (api) => {
+      await api.loadPendingCaptchas()
+      return { shown: api.activeCaptcha.value, left: api.timeRemaining.value }
+    })
+
+    expect(state.shown?.url).toBe('https://example.test/w')
+    expect(state.shown?.captcha_type).toBe('recaptcha')
+    expect(state.left).toBeGreaterThan(40)
+    expect(state.left).toBeLessThanOrEqual(45)
+  })
+
+  it('does not restore a CAPTCHA whose expiry has passed', async () => {
+    get.mockResolvedValue(pendingReply({ late: { status: 'pending', secondsLeft: -5 } }))
 
     const shown = await withCaptchaStatus(async (api) => {
       await api.loadPendingCaptchas()
       return api.activeCaptcha.value
     })
 
-    expect(shown?.captcha_id).toBe('w')
+    expect(shown).toBeNull()
+  })
+
+  it('reads only the declared envelope: a flat body shows nothing', async () => {
+    get.mockResolvedValue({ success: true, count: 1, timestamp: 't0', pending_captchas: { w: { status: 'pending' } } })
+
+    const shown = await withCaptchaStatus(async (api) => {
+      await api.loadPendingCaptchas()
+      return api.activeCaptcha.value
+    })
+
+    expect(shown).toBeNull()
   })
 
   it('shows nothing when none is pending', async () => {
-    get.mockResolvedValue({ success: true, count: 0, timestamp: 't0', pending_captchas: {} })
+    get.mockResolvedValue(pendingReply({}))
 
     const shown = await withCaptchaStatus(async (api) => {
       await api.loadPendingCaptchas()
@@ -238,7 +278,7 @@ describe('loadPendingCaptchas (#22215)', () => {
 
   it('flags a failed restore apart from an empty one, and clears the flag on retry', async () => {
     get.mockRejectedValueOnce(new Error('500'))
-    get.mockResolvedValueOnce({ success: true, count: 0, timestamp: 't0', pending_captchas: {} })
+    get.mockResolvedValueOnce(pendingReply({}))
 
     const flags = await withCaptchaStatus(async (api) => {
       await api.loadPendingCaptchas()
@@ -258,7 +298,7 @@ describe('loadPendingCaptchas (#22215)', () => {
       const loading = api.loadPendingCaptchas()
       const handler = (mockSubscribe.mock.calls.at(-1) as unknown as [string, (e: unknown) => void])[1]
       handler({ event_type: 'captcha_resolved', payload: { captcha_id: 'gone' } })
-      reply({ success: true, count: 1, timestamp: 't0', pending_captchas: { gone: { status: 'pending' } } })
+      reply(pendingReply({ gone: { status: 'pending' } }))
       await loading
       return api.activeCaptcha.value
     })
@@ -275,7 +315,7 @@ describe('loadPendingCaptchas (#22215)', () => {
       const api = scope.run(() => useCaptchaStatus())!
       const loading = api.loadPendingCaptchas()
       scope.stop()
-      reply({ success: true, count: 1, timestamp: 't0', pending_captchas: { late: { status: 'pending' } } })
+      reply(pendingReply({ late: { status: 'pending' } }))
       await loading
 
       expect(api.activeCaptcha.value).toBeNull()

@@ -3937,15 +3937,6 @@ class AgentProcessesData(BaseModel):
     total: int = 0
 
 
-class CaptchaPendingData(BaseModel):
-    """Response data for GET /captcha/pending."""
-
-    success: bool = True
-    pending_captchas: List[Any] = Field(default_factory=list)
-    count: int = 0
-    timestamp: str = ""
-
-
 class ModelsAvailableData(BaseModel):
     """Response data for GET /models/available."""
 

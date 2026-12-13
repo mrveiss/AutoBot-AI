@@ -44341,7 +44341,9 @@ export interface components {
              */
             success: boolean;
             /** Pending Captchas */
-            pending_captchas?: unknown[];
+            pending_captchas?: {
+                [key: string]: components["schemas"]["CaptchaPendingEntry"];
+            };
             /**
              * Count
              * @default 0
@@ -44352,6 +44354,30 @@ export interface components {
              * @default
              */
             timestamp: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** CaptchaPendingEntry */
+        CaptchaPendingEntry: {
+            /** Status */
+            status: string;
+            /**
+             * Url
+             * @default
+             */
+            url: string;
+            /**
+             * Captcha Type
+             * @default unknown
+             */
+            captcha_type: string;
+            /**
+             * Timeout Seconds
+             * @default 0
+             */
+            timeout_seconds: number;
+            /** Expires At */
+            expires_at?: string | null;
         } & {
             [key: string]: unknown;
         };

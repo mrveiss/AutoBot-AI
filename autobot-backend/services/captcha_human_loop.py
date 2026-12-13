@@ -19,7 +19,6 @@ Features:
 
 Usage:
     from services.captcha_human_loop import CaptchaHumanLoop
-from autobot_shared.logging_manager import get_logger
 
     captcha_service = CaptchaHumanLoop(timeout_seconds=120)
     result = await captcha_service.request_human_intervention(
@@ -60,6 +59,7 @@ except ImportError:  # pragma: no cover
 from autobot_shared.captcha_types import HUMAN_ONLY_TYPES
 from constants.threshold_constants import TimingConstants
 from events.bus import PersistStrategy, publish_event
+from services.captcha_pending_details import PendingCaptchaDetails
 
 logger = get_logger(__name__)
 
@@ -103,6 +103,7 @@ class CaptchaHumanLoop:
     # Store pending CAPTCHA resolutions
     _pending_resolutions: Dict[str, asyncio.Event] = {}
     _resolution_results: Dict[str, CaptchaResolutionStatus] = {}
+    _pending_details = PendingCaptchaDetails()
 
     def __init__(
         self,
@@ -306,6 +307,7 @@ class CaptchaHumanLoop:
         resolution_event = asyncio.Event()
         self._pending_resolutions[captcha_id] = resolution_event
         self._resolution_results[captcha_id] = CaptchaResolutionStatus.PENDING
+        self._pending_details.register(captcha_id, url, captcha_type, self.timeout_seconds)
 
         await self._notify_captcha_detected(
             captcha_id=captcha_id,
@@ -334,6 +336,7 @@ class CaptchaHumanLoop:
         """
         self._pending_resolutions.pop(captcha_id, None)
         self._resolution_results.pop(captcha_id, None)
+        self._pending_details.discard(captcha_id)
 
     def _build_final_result(
         self,
@@ -545,11 +548,8 @@ class CaptchaHumanLoop:
         )
 
     def get_pending_captchas(self) -> Dict[str, Any]:
-        """Get list of pending CAPTCHA resolutions (for API status endpoint)."""
-        return {
-            captcha_id: {"status": self._resolution_results.get(captcha_id, CaptchaResolutionStatus.PENDING).value}
-            for captcha_id in self._pending_resolutions.keys()
-        }
+        """Pending CAPTCHAs by id: status, URL, type and expiry (for the API status endpoint)."""
+        return self._pending_details.entries(self._pending_resolutions, self._resolution_results)
 
     async def _attempt_auto_solve(self, screenshot: bytes, captcha_type: str) -> Dict[str, Any] | None:
         """
