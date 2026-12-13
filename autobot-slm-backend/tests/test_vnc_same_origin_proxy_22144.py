@@ -11,9 +11,11 @@ relayed; an unknown id gets one answer; host and port come from the credential/n
 
 from __future__ import annotations
 
+import importlib.util
 import inspect
 import ssl
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -21,7 +23,7 @@ import pytest
 from fastapi import HTTPException
 
 from api import vnc_proxy
-from services import vnc_credentials, vnc_proxy_target
+from services import vnc_proxy_target
 from services.vnc_proxy_target import VncProxyTarget, resolve_vnc_proxy_target, vnc_proxy_path
 
 _TARGET = VncProxyTarget(host="10.9.9.9", port=6081, password=b"stored-pw")
@@ -262,12 +264,23 @@ def test_the_browser_path_is_same_origin_relative_and_names_only_the_credential(
     assert vnc_proxy_path("abc123") == "/slm/api/ws/vnc/abc123"
 
 
+def _real_vnc_credentials():
+    """The real module by path: conftest.py stubs ``services.vnc_credentials`` as a MagicMock, so its
+    ``VNCCredentialService()`` is a mock whose ``to_response`` never builds a response."""
+    path = Path(__file__).resolve().parents[1] / "services" / "vnc_credentials.py"
+    spec = importlib.util.spec_from_file_location("_vnc_credentials_real_22144", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_credential_responses_carry_the_relative_path_not_the_node_address(monkeypatch):
     monkeypatch.setattr(vnc_proxy_target.settings, "public_api_prefix", "/slm/api", raising=False)
     response = MagicMock()
+    real = _real_vnc_credentials()
 
-    with patch.object(vnc_credentials, "VNCCredentialResponse", response):
-        vnc_credentials.VNCCredentialService().to_response(
+    with patch.object(real, "VNCCredentialResponse", response):
+        real.VNCCredentialService().to_response(
             SimpleNamespace(
                 id=1,
                 credential_id="c1",
