@@ -10,7 +10,7 @@ asyncssh
 # protobuf — cap and floor, re-derived 2026-08-26 (#15070).
 #
 # CAP <8.0.0. Both direct requirers admit the whole 7.x line: the pinned
-# opentelemetry-proto==1.45.2 declares `protobuf<8.0,>=5.0`, and the transitive
+# opentelemetry-proto==1.46.1 declares `protobuf<8.0,>=5.0`, and the transitive
 # googleapis-common-protos 1.75.1 declares `protobuf<8.0.0,>=6.33.5`. 8.0 is
 # therefore the real incompatibility boundary — nothing here needs <7.0.
 #
@@ -51,15 +51,15 @@ odfpy>=1.4.1              # OpenDocument formats (.odt, .ods, .odp, .odg)
 # Provides request tracing across AutoBot's distributed, role-based infrastructure
 opentelemetry-api
 opentelemetry-sdk
-opentelemetry-exporter-otlp==1.45.2
+opentelemetry-exporter-otlp==1.46.1
 opentelemetry-exporter-otlp-proto-grpc
-opentelemetry-exporter-otlp-proto-http==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.46.1
 opentelemetry-proto
 opentelemetry-instrumentation-fastapi
-opentelemetry-propagator-b3==1.45.2
+opentelemetry-propagator-b3==1.46.1
 # Issue #697: Additional instrumentation for comprehensive tracing
-opentelemetry-instrumentation-redis>=0.66b2
-opentelemetry-instrumentation-aiohttp-client>=0.66b2
+opentelemetry-instrumentation-redis>=0.67b1
+opentelemetry-instrumentation-aiohttp-client>=0.67b1
 
 # FAISS - Vector Similarity Search (Issue #387, #856)
 # Provides efficient vector similarity search operations. This is the
