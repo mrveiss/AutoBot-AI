@@ -66,6 +66,7 @@ _REASONS = {
     "pull_request_target": "runs with secrets against fork-controlled refs (the expression itself)",
     "runner-health": "reports or repairs the pool itself: it must not queue behind the outage it detects",
     "shared-host": "fixed host ports, fixed compose names or host-wide sudo: two runners on one host collide",
+    "hosted-precheck": "the pre-stack check of one pull request must run beside a landing stack, not queue behind it (#23083)",
 }
 _HOSTED_ONLY = {
     "self-hosted-runner-health.yml": "runner-health",
@@ -82,6 +83,7 @@ _HOSTED_ONLY = {
     "marker-tests.yml": "shared-host",
     "scheduled-cold-cache-canary.yml": "shared-host",
     "slm-postgres-copy.yml": "shared-host",
+    "pr-precheck.yml": "hosted-precheck",
 }
 # Jobs inside a pool-routed workflow that run hosted on purpose: (workflow, job) -> reason. The one list: the
 # per-job routing test in ci_sidepiece_every_job_22975_test imports it rather than keeping its own (#22975).
