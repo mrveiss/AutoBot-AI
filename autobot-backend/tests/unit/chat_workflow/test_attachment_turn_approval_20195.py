@@ -18,7 +18,7 @@ from chat_workflow.attachment_context import apply_attachments
 from chat_workflow.models import LLMIterationContext
 from chat_workflow.run_authority import Inheritance
 from services.ai_line_enforcement import call_needs_approval, shown_call_fingerprint
-from tests.unit.chat_workflow.test_ai_line_support import VERIFIED_COMPANY, arun_guard
+from tests.unit.chat_workflow.test_ai_line_support import VERIFIED_COMPANY, arun_guard, hold_kind
 
 L1, L3 = AiLine.AUTONOMOUS, AiLine.NEVER
 _READ = {"name": "crm", "params": {"action": "read"}}  # pre-approved: the user stored line 1 ("always allow")
@@ -42,28 +42,28 @@ def _ctx(attachment_turn: bool, **kw) -> LLMIterationContext:
 async def _run(call, attachment_turn, **world):
     results: list = []
     message, filed = await arun_guard(call, _ctx(attachment_turn), results, **world)
-    return (message and message.type), filed
+    return hold_kind(message), filed
 
 
 @pytest.mark.asyncio
 async def test_a_pre_approved_tool_runs_on_a_normal_turn_and_asks_on_an_attachment_turn():
     stored = {"crm:read": L1}
     assert await _run(_READ, False, stored=stored) == (None, 0)
-    assert await _run(_READ, True, stored=stored) == ("error", 0)
+    assert await _run(_READ, True, stored=stored) == ("held", 0)
 
 
 @pytest.mark.asyncio
 async def test_a_category_the_admin_relaxed_still_asks_on_an_attachment_turn():
     world = {"stored": {"crm:read": L1}, "slm_relaxed": ["sending externally", "pushing commits"]}
     assert await _run(_READ, False, **world) == (None, 0)
-    assert await _run(_READ, True, **world) == ("error", 0)
+    assert await _run(_READ, True, **world) == ("held", 0)
 
 
 @pytest.mark.asyncio
 async def test_a_tool_no_line_manages_asks_on_an_attachment_turn_only():
     unmanaged = {"name": "file_search", "params": {"query": "x"}}  # read-only: free on a normal turn
     assert await _run(unmanaged, False) == (None, 0)
-    assert await _run(unmanaged, True) == ("error", 0)
+    assert await _run(unmanaged, True) == ("held", 0)
 
 
 @pytest.mark.asyncio
@@ -74,7 +74,7 @@ async def test_the_two_conversation_tools_stay_free_or_the_turn_could_not_answer
 
 @pytest.mark.asyncio
 async def test_a_line_three_action_is_still_refused_not_merely_held():
-    assert await _run(_READ, True, stored={"crm:read": L3}) == ("error", 0)
+    assert await _run(_READ, True, stored={"crm:read": L3}) == ("refused", 0)
 
 
 @pytest.mark.asyncio
@@ -85,7 +85,7 @@ async def test_a_persons_yes_to_the_shown_call_lets_exactly_that_call_run_on_an_
     assert await arun_guard(_READ, ctx, [], stored=stored) == (None, 0)
     other = {"name": "crm", "params": {"action": "read", "id": "2"}}
     message, filed = await arun_guard(other, ctx, [], stored={"crm:read": L1})
-    assert (message.type, filed) == ("error", 0)
+    assert (hold_kind(message), filed) == ("held", 0)
 
 
 @pytest.mark.asyncio

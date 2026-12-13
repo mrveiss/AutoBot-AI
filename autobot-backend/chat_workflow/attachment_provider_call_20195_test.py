@@ -5,7 +5,7 @@
 """An attached file's text reaches the provider's HTTP body (#20195).
 
 ``attachment_context_20195_test.py`` stops at ``llm_params["prompt"]``. This one drives the graph's own nodes,
-``prepare_llm`` then ``_run_llm_iteration``, against the real file manager and a recording HTTP connection, and
+``prepare_llm`` then ``_run_llm_iteration_plan``, against the real file manager and a recording HTTP connection, and
 reads what was actually posted. Only the connection (and the file-manager lookup) are doubles.
 """
 
@@ -61,7 +61,7 @@ async def _seed(w, session, name, body: bytes, user="alice") -> str:
 
 
 async def _posted_bodies(w, ids, *, authorized=True):
-    """One turn through ``prepare_llm`` then ``_run_llm_iteration``; the JSON bodies the provider was sent."""
+    """One turn through ``prepare_llm`` then ``_run_llm_iteration_plan``; the JSON bodies the provider was sent."""
     context = {"attachments": ids, VERIFIED_USER_KEY: "alice"}
     if authorized:
         context[VERIFIED_ATTACHMENT_ACCESS_KEY] = True
@@ -71,7 +71,7 @@ async def _posted_bodies(w, ids, *, authorized=True):
     update = await graph.prepare_llm(state, config)
     state.update(update)
     ctx = graph._build_llm_iteration_context(state)
-    await graph._run_llm_iteration(w.chat, ctx, 1, [], None)
+    await graph._run_llm_iteration_plan(w.chat, ctx, 1, [], None)
     return w.http.posts
 
 

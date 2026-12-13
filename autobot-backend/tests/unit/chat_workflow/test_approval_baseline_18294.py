@@ -12,7 +12,7 @@ import pytest
 
 from autobot_shared.tool_catalogue import valid_approval_categories
 from chat_workflow import approval_baseline as ab
-from tests.unit.chat_workflow.test_ai_line_support import run_guard
+from tests.unit.chat_workflow.test_ai_line_support import hold_kind, run_guard
 
 _ONE_TOOL_PER_CATEGORY = [
     ("executing code", "run_shell"),
@@ -37,7 +37,7 @@ def _ctx(categories) -> SimpleNamespace:
 def test_a_default_run_raises_an_approval_request_for_the_category(category, tool):
     results: list = []
     msg, filed = run_guard({"name": tool, "params": {}}, _ctx([]), results)
-    assert msg is not None and msg.type == "error" and filed == 0
+    assert msg is not None and hold_kind(msg) == "held" and filed == 0
     assert results[0]["category"] == category and results[0]["status"] == "error"
 
 
@@ -99,7 +99,7 @@ def test_navigate_is_always_available_and_a_state_changing_browser_action_is_sti
     assert run_guard({"name": "navigate", "params": {"url": "https://example.test"}}, _ctx([]), []) == (None, 0)
     for tool in ("click", "fill", "select", "evaluate"):
         msg, filed = run_guard({"name": tool, "params": {}}, _ctx([]), [])
-        assert msg is not None and msg.type == "error" and filed == 0
+        assert msg is not None and hold_kind(msg) == "held" and filed == 0
 
 
 def test_navigate_keeps_its_role_forbiddance_and_verifier_coverage():
@@ -115,4 +115,4 @@ def test_a_work_item_can_still_ask_for_approval_before_navigating():
     msg, filed = run_guard(
         {"name": "navigate", "params": {"url": "https://example.test"}}, _ctx(["browser actions"]), []
     )
-    assert msg is not None and msg.type == "error" and filed == 0
+    assert msg is not None and hold_kind(msg) == "held" and filed == 0

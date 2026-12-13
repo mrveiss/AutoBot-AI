@@ -425,45 +425,10 @@ def _build_llm_iteration_context(state: ChatState):
     return ctx
 
 
-async def _run_llm_iteration(manager, ctx, iteration, messages, stream_cb):
-    """Inline pass of the LLM iteration; no production caller since #23111, kept for its parity tests. Ref: #1088.
-
-    Drives one pass through manager._run_continuation_loop_iteration, streaming
-    non-terminal messages to the frontend and accumulating persisted ones.
-    Returns (messages, llm_response, should_continue) on success.
-    Raises aiohttp.ClientError on LLM transport failure.
-    """
-
-    from autobot_shared.http_client import get_http_client
-
-    http_client = get_http_client()
-    llm_response = None
-    should_continue = False
-
-    async for item in manager._run_continuation_loop_iteration(
-        http_client,
-        await attachment_prompt(manager, ctx),  # #20195: file text re-resolved per call, never checkpointed
-        iteration,
-        ctx,
-    ):
-        if isinstance(item, tuple) and len(item) == 2:
-            llm_response, should_continue = item
-        else:
-            msg_dict = item.to_dict() if hasattr(item, "to_dict") else item
-            if stream_cb:
-                stream_cb(msg_dict)
-            is_streaming = msg_dict.get("metadata", {}).get("streaming", False)
-            if not is_streaming:
-                messages.append(msg_dict)
-
-    return messages, llm_response, should_continue
-
-
 # ---------------------------------------------------------------------------
 # GH#11202, #23111: the plan-only path. Chat always takes it: generate_response never dispatches tool calls
 # inline, it only calls the LLM and parses its response, deferring dispatch to the graph's execute_tools node so
-# the pending-approval interrupt can pause BEFORE any side effect (``_run_llm_iteration`` above is the inline
-# accumulator, kept for its parity tests).
+# the pending-approval interrupt can pause BEFORE any side effect (see ``_run_llm_iteration_plan``).
 # ---------------------------------------------------------------------------
 
 
@@ -475,7 +440,7 @@ async def _tool_call_needs_approval(tool_call: Dict[str, Any], ctx) -> bool:
 
 
 async def _run_llm_iteration_plan(manager, ctx, iteration, messages, stream_cb):
-    """Plan-only variant of _run_llm_iteration (GH#11202).
+    """One plan-only LLM iteration (GH#11202).
 
     Parses the LLM's tool calls WITHOUT dispatching them — dispatch is
     deferred to the graph's execute_tools node. Returns
