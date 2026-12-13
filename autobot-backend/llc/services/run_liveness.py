@@ -7,7 +7,10 @@
 Shared by the stalled-run sweep (which closes such runs out) and ``run_status`` (whose
 busy check ignores them), so both read one definition (#19582 review, #19642). Kept
 apart from the sweep because the sweep module registers a Celery task and pulls in
-``celery`` and ``workspace_lease`` at import; ``run_status`` must not pay for that.
+``celery`` and ``workspace_lease`` at import; ``run_status`` must not pay for that. It
+lives in ``llc.services``, not ``llc.scheduler``: the scheduler package imports its task
+modules eagerly (GH#12318), so a leaf placed there would load with every package import.
+The sweep depends on this leaf and on ``run_status``'s callers, never the reverse.
 """
 
 from datetime import datetime, timedelta, timezone

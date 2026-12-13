@@ -31,7 +31,7 @@ import sys
 
 import pytest
 
-from tests.helpers._fresh_interpreter import assert_import_leaks_nothing
+from tests.helpers._fresh_interpreter import assert_import_leaks_nothing, run_fresh
 
 # Names a package import of llc.scheduler must never load (#13332).
 _SCHEDULER_PREFIX = "llc.scheduler"
@@ -157,15 +157,23 @@ def test_package_import_does_not_import_llm_shared_or_llc_kb() -> None:
 
 
 def test_run_status_does_not_import_the_stalled_run_sweep() -> None:
-    """``run_status`` imports alone, without the sweep's celery task module (#19642).
+    """``run_status`` itself never reaches the sweep or ``workspace_lease`` (#19642).
 
-    It shares the stall deadline with the sweep through ``run_liveness``; importing the
-    sweep itself would pull in ``workspace_lease`` and the task machinery per claim.
+    The package ``__init__`` imports the sweep eagerly (GH#12318), so a plain leak check on
+    ``import llc.scheduler.run_status`` always sees it. Import the package, drop the two
+    modules, then import ``run_status``: if its own import chain reaches either, it is back.
+    The stall deadline it needs comes from the leaf ``llc.services.run_liveness``.
     """
-    assert_import_leaks_nothing(
-        "import llc.scheduler.run_status",
-        ("llc.scheduler.stalled_run_sweep", "llc.services.workspace_lease"),
+    dropped = ("llc.scheduler.stalled_run_sweep", "llc.services.workspace_lease")
+    result = run_fresh(
+        "import sys, llc.scheduler; "
+        f"[sys.modules.pop(m, None) for m in {dropped!r}]; "
+        "import llc.scheduler.run_status; "
+        f"back = [m for m in {dropped!r} if m in sys.modules]; "
+        "sys.stdout.write('LEAKED:' + ','.join(back) if back else 'CLEAN')"
     )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.strip() == "CLEAN", f"run_status reached the sweep stack: {result.stdout}\n{result.stderr}"
 
 
 def test_package_import_does_not_import_the_scheduler_classes(isolated_llc_scheduler) -> None:

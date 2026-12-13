@@ -67,7 +67,6 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from llc.models.enums import LLCRunStatus, WorkItemStatus
 from llc.models.heartbeat_run import LLCHeartbeatRun
-from llc.scheduler.run_liveness import STALL_TIMEOUT_SECONDS, run_age_anchor, stall_cutoff
 from llc.services.run_checkouts import (
     NON_TERMINAL_STATUSES,
     ReleasedCheckout,
@@ -75,6 +74,7 @@ from llc.services.run_checkouts import (
     drop_released_fences,
     release_checkouts_for_run,
 )
+from llc.services.run_liveness import STALL_TIMEOUT_SECONDS, run_age_anchor, stall_cutoff
 from llc.services.workspace_lease import release_for_run
 from user_management.database import get_async_session_factory
 from utils.celery_reliability import (

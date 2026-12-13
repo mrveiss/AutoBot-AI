@@ -20,7 +20,7 @@ from models.agent_org import AgentOrgNode
 from ..models.enums import LLCRunStatus
 from ..models.heartbeat_run import LLCHeartbeatRun
 from ..services.run_checkouts import ReleaseWhy, drop_released_fences, release_checkouts_for_run
-from .run_liveness import run_age_anchor, stall_cutoff
+from ..services.run_liveness import run_age_anchor, stall_cutoff
 
 logger = get_logger(__name__)
 
