@@ -48,7 +48,7 @@ from testkit.module_stubs import real_load_and_bind as _real_load_and_bind
 from testkit.provider_key_vault_state import empty_reachable_provider_key_vault  # noqa: F401 -- autouse
 from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
 from testkit.singleton_state import fake_session_lease, reset_feature_flags_singleton  # noqa: F401 -- autouse
-from testkit.torch_stub import configure_absent_torch_stub
+from testkit.torch_stub import configure_absent_torch_stub, install_absent_torch_stubs
 
 # Stub chromadb before it is imported. chromadb hangs at import time on
 # machines without a local Chroma server (it fires gRPC keep-alive probes via
@@ -89,9 +89,6 @@ if not isinstance(getattr(sys.modules["chromadb.errors"], "NotFoundError", None)
 _SIMPLE_STUBS = [
     "prometheus_client",
     "xxhash",
-    "torch",
-    "torch.nn",
-    "torch.cuda",
     "asyncpg",
     "psycopg2",
     "alembic",
@@ -104,6 +101,9 @@ for _mod in _SIMPLE_STUBS:
             importlib.import_module(_mod)
         except ImportError:
             sys.modules[_mod] = MagicMock()
+
+# #23021: torch is probed once, never imported when installed (testkit/torch_stub.py).
+install_absent_torch_stubs()
 
 # #13162, #23065: the absent-torch stub reports no CUDA and has a real Tensor class (testkit/torch_stub.py).
 configure_absent_torch_stub()
