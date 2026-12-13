@@ -46,6 +46,7 @@ from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from autobot_shared.testfile_names import is_test_filename  # noqa: E402  # the one test-file rule (#21078)
+from tools.lint._comment_syntax import strip_trailing_comment  # noqa: E402  # the one comment stripper (#17941)
 
 #: The two frontend packages, by directory.
 FRONTEND_PACKAGES = ("autobot-frontend", "autobot-slm-frontend")
@@ -174,14 +175,15 @@ def _joined(text: str) -> str:
     text = text.replace("\\\n", " ")
 
     def one(match: "re.Match[str]") -> str:
-        return match.group(1) + re.sub(r"#[^\n]*", "", match.group(2)).replace("\n", " ") + ")"
+        body = " ".join(strip_trailing_comment(line, ("#",)) for line in match.group(2).split("\n"))
+        return match.group(1) + body + ")"
 
     return re.sub(r"(^[ \t]*from\s+[\w.]+\s+import\s*\()([^)]*)\)", one, text, flags=re.MULTILINE)
 
 
 def _from_names(rest: str) -> List[str]:
     """Names of a ``from m import <rest>``: the token before any ``as``, so ``d as e`` yields ``d`` only."""
-    parts = re.split(r"[,()]", rest.split("#")[0])
+    parts = re.split(r"[,()]", strip_trailing_comment(rest, ("#",)))
     return [t[0] for t in (part.split() for part in parts) if t and t[0].isidentifier()]
 
 
