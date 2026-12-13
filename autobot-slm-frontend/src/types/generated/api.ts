@@ -4604,14 +4604,9 @@ export interface paths {
         put?: never;
         /**
          * Restart Service
-         * @description Restart a service on a node.
+         * @description Restart a service on a node; a service with a known port is stopped, its orphans killed, then started.
          *
-         *     For services that bind to specific ports, this will:
-         *     1. Stop the service
-         *     2. Kill any orphaned processes on the port
-         *     3. Start the service
-         *
-         *     This ensures orphaned processes don't block the service from starting.
+         *     Restarting the user backend records its start time first, as the builtin updater does (#17421, #22946).
          */
         post: operations["restart_service_api_nodes__node_id__services__service_name__restart_post"];
         delete?: never;

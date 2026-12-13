@@ -96,12 +96,6 @@ _DEDICATED = (
         _HISTORY_STEP,
     ),
     _dedicated(
-        "repo_tests/one_serving_predicate_18820_test.py",
-        "CI shards are shallow and never fetch origin/main",
-        "CI shards are shallow and never fetch",
-        _HISTORY_STEP,
-    ),
-    _dedicated(
         "repo_tests/python_filter_covers_its_guards_test.py",
         "cannot compare against the base revision",
         "cannot compare against the base revision",
