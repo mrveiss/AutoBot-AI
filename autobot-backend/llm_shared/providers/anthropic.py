@@ -293,10 +293,10 @@ class AnthropicProvider(BaseProvider):
             raise ValueError(
                 "Anthropic API key not configured. " "Set ANTHROPIC_API_KEY or provide api_key in provider settings."
             )
-        retire_client(self._client)
-        self._client_key = api_key
-        self._client = self._new_client(api_key=api_key)
-        return self._client
+        new_client = self._new_client(api_key=api_key)  # built first: a raise leaves the old client usable
+        old_client, self._client, self._client_key = self._client, new_client, api_key
+        retire_client(old_client)
+        return new_client
 
     def _new_client(self, **credential: str):
         """An ``AsyncAnthropic`` for one credential: ``api_key=`` or a signed-in ``auth_token=`` (#19241)."""

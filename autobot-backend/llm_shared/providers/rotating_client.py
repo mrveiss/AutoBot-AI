@@ -41,8 +41,9 @@ class KeyRotatingClientMixin:
     def _ensure_client(self):
         """The async client for the key the vault holds right now."""
         key = self._resolve_api_key()
-        if self._client is None or (self._client_key is not None and key != self._client_key):
-            retire_client(self._client)
-            self._client = self._create_client()
-            self._client_key = key
-        return self._client
+        if self._client is not None and (self._client_key is None or key == self._client_key):
+            return self._client
+        new_client = self._create_client()  # may raise (key withdrawn): the old client must stay usable
+        old_client, self._client, self._client_key = self._client, new_client, key
+        retire_client(old_client)
+        return new_client
