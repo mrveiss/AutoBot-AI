@@ -30,6 +30,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from api import memory_lifecycle  # noqa: E402
+from knowledge import facts as facts_mod  # noqa: E402
 
 _NOW = datetime(2026, 8, 19, tzinfo=timezone.utc)
 _EPOCH = _NOW - timedelta(days=400)
@@ -204,6 +205,11 @@ def _async(value):
     return _inner()
 
 
+def _set_prune_epoch(monkeypatch) -> None:
+    """Set the prune epoch on the live module constant; a reload would rebind FactsMixin for later tests (#22946)."""
+    monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_EPOCH", _EPOCH.isoformat())
+
+
 async def _decay_with(kb, monkeypatch) -> Dict[str, Any]:
     monkeypatch.setattr("knowledge.get_knowledge_base", lambda: _async(kb), raising=False)
     monkeypatch.setattr(
@@ -211,12 +217,7 @@ async def _decay_with(kb, monkeypatch) -> Dict[str, Any]:
         lambda **_k: _async(None),
         raising=False,
     )
-    monkeypatch.setenv("AUTOBOT_FACTS_PRUNE_EPOCH", _EPOCH.isoformat())
-    import importlib
-
-    import knowledge.facts as facts_mod
-
-    importlib.reload(facts_mod)
+    _set_prune_epoch(monkeypatch)
     return await memory_lifecycle._decay_section(limit=10)
 
 
@@ -240,12 +241,7 @@ async def test_a_last_run_failure_does_not_blank_the_rest_of_the_section(seeded,
         raise RuntimeError("redis down")
 
     monkeypatch.setattr("autobot_shared.redis_client.get_async_redis_client", _explode, raising=False)
-    monkeypatch.setenv("AUTOBOT_FACTS_PRUNE_EPOCH", _EPOCH.isoformat())
-    import importlib
-
-    import knowledge.facts as facts_mod
-
-    importlib.reload(facts_mod)
+    _set_prune_epoch(monkeypatch)
 
     section = await memory_lifecycle._decay_section(limit=10)
 
@@ -290,12 +286,7 @@ async def test_last_run_is_read_from_the_database_the_writer_uses(seeded, monkey
         return _Client()
 
     monkeypatch.setattr("knowledge.get_knowledge_base", lambda: _async(seeded), raising=False)
-    monkeypatch.setenv("AUTOBOT_FACTS_PRUNE_EPOCH", _EPOCH.isoformat())
-    import importlib
-
-    import knowledge.facts as facts_mod
-
-    importlib.reload(facts_mod)
+    _set_prune_epoch(monkeypatch)
 
     # Installed LAST so nothing overwrites it.
     monkeypatch.setattr("autobot_shared.redis_client.get_async_redis_client", _capture, raising=False)
