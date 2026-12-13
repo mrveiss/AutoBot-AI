@@ -73,6 +73,13 @@ def test_in_ci_the_base_is_head_parent_and_reads_its_table(tmp_path, monkeypatch
     assert base_text(repo, "not-there.py") is None
 
 
+def test_a_sha_that_names_no_commit_refuses_rather_than_reading_as_an_absent_file(tmp_path) -> None:
+    repo = _repo(tmp_path, 1)
+    for missing in ("table.py", "not-there.py"):  # git 2.34 words both as "not in '000...0'" (#22742)
+        with pytest.raises(BaseUnavailable, match="not a commit"):
+            base_text(repo, missing, "0" * 40)
+
+
 def test_locally_an_unresolvable_base_ref_refuses(tmp_path, monkeypatch) -> None:
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("AUTOBOT_RATCHET_BASE_REF", "origin/no-such-branch")
