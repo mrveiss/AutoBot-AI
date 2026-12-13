@@ -276,7 +276,8 @@ def test_pythonpath_roots_come_from_pytest_ini_and_module_names_follow_them() ->
     ]
     assert tt.module_names("autobot-backend/services/chat.py", ROOTS) == ["services.chat"]
     assert tt.module_names("autobot-backend/services/__init__.py", ROOTS) == ["services"]
-    assert tt.module_names("autobot_shared/redis_client.py", ROOTS) == ["redis_client"]
+    # Both are real import names: `autobot_shared` is a root and `.` holds the package (the repo's usual form).
+    assert tt.module_names("autobot_shared/redis_client.py", ROOTS) == ["redis_client", "autobot_shared.redis_client"]
 
 
 def test_the_importers_rule_finds_tests_by_every_import_form_and_ignores_the_rest() -> None:
@@ -332,7 +333,7 @@ def test_a_shared_module_reaches_both_backends_tests() -> None:
 def test_a_backend_selection_over_the_cap_is_dropped_and_too_broad_but_the_frontend_still_runs(tmp_path: Path) -> None:
     many = {f"t/test_{i}.py": "from services.chat import x\n" for i in range(5)}
     changed = ["autobot-backend/services/chat.py", "autobot-frontend/src/a.ts"]
-    sel = tt.select_tests(changed, lambda p: True, "/w", many, ROOTS, cap=3)
+    sel = tt.select_tests(changed, lambda p: p in many, "/w", many, ROOTS, cap=3)  # no sibling test exists
     assert sel == {
         "python": [],
         "frontend": {"autobot-frontend": ["src/a.ts"]},
@@ -357,7 +358,7 @@ def test_the_slm_part_has_its_own_cap_and_the_backend_part_still_runs() -> None:
     tests = {f"autobot-slm-backend/tests/test_{i}.py": "from services.chat import x\n" for i in range(5)}
     tests["autobot-backend/tests/test_b.py"] = "from services.chat import x\n"
     changed = ["autobot-slm-backend/services/chat.py", "autobot-backend/services/chat.py"]
-    sel = tt.select_tests(changed, lambda p: True, "/w", tests, SLM_ROOTS, cap=10, slm_cap=3)
+    sel = tt.select_tests(changed, lambda p: p in tests, "/w", tests, SLM_ROOTS, cap=10, slm_cap=3)  # no siblings
     assert sel["python"] == ["autobot-backend/tests/test_b.py"]
     assert sel["too_broad"] == {"slm": {"count": 5, "cap": 3}}
 
