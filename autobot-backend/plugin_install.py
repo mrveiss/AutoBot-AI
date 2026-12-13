@@ -27,7 +27,7 @@ from fastapi import HTTPException, UploadFile, status
 
 import archive_safety as _arch
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import strict_git_env
+from autobot_shared.paths import hardened_clone_args, strict_git_env
 from autobot_shared.plugin_sdk.base import PluginManifest
 from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import kill_and_reap
@@ -221,23 +221,16 @@ def _validate_git_ref(ref: str | None) -> str | None:
     return ref
 
 
-async def _git_clone(url: str, ref: str | None, dest: Path) -> None:
-    cmd = [
-        "git",
-        "-c",
-        "protocol.file.allow=never",
-        # Recursion is OFF by default for a clone. Never pass --recurse-submodules in
-        # any form: its value is a PATHSPEC, so "=no" populates a submodule at path
-        # "no". submodule.recurse=false pins it off against ambient config (#19080).
-        "-c",
-        "submodule.recurse=false",
-        "clone",
-        "--depth=1",
-        "--no-tags",
-    ]
+def _clone_argv(url: str, ref: str | None, dest: Path) -> list[str]:
+    """The exact ``git`` argv for a plugin clone (pure, so tests exercise the real one)."""
+    cmd = ["git", *hardened_clone_args()]
     if ref:
         cmd += ["--branch", ref]
-    cmd += ["--", url, str(dest)]
+    return cmd + ["--", url, str(dest)]
+
+
+async def _git_clone(url: str, ref: str | None, dest: Path) -> None:
+    cmd = _clone_argv(url, ref, dest)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,

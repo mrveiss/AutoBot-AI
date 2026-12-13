@@ -12,6 +12,9 @@ Tests are deliberately lightweight:
 
 import io
 import json
+import os
+import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -167,37 +170,70 @@ def test_read_manifest_missing_required_field_rejected(tmp_path: Path):
 
 
 # ---------------------------------------------------------------------------
-# #19080: the clone argv must not use --recurse-submodules in any form
+# #19080: no submodule recursion, one hardened clone argv
 # ---------------------------------------------------------------------------
 
+_OLD_FLAG = "--recurse-submodules=no"
+_NEW_FLAG = "--no-recurse-submodules"
 
-@pytest.mark.asyncio
-async def test_git_clone_argv_has_no_recurse_submodules_pathspec(monkeypatch, tmp_path):
-    """--recurse-submodules=<x> takes a pathspec: '=no' populates a submodule at 'no'."""
-    captured = {}
 
-    class _Proc:
-        returncode = 0
-
-        async def communicate(self):
-            return b"", b""
-
-    async def _fake_exec(*cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return _Proc()
-
-    monkeypatch.setattr(plugin_install.asyncio, "create_subprocess_exec", _fake_exec)
-    await plugin_install._git_clone("https://example.invalid/p.git", "v1", tmp_path / "c")
-
-    cmd = captured["cmd"]
+def test_clone_argv_is_hardened_and_uses_literal_no_recurse_flag(tmp_path: Path):
+    cmd = plugin_install._clone_argv("https://example.invalid/p.git", "v1", tmp_path / "c")
+    assert _NEW_FLAG in cmd
     assert not [a for a in cmd if a.startswith("--recurse-submodules")]
-    assert cmd[:7] == [
-        "git",
-        "-c",
-        "protocol.file.allow=never",
-        "-c",
-        "submodule.recurse=false",
-        "clone",
-        "--depth=1",
-    ]
-    assert cmd[-3:] == ["--", "https://example.invalid/p.git", str(tmp_path / "c")]
+    for cfg in ("protocol.file.allow=never", "submodule.recurse=false"):
+        assert cmd[cmd.index(cfg) - 1] == "-c"
+    assert cmd[0] == "git" and cmd[-3:] == ["--", "https://example.invalid/p.git", str(tmp_path / "c")]
+    assert cmd[cmd.index("--branch") + 1] == "v1"
+
+
+def _git(cwd: Path, *args: str) -> None:
+    ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(
+        ["git", "-c", "protocol.file.allow=always", *ident, *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        env={"PATH": os.environ["PATH"], "HOME": str(cwd), "GIT_CONFIG_NOSYSTEM": "1"},
+    )
+
+
+def _repo_with_submodule_at_no(root: Path) -> Path:
+    sub = root / "sub"
+    sub.mkdir()
+    _git(sub, "init", "-q")
+    (sub / "f.txt").write_text("x", encoding="utf-8")
+    _git(sub, "add", ".")
+    _git(sub, "commit", "-q", "-m", "s")
+    parent = root / "parent"
+    parent.mkdir()
+    _git(parent, "init", "-q")
+    _git(parent, "submodule", "add", "-q", str(sub), "no")
+    _git(parent, "commit", "-q", "-m", "p")
+    return parent
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+@pytest.mark.parametrize(
+    "flag,populated",
+    [(None, False), (_OLD_FLAG, True)],
+    ids=["real-argv-does-not-populate", "mutation-old-flag-populates"],
+)
+def test_submodule_at_path_no_is_not_populated(tmp_path: Path, flag, populated):
+    parent = _repo_with_submodule_at_no(tmp_path)
+    dest = tmp_path / "out"
+    cmd = plugin_install._clone_argv(parent.as_uri(), None, dest)
+    if flag:
+        cmd[cmd.index(_NEW_FLAG)] = flag
+    # The argv forbids the local transport (protocol.file.allow=never), so the
+    # test source would be refused. Git honours the LAST -c, so this override
+    # re-enables the file transport for this local fixture only; it is not in the
+    # production argv.
+    cmd[1:1] = ["-c", "protocol.file.allow=always"]
+    subprocess.run(
+        cmd,
+        check=True,
+        capture_output=True,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"},
+    )
+    assert (dest / "no" / "f.txt").exists() is populated
