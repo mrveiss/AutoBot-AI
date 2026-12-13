@@ -126,6 +126,7 @@ from services.playbook_executor import get_playbook_executor
 from services.schedule_executor import get_schedule_target_nodes
 from services.single_flight_cache import SingleFlightCache
 from services.slm_frontend_build import build_slm_frontend as _build_slm_frontend
+from services.slm_frontend_build import publish_frontend_build as _publish_frontend_build
 from services.slm_frontend_build import write_slm_deployed_commit_marker as _write_slm_deployed_commit_marker
 from services.slm_locale_inputs import sync_slm_locale_inputs
 from services.ssh_utils import _ssh_key_usable, ssh_remote_path
@@ -2252,33 +2253,15 @@ async def _build_npm_frontend_for_component(component: str, steps: List[str]) ->
     if not install_ok:
         return False
     build_script = _COMPONENT_BUILD_SCRIPT.get(component, "build")
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "npm",
-            "run",
-            build_script,
-            "--prefix",
-            frontend_dir,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_NPM_BUILD_TIMEOUT)
-        if proc.returncode == 0:
-            logger.info("drift resolve: npm build (%s) succeeded for %s", build_script, component)
-            steps.append("npm build: succeeded")
-            return True
-        out = stdout.decode(errors="replace")[:300] if stdout else ""
-        logger.warning("drift resolve: npm build failed (%d) for %s: %s", proc.returncode, component, out)
-        steps.append(f"npm build: failed (rc={proc.returncode}): {out[:150]}")
-        return False
-    except asyncio.TimeoutError:
-        logger.error("drift resolve: npm build timed out for %s (%.0fs)", component, _NPM_BUILD_TIMEOUT)
-        steps.append(f"npm build: timed out after {_NPM_BUILD_TIMEOUT:.0f}s")
-        return False
-    except Exception as exc:
-        logger.warning("drift resolve: npm build error for %s: %s", component, exc)
-        steps.append(f"npm build: error: {exc}")
-        return False
+    # #15889: built into its own dist-<id>/ and published by flipping `current` -- a bare
+    # `npm run <script>` wrote vite's default dist/, which nothing serves.
+    if await _publish_frontend_build(frontend_dir, build_script, _NPM_BUILD_TIMEOUT):
+        logger.info("drift resolve: staged build (%s) published for %s", build_script, component)
+        steps.append("npm build: succeeded")
+        return True
+    logger.warning("drift resolve: staged build (%s) failed for %s", build_script, component)
+    steps.append("npm build: failed (staged publish, `current` untouched; see the backend log)")
+    return False
 
 
 async def _restart_component_services(component: str, steps: List[str], services: Optional[List[str]] = None) -> None:
@@ -3037,7 +3020,7 @@ async def _sync_slm_from_code_source(node_id: str, job_id: str) -> None:
     # --- Phase 2c: rebuild SLM frontend (#1607, staged publish #15462) ---
     if not await _build_slm_frontend():
         logger.error(
-            "SLM self-sync: frontend build failed — previous dist/ is still serving; "
+            "SLM self-sync: frontend build failed — the previously published bundle (`current`) is still serving; "
             "node NOT marked up-to-date and services NOT restarted (#15462)"
         )
         return

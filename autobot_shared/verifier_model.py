@@ -28,6 +28,7 @@ from typing import Any, Callable
 
 import aiohttp
 
+from autobot_shared.async_compat import pending_background_tasks
 from autobot_shared.env_utils import env_registered
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
@@ -230,8 +231,9 @@ async def resolve_and_chat(
 
 async def drain_spend_tasks(timeout: float = 5.0) -> None:
     """Wait (bounded) for in-flight spend recordings, so shutdown does not drop a verifier call's accounting."""
-    if _spend_tasks:
-        await asyncio.wait(set(_spend_tasks), timeout=timeout)
+    pending = set(_spend_tasks) | {t for t in pending_background_tasks() if t.get_name().startswith("spend-record-")}
+    if pending:
+        await asyncio.wait(pending, timeout=timeout)
 
 
 def verifier_model_status() -> dict[str, Any]:

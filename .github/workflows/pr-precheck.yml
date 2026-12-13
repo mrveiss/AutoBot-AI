@@ -1,0 +1,379 @@
+# Pre-stack check of ONE pull request's own tests, on GitHub-hosted runners only (#23083).
+#
+# A pull request's tests first ran inside a landing stack, so one PR's own defect cost every PR in that stack a 30 to 60
+# minute run. This dispatched workflow runs just the tests the PR touches (pipeline-scripts/targeted_tests.py, the ONE
+# selection) in about ten minutes, in parallel with other PRs, without competing with the landing stack for its runner
+# pool: `runs-on` is a literal `ubuntu-latest` (repo_tests/pr_precheck_workflow_23083_test.py pins it).
+#
+# The tests run on the PR MERGED onto main (GitHub's merge ref: second parent pinned to `head_sha`, first parent the
+# current main); a PR that does not merge gets the verdict `conflict`.
+#
+# A `nothing-to-check` verdict (the PR changes no file that selects a test, or every selected test was deselected by `-m`
+# so nothing ran) and a `too-broad` one (a pytest session's selection is over PR_PRECHECK_MAX_TESTS, default 150, or
+# PR_PRECHECK_MAX_SLM_TESTS for the SLM session, default 40: that part does not run, the frontend part still does; the
+# count is in the artifact) are NOT a pass: the job is green but the PR is UNCHECKED, and the artifact never says `pass`
+# for either; a consumer (stack-land) must treat both as unchecked.
+#
+# Trust: like ci.yml, the setup actions and scripts run from the checked-out tree, which after the merge-ref checkout is
+# the PR's own. Trust is therefore the same as ci.yml's (a same-repository head, or a fork head the coordinator mirrored
+# after owner approval); main's copies of `.github/actions` are not substituted, because a local `uses:` must live in the
+# workspace and the composite actions call each other (and `scripts/ci`) by workspace path, so a side copy would still
+# run the PR's nested actions.
+#
+# The head is validated by `pr-context` exactly as for ci.yml: a run whose commit or live head differs from `head_sha`
+# is cancelled, and a fork head runs only from the coordinator's `ci/pr-<N>` mirror (made after the owner's per-commit
+# approval, #20825). That validation, and the `actions: write` scope its cancel needs, live in the `control` job: no
+# test and no merged code runs there, and its actions come from the dispatched ref (for a same-repository PR or the
+# `ci/pr-<N>` mirror that ref IS the PR's head, the same trust as ci.yml's). The job that runs the merged code and the
+# tests holds read scopes only (`needs: control`). No secret is used and nothing is written.
+#
+# Every run that gets past `control` uploads `pr-precheck-result` with a verdict that is not `pass` on any failure
+# (an unreadable GitHub, a timed-out lookup, a failed setup). A consumer (dev-skills stack-land, dev-skills #178) must
+# treat a MISSING artifact as not-pass: only a run cancelled or killed outside the steps' own bounds leaves none.
+#
+# `base_sha` is deliberately not an input (it would make this a "pins" workflow that needs a satellite filter key,
+# repo_tests/pr_dispatch_contract_test.py): the merge base with main is computed from the checkout.
+name: PR precheck
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this run is for
+        required: true
+        type: string
+      head_sha:
+        description: Head commit the caller read; the run cancels itself when the branch tip differs
+        required: true
+        type: string
+
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Everything that needs a write scope, and nothing that executes the pull request's code: the dispatch pins are checked,
+  # a stale dispatch is cancelled (`actions: write`), an untrusted fork head is refused. Its checkout is the dispatched
+  # ref, so `pr-context` is that ref's own action, never the pull request's.
+  control:
+    name: Dispatch control (merge base, head trust)
+    # Hosted only, on purpose (#23083): never the landing stack's runner pool; the stack owns it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write        # pr-context cancels a stale dispatch
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      head-sha: ${{ steps.pr.outputs.head-sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The merge base with main, from the checkout: it is on main and an ancestor of the head by construction, which is
+      # what pr-context checks.
+      - name: Merge base with main
+        id: base
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          echo "sha=$(git merge-base origin/main HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/pr-context
+        id: pr
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ steps.base.outputs.sha }}
+
+      # Same rule as ci.yml's `trusted` output (#20825): a same-repository head, or a fork head the coordinator mirrored
+      # to `ci/pr-<N>` whose commit is the live head. pr-context already refuses every other fork head; this repeats it.
+      - name: Refuse an untrusted head
+        if: ${{ !(steps.pr.outputs.same-repo == 'true' || (github.ref == format('refs/heads/ci/pr-{0}', steps.pr.outputs.number) && github.sha == steps.pr.outputs.head-sha)) }}
+        run: |
+          echo "::error title=untrusted head::the head is a fork head that was not mirrored to ci/pr-N after owner approval"
+          exit 1
+
+  pr-precheck:
+    name: PR's own tests
+    needs: control
+    # Hosted only, on purpose (#23083): never the landing stack's runner pool; the stack owns it.
+    runs-on: ubuntu-latest
+    # Read scopes only: this job runs the pull request's own composite actions and tests.
+    permissions:
+      contents: read
+      pull-requests: read
+    # 35 minutes: the honest worst case, not the usual one. EVERY step has its own `timeout-minutes` (a step bound fires
+    # before the job's, which would kill the verdict step too), and their sum, 33 minutes, plus 1 minute of margin must
+    # fit in here (repo_tests/pr_precheck_workflow_23083_test.py pins it). A normal run takes about ten.
+    timeout-minutes: 35
+    # The same Redis service container ci.yml's python-shard gives its pytest session (image mirror, health check),
+    # on the hosted port mapping; without it every Redis-dependent selected test is a false red.
+    services:
+      redis:
+        image: ghcr.io/mrveiss/ci-redis:7-alpine
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RESULT_DIR: ${{ github.workspace }}/pr-precheck-out
+      PYTEST_FAULTHANDLER_TIMEOUT_S: 600
+      # Each test step ends by itself (exit 124 on TERM, 137 when it ignored TERM and was killed `KILL_GRACE_S` later;
+      # the verdict sees either) inside its own budget, so a slow run never reaches the job-level cancel. Budgets in
+      # seconds; a step's `timeout-minutes` is its budget plus the kill grace plus one minute.
+      # The vitest budget is per package and the packages run one after another in one step (2 x (130 + 10) s).
+      KILL_GRACE_S: 10
+      BACKEND_PYTEST_TIMEOUT_S: 340
+      SLM_PYTEST_TIMEOUT_S: 120
+      VITEST_TIMEOUT_S: 130
+      # The merge lookup stops starting new attempts after this many seconds; the step's own `timeout-minutes` bounds
+      # the attempt in flight.
+      MERGE_LOOKUP_BUDGET_S: 90
+      # Every network call of the lookup (the API read with its retries, a fetch) ends inside this, plus the kill grace, so
+      # the loop always reaches its `state=` line: 2 x (25 + 10) + 10 s wait = 80 s is the longest attempt, and none starts
+      # after the budget, inside the step's 3 minutes.
+      MERGE_CALL_TIMEOUT_S: 25
+      MERGE_RETRY_WAIT_S: 10
+      PYTEST_MARKERS: not integration and not slow and not distributed and not performance
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        timeout-minutes: 1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Repo Python (targeted_tests.py imports autobot_shared) runs on the interpreter floor, not the image's (#20903).
+      - name: Set up Python from .python-version
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        timeout-minutes: 1
+        with:
+          python-version-file: '.python-version'
+
+      # Test the pull request MERGED onto current main, through GitHub's own merge ref (#23083): a defect that only shows
+      # against today's main (#22537) is invisible to a head-only check. The token reaches the fetches as a per-command
+      # header and is never persisted. GitHub recomputes the merge ref asynchronously, so a ref that is not exactly
+      # (current main, the pinned head) is retried, then refused, never tested. `state` is ok | conflict (mergeable is
+      # false for the pinned head, on main) | stale (a moved head, another base, or a merge ref not built from the pinned
+      # head on current main) | infra (no usable ref although mergeable was not false). New attempts stop after
+      # MERGE_LOOKUP_BUDGET_S; the step's `timeout-minutes` bounds the attempt in flight.
+      - name: Check out the pull request merged onto main
+        id: merge
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_RETRY_ATTEMPTS: 2
+          PR_NUMBER: ${{ needs.control.outputs.number }}
+          HEAD_SHA: ${{ needs.control.outputs.head-sha }}
+        run: |
+          mkdir -p "$RESULT_DIR"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth#AUTHORIZATION: basic }"
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          # `timeout` runs a program, not a shell function: export the retry helpers so the bounded `bash -c` below
+          # runs the same retry_gh, and a hung API read can never stall the loop.
+          export -f retry_transient retry_gh
+          export GH_TRANSIENT_ERE
+          state=infra
+          deadline=$((SECONDS + MERGE_LOOKUP_BUDGET_S))
+          for attempt in 1 2 3 4 5 6; do
+            if [ "$attempt" -gt 1 ] && [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::warning title=pr-precheck::the merge lookup spent its ${MERGE_LOOKUP_BUDGET_S} s budget; the state stays ${state}"
+              break
+            fi
+            # One read gives every fact the state depends on: GitHub's mergeability, the base the merge ref is built on and
+            # the live head. A base other than main is refused by the API's own field, not by commit ancestry (squash
+            # merges, #15036). Anything but exactly "<true|false|null> <ref> <40-hex head>" (a failed call, an error body
+            # on stdout, empty output) is an unreadable GitHub: infra and retry, never read as a base other than main.
+            if ! pr=$(timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" bash -c 'retry_gh api "$@"' pr-read \
+                  "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.mergeable) \(.base.ref) \(.head.sha)"' 2>/dev/null) \
+                || ! [[ "$pr" =~ ^(true|false|null)\ [^[:space:]]+\ [0-9a-f]{40}$ ]]; then
+              flat=${pr//[$'\r\n']/ }   # one line: a body line starting with `::` must never run as a workflow command
+              flat=${flat:-no output}
+              echo "::warning title=pr-precheck::attempt ${attempt}: could not read the pull request from the API (${flat:0:200})"
+              pr="unknown unknown unknown"
+            fi
+            read -r mergeable base_ref live_head <<< "$pr"
+            if [ "$base_ref" = unknown ]; then   # GitHub unreadable: not the PR's fault
+              state=infra
+              if [ "$attempt" -lt 6 ]; then sleep "$MERGE_RETRY_WAIT_S"; fi
+              continue
+            fi
+            # The pins first: `mergeable` is only meaningful for the head and base this run was dispatched for.
+            if [ "$live_head" != "$HEAD_SHA" ]; then
+              echo "::error title=pr-precheck::the pull request head moved from the pinned commit to ${live_head}"; state=stale; break
+            fi
+            if [ "$base_ref" != main ]; then
+              echo "::error title=pr-precheck::the pull request targets ${base_ref}, not main"; state=stale; break
+            fi
+            if [ "$mergeable" = "false" ]; then state=conflict; break; fi
+            if ! timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" git -c http.extraheader="$auth" fetch --no-tags --quiet origin \
+                "+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pr-merge" "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null; then
+              [ "$state" = stale ] || state=infra   # no merge ref (yet): GitHub still computing it, or the fetch failed
+              if [ "$attempt" -lt 6 ]; then sleep "$MERGE_RETRY_WAIT_S"; fi
+              continue
+            fi
+            # Fetched in the same call as the ref, so `origin/main` is as new as the merge ref: a merge built on an
+            # older main has a first parent that is not it (an ancestry check would accept that, #15036).
+            if [ "$(git rev-parse origin/pr-merge^2)" = "$HEAD_SHA" ] && [ "$(git rev-parse origin/pr-merge^1)" = "$(git rev-parse origin/main)" ]; then
+              state=ok; break
+            fi
+            state=stale
+            if [ "$attempt" -lt 6 ]; then sleep "$MERGE_RETRY_WAIT_S"; fi   # no wait after the last try
+          done
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "merge state: $state"
+          if [ "$state" = ok ]; then git checkout --quiet --detach origin/pr-merge; fi
+
+      - name: Select the tests this pull request touches
+        id: select
+        timeout-minutes: 1
+        if: ${{ steps.merge.outputs.state == 'ok' }}
+        run: |
+          # The pull request's own changes: the merge commit's first parent (main) to its second (the head).
+          python3 pipeline-scripts/targeted_tests.py select --base origin/pr-merge^1 --head origin/pr-merge^2 --out "$RESULT_DIR/selection.json"
+          # The lists are NUL-delimited (a path may hold a space or a newline); a non-empty file is a non-empty selection.
+          echo "has_backend=$([ -s "$RESULT_DIR/selection.json.backend.txt" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_slm=$([ -s "$RESULT_DIR/selection.json.slm.txt" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "apps=$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["frontend"]))' "$RESULT_DIR/selection.json")" >> "$GITHUB_OUTPUT"
+
+      # The CI environment (#22924), not a copy of its install logic. `trusted` stays at its default 'false': this run
+      # never seals a cache into a persistent host. The system packages (ffmpeg, tesseract) come from the same install
+      # step ci.yml's python shards use, and only for a selection with backend tests: hosted images ship neither, and
+      # a selected test such as ffmpeg_service_test.py asserts ffmpeg is installed. An SLM-only selection needs neither.
+      - name: Set up the Python suite environment
+        if: ${{ steps.select.outputs.has_backend == 'true' || steps.select.outputs.has_slm == 'true' }}
+        id: suite
+        timeout-minutes: 4
+        uses: ./.github/actions/setup-python-suite
+        with:
+          system-packages: ${{ steps.select.outputs.has_backend }}
+          slm: ${{ steps.select.outputs.has_slm }}
+
+      # Only the selected files, never a directory or the suite. Every step runs to the end: all failures in one pass.
+      - name: Run the selected backend tests
+        id: pytest_backend
+        timeout-minutes: 7   # 340 s + 10 s kill grace + 1 minute
+        if: ${{ steps.select.outputs.has_backend == 'true' }}
+        run: |
+          mapfile -d '' -t FILES < "$RESULT_DIR/selection.json.backend.txt"
+          set +e  # the pytest pipeline may fail: its exit code is captured below, not fatal here (#16237)
+          timeout -k "$KILL_GRACE_S" "$BACKEND_PYTEST_TIMEOUT_S" python -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" \
+            -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" --tb=short -q -rfE \
+            2>&1 | tee "$RESULT_DIR/pytest-backend.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+
+      # The SLM backend collides on package names with autobot-backend, so it is its own session under its own venv.
+      - name: Run the selected SLM backend tests
+        id: pytest_slm
+        timeout-minutes: 4   # 120 s + 10 s kill grace + 1 minute, rounded up
+        if: ${{ steps.select.outputs.has_slm == 'true' }}
+        env:
+          SLM_PYTHON: ${{ steps.suite.outputs.slm-venv }}/bin/python
+        run: |
+          mapfile -d '' -t FILES < "$RESULT_DIR/selection.json.slm.txt"
+          set +e  # the pytest pipeline may fail: its exit code is captured below, not fatal here (#16237)
+          timeout -k "$KILL_GRACE_S" "$SLM_PYTEST_TIMEOUT_S" "$SLM_PYTHON" -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" \
+            -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" --tb=short -q -rfE \
+            2>&1 | tee "$RESULT_DIR/pytest-slm.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+
+      - name: Set up the frontend toolchain
+        id: frontend_setup
+        timeout-minutes: 3
+        if: ${{ steps.select.outputs.apps != '' }}
+        uses: ./.github/actions/setup-frontend
+        with:
+          package-dirs: ${{ steps.select.outputs.apps }}
+          cache-dependency-path: |
+            autobot-frontend/package-lock.json
+            autobot-slm-frontend/package-lock.json
+
+      # Per package: `vitest related --run` on the changed files, as ci.yml's frontend-related-specs does. The selection
+      # never names a vite/vitest config file (vitest's default `forceRerunTriggers` would run every spec on one), and a
+      # run that executes no test is `nothing-to-check` in the verdict, never a pass (`--passWithNoTests` only keeps the
+      # exit code 0).
+      - name: Run the related frontend specs
+        id: vitest
+        timeout-minutes: 6   # 2 packages x (130 s + 10 s kill grace), run in sequence, + 1 minute
+        if: ${{ steps.select.outputs.apps != '' }}
+        env:
+          APPS: ${{ steps.select.outputs.apps }}
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          for app in $APPS; do
+            mapfile -d '' -t FILES < <(python3 -c 'import json,sys; sys.stdout.write("".join(f + "\0" for f in json.load(open(sys.argv[1]))["frontend"][sys.argv[2]]))' "$RESULT_DIR/selection.json" "$app")
+            echo "::group::${app}: vitest related on ${#FILES[@]} file(s)"
+            rc=0
+            (cd "$app" && timeout -k "$KILL_GRACE_S" "$VITEST_TIMEOUT_S" npx --no-install vitest related --run --passWithNoTests \
+              --reporter=default --reporter=json --outputFile.json="$RESULT_DIR/vitest-${app}.json" "${FILES[@]}") < /dev/null || rc=$?
+            echo "rc_${app//-/_}=$rc" >> "$GITHUB_OUTPUT"
+            echo "::endgroup::"
+          done
+
+      - name: Write the verdict
+        id: verdict
+        timeout-minutes: 1
+        if: ${{ always() }}
+        env:
+          PR_NUMBER: ${{ needs.control.outputs.number }}
+          HEAD_SHA: ${{ needs.control.outputs.head-sha }}
+          # No `state` output means the lookup step never finished: infra, never a pass.
+          MERGE_STATE: ${{ steps.merge.outputs.state || 'infra' }}
+          SETUP_SELECT: ${{ steps.select.outcome }}
+          SETUP_PYTHON: ${{ steps.suite.outcome }}
+          SETUP_FRONTEND: ${{ steps.frontend_setup.outcome }}
+          RC_BACKEND: ${{ steps.pytest_backend.outputs.rc }}
+          RC_SLM: ${{ steps.pytest_slm.outputs.rc }}
+          APPS: ${{ steps.select.outputs.apps }}
+          RC_FRONTEND: ${{ steps.vitest.outputs.rc_autobot_frontend }}
+          RC_SLM_FRONTEND: ${{ steps.vitest.outputs.rc_autobot_slm_frontend }}
+        run: |
+          mkdir -p "$RESULT_DIR"
+          args=(--pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --selection "$RESULT_DIR/selection.json" --out "$RESULT_DIR/pr-precheck-result.json" --merge-state "$MERGE_STATE"
+                 --setup-outcome "select=$SETUP_SELECT" --setup-outcome "python=$SETUP_PYTHON" --setup-outcome "frontend=$SETUP_FRONTEND")
+          [ -n "$RC_BACKEND" ] && args+=(--pytest-log "pytest-backend=$RESULT_DIR/pytest-backend.log" --rc "pytest-backend=$RC_BACKEND")
+          [ -n "$RC_SLM" ] && args+=(--pytest-log "pytest-slm=$RESULT_DIR/pytest-slm.log" --rc "pytest-slm=$RC_SLM")
+          for app in $APPS; do
+            args+=(--vitest-json "${app}=$RESULT_DIR/vitest-${app}.json")
+          done
+          [ -n "$RC_FRONTEND" ] && args+=(--rc "vitest-autobot-frontend=$RC_FRONTEND")
+          [ -n "$RC_SLM_FRONTEND" ] && args+=(--rc "vitest-autobot-slm-frontend=$RC_SLM_FRONTEND")
+          status=0
+          python3 pipeline-scripts/targeted_tests.py verdict "${args[@]}" || status=$?
+          cat "$RESULT_DIR/pr-precheck-result.json"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the result
+        timeout-minutes: 1
+        # Set only after the verdict script itself ran: a result file the merged tree carries can never stand in for it.
+        if: ${{ always() && steps.verdict.outputs.status != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pr-precheck-result
+          path: ${{ env.RESULT_DIR }}/pr-precheck-result.json
+          if-no-files-found: error
+
+      - name: Fail when a selected test failed
+        timeout-minutes: 1
+        if: ${{ always() && steps.verdict.outputs.status != '' && steps.verdict.outputs.status != '0' }}
+        run: |
+          echo "::error title=pr-precheck::a selected test failed; see pr-precheck-result.json"
+          exit 1

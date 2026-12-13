@@ -57,8 +57,8 @@ For in-process access without network overhead (recommended for KB Librarian):
 ```python
 from autobot_knowledge_mcp.embedded import create_knowledge_client
 
-# Create client
-client = create_knowledge_client(knowledge_base=kb)
+# Create client; `user` is the verified principal writes are made for (without it, writes are refused)
+client = create_knowledge_client(knowledge_base=kb, user={"user_id": "u-1", "org_id": "o-1", "role": "user"})
 
 # Search
 results = await client.search("Redis configuration", top_k=5)

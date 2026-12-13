@@ -243,6 +243,26 @@ check "it never reports '0 files in scope'" "no" "$zero"
 GITHUB_EVENT_NAME=workflow_dispatch git_scope_resolve_base HEAD "$REMOTE_UNRELATED" >/dev/null 2>&1
 check "resolve_base on a dispatch with an unconnectable base is fatal" "1" "$?"
 
+echo "== git_scope_connect_history: a failed deepening fetch is reported with git's message (#22946) =="
+FETCHFAIL_CLONE="$TMP/fetchfail_clone"
+shallow_checkout "$FETCHFAIL_CLONE"
+cd "$FETCHFAIL_CLONE" || exit 1
+git fetch --quiet --no-tags --depth=1 origin "$REMOTE_BASE" 2>/dev/null
+git remote set-url origin "file://${TMP}/no-such-remote"
+fetch_out=$(GITHUB_EVENT_NAME=workflow_dispatch git_scope_connect_history HEAD "$REMOTE_BASE" 2>&1 >/dev/null); fetch_rc=$?
+check "a deepening fetch that fails is fatal" "1" "$fetch_rc"
+case "$fetch_out" in *"fetch --deepen=100 failed:"*) told=yes ;; *) told=no ;; esac
+check "the failed fetch is named, not discarded" "yes" "$told"
+case "$fetch_out" in *"(last: fetch --deepen=1600 failed:"*) last=yes ;; *) last=no ;; esac
+check "the fatal line carries the last fetch's outcome" "yes" "$last"
+report_out=$(GITHUB_ACTIONS=1 git_scope_fetch_reporting --depth=1 origin "$REMOTE_BASE" 2>&1 >/dev/null); report_rc=$?
+check "git_scope_fetch_reporting returns non-zero on a failed fetch" "1" "$report_rc"
+case "$report_out" in "::warning::git fetch --depth=1 origin ${REMOTE_BASE} failed:"*) named=yes ;; *) named=no ;; esac
+check "it warns with the fetch and git's message" "yes" "$named"
+check "the annotation is one line" "1" "$(printf '%s\n' "$report_out" | wc -l | tr -d ' ')"
+git remote set-url origin "file://${REMOTE}"
+check "a successful fetch is silent" "" "$(git_scope_fetch_reporting --depth=1 origin "$REMOTE_BASE" 2>&1 >/dev/null)"
+
 echo
 echo "git-scope: ${pass} passed, ${fail} failed"
 [ "$fail" -eq 0 ] || exit 1
