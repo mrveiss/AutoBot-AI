@@ -4,6 +4,7 @@
 # Author: mrveiss
 """URLVoid quotas: the plan sets the monthly credits, a daily cap only when configured (#22614, AC5)."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -144,6 +145,26 @@ async def test_an_unreadable_http_200_body_is_billed_so_its_credit_stays_spent(r
     client = _client_answering(200)
     client._http_client.tracked_request.return_value.json = AsyncMock(side_effect=ValueError("not json"))
     assert (await client.check_domain("https://x.test"))["success"] is False
+    assert _month_used(redis) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_call_that_never_got_a_response_returns_its_credit_and_re_raises(redis):
+    client = _client_answering(200, error=asyncio.CancelledError())
+    with pytest.raises(asyncio.CancelledError):
+        await client.check_domain("https://x.test")
+    assert _month_used(redis) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [ConnectionError("reset"), asyncio.CancelledError()])
+async def test_a_failure_after_an_http_200_keeps_the_billed_credit(redis, error):
+    client = _client_answering(200)
+    client._http_client.tracked_request.return_value.json = AsyncMock(side_effect=error)
+    try:
+        await client.check_domain("https://x.test")
+    except asyncio.CancelledError:
+        pass
     assert _month_used(redis) == 1
 
 

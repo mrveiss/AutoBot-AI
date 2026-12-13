@@ -340,16 +340,28 @@ class TestURLVoidClient:
 
     @staticmethod
     def _v2_body(detections: int, engines: list[dict]) -> dict:
-        """An APIVoid v2 domain-reputation body: the counts and engine list live under ``blacklists``."""
+        """An APIVoid v2 body: ``blacklists.engines`` is an object keyed by string index, one entry per engine."""
+        keyed = {str(i): engine for i, engine in enumerate(engines)}
         return {
             "host": "example.com",
-            "blacklists": {"engines": engines, "detections": detections, "engines_count": len(engines)},
+            "blacklists": {"engines": keyed, "detections": detections, "engines_count": len(engines)},
+        }
+
+    @staticmethod
+    def _engine(name: str, detected: bool) -> dict:
+        """One v2 engine entry, with every field the documented sample carries."""
+        return {
+            "name": name,
+            "detected": detected,
+            "reference": "https://example.test",
+            "confidence": "high",
+            "elapsed_ms": 12,
         }
 
     def test_parse_v2_response_success(self):
         """A clean APIVoid v2 body scores 1.0 (#23063)."""
         client = URLVoidClient(api_key="test")
-        engines = [{"engine": f"E{i}", "detected": False} for i in range(40)]
+        engines = [self._engine(f"E{i}", False) for i in range(40)]
 
         result = client._parse_response(self._v2_body(0, engines), "example.com")
 
@@ -361,8 +373,8 @@ class TestURLVoidClient:
     def test_parse_v2_response_with_detections(self):
         """Detections lower the score and the detecting engines are listed by name."""
         client = URLVoidClient(api_key="test")
-        engines = [{"engine": f"E{i}", "detected": False} for i in range(38)]
-        engines += [{"engine": "SpamHaus", "detected": True}, {"engine": "MalwarePatrol", "detected": True}]
+        engines = [self._engine(f"E{i}", False) for i in range(38)]
+        engines += [self._engine("SpamHaus", True), self._engine("MalwarePatrol", True)]
         body = self._v2_body(5, engines)
 
         result = client._parse_response(body, "malicious.com")
@@ -372,13 +384,16 @@ class TestURLVoidClient:
         assert result["detections"] == 5
         assert result["blacklists"] == ["SpamHaus", "MalwarePatrol"]
 
-    def test_parse_v2_response_accepts_an_engine_map(self):
-        """The engine list may arrive as an index-keyed object; its detecting entries still count."""
-        client = URLVoidClient(api_key="test")
-        body = self._v2_body(1, [])
-        body["blacklists"]["engines"] = {"0": {"engine": "SpamHaus", "detected": True}}
+    def test_parse_the_documented_two_engine_sample_names_only_the_detecting_engine(self):
+        """The v2 sample: two engines keyed "0"/"1", one detected; the name comes from ``name``, not ``engine``."""
+        engines = {"0": self._engine("0Spam", False), "1": self._engine("Spamhaus", True)}
+        body = {"blacklists": {"engines": engines, "detections": 1, "engines_count": 2, "detection_rate": "50%"}}
 
-        assert client._parse_response(body, "x.test")["blacklists"] == ["SpamHaus"]
+        result = URLVoidClient(api_key="test")._parse_response(body, "x.test")
+
+        assert result["success"] is True
+        assert result["blacklists"] == ["Spamhaus"]
+        assert (result["detections"], result["engines_count"], result["score"]) == (1, 2, 0.5)
 
     @pytest.mark.parametrize(
         "payload",

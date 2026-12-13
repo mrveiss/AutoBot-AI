@@ -336,7 +336,8 @@ class URLVoidClient:
         self, response: aiohttp.ClientResponse, domain: str, held: Dict[str, str]
     ) -> Dict[str, Any]:
         """Parse an HTTP 200; any other status was not billed, so its quota units go back (#23063)."""
-        if response.status == 200:  # billed, so the units stay spent even when the body is unreadable
+        if response.status == 200:  # billed: nothing is held for a refund, whatever happens to the body after this
+            held.clear()
             try:
                 return self._parse_response(await response.json(content_type=None), domain)
             except ValueError:
@@ -360,12 +361,15 @@ class URLVoidClient:
             request = {"headers": {"X-API-Key": api_key}, "json": {"host": domain}}  # key in a header, never the URL
             async with _guarded(self, "POST", NetworkConstants.APIVOID_DOMAIN_REPUTATION_URL, **request) as response:
                 return await self._handle_domain_response(response, domain, held)
+        except asyncio.CancelledError:
+            await refund_unbilled(held)  # empty once an HTTP 200 came back (billed); else no credit was billed
+            raise
         except asyncio.TimeoutError:
-            await refund_unbilled(held)  # no HTTP 200 came back, so no credit was billed
+            await refund_unbilled(held)  # empty once an HTTP 200 came back (billed); else no credit was billed
             logger.warning("APIVoid API timeout for domain: %s", domain)
             return {"success": False, "error": "Request timeout", "score": None}
         except Exception as e:
-            await refund_unbilled(held)
+            await refund_unbilled(held)  # empty once an HTTP 200 came back: a billed credit is never returned
             logger.error("APIVoid API error: %s", type(e).__name__)  # the exception text can carry the request detail
             return {"success": False, "error": "APIVoid API request failed", "score": None}
 
@@ -397,7 +401,7 @@ class URLVoidClient:
             engines = list(engines.values()) if isinstance(engines, dict) else list(engines)
             detections = int(blacklists.get("detections") or 0)
             total = int(blacklists.get("engines_count") or len(engines))
-            names = [e["engine"] for e in engines if e.get("detected") and e.get("engine")]
+            names = [e["name"] for e in engines if e.get("detected") and e.get("name")]
         except (KeyError, TypeError, ValueError, AttributeError) as e:
             logger.error("Failed to parse APIVoid response: %s", type(e).__name__)
             return failure
