@@ -173,11 +173,10 @@ async def _beat(owner: str, company: uuid.UUID, root: Path) -> None:
         holder = next(iter(holders))
         try:
             await _take_lease(company, owner, root, holder)
+            if holder not in _holders.get(owner, ()):
+                await _release_in_db(owner, holder)  # released mid-beat: undo the holder the renewal re-added
         except Exception:  # a DB or other fault must not end the beat: the next one retries
-            logger.exception("Could not renew the workspace lease of %s; the next beat retries", owner)
-            continue
-        if holder not in _holders.get(owner, ()):
-            await _release_in_db(owner, holder)  # released mid-beat: undo the holder the renewal re-added
+            logger.exception("Could not renew or settle the workspace lease of %s; the next beat retries", owner)
 
 
 async def _leased_directory(company: uuid.UUID, owner: str, holder: str) -> str:

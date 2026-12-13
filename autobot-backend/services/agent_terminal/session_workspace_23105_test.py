@@ -260,6 +260,31 @@ async def test_a_database_error_in_one_beat_does_not_end_the_heartbeat(leasing, 
 
 
 @pytest.mark.asyncio
+async def test_a_database_error_releasing_a_ghost_holder_does_not_end_the_heartbeat(leasing, monkeypatch):
+    monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    calls = {"n": 0}
+    real_take = session_workspace._take_lease
+
+    async def drops_a_holder(*args, **kwargs):
+        calls["n"] += 1
+        holders = session_workspace._holders["chat:conv-1"]
+        holders.discard(args[3])  # released mid-beat ...
+        holders.add(f"shell:{calls['n']}")  # ... while another shell keeps the workspace in use
+        return await real_take(*args, **kwargs)
+
+    async def failing_release(owner, holder):
+        raise OperationalError("UPDATE", {}, Exception("connection lost"))
+
+    monkeypatch.setattr(session_workspace, "_take_lease", drops_a_holder)
+    monkeypatch.setattr(session_workspace, "_release_in_db", failing_release)
+    await asyncio.sleep(0.15)
+
+    assert calls["n"] >= 2, "the beat after the failed ghost release still runs"
+    assert not session_workspace._heartbeats["chat:conv-1"].done()
+
+
+@pytest.mark.asyncio
 async def test_a_finished_heartbeat_is_restarted_by_the_next_shell(leasing):
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
     dead = session_workspace._heartbeats["chat:conv-1"]
