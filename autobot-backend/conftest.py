@@ -100,8 +100,14 @@ for _mod in _SIMPLE_STUBS:
     if _mod not in sys.modules:
         try:
             import importlib
+            import importlib.util
 
-            importlib.import_module(_mod)
+            # #23021: probe torch via find_spec so an installed torch is not loaded into every worker.
+            if _mod.split(".")[0] == "torch":
+                if importlib.util.find_spec("torch") is None:
+                    raise ImportError(_mod)
+            else:
+                importlib.import_module(_mod)
         except ImportError:
             sys.modules[_mod] = MagicMock()
 
