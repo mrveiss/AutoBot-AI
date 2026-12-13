@@ -219,3 +219,144 @@ class TestOtelErrorText:
             asyncio.run(otel_observer.OTELObserver().on_error(RuntimeError(f"echoed {PRIVATE_TEXT}"), Req()))
         assert PRIVATE_TEXT not in repr(span.mock_calls)
         span.record_exception.assert_not_called()
+
+
+class TestGuardedSendTime:
+    """#20144: the egress policy applies at send time, redirect hops included (no network)."""
+
+    ALLOWED = "http://lf.example:3000"
+    ELSEWHERE = "http://elsewhere.example/steal"
+
+    @staticmethod
+    def _session(redirects: dict[str, str]):
+        import io
+
+        import requests
+
+        from llm_shared.observability.guarded_session import GuardedTracingSession
+
+        seen: list[str] = []
+
+        class Adapter(requests.adapters.BaseAdapter):
+            def send(self, request, **kwargs):
+                seen.append(request.url)
+                resp = requests.Response()
+                resp.url, resp.request, resp._content = request.url, request, b""
+                resp.raw = io.BytesIO(b"")
+                target = redirects.get(request.url)
+                resp.status_code = 302 if target else 200
+                if target:
+                    resp.headers["Location"] = target
+                return resp
+
+            def close(self):
+                pass
+
+        session = GuardedTracingSession()
+        session.mount("http://", Adapter())
+        return session, seen
+
+    @pytest.fixture(autouse=True)
+    def _policy(self, monkeypatch):
+        from autobot_shared import egress_allowlist as al
+
+        # Own the global origin state: no providers registered means the cache counts as warm, whatever ran before.
+        al.reset_internal_origin_state()
+        monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOWED_ORIGINS", self.ALLOWED)
+        monkeypatch.delenv("AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL", raising=False)
+        yield
+        al.reset_internal_origin_state()
+
+    def test_a_listed_host_still_receives_traces(self):
+        session, seen = self._session({})
+        assert session.post(f"{self.ALLOWED}/api/runs", data=b"{}").status_code == 200
+        assert seen == [f"{self.ALLOWED}/api/runs"]
+
+    def test_a_redirect_from_a_listed_host_to_an_unlisted_host_is_blocked(self):
+        from llm_shared.observability.guarded_session import TracingEgressBlocked
+
+        first = f"{self.ALLOWED}/api/runs"
+        session, seen = self._session({first: self.ELSEWHERE})
+        with pytest.raises(TracingEgressBlocked):
+            session.post(first, data=b"{}")
+        assert seen == [first]  # the second hop never reached the transport
+
+    def test_a_redirect_to_another_listed_origin_is_followed(self, monkeypatch):
+        other = "http://lf2.example:3000"
+        monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOWED_ORIGINS", f"{self.ALLOWED},{other}")
+        first = f"{self.ALLOWED}/a"
+        session, seen = self._session({first: f"{other}/b"})
+        assert session.get(first).status_code == 200
+        assert seen == [first, f"{other}/b"]
+
+    def test_the_destination_is_resolved_again_on_every_send(self, monkeypatch):
+        from llm_shared.observability.guarded_session import TracingEgressBlocked
+
+        monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL", "true")
+        session, seen = self._session({})
+        url = "http://public.example/api"
+        with patch("llm_shared.observability.tracing_policy.is_public_url", side_effect=[True, False]):
+            assert session.get(url).status_code == 200
+            with pytest.raises(TracingEgressBlocked):
+                session.get(url)  # same name, now resolves to a non-public address
+        assert seen == [url]
+
+    def test_an_unlisted_registered_provider_origin_is_refused_even_when_public(self, monkeypatch):
+        from llm_shared.observability.guarded_session import TracingEgressBlocked
+
+        monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL", "true")
+        session, seen = self._session({})
+        with (
+            patch("llm_shared.observability.tracing_policy.is_public_url", return_value=True),
+            patch(
+                "llm_shared.observability.tracing_policy.internal_origins_snapshot_if_complete",
+                return_value=frozenset({"http://slm.example:8095"}),
+            ),
+        ):
+            with pytest.raises(TracingEgressBlocked):
+                session.get("http://slm.example:8095/x")
+        assert seen == []
+
+    def test_a_cold_origin_cache_does_not_admit_an_unlisted_public_origin(self, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        from autobot_shared import egress_allowlist as al
+        from llm_shared.observability.guarded_session import TracingEgressBlocked
+
+        monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL", "true")
+        al.reset_internal_origin_state()
+        al.register_internal_origin_provider(AsyncMock(return_value=["http://slm.example:8095"]))
+        session, seen = self._session({})
+        try:
+            with patch("llm_shared.observability.tracing_policy.is_public_url", return_value=True):
+                with pytest.raises(TracingEgressBlocked):
+                    session.get("http://slm.example:8095/x")
+        finally:
+            al.reset_internal_origin_state()
+        assert seen == []
+
+    def test_a_provider_lost_in_the_last_refresh_does_not_admit_an_unlisted_public_origin(self, monkeypatch):
+        import asyncio
+        from unittest.mock import AsyncMock
+
+        from autobot_shared import egress_allowlist as al
+        from llm_shared.observability.guarded_session import TracingEgressBlocked
+
+        monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL", "true")
+        al.register_internal_origin_provider(AsyncMock(side_effect=RuntimeError("down")))
+        asyncio.run(al.internal_origins())  # cache is now set, but partial
+        session, seen = self._session({})
+        with patch("llm_shared.observability.tracing_policy.is_public_url", return_value=True):
+            with pytest.raises(TracingEgressBlocked):
+                session.get("http://slm.example:8095/x")
+        assert seen == []
+
+    def test_the_langsmith_client_is_given_the_guarded_session(self):
+        from llm_shared.observability.guarded_session import GuardedTracingSession
+        from llm_shared.observability.langsmith_observer import LangSmithObserver
+        from llm_shared.observability.tracing_config import LangSmithTracingConfig
+
+        client_cls = MagicMock()
+        with patch.dict("sys.modules", {"langsmith": MagicMock(Client=client_cls)}):
+            LangSmithObserver(LangSmithTracingConfig(api_url="http://x", api_key="k"))
+        assert isinstance(client_cls.call_args.kwargs["session"], GuardedTracingSession)

@@ -9,8 +9,8 @@ This module provides utilities for consistent error handling,
 including logging, circuit breaking, and error recovery strategies (retry lives in autobot_shared.retry_mechanism).
 """
 
-import asyncio
 import functools
+import inspect
 import threading
 import time
 import traceback
@@ -134,7 +134,7 @@ def with_default_on_error(
                     raise
                 return default_return
 
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             return async_wrapper
         return wrapper
 
@@ -215,7 +215,7 @@ class CircuitBreakerDecorator:
                 self._handle_failure(func.__name__)
                 raise
 
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             return async_wrapper
         return wrapper
 
