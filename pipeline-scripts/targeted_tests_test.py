@@ -7,14 +7,13 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import targeted_tests as tt  # noqa: E402
 
-from autobot_shared.paths import scrubbed_git_env  # noqa: E402
+from autobot_shared.isolated_git import git, make_repo  # noqa: E402  # the isolated git env (#18940)
 
 ROOT = "/work"
 GUARD = "repo_tests/preboard_guard_lane_21359_test.py"
@@ -410,37 +409,32 @@ def test_a_failed_select_step_outcome_fails_the_verdict(tmp_path: Path) -> None:
     assert result["verdict"] == "fail" and result["failed"] == ["setup select: failure"]
 
 
-def _git(repo: Path, *args: str) -> None:
-    ident = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, env={**scrubbed_git_env(), **ident})
-
-
 def test_git_path_lists_are_read_nul_delimited_so_unusual_names_arrive_intact(tmp_path: Path, monkeypatch) -> None:
     names = ["tests/test a_test.py", "tests/t\u00e9st_\u00fc_test.py", "tests/plain_test.py", "tests/cr\r_test.py"]
-    _git(tmp_path, "init", "-q", "-b", "main")
+    make_repo(tmp_path)
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests/seed.txt").write_text("x", encoding="utf-8")
-    _git(tmp_path, "add", "-A")
-    _git(tmp_path, "commit", "-q", "-m", "seed")
-    _git(tmp_path, "checkout", "-q", "-b", "feat")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "seed")
+    git(tmp_path, "checkout", "-q", "-b", "feat")
     for name in names:
         (tmp_path / name).write_text("def test_x():\n    pass\n", encoding="utf-8")
-    _git(tmp_path, "add", "-A")
-    _git(tmp_path, "commit", "-q", "-m", "tests")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "tests")
     monkeypatch.chdir(tmp_path)
     assert sorted(tt.changed_files("main", "feat")) == sorted(names)
     assert sorted(tt.load_tests()) == sorted(names)
 
 
 def test_the_selection_lists_are_written_nul_delimited(tmp_path: Path, monkeypatch) -> None:
-    _git(tmp_path, "init", "-q", "-b", "main")
+    make_repo(tmp_path)
     (tmp_path / "a_test.py").write_text("", encoding="utf-8")
-    _git(tmp_path, "add", "-A")
-    _git(tmp_path, "commit", "-q", "-m", "seed")
-    _git(tmp_path, "checkout", "-q", "-b", "feat")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "seed")
+    git(tmp_path, "checkout", "-q", "-b", "feat")
     (tmp_path / "test b_test.py").write_text("", encoding="utf-8")
-    _git(tmp_path, "add", "-A")
-    _git(tmp_path, "commit", "-q", "-m", "more")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "more")
     monkeypatch.chdir(tmp_path)
     out = tmp_path / "sel.json"
     assert tt.main(["select", "--base", "main", "--head", "feat", "--out", str(out)]) == 0
