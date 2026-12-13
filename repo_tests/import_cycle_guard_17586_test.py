@@ -24,6 +24,7 @@ non-trivial strongly connected component that is not in ``BASELINE``.
 from __future__ import annotations
 
 import functools
+import math
 from pathlib import Path
 
 import pytest
@@ -103,17 +104,13 @@ BASELINE: dict[frozenset[str], str] = {
     ): _FACADE,
 }
 
-#: Measured 2026-12-13 on this tree: files parsed per tree, and distinct module-level file edges.
-#: Floors sit ~10% below so ordinary deletion does not trip them; a collapsed sweep does.
-_MIN_FILES = {
-    "autobot-backend": 5500,
-    "autobot-slm-backend": 700,
-    "autobot_shared": 600,
-    "tools": 100,
-    "scripts": 80,
-    "repo_tests": 950,
-}
-_MIN_MODULE_LEVEL_EDGES = 22000
+#: What the sweep must still reach, stated as ratios of the tree it walks so tree growth cannot consume them (#22806).
+#: Every tree's graph must hold at least this share of its tracked Python files (measured 2026-12-13: all six at 1.0),
+#: and the graphs together at least this many module-level file edges per tracked file (measured 3.28: 29,502 edges
+#: over 9,005 population files, summed over both runtimes; 2.45 keeps the old 22,000 floor's strength). A collapsed sweep -- files or edges --
+#: fails both; the population-wide floor is the `declare` below.
+_MIN_TREE_FRACTION = 0.9
+_MIN_EDGES_PER_FILE = 2.45
 
 
 def _tracked_python(root: Path) -> list[str]:
@@ -171,15 +168,26 @@ def compare(found: dict[frozenset[str], str], baseline: dict[frozenset[str], str
     return new, stale
 
 
-def test_the_sweep_reaches_every_tree_and_enough_edges() -> None:
-    graphs = _measured()
+def _graphed_per_tree(graphs: dict[str, Graph]) -> dict[str, int]:
     counts = {tree: 0 for tree in TREES}
     for path in graphs["backend"].nodes + [n for n in graphs["slm"].nodes if n.startswith("autobot-slm-backend/")]:
         counts[path.split("/")[0]] += 1
-    short = {tree: (n, _MIN_FILES[tree]) for tree, n in counts.items() if n < _MIN_FILES[tree]}
-    assert not short, f"files parsed per tree (found, floor): {short} -- the sweep narrowed, not the tree"
+    return counts
+
+
+def test_the_sweep_reaches_every_tree_and_enough_edges() -> None:
+    graphs = _measured()
+    tracked = _population(repo_root())
+    per_tree = {tree: sum(1 for p in tracked if p.split("/")[0] == tree) for tree in TREES}
+    short = {
+        tree: (n, math.floor(per_tree[tree] * _MIN_TREE_FRACTION))
+        for tree, n in _graphed_per_tree(graphs).items()
+        if n < math.floor(per_tree[tree] * _MIN_TREE_FRACTION) or not per_tree[tree]
+    }
+    assert not short, f"files graphed per tree (found, floor): {short} -- the sweep narrowed, not the tree"
     edges = sum(len(t) for g in graphs.values() for t in g.edges.values())
-    assert edges >= _MIN_MODULE_LEVEL_EDGES, f"{edges} module-level file edges; floor {_MIN_MODULE_LEVEL_EDGES}"
+    floor = math.floor(len(tracked) * _MIN_EDGES_PER_FILE)
+    assert edges >= floor, f"{edges} module-level file edges; floor {floor} ({_MIN_EDGES_PER_FILE} per tracked file)"
 
 
 def test_no_module_level_import_cycle_outside_the_baseline() -> None:
