@@ -131,3 +131,15 @@ def parse_utc_iso(value: str) -> datetime:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed
+
+
+def event_time(stamp: str | None, fallback: datetime) -> datetime:
+    """The moment a recorded event happened: its own *stamp*, else *fallback* (an unstamped or unreadable record).
+
+    Every counter one event feeds reads the time here, from the record, rather than sampling the clock again, so
+    an event recorded across midnight or an hour boundary lands on the same day and hour in all of them (#23086).
+    """
+    try:
+        return parse_utc_iso(stamp) if stamp else fallback
+    except ValueError:
+        return fallback
