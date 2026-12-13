@@ -20,8 +20,8 @@ Related: Issue #206
 from fastapi import APIRouter, Depends, HTTPException, Path
 from fastapi.responses import JSONResponse
 
+from api.schemas_captcha import CaptchaPendingData
 from api.schemas_common import DataResponse
-from api.schemas_system import CaptchaPendingData
 from api.schemas_workflows import CaptchaResolutionRequest, CaptchaResolutionResponse
 from api.system_health import register_singleton_probe
 
@@ -35,6 +35,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import utc_timestamp
 from services.captcha_human_loop import CaptchaResolutionStatus, get_captcha_human_loop
+from utils.response_helpers import create_success_response
 
 router = APIRouter(prefix="/captcha", tags=["captcha"], dependencies=[Depends(get_current_user)])
 
@@ -166,26 +167,22 @@ async def skip_captcha(
     operation="get_pending_captchas",
     error_code_prefix="CAPTCHA",
 )
-async def get_pending_captchas() -> JSONResponse:
+async def get_pending_captchas() -> DataResponse[CaptchaPendingData]:
     """
-    Get list of CAPTCHAs currently awaiting human resolution.
+    Get the CAPTCHAs currently awaiting human resolution.
 
     Returns:
-        List of pending CAPTCHA IDs and their statuses
+        DataResponse envelope; ``data.pending_captchas`` maps each CAPTCHA id to its
+        status, URL, type and expiry.
     """
     try:
-        captcha_service = get_captcha_human_loop()
-        pending = captcha_service.get_pending_captchas()
-
-        return JSONResponse(
-            status_code=200,
-            content={
-                "success": True,
-                "pending_captchas": pending,
-                "count": len(pending),
-                "timestamp": utc_timestamp(),
-            },
+        pending = get_captcha_human_loop().get_pending_captchas()
+        data = CaptchaPendingData(
+            pending_captchas=pending,
+            count=len(pending),
+            timestamp=utc_timestamp(),
         )
+        return create_success_response(data)
 
     except Exception as e:
         logger.error("Error getting pending CAPTCHAs: %s", e)
