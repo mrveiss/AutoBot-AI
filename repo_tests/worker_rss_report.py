@@ -123,12 +123,15 @@ def _boundary(next_module: str | None) -> None:
 
 
 def _is_xdist_controller(config: pytest.Config, workerinput: dict) -> bool:
-    """True on the xdist controller: a ``dist`` mode other than "no" and no ``workerinput``.
+    """True on the xdist controller: no ``workerinput``, ``dist`` not "no" and a non-empty ``tx``.
 
-    xdist resolves ``-n`` into ``option.dist`` before configure runs, whereas the ``dsession``
-    plugin is registered by xdist's own configure hook, whose order against ours is not guaranteed.
+    xdist's ``pytest_cmdline_main`` (tryfirst) turns ``-n N`` into ``dist=load`` plus ``tx=["popen"]*N``
+    and ``-n 0`` into ``dist=no`` plus ``tx=[]``, all before configure runs. A bare ``--dist=load``
+    leaves ``tx`` empty, so tests run in-process and this process is not a controller.
     """
-    return not workerinput and config.getoption("dist", "no") != "no"
+    if workerinput:
+        return False
+    return config.getoption("dist", "no") != "no" and bool(config.getoption("tx", None))
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -172,6 +175,8 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 
 def _crash_tail_lines(path: Path) -> list[str]:
+    if WORKER_RSS_CRASH_TAIL <= 0:
+        return []
     lines = path.read_text(encoding="utf-8").splitlines()
     return lines[-WORKER_RSS_CRASH_TAIL:]
 

@@ -206,3 +206,40 @@ def test_the_plugin_logs_through_stdlib_not_the_backend_logging_manager():
 
     assert isinstance(rss.logger, logging.Logger)
     assert "get_logger" not in vars(rss)
+
+
+class _Cfg:
+    def __init__(self, **opts):
+        self.opts = opts
+
+    def getoption(self, name, default=None):
+        return self.opts.get(name, default)
+
+
+def test_dist_load_without_tx_is_not_a_controller():
+    from repo_tests import worker_rss_report as rss
+
+    assert rss._is_xdist_controller(_Cfg(dist="load", tx=[]), {}) is False
+
+
+def test_dist_load_with_tx_is_a_controller():
+    from repo_tests import worker_rss_report as rss
+
+    assert rss._is_xdist_controller(_Cfg(dist="load", tx=["popen"]), {}) is True
+
+
+def test_a_worker_is_not_a_controller():
+    from repo_tests import worker_rss_report as rss
+
+    assert rss._is_xdist_controller(_Cfg(dist="load", tx=["popen"]), {"workerid": "gw0"}) is False
+
+
+def test_crash_tail_zero_returns_nothing_and_one_returns_the_last_line(monkeypatch, tmp_path):
+    from repo_tests import worker_rss_report as rss
+
+    path = tmp_path / "crash.jsonl"
+    path.write_text("a\nb\nc\n", encoding="utf-8")
+    monkeypatch.setattr(rss, "WORKER_RSS_CRASH_TAIL", 0)
+    assert rss._crash_tail_lines(path) == []
+    monkeypatch.setattr(rss, "WORKER_RSS_CRASH_TAIL", 1)
+    assert rss._crash_tail_lines(path) == ["c"]
