@@ -174,10 +174,13 @@ jobs:
         if: ${{ steps.select.outputs.has_backend == 'true' }}
         run: |
           mapfile -t FILES < "$RESULT_DIR/selection.json.backend.txt"
+          set +e  # the pytest pipeline may fail: its exit code is captured below, not fatal here (#16237)
           timeout "$BACKEND_PYTEST_TIMEOUT_S" python -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" \
             -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" --tb=short -q -rfE \
             2>&1 | tee "$RESULT_DIR/pytest-backend.log"
-          echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
 
       # The SLM backend collides on package names with autobot-backend, so it is its own session under its own venv.
       - name: Run the selected SLM backend tests
@@ -188,10 +191,13 @@ jobs:
           SLM_PYTHON: ${{ steps.suite.outputs.slm-venv }}/bin/python
         run: |
           mapfile -t FILES < "$RESULT_DIR/selection.json.slm.txt"
+          set +e  # the pytest pipeline may fail: its exit code is captured below, not fatal here (#16237)
           timeout "$SLM_PYTEST_TIMEOUT_S" "$SLM_PYTHON" -m pytest "${FILES[@]}" -p no:cacheprovider -m "$PYTEST_MARKERS" \
             -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" --tb=short -q -rfE \
             2>&1 | tee "$RESULT_DIR/pytest-slm.log"
-          echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
 
       - name: Set up the frontend toolchain
         id: frontend_setup

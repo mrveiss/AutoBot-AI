@@ -253,13 +253,18 @@ def test_conflict_outranks_a_nothing_to_check_selection() -> None:
     assert tt.precheck_verdict({"python": [], "frontend": {}}, [], [], "conflict") == "conflict"
 
 
-FIXTURE_TESTS = {
-    "autobot-backend/tests/test_topic.py": "from services.chat import send\nimport os\n",
-    "autobot-backend/tests/test_pkg.py": "from services import chat\n",
-    "autobot-backend/tests/test_plain.py": "import services.chat as c, json\n",
-    "autobot-backend/tests/test_other.py": "from services.other import thing\n",
-    "autobot-backend/tests/test_comment.py": "# from services.chat import x\n",
-}
+def _fixture_tests() -> dict[str, str]:
+    """Imagined test files (path -> source): built per call, never a module-level path ledger the
+    stranded-recorder guard (#15566) would read as records of real files."""
+    return {
+        "autobot-backend/tests/test_topic.py": "from services.chat import send\nimport os\n",
+        "autobot-backend/tests/test_pkg.py": "from services import chat\n",
+        "autobot-backend/tests/test_plain.py": "import services.chat as c, json\n",
+        "autobot-backend/tests/test_other.py": "from services.other import thing\n",
+        "autobot-backend/tests/test_comment.py": "# from services.chat import x\n",
+    }
+
+
 ROOTS = ["autobot-backend", "autobot_shared", "."]
 
 
@@ -275,7 +280,7 @@ def test_pythonpath_roots_come_from_pytest_ini_and_module_names_follow_them() ->
 
 
 def test_the_importers_rule_finds_tests_by_every_import_form_and_ignores_the_rest() -> None:
-    found = tt.importer_tests(["autobot-backend/services/chat.py"], FIXTURE_TESTS, ROOTS)
+    found = tt.importer_tests(["autobot-backend/services/chat.py"], _fixture_tests(), ROOTS)
     assert found == [
         "autobot-backend/tests/test_pkg.py",
         "autobot-backend/tests/test_plain.py",
@@ -299,23 +304,28 @@ def test_pytest_9_all_deselected_summary_is_tolerated_but_a_run_with_results_is_
     assert tt.classify_step(step, "5", "1 deselected\n", []) == (f"{step}: exit 5", None)  # not a summary line
 
 
-SLM_TESTS = {
-    "autobot-slm-backend/tests/test_own.py": "from services.chat import send\n",
-    "autobot-backend/tests/test_own.py": "from services.chat import send\n",
-    "autobot-slm-backend/tests/test_shared.py": "from redis_client import get\n",
-}
+def _slm_tests() -> dict[str, str]:
+    """Imagined test files (path -> source): built per call, never a module-level path ledger the
+    stranded-recorder guard (#15566) would read as records of real files."""
+    return {
+        "autobot-slm-backend/tests/test_own.py": "from services.chat import send\n",
+        "autobot-backend/tests/test_own.py": "from services.chat import send\n",
+        "autobot-slm-backend/tests/test_shared.py": "from redis_client import get\n",
+    }
+
+
 SLM_ROOTS = ["autobot-backend", "autobot_shared", ".", "autobot-slm-backend"]
 
 
 def test_slm_modules_match_only_slm_tests_and_backend_modules_only_backend_tests() -> None:
-    slm = tt.importer_tests(["autobot-slm-backend/services/chat.py"], SLM_TESTS, SLM_ROOTS)
+    slm = tt.importer_tests(["autobot-slm-backend/services/chat.py"], _slm_tests(), SLM_ROOTS)
     assert slm == ["autobot-slm-backend/tests/test_own.py"]
-    backend = tt.importer_tests(["autobot-backend/services/chat.py"], SLM_TESTS, SLM_ROOTS)
+    backend = tt.importer_tests(["autobot-backend/services/chat.py"], _slm_tests(), SLM_ROOTS)
     assert backend == ["autobot-backend/tests/test_own.py"]
 
 
 def test_a_shared_module_reaches_both_backends_tests() -> None:
-    found = tt.importer_tests(["autobot_shared/redis_client.py"], SLM_TESTS, SLM_ROOTS)
+    found = tt.importer_tests(["autobot_shared/redis_client.py"], _slm_tests(), SLM_ROOTS)
     assert found == ["autobot-slm-backend/tests/test_shared.py"]
 
 
