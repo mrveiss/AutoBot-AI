@@ -72,6 +72,47 @@ def test_inline_code_version_module_and_no_operand_keep_their_rating(cmd):
     assert _rated(cmd) is None
 
 
+@pytest.mark.parametrize(
+    "cmd, interpreter",
+    [
+        ("bash -e script.sh", "bash"),  # -e is errexit, not inline code
+        ("sh -ex x.sh", "sh"),
+        ("bash -E x.sh", "bash"),  # -E is errtrace
+        ("python -E x.py", "python"),  # -E ignores PYTHON* env vars
+        ("python -Werror x.py", "python"),  # the attached value of -W holds no flags
+        ("python -W error x.py", "python"),
+        ("python -Xdev x.py", "python"),
+        ("bash -o errexit x.sh", "bash"),  # the value of -o is skipped as an operand, and holds no flag
+        ("bash -eo pipefail x.sh", "bash"),
+        ("node -r ./pre.js x.js", "node"),  # -r preloads a module on node
+        ("perl -I lib x.pl", "perl"),
+        ("ruby -E utf-8 x.rb", "ruby"),
+        ("php -c php.ini x.php", "php"),  # -c is the ini path on php
+        ("perl -mstrict x.pl", "perl"),  # -m is a module only for python
+    ],
+)
+def test_an_option_that_is_not_inline_code_for_that_interpreter_still_rates_a_file_high(cmd, interpreter):
+    risk, reasons = _rated(cmd)
+    assert risk == CommandRisk.HIGH
+    assert reasons == [f"{interpreter} {_REASON}"]
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "bash -ec 'ls'",
+        "sh -c 'ls'",
+        "php -r 'echo 1;'",
+        "ruby -e 'p 1'",
+        "perl -E 'say 1'",
+        "lua -e 'print(1)'",
+        "node -p '1'",
+    ],
+)
+def test_the_inline_flag_of_each_family_keeps_its_rating(cmd):
+    assert _rated(cmd) is None
+
+
 def test_the_check_reads_one_table_for_every_interpreter():
     """One rule for the class: the shells are the container check's table, plus the language runtimes."""
     assert SHELL_BINARIES <= INTERPRETERS

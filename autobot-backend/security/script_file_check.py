@@ -18,7 +18,7 @@ and an unattended run refuses (``CommandRunPolicy.refuse_approval``). What stays
 import itertools
 import os
 import re
-from typing import List
+from typing import FrozenSet, List, NamedTuple
 
 from security.docker_unwrap import SHELL_BINARIES, command_args, strip_docker_quoting
 
@@ -30,18 +30,62 @@ INTERPRETERS = (
         {"python", "python2", "python3", "node", "nodejs", "deno", "bun", "perl", "ruby", "php", "lua", "tclsh"}
     )
 )
-# Options whose next token is their value, not the script.
-_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file", "-W", "-X", "--require"})
-# Options after which the next operand is code, not a file.
-_INLINE_OPTS = frozenset({"-r", "-p", "--eval", "--print", "--command"})
+
+
+class _Family(NamedTuple):
+    """One interpreter family's option grammar: which letters run a string, which take a value."""
+
+    inline: str  # short-option letters after which the next operand is code (``-c``, ``-e``)
+    value: str  # short-option letters that take a value; the rest of the token or the next token is it
+    inline_longs: FrozenSet[str] = frozenset()
+    value_longs: FrozenSet[str] = frozenset()
+    modules: bool = False  # ``-m <module>`` names a module, not a file
+
+
+_SHELL = _Family("c", "oO", value_longs=frozenset({"--rcfile", "--init-file"}))
+_PYTHON = _Family("c", "WX", value_longs=frozenset({"--check-hash-based-pycs"}), modules=True)
+_NODE = _Family("ep", "r", frozenset({"--eval", "--print"}), frozenset({"--require", "--import", "--loader"}))
+_FAMILIES = {
+    "node": _NODE,
+    "nodejs": _NODE,
+    "bun": _NODE,
+    "deno": _NODE,
+    "perl": _Family("eE", "IMmFi"),
+    "ruby": _Family("e", "IrCEFKix"),
+    "php": _Family("rR", "cdz"),
+    "lua": _Family("e", "l"),
+    "tclsh": _Family("", ""),
+}
 _LINE_END = frozenset({"|", "||", "&&", ";", "&", "|&"})
 _REDIRECT_RE = re.compile(r"^(?:\d*|&)(?P<op><<<|<<|>>|<|>)(?P<target>.*)$")
 
 
-def _is_inline(tok: str) -> bool:
-    """True for an option that makes the interpreter run a string: ``-c``/``-e``/``-E`` (also in a bundle)."""
-    short_bundle = tok.startswith("-") and not tok.startswith("--") and any(c in tok[1:] for c in "ceE")
-    return short_bundle or tok in _INLINE_OPTS
+def _family(base: str) -> _Family:
+    """The option grammar of the interpreter named ``base``."""
+    if base in SHELL_BINARIES:
+        return _SHELL
+    if base.startswith("python"):
+        return _PYTHON
+    return _FAMILIES[base]
+
+
+def _read_option(tok: str, fam: _Family) -> tuple[bool, bool]:
+    """``(runs inline code, takes the next token as its value)`` for one option token of this family.
+
+    Letters are read left to right: a value letter ends the scan (the rest of the token, or the next token, is
+    its value and never holds flags), so ``-Werror`` and ``-eo pipefail`` are not read as ``-c``/``-e``.
+    """
+    if tok in fam.inline_longs:
+        return True, False
+    if tok.startswith("--"):
+        return False, tok in fam.value_longs
+    letters = tok[1:]
+    for n, ch in enumerate(letters):
+        if ch in fam.inline and tok[0] == "-":
+            return True, False
+        if ch in fam.value:
+            return False, n == len(letters) - 1
+    return False, False
 
 
 def _redirect(tok: str, nxt: str | None) -> tuple[bool, int]:
@@ -57,7 +101,7 @@ def _redirect(tok: str, nxt: str | None) -> tuple[bool, int]:
     return match["op"] == "<" and bool(target), consumed
 
 
-def _runs_operand_file(words: List[str], modules_ok: bool) -> bool:
+def _runs_operand_file(words: List[str], fam: _Family) -> bool:
     """True when the words after the interpreter name a script file (or ``< file``) before any inline code."""
     i = 1
     while i < len(words):
@@ -71,10 +115,11 @@ def _runs_operand_file(words: List[str], modules_ok: bool) -> bool:
             return i + 1 < len(words)
         elif tok == "-":
             i += 1
-        elif tok.startswith("-"):
-            if _is_inline(tok) or (modules_ok and tok.startswith("-m")):
+        elif tok.startswith("-") or (fam is _SHELL and tok.startswith("+") and len(tok) > 1):
+            inline, takes_next = _read_option(tok, fam)
+            if inline or (fam.modules and tok.startswith("-m")):
                 return False
-            i += 2 if tok in _VALUE_OPTS else 1
+            i += 2 if takes_next else 1
         else:
             return True
     return False
@@ -87,6 +132,6 @@ def script_file_findings(tokens: List[str]) -> List[str]:
         return []
     words = [strip_docker_quoting(t) for t in itertools.takewhile(lambda t: t not in _LINE_END, head)]
     base = os.path.basename(words[0])
-    if _runs_operand_file(words, modules_ok=base not in SHELL_BINARIES):
+    if _runs_operand_file(words, _family(base)):
         return [f"{base} runs a file that was not inspected"]
     return []
