@@ -191,6 +191,15 @@ def vitest_failures(report: dict, package: str) -> List[str]:
     return out
 
 
+def _vitest_shape_ok(report: dict) -> bool:
+    """``testResults`` is a list of objects whose ``assertionResults`` (when present) are lists of objects."""
+    files = report.get("testResults", [])
+    if not isinstance(files, list) or not all(isinstance(f, dict) for f in files):
+        return False
+    nested = [f.get("assertionResults", []) for f in files]
+    return all(isinstance(n, list) and all(isinstance(a, dict) for a in n) for n in nested)
+
+
 def read_vitest(path: str, package: str) -> Tuple[List[str], str]:
     """``(failing ids, state)`` of one package's JSON report.
 
@@ -206,6 +215,8 @@ def read_vitest(path: str, package: str) -> Tuple[List[str], str]:
     except ValueError:
         return [], "unreadable"
     if not isinstance(report, dict):
+        return [], "unreadable"
+    if not _vitest_shape_ok(report):
         return [], "unreadable"
     ids = vitest_failures(report, package)
     results = [a for f in report.get("testResults", []) for a in f.get("assertionResults", [])]
@@ -278,12 +289,9 @@ def build_result(
 
 def _git_paths(*cmd: str) -> List[str]:
     """The paths a git command prints with ``-z``: NUL-delimited, so a name git would otherwise quote (a space, a
-    non-ASCII byte, a newline) arrives byte for byte."""
-    run = subprocess.run(
-        ["git", *cmd], check=True, capture_output=True, text=True, encoding="utf-8", env=scrubbed_git_env()
-    )
-    out = run.stdout
-    return [name for name in out.split("\0") if name]
+    non-ASCII byte, a newline) arrives byte for byte. Read as bytes: text mode would turn a ``\\r`` into a newline."""
+    run = subprocess.run(["git", *cmd], check=True, capture_output=True, env=scrubbed_git_env())
+    return [name for name in run.stdout.decode("utf-8", errors="surrogateescape").split("\0") if name]
 
 
 def changed_files(base: str, head: str) -> List[str]:
@@ -324,7 +332,8 @@ def cmd_select(args: argparse.Namespace) -> int:
     python: List[str] = selection["python"]  # type: ignore[assignment]
     Path(args.out).write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
     for kind, files in split_python(python).items():
-        Path(f"{args.out}.{kind}.txt").write_text("".join(f"{f}\0" for f in files), encoding="utf-8")
+        listing = "".join(f"{f}\0" for f in files).encode("utf-8", errors="surrogateescape")
+        Path(f"{args.out}.{kind}.txt").write_bytes(listing)
     sys.stdout.write(f"{len(changed)} changed file(s); selected {len(python)} python test file(s)\n")
     sys.stdout.write(f"frontend packages: {sorted(selection['frontend'])}\n")  # type: ignore[call-overload]
     if selection.get("too_broad"):

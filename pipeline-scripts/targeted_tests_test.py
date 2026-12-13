@@ -416,7 +416,7 @@ def _git(repo: Path, *args: str) -> None:
 
 
 def test_git_path_lists_are_read_nul_delimited_so_unusual_names_arrive_intact(tmp_path: Path, monkeypatch) -> None:
-    names = ["tests/test a_test.py", "tests/t\u00e9st_\u00fc_test.py", "tests/plain_test.py"]
+    names = ["tests/test a_test.py", "tests/t\u00e9st_\u00fc_test.py", "tests/plain_test.py", "tests/cr\r_test.py"]
     _git(tmp_path, "init", "-q", "-b", "main")
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests/seed.txt").write_text("x", encoding="utf-8")
@@ -540,3 +540,15 @@ def test_a_valid_report_still_contributes_its_ids_beside_an_unreadable_one(tmp_p
         "autobot-frontend/a.test.ts::x" in result["failed"]
         and "vitest-autobot-slm-frontend: exit 124" in result["failed"]
     )
+
+
+def test_a_vitest_report_of_the_wrong_shape_is_unreadable_never_a_crash(tmp_path: Path) -> None:
+    for text in (
+        '{"testResults": [1]}',
+        '{"testResults": "x"}',
+        '{"testResults": [{"assertionResults": ["a"]}]}',
+        '{"testResults": [{"assertionResults": {}}]}',
+    ):
+        report = tmp_path / "v.json"
+        report.write_text(text, encoding="utf-8")
+        assert tt.read_vitest(str(report), "autobot-frontend") == ([], "unreadable"), text

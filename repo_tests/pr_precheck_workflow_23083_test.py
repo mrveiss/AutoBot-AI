@@ -27,7 +27,7 @@ from repo_tests._pr_dispatch import WORKFLOWS, dispatch_inputs, load, strings, t
 _PATH = WORKFLOWS / "pr-precheck.yml"
 _DOC = load(_PATH)
 _TEXT = _PATH.read_text(encoding="utf-8")
-_MAX_MINUTES = 20
+_MAX_MINUTES = 35  # the honest worst case of the step bounds below; a usual run takes about ten
 _HOSTED = {"ubuntu-latest", "ubuntu-24.04"}
 #: The one scope allowed to be anything but `read`, and only in the control job: `pr-context` cancels a stale dispatch
 #: through the Actions API.
@@ -130,7 +130,7 @@ def test_the_merge_ref_must_be_built_on_the_current_main_fetched_with_it() -> No
     run = _step("merged onto main")["run"]
     assert 'git rev-parse origin/pr-merge^1)" = "$(git rev-parse origin/main)"' in run, "an outdated main must not pass"
     fetch = run[run.index("refs/pull/${PR_NUMBER}/merge:") :].splitlines()[0]
-    assert fetch.rstrip().endswith("main 2>/dev/null; then"), "main is refetched in every attempt, with the merge ref"
+    assert '"+refs/heads/main:refs/remotes/origin/main" 2>/dev/null; then' in fetch, "main is refetched with the ref"
 
 
 def test_the_pins_are_validated_before_a_mergeable_false_is_read_as_a_conflict() -> None:
@@ -144,8 +144,21 @@ def test_the_merge_lookup_is_bounded_by_a_budget_and_its_own_step_timeout() -> N
     step = _step("merged onto main")
     env = _jobs()[_TESTS]["env"]
     assert "MERGE_LOOKUP_BUDGET_S" in step["run"] and '"$SECONDS" -ge "$deadline"' in step["run"]
-    assert step["env"]["GH_RETRY_ATTEMPTS"] == 3, "the bounded retry_gh a failed API read waits through"
-    assert step["timeout-minutes"] * 60 >= env["MERGE_LOOKUP_BUDGET_S"] + 60, "the attempt in flight needs headroom"
+    assert step["env"]["GH_RETRY_ATTEMPTS"] == 2, "the bounded retry_gh a failed API read waits through"
+    call, grace, wait = env["MERGE_CALL_TIMEOUT_S"], env["KILL_GRACE_S"], env["MERGE_RETRY_WAIT_S"]
+    longest_attempt = 2 * (call + grace) + wait
+    assert env["MERGE_LOOKUP_BUDGET_S"] + longest_attempt <= step["timeout-minutes"] * 60, "the loop must end itself"
+    run = step["run"]
+    assert run.count("timeout -k") == 2 and run.count("timeout -k") == run.count("timeout "), "an unbounded call"
+    assert 'timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" bash -c' in run and "retry_gh api" in run
+    assert 'timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" git' in run
+
+
+def test_every_run_past_control_writes_and_uploads_a_verdict_even_when_the_lookup_never_finished() -> None:
+    verdict, upload = _step("Write the verdict"), _step("Upload the result")
+    assert verdict["if"].strip() == "${{ always() }}", "the verdict must not depend on the lookup step's conclusion"
+    assert "|| 'infra'" in verdict["env"]["MERGE_STATE"], "no state output is infra, never ok"
+    assert "always()" in upload["if"] and "hashFiles(" in upload["if"] and "pr-precheck-result.json" in upload["if"]
 
 
 def test_pr_context_validates_in_the_control_job_which_the_test_job_waits_for() -> None:
@@ -258,8 +271,10 @@ def test_control_the_write_scope_detector_flags_a_write_and_passes_read_only() -
     assert _write_scopes({"contents": "read", "pull-requests": "read"}) == set()
 
 
-def test_the_control_job_runs_no_pull_request_code() -> None:
+def test_the_control_job_runs_no_tests_and_no_merged_code_and_only_the_dispatched_refs_actions() -> None:
     steps = _jobs()[_CONTROL]["steps"]
+    assert not [s for s in steps if "pytest" in s.get("run", "") or "vitest" in s.get("run", "")]
+    assert not [s for s in steps if "pr-merge" in s.get("run", "")], "no merge ref is checked out in control"
     assert [s["uses"] for s in steps if "uses" in s and s["uses"].startswith("./")] == ["./.github/actions/pr-context"]
 
 
@@ -315,7 +330,7 @@ _BUDGETS = {  # step-name fragment -> (env constant, how many times its budget c
     "selected SLM backend tests": ("SLM_PYTEST_TIMEOUT_S", 1),
     "related frontend specs": ("VITEST_TIMEOUT_S", 2),  # one run per frontend package, in sequence
 }
-_MARGIN_S = 120
+_MARGIN_S = 60
 
 
 def _spent_seconds(const: str, times: int) -> int:
@@ -325,9 +340,10 @@ def _spent_seconds(const: str, times: int) -> int:
 
 
 def _job_spend_seconds() -> int:
-    """Every bounded phase of the test job: the merge lookup step's own timeout and each test step's spend."""
-    lookup = _step("merged onto main")["timeout-minutes"] * 60
-    return lookup + sum(_spent_seconds(const, times) for const, times in _BUDGETS.values())
+    """The sum of every step's own timeout in the test job: the longest the steps can take before a job cancel."""
+    steps = _jobs()[_TESTS]["steps"]
+    assert all(isinstance(s.get("timeout-minutes"), int) for s in steps), "a step without its own bound"
+    return sum(s["timeout-minutes"] * 60 for s in steps)
 
 
 def test_every_test_step_has_its_own_env_budget_a_kill_deadline_and_a_step_timeout_beyond_both() -> None:
@@ -344,7 +360,7 @@ def test_every_test_step_has_its_own_env_budget_a_kill_deadline_and_a_step_timeo
         assert seconds <= _spent_seconds(const, times) + 120, f"{fragment}: step timeout is far over its budget"
 
 
-def test_the_lookup_and_step_budgets_plus_two_minutes_of_margin_fit_inside_the_job_timeout() -> None:
+def test_every_step_bound_plus_a_minute_of_margin_fits_inside_the_job_timeout() -> None:
     job = _jobs()[_TESTS]
     assert _job_spend_seconds() + _MARGIN_S <= job["timeout-minutes"] * 60, "the job cancel would pre-empt a step"
     assert job["timeout-minutes"] <= _MAX_MINUTES

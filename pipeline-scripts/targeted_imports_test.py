@@ -11,9 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import targeted_tests as tt  # noqa: E402
-
-ROOTS = ["autobot-backend", "autobot_shared", "."]
-SLM_ROOTS = ["autobot-backend", "autobot_shared", ".", "autobot-slm-backend"]
+from targeted_tests_test import ROOTS, SLM_ROOTS  # noqa: E402  # defined once, beside the other selection tests
 
 
 def _relative_tests() -> dict[str, str]:

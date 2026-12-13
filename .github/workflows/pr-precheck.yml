@@ -22,10 +22,14 @@
 #
 # The head is validated by `pr-context` exactly as for ci.yml: a run whose commit or live head differs from `head_sha`
 # is cancelled, and a fork head runs only from the coordinator's `ci/pr-<N>` mirror (made after the owner's per-commit
-# approval, #20825). That validation, and the `actions: write` scope its cancel needs, live in the `control` job, which
-# runs only the dispatched ref's own actions; the job that runs the pull request's code holds read scopes only
-# (`needs: control`). No secret is used and nothing is written. The artifact `pr-precheck-result` is read by dev-skills
-# stack-land (dev-skills #178).
+# approval, #20825). That validation, and the `actions: write` scope its cancel needs, live in the `control` job: no
+# test and no merged code runs there, and its actions come from the dispatched ref (for a same-repository PR or the
+# `ci/pr-<N>` mirror that ref IS the PR's head, the same trust as ci.yml's). The job that runs the merged code and the
+# tests holds read scopes only (`needs: control`). No secret is used and nothing is written.
+#
+# Every run that gets past `control` uploads `pr-precheck-result` with a verdict that is not `pass` on any failure
+# (an unreadable GitHub, a timed-out lookup, a failed setup). A consumer (dev-skills stack-land, dev-skills #178) must
+# treat a MISSING artifact as not-pass: only a run cancelled or killed outside the steps' own bounds leaves none.
 #
 # `base_sha` is deliberately not an input (it would make this a "pins" workflow that needs a satellite filter key,
 # repo_tests/pr_dispatch_contract_test.py): the merge base with main is computed from the checkout.
@@ -106,10 +110,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # 20 minutes (the most allowed). What the job can spend: the merge lookup step's own timeout (3 minutes), the test
-    # steps' budgets (each plus its kill grace; 12.7 minutes in all) and 2 minutes of margin for the verdict and the
-    # upload; the 2.3 minutes left are the allowance for checkout, selection and the environment setup, not measured.
-    timeout-minutes: 20
+    # 35 minutes: the honest worst case, not the usual one. EVERY step has its own `timeout-minutes` (a step bound fires
+    # before the job's, which would kill the verdict step too), and their sum, 33 minutes, plus 1 minute of margin must
+    # fit in here (repo_tests/pr_precheck_workflow_23083_test.py pins it). A normal run takes about ten.
+    timeout-minutes: 35
     # The same Redis service container ci.yml's python-shard gives its pytest session (image mirror, health check),
     # on the hosted port mapping; without it every Redis-dependent selected test is a false red.
     services:
@@ -138,11 +142,16 @@ jobs:
       VITEST_TIMEOUT_S: 130
       # The merge lookup stops starting new attempts after this many seconds; the step's own `timeout-minutes` bounds
       # the attempt in flight.
-      MERGE_LOOKUP_BUDGET_S: 100
+      MERGE_LOOKUP_BUDGET_S: 90
+      # Every network call of the lookup (the API read with its retries, a fetch) ends inside this, plus the kill grace, so
+      # the loop always reaches its `state=` line: 2 x (25 + 10) + 10 s wait = 80 s is the longest attempt, and none starts
+      # after the budget, inside the step's 3 minutes.
+      MERGE_CALL_TIMEOUT_S: 25
       MERGE_RETRY_WAIT_S: 10
       PYTEST_MARKERS: not integration and not slow and not distributed and not performance
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        timeout-minutes: 1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -150,6 +159,7 @@ jobs:
       # Repo Python (targeted_tests.py imports autobot_shared) runs on the interpreter floor, not the image's (#20903).
       - name: Set up Python from .python-version
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        timeout-minutes: 1
         with:
           python-version-file: '.python-version'
 
@@ -165,14 +175,14 @@ jobs:
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_RETRY_ATTEMPTS: 3
+          GH_RETRY_ATTEMPTS: 2
           PR_NUMBER: ${{ needs.control.outputs.number }}
           HEAD_SHA: ${{ needs.control.outputs.head-sha }}
         run: |
           mkdir -p "$RESULT_DIR"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::${auth#AUTHORIZATION: basic }"
-          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          # retry_gh (#22828) is sourced inside each bounded call below, so a hung API read can never stall the loop.
           state=infra
           deadline=$((SECONDS + MERGE_LOOKUP_BUDGET_S))
           for attempt in 1 2 3 4 5 6; do
@@ -184,7 +194,8 @@ jobs:
             # the live head. A base other than main is refused by the API's own field, not by commit ancestry (squash
             # merges, #15036). Anything but exactly "<true|false|null> <ref> <40-hex head>" (a failed call, an error body
             # on stdout, empty output) is an unreadable GitHub: infra and retry, never read as a base other than main.
-            if ! pr=$(retry_gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.mergeable) \(.base.ref) \(.head.sha)"' 2>/dev/null) \
+            if ! pr=$(timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" bash -c 'source "$0"; retry_gh api "$@"' \
+                  "$GITHUB_WORKSPACE/scripts/lib/retry.sh" "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.mergeable) \(.base.ref) \(.head.sha)"' 2>/dev/null) \
                 || ! [[ "$pr" =~ ^(true|false|null)\ [^[:space:]]+\ [0-9a-f]{40}$ ]]; then
               flat=${pr//[$'\r\n']/ }   # one line: a body line starting with `::` must never run as a workflow command
               flat=${flat:-no output}
@@ -205,8 +216,8 @@ jobs:
               echo "::error title=pr-precheck::the pull request targets ${base_ref}, not main"; state=stale; break
             fi
             if [ "$mergeable" = "false" ]; then state=conflict; break; fi
-            if ! git -c http.extraheader="$auth" fetch --no-tags --quiet origin \
-                "+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pr-merge" main 2>/dev/null; then
+            if ! timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" git -c http.extraheader="$auth" fetch --no-tags --quiet origin \
+                "+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pr-merge" "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null; then
               [ "$state" = stale ] || state=infra   # no merge ref (yet): GitHub still computing it, or the fetch failed
               if [ "$attempt" -lt 6 ]; then sleep "$MERGE_RETRY_WAIT_S"; fi
               continue
@@ -225,6 +236,7 @@ jobs:
 
       - name: Select the tests this pull request touches
         id: select
+        timeout-minutes: 1
         if: ${{ steps.merge.outputs.state == 'ok' }}
         run: |
           # The pull request's own changes: the merge commit's first parent (main) to its second (the head).
@@ -241,6 +253,7 @@ jobs:
       - name: Set up the Python suite environment
         if: ${{ steps.select.outputs.has_backend == 'true' || steps.select.outputs.has_slm == 'true' }}
         id: suite
+        timeout-minutes: 4
         uses: ./.github/actions/setup-python-suite
         with:
           system-packages: ${{ steps.select.outputs.has_backend }}
@@ -280,6 +293,7 @@ jobs:
 
       - name: Set up the frontend toolchain
         id: frontend_setup
+        timeout-minutes: 3
         if: ${{ steps.select.outputs.apps != '' }}
         uses: ./.github/actions/setup-frontend
         with:
@@ -312,11 +326,13 @@ jobs:
 
       - name: Write the verdict
         id: verdict
-        if: ${{ always() && steps.merge.conclusion == 'success' }}
+        timeout-minutes: 1
+        if: ${{ always() }}
         env:
           PR_NUMBER: ${{ needs.control.outputs.number }}
           HEAD_SHA: ${{ needs.control.outputs.head-sha }}
-          MERGE_STATE: ${{ steps.merge.outputs.state }}
+          # No `state` output means the lookup step never finished: infra, never a pass.
+          MERGE_STATE: ${{ steps.merge.outputs.state || 'infra' }}
           SETUP_SELECT: ${{ steps.select.outcome }}
           SETUP_PYTHON: ${{ steps.suite.outcome }}
           SETUP_FRONTEND: ${{ steps.frontend_setup.outcome }}
@@ -326,6 +342,7 @@ jobs:
           RC_FRONTEND: ${{ steps.vitest.outputs.rc_autobot_frontend }}
           RC_SLM_FRONTEND: ${{ steps.vitest.outputs.rc_autobot_slm_frontend }}
         run: |
+          mkdir -p "$RESULT_DIR"
           args=(--pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --selection "$RESULT_DIR/selection.json" --out "$RESULT_DIR/pr-precheck-result.json" --merge-state "$MERGE_STATE"
                  --setup-outcome "select=$SETUP_SELECT" --setup-outcome "python=$SETUP_PYTHON" --setup-outcome "frontend=$SETUP_FRONTEND")
           [ -n "$RC_BACKEND" ] && args+=(--pytest-log "pytest-backend=$RESULT_DIR/pytest-backend.log" --rc "pytest-backend=$RC_BACKEND")
@@ -341,7 +358,8 @@ jobs:
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
       - name: Upload the result
-        if: ${{ always() && steps.verdict.conclusion == 'success' }}
+        timeout-minutes: 1
+        if: ${{ always() && hashFiles('pr-precheck-out/pr-precheck-result.json') != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: pr-precheck-result
@@ -349,6 +367,7 @@ jobs:
           if-no-files-found: error
 
       - name: Fail when a selected test failed
+        timeout-minutes: 1
         if: ${{ always() && steps.verdict.outputs.status != '' && steps.verdict.outputs.status != '0' }}
         run: |
           echo "::error title=pr-precheck::a selected test failed; see pr-precheck-result.json"
