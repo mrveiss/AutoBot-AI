@@ -144,7 +144,8 @@ jobs:
             # an unreadable GitHub: infra and retry, never read as a base other than main.
             if ! pr=$(retry_gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.mergeable) \(.base.ref)"' 2>/dev/null) \
                 || ! [[ "$pr" =~ ^(true|false|null)\ [^[:space:]]+$ ]]; then
-              echo "::warning title=pr-precheck::attempt ${attempt}: could not read the pull request from the API (${pr:-no output})"
+              flat=${pr//$'\n'/ }   # one line: a body line starting with `::` must never run as a workflow command
+              echo "::warning title=pr-precheck::attempt ${attempt}: could not read the pull request from the API (${flat:0:200})"
               pr="unknown unknown"
             fi
             read -r mergeable base_ref <<< "$pr"
