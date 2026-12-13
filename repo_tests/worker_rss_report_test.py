@@ -130,6 +130,7 @@ def test_repeat_visits_to_one_module_sum_their_growth(monkeypatch):
     monkeypatch.setattr(rss, "_current_mb", lambda: current["s"][1])
     monkeypatch.setitem(rss._SAMPLER, "path", None)
     monkeypatch.setitem(rss._SAMPLER, "module", None)
+    monkeypatch.setitem(rss._SAMPLER, "start", (0.0, 0.0))
     monkeypatch.setattr(rss, "_MODULE_GROWTH", {})
     # visit a (+5), visit b, visit a again (+7): a must total 12, not 7
     for module in ("a", "b", "a", None):
