@@ -14,6 +14,7 @@ Covers:
 
 from __future__ import annotations
 
+import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -451,8 +452,6 @@ class TestToolCallIsTheOneScopedHandler:
         from api.user_management.dependencies import get_current_user
 
         route = next(r for r in router.routes if getattr(r, "path", "") == "/tools/call")
-        import inspect
-
         param = inspect.signature(route.endpoint).parameters["current_user"]
         assert getattr(param.default, "dependency", None) is get_current_user
         # The router-level gate is a separate declaration (``APIRouter.dependencies`` holds ``Depends``).
