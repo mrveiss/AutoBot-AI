@@ -16,7 +16,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import lru_cache
-from typing import Dict, Iterator, List
+from typing import Dict, Iterator, List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, parse_utc_iso, utc_timestamp
@@ -201,13 +201,27 @@ class EventHistory:
             and (event.get("user_id") == user_id or event.get("source_ip") == source_ip)
         )
 
-    def count_recent_actions(self, user_id: str, action: str, window_minutes: int) -> int:
-        """Count a user's events of *action* inside the last *window_minutes* (#18844)."""
+    def count_recent_actions(
+        self,
+        user_id: str,
+        action: str,
+        window_minutes: int,
+        agent_id: Optional[str] = None,
+        company_id: Optional[str] = None,
+    ) -> int:
+        """Count a user's events of *action* inside the last *window_minutes* (#18844).
+
+        With *agent_id*, only the events whose own details name that agent; with *company_id* as well, that agent
+        of that company, since agent ids are only unique within a company (#21853).
+        """
         cutoff_time = now_utc() - timedelta(minutes=window_minutes)
         return sum(
             1
             for event in self._recent(cutoff_time)
-            if event.get("user_id") == user_id and event.get("action") == action
+            if event.get("user_id") == user_id
+            and event.get("action") == action
+            and (agent_id is None or (event.get("details") or {}).get("agent_id") == agent_id)
+            and (company_id is None or (event.get("details") or {}).get("company_id") == company_id)
         )
 
     def get_recent_action_frequency(self, user_id: str, action: str, hours: int = 1) -> int:
@@ -540,9 +554,16 @@ class AnalysisContext:
         """Count recent API requests"""
         return self.event_history.count_recent_api_requests(user_id, source_ip, window_minutes)
 
-    def count_recent_actions(self, user_id: str, action: str, window_minutes: int) -> int:
-        """Count a user's recent events of *action* (#18844)"""
-        return self.event_history.count_recent_actions(user_id, action, window_minutes)
+    def count_recent_actions(
+        self,
+        user_id: str,
+        action: str,
+        window_minutes: int,
+        agent_id: Optional[str] = None,
+        company_id: Optional[str] = None,
+    ) -> int:
+        """Count a user's recent events of *action*, optionally of one company's agent (#18844, #21853)"""
+        return self.event_history.count_recent_actions(user_id, action, window_minutes, agent_id, company_id)
 
     def get_recent_endpoint_usage(self, user_id: str, endpoint: str, hours: int = 24) -> int:
         """Get recent endpoint usage count"""

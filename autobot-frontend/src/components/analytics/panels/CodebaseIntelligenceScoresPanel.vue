@@ -512,37 +512,7 @@
         </div>
       </div>
     </div>
-
-    <!-- Analysis History Section (#3073) -->
-    <div v-if="ANALYSIS_HISTORY_ENABLED && analysisHistory && analysisHistory.length > 0" class="analysis-history-section">
-      <h4>
-        <Icon name="history" />
-        {{ $t('analytics.codebase.intelligence.analysisHistoryTitle') }}
-        <button
-          @click="emit('load-analysis-history')"
-          class="card-refresh-btn"
-          style="margin-left: 8px;"
-        >
-          <Icon name="sync-alt" />
-        </button>
-      </h4>
-      <div class="history-list">
-        <div
-          v-for="entry in analysisHistory"
-          :key="entry.id"
-          class="history-item"
-        >
-          <div class="history-meta">
-            <span class="history-language">{{ entry.language }}</span>
-            <span v-if="entry.filename" class="history-filename">{{ entry.filename }}</span>
-          </div>
-          <div class="history-score" :class="getScoreClass(entry.quality_score)">
-            {{ entry.quality_score }}
-          </div>
-          <div class="history-time">{{ formatTimestamp(entry.timestamp) }}</div>
-        </div>
-      </div>
-    </div>
+    <CodebaseAnalysisHistoryPanel v-if="userStore.isAdmin" />
 
     <EmptyState
       v-if="!rootPath && !securityScore && !performanceScore && !redisHealth"
@@ -557,6 +527,8 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref } from 'vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import HealthScoreGauge from '@/components/analytics/HealthScoreGauge.vue'
+import CodebaseAnalysisHistoryPanel from './CodebaseAnalysisHistoryPanel.vue'
+import { useUserStore } from '@/stores/useUserStore'
 import type {
   SecurityScoreResult,
   PerformanceScoreResult,
@@ -567,12 +539,7 @@ import type {
   CodeHealthScore,
   QualityScore,
   CodeSuggestion,
-  CodeAnalysisResult,
 } from './codebaseIntelligenceScoresTypes'
-import { createDateFormatter } from '@/utils/formatHelpers'
-
-// Analysis history returns with its route (#18748): GET /code-intelligence/history is not served.
-const ANALYSIS_HISTORY_ENABLED = false
 
 const props = defineProps<{
   rootPath: string
@@ -594,7 +561,6 @@ const props = defineProps<{
   healthScore: CodeHealthScore | null
   qualityScore: QualityScore | null
   suggestions: CodeSuggestion[]
-  analysisHistory: CodeAnalysisResult[]
 }>()
 
 const emit = defineEmits<{
@@ -607,9 +573,9 @@ const emit = defineEmits<{
   'load-redis-optimizations': []
   'load-health-score': []
   'load-quality-score': []
-  'load-analysis-history': []
 }>()
 
+const userStore = useUserStore() // the history routes are admin-only (#18748)
 const showSecurityDetails = ref(false)
 const showPerformanceDetails = ref(false)
 const showRedisDetails = ref(false)
@@ -660,7 +626,6 @@ function getHealthGrade(score: number): string {
   return 'F'
 }
 
-const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } })
 </script>
 
 <style scoped>
@@ -993,7 +958,7 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   margin-right: var(--spacing-1);
 }
 
-/* Analysis History Section (#3073) */
+/* Analysis History Section (#3073, #18748) */
 .analysis-history-section {
   margin-top: var(--spacing-6);
   padding: var(--spacing-5);
@@ -1002,7 +967,7 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   border: 1px solid rgba(71, 85, 105, 0.3);
 }
 
-.analysis-history-section h4 {
+.analysis-history-section :deep(h4) {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -1012,9 +977,9 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   font-weight: 600;
 }
 
-.analysis-history-section h4 i { color: var(--chart-blue); }
+.analysis-history-section :deep(h4 i) { color: var(--chart-blue); }
 
-.history-list {
+.analysis-history-section :deep(.history-list) {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
@@ -1022,7 +987,7 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   overflow-y: auto;
 }
 
-.history-item {
+.analysis-history-section :deep(.history-item) {
   display: flex;
   align-items: center;
   gap: var(--spacing-3);
@@ -1032,42 +997,42 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
   transition: background var(--duration-200) var(--ease-out);
 }
 
-.history-item:hover {
+.analysis-history-section :deep(.history-item:hover) {
   background: rgba(17, 24, 39, 0.8);
 }
 
-.history-meta {
+.analysis-history-section :deep(.history-meta) {
   flex: 1;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-0-5);
 }
 
-.history-language {
+.analysis-history-section :deep(.history-language) {
   font-size: 0.85em;
   font-weight: 600;
   color: var(--text-primary);
   text-transform: capitalize;
 }
 
-.history-filename {
+.analysis-history-section :deep(.history-filename) {
   font-size: 0.75em;
   color: var(--text-muted);
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
 }
 
-.history-score {
+.analysis-history-section :deep(.history-score) {
   font-size: 1.2em;
   font-weight: 700;
   min-width: 40px;
   text-align: center;
 }
 
-.history-score.score-high { color: var(--chart-green); }
-.history-score.score-medium { color: var(--color-warning); }
-.history-score.score-low { color: var(--color-error); }
+.analysis-history-section :deep(.history-score.score-high) { color: var(--chart-green); }
+.analysis-history-section :deep(.history-score.score-medium) { color: var(--color-warning); }
+.analysis-history-section :deep(.history-score.score-low) { color: var(--color-error); }
 
-.history-time {
+.analysis-history-section :deep(.history-time) {
   font-size: 0.75em;
   color: var(--text-tertiary);
   white-space: nowrap;

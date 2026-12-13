@@ -440,14 +440,14 @@ def _scripts_under_pipefail(root: Path) -> list[Path]:
 
 
 #: MEASURED against this tree by reading it: 282 tracked shell scripts (`*.sh`, `*.sh.j2`, plus
-#: extensionless files with a bash/sh shebang), 115 of them carrying `set ... -o pipefail`. The
+#: extensionless files with a bash/sh shebang), 125 of them carrying `set ... -o pipefail`. The
 #: former hand-rolled floor of 100 was carried across, not measured (#15928); `floor=` pins the
-#: count minus half the window (`floor=105, growth=20`: legal for 105..125), so ordinary new pipefail
+#: count minus half the window (`floor=115, growth=20`: legal for 105..125 at 125 scripts), so ordinary new pipefail
 #: scripts do not turn it stale while a scan that collapses still fails.
 REACH = _reach.declare(
     "shell-scripts-under-pipefail",
     discover=_scripts_under_pipefail,
-    floor=105,
+    floor=115,
     growth=20,
     what="tracked shell scripts under pipefail",
 )

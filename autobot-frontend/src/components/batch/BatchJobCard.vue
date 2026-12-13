@@ -4,9 +4,10 @@
 <!--
   BatchJobCard — one batch job: status, progress, timing and the actions its status allows (#20644).
   A pending job offers Run and a failed job Retry (both POST /batch-jobs/{id}/run; nothing else queues a
-  new job). A pending or running job
-  offers "Cancel and remove": the backend's only cancel is DELETE, which also removes the job.
-  A finished job offers Remove. The card only emits; the screen performs the call and reports a failure.
+  new job). A pending or running job offers "Cancel" (POST /batch-jobs/{id}/cancel: the job and its logs
+  are kept, its status becomes cancelled, #18751) and, separately, "Cancel and remove" (DELETE, which also
+  removes the job). A finished job offers Remove.
+  The card only emits; the screen performs the call and reports a failure.
 -->
 <template>
   <BaseCard :title="job.name" :subtitle="t('batchJobs.typeAndId', { type: typeLabel, id: job.job_id.slice(0, 8) })">
@@ -43,6 +44,9 @@
       <BaseButton v-if="job.status === 'failed'" size="sm" :disabled="busy" @click="emit('run', job)">
         {{ t('batchJobs.retry') }}
       </BaseButton>
+      <BaseButton v-if="isActive" size="sm" variant="outline" :disabled="busy" @click="emit('cancel', job)">
+        {{ t('batchJobs.cancel') }}
+      </BaseButton>
       <BaseButton v-if="isActive" size="sm" variant="error" :disabled="busy" @click="emit('remove', job)">
         {{ t('batchJobs.cancelAndRemove') }}
       </BaseButton>
@@ -60,7 +64,7 @@ import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseProgress, formatDateTim
 import type { BatchJob, BatchJobStatus } from '@/types/batch-processing'
 
 const props = defineProps<{ job: BatchJob; busy?: boolean }>()
-const emit = defineEmits<{ run: [job: BatchJob]; remove: [job: BatchJob] }>()
+const emit = defineEmits<{ run: [job: BatchJob]; cancel: [job: BatchJob]; remove: [job: BatchJob] }>()
 const { t } = useI18n()
 
 const STATUS_VARIANT: Record<BatchJobStatus, 'neutral' | 'info' | 'success' | 'error' | 'warning'> = {
