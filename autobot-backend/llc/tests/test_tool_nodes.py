@@ -20,13 +20,11 @@ from typing import AsyncIterator
 
 import pytest
 import pytest_asyncio
-import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from llc.api.companies import get_tool_nodes
 from llc.models.activity import LLCActivityLog
-from llc.models.enums import MembershipRole
 from llc.models.membership import LLCCompanyMembership
 from llc.models.role_tool import LLCRoleTool
 from llc.services.role import RoleService
@@ -57,29 +55,8 @@ async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     await engine.dispose()
 
 
-async def _grant_admin(session_factory, company_id: uuid.UUID) -> None:  # noqa: ANN001
-    async with session_factory() as session:
-        existing = await session.execute(
-            sa.select(LLCCompanyMembership.id).where(
-                LLCCompanyMembership.company_id == company_id,
-                LLCCompanyMembership.user_id == _ADMIN_USER,
-            )
-        )
-        if existing.scalar_one_or_none() is not None:
-            return
-        session.add(
-            LLCCompanyMembership(
-                id=uuid.uuid4(),
-                company_id=company_id,
-                user_id=_ADMIN_USER,
-                role=MembershipRole.ADMIN.value,
-            )
-        )
-        await session.commit()
-
-
 async def _seed_role(session_factory, company_id: uuid.UUID, name: str) -> uuid.UUID:  # noqa: ANN001
-    await _grant_admin(session_factory, company_id)
+    await harness.grant_admin(session_factory, company_id, _ADMIN_USER)
     async with session_factory() as session:
         role = await RoleService().create(session, company_id=company_id, name=name, actor_user_id=_ADMIN_USER)
         await session.commit()
@@ -210,7 +187,7 @@ async def test_a_cross_wired_attachment_is_excluded(session_factory):  # noqa: A
     """
     company_a, company_b = uuid.uuid4(), uuid.uuid4()
     role_b = await _seed_role(session_factory, company_b, "SRE")
-    await _grant_admin(session_factory, company_a)
+    await harness.grant_admin(session_factory, company_a, _ADMIN_USER)
 
     # Cross-wired: the attachment claims company A, the role belongs to B.
     await _attach(session_factory, company_a, role_b, "crosswired-tool")
