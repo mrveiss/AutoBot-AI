@@ -75,16 +75,22 @@ def _owned_names() -> set[str]:
     return (owned | set(_DERIVED_HOMES)) & _VOICE_NAMES
 
 
+_TRY_NODES = tuple(n for n in (ast.Try, getattr(ast, "TryStar", None)) if n is not None)
+
+
 def _module_level_statements(body: list[ast.stmt]):
     """Statements that run at import, in source order: descends into if/try/with/for/while, never def/class bodies."""
     for node in body:
         yield node
-        if isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try)):
+        if isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, *_TRY_NODES)):
             yield from _module_level_statements(node.body)
             yield from _module_level_statements(getattr(node, "orelse", []))
             for handler in getattr(node, "handlers", []):
                 yield from _module_level_statements(handler.body)
             yield from _module_level_statements(getattr(node, "finalbody", []))
+        if isinstance(node, ast.Match):
+            for case in node.cases:
+                yield from _module_level_statements(case.body)
 
 
 def _rebound_names(node: ast.stmt) -> set[str]:
@@ -170,6 +176,8 @@ def test_contrast_module_level_control_flow_is_scanned_but_function_and_class_bo
     owned = {"HIGH_RISK_INTENTS", "NUMBER_RE"}
     assert _shadowing_definitions("if True:\n    HIGH_RISK_INTENTS = []\n", owned) == ["HIGH_RISK_INTENTS"]
     assert _shadowing_definitions("try:\n    pass\nexcept ImportError:\n    NUMBER_RE = None\n", owned) == ["NUMBER_RE"]
+    match_src = "match 1:\n    case 1:\n        NUMBER_RE = None\n"
+    assert _shadowing_definitions(match_src, owned) == ["NUMBER_RE"]
     cond_reexport = "from autobot_shared.ssot_constants import NUMBER_RE as _N\nif True:\n    NUMBER_RE = _N\n"
     assert _shadowing_definitions(cond_reexport, owned) == []
     assert _shadowing_definitions("def f():\n    NUMBER_RE = None\nclass C:\n    NUMBER_RE = None\n", owned) == []
