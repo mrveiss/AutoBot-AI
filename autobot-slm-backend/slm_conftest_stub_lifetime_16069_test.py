@@ -29,6 +29,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -143,6 +144,55 @@ class TestNodesWithoutAPath:
         manager.pytest_collectstart(_Node(None))  # type: ignore[arg-type]
 
         assert not _installed()
+
+
+_CLAIM_KEY = "acme_claim_16069"
+
+
+@pytest.fixture
+def claim_key():
+    """Snapshot the key's slot and put it back: ``monkeypatch.delitem`` on an absent key restores nothing."""
+    saved = sys.modules.pop(_CLAIM_KEY, None)
+    yield _CLAIM_KEY
+    sys.modules.pop(_CLAIM_KEY, None)
+    if saved is not None:
+        sys.modules[_CLAIM_KEY] = saved
+
+
+def _module_at(key: str, **attrs: Any) -> ModuleType:
+    module = ModuleType(key)
+    for attr, value in attrs.items():
+        setattr(module, attr, value)
+    return module
+
+
+class TestClaim:
+    def test_an_absent_key_may_be_installed(self, tree: Path, claim_key: str) -> None:
+        assert StubLifetime(tree).claim(claim_key) is True
+
+    def test_a_module_with_a_path_under_the_root_is_ours(self, tree: Path, claim_key: str) -> None:
+        sys.modules[claim_key] = _module_at(claim_key, __path__=[str(tree / "services")])
+
+        assert StubLifetime(tree).claim(claim_key) is False
+
+    def test_a_module_with_a_file_under_the_root_is_ours(self, tree: Path, claim_key: str) -> None:
+        sys.modules[claim_key] = _module_at(claim_key, __file__=str(tree / "services" / "mod.py"))
+
+        assert StubLifetime(tree).claim(claim_key) is False
+
+    def test_a_module_stub_instance_is_ours(self, tree: Path, claim_key: str) -> None:
+        sys.modules[claim_key] = type("ModuleStub", (ModuleType,), {})(claim_key)
+
+        assert StubLifetime(tree).claim(claim_key) is False
+
+    def test_a_foreign_module_raises_naming_where_it_lives(self, tree: Path, claim_key: str, tmp_path: Path) -> None:
+        foreign = tmp_path / "other_component" / "mod.py"
+        sys.modules[claim_key] = _module_at(claim_key, __file__=str(foreign))
+
+        with pytest.raises(RuntimeError, match="other_component") as err:
+            StubLifetime(tree).claim(claim_key)
+
+        assert claim_key in str(err.value)
 
 
 class TestRegistration:
