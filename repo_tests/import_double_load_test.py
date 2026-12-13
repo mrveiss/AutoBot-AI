@@ -212,4 +212,4 @@ def test_the_sweep_only_half_is_never_collected_by_the_suite() -> None:
     """The full-population half runs only where the sweep sets it up; a `*_test.py` name would put it in the shards."""
     name = Path(_SWEEP_FILE).name
     assert (_REPO_ROOT / _SWEEP_FILE).is_file()
-    assert not (name.startswith("test_") or name.endswith("_test.py")), f"{name} matches pytest's python_files"
+    assert not is_test_filename(name, include_js=False, include_conftest=False), f"{name} is a test-file name"
