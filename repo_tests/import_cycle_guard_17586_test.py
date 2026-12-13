@@ -70,37 +70,6 @@ BASELINE: dict[frozenset[str], str] = {
             "autobot-backend/chat_workflow/tool_handler.py",
         }
     ): _FACADE,
-    frozenset(
-        {
-            "autobot-backend/code_intelligence/__init__.py",
-            "autobot-backend/code_intelligence/pattern_analysis/__init__.py",
-            "autobot-backend/code_intelligence/pattern_analysis/analyzer.py",
-        }
-    ): _FACADE,
-    frozenset(
-        {
-            "autobot-slm-backend/api/__init__.py",
-            "autobot-slm-backend/api/code_rollback.py",
-        }
-    ): _FACADE,
-    frozenset(
-        {
-            "autobot-backend/initialization/__init__.py",
-            "autobot-backend/initialization/lifespan.py",
-        }
-    ): _FACADE,
-    frozenset(
-        {
-            "autobot-backend/services/audit/__init__.py",
-            "autobot-backend/services/audit/audit.py",
-        }
-    ): _FACADE,
-    frozenset(
-        {
-            "autobot_shared/redis_management/__init__.py",
-            "autobot_shared/redis_management/connection_manager.py",
-        }
-    ): _FACADE,
 }
 
 
@@ -156,13 +125,12 @@ def _edges(root: Path) -> list[tuple[str, str, str]]:
 
 
 #: Parsed import edges, not paths. Measured 2026-12-13: 29502 across both runtimes (an edge reached through both
-#: counts once per runtime). Pinned mid-window: floor 27500 + growth 3000 brackets the 29502 live count, since
-#: ordinary work adds edges. A collapsed sweep (parser or resolver) falls below the floor and fails.
+#: counts once per runtime). The floor is computed from the base commit (#19676); growth 3000 brackets ordinary
+#: work adding edges. A collapsed sweep (parser or resolver) falls below the base-derived floor and fails.
 EDGES_REACH = declare(
     "import-cycle-edges",
     discover=_edges,
     what="module-level file edges",
-    floor=27500,
     growth=3000,
 )
 
