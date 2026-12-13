@@ -55,7 +55,13 @@ def _loaded_names(node: ast.stmt) -> set[str]:
 
 
 def _closure(tree: ast.Module, wanted: set[str], provided: set[str]) -> list[ast.stmt]:
-    """Top-level statements defining *wanted* and, transitively, every top-level name they read."""
+    """Top-level statements defining *wanted* and, transitively, every top-level name they read.
+
+    The walk reads every name in a statement, decorators included, so a requested helper must be an
+    undecorated module-level definition: a decorated one drags in its decorator's objects (``app``, route
+    helpers) and the closure then needs them provided or fails. Decorators are not skipped, because exec'ing
+    the definition still evaluates them.
+    """
     by_name: dict[str, ast.stmt] = {}
     for node in tree.body:
         for name in _bound_names(node):
