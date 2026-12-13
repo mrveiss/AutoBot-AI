@@ -1,0 +1,68 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""An admin recording usage for another user charges that user's organisation, not the admin's (#23064)."""
+
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+import services.budget_policy as bp_mod
+import services.chat_budget_gate as gate
+from api import usage, usage_principal
+from api.schemas_analytics import UsageRecordEndpointRequest
+from autobot_shared.time_utils import now_utc
+from services.chat_budget_gate_entries_test import ORG, USER, _tracker, redis  # noqa: F401 -- fixture
+
+OTHER_ORG, OTHER_ID = "org-b", "22222222-2222-4222-8222-222222222222"
+ADMIN = {"user_id": USER, "username": USER, "org_id": ORG, "role": "admin"}
+
+
+async def _record(redis, monkeypatch, user, named):  # noqa: F811
+    monkeypatch.setattr(usage, "get_cost_tracker", lambda: _tracker(redis))
+    monkeypatch.setattr(usage, "named_user_principal", named)
+    body = UsageRecordEndpointRequest(
+        provider="p", model="m", input_tokens=1_000_000, output_tokens=0, user_id=OTHER_ID
+    )
+    return await usage.record_usage_event(body, current_user=user)
+
+
+@pytest.mark.asyncio
+async def test_an_admin_recording_for_a_user_of_another_organisation_charges_that_organisation(
+    redis, monkeypatch  # noqa: F811
+):
+    """AC1, two organisations: the named user's organisation gets the hourly and daily totals; the admin's none."""
+    result = await _record(redis, monkeypatch, ADMIN, AsyncMock(return_value=(OTHER_ID, OTHER_ORG)))
+
+    cost = result["cost_usd"]
+    assert cost > 0
+    assert float(await redis.get(bp_mod.hourly_spend_key(gate.TENANT_SPEND_NS, OTHER_ORG))) == cost
+    day = now_utc().strftime("%Y-%m-%d")
+    assert float(await redis.get(f"{gate.TENANT_SPEND_NS}:{OTHER_ORG}:daily:{day}")) == cost
+    assert await redis.get(bp_mod.hourly_spend_key(gate.TENANT_SPEND_NS, ORG)) is None
+    assert await redis.get(f"{gate.TENANT_SPEND_NS}:{ORG}:daily:{day}") is None
+    assert float(await redis.get(bp_mod.hourly_spend_key(gate.USER_SPEND_NS, OTHER_ID))) == cost
+
+
+@pytest.mark.asyncio
+async def test_a_named_user_with_no_organisation_charges_no_organisation(redis, monkeypatch):  # noqa: F811
+    await _record(redis, monkeypatch, ADMIN, AsyncMock(return_value=(OTHER_ID, "")))
+    assert await redis.get(bp_mod.hourly_spend_key(gate.TENANT_SPEND_NS, ORG)) is None
+
+
+@pytest.mark.asyncio
+async def test_the_named_user_is_found_by_id_or_username_and_an_unknown_one_has_no_organisation(monkeypatch):
+    org_id = "33333333-3333-4333-8333-333333333333"
+    session = MagicMock()
+    session.execute = AsyncMock(return_value=MagicMock(first=lambda: MagicMock(id=OTHER_ID, org_id=org_id)))
+    factory = MagicMock(return_value=MagicMock(__aenter__=AsyncMock(return_value=session), __aexit__=AsyncMock()))
+    monkeypatch.setattr(usage_principal, "get_async_session_factory", lambda: factory)
+
+    assert await usage_principal.named_user_principal(OTHER_ID) == (OTHER_ID, org_id)
+    assert await usage_principal.named_user_principal("bob") == (OTHER_ID, org_id)
+
+    session.execute = AsyncMock(return_value=MagicMock(first=lambda: None))
+    assert await usage_principal.named_user_principal("ghost") == ("ghost", "")
+    session.execute = AsyncMock(side_effect=RuntimeError("down"))
+    assert await usage_principal.named_user_principal("bob") == ("bob", ""), "an unreadable table never raises"
