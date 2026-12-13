@@ -16,6 +16,9 @@
 # latest ci.yml run at the PR's CURRENT head SHA decides: queued/in_progress, or completed with
 # success, is skipped as `ci-green-or-running` and named in the run summary; no run at that head, a
 # failed run or a cancelled run is synced as before. A run at an older head does not count.
+# A ci.yml run on a `stack/*` branch whose tip contains the PR head holds it the same way (#23045):
+# its head SHA is the stack tip, so the lookup above never sees it, and a sync moved the head of
+# every stacked PR after each landing (stack refused as head-moved, green run wasted).
 # A PR labelled after a main push is not waited on for the 3-hourly cron: the coordinator
 # brings it up to date with main itself on admission (REST update-branch when behind).
 # A PR that loses `land-next` is no longer visited, so a stale `sync-conflict` or
