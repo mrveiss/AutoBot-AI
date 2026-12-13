@@ -23,6 +23,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import UserManagementSettings from './UserManagementSettings.vue'
 import { HttpError } from '@autobot/ui'
+import { parseRouteTable } from '../../../../../libs/autobot-ui/src/testing/apiContractRoutes'
 import { backendClient } from '@/testing/mockAutobotBackendClient'
 import en from '@/locales/en.json'
 
@@ -144,28 +145,30 @@ describe('UserManagementSettings RBAC transport (#13079)', () => {
  * #15533 — the endpoint this view hands to PasswordChangeForm must name a route
  * the SLM actually serves.
  *
- * The oracle is the SLM's own generated contract (`autobot-slm-frontend/
- * openapi.json`, produced by `npm run gen:types:openapi` from the live app), not
- * a literal string copied out of the component: a test that asserted the string
- * would pass just as happily on `/api/users/{id}/change-password`, which is what
- * the self-service button produced before this fix and which no SLM router
- * mounts. Asserting that the modal opens is not enough either — it opened then
- * too.
+ * The oracle is the SLM's own generated contract (the `paths` interface of
+ * `src/types/generated/api.ts`, generated from the live app's schema by
+ * `npm run gen:types`), not a literal string copied out of the component: a
+ * test that asserted the string would pass just as happily on
+ * `/api/users/{id}/change-password`, which is what the self-service button
+ * produced before this fix and which no SLM router mounts. Asserting that the
+ * modal opens is not enough either — it opened then too. The schema dump
+ * (`openapi.json`) is no longer committed (#22745), so the route keys are read
+ * from the committed api.ts with the contract kit's own parser.
  */
 
 /**
  * #15667: the contract must be located WITHOUT `new URL(<literal>,
  * import.meta.url)`. Vite statically rewrites that exact form into an asset
- * reference, so under vitest it evaluates to a dev-server URL
- * (`http://localhost:<port>/openapi.json`) and `readFileSync` rejects it with
- * "The URL must be of scheme file", failing this whole file at import time.
- * A bare `import.meta.url` is left alone by that transform.
+ * reference, so under vitest it evaluates to a dev-server URL and
+ * `readFileSync` rejects it with "The URL must be of scheme file", failing
+ * this whole file at import time. A bare `import.meta.url` is left alone by
+ * that transform.
  */
-const CONTRACT_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../openapi.json')
+const CONTRACT_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '../../../types/generated/api.ts')
 
-const CONTRACT_PATHS: string[] = Object.keys(
-  JSON.parse(readFileSync(CONTRACT_PATH, 'utf-8')).paths,
-)
+const CONTRACT_PATHS: string[] = [...parseRouteTable(readFileSync(CONTRACT_PATH, 'utf-8')).values()]
+  .flat()
+  .map((entry) => entry.key)
 
 /** True when `endpoint` matches a contract path, treating `{...}` as one segment. */
 function servedBySlm(endpoint: string): boolean {
