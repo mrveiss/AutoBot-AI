@@ -28,11 +28,17 @@ def scim_error(
 
 
 async def commit_new_user(db: AsyncSession) -> None:
-    """Commit a create: a 503 here would send the IdP back to a 409, and a new account has no sessions to revoke."""
+    """Commit a create, swallowing a failed revocation marker AND a failed membership-epoch bump (#20443).
+
+    Safe for a just-created user: a 503 would send the IdP back to a 409 on its retry, and the account has no
+    sessions to revoke and no team memberships whose lookup caches could be stale, so nothing is left unprotected.
+    """
     try:
         await commit_reporting_revocation(db)
     except RevocationIncompleteError:
-        logger.warning("Marker not recorded for a user created inactive; it has no sessions yet (#20443)")
+        logger.warning(
+            "Post-commit invalidation not recorded for a user created inactive; it has no sessions yet (#20443)"
+        )
 
 
 async def provision_user(db: AsyncSession, fields: dict) -> User:

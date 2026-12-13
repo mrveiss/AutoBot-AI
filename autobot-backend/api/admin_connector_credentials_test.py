@@ -20,6 +20,7 @@ from services import approval_execution
 from services import connector_credential_cleanup_action as action
 from services import connector_credential_scan as scan
 from services.approval_gate_service import ApprovalGateService
+from testkit.approval_chain import ApprovalChain, approval_chain  # noqa: F401 -- fixture
 from testkit.canonical_gate import canonical_resolver, real_admin_gate
 from testkit.fake_approval_session import ApprovalClaimSession
 from testkit.fake_async_session import FakeAsyncSession
@@ -142,7 +143,7 @@ def test_a_non_admin_is_refused_on_both_routes(world):
         assert client.post(f"{_URL}/cleanup-requests", json={"connector_id": "c1"}).status_code in (401, 403)
 
 
-def test_a_proposal_is_pending_names_rotation_and_rewrites_nothing(world, chain):
+def test_a_proposal_is_pending_names_rotation_and_rewrites_nothing(world, connector_chain):
     redis = world({"c1": _record()})
     before = dict(redis.data)
     session = FakeAsyncSession(assign_ids=uuid.uuid4)
@@ -172,20 +173,10 @@ def test_the_action_is_server_only_and_admin_decided():
 
 
 @pytest.fixture
-def chain(monkeypatch):
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
-    audited = []
-
-    async def _audit_log(operation, **kwargs):
-        audited.append(operation)
-        return True
-
-    monkeypatch.setattr(approval_execution, "audit_log", _audit_log)
-    monkeypatch.setattr("services.kb_cleanup_proposals.audit_log", _audit_log)
+def connector_chain(approval_chain: ApprovalChain) -> ApprovalChain:  # noqa: F811
+    approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     action.register_connector_credential_strip()
-    return audited
+    return approval_chain
 
 
 async def _propose(session):
@@ -201,7 +192,7 @@ async def _decide(session, proposal, approve):
 
 
 @pytest.mark.asyncio
-async def test_only_an_approved_proposal_rewrites_the_record(world, chain):
+async def test_only_an_approved_proposal_rewrites_the_record(world, connector_chain):
     redis = world({"c1": _record()})
     session = ApprovalClaimSession()
     proposal = await _propose(session)
@@ -213,11 +204,11 @@ async def test_only_an_approved_proposal_rewrites_the_record(world, chain):
     assert "token" not in stored["config"] and stored["config"]["base_url"] == "https://git.example.org"
     assert stored["secret_id"] == "s1"
     assert any(isinstance(o, ApprovalComment) and "done" in o.body for o in session.added)
-    assert "connector_credentials.strip" in chain
+    assert "connector_credentials.strip" in connector_chain.operations
 
 
 @pytest.mark.asyncio
-async def test_a_rejected_proposal_rewrites_nothing(world, chain):
+async def test_a_rejected_proposal_rewrites_nothing(world, connector_chain):
     redis = world({"c1": _record()})
     session = ApprovalClaimSession()
     proposal = await _propose(session)
@@ -228,7 +219,7 @@ async def test_a_rejected_proposal_rewrites_nothing(world, chain):
 
 
 @pytest.mark.asyncio
-async def test_an_approved_strip_is_refused_when_the_secrets_store_lost_the_credential(world, chain):
+async def test_an_approved_strip_is_refused_when_the_secrets_store_lost_the_credential(world, connector_chain):
     redis = world({"c1": _record()}, held=False)
     done, reason = await scan.strip_sensitive_fields("c1")
     assert done is False and "secrets store" in reason
@@ -278,7 +269,7 @@ async def test_a_write_between_the_validation_and_the_rewrite_is_not_overwritten
 
 
 @pytest.mark.asyncio
-async def test_a_proposal_is_audit_logged_when_created(world, chain, monkeypatch):
+async def test_a_proposal_is_audit_logged_when_created(world, connector_chain, monkeypatch):
     world({"c1": _record()})
     rows = []
 
@@ -294,7 +285,7 @@ async def test_a_proposal_is_audit_logged_when_created(world, chain, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_no_audit_row_means_no_proposal(world, chain, monkeypatch):
+async def test_no_audit_row_means_no_proposal(world, connector_chain, monkeypatch):
     world({"c1": _record()})
 
     async def _refused(operation, **kwargs):
@@ -309,20 +300,16 @@ async def test_no_audit_row_means_no_proposal(world, chain, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_second_proposal_for_the_same_connector_returns_the_pending_one(world, chain):
+async def test_a_second_proposal_for_the_same_connector_returns_the_pending_one(world, connector_chain):
     world({"c1": _record()})
     session = ApprovalClaimSession()
     first = await _propose(session)
     second = await _propose(session)
     assert second.approval_id == first.approval_id
-    assert len([a for a in chain if a.endswith("_proposed")]) == 1
+    assert len([a for a in connector_chain.operations if a.endswith("_proposed")]) == 1
 
 
 def test_a_record_deleted_before_the_rewrite_gives_a_reason_not_a_crash(world):
     redis = world({"c1": _record()})
     del redis.data["connector:c1"]
     assert scan._rewrite("c1", ("token",), "stale") == "the connector record is gone"
-
-
-async def _noop():
-    return None

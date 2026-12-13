@@ -92,6 +92,10 @@ DECLARED_SCOPES = {
         "scripts/deployment",
     ),
     "ci-requirements-one-install-workflows": (".github/workflows",),
+    "ci-sidepiece-every-job-workflows": (".github/workflows",),
+    "ci-trusted-sidepiece-all-workflows": (".github/workflows",),
+    "ci-sparse-checkout-cone-mode": (".github/workflows", ".github/actions"),
+    "ci-pool-setup-action-builtin-cache": (".github/workflows", ".github/actions"),
     "no_partial_key_mask_18221.sources": ("autobot_shared", "autobot-backend", "autobot-slm-backend"),
     "analytics-callers-scope-to-source-20513": ("autobot-frontend/src",),
     "autobot-has-no-pro-tier-in-user-text": ("autobot-frontend/src", "autobot-slm-frontend/src"),
@@ -113,6 +117,7 @@ DECLARED_SCOPES = {
         "libs/autobot-ui/index.ts",
     ),
     "audit-writer-single-source": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
+    "double-load-static-sources": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),  # #22946
     "audit-integrity-wording": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "container-hardening-inline": (
         "autobot-backend",
@@ -477,6 +482,13 @@ DECLARED_SCOPES = {
     "one-after-commit-queue-21107": ("autobot-backend", "autobot_shared"),
     "one-done-path": ("autobot-backend",),
     "scheduled-workflows-derived-for-failure-report-21592": (".github/workflows",),
+    "asyncio-subprocess-kill-through-reap": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+    ),
     "schema-packages-manifests": (
         "autobot-backend",
         "autobot-browser-worker",

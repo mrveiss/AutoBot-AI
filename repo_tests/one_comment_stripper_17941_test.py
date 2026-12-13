@@ -112,7 +112,7 @@ _MARKERS = frozenset({"#", "//", "/*"})
 _CANONICAL = frozenset({"tools/lint/_comment_syntax.py"})
 
 #: The regex-shaped strippers (#21569) are pending in `_comment_regex_pending`: 40 files measured when
-#: the regex shape was added (38 since #22261), on top of the 9 below. Same rule: shrink only.
+#: the regex shape was added (38 since #22261, 35 since #22998), on top of the 9 below. Same rule: shrink only.
 _PENDING_PRIVATE_STRIPPERS = frozenset(
     {
         # BLOCKED BY THE SIZE RATCHET, not by the concept (#17941). The file
