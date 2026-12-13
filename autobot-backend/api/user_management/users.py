@@ -41,7 +41,14 @@ from api.user_management.dependencies import (
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.user_management.last_platform_admin import LastPlatformAdminError, refuse_last_platform_admin
-from autobot_shared.user_management.revocation_outcome import RENAME_REVOCATION_INCOMPLETE_MESSAGE, commit_or_503
+from autobot_shared.user_management.revocation_outcome import (
+    MEMBERSHIP_INCOMPLETE_MESSAGE,
+    MEMBERSHIP_NOT_REPEATABLE_MESSAGE,
+    RENAME_REVOCATION_INCOMPLETE_MESSAGE,
+    REVOCATION_INCOMPLETE_MESSAGE,
+    REVOCATION_NOT_REPEATABLE_MESSAGE,
+    commit_or_503,
+)
 from autobot_shared.user_management.user_service_errors import (
     DuplicateUserError,
     ReservedUsernameError,
@@ -316,7 +323,12 @@ async def delete_user(
     """Delete user account, optionally reassigning memory ownership to *reassign_to*."""
     try:
         await user_service.delete_user(user_id, hard_delete=hard_delete, reassign_to=reassign_to)
-        await commit_or_503(user_service.session)  # a failed revocation is answered, not only logged (#20443)
+        # A hard delete cannot be repeated (the rows are gone, a repeat answers 404): both answers say so (#20443).
+        await commit_or_503(
+            user_service.session,  # a failed revocation is answered, not only logged
+            REVOCATION_NOT_REPEATABLE_MESSAGE if hard_delete else REVOCATION_INCOMPLETE_MESSAGE,
+            membership_message=MEMBERSHIP_NOT_REPEATABLE_MESSAGE if hard_delete else MEMBERSHIP_INCOMPLETE_MESSAGE,
+        )
         return UserDeletedResponse(
             message=f"User {user_id} deleted successfully",
         )
@@ -354,6 +366,7 @@ async def activate_user(
     """Activate user account."""
     try:
         await user_service.activate_user(user_id)
+        await commit_or_503(user_service.session)  # a failed membership-epoch bump is answered too (#20443)
         user = await user_service.get_user(user_id)
         return _user_to_response(user)
 

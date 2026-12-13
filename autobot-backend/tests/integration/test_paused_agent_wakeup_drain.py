@@ -128,6 +128,12 @@ HeartbeatScheduler = _sched_mod.HeartbeatScheduler
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _no_company_os_gate(monkeypatch):
+    """These tests own the legacy runtime-state table only; the Company OS gate has its own tests (#19971)."""
+    monkeypatch.setattr(HeartbeatScheduler, "_company_os_block_reason", AsyncMock(return_value=None))
+
+
 @pytest.fixture
 async def db_factory():
     """In-memory SQLite DB with heartbeat ORM tables (JSONB replaced with JSON)."""

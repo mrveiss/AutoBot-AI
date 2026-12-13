@@ -16,7 +16,9 @@ from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import now_utc
 from knowledge.pipeline.base import BaseCognifier, PipelineContext
+from knowledge.pipeline.cognifiers.llm_utils import response_failed
 from knowledge.pipeline.registry import TaskRegistry
+from llm_shared.admission import AdmissionPriority
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
@@ -78,6 +80,10 @@ class ContextGeneratorCognifier(BaseCognifier):
         if cached:
             return json.loads(cached).get("summary", "")
         summary = await self._call_llm_for_summary(doc_text)
+        if not summary:
+            # A failed/admission-timed-out call returns "": never cache a failure
+            # as the document summary, so a later run retries (#21917).
+            return summary
         payload = json.dumps(
             {
                 "summary": summary,
@@ -91,7 +97,11 @@ class ContextGeneratorCognifier(BaseCognifier):
     async def _call_llm_for_summary(self, doc_text: str) -> str:
         prompt = _SUMMARY_PROMPT.format(doc_text=doc_text[:_DOC_TEXT_LIMIT])
         try:
-            response = await self.llm.chat([{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS)
+            response = await self.llm.chat(
+                [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=AdmissionPriority.BACKGROUND
+            )
+            if response_failed(response, what="Context summary"):
+                return ""
             return response.content.strip()
         except Exception as e:  # noqa: BLE001
             logger.error("Context summary LLM call failed: %s", e)
@@ -113,7 +123,11 @@ class ContextGeneratorCognifier(BaseCognifier):
             return ""
         prompt = _CHUNK_PROMPT.format(doc_summary=doc_summary, chunk_text=chunk_text)
         try:
-            response = await self.llm.chat([{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS)
+            response = await self.llm.chat(
+                [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=AdmissionPriority.BACKGROUND
+            )
+            if response_failed(response, what="Chunk context"):
+                return ""
             return response.content.strip()
         except Exception as e:  # noqa: BLE001
             logger.error("Chunk context LLM call failed: %s", e)

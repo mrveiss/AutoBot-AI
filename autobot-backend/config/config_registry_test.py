@@ -350,10 +350,24 @@ class TestConfigRegistryDefaults:
 
         ConfigRegistry.clear_cache()
 
+        # #22975: registry_defaults snapshots the SSOT at import, and a self-hosted runner exports an ephemeral
+        # AUTOBOT_REDIS_PORT first. The default under test is the one a clean environment yields, so rebuild the
+        # snapshot under one and rebuild it again from the real environment afterwards.
+        import importlib
+
+        import autobot_shared.ssot_config as ssot
+        from config import registry_defaults
+
         with patch.object(ConfigRegistry, "_fetch_from_redis", return_value=None):
-            with patch.dict(os.environ, {}, clear=True):
-                result = ConfigRegistry.get("redis.port")
-                assert result == "6379"
+            try:
+                with patch.dict(os.environ, {}, clear=True):
+                    ssot.get_config.cache_clear()
+                    importlib.reload(registry_defaults)
+                    result = ConfigRegistry.get("redis.port")
+                    assert result == "6379"
+            finally:
+                ssot.get_config.cache_clear()
+                importlib.reload(registry_defaults)
 
     def test_registry_default_overridden_by_redis(self):
         """Test that Redis value takes precedence over registry default."""

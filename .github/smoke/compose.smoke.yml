@@ -1,0 +1,11 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# #23036: smoke-only compose override, layered over docker-compose.yml by the docker smoke job
+# (`COMPOSE_FILE`). The production file publishes the frontend on host ports 80 and 443, which a
+# hosted runner may already hold ("address already in use"). The smoke reaches the frontend from
+# inside its container, so it publishes nothing. Lives outside docker/ because the compose tests
+# glob docker/*.yml and a plain safe_load cannot read `!reset`.
+services:
+  autobot-frontend:
+    ports: !reset []

@@ -8,13 +8,14 @@ Event Model - Temporal event representation for ECL pipeline.
 Issue #759: Knowledge Pipeline Foundation - Extract, Cognify, Load (ECL).
 """
 
-from datetime import datetime
 from typing import List, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from autobot_shared.time_utils import now_utc
+
+from ._serialization import IsoDatetime
 
 TemporalType = Literal["point", "range", "relative", "recurring"]
 EventType = Literal["action", "decision", "change", "milestone", "occurrence"]
@@ -28,16 +29,12 @@ class TemporalEvent(BaseModel):
     and temporal expressions (absolute or relative).
     """
 
-    model_config = ConfigDict(
-        json_encoders={datetime: lambda v: v.isoformat(), UUID: str},
-    )
-
     id: UUID = Field(default_factory=uuid4, description="Unique event ID")
     name: str = Field(..., description="Event name or title")
     description: str = Field(default="", description="Event description or summary")
-    timestamp: datetime | None = Field(None, description="Absolute event timestamp (if known)")
-    date_range_start: datetime | None = Field(None, description="Range start (for duration events)")
-    date_range_end: datetime | None = Field(None, description="Range end (for duration events)")
+    timestamp: IsoDatetime | None = Field(None, description="Absolute event timestamp (if known)")
+    date_range_start: IsoDatetime | None = Field(None, description="Range start (for duration events)")
+    date_range_end: IsoDatetime | None = Field(None, description="Range end (for duration events)")
     temporal_expression: str = Field(default="", description="Original temporal expression from text")
     temporal_type: TemporalType = Field(default="point", description="Temporal classification")
     participants: List[UUID] = Field(default_factory=list, description="Entity IDs of event participants")
@@ -46,5 +43,5 @@ class TemporalEvent(BaseModel):
     source_chunk_ids: List[UUID] = Field(default_factory=list, description="Chunks where event was mentioned")
     source_document_id: UUID = Field(..., description="Source document ID")
     confidence: float = Field(default=1.0, ge=0.0, le=1.0, description="Extraction confidence score")
-    created_at: datetime = Field(default_factory=now_utc, description="Event creation timestamp")
-    updated_at: datetime = Field(default_factory=now_utc, description="Last update timestamp")
+    created_at: IsoDatetime = Field(default_factory=now_utc, description="Event creation timestamp")
+    updated_at: IsoDatetime = Field(default_factory=now_utc, description="Last update timestamp")

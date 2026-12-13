@@ -91,6 +91,14 @@ _register(
     "slm",
 )
 _register(
+    "SLM_ADMIN_USERNAME",
+    str,
+    "admin",
+    "Username of the SLM's own admin account (slm_users) that startup creates or finds (#22425). Not "
+    "AUTOBOT_ADMIN_USERNAME, which names the backend's autobot_users admin. A reserved name is refused at creation.",
+    "slm",
+)
+_register(
     "SLM_ADMIN_PASSWORD_FILE",
     str,
     "",
