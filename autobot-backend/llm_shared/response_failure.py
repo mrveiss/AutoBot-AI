@@ -23,11 +23,13 @@ logger = get_logger(__name__)
 def response_failed(response: Any, *, what: str) -> bool:
     """True (and logged at WARNING) when an LLM response carries an ``error``.
 
-    ``what`` names the call site for the log line. A response without an ``error`` attribute
-    (a plain stub or a legacy client) counts as success.
+    ``LLMResponse.error`` is ``str | None`` (llm_shared/models.py) and every producer sets a
+    string, so only a non-blank ``str`` is an error. ``what`` names the call site for the log
+    line. A response without an ``error`` attribute, or one whose ``error`` is not a string (a
+    ``MagicMock`` stand-in, a legacy client), counts as success.
     """
     error = getattr(response, "error", None)
-    if not error:
+    if not (isinstance(error, str) and error.strip()):
         return False
     logger.warning("%s: LLM call returned an error response: %s", what, error)
     return True

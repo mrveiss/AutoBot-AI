@@ -25,6 +25,8 @@ here. It may only shrink -- a fixed caller left in ``HELD`` fails as stale.
 import ast
 from pathlib import Path
 
+from autobot_shared.testfile_names import is_test_filename
+
 _BACKEND = Path(__file__).resolve().parents[1]
 _SCANNED = (_BACKEND, _BACKEND.parent / "autobot_shared")
 _CALLS = frozenset({"chat", "chat_completion"})
@@ -81,8 +83,7 @@ def _scan() -> tuple[set[str], int]:
         for path in base.rglob("*.py"):
             rel = path.relative_to(root).as_posix()
             if (
-                path.name.endswith("_test.py")
-                or path.name.startswith("test_")
+                is_test_filename(path.name)
                 or any(part in f"/{rel}" for part in _EXCLUDED_PARTS)
             ):
                 continue

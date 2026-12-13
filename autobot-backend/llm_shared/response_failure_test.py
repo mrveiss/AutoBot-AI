@@ -6,6 +6,7 @@
 
 import logging
 import types
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -24,7 +25,7 @@ def test_response_failed_true_and_warns_on_error(caplog):
     assert "boom" in warnings[0].getMessage()
 
 
-@pytest.mark.parametrize("error", [None, ""])
+@pytest.mark.parametrize("error", [None, "", "   ", MagicMock(), 0, {"k": "v"}])
 def test_response_failed_false_without_error(error, caplog):
     with caplog.at_level(logging.WARNING):
         assert response_failure.response_failed(_response(error=error), what="Unit") is False
