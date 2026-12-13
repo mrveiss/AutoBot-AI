@@ -19,13 +19,13 @@ from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     build_entity_map,
     parse_llm_json_response,
-    response_failed,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.models.summary import Summary, SummaryLevel
 from knowledge.pipeline.registry import TaskRegistry
 from llm_shared.admission import AdmissionPriority
+from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
