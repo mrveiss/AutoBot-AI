@@ -744,7 +744,7 @@ const savingSecrets = ref(false)
 const secretsSaved = ref(false)
 
 // #23103: set/unset status only; the plaintext value is never fetched on load.
-const { secretIsSet, loadSecretStatus: loadExistingSecrets, hfPlaceholderKey, secretsStepLabelKey } =
+const { secretIsSet, loadSecretStatus: loadExistingSecrets, hfPlaceholderKey, secretsStepLabelKey, refreshAfterSave } =
   useWizardSecretStatus(listSecrets, ['hf_token'], secretValues)
 
 async function saveSecrets() {
@@ -757,6 +757,7 @@ async function saveSecrets() {
       }
     }
     secretsSaved.value = true
+    await refreshAfterSave()
   } catch (err) {
     logger.error('Failed to save secrets:', err)
     showToast(t('setupWizardView.failedToSaveKeys'), 'error')

@@ -19,6 +19,7 @@ type ListSecrets = () => Promise<{ key: string }[]>
 interface WizardSecretStatus {
   secretIsSet: Ref<Record<string, boolean>>
   loadSecretStatus: () => Promise<void>
+  refreshAfterSave: () => Promise<void>
   hfPlaceholderKey: ComputedRef<string>
   secretsStepLabelKey: ComputedRef<string>
 }
@@ -41,6 +42,12 @@ export function useWizardSecretStatus(
     }
   }
 
+  // After a save: drop the typed plaintext and re-read set/unset status.
+  async function refreshAfterSave(): Promise<void> {
+    for (const key of keys) values.value[key] = ''
+    await loadSecretStatus()
+  }
+
   const hfPlaceholderKey = computed(() =>
     secretIsSet.value.hf_token ? 'setupWizardView.keyAlreadySetPlaceholder' : 'setupWizardView.hf',
   )
@@ -50,5 +57,5 @@ export function useWizardSecretStatus(
     return proceed ? 'setupWizardView.continue' : 'setupWizardView.skipStep'
   })
 
-  return { secretIsSet, loadSecretStatus, hfPlaceholderKey, secretsStepLabelKey }
+  return { secretIsSet, loadSecretStatus, refreshAfterSave, hfPlaceholderKey, secretsStepLabelKey }
 }

@@ -52,4 +52,48 @@ describe('useWizardSecretStatus over the real HTTP seam (#23103)', () => {
     expect(urls.filter(u => /\/secrets\/[^/]+\/value$/.test(u))).toEqual([])
     expect(secretIsSet.value.hf_token).toBe(true)
   })
+
+  describe('step label and post-save refresh', () => {
+    const setup = (initial: string) => {
+      const values = ref<Record<string, string>>({ hf_token: initial })
+      const status = useWizardSecretStatus(useSlmApi().listSecrets, ['hf_token'], values)
+      return { values, ...status }
+    }
+
+    it('set token gives continue', async () => {
+      const { loadSecretStatus, secretsStepLabelKey } = setup('')
+      await loadSecretStatus()
+      expect(secretsStepLabelKey.value).toBe('setupWizardView.continue')
+    })
+
+    it('unset token with empty field gives skipStep', async () => {
+      mockRaw.mockResolvedValue(jsonResponse([]))
+      const { loadSecretStatus, secretsStepLabelKey } = setup('')
+      await loadSecretStatus()
+      expect(secretsStepLabelKey.value).toBe('setupWizardView.skipStep')
+    })
+
+    it('unset token with input gives continue', async () => {
+      mockRaw.mockResolvedValue(jsonResponse([]))
+      const { loadSecretStatus, secretsStepLabelKey } = setup('hf_abc')
+      await loadSecretStatus()
+      expect(secretsStepLabelKey.value).toBe('setupWizardView.continue')
+    })
+
+    it('refreshAfterSave clears values and refreshes status', async () => {
+      mockRaw.mockResolvedValue(jsonResponse([]))
+      const { values, loadSecretStatus, refreshAfterSave, secretIsSet, hfPlaceholderKey, secretsStepLabelKey } =
+        setup('hf_abc')
+      await loadSecretStatus()
+      expect(secretIsSet.value.hf_token).toBe(false)
+
+      mockRaw.mockResolvedValue(jsonResponse([{ key: 'hf_token', category: 'api_key', description: '' }]))
+      await refreshAfterSave()
+
+      expect(values.value.hf_token).toBe('')
+      expect(secretIsSet.value.hf_token).toBe(true)
+      expect(hfPlaceholderKey.value).toBe('setupWizardView.keyAlreadySetPlaceholder')
+      expect(secretsStepLabelKey.value).toBe('setupWizardView.continue')
+    })
+  })
 })
