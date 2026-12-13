@@ -25,28 +25,27 @@ from llc.services.run_checkouts import ReleasedCheckout
 from llc.tests._run_checkout_world import Item, Recorder, bound_values
 from testkit.fake_async_session import FakeAsyncSession
 from testkit.fake_result import FakeResult
-from testkit.module_snapshot import reloaded
 
 
 @pytest.fixture
 def sweep(monkeypatch):
-    """Import with a short timeout so the tests do not depend on the six-hour default."""
+    """A short timeout so the tests do not depend on the six-hour default.
+
+    The timeout is read at call time (#19642), so setting the env var is enough --
+    no module reload (#22946).
+    """
     monkeypatch.setenv("LLC_RUN_STALL_TIMEOUT_SECONDS", "60")
-    liveness = importlib.import_module("llc.services.run_liveness")  # owns the timeout (#19642)
-    module = importlib.import_module("llc.scheduler.stalled_run_sweep")
-    with reloaded(liveness), reloaded(module) as short:
-        yield short
+    return importlib.import_module("llc.scheduler.stalled_run_sweep")
 
 
 def test_the_timeout_is_env_var_backed_not_a_literal(sweep):
-    assert sweep.STALL_TIMEOUT_SECONDS == 60
+    assert sweep.stall_timeout_seconds() == 60
 
 
 def test_the_default_is_used_when_the_env_var_is_absent(monkeypatch):
     monkeypatch.delenv("LLC_RUN_STALL_TIMEOUT_SECONDS", raising=False)
-    liveness = importlib.import_module("llc.services.run_liveness")
-    with reloaded(liveness), reloaded(importlib.import_module("llc.scheduler.stalled_run_sweep")) as module:
-        assert module.STALL_TIMEOUT_SECONDS == 6 * 60 * 60
+    module = importlib.import_module("llc.scheduler.stalled_run_sweep")
+    assert module.stall_timeout_seconds() == 6 * 60 * 60
 
 
 def test_a_run_older_than_the_cutoff_is_past_it(sweep):

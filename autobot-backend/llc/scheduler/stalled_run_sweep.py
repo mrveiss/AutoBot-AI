@@ -74,7 +74,7 @@ from llc.services.run_checkouts import (
     drop_released_fences,
     release_checkouts_for_run,
 )
-from llc.services.run_liveness import STALL_TIMEOUT_SECONDS, run_age_anchor, stall_cutoff
+from llc.services.run_liveness import run_age_anchor, stall_cutoff, stall_timeout_seconds
 from llc.services.workspace_lease import release_for_run
 from user_management.database import get_async_session_factory
 from utils.celery_reliability import (
@@ -154,7 +154,7 @@ def _stalled_candidates(cutoff: datetime):
 def _mark_stalled(run: LLCHeartbeatRun) -> None:
     run.status = LLCRunStatus.STALLED.value
     run.finished_at = datetime.now(timezone.utc)
-    run.error = STALL_ERROR.format(seconds=STALL_TIMEOUT_SECONDS)
+    run.error = STALL_ERROR.format(seconds=stall_timeout_seconds())
 
 
 async def _release_held(session, run: LLCHeartbeatRun, report: dict, fences: list[ReleasedCheckout]) -> None:
@@ -186,7 +186,7 @@ async def _async_sweep() -> dict:
     logger.info(
         "Stalled-run sweep closed out %d run(s) older than %ds; released %d workspace lease(s) and %d checkout(s)",
         report["stalled"],
-        STALL_TIMEOUT_SECONDS,
+        stall_timeout_seconds(),
         report["workspace_leases"],
         report["checkouts"],
     )
@@ -195,7 +195,7 @@ async def _async_sweep() -> dict:
 
 __all__ = [
     "run_stalled_run_sweep",
-    "STALL_TIMEOUT_SECONDS",
+    "stall_timeout_seconds",
     "STALL_ERROR",
     "STALL_RELEASE_REASON",
     "STALL_CHECKOUT_REASON",

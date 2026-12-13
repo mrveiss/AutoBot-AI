@@ -38,7 +38,7 @@ pytestmark = pytest.mark.asyncio
 factory, dispatched = base.factory, base.dispatched
 
 #: Ages either side of the sweep's deadline: a minute past it, and a minute old.
-_STALE = timedelta(seconds=stalled_run_sweep.STALL_TIMEOUT_SECONDS + 60)
+_STALE = timedelta(seconds=stalled_run_sweep.stall_timeout_seconds() + 60)
 _FRESH = timedelta(seconds=60)
 
 

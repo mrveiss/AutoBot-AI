@@ -20,11 +20,20 @@ from sqlalchemy import func
 from autobot_shared.env_utils import env_int
 from llc.models.heartbeat_run import LLCHeartbeatRun
 
-# Env-var-backed, never a literal at the call site. Six hours is longer than any
-# adapter run observed to date and short enough that an abandoned run is noticed
+# The default when LLC_RUN_STALL_TIMEOUT_SECONDS is unset. Six hours is longer than
+# any adapter run observed to date and short enough that an abandoned run is noticed
 # the same working day. Lower it and long legitimate runs get killed; raise it and
 # the failure it exists to catch stays invisible for longer.
-STALL_TIMEOUT_SECONDS = env_int("LLC_RUN_STALL_TIMEOUT_SECONDS", 6 * 60 * 60)
+DEFAULT_STALL_TIMEOUT_SECONDS = 6 * 60 * 60
+
+
+def stall_timeout_seconds() -> int:
+    """The stall deadline in seconds, env-var-backed and read at call time.
+
+    Read per call rather than frozen at import, so a changed setting needs no module
+    reload to take effect -- tests included (#22946: no in-process reloads).
+    """
+    return env_int("LLC_RUN_STALL_TIMEOUT_SECONDS", DEFAULT_STALL_TIMEOUT_SECONDS)
 
 
 def stall_cutoff(now: datetime | None = None) -> datetime:
@@ -33,7 +42,7 @@ def stall_cutoff(now: datetime | None = None) -> datetime:
     ``run_status`` asks the same question as the sweep (#19582 review): a run the
     sweep would close out no longer counts as the agent being busy.
     """
-    return (now or datetime.now(timezone.utc)) - timedelta(seconds=STALL_TIMEOUT_SECONDS)
+    return (now or datetime.now(timezone.utc)) - timedelta(seconds=stall_timeout_seconds())
 
 
 def run_age_anchor(entity=LLCHeartbeatRun):  # noqa: ANN001,ANN201 - an ORM entity or alias
@@ -44,4 +53,4 @@ def run_age_anchor(entity=LLCHeartbeatRun):  # noqa: ANN001,ANN201 - an ORM enti
     return func.coalesce(entity.started_at, entity.created_at)
 
 
-__all__ = ["STALL_TIMEOUT_SECONDS", "run_age_anchor", "stall_cutoff"]
+__all__ = ["DEFAULT_STALL_TIMEOUT_SECONDS", "run_age_anchor", "stall_cutoff", "stall_timeout_seconds"]
