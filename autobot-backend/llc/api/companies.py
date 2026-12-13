@@ -44,6 +44,7 @@ from autobot_shared.http_refusal import fixed_refusal, http_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import QueryDefaults
 from autobot_shared.user_management.models.user import resolve_display_name
+from llc.api._common import acting_user_id
 from llc.api.company_member_schemas import CompanyMembersResponse
 from llc.deps import SESSION_DEP, assert_company_access, log_unexpected, logged_server_error, service_dep
 from llc.kb.collections import KbCollectionManager, company_id_of
@@ -193,7 +194,7 @@ async def _create_and_commit(
     A failure in any step is rolled back by the route, so no committed-but-unreported row.
     KB collections appear on their first write, so creating a company makes none (#19725).
     """
-    org = await svc.create(body)
+    org = await svc.create(body, actor_user_id=user_id)
     await membership_svc.add_member(svc.session, str(org.id), user_id, MembershipRole.OWNER)
     read = _to_read(org)
     await svc.session.commit()
@@ -740,11 +741,8 @@ async def reorder_backlog(
     raised when the entire list is empty (caught by pydantic min_length=1).
     """
     assert_company_access(ctx, company_id)  # shared guard (#12238)
-    cid = str(company_id)
     result = await _backlog_svc().bulk_reorder(
-        session,
-        company_id=cid,
-        ordered_ids=[str(i) for i in body.work_item_ids],
+        session, str(company_id), [str(i) for i in body.work_item_ids], actor_user_id=acting_user_id(_current_user)
     )
     await session.commit()
     return BacklogReorderResponse(**result)

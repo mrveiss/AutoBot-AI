@@ -57,13 +57,11 @@ HARDCODED_COLOUR_LITERALS: dict[str, int] = {
     "#000000": 1,
     "#007bff": 1,
     "#10b981": 1,
-    "#1a1b26": 1,
     "#1e1e1e": 2,
     "#264f78": 1,
     "#2ecc71": 1,
     "#313244": 1,
     "#3498db": 1,
-    "#3760bf": 1,
     "#3b82f6": 3,  # #18243: -1, merged with main (4)
     "#6366f1": 2,
     "#667eea": 1,
@@ -75,7 +73,6 @@ HARDCODED_COLOUR_LITERALS: dict[str, int] = {
     "#856404": 1,
     "#8b5cf6": 1,
     "#9b59b6": 1,
-    "#a9b1d6": 1,
     "#b91c1c": 1,
     "#d4d4d4": 1,
     "#e5e7eb": 1,
@@ -87,7 +84,7 @@ HARDCODED_COLOUR_LITERALS: dict[str, int] = {
     "#ffeaa7": 1,
     "#fff": 3,
     "#fff3cd": 1,
-    "#ffffff": 3,
+    "#ffffff": 2,
 }
 
 #: ``lowercased hex literal -> times written instead of resolved`` in `autobot-slm-frontend/src`

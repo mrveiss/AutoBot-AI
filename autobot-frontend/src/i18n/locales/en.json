@@ -1003,23 +1003,26 @@
     "apiKeys": {
       "wizardTitle": "API Key Setup",
       "selectRolesDescription": "Select the roles deployed on your nodes to see which API keys are needed.",
-      "configureKeysDescription": "Configure required API keys below. Click the license link to accept any required model agreements.",
-      "summaryDescription": "Review your API key configuration before saving.",
+      "configureKeysDescription": "These API keys are needed for the selected roles. Keys are entered only on the Secrets page; the license link covers any required model agreements.",
+      "summaryDescription": "Review which API keys are configured. Add or rotate keys on the Secrets page.",
       "noKeysRequired": "No API keys are required for the selected roles.",
       "required": "Required",
       "optional": "Optional",
-      "enterKey": "Enter API key...",
       "acceptLicense": "Accept license / Get key",
       "back": "Back",
       "next": "Next",
-      "save": "Save Keys",
       "stepRoles": "Roles",
       "stepKeys": "API Keys",
       "stepSummary": "Summary",
       "statusReady": "Ready",
       "statusMissing": "Missing",
       "statusSkipped": "Skipped (optional)",
-      "manageInSecrets": "Manage all secrets in Settings"
+      "statusUnknown": "Unknown",
+      "statusLoading": "Checking...",
+      "loadingStatus": "Checking which keys are configured...",
+      "manageInSecrets": "Manage all secrets in Settings",
+      "setKeyLink": "Set this key on the Secrets page",
+      "done": "Done"
     },
     "presets": {
       "title": "Slash Presets",
@@ -1473,7 +1476,19 @@
         "refreshHealthScore": "Refresh health score",
         "refreshQualityScore": "Refresh quality score",
         "suggestionsTitle": "Code Suggestions",
-        "analysisHistoryTitle": "Analysis History"
+        "analysisHistoryTitle": "Analysis History",
+        "analysisHistoryEmpty": "No stored analyses yet. Run an analysis to build the history.",
+        "analysisHistoryDelete": "Delete analysis",
+        "analysisHistoryConfirmDelete": "Delete this stored analysis?",
+        "analysisTrendsTitle": "Trends",
+        "analysisTrendsDate": "Date",
+        "analysisTrendsQuality": "Avg quality",
+        "analysisTrendsIssues": "Issues",
+        "analysisCompareTitle": "Compare analyses",
+        "analysisCompareFirst": "First file",
+        "analysisCompareSecond": "Second file",
+        "analysisCompareAction": "Compare",
+        "analysisCompareResult": "Similarity {similarity}%, quality change {change}"
       },
       "duplicates": {
         "title": "Duplicate Code Detection",
@@ -4754,6 +4769,7 @@
       "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet"
     },
     "searchPanel": {
+      "loadFailed": "Could not load the full document; showing the search excerpt only.",
       "label": "Search results",
       "searching": "Searching…",
       "resultsFor": "{count} result(s) for",
@@ -4772,6 +4788,14 @@
       "loadingDocument": "Loading document…",
       "copy": "Copy",
       "copied": "Copied"
+    },
+    "similar": {
+      "title": "Similar documents",
+      "loading": "Finding similar documents…",
+      "empty": "No similar documents found.",
+      "failed": "Similar documents could not be loaded.",
+      "retry": "Try again",
+      "open": "Open"
     },
     "abandonedUploads": {
       "title": "Abandoned uploads",
@@ -7602,7 +7626,6 @@
       "sourcesChecked": "Sources Checked",
       "cachedResult": "Cached Result",
       "noServicesWarning": "No threat intelligence services configured.",
-      "noServicesEnvHint": "Set VIRUSTOTAL_API_KEY or URLVOID_API_KEY environment variables.",
       "configureSettings": "Configure Settings",
       "domainSecurityConfig": "Domain Security Configuration",
       "domainSecurityDesc": "Current domain validation settings and lists",
@@ -7616,12 +7639,7 @@
       "clearHistory": "Clear History",
       "failedToCheckUrl": "Failed to check URL",
       "setupTitle": "Set up threat intelligence",
-      "setupDesc": "No threat-intelligence providers are configured yet. Add a provider API key to enable URL reputation checks and domain security analysis.",
-      "setupStepVirusTotal": "VirusTotal — set the VIRUSTOTAL_API_KEY environment variable with a free or paid API key from your VirusTotal account.",
-      "setupStepUrlVoid": "URLVoid — set the URLVOID_API_KEY environment variable with an API key from your URLVoid (APIVoid) account.",
-      "setupStepRestart": "Restart the backend so the new provider key is picked up.",
-      "setupStepsHeading": "Configure a provider",
-      "openSettings": "Open threat intelligence settings"
+      "setupDesc": "No threat-intelligence providers are configured yet. Add a provider API key to enable URL reputation checks and domain security analysis."
     },
     "threatSettings": {
       "title": "Threat Intelligence Settings",
@@ -7633,24 +7651,18 @@
       "notConfigured": "Not Configured",
       "getApiKey": "Get API Key",
       "virusTotalDesc": "VirusTotal aggregates data from over 70 antivirus scanners and URL/domain blocklisting services. The free API allows 4 requests per minute.",
-      "apiKeyLabel": "API Key",
-      "vtApiKeyPlaceholder": "Enter your VirusTotal API key",
-      "vtEnvHint": "Environment variable: VIRUSTOTAL_API_KEY",
       "rateLimit": "Rate Limit:",
       "remaining": "Remaining:",
       "reqPerMin": "{count} req/min",
       "requestsCount": "{count} requests",
       "urlVoidIntegration": "URLVoid Integration",
-      "urlVoidDesc": "URLVoid checks domains against 30+ blocklist engines and provides domain age, registration info, and reputation data. The free tier allows 10 requests per minute.",
-      "uvApiKeyPlaceholder": "Enter your URLVoid API key",
-      "uvEnvHint": "Environment variable: URLVOID_API_KEY",
+      "urlVoidDesc": "URLVoid checks domains against 30+ blocklist engines and provides domain age, registration info, and reputation data.",
       "cacheSettings": "Cache Settings",
       "cacheActive": "Active",
       "cacheDesc": "URL reputation results are cached to reduce API calls and improve response times. Cached results are marked with a badge in the dashboard.",
       "cacheEntries": "Cache Entries:",
       "cacheTtl": "TTL:",
       "cacheTtlValue": "2 hours",
-      "clearCache": "Clear Cache",
       "domainSecuritySettings": "Domain Security Settings",
       "domainSecurityDesc": "Configure domain validation behavior for URL checking.",
       "requireHttps": "Require HTTPS",
@@ -7658,12 +7670,20 @@
       "dnsVerification": "DNS Verification",
       "dnsVerificationHint": "Verify domains resolve to valid IPs",
       "maxRedirects": "Max Redirects",
-      "settingUpApiKeys": "Setting Up API Keys",
-      "apiKeysInfo": "API keys should be configured via environment variables for security. Add the following to your .env file:",
-      "restartHint": "Restart the backend service after updating environment variables.",
-      "saving": "Saving...",
-      "saveSettings": "Save Settings",
-      "refreshStatus": "Refresh Status"
+      "keyLocationTitle": "Where API keys live",
+      "keyLocationInfo": "API keys are entered and rotated only on the Secrets page. A key saved there applies to new lookups on the backend process that handled the save; other workers pick it up after a restart.",
+      "refreshStatus": "Refresh Status",
+      "retry": "Retry",
+      "loadFailed": "Could not load the threat intelligence status. The values are not shown because they could not be verified.",
+      "manageKey": "Manage key on Secrets",
+      "quotaDaily": "Daily quota:",
+      "quotaMonthly": "Monthly quota:",
+      "quotaUsed": "{used} of {limit} used",
+      "quotaUnknown": "{limit} (usage unavailable)",
+      "quotaExhausted": "Quota exhausted: no lookups are sent to this provider until it resets.",
+      "enabledValue": "Enabled",
+      "disabledValue": "Disabled",
+      "domainSettingsReadOnly": "These values come from the domain security configuration and cannot be changed on this page."
     }
   },
   "vision": {
@@ -9060,7 +9080,8 @@
       "goalsUnit": "{count} goals",
       "workItemsUnit": "{count} work items",
       "kbCollectionsUnit": "{count} KB collections",
-      "createFailed": "Failed to create company"
+      "createFailed": "Failed to create company",
+      "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
       "selectCompany": "Select a company to view threads."
@@ -11374,6 +11395,7 @@
     "notReported": "Not reported",
     "run": "Run",
     "retry": "Retry",
+    "cancel": "Cancel",
     "cancelAndRemove": "Cancel and remove",
     "remove": "Remove",
     "loading": "Loading batch jobs…",
@@ -11400,6 +11422,7 @@
       "create": "The job could not be created.",
       "retry": "The job could not be run again.",
       "run": "The job could not be started.",
+      "cancel": "The job could not be cancelled.",
       "remove": "The job could not be removed."
     },
     "create": {
@@ -11451,8 +11474,7 @@
       "capture": "The image could not be captured: {detail}",
       "unknown": "unknown reason",
       "noImage": "the camera or screen returned no picture",
-      "analysis": "The image could not be analysed.",
-      "analysisUnsuccessful": "The analysis did not succeed: {detail}"
+      "analysis": "The image could not be analysed."
     }
   },
   "driftPrune": {

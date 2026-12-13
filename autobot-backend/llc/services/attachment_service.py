@@ -73,6 +73,11 @@ def _resolve_storage_root() -> Path:
     return root
 
 
+def attachment_storage_root() -> Path:
+    """The final attachment store's root, for callers outside this service (the orphan sweep, #20160)."""
+    return _resolve_storage_root()
+
+
 #: Upper bound on the extension copied from an uploaded filename (#17300).
 _MAX_SUFFIX_LEN = 16
 

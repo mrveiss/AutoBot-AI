@@ -184,8 +184,12 @@ class TestSearch:
 
         assert len(results) == 1
         _, kwargs = kb.search.call_args
-        assert kwargs["filters"]["source"] == "agent_a"
-        assert kwargs["filters"]["category"] == AgentDiaryService.CATEGORY
+        assert kwargs["filters"] == {
+            "$and": [
+                {"source": "agent_a"},
+                {"category": AgentDiaryService.CATEGORY},
+            ]
+        }
         assert kwargs["top_k"] == 3
 
     @pytest.mark.asyncio
