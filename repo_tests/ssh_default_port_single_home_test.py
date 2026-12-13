@@ -71,7 +71,6 @@ def _scanned(root: Path) -> list[str]:
     return [p for p in paths if not any(part in f"/{p}" for part in _TEST_PARTS)]
 
 
-
 REACH = declare(
     "ssh-default-port-single-home-scan",
     discover=_scanned,
@@ -92,7 +91,7 @@ def literal_lines(text: str, name: str = "x.py") -> list[str]:
 
 def _offenders(root: Path) -> tuple[list[str], set[str]]:
     found, deferred_hit = [], set()
-    for rel in _scanned(root):
+    for rel in REACH.examined(root):
         try:
             hits = literal_lines((root / rel).read_text(encoding="utf-8"), rel)
         except (OSError, UnicodeDecodeError):
