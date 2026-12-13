@@ -60,7 +60,7 @@ jobs:
   # a stale dispatch is cancelled (`actions: write`), an untrusted fork head is refused. Its checkout is the dispatched
   # ref, so `pr-context` is that ref's own action, never the pull request's.
   control:
-    name: Validate the dispatch
+    name: Dispatch control (merge base, head trust)
     # Hosted only, on purpose (#23083): never the landing stack's runner pool; the stack owns it.
     runs-on: ubuntu-latest
     timeout-minutes: 5
