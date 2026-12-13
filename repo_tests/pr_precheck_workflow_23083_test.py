@@ -96,7 +96,8 @@ def test_the_merge_ref_is_fetched_and_its_second_parent_must_be_the_pinned_head(
     run = _step("merged onto main")["run"]
     assert "refs/pull/${PR_NUMBER}/merge" in run
     assert 'git rev-parse origin/pr-merge^2)" = "$HEAD_SHA"' in run, "a stale merge ref must be refused"
-    assert "merge-base --is-ancestor origin/pr-merge^1 origin/main" in run
+    assert '"$base_ref" = main' in run and ".base.ref" in run, "the merge ref must be built on main"
+    assert "--is-ancestor" not in run, "ancestry is not landing in a squash-merging repository (#15036)"
     assert "state=stale" in run and "state=conflict" in run and "mergeable" in run
     assert "extraheader" in run, "the token must reach the fetch as a per-command header only"
 

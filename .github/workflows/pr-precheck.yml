@@ -54,7 +54,7 @@ permissions:
 jobs:
   pr-precheck:
     name: PR's own tests
-    # Hosted only, on purpose (#23083): never `autobot-heavy` / `autobot-light`; the stack owns that pool.
+    # Hosted only, on purpose (#23083): never the self-hosted pool's labels; the landing stack owns that pool.
     runs-on: ubuntu-latest
     # 20 minutes (the most allowed): the test steps' budgets below sum to 15.5 minutes, plus 2 minutes of margin; what is
     # left (2.5) is the allowance for checkout, merge-ref fetch, selection and the environment setup, which is not measured.
@@ -138,14 +138,21 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           state=infra
           for attempt in 1 2 3 4 5 6; do
-            mergeable=$(retry_gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .mergeable || echo unknown)
+            # One read gives both facts: GitHub's mergeability, and the base the merge ref is built on. A base other
+            # than main is refused by the API's own field, not by commit ancestry (squash merges, #15036).
+            pr=$(retry_gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.mergeable) \(.base.ref)"' || echo "unknown unknown")
+            read -r mergeable base_ref <<< "$pr"
             if [ "$mergeable" = "false" ]; then state=conflict; break; fi
+            if [ "$base_ref" = unknown ]; then state=infra; sleep 10; continue; fi   # GitHub unreadable: not the PR's fault
+            if [ "$base_ref" != main ]; then
+              echo "::error title=pr-precheck::the pull request targets ${base_ref}, not main"; state=stale; break
+            fi
             if ! git -c http.extraheader="$auth" fetch --no-tags --quiet origin \
                 "+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pr-merge" 2>/dev/null; then
               [ "$state" = stale ] || state=infra   # no merge ref (yet): GitHub still computing it, or the fetch failed
               sleep 10; continue
             fi
-            if [ "$(git rev-parse origin/pr-merge^2)" = "$HEAD_SHA" ] && git merge-base --is-ancestor origin/pr-merge^1 origin/main; then
+            if [ "$base_ref" = main ] && [ "$(git rev-parse origin/pr-merge^2)" = "$HEAD_SHA" ]; then
               state=ok; break
             fi
             state=stale; sleep 10
