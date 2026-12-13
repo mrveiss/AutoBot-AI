@@ -823,7 +823,7 @@ async def screenshot_mcp(request: BrowserScreenshotRequest) -> Metadata:
         "action": "screenshot",
         "selector": request.selector,
         "full_page": request.full_page,
-        "base64_image": result.get("image"),
+        "base64_image": (result.get("result") or {}).get("image"),
         "mime_type": "image/png",
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
@@ -922,7 +922,7 @@ async def get_text_mcp(request: BrowserGetTextRequest) -> Metadata:
         "success": True,
         "action": "get_text",
         "selector": request.selector,
-        "text": result.get("text"),
+        "text": (result.get("result") or {}).get("text"),
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
 
@@ -952,7 +952,7 @@ async def get_attribute_mcp(request: BrowserGetAttributeRequest) -> Metadata:
         "action": "get_attribute",
         "selector": request.selector,
         "attribute": request.attribute,
-        "value": result.get("value"),
+        "value": (result.get("result") or {}).get("value"),
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
 
