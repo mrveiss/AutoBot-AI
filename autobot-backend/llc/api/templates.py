@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
 from autobot_shared.http_refusal import fixed_refusal, http_refusal
+from llc.api._common import acting_user_id
 from llc.deps import SESSION_DEP, assert_company_access
 from llc.models.template import (
     LLCTemplateSearchResponse,
@@ -201,7 +202,7 @@ async def import_template(
     """
     assert_company_access(ctx, req.target_company_id)
     try:
-        result = await svc.import_template(template_id, req)
+        result = await svc.import_template(template_id, req, actor_user_id=acting_user_id(_current_user))
         await svc.session.commit()
         return result
     except TemplateNotFoundError:
