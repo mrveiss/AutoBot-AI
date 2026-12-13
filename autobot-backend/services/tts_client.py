@@ -349,49 +349,52 @@ class TTSClient:
             STREAM_PROBE_TTL,
         )
 
+    async def _stream_tracked(
+        self, text: str, voice_id: str, language: str, throughput: _SynthesisThroughput
+    ) -> AsyncIterator[bytes]:
+        """Yield the streamed chunks, timing only the intervals the worker generates in (#12460).
+
+        A worker without the stream route answers 404 before any chunk, so nothing has been
+        emitted and ``throughput`` is switched to the blob route for the caller to fall back on.
+        After a chunk was emitted the failure is raised: restarting would repeat audio.
+        """
+        emitted = False
+        degraded = self._stream_absent_until > 0.0
+        try:
+            throughput.start()
+            async with aclosing(self.synthesize_stream(text, voice_id=voice_id, language=language)) as stream:
+                async for chunk in stream:
+                    if not emitted and degraded:
+                        # Recovery is otherwise silent, leaving an operator
+                        # unable to tell which route is in use (#13215 review).
+                        logger.info("TTS worker now serves /tts/synthesize/stream; streaming resumed")
+                        self._stream_absent_until = 0.0
+                    emitted = True
+                    throughput.observe(chunk)
+                    yield chunk
+                    throughput.start()
+        except TTSStreamUnsupported as e:
+            if emitted:
+                raise
+            self._mark_streaming_absent(e)
+            throughput.route = TtsRoute.BLOB
+
     async def stream_or_synthesize(self, text: str, voice_id: str = "", language: str = "") -> AsyncIterator[bytes]:
         """Yield WAV chunks, degrading to the whole-utterance route (#12886, #13215).
 
-        Prefers ``/tts/synthesize/stream`` so the caller can emit audio after
-        the first ~250ms instead of after the whole clip. When the deployed
-        worker predates that route it answers 404 *before* any chunk is sent,
-        so falling back to ``/tts/synthesize`` here cannot duplicate or
-        interleave audio — the fallback yields the whole clip as one chunk.
-
-        Callers get one uniform contract regardless of how current the worker
-        is, which is what keeps a worker/backend skew from turning into
-        silence (WebSocket path) or a hard 404 (HTTP path).
-
-        Throughput is measured across whichever route serves the utterance and
-        reported once on exit (#12460) — including when a caller abandons the
-        stream mid-utterance, since audio-produced over generation-time is still
-        the worker's real rate. The clock covers only the intervals the worker
-        is generating in: it starts after the capability probe has resolved, and
-        restarts after each yield so a slow consumer is not billed to the worker.
+        Prefers ``/tts/synthesize/stream``; a worker that predates it answers 404 before any
+        chunk, so the fallback to ``/tts/synthesize`` (one whole-clip chunk) cannot duplicate
+        audio. Throughput is reported once on exit (#12460), also when the caller abandons the
+        stream, with the clock restarting after each yield so a slow consumer is not billed.
         """
         throughput = _SynthesisThroughput(TtsRoute.STREAM)
         try:
-            emitted = False
             if not self._streaming_known_absent():
-                degraded = self._stream_absent_until > 0.0
-                try:
-                    throughput.start()
-                    async with aclosing(self.synthesize_stream(text, voice_id=voice_id, language=language)) as stream:
-                        async for chunk in stream:
-                            if not emitted and degraded:
-                                # Recovery is otherwise silent, leaving an operator
-                                # unable to tell which route is in use (#13215 review).
-                                logger.info("TTS worker now serves /tts/synthesize/stream; streaming resumed")
-                                self._stream_absent_until = 0.0
-                            emitted = True
-                            throughput.observe(chunk)
-                            yield chunk
-                            throughput.start()
+                async with aclosing(self._stream_tracked(text, voice_id, language, throughput)) as chunks:
+                    async for chunk in chunks:
+                        yield chunk
+                if throughput.route is TtsRoute.STREAM:
                     return
-                except TTSStreamUnsupported as e:
-                    if emitted:
-                        raise  # cannot restart mid-utterance without repeating audio
-                    self._mark_streaming_absent(e)
             throughput.route = TtsRoute.BLOB
             throughput.start()
             whole = await self.synthesize(text, voice_id=voice_id, language=language)
