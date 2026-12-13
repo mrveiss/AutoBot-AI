@@ -23,7 +23,10 @@ from models.agent_org import AgentOrgNode
 from models.approval import ApprovalType
 from user_management.models.organization import Organization
 
+from ..models.enums import ActivityEventType
 from .accessors import get_budget_service
+from .activity_log import LLCActivityLogService
+from .actor import audit, resolve_actor
 
 if TYPE_CHECKING:  # approval.py imports this module through approval_hooks
     from .approval import ApprovalService
@@ -109,6 +112,29 @@ async def insert_hired_agent(session: AsyncSession, company_id: uuid.UUID, hire:
     # Auto-provision a budget row for the newly hired agent (GH#9901); idempotent.
     await get_budget_service().provision_budget(session, hire.agent_id, str(company_id))
     return node_id
+
+
+async def record_direct_hire(
+    session: AsyncSession, company_id: uuid.UUID, hire: HirePayload, node_id: uuid.UUID, user_id: Optional[uuid.UUID]
+) -> None:
+    """Write the ``agent.hired`` row for a hire made without approval, naming the requester (#20101).
+
+    An approved hire is recorded by its approval hook, which names the approver; this is the other path.
+    Runs in the caller's transaction, so a failed write fails the hire.
+    """
+    actor = resolve_actor(user_id=str(user_id) if user_id else None)
+    await audit(
+        LLCActivityLogService(),
+        session,
+        company_id=str(company_id),
+        actor_type=actor.type,
+        actor_id=actor.id,
+        event_type=ActivityEventType.AGENT_HIRED,
+        entity_type="agent",
+        entity_id=str(node_id),
+        after={"agent_id": hire.agent_id, "name": hire.agent_name},
+        metadata=actor.metadata(),
+    )
 
 
 async def schedule_hired_agent(hire: HirePayload) -> None:
