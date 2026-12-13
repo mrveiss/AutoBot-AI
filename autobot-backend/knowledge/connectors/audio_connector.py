@@ -27,6 +27,7 @@ Configuration keys (all under ConnectorConfig.config):
                               for existing configs). Default 120.
 """
 
+import asyncio
 import hashlib
 import os
 import re
@@ -34,6 +35,7 @@ import tempfile
 from datetime import datetime, timezone
 from typing import List
 
+from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
 from autobot_shared.time_utils import now_utc
@@ -45,7 +47,8 @@ from knowledge.connectors.models import (
     SourceInfo,
 )
 from knowledge.connectors.registry import ConnectorRegistry
-from voice_processing.hallucination_filter import is_silence_hallucination
+from media.audio.decode import decode_audio_bytes_async
+from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 
 logger = get_logger(__name__)
 
@@ -77,6 +80,26 @@ def _source_id_for(path_or_url: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+async def _source_peak_rms(audio_path: str, timeout: float) -> float | None:
+    """Peak short-window RMS of the source audio, or None when it cannot be decoded (#20604).
+
+    The pipeline returns text only (no ``no_speech_prob``, no detected language), so the acoustic
+    silence gate of ``is_silence_hallucination`` needs the energy measured from the file, with the
+    same ``peak_window_rms`` the live voice paths use.
+    """
+    try:
+
+        def _read() -> bytes:
+            with open(audio_path, "rb") as fh:
+                return fh.read()
+
+        samples = await decode_audio_bytes_async(await asyncio.wait_for(asyncio.to_thread(_read), timeout))
+        return peak_window_rms(samples, STT_SAMPLE_RATE)
+    except Exception as exc:
+        logger.warning("Could not measure source audio energy for %s: %s", audio_path, exc)
+        return None
+
+
 async def _transcribe_with_pipeline(
     audio_path: str,
     language: str | None,
@@ -94,7 +117,8 @@ async def _transcribe_with_pipeline(
         text = await transcribe_file(audio_path, language=language or "", timeout=timeout)
         if text is None:
             return None
-        return _reject_hallucinated_transcript({"text": text}, language)
+        rms = await _source_peak_rms(audio_path, timeout)
+        return _reject_hallucinated_transcript({"text": text}, language, rms=rms)
     except Exception as exc:
         logger.warning("Pipeline transcription failed, will fall back to CPU Whisper: %s", exc)
         return None
@@ -137,7 +161,7 @@ def _mean_no_speech_prob(result: dict) -> float | None:
     return sum(probs) / len(probs)
 
 
-def _reject_hallucinated_transcript(result: dict, language: str | None) -> str:
+def _reject_hallucinated_transcript(result: dict, language: str | None, rms: float | None = None) -> str:
     """Blank a transcript Whisper hallucinated from silence (#13104).
 
     Ingesting a phantom sentence puts text in the knowledge base that no source
@@ -145,7 +169,7 @@ def _reject_hallucinated_transcript(result: dict, language: str | None) -> str:
     """
     text = result.get("text", "")
     detected = result.get("language") or language
-    if is_silence_hallucination(text, detected, no_speech_prob=_mean_no_speech_prob(result)):
+    if is_silence_hallucination(text, detected, rms=rms, no_speech_prob=_mean_no_speech_prob(result)):
         logger.info("Discarded hallucinated audio transcript before ingestion: %r", text)
         return ""
     return text
