@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import sys
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -339,3 +340,48 @@ def test_an_unusable_root_key_is_a_distinct_503_that_names_the_key_and_never_its
     assert refused.value.status_code == 503
     assert refused.value.detail == vault_routes.module.ROOT_KEY_UNUSABLE_DETAIL and "root key" in refused.value.detail
     assert _slm_double.ROOT_KEY_ENV not in refused.value.detail
+
+
+# ---------------------------------------------------------------------------
+# #22630: an SSO secret edited on the Secrets page is the value SSO resolves.
+# Supersedes main's test_secrets_route_sso_vault_order_22630.py and test_sso_secret_key_vault_route_22630.py,
+# which guarded the same shadowing on the earlier mechanism (store_from_secret_key, a main-backend vault write).
+# ---------------------------------------------------------------------------
+
+_PROVIDER_ID = "7f1c2a9e-5b0d-4c3a-9e11-0a1b2c3d4e5f"
+_SSO_KEY = f"sso:provider:{_PROVIDER_ID}:client_secret"  # pragma: allowlist secret -- a key NAME
+
+
+def _load_sso_secrets():
+    """The real ``sso_secrets`` module, loaded by path (its imports are sqlalchemy and the stdlib only)."""
+    spec = importlib.util.spec_from_file_location(
+        "_sso_secrets_under_test", _BACKEND_ROOT / "user_management" / "services" / "sso_secrets.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_secrets_page_write_of_an_sso_key_lands_in_the_slm_vault_under_that_same_name(vault_routes):
+    """(a) create and update of ``sso:provider:<id>:<field>`` write the one vault entry of that name."""
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_SSO_KEY, value="first-sso-value-01"), db, _ADMIN))
+    assert vault_routes.names() == [_SSO_KEY]
+
+    _run(_secrets_mod.update_secret(_SSO_KEY, _secrets_mod.SecretUpdate(value="edited-sso-value-02"), db, _ADMIN_2))
+
+    assert vault_routes.names() == [_SSO_KEY], "an edit rotates the entry, it adds no second one"
+
+
+def test_sso_resolves_the_edited_vault_value_and_never_the_stale_legacy_one(vault_routes):
+    """(b) ``retrieve_secret`` reads the vault name first, so the edit is not shadowed by an older copy."""
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_SSO_KEY, value="first-sso-value-01"), db, _ADMIN))
+    _run(_secrets_mod.update_secret(_SSO_KEY, _secrets_mod.SecretUpdate(value="edited-sso-value-02"), db, _ADMIN_2))
+    manager = _load_sso_secrets().SSOSecretsManager(db)
+    manager._retrieve_legacy = AsyncMock(return_value="stale-legacy-value")
+
+    value = _run(manager.retrieve_secret(uuid.UUID(_PROVIDER_ID), "client_secret"))
+
+    assert value == "edited-sso-value-02"
+    manager._retrieve_legacy.assert_not_awaited()
