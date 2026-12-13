@@ -13,7 +13,7 @@ def configure_absent_torch_stub() -> None:
     production code down the GPU branch. ``torch.cuda`` in sys.modules must be the
     same object as the parent's ``cuda`` child, or the two disagree.
 
-    #22531/#23065: scipy's vendored array_api_compat/common/_helpers.py:69 runs
+    #22531/#23065: scipy's vendored array_api_compat/common/_helpers.py runs
     ``issubclass(cls, torch.Tensor)`` via ``_issubclass_fast`` when ``torch`` is in
     sys.modules; a MagicMock attribute is not a class, so ``import sklearn`` raised TypeError.
     """
