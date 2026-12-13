@@ -101,7 +101,7 @@ async def _source_peak_rms(audio_path: str, timeout: float) -> float | None:
     """
     try:
         return await asyncio.wait_for(_measure_source_peak_rms(audio_path), timeout)
-    except Exception as exc:
+    except (asyncio.TimeoutError, OSError, ValueError) as exc:
         logger.warning("Could not measure source audio energy for %s: %s", audio_path, exc or type(exc).__name__)
         return None
 

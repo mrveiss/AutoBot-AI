@@ -11,7 +11,7 @@ now use the pinned pipeline in ``media.audio.pipeline``, shared with
 """
 
 import asyncio
-import time
+import threading
 import wave
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -151,24 +151,31 @@ async def test_connector_forwards_the_path_language_and_timeout_to_the_pipeline(
 
 
 @pytest.mark.asyncio
-async def test_a_slow_energy_measurement_times_out_to_none_without_blocking_the_loop(tmp_path):
-    """#20604: the RMS pass runs off the loop inside the connector timeout; on timeout the phrase gates remain."""
+async def test_a_slow_energy_measurement_times_out_to_none_and_runs_off_the_loop_thread(tmp_path):
+    """#20604: the RMS pass runs off the loop thread inside the connector timeout; on timeout the phrase gates remain."""
     path = _wav(tmp_path / "long.wav", 0.5)
-    ticks: list[float] = []
+    release = threading.Event()
+    seen: dict[str, int] = {}
+    timeouts: list[float] = []
+    real_wait_for = asyncio.wait_for
 
-    async def _heartbeat():
-        while True:
-            ticks.append(time.monotonic())
-            await asyncio.sleep(0.01)
+    def _slow(*_a, **_k):
+        seen["t"] = threading.get_ident()
+        release.wait(1)
+        return 0.0
 
-    beat = asyncio.create_task(_heartbeat())
+    async def _spy(awaitable, timeout=None):
+        timeouts.append(timeout)
+        return await real_wait_for(awaitable, timeout)
+
     with (
         patch("knowledge.connectors.audio_connector.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
-        patch("knowledge.connectors.audio_connector.peak_window_rms", lambda *_: time.sleep(0.5)),
+        patch("knowledge.connectors.audio_connector.peak_window_rms", _slow),
+        patch("knowledge.connectors.audio_connector.asyncio.wait_for", _spy),
     ):
-        started = time.monotonic()
-        assert await _source_peak_rms(path, 0.05) is None
-        elapsed = time.monotonic() - started
-    beat.cancel()
-    assert elapsed < 0.4  # returned at the timeout, not after the 0.5s measurement
-    assert len(ticks) >= 3  # the loop kept running while the measurement was in flight
+        try:
+            assert await _source_peak_rms(path, 0.05) is None
+        finally:
+            release.set()
+    assert seen["t"] != threading.get_ident()  # RMS ran off the event-loop thread
+    assert timeouts == [0.05]
