@@ -95,3 +95,16 @@ def test_contrast_an_unknown_command_name_is_no_command_not_a_raised_error():
     nlp.command_patterns = {"not_a_command": {"patterns": [r"\bgo to\b"]}}
     command, confidence = asyncio.run(nlp._classify_command_type("go to settings"))
     assert (command, confidence) == (VoiceCommand.UNKNOWN, 0.0)
+
+
+@pytest.mark.parametrize("intent", ["navigate_to", "scroll_page", "click_element", "type_text"])
+def test_a_context_dependent_intent_needs_context_only_when_none_is_passed(intent):
+    nlp = NaturalLanguageProcessor()
+    assert intent in constants.CONTEXT_DEPENDENT_INTENTS
+    assert asyncio.run(nlp._needs_context(VoiceCommand.NAVIGATION, intent, {}, None)) is True
+    assert asyncio.run(nlp._needs_context(VoiceCommand.NAVIGATION, intent, {}, {"screen": "home"})) is False
+
+
+def test_contrast_an_intent_outside_the_context_set_never_needs_context():
+    nlp = NaturalLanguageProcessor()
+    assert asyncio.run(nlp._needs_context(VoiceCommand.QUERY, "information_query", {}, None)) is False
