@@ -26,6 +26,7 @@ from __future__ import annotations
 import functools
 from pathlib import Path
 
+import pytest
 from repo_tests._import_cycles import (
     ENVS,
     TREES,
@@ -237,6 +238,22 @@ def test_a_name_the_package_binds_itself_adds_no_submodule_edge(tmp_path: Path) 
     files = {"top.py": "from p import sub\n", "p/sub.py": "import top\n"}
     assert _cycles(_plant(tmp_path / "bound", {**files, "p/__init__.py": "sub = 1\n"})) == []
     assert len(_cycles(_plant(tmp_path / "loaded", {**files, "p/__init__.py": ""}))) == 1
+
+
+@pytest.mark.parametrize(
+    "init",
+    [
+        "try:\n    sub = 1\nexcept ImportError:\n    pass\n",
+        "import os\nif os.environ.get('X'):\n    sub = 1\n",
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from p import sub\n",
+        "import types\nsub_holder = types.SimpleNamespace()\nsub_holder.sub = 1\n",
+        "d = {}\nd['sub'] = 1\n",
+    ],
+)
+def test_a_name_bound_only_conditionally_or_by_attribute_still_loads_the_submodule(tmp_path: Path, init: str) -> None:
+    """A conditional, type-only or attribute binding may leave ``sub`` unbound, so ``pkg/sub.py`` still loads."""
+    files = {"top.py": "from p import sub\n", "p/sub.py": "import top\n", "p/__init__.py": init}
+    assert len(_cycles(_plant(tmp_path, files))) == 1
 
 
 def test_a_planted_facade_cycle_that_is_not_in_the_baseline_fails_the_guard(tmp_path: Path) -> None:

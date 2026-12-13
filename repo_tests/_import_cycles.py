@@ -148,7 +148,11 @@ class Resolver:
 
 
 def _bound_names(body: Iterable[ast.stmt]) -> set[str]:
-    """Names a module binds at import time (def/class/assignment/import alias), not in function bodies."""
+    """Names a module binds unconditionally at import time: top-level def/class/assignment/import alias.
+
+    A binding under ``if``/``try``/``with``/a loop may not run, and then Python loads ``pkg/sub.py``,
+    so only straight-line module-body statements count; only ``Store`` names are bindings.
+    """
     names: set[str] = set()
     for node in body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -157,12 +161,20 @@ def _bound_names(body: Iterable[ast.stmt]) -> set[str]:
             names.update((a.asname or a.name.split(".")[0]) for a in node.names)
         elif isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            names.update(n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name))
-        else:
-            for field_name in ("body", "orelse", "finalbody"):
-                names |= _bound_names(getattr(node, field_name, None) or [])
-            for part in getattr(node, "handlers", None) or []:
-                names |= _bound_names(part.body)
+            names.update(_stored_names(targets))
+    return names
+
+
+def _stored_names(targets: Iterable[ast.expr]) -> set[str]:
+    """Plain names an assignment binds (``a = ``, ``a, b = ``), never ``a.x = `` or ``d[a] = ``."""
+    names: set[str] = set()
+    for target in targets:
+        if isinstance(target, ast.Name):
+            names.add(target.id)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            names |= _stored_names(target.elts)
+        elif isinstance(target, ast.Starred):
+            names |= _stored_names([target.value])
     return names
 
 
