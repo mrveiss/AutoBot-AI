@@ -24,7 +24,6 @@ non-trivial strongly connected component that is not in ``BASELINE``.
 from __future__ import annotations
 
 import functools
-import math
 from pathlib import Path
 
 import pytest
@@ -104,14 +103,6 @@ BASELINE: dict[frozenset[str], str] = {
     ): _FACADE,
 }
 
-#: What the sweep must still reach, stated as ratios of the tree it walks so tree growth cannot consume them (#22806).
-#: Every tree's graph must hold at least this share of its tracked Python files (measured 2026-12-13: all six at 1.0),
-#: and the graphs together at least this many module-level file edges per tracked file (measured 3.28: 29,502 edges
-#: over 9,005 population files, summed over both runtimes; 2.45 keeps the old 22,000 floor's strength). A collapsed sweep -- files or edges --
-#: fails both; the population-wide floor is the `declare` below.
-_MIN_TREE_FRACTION = 0.9
-_MIN_EDGES_PER_FILE = 2.45
-
 
 def _tracked_python(root: Path) -> list[str]:
     try:
@@ -140,16 +131,40 @@ def _env_population(env: str, population: list[str]) -> list[str]:
     return [p for p in population if p.split("/")[0] != "autobot-slm-backend"]
 
 
-@functools.lru_cache(maxsize=1)
-def _measured() -> dict[str, Graph]:
-    root = repo_root()
-    tracked = _tracked_python(root)
-    population = REACH.examined(root)
+@functools.lru_cache(maxsize=4)
+def _measured_at(root: Path) -> dict[str, Graph]:
+    population = _population(root)
     analyzer = load_analyzer(root)
     return {
-        env: build_graph(root, tracked, _env_population(env, list(population)), roots, analyzer)
+        env: build_graph(root, _tracked_python(root), _env_population(env, population), roots, analyzer)
         for env, roots in ENVS.items()
     }
+
+
+def _measured() -> dict[str, Graph]:
+    REACH.examined(repo_root())
+    return _measured_at(repo_root())
+
+
+def _edges(root: Path) -> list[tuple[str, str, str]]:
+    """Every module-level ``(runtime, importer, imported)`` file edge; ``[]`` on a tree with no population."""
+    if not _population(root):
+        return []
+    return [
+        (env, src, dst) for env, g in _measured_at(root).items() for src, targets in g.edges.items() for dst in targets
+    ]
+
+
+#: Parsed import edges, not paths. Measured 2026-12-13: 29502 across both runtimes (an edge reached through both
+#: counts once per runtime). Pinned mid-window: floor 27500 + growth 3000 brackets the 29502 live count, since
+#: ordinary work adds edges. A collapsed sweep (parser or resolver) falls below the floor and fails.
+EDGES_REACH = declare(
+    "import-cycle-edges",
+    discover=_edges,
+    what="module-level file edges",
+    floor=27500,
+    growth=3000,
+)
 
 
 def _findings(graphs: dict[str, Graph]) -> dict[frozenset[str], str]:
@@ -168,26 +183,9 @@ def compare(found: dict[frozenset[str], str], baseline: dict[frozenset[str], str
     return new, stale
 
 
-def _graphed_per_tree(graphs: dict[str, Graph]) -> dict[str, int]:
-    counts = {tree: 0 for tree in TREES}
-    for path in graphs["backend"].nodes + [n for n in graphs["slm"].nodes if n.startswith("autobot-slm-backend/")]:
-        counts[path.split("/")[0]] += 1
-    return counts
-
-
-def test_the_sweep_reaches_every_tree_and_enough_edges() -> None:
-    graphs = _measured()
-    tracked = _population(repo_root())
-    per_tree = {tree: sum(1 for p in tracked if p.split("/")[0] == tree) for tree in TREES}
-    short = {
-        tree: (n, math.floor(per_tree[tree] * _MIN_TREE_FRACTION))
-        for tree, n in _graphed_per_tree(graphs).items()
-        if n < math.floor(per_tree[tree] * _MIN_TREE_FRACTION) or not per_tree[tree]
-    }
-    assert not short, f"files graphed per tree (found, floor): {short} -- the sweep narrowed, not the tree"
-    edges = sum(len(t) for g in graphs.values() for t in g.edges.values())
-    floor = math.floor(len(tracked) * _MIN_EDGES_PER_FILE)
-    assert edges >= floor, f"{edges} module-level file edges; floor {floor} ({_MIN_EDGES_PER_FILE} per tracked file)"
+def test_the_sweep_reaches_enough_module_level_edges() -> None:
+    _measured()
+    EDGES_REACH.examined(repo_root())
 
 
 def test_no_module_level_import_cycle_outside_the_baseline() -> None:

@@ -729,8 +729,10 @@ strongly connected component of the module-level import graph that is not in its
 - **Baseline.** Six facade cycles, 32 modules, each carrying `#23095`: `chat_workflow` (20), `code_intelligence` (3),
   SLM `api` (3), `redis_management`, `services/audit`, `initialization` (2 each). Keyed by the sorted member set; fails in
   both directions (new cycle, stale entry). Delete an entry when #23095 fixes it; never add one without an issue.
-- **Reach.** Population is at least 90% of tracked Python (`declare`, `min_fraction`), per-tree file floors, and at
-  least 22000 module-level file edges (measured 29344 across both graphs).
+- **Reach.** Two declarations. `import-cycle-population`: at least 90% of tracked Python (`declare`, `min_fraction`,
+  `roots=` the six trees). `import-cycle-edges`: module-level file edges, an absolute `floor=` plus `growth=`
+  (`NOT_PATHS` in `_reach_policy_verdicts_mid`; measured 29502 across both graphs). A new guard pins `floor=` until it
+  lands (#19676); drop the pin then.
 - **Recorded, not asserted (2026-12-13).** Function-local and `TYPE_CHECKING` imports still close cycles that the
   module-level graph does not have: 919 distinct file-pair edges, spread over 1089 modules (one component of 920).
   These are the lazy-import workarounds; the figure is the place to look when asking whether the guard's scope should widen.
