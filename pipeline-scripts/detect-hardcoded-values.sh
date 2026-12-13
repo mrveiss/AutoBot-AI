@@ -35,6 +35,11 @@ source "${REPO_ROOT}/scripts/lib/hardcoded-value-rules.sh" || {
     echo "FATAL: cannot load scripts/lib/hardcoded-value-rules.sh — refusing to report clean" >&2
     exit 1
 }
+# shellcheck source=scripts/lib/hardcoded-value-prune.sh
+source "${REPO_ROOT}/scripts/lib/hardcoded-value-prune.sh" || {
+    echo "FATAL: cannot load scripts/lib/hardcoded-value-prune.sh — refusing to prune" >&2
+    exit 1
+}
 
 BASELINE="${REPO_ROOT}/pipeline-scripts/hardcoded_values_baseline.txt"
 
@@ -288,19 +293,17 @@ if [ "$PRUNE_BASELINE" = true ]; then
     fi
     PRUNED=$(mktemp)
     trap 'rm -f "$RAW" "$NEWFILE" "$PRUNED" "${BASELINE}.tmp"' EXIT
-    # LC_ALL=C pins the collation. Nothing is broken today -- the committed
-    # baseline is byte-identical under this runner's C.UTF-8 -- but an unpinned
-    # locale means a different shell or CI image could reorder every line on a
-    # legitimate no-op prune, turning a zero-change run into a whole-file diff.
-    hv_pruned_baseline | LC_ALL=C sort -t'|' -k3,3 -k2,2 -k4,4 > "$PRUNED"
+    # Line-preserving rewrite (#18054): comments, recorded reasons and entry
+    # order are copied through; only a stale entry (and the comment run directly
+    # above it) is dropped, and a lowered entry gets its new count in place.
+    # See hv_rewrite_baseline_pruned for the ownership rule.
+    hv_pruned_baseline > "$PRUNED"
     KEPT=$(grep -c . "$PRUNED" || true)
     BEFORE=${#HV_BASELINE[@]}
-    # Header first, then the pruned body. The leading comment block carries the
-    # rules governing this file -- including "this file only ever shrinks" --
-    # and a rewrite that dropped it would delete the reason the file exists.
-    # Taken as the run of leading `#` lines, so it stays correct if the header
-    # is edited later.
-    { awk '/^#/ { print; next } { exit }' "$BASELINE"; cat "$PRUNED"; } > "${BASELINE}.tmp"
+    hv_rewrite_baseline_pruned "$BASELINE" "$PRUNED" > "${BASELINE}.tmp"
+    # The leading comment block carries the rules governing this file --
+    # including "this file only ever shrinks" -- and a file without one is not
+    # written.
     HEADER_LINES=$(awk '/^#/ { c++; next } { exit } END { print c + 0 }' "${BASELINE}.tmp")
     if [ "$HEADER_LINES" -eq 0 ]; then
         rm -f "${BASELINE}.tmp"
@@ -311,7 +314,8 @@ if [ "$PRUNE_BASELINE" = true ]; then
     mv "${BASELINE}.tmp" "$BASELINE"
     echo "hardcoded-values: baseline pruned — ${BEFORE} key(s) -> ${KEPT} key(s), $((BEFORE - KEPT)) removed"
     echo "  Removal-only: no key was added and no count raised (hv_pruned_baseline"
-    echo "  iterates existing keys and emits min(baseline, found))."
+    echo "  iterates existing keys and emits min(baseline, found)). Comments and entry"
+    echo "  order are untouched; only a stale entry's own comment run was removed with it."
     echo "  Review the diff and commit it with the change that fixed the violations."
     exit 0
 fi

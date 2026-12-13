@@ -69,7 +69,6 @@ def _no_residue() -> None:
 
 class TestTheKeyIsWithdrawnOutsideTheTree:
     def test_a_node_outside_the_tree_drops_the_stub(self, tree: Path, stub: ModuleType) -> None:
-        sys.modules["acme_stub_16069"] = stub
         manager = StubLifetime(tree, {"acme_stub_16069": stub})
 
         manager.pytest_collectstart(_Node(tree.parent / "repo_tests"))
@@ -78,6 +77,8 @@ class TestTheKeyIsWithdrawnOutsideTheTree:
 
     def test_a_node_inside_the_tree_restores_the_stub(self, tree: Path, stub: ModuleType) -> None:
         manager = StubLifetime(tree, {"acme_stub_16069": stub})
+        manager.drop()
+        assert not _installed()
 
         manager.pytest_collectstart(_Node(tree / "services" / "x_test.py"))
 
@@ -107,8 +108,8 @@ class TestRemovalIsIdentityChecked:
         # The guard against over-correcting: deleting a module someone else
         # legitimately imported would be a worse bug than the leak.
         real = ModuleType("acme_stub_16069")
-        sys.modules["acme_stub_16069"] = real
         manager = StubLifetime(tree, {"acme_stub_16069": stub})
+        sys.modules["acme_stub_16069"] = real  # something imported the real module over the stub
 
         manager.pytest_collectstart(_Node(tree.parent / "elsewhere"))
 
@@ -116,15 +117,15 @@ class TestRemovalIsIdentityChecked:
 
     def test_restoring_does_not_displace_what_arrived_meanwhile(self, tree: Path, stub: ModuleType) -> None:
         real = ModuleType("acme_stub_16069")
-        sys.modules["acme_stub_16069"] = real
         manager = StubLifetime(tree, {"acme_stub_16069": stub})
+        manager.drop()
+        sys.modules["acme_stub_16069"] = real
 
         manager.pytest_collectstart(_Node(tree / "services"))
 
         assert sys.modules.get("acme_stub_16069") is real
 
     def test_dropping_twice_is_harmless(self, tree: Path, stub: ModuleType) -> None:
-        sys.modules["acme_stub_16069"] = stub
         manager = StubLifetime(tree, {"acme_stub_16069": stub})
 
         manager.drop()
@@ -137,7 +138,6 @@ class TestNodesWithoutAPath:
     def test_a_pathless_node_is_treated_as_foreign(self, tree: Path, stub: ModuleType) -> None:
         # A session-level collector has no path. Treating it as "ours" would
         # keep the stubs alive for the whole run, which is the original defect.
-        sys.modules["acme_stub_16069"] = stub
         manager = StubLifetime(tree, {"acme_stub_16069": stub})
 
         manager.pytest_collectstart(_Node(None))  # type: ignore[arg-type]
@@ -173,9 +173,20 @@ class TestRegistration:
         # the first version of this fix (it is built by hand, not via `_stub`).
         source = (Path(__file__).parent / "conftest.py").read_text(encoding="utf-8")
         installs = source.count("sys.modules[name] = mod") + source.count('sys.modules["services"] = _services_pkg')
-        records = source.count("_INSTALLED_STUBS[")
+        installs += source.count('sys.modules.setdefault("api"')
+        records = source.count("_LIFETIME.install(")
 
-        assert records >= installs, (
-            f"{installs} install site(s) but only {records} record site(s) — an unrecorded "
-            "stub cannot be withdrawn and will leak"
-        )
+        assert installs == 0, "a stub put in sys.modules by hand cannot be withdrawn: use _LIFETIME.install"
+        assert records >= 3, "the conftest's three install sites (api, services, _stub) go through the manager"
+
+
+class TestWithdrawalRestoresWhatTheStubDisplaced:
+    def test_a_displaced_entry_is_put_back_not_deleted(self, tree: Path, stub: ModuleType) -> None:
+        earlier = ModuleType("acme_stub_16069")
+        sys.modules["acme_stub_16069"] = earlier
+        manager = StubLifetime(tree, {"acme_stub_16069": stub})
+        assert sys.modules["acme_stub_16069"] is stub
+
+        manager.drop()
+
+        assert sys.modules.get("acme_stub_16069") is earlier
