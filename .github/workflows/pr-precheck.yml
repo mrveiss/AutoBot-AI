@@ -140,7 +140,12 @@ jobs:
           for attempt in 1 2 3 4 5 6; do
             # One read gives both facts: GitHub's mergeability, and the base the merge ref is built on. A base other
             # than main is refused by the API's own field, not by commit ancestry (squash merges, #15036).
-            pr=$(retry_gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.mergeable) \(.base.ref)"' || echo "unknown unknown")
+            # Anything but exactly "<true|false|null> <ref>" (a failed call, an error body on stdout, empty output) is
+            # an unreadable GitHub: infra and retry, never read as a base other than main.
+            if ! pr=$(retry_gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.mergeable) \(.base.ref)"' 2>/dev/null) \
+                || ! [[ "$pr" =~ ^(true|false|null)\ [^[:space:]]+$ ]]; then
+              pr="unknown unknown"
+            fi
             read -r mergeable base_ref <<< "$pr"
             if [ "$mergeable" = "false" ]; then state=conflict; break; fi
             if [ "$base_ref" = unknown ]; then state=infra; sleep 10; continue; fi   # GitHub unreadable: not the PR's fault
@@ -155,7 +160,8 @@ jobs:
             if [ "$base_ref" = main ] && [ "$(git rev-parse origin/pr-merge^2)" = "$HEAD_SHA" ]; then
               state=ok; break
             fi
-            state=stale; sleep 10
+            state=stale
+            if [ "$attempt" -lt 6 ]; then sleep 10; fi   # no wait after the last try
           done
           echo "state=$state" >> "$GITHUB_OUTPUT"
           echo "merge state: $state"
