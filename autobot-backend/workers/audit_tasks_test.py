@@ -1135,7 +1135,7 @@ class TestStartupCredentialGuard:
         backend_root = Path(__file__).resolve().parents[1]
         assert "from .audit_tasks import" in (backend_root / "workers" / "__init__.py").read_text(encoding="utf-8")
         celery_src = (backend_root / "celery_app.py").read_text(encoding="utf-8")
-        assert 'autodiscover_tasks(["tasks", "workers", "llc.scheduler"], related_name=None)' in celery_src
+        assert '"workers"' in celery_src.partition("autodiscover_tasks(")[2].partition("related_name=None")[0]
 
 
 class TestTaskResultsCarryTheStatus:

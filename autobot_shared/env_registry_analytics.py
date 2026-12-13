@@ -10,7 +10,7 @@ Importing this module is what registers them, so ``env_registry`` imports it
 for its side effect.
 """
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
