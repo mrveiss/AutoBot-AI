@@ -5,8 +5,9 @@
 """
 Singleton registry with fan-out to all registered LLMObserver instances (GH#6593).
 
-All notify_* functions are fire-and-forget — observer exceptions are suppressed
-so a failing observer never blocks the request path.
+All notify_* functions are awaited inline: the fan-out runs the observers with
+``gather(return_exceptions=True)``, so observer exceptions are suppressed and a
+failing observer never fails the request path.
 """
 
 from __future__ import annotations

@@ -70,6 +70,10 @@ BANNED_DOTTED = frozenset(
 )
 BANNED_ATTR = "run_until_complete"
 _TASK_DECORATORS = ("shared_task", "celery_app.task", "app.task")
+# Resolved import origins a task decorator may come from: the celery package (the head of the path),
+# or the project's celery app module (``autobot-backend/celery_app.py``), at any package depth.
+_CELERY_PACKAGE = "celery"
+_CELERY_APP_MODULE = "celery_app"
 _WAIVER = re.compile(r"#\s*canonical:\s*ignore\s+py-celery-private-event-loop\b")
 
 
@@ -184,9 +188,9 @@ def _children(node: ast.AST, seen: dict[str, str], inherited: dict[str, str]) ->
         return [(h, seen, inherited) for h in head] + [(s, cls, inherited) for s in node.body]
     if isinstance(node, ast.Lambda):
         shadow = _param_names(node.args)
-        keep = {k: v for k, v in seen.items() if k not in shadow}
+        # The body is its own function scope: it never sees a class body's names (only ``inherited``).
         kept = {k: v for k, v in inherited.items() if k not in shadow}
-        return [(node.args, seen, inherited), (node.body, keep, kept)]
+        return [(node.args, seen, inherited), (node.body, kept, kept)]
     return [(c, seen, inherited) for c in ast.iter_child_nodes(node)]
 
 
@@ -215,9 +219,21 @@ def resolve(node: ast.AST, table: dict[str, str]) -> str | None:
     return f"{full}.{rest}" if rest else full
 
 
-def _is_task_decorator(name: str) -> bool:
-    """Match whole dotted components, so ``webapp.task`` is not mistaken for ``app.task``."""
-    return any(name == d or name.endswith("." + d) for d in _TASK_DECORATORS)
+def _is_task_decorator(name: str, imported: bool) -> bool:
+    """Match whole dotted components, so ``webapp.task`` is not mistaken for ``app.task``.
+
+    ``name`` is import-resolved and ``imported`` says whether its head came from an import. An imported
+    decorator must start at the celery package or come through a ``celery_app`` module at any package depth
+    (``from autobot_backend.celery_app import celery_app``), so ``from unrelated.celery import shared_task``
+    and ``from app import shared_task`` are rejected. A head
+    that is not imported (a local ``app`` / ``celery_app`` variable) is kept.
+    """
+    if not any(name == d or name.endswith("." + d) for d in _TASK_DECORATORS):
+        return False
+    if not imported:
+        return True
+    parts = name.split(".")
+    return parts[0] == _CELERY_PACKAGE or _CELERY_APP_MODULE in parts[:-1]
 
 
 def task_functions(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
@@ -227,8 +243,9 @@ def task_functions(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef
         if not isinstance(node, _FUNCS):
             continue
         for dec in node.decorator_list:
-            name = resolve(dec.func if isinstance(dec, ast.Call) else dec, table) or ""
-            if _is_task_decorator(name):
+            target = dec.func if isinstance(dec, ast.Call) else dec
+            name = resolve(target, table) or ""
+            if _is_task_decorator(name, (_dotted(target) or "").partition(".")[0] in table):
                 found.append(node)
                 break
     return found

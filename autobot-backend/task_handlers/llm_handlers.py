@@ -14,7 +14,9 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.task_result import task_error, task_success
 from llm_shared.models import LLMResponse
+from llm_shared.run_credentials import llm_principal_scope
 from models.task_context import TaskExecutionContext
+from services.chat_budget_gate import CHAT_BUDGET_ERROR_CODE, I18N_DETAIL_KEYS, is_budget_refusal
 
 from .base import TaskHandler
 
@@ -56,6 +58,12 @@ def _response_payload(response: LLMResponse) -> Dict[str, Any]:
     }
 
 
+def _budget_refusal_result(response: LLMResponse) -> Dict[str, Any]:
+    """The task result for a call the budget gate refused: names the spent limit, carries the i18n detail (#20586)."""
+    detail = {key: response.metadata[key] for key in I18N_DETAIL_KEYS}
+    return task_error(response.error, extra={"error_code": CHAT_BUDGET_ERROR_CODE, **detail})
+
+
 class LLMChatCompletionHandler(TaskHandler):
     """Handler for llm_chat_completion tasks"""
 
@@ -67,12 +75,19 @@ class LLMChatCompletionHandler(TaskHandler):
 
         # #19649: LLMService.chat() records the spend, attributed to a synthetic id for
         # this task (never a real conversation id from the payload).
-        response = await ctx.worker.llm_service.chat(
-            messages,
-            conversation_id=f"task:{ctx.task_id}",
-            model_name=model_name,
-            **_allowed_chat_kwargs(llm_kwargs),
-        )
+        # #20586: the call runs as the task's submitter, so the budget gate names them. A schedule- or
+        # system-origin task has no submitter (see ``submitter_metadata``) and so no person to bill: no check.
+        with llm_principal_scope(ctx.metadata.get("user_id"), ctx.metadata.get("org_id")):
+            response = await ctx.worker.llm_service.chat(
+                messages,
+                conversation_id=f"task:{ctx.task_id}",
+                model_name=model_name,
+                **_allowed_chat_kwargs(llm_kwargs),
+            )
+
+        if is_budget_refusal(response):
+            ctx.audit_log("llm_chat_completion", "failure", {"model": model_name, "reason": "budget_exhausted"})
+            return _budget_refusal_result(response)
 
         if response.content and not response.error:
             result = task_success(

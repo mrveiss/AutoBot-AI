@@ -22,6 +22,7 @@ from sqlalchemy import func, or_, select
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_constants import TTL_10_MINUTES
 from autobot_shared.user_management import sso_account_policy as account_policy
+from autobot_shared.user_management.email_normalization import normalize_email
 from user_management.models.role import Role
 from user_management.models.sso import SSOProvider, SSOProviderType, UserSSOLink
 from user_management.models.user import User
@@ -625,8 +626,7 @@ class SSOService(BaseService):
         except Exception as exc:
             logger.warning("SAML SLO: handle_logout_request failed for provider %s: %s", provider.id, exc)
             return True, None
-        redirect_url = _extract_redirect_url(resp_info)
-        return True, redirect_url
+        return True, _extract_redirect_url(resp_info)
 
     async def _find_existing_sso_link(self, provider_id: uuid.UUID, external_id: str) -> UserSSOLink | None:
         """Find existing SSO link."""
@@ -639,9 +639,9 @@ class SSOService(BaseService):
         return result.scalar_one_or_none()
 
     async def _find_user_by_email(self, email: str) -> User | None:
-        """Find user by email address, ignoring case so a case variant links to the account instead of cloning it."""
-        result = await self.session.execute(select(User).where(func.lower(User.email) == email.lower()).limit(2))
-        rows = result.scalars().all()
+        """Find user by email, case and compatibility forms folded (#18395), so a variant links instead of cloning."""
+        query = select(User).where(func.lower(User.email) == normalize_email(email)).limit(2)
+        rows = (await self.session.execute(query)).scalars().all()
         _refuse_if(account_policy.ambiguous_email_refusal(rows))  # never guess which duplicate to sign in to
         return next(iter(rows), None)
 
@@ -649,7 +649,7 @@ class SSOService(BaseService):
         """Create new user from SSO authentication."""
         _refuse_if(account_policy.reserved_username_refusal(user_data))
         user = User(
-            email=user_data["email"],
+            email=normalize_email(user_data["email"]),  # stored in the form the lookup compares (#18395)
             username=user_data["username"],
             display_name=user_data.get("display_name"),
             avatar_url=user_data.get("avatar_url"),

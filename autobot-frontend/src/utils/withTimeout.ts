@@ -4,7 +4,7 @@
 // Author: mrveiss
 /**
  * Race a promise against a deadline, then clear the deadline's timer whichever
- * side settles first (#16274; first used by TerminalModals, #16285).
+ * side settles first (#16274; first used by the retired TerminalModals, #16285).
  *
  * The bare pattern -- `Promise.race([work, new Promise((_, r) => setTimeout(r, ms))])`
  * -- leaves the losing timer pending. The rejection lands in a race that has

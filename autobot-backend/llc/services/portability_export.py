@@ -21,6 +21,7 @@ from llc.models.sprint import LLCPortfolio, LLCProject, LLCSprint
 from llc.models.work_item import LLCWorkItem
 from llc.services.portability_ceo import CEO_EXPORT_KEY, exported_ceo_agent_id
 from llc.services.portability_export_names import export_masks
+from llc.services.work_item_own_task import STATUS_TIMES
 
 _SEED_ITEM_TYPES = ("epic", "feature")
 _SEED_ITEM_LIMIT = 20
@@ -58,6 +59,7 @@ def _work_item_dict(item: LLCWorkItem) -> Dict[str, Any]:
         "assignee_agent_id": str(item.assignee_agent_id) if item.assignee_agent_id else None,
         "assignee_user_id": str(item.assignee_user_id) if item.assignee_user_id else None,
         "created_at": item.created_at.isoformat() if item.created_at else None,
+        **{n: getattr(item, n).isoformat() if getattr(item, n) else None for n in STATUS_TIMES},
     }
 
 
@@ -110,7 +112,7 @@ class PortabilityExportMixin:
         """Export agents from agent_org_nodes with adapter_config secrets scrubbed."""
         result = await self.session.execute(
             text("""
-                SELECT agent_id, name, adapter_type, adapter_config,
+                SELECT id AS node_id, agent_id, name, adapter_type, adapter_config,
                        context_mode, heartbeat_cron, heartbeat_enabled,
                        llc_agent_status, created_at
                 FROM agent_org_nodes
@@ -123,6 +125,7 @@ class PortabilityExportMixin:
         for row in result.mappings():
             d = dict(row)
             d["agent_id"] = str(d["agent_id"]) if d.get("agent_id") else None
+            d["node_id"] = str(d["node_id"])  # what a work item's assignee_agent_id names (#21345)
             if d.get("created_at"):
                 d["created_at"] = d["created_at"].isoformat()
             if d.get("adapter_config"):
