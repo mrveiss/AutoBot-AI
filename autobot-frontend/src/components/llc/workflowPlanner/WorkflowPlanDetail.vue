@@ -15,6 +15,7 @@ import PlannerOneNumberStep from './PlannerOneNumberStep.vue'
 import PlannerLabelBoard from './PlannerLabelBoard.vue'
 import PlannerConvertStep from './PlannerConvertStep.vue'
 import { describeApiError } from '@/composables/llc/apiErrorMessage'
+import { blockerText } from '@/composables/llc/workflowPlanGate'
 import { isActiveStatus, STATUS_ORDER, type GateResponse, type Plan } from '@/composables/llc/workflowPlanTypes'
 import type { WorkflowPlansApi } from '@/composables/llc/useWorkflowPlans'
 
@@ -23,7 +24,7 @@ type StepId = (typeof STEPS)[number]
 
 const props = defineProps<{ planKey: string; api: WorkflowPlansApi }>()
 const emit = defineEmits<{ back: [] }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
 const { showToast } = useToast()
 
 const plan = ref<Plan | null>(null)
@@ -169,7 +170,7 @@ onMounted(load)
       <div v-if="gate?.missing.length && step !== 'convert'" class="mt-4" data-testid="gate-missing">
         <h4 class="text-sm font-semibold text-autobot-text-primary">{{ t('llc.workflowPlanner.gate.missing') }}</h4>
         <ul class="text-sm text-autobot-text-secondary">
-          <li v-for="m in gate.missing" :key="`${m.gate}-${m.step ?? ''}-${m.message}`">{{ m.message }}</li>
+          <li v-for="m in gate.missing" :key="`${m.gate}-${m.step ?? ''}-${m.message}`">{{ blockerText(m, { t, te }) }}</li>
         </ul>
       </div>
     </template>
