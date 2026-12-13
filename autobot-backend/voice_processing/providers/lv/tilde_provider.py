@@ -9,8 +9,9 @@ Cloud-based Tilde ASR provider for Latvian language.
 Part of Issue MVA-2185.
 """
 
+import asyncio
 import os
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import aiohttp
 
@@ -43,30 +44,32 @@ class TildeProvider(SpeechProvider):
             api_url: Tilde API URL (defaults to env var or public endpoint)
         """
         self._explicit_key = api_key
-        self._refusal = ""
         if not self.api_key:
             logger.debug(
                 "TILDE_API_KEY not set - Tilde provider will not work. " "Set TILDE_API_KEY environment variable."
             )
         self.api_url = api_url or os.getenv("TILDE_API_URL", "https://api.tilde.com/v1/asr")
 
-    @property
-    def api_key(self) -> Optional[str]:
-        """Vault first on every read, so a rotation applies without a restart (#22628).
+    def _resolve_key(self) -> Tuple[Optional[str], str]:
+        """``(key, refusal)``: the explicit key, else the vault's current one on every call (#22628).
 
-        An unreadable vault key is refused, never served from the environment (#18094): the
-        refusal is kept in ``_refusal`` for ``transcribe`` to report.
+        An unreadable vault key is refused, never served from the environment (#18094): the refusal text
+        is returned, not stored, so concurrent calls cannot see each other's. Synchronous: the first
+        resolution in an unhydrated process reads the vault, so async callers run it off the event loop.
         """
         from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 
         try:
             key = self._explicit_key or resolve_provider_key("TILDE_API_KEY", os.getenv("TILDE_API_KEY", ""))
         except VaultKeyUnavailableError as exc:
-            self._refusal = str(exc)
             logger.error("Tilde provider unavailable: %s", exc)
-            return None
-        self._refusal = ""
-        return key or None
+            return None, str(exc)
+        return key or None, ""
+
+    @property
+    def api_key(self) -> Optional[str]:
+        """The key :meth:`_resolve_key` returns; a rotation applies without a restart."""
+        return self._resolve_key()[0]
 
     @api_key.setter
     def api_key(self, value: Optional[str]) -> None:
@@ -83,9 +86,11 @@ class TildeProvider(SpeechProvider):
         Returns:
             List of transcript segments
         """
-        api_key = self.api_key  # read once: a mid-call rotation must not split one request across keys
-        if not api_key and self._refusal:
-            raise ProviderUnavailable(f"Tilde: {self._refusal}")
+        # read once, off the loop (the first read may hydrate from the vault): a mid-call rotation
+        # must not split one request across keys
+        api_key, refusal = await asyncio.to_thread(self._resolve_key)
+        if not api_key and refusal:
+            raise ProviderUnavailable(f"Tilde: {refusal}")
         if not api_key:
             raise ProviderUnavailable("Tilde: TILDE_API_KEY not configured")
         if not os.path.exists(audio_path):
