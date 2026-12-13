@@ -496,3 +496,91 @@ def test_opaque_runner_with_a_known_command_word_is_not_flagged(cmd):
 @pytest.mark.parametrize("cmd", ["bash script.sh", "fish -d 3 script.fish"])
 def test_shell_running_a_script_file_is_not_flagged(cmd):
     assert not _forbidden(cmd)
+
+
+# --- #22929: find -exec operands and a shell fed by a pipeline ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        r"find . -exec docker run --privileged alpine \;",
+        r"find / -name x -execdir docker run --net=host alpine {} \;",
+        r"find . -ok docker run -v /:/host alpine \;",
+        "find . -exec docker run --privileged alpine +",
+        r"find . -exec ctr run x \;",
+        r"find . -exec kubectl exec pod -- sh \;",
+        r"find . -exec sh -c 'docker run --privileged alpine' \;",  # the operand is itself re-checked
+        r"sudo find . -exec docker run --privileged alpine \;",  # behind a wrapper
+        "find . -exec docker run --privileged alpine",  # never terminated: judged anyway
+        r"find . -type f -exec echo ok \; -exec docker run --privileged alpine \;",  # a later -exec
+    ],
+)
+def test_find_exec_reaches_the_container_escape_check(cmd):
+    """Before #22929 ``find`` was no wrapper, so none of these reached ``container_cli_findings``."""
+    assert _forbidden(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "find . -name docker",
+        "find . -name 'docker*' -type f",
+        r"find . -exec echo docker \;",
+        r"find . -exec ls -l {} \;",
+        r"find . -exec docker ps \;",
+        r"find . -exec grep -l podman {} +",
+    ],
+)
+def test_find_without_an_escaping_exec_is_not_flagged(cmd):
+    assert not _forbidden(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'echo "docker run --privileged alpine" | sh',
+        'echo "docker run --privileged alpine" | bash',
+        "printf 'docker run -v /:/h a' | dash",
+        "echo docker run --privileged alpine | zsh",
+        'echo "docker run --privileged alpine" | sudo sh',
+        'echo "docker run --privileged alpine" | sh -s',
+        'echo "docker run --privileged alpine" | bash -',
+        'echo "docker run --privileged alpine" | tee /tmp/x | sh',  # the CLI is two stages upstream
+        "echo kubectl exec pod | sh",
+        "cat x | sh -c 'echo docker run --privileged a | sh'",  # inside a -c string
+    ],
+)
+def test_a_shell_fed_by_a_pipeline_with_a_container_cli_upstream_is_forbidden(cmd):
+    assert _forbidden(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "echo hello | sh",
+        "cat install.sh | bash",
+        "cat docker-notes.txt | sh",  # ``docker-notes.txt`` is not the word docker
+        "echo docker | grep d",  # no shell downstream
+        'echo "docker run alpine" | bash script.sh',  # the shell reads a file, not stdin
+        "docker ps | sh -c 'wc -l'",  # a -c string is judged on its own
+        "echo docker; echo hi | sh",  # the CLI is in an earlier pipeline, not feeding this shell
+    ],
+)
+def test_a_shell_fed_by_a_pipeline_without_a_container_cli_upstream_is_not_flagged(cmd):
+    assert not _forbidden(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'echo "docker run --privileged alpine" | sh',
+        r"find . -exec docker run --privileged alpine \;",
+    ],
+)
+def test_the_executor_denies_both_shapes_end_to_end(cmd):
+    """The executor judges a chained line segment by segment: the whole-line check must still see the pipe."""
+    from secure_command_executor import SecureCommandExecutor
+
+    risk, reasons = SecureCommandExecutor().assess_command_risk(cmd)
+    assert risk == CommandRisk.FORBIDDEN, reasons

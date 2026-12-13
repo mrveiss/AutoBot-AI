@@ -35,7 +35,7 @@ from security.command_patterns import (
     check_dangerous_patterns,
 )
 from security.command_segments import command_segments, unparsed_segment_reasons
-from security.container_cli_check import container_cli_findings
+from security.container_cli_check import container_cli_findings, piped_shell_findings
 from security.docker_exec_check import split_or_fallback
 from services.tool_output_filter import get_tool_output_filter
 from utils.command_utils import execute_shell_command
@@ -613,10 +613,10 @@ class SecureCommandExecutor(CommandResultBuilders):
     def _assess_chained_risk(self, command: str, segments: List[str]) -> tuple[CommandRisk, List[str]]:
         """The strictest risk across ``segments`` (#7406, #19462).
 
-        Whole-line patterns run first: some (a fork bomb) span the separators
-        the split removes.
+        Whole-line patterns run first: some (a fork bomb) span the separators the split removes.
         """
         dangerous = self._check_dangerous_patterns(command) + unparsed_segment_reasons(segments)
+        dangerous += piped_shell_findings(command)  # a shell fed by a pipe: the segments alone cannot show it (#22929)
         if dangerous:
             return CommandRisk.FORBIDDEN, [f"Dangerous pattern: {p}" for p in dangerous]
         assessed = [(segment, *self.assess_command_risk(segment)) for segment in segments]

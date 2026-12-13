@@ -24,6 +24,9 @@ CONTAINER_CLIS = DOCKER_BINARIES | FORBIDDEN_CLIS | frozenset({"kubectl"})
 SHELL_BINARIES = frozenset({"sh", "bash", "dash", "zsh", "ksh", "ash", "mksh", "fish", "csh", "tcsh"})
 # Run an inner command that cannot be known statically: denied when a container CLI follows.
 OPAQUE_WRAPPERS = frozenset({"xargs", "parallel", "watch", "eval"})
+# ``find`` runs the operand list of these as a command, up to a ``;`` or ``+`` terminator (#22929).
+FIND_EXEC_FLAGS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_FIND_EXEC_END = frozenset({";", "+"})
 # Per wrapper: flags that take a value, and flags that take none. Anything else is unknown.
 _VALUE_FLAGS = {
     "sudo": frozenset(
@@ -274,3 +277,29 @@ def container_cli_args(tokens: List[str]) -> Optional[List[str]]:
     for ``strip_docker_quoting`` to normalise.
     """
     return _scan(list(tokens), CONTAINER_CLIS | SHELL_BINARIES | OPAQUE_WRAPPERS)
+
+
+def command_args(tokens: List[str], names: frozenset) -> Optional[List[str]]:
+    """Tokens from the first of ``names`` behind the wrappers (raw, quotes kept), or None: the walk of the above."""
+    return _scan(list(tokens), names)
+
+
+def find_exec_operands(tokens: List[str]) -> List[List[str]]:
+    """The command each ``-exec`` / ``-execdir`` / ``-ok`` / ``-okdir`` of a ``find`` line runs (tokens start at find).
+
+    An operand list ends at ``;`` or ``+`` (``\\;`` too: quotes and backslashes are stripped for the comparison).
+    One that never ends is still returned, so a line that find would reject is judged anyway (fail closed).
+    Only operands after an ``-exec`` word count: ``find . -name docker`` has none.
+    """
+    found: List[List[str]] = []
+    current: Optional[List[str]] = None
+    for tok in tokens[1:]:
+        word = strip_docker_quoting(tok)
+        if current is None:
+            current = [] if word in FIND_EXEC_FLAGS else None
+        elif word in _FIND_EXEC_END:
+            found.append(current)
+            current = None
+        else:
+            current.append(tok)
+    return [ops for ops in found + ([current] if current else []) if ops]
