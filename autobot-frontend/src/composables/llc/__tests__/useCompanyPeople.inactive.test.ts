@@ -72,7 +72,9 @@ describe('useCompanyPeople non-envelope members reply (#21096)', () => {
 })
 
 describe('useCompanyPeople keeps the run verdict on each agent (#20507)', () => {
-  beforeEach(() => get.mockReset())
+  beforeEach(() => {
+    get.mockReset()
+  })
 
   it('carries can_run, the reason, title and adapter through nested org nodes', async () => {
     const node = (id: string, extra: Record<string, unknown>) => ({ node_id: id, name: id, is_human: false, ...extra })
