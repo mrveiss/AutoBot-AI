@@ -363,7 +363,8 @@ jobs:
 
       - name: Upload the result
         timeout-minutes: 1
-        if: ${{ always() && hashFiles('pr-precheck-out/pr-precheck-result.json') != '' }}
+        # Set only after the verdict script itself ran: a result file the merged tree carries can never stand in for it.
+        if: ${{ always() && steps.verdict.outputs.status != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: pr-precheck-result

@@ -158,7 +158,8 @@ def test_every_run_past_control_writes_and_uploads_a_verdict_even_when_the_looku
     verdict, upload = _step("Write the verdict"), _step("Upload the result")
     assert verdict["if"].strip() == "${{ always() }}", "the verdict must not depend on the lookup step's conclusion"
     assert "|| 'infra'" in verdict["env"]["MERGE_STATE"], "no state output is infra, never ok"
-    assert "always()" in upload["if"] and "hashFiles(" in upload["if"] and "pr-precheck-result.json" in upload["if"]
+    assert "always()" in upload["if"] and "steps.verdict.outputs.status != ''" in upload["if"]
+    assert "hashFiles(" not in upload["if"], "a result file committed in the merged tree must not open the upload"
 
 
 def test_pr_context_validates_in_the_control_job_which_the_test_job_waits_for() -> None:
