@@ -266,10 +266,11 @@ async def record_hourly_spend(record: Any) -> None:
         return
     try:
         redis = await get_async_redis_client(RedisDatabase.ANALYTICS)
+        when = now_utc()  # one hour bucket for every scope of this event, even across an hour boundary
         async with redis.pipeline() as pipe:
             for namespace, subject in subjects:
                 if subject:
-                    key = hourly_spend_key(namespace, subject)
+                    key = hourly_spend_key(namespace, subject, when)
                     pipe.incrbyfloat(key, cost)
                     pipe.expire(key, HOURLY_COUNTER_TTL)
             await pipe.execute()

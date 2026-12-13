@@ -10,6 +10,7 @@ hourly window (#20586). See ``chat_budget_gate_test.py`` for the gate itself.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -109,6 +110,19 @@ async def test_recorded_spend_lands_in_the_hourly_counters_of_user_agent_and_ten
         assert float(await redis.get(key)) == 1.5
         assert 0 < await redis.ttl(key) <= bp_mod.HOURLY_COUNTER_TTL
         assert await bp_mod.get_namespace_period_spend(namespace, subject, PERIOD_HOUR) == 1.5
+
+
+@pytest.mark.asyncio
+async def test_one_event_lands_in_one_hour_for_every_scope_across_an_hour_boundary(redis, monkeypatch):
+    """One timestamp for all scopes: a key builder sampling its own clock would split the event across hours."""
+    start = datetime(2026, 1, 1, 10, 59, 59, tzinfo=timezone.utc)
+    later = iter(start + timedelta(hours=n) for n in range(1, 10))
+    monkeypatch.setattr(gate, "now_utc", lambda: start)
+    monkeypatch.setattr(bp_mod, "now_utc", lambda: next(later))
+    with llm_principal_scope(USER, ORG):
+        await gate.record_hourly_spend(SimpleNamespace(cost_usd=1.5, user_id=USER, agent_id="agent-1"))
+    stamps = {key.rsplit(":", 1)[-1] for key in await redis.keys(f"{bp_mod._HOURLY_NS}:*")}
+    assert stamps == {start.strftime(bp_mod._HOURLY_STAMP)}
 
 
 @pytest.mark.asyncio
