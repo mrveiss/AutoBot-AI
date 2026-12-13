@@ -356,6 +356,46 @@ class NPUClient:
             logger.warning("transcribe_audio failed for %s: %s", audio_path, exc)
             return None
 
+    async def _transcribe_on_worker(
+        self, base_url: str, audio_path: str, model: str, language: str | None, timeout: float
+    ) -> str | None:
+        """Transcribe on one worker; None if it fails.
+
+        Deliberate reserve for an NPU-accelerated transcription route, which no worker
+        serves yet; kept until that route exists (M7 voice work), and not called so
+        nothing requests a route no worker serves (#20604).
+        """
+        try:
+            session = await self._get_session()
+            payload: Dict[str, Any] = {"audio_path": audio_path, "model": model}
+            if language:
+                payload["language"] = language
+            url = f"{base_url}/whisper/transcribe"
+            await assert_egress_policy(url)
+            async with session.post(
+                url,
+                json=payload,
+                timeout=aiohttp.ClientTimeout(total=timeout),
+                allow_redirects=False,
+            ) as response:
+                if response.status == 200:
+                    data = await response.json()
+                    transcript = data.get("text", "")
+                    logger.info(
+                        "NPU transcription complete: %d chars for %s",
+                        len(transcript),
+                        audio_path,
+                    )
+                    return transcript
+                logger.warning(
+                    "NPU worker returned HTTP %s for transcription of %s",
+                    response.status,
+                    audio_path,
+                )
+        except Exception as exc:
+            logger.warning("NPU transcribe_audio failed for %s: %s", audio_path, exc)
+        return None
+
     async def get_stats(self) -> Dict[str, Any] | None:
         """Get NPU worker statistics"""
         try:
