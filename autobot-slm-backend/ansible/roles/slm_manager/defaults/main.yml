@@ -119,6 +119,8 @@ slm_frontend_build: true
 # ==========================================================
 slm_secret_key: ""
 slm_encryption_key: ""
+# #23110: Company OS secrets master key; empty = generated once on first run, never rotated.
+llc_secret_master_key: ""
 slm_admin_password: ""
 # Service token for autobot-backend → SLM WebSocket auth (#7689)
 slm_auth_token: ""

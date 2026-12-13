@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 from uuid import UUID, uuid5
 
-from sqlalchemy import func, select
+from sqlalchemy import func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_int
@@ -52,6 +52,12 @@ LEASE_TTL_SECONDS = env_int("LLC_WORKSPACE_LEASE_TTL_SECONDS", 4 * 60 * 60)
 #: The ceiling the fleet hit on 2026-09-16. It bounds live leases, not directories:
 #: a directory whose lease was reclaimed no longer occupies one of these.
 WORKSPACE_CAP = env_int("LLC_WORKSPACE_CAP", 15)
+
+#: The ceiling on live chat and user-terminal leases (#23105): a pool of its own, so sessions and heartbeat runs
+#: never starve each other. ``WORKSPACE_CAP`` above bounds run leases only.
+CHAT_WORKSPACE_CAP = env_int("LLC_CHAT_WORKSPACE_CAP", 50)
+#: Owner prefixes that mark a lease as a session's (chat or user terminal) rather than a run's.
+SESSION_OWNER_PREFIXES = ("chat:", "user:")
 
 RECLAIM_REASON = "lease expired: reclaimed by the workspace sweep (#16818)"
 
@@ -101,10 +107,18 @@ def expired_lease_select(now: Optional[datetime] = None):
     )
 
 
+def is_session_owner(owner: str) -> bool:
+    """Whether *owner* names a chat or user-terminal session rather than a run."""
+    return owner.startswith(SESSION_OWNER_PREFIXES)
+
+
 async def live_lease_count(
-    session: AsyncSession, company_id: Optional[UUID] = None, now: Optional[datetime] = None
+    session: AsyncSession,
+    company_id: Optional[UUID] = None,
+    now: Optional[datetime] = None,
+    session_pool: Optional[bool] = None,
 ) -> int:
-    """How many workspace slots are currently held."""
+    """How many workspace slots are currently held; ``session_pool`` narrows to chat leases (True) or runs (False)."""
     query = (
         select(func.count())
         .select_from(LLCWorkspaceLease)
@@ -115,6 +129,9 @@ async def live_lease_count(
     )
     if company_id is not None:
         query = query.where(LLCWorkspaceLease.company_id == company_id)
+    if session_pool is not None:
+        in_pool = or_(*(LLCWorkspaceLease.owner.like(f"{prefix}%") for prefix in SESSION_OWNER_PREFIXES))
+        query = query.where(in_pool if session_pool else not_(in_pool))
     return int((await session.execute(query)).scalar_one())
 
 
@@ -205,10 +222,11 @@ async def acquire_lease(
     if held is not None and held.is_live(moment):
         raise WorkspaceLeaseHeld(f"{path} is leased to {held.owner!r} until {held.expires_at.isoformat()}")
 
-    if await live_lease_count(session, now=moment) >= WORKSPACE_CAP:
+    in_session_pool = is_session_owner(owner)
+    cap = CHAT_WORKSPACE_CAP if in_session_pool else WORKSPACE_CAP
+    if await live_lease_count(session, now=moment, session_pool=in_session_pool) >= cap:
         raise WorkspaceCapacityExhausted(
-            f"all {WORKSPACE_CAP} workspace slots are held by live leases; "
-            "none has expired, so none can be reclaimed"
+            f"all {cap} workspace slots are held by live leases; none has expired, so none can be reclaimed"
         )
 
     lease = LLCWorkspaceLease(
@@ -297,7 +315,10 @@ __all__ = [
     "WorkspaceCapacityExhausted",
     "WorkspaceLeaseHeld",
     "acquire_lease",
+    "CHAT_WORKSPACE_CAP",
+    "SESSION_OWNER_PREFIXES",
     "SESSION_PURPOSE",
+    "is_session_owner",
     "SESSION_RELEASE_REASON",
     "acquire_session_workspace",
     "release_for_owner",

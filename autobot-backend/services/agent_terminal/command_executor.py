@@ -173,16 +173,16 @@ class CommandExecutor:
             logger.warning("No PTY session ID available for writing")
             return None
         try:
-            workspace_dir = await conversation_workspace(self.chat_history_manager, session.conversation_id)
+            workspace_dir = await conversation_workspace(
+                self.chat_history_manager, session.conversation_id, session.owner, f"agent:{session.session_id}"
+            )
         except WorkspaceUnavailable as exc:
             session.metadata[REFUSAL_KEY] = f"command not run: {exc}"
             logger.error("Not running in PTY session %s: %s", session.pty_session_id, exc)
             return None
         session.metadata[WORKSPACE_KEY] = workspace_dir
         session.metadata.pop(REFUSAL_KEY, None)
-        from services.simple_pty import simple_pty_manager
-
-        pty = shell_in_workspace(simple_pty_manager, session.pty_session_id, workspace_dir)
+        pty = shell_in_workspace(session.pty_session_id, workspace_dir)
         if pty is None:
             logger.error("Failed to create PTY session %s", session.pty_session_id)
         return pty

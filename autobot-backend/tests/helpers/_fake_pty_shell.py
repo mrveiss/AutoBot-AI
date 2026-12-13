@@ -15,6 +15,10 @@ import time
 PROMPT = "user@host:~$ "
 
 
+#: The workspace directory the overseer tests resolve to (#23105).
+WORKSPACE = "/ws/company/session"
+
+
 class FakeShell:
     """A PTY running an interactive shell, as far as the executor can tell."""
 
@@ -29,6 +33,7 @@ class FakeShell:
         self.queued = None  # the marker line typed ahead of a running command
         self.writes = []
         self.alive = True
+        self.start_cwd = WORKSPACE  # where the shell was started; the executor reuses it only in the workspace
         self.busy = False
         self.last_code = 0
 
@@ -96,6 +101,7 @@ class FakeManager:
     def create_session(self, session_id, initial_cwd=None, pipefail=False):
         self.created.append(session_id)
         self.shell = FakeShell()
+        self.shell.start_cwd = initial_cwd
         return self.shell
 
     def close_session(self, session_id):

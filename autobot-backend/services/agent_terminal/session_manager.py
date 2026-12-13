@@ -37,7 +37,7 @@ from .session_state import (
     session_is_closed,
     session_key,
 )
-from .session_workspace import release_conversation_workspace, shell_in_workspace, stamp_workspace
+from .session_workspace import release_workspace, shell_in_workspace, stamp_workspace, workspace_owner
 
 logger = get_logger(__name__)
 
@@ -80,9 +80,7 @@ class SessionManager:
         Returns:
             PTY session ID if successful, None otherwise
         """
-        from services.simple_pty import simple_pty_manager
-
-        if shell_in_workspace(simple_pty_manager, pty_session_id, workspace_dir) is None:
+        if shell_in_workspace(pty_session_id, workspace_dir) is None:
             logger.warning(f"Failed to create PTY session for agent terminal {session_id}")
             return None
         logger.info(f"PTY session {pty_session_id} ready in its workspace for agent terminal {session_id}")
@@ -142,7 +140,11 @@ class SessionManager:
         """
         try:
             workspace_dir = await stamp_workspace(
-                self.chat_history_manager, conversation_id, metadata if metadata is not None else {}
+                self.chat_history_manager,
+                conversation_id,
+                owner,
+                f"agent:{session_id}",
+                metadata if metadata is not None else {},
             )
             if workspace_dir is None:
                 return None
@@ -379,16 +381,42 @@ class SessionManager:
             True if the session is closed
         """
         redis_closed = usable_redis(self.redis_client)
+        conversation_id = await self._conversation_to_release(session_id, redis_closed)
         if redis_closed and not await self._close_in_store(session_id):
             return False
         async with self._sessions_lock:
             cached = self.sessions.pop(session_id, None)
         if cached is None and not redis_closed:
             return False
-        if cached is not None:
-            await release_conversation_workspace(cached.conversation_id)
+        await self._release_workspace(session_id, conversation_id)
         logger.info("Closed agent terminal session %s", session_id)
         return True
+
+    async def _conversation_to_release(self, session_id: str, redis_closed: bool) -> str | None:
+        """The conversation whose workspace this close lets go: the cached session's, else the store record's.
+
+        A session another worker cached is closed through the store; its record, read before it is removed, still
+        names the conversation. An unreadable record is logged and leaves the lease to expire, never fails the close.
+        """
+        cached = self.sessions.get(session_id)
+        if cached is not None or not redis_closed:
+            return cached.conversation_id if cached else None
+        try:
+            return ((await read_record(self.redis_client, session_id)) or {}).get("conversation_id")
+        except Exception:
+            logger.exception("Could not read session %s to release its workspace; the lease will expire", session_id)
+            return None
+
+    async def _release_workspace(self, session_id: str, conversation_id: str | None) -> None:
+        """Hand the chat's workspace back; a failure is logged and never fails or skips the close (idempotent)."""
+        if not conversation_id:
+            return
+        try:
+            await release_workspace(workspace_owner(conversation_id), f"agent:{session_id}")
+        except Exception:
+            logger.exception(
+                "Could not release the workspace of conversation %s; the lease will expire", conversation_id
+            )
 
     async def _close_in_store(self, session_id: str) -> bool:
         """Tombstone the session in Redis; ``False`` if the store did not take it."""

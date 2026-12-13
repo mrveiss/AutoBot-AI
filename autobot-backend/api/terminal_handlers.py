@@ -32,11 +32,11 @@ from fastapi import WebSocket
 
 # Import models from dedicated module (Issue #185)
 from api.schemas_terminal import SecurityLevel
+from api.terminal_workspace import WORKSPACE_USING_MESSAGES, TerminalWorkspaceMixin
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import CommandRisk
 from chat_history import ChatHistoryManager
 from constants.threshold_constants import TimingConstants
-from services.agent_terminal.session_workspace import conversation_workspace
 from services.agent_terminal.utils import security_warning_payload
 from services.simple_pty import simple_pty_manager
 from services.terminal_completion_service import TerminalCompletionService
@@ -69,7 +69,7 @@ _SIGNAL_MAP = {
 logger = get_logger(__name__)
 
 
-class TerminalWebSocket:
+class TerminalWebSocket(TerminalWorkspaceMixin):
     """
     Enhanced terminal WebSocket handler that combines features
     from all implementations
@@ -82,11 +82,15 @@ class TerminalWebSocket:
         security_level: SecurityLevel = SecurityLevel.STANDARD,
         conversation_id: str | None = None,
         redis_client=None,
+        owner: str | None = None,
+        org_id: str | None = None,
     ):
-        """Initialize terminal handler with WebSocket and session config."""
+        """Initialize the handler; ``owner``/``org_id`` are the authenticated principal's (#23105)."""
         self.websocket = websocket
         self.session_id = session_id
         self.conversation_id = conversation_id  # Link to chat session
+        self.owner = owner
+        self.org_id = org_id
         self.security_level = security_level
         self.enable_logging = security_level in LOGGING_SECURITY_LEVELS
         self.enable_workflow_control = True
@@ -119,14 +123,12 @@ class TerminalWebSocket:
         # Tab completion service (Issue #3279)
         self._completion_service = TerminalCompletionService()
 
-        self.workspace_dir: str | None = None  # the chat's leased workspace the shell starts in (#23105)
-
     async def _init_pty_process(self):
         """Initialize the PTY in the chat's company workspace; with none, no shell (never the install root, #23105)."""
         if self.security_level == SecurityLevel.RESTRICTED:
             return
         try:
-            self.workspace_dir = await conversation_workspace(self.chat_history_manager, self.conversation_id)
+            self.workspace_dir = await self._lease_workspace()
             # Create PTY session with SimplePTY manager
             self.pty_process = simple_pty_manager.create_session(self.session_id, initial_cwd=self.workspace_dir)
 
@@ -312,6 +314,7 @@ class TerminalWebSocket:
         await self._cleanup_cancel_task(sender_task, "Output sender task")
 
         await self._cleanup_pty_session()
+        await self._release_workspace()
 
     def _get_message_handlers(self) -> Dict[str, Callable[[dict], Awaitable[None]]]:
         """Get dispatch table for message type handlers (Issue #336 - extracted helper)."""
@@ -355,7 +358,7 @@ class TerminalWebSocket:
         try:
             text = message.get("text", "")
             cursor_pos = message.get("cursor", len(text))
-            cwd = message.get("cwd") or self._get_session_cwd()
+            cwd = self._get_session_cwd()  # only the session's workspace: a client-named directory is never trusted
             if not cwd:
                 raise ValueError("no workspace to complete in")
 
@@ -381,10 +384,6 @@ class TerminalWebSocket:
                     "error": "Internal server error",
                 }
             )
-
-    def _get_session_cwd(self) -> str | None:
-        """The directory the shell started in (its chat's workspace), or None: never the installation root."""
-        return self.workspace_dir
 
     def _extract_completion_prefix(self, text: str, cursor_pos: int) -> str:
         """
@@ -491,6 +490,8 @@ class TerminalWebSocket:
         try:
             message_type = message.get("type", "unknown")
             logger.info(f"[HANDLE MSG] Session {self.session_id}, Type: {message_type}, Message: {str(message)[:100]}")
+            if message_type in WORKSPACE_USING_MESSAGES and not await self._renew_workspace():
+                return
 
             # Log all messages for security tracking
             if self.enable_logging:

@@ -519,6 +519,7 @@ async def _setup_stream_tasks(
 async def execute_shell_command_streaming(
     command: str,
     on_output: Callable[[CmdOutputChunk], None] | None = None,
+    cwd: str | None = None,
 ) -> AsyncGenerator[CmdOutputChunk, None]:
     """
     Execute a shell command with streaming output.
@@ -529,6 +530,7 @@ async def execute_shell_command_streaming(
     Args:
         command: Shell command to execute
         on_output: Optional callback for each output chunk
+        cwd: Directory to run in (None: the process's own; a caller acting for a chat must pass its workspace)
 
     Yields:
         CmdOutputChunk objects with content and type (stdout/stderr)
@@ -542,6 +544,7 @@ async def execute_shell_command_streaming(
             command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            cwd=cwd,
         )
 
         output_queue: AsyncQueue[CmdOutputChunk] = AsyncQueue()

@@ -24,7 +24,7 @@ from agents.overseer.types import (
     StepChunk,
     StepRunResult,
 )
-from tests.helpers._fake_pty_shell import FakeManager, FakeShell
+from tests.helpers._fake_pty_shell import WORKSPACE, FakeManager, FakeShell
 
 
 @pytest.fixture()
@@ -39,6 +39,12 @@ def mock_explanation_service():
     )
     svc.explain_output = AsyncMock(return_value=OutputExplanation(summary="Test output", key_findings=["finding 1"]))
     return svc
+
+
+@pytest.fixture(autouse=True)
+def _chat_workspace(monkeypatch):
+    """The chat's workspace resolves (ownership, company and lease are covered by session_workspace_23105_test)."""
+    monkeypatch.setattr(step_executor_module, "conversation_workspace", AsyncMock(return_value=WORKSPACE))
 
 
 @pytest.fixture()
@@ -350,11 +356,11 @@ class TestPtyExecution:
         monkeypatch.setattr(step_executor_module, "PTY_AVAILABLE", False)
         fallback = MagicMock()
 
-        async def _subprocess(command, task_id):
-            fallback(command)
+        async def _subprocess(command, task_id, cwd):
+            fallback(command, cwd)
             yield StepChunk(task_id, 0, "return_code", "0", True)
 
         monkeypatch.setattr(executor, "_execute_subprocess_streaming", _subprocess)
 
         assert (await self._run(executor, "ls"))[1] == "0"
-        fallback.assert_called_once_with("ls")
+        fallback.assert_called_once_with("ls", WORKSPACE)

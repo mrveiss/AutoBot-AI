@@ -95,3 +95,51 @@ async def test_closing_the_session_releases_its_lease_with_the_session_reason():
 
     assert released == [mine] and mine.released_at == NOW
     assert mine.release_reason == svc.SESSION_RELEASE_REASON
+
+
+# --- the chat pool and the run pool are independent ---------------------------------------------------------------
+
+
+def _counts(monkeypatch, runs, chats):
+    """Stand in for the live-lease count of each pool; the lease itself is added to a fake session."""
+    monkeypatch.setattr(svc, "reclaim_expired", AsyncMock())
+    monkeypatch.setattr(svc, "lease_for_path", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        svc,
+        "live_lease_count",
+        AsyncMock(side_effect=lambda *a, session_pool=None, **k: chats if session_pool else runs),
+    )
+    return FakeAsyncSession(results=[], default_result=FakeResult([]))
+
+
+@pytest.mark.asyncio
+async def test_a_full_run_pool_does_not_block_a_chat_lease(monkeypatch):
+    db = _counts(monkeypatch, runs=svc.WORKSPACE_CAP, chats=0)
+
+    lease = await svc.acquire_lease(db, company_id=COMPANY, path="/ws/c", owner="chat:a", purpose="chat")
+
+    assert lease.owner == "chat:a"
+
+
+@pytest.mark.asyncio
+async def test_a_full_chat_pool_does_not_block_a_run_lease(monkeypatch):
+    db = _counts(monkeypatch, runs=0, chats=svc.CHAT_WORKSPACE_CAP)
+
+    lease = await svc.acquire_lease(db, company_id=COMPANY, path="/ws/r", owner="agent-1", purpose="run")
+
+    assert lease.owner == "agent-1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owner, full", [("chat:a", "chats"), ("user:alice", "chats"), ("agent-1", "runs")])
+async def test_each_pool_refuses_at_its_own_ceiling(monkeypatch, owner, full):
+    cap = svc.CHAT_WORKSPACE_CAP if full == "chats" else svc.WORKSPACE_CAP
+    db = _counts(monkeypatch, runs=cap if full == "runs" else 0, chats=cap if full == "chats" else 0)
+
+    with pytest.raises(svc.WorkspaceCapacityExhausted):
+        await svc.acquire_lease(db, company_id=COMPANY, path="/ws/x", owner=owner, purpose="p")
+
+
+def test_the_pool_a_lease_belongs_to_is_named_by_its_owner():
+    assert svc.is_session_owner("chat:abc") and svc.is_session_owner("user:alice")
+    assert not svc.is_session_owner("agent-1") and not svc.is_session_owner("session-a")

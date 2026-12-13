@@ -1233,12 +1233,10 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
 
     # Installation root — all derived paths use this as their base.
     #
-    # Default is lazily resolved via the canonical ``project_root()`` (#13149,
-    # #14050) rather than frozen at import time to a hardcoded literal: a real
-    # Ansible deployment always sets AUTOBOT_BASE_DIR explicitly (see
-    # ansible/roles/backend/templates/backend.env.j2), so this default only
-    # governs the *unset* case — a developer running from a checkout, who must
-    # resolve into the checkout rather than into the live install.
+    # Default is lazily resolved via the canonical ``project_root()`` (#13149, #14050) rather than frozen at import
+    # time to a hardcoded literal: a real Ansible deployment always sets AUTOBOT_BASE_DIR explicitly (see
+    # ansible/roles/backend/templates/backend.env.j2), so this default only governs the *unset* case — a developer
+    # running from a checkout, who must resolve into the checkout rather than into the live install.
     base_dir: str = Field(default_factory=lambda: str(install_base_dir()), alias="AUTOBOT_BASE_DIR")
 
     # Well-known sub-directories (relative to base_dir unless absolute); override via AUTOBOT_PLUGINS_DIR etc.
@@ -1263,6 +1261,7 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
     # Override via AUTOBOT_VNC_PASSWD_FILE env var (always set explicitly by
     # roles/backend/templates/backend.env.j2 on a real deployment — this
     # default only governs the unset case, e.g. local dev/tests).
+    #
     # #14319: VNC runs under its own dedicated service account
     # (roles/vnc/defaults/main.yml vnc_user), not the shared 'autobot'
     # operational identity — this default follows that account.

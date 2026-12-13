@@ -27,7 +27,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from security.command_patterns import check_dangerous_patterns, is_safe_command
 from services import pty_command
-from services.agent_terminal.session_workspace import WorkspaceUnavailable, shell_for_chat
+from services.agent_terminal.session_workspace import WorkspaceUnavailable, conversation_workspace, shell_in_workspace
 from utils.command_utils import execute_shell_command_streaming
 
 from .command_explanation_service import (
@@ -144,6 +144,7 @@ class StepExecutorAgent:
         pty_session_id: str | None = None,
         explanation_service: CommandExplanationService | None = None,
         chat_history_manager=None,
+        caller: str | None = None,
     ):
         """
         Initialize the StepExecutorAgent.
@@ -152,7 +153,6 @@ class StepExecutorAgent:
             session_id: The chat session ID (conversation_id)
             pty_session_id: PTY session ID for terminal execution (usually same as session_id)
             explanation_service: Optional custom explanation service
-            chat_history_manager: Names the chat's company, hence its workspace (#23105)
         """
         self.session_id = session_id
         # PTY session ID is usually the conversation_id
@@ -160,6 +160,7 @@ class StepExecutorAgent:
         self.explanation_service = explanation_service or get_command_explanation_service()
         self._command_executor = None
         self.chat_history_manager = chat_history_manager
+        self.caller = caller
 
     def _validate_command(self, command: str) -> Tuple[bool, str | None]:
         """
@@ -518,11 +519,11 @@ class StepExecutorAgent:
                 key_findings=["See output above for details."],
             )
 
-    async def _live_pty(self):
-        """The step's PTY in its chat's workspace (#23105); ``WorkspaceUnavailable`` if the chat has none."""
+    def _live_pty(self, workspace_dir: str):
+        """The step's PTY, started in the chat's workspace (#23105); None when no PTY is available."""
         if not PTY_AVAILABLE or not simple_pty_manager:
             return None
-        return await shell_for_chat(simple_pty_manager, self.chat_history_manager, self.session_id, self.pty_session_id)
+        return shell_in_workspace(self.pty_session_id, workspace_dir, simple_pty_manager)
 
     async def _interrupt(self, pty) -> None:
         """Ctrl+C the step's timed-out command in its own shell -- nothing else is written (#17078)."""
@@ -568,10 +569,13 @@ class StepExecutorAgent:
 
         # Try PTY execution first (preferred - shows in user's terminal)
         try:
-            pty = await self._live_pty()
+            workspace_dir = await conversation_workspace(
+                self.chat_history_manager, self.session_id, self.caller, f"overseer:{self.session_id}"
+            )
         except WorkspaceUnavailable as exc:
             yield StepChunk(task_id, 0, "error", f"command not run: {exc}", True)
             return
+        pty = self._live_pty(workspace_dir)
         if pty is not None:
             async for chunk in self._stream_pty_execution(pty, command, task_id):
                 yield chunk
@@ -579,17 +583,19 @@ class StepExecutorAgent:
 
         # Fallback: Use subprocess (output won't appear in user's terminal)
         logger.info("[StepExecutor] Using subprocess fallback for: %s", command[:50])
-        async for chunk in self._execute_subprocess_streaming(command, task_id):
+        async for chunk in self._execute_subprocess_streaming(command, task_id, workspace_dir):
             yield chunk
 
-    async def _execute_subprocess_streaming(self, command: str, task_id: str) -> AsyncGenerator[StepChunk, None]:
+    async def _execute_subprocess_streaming(
+        self, command: str, task_id: str, cwd: str
+    ) -> AsyncGenerator[StepChunk, None]:
         """
         Fallback: Execute command via subprocess (output won't appear in terminal UI).
 
         Issue #751: Uses centralized execute_shell_command_streaming from command_utils.
         """
         try:
-            async for base_chunk in execute_shell_command_streaming(command):
+            async for base_chunk in execute_shell_command_streaming(command, cwd=cwd):
                 # Convert BaseStreamChunk to local StepChunk with task context
                 yield StepChunk(
                     task_id=task_id,
