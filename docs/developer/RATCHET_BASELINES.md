@@ -735,7 +735,7 @@ strongly connected component of the module-level import graph that is not in its
   lands (#19676); drop the pin then.
 - **Recorded, not asserted (2026-12-13).** Function-local and `TYPE_CHECKING` imports still close cycles that the
   module-level graph does not have: 919 distinct file-pair edges, spread over 1089 modules (one component of 920).
-  These are the lazy-import workarounds; the figure is the place to look when asking whether the guard's scope should widen.
+  These are the lazy-import workarounds; #23096 fixes the 15 that carry a "circular import" comment, and the figure is the place to look when asking whether the guard's scope should widen.
 
 ## Checklist for a new ratchet
 
