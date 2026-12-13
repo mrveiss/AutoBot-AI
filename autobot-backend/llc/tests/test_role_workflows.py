@@ -75,29 +75,8 @@ async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 _ADMIN_USER = uuid.uuid4()
 
 
-async def _grant_admin(session_factory, company_id: uuid.UUID) -> None:  # noqa: ANN001
-    async with session_factory() as session:
-        existing = await session.execute(
-            sa.select(LLCCompanyMembership.id).where(
-                LLCCompanyMembership.company_id == company_id,
-                LLCCompanyMembership.user_id == _ADMIN_USER,
-            )
-        )
-        if existing.scalar_one_or_none() is not None:
-            return
-        session.add(
-            LLCCompanyMembership(
-                id=uuid.uuid4(),
-                company_id=company_id,
-                user_id=_ADMIN_USER,
-                role=MembershipRole.ADMIN.value,
-            )
-        )
-        await session.commit()
-
-
 async def _seed_role(session_factory, company_id: uuid.UUID, name: str) -> uuid.UUID:  # noqa: ANN001
-    await _grant_admin(session_factory, company_id)
+    await harness.grant_admin(session_factory, company_id, _ADMIN_USER)
     async with session_factory() as session:
         role = await RoleService().create(session, company_id=company_id, name=name, actor_user_id=_ADMIN_USER)
         await session.commit()
@@ -251,7 +230,7 @@ async def test_cannot_attach_to_another_companys_role(session_factory):  # noqa:
     company_a, company_b = uuid.uuid4(), uuid.uuid4()
     # Admin of company_a too, or the authorisation gate fires before the
     # scoping check and the test stops exercising scoping.
-    await _grant_admin(session_factory, company_a)
+    await harness.grant_admin(session_factory, company_a, _ADMIN_USER)
     role_b = await _seed_role(session_factory, company_b, "SRE")
     workflow_a = await _seed_workflow(session_factory, "wf-a", company_a)
     service = RoleWorkflowService()
@@ -288,7 +267,7 @@ async def test_list_and_detach_are_company_scoped(session_factory):  # noqa: ANN
     company_a, company_b = uuid.uuid4(), uuid.uuid4()
     # Admin of company_a too, or the authorisation gate fires before the
     # scoping check and the test stops exercising scoping.
-    await _grant_admin(session_factory, company_a)
+    await harness.grant_admin(session_factory, company_a, _ADMIN_USER)
     role_b = await _seed_role(session_factory, company_b, "SRE")
     workflow_b = await _seed_workflow(session_factory, "wf-b", company_b)
     service = RoleWorkflowService()

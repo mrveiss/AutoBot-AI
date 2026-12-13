@@ -147,3 +147,21 @@ async def test_the_trends_route_flags_that_there_is_no_history() -> None:
         result = await vd.get_trend_data()
     assert result["available"] is False
     assert result["trends"] == {"maturity_trend": []}
+
+
+def test_the_route_module_resolves_the_real_generator_not_a_missing_dep() -> None:
+    """#18291: the import is not the always-failing ``scripts.`` one; it is the real class."""
+    from autobot_shared.missing_dep import MissingDep
+
+    assert not isinstance(vd.ValidationDashboardGenerator, MissingDep)
+    assert vd.ValidationDashboardGenerator.__name__ == "ValidationDashboardGenerator"
+    assert vd.ValidationDashboardGenerator.__module__.endswith("validation_dashboard_generator")
+
+
+def test_the_route_helper_builds_the_generator_through_the_resolved_class() -> None:
+    sentinel = object()
+    with (
+        patch.object(vd, "_dashboard_generator", None),
+        patch.object(vd, "ValidationDashboardGenerator", MagicMock(return_value=sentinel)),
+    ):
+        assert vd.get_dashboard_generator() is sentinel

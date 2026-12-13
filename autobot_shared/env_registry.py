@@ -1,9 +1,8 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""Registry for AUTOBOT_* environment variables.
+"""Registry for AUTOBOT_* env vars: type-safe access; ``check_env_var_registry`` requires each one. Closes GH#7081.
 
-Discovery and type-safe access; ``check_env_var_registry`` requires every var to be registered. New vars go in an
-``env_registry_<component>.py`` sibling imported below (#14236, #18391); this file is at its ceiling. Closes GH#7081."""
+New vars go in an ``env_registry_<component>.py`` sibling imported below (#14236, #18391); this file is at its limit."""
 
 from __future__ import annotations
 
@@ -76,12 +75,14 @@ from autobot_shared import (  # noqa: E402,F401
     env_registry_ledger,
     env_registry_llc,
     env_registry_logging,
+    env_registry_mcp_isolated,
     env_registry_memory,
     env_registry_mesh_reembed,
     env_registry_npu,
     env_registry_postgres,
     env_registry_rag,
     env_registry_rate_limit,
+    env_registry_restart,
     env_registry_security,
     env_registry_self_model,
     env_registry_slm,
@@ -437,8 +438,7 @@ register_env_var(
     )
 )
 
-# --- tls, network: env_registry_tls.py (#18765; one line to make room for the mesh sibling import) ---
-# --- voice / speech-to-text: env_registry_voice.py (#22280) ---
+# --- tls, network: env_registry_tls.py (#18765); voice / speech-to-text: env_registry_voice.py (#22280) ---
 
 # --- provider OAuth / device-code flow (#14223) ------------------------------
 
