@@ -11,6 +11,8 @@ from pathlib import Path
 # Add autobot-slm-backend to path for imports
 slm_backend_root = Path(__file__).parent.parent
 sys.path.insert(0, str(slm_backend_root))
+# --import-mode=importlib adds no test dir to sys.path; tests import the shared double (test_slm_vault_double) by name
+sys.path.insert(0, str(Path(__file__).parent))
 
 import pytest  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402

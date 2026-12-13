@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.time_utils import utc_timestamp
 from services import slm_vault
+from user_management.models.sso import SSOProvider
 from user_management.services import vault_client
 from user_management.services.sso_secret_names import SSO_SECRET_TYPE, sso_vault_name
 
@@ -136,9 +137,6 @@ async def _write_audit(
 
 async def _load_provider(session: AsyncSession, provider_id: uuid.UUID) -> Any:
     """The provider row; ``SSORotationError`` when it does not exist."""
-    # Function-local: the SSO model package is a stubbed module in the unit tests, read per call (one site, not four).
-    from user_management.models.sso import SSOProvider
-
     row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
     provider = row.scalar_one_or_none()
     if provider is None:

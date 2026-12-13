@@ -13,22 +13,35 @@ import sys
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import pytest
+
 _SLM_ROOT = Path(__file__).resolve().parent.parent
 if str(_SLM_ROOT) not in sys.path:
     sys.path.insert(0, str(_SLM_ROOT))
 
 
-def _load_real_playbook_executor():
+def _load_real_playbook_executor(mp):
     spec = importlib.util.spec_from_file_location(
         "playbook_executor_under_secret_refusal_test", _SLM_ROOT / "services" / "playbook_executor.py"
     )
     module = importlib.util.module_from_spec(spec)
-    sys.modules["playbook_executor_under_secret_refusal_test"] = module
+    mp.setitem(sys.modules, "playbook_executor_under_secret_refusal_test", module)
     spec.loader.exec_module(module)
     return module
 
 
-playbook_executor = _load_real_playbook_executor()
+playbook_executor = None  # the real module, loaded once per file by the fixture below
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _real_playbook_executor():
+    """Load the real module with its ``sys.modules`` entry undone when the file's tests end."""
+    global playbook_executor
+    with pytest.MonkeyPatch.context() as mp:
+        playbook_executor = _load_real_playbook_executor(mp)
+        yield
+
+
 _FAILURE = {"success": False, "output": "Error: refused 'hf_token'", "returncode": -1, "timed_out": False}
 
 

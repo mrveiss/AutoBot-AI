@@ -36,7 +36,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-import test_slm_vault_double as _slm_double  # tests/ is on sys.path (pytest prepends conftest.py's dir)
+import test_slm_vault_double as _slm_double  # tests/ is on sys.path via tests/conftest.py
 from _slm_secrets_route_loader import load_secrets_route
 
 from testkit.fake_async_session import FakeAsyncSession

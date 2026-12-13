@@ -324,8 +324,8 @@ class TestRotateKEK:
         vault_id = uuid.uuid4()
 
         provider = _mock_provider(pid, {"client_secret_vault_id": str(vault_id)})
-        # Stub SSOProvider query result via the model stub
-        _sso_model_stub.SSOProvider = MagicMock()
+        # the model the module queries is a mock here
+        monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
         session = _make_session_with_provider(provider)
 
         rewrap_ret = {"id": str(vault_id), "version": 2, "name": "test"}
@@ -349,7 +349,7 @@ class TestRotateKEK:
         _install_vault(monkeypatch)
         pid = uuid.uuid4()
         provider = _mock_provider(pid, {})  # no vault_id
-        _sso_model_stub.SSOProvider = MagicMock()
+        monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
         session = _make_session_with_provider(provider)
 
         with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="vault_id"):
@@ -362,7 +362,7 @@ class TestRotateKEK:
         _install_vault(monkeypatch)
         pid = uuid.uuid4()
         provider = _mock_provider(pid, {"client_secret_vault_id": "not-a-uuid"})
-        _sso_model_stub.SSOProvider = MagicMock()
+        monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
         session = _make_session_with_provider(provider)
         _uvc_stub.vault_rewrap_kek = AsyncMock()
 
@@ -375,7 +375,7 @@ class TestRotateKEK:
     @pytest.mark.asyncio
     async def test_rotate_kek_raises_when_provider_not_found(self, monkeypatch):
         _install_vault(monkeypatch)
-        _sso_model_stub.SSOProvider = MagicMock()
+        monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
         session = _make_session_with_provider(None)
 
         with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="not found"):
@@ -473,7 +473,7 @@ class TestRotateValue:
         await slm.module.set_secret(
             None, name, "old-secret", secret_type=_TYPE_SSO, actor="admin"
         )  # pragma: allowlist secret
-        _sso_model_stub.SSOProvider = MagicMock()
+        monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
         session = _make_session_with_provider(_mock_provider(pid, {}))
 
         with _rotation_stubs():
@@ -492,7 +492,7 @@ class TestRotateValue:
     @pytest.mark.asyncio
     async def test_rotate_value_raises_when_provider_not_found(self, monkeypatch):
         _install_vault(monkeypatch)
-        _sso_model_stub.SSOProvider = MagicMock()
+        monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
         session = _make_session_with_provider(None)
 
         with pytest.raises(_sso_rotation_mod.SSORotationError, match="not found"):

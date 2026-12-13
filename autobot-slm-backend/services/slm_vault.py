@@ -179,8 +179,8 @@ async def _scoped(db: AsyncSession | None) -> AsyncIterator[AsyncSession]:
         if db is not None:
             yield db
             return
-        # Local on purpose: services.database reads config.settings at import, and this module must stay importable
-        # (and testable) without it; the session is needed only when the caller passed none.
+        # Local on purpose: services.database builds its engine from config.settings at import, and the unit tests
+        # load this module by path with that module neither stubbed nor importable (needed only without a session).
         from services.database import db_service
 
         async with db_service.session() as session:

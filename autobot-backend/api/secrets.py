@@ -938,6 +938,13 @@ async def _rotate_secret(secret_id: str, request: SecretUpdateRequest, chat_id, 
     raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])  # recorded as not_found by the route
 
 
+async def _audit_update_attempt(secret_id: str, request, chat_id, owner_id: str, http_request: Request) -> None:
+    """The attempt row before a value or credentials are replaced (#20557: none is replaced without its record)."""
+    if request.value or request.credentials:
+        name = await attempted_secret_name(secret_id, request, chat_id, owner_id, secrets_manager.list_secrets)
+        await audit_secret_op("UPDATE", secret_id, http_request, "attempted", phase="before_write", name=name)
+
+
 @router.put("/{secret_id}", response_model=DataResponse[SecretCreatedData])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -955,19 +962,11 @@ async def update_secret(
     await check_rate_limit(http_request)
     owner_id = remember_actor(http_request, get_auth_middleware().get_user_from_request(http_request))
     try:
-        if request.value or request.credentials:  # #20557: no credential is replaced without its record
-            name = await attempted_secret_name(secret_id, request, chat_id, owner_id, secrets_manager.list_secrets)
-            await audit_secret_op("UPDATE", secret_id, http_request, "attempted", phase="before_write", name=name)
+        await _audit_update_attempt(secret_id, request, chat_id, owner_id, http_request)
         secret_data = await _rotate_secret(secret_id, request, chat_id, owner_id, http_request.headers)
         await audit_secret_op("UPDATE", secret_id, http_request, phase="completed", name=secret_name_of(secret_data))
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "success",
-                "message": "Secret updated successfully",
-                "secret": secret_data,
-            },
-        )
+        content = {"status": "success", "message": "Secret updated successfully", "secret": secret_data}
+        return JSONResponse(status_code=200, content=content)
     except PermissionError:
         await audit_secret_op("UPDATE", secret_id, http_request, "denied", reason="permission_denied")
         raise HTTPException(status_code=403, detail=REFUSAL_TEXT[403])
