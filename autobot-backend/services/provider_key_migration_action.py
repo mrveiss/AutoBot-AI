@@ -19,6 +19,8 @@ import os
 import uuid
 from typing import TYPE_CHECKING
 
+from sqlalchemy.exc import IntegrityError
+
 from autobot_shared.logging_manager import get_logger
 from services.approval_execution import register_post_approval_action, verified_decider
 from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
@@ -54,15 +56,20 @@ async def migratable_names(session: "AsyncSession") -> list[str]:
 
 
 async def _migrate_one(session: "AsyncSession", name: str, actor: uuid.UUID) -> str:
-    """Store one env key in the vault; returns ``migrated``, ``skipped`` or ``failed`` (never a value)."""
+    """Store one env key in the vault; returns ``migrated``, ``skipped`` or ``failed`` (never a value).
+
+    Create-only: a name the vault holds, or one inserted concurrently (unique-constraint conflict), is skipped.
+    """
     value = os.environ.get(name, "")
     if not value or name not in VAULT_RESOLVED_CREDENTIAL_NAMES:
         return "skipped"
     try:
-        if await _find_system_secret_id(session, name) is not None:
+        if not await capture_provider_key(session, name=name, plaintext=value, created_by=actor, create_only=True):
             return "skipped"  # the vault wins: never overwrite what it holds
-        await capture_provider_key(session, name=name, plaintext=value, created_by=actor)
         await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return "skipped"  # another writer created the name first
     except Exception as exc:  # noqa: BLE001 -- one key's failure is that key's outcome, never the batch's
         logger.error("provider-key migration of one key failed: %s", type(exc).__name__)
         await session.rollback()
@@ -70,10 +77,15 @@ async def _migrate_one(session: "AsyncSession", name: str, actor: uuid.UUID) -> 
     return "migrated"
 
 
-async def _migrate_all(session: "AsyncSession", names: list[str], actor: uuid.UUID) -> dict[str, list[str]]:
+async def _migrate_all(
+    session: "AsyncSession", approval: "Approval", names: list[str], actor: uuid.UUID
+) -> dict[str, list[str]]:
     outcome: dict[str, list[str]] = {"migrated": [], "skipped": [], "failed": []}
     for name in names:
-        outcome[await _migrate_one(session, name, actor)].append(name)
+        result = await _migrate_one(session, name, actor)
+        outcome[result].append(name)
+        if result != "migrated":
+            await session.refresh(approval)  # a rollback expires the loaded approval; the outcome record reads it
     return outcome
 
 
@@ -91,7 +103,7 @@ async def execute_provider_key_migration(approval: "Approval", session: "AsyncSe
             approval, session, False, "no verified human decider to attribute the vault write to; nothing was changed"
         )
         return
-    outcome = await _migrate_all(session, [n for n in names if n in VAULT_RESOLVED_CREDENTIAL_NAMES], actor)
+    outcome = await _migrate_all(session, approval, [n for n in names if n in VAULT_RESOLVED_CREDENTIAL_NAMES], actor)
     await _record(approval, session, not outcome["failed"], _describe(outcome))
 
 

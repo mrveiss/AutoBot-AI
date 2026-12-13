@@ -144,6 +144,16 @@ async def consume_quota(
         return None
 
 
+async def _refund_reservation(spent: Dict[str, str]) -> None:
+    """Give back the counter units a refused request reserved (best effort, like the quota itself: fail-open)."""
+    try:
+        redis = await get_async_redis_client(database="main")
+        for key in spent.values() if redis else ():
+            await redis.decr(key)
+    except Exception as exc:
+        logger.warning("threat-intel quota: refund failed (%s)", type(exc).__name__)
+
+
 def _exhausted(provider: str, period: str) -> Dict[str, Any]:
     logger.warning("threat-intel: %s %s quota exhausted; not calling out", provider, period)
     return _blocked(f"{provider} {_PERIOD_LABEL[period]} quota exhausted", "quota_exhausted")
@@ -172,6 +182,7 @@ async def acquire_provider_slot(limiter: Any, rl_key: str, provider: str, per_mi
     now = _period_stamp(provider)
     changed = frozenset(period for period, key in spent.items() if now.get(period) != key)
     if changed and (period := await consume_quota(provider, changed)):
+        await _refund_reservation(spent)  # nothing is sent, so the first reservation is returned too
         return _exhausted(provider, period)
     return None
 

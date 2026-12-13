@@ -91,4 +91,10 @@ async def propose_provider_key_migration(
         current_user=current_user,
         resource=RESOURCE,
     )
-    return KeyMigrationResponse(approval_id=str(approval.id), status=approval.status, action=KEY_MIGRATION, names=names)
+    # The returned proposal may be an older pending one: report the names IT will migrate, not today's scan.
+    return KeyMigrationResponse(
+        approval_id=str(approval.id),
+        status=approval.status,
+        action=KEY_MIGRATION,
+        names=list(approval.context[NAMES_KEY]),
+    )
