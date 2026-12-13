@@ -63,7 +63,8 @@ def test_the_run_name_and_concurrency_follow_the_dispatch_convention() -> None:
 
 def _is_hosted(job: Mapping[str, Any]) -> bool:
     """A job on a literal GitHub-hosted runner: no reusable workflow routing its own, no list, no expression."""
-    return "uses" not in job and job.get("runs-on") in _HOSTED
+    runner = job.get("runs-on")
+    return "uses" not in job and isinstance(runner, str) and runner in _HOSTED
 
 
 def test_there_is_at_least_one_job_and_every_job_is_hosted() -> None:
