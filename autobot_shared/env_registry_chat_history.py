@@ -237,3 +237,17 @@ register_env_var(
         component="chat",
     )
 )
+
+# --- config registry Redis tier (#22450) ---
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONFIG_REGISTRY_REDIS_ACQUIRE_TIMEOUT_SECONDS",
+        type=float,
+        default=2.0,
+        description=(
+            "Deadline in seconds for the config registry to acquire its async Redis client. On timeout "
+            "it falls back to env/registry defaults instead of waiting out connection-pool retry delays."
+        ),
+        component="redis",
+    )
+)

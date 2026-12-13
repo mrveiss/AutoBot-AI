@@ -179,6 +179,14 @@ def test_the_report_for_another_company_matches_the_list_route_status():
     report.assert_not_called()
 
 
+def test_a_malformed_company_id_from_a_platform_admin_is_422_not_500():
+    """#21790: ``uuid.UUID`` on the raw query value raised ``ValueError`` -> HTTP 500."""
+    report = _report_mock()
+    resp = _violations(_client(role=None, platform_admin=True), "not-a-uuid")
+    assert resp.status_code == 422, resp.text
+    report.assert_not_called()
+
+
 # --- route order ----------------------------------------------------------------------------------
 
 

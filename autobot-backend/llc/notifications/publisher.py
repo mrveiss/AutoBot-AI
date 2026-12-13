@@ -4,8 +4,8 @@
 # Author: mrveiss
 """LLC WebSocket publisher (GH#8255).
 
-Publishes LLC events to WebSocket clients filtered by company_id using both
-the LiveEventManager (company:{id} channel) and the EventManager broadcast.
+Publishes LLC events to WebSocket clients filtered by company_id through the
+LiveEventManager ``company:{id}`` channel only (#22564).
 """
 
 from __future__ import annotations
@@ -19,11 +19,9 @@ from autobot_shared.time_utils import utc_timestamp
 logger = logging.getLogger(__name__)
 
 try:
-    from event_manager import get_event_manager
     from live_event_manager import get_live_event_manager
 except ImportError:
     get_live_event_manager = None  # type: ignore[assignment]
-    get_event_manager = None  # type: ignore[assignment]
 
 
 @dataclass
@@ -44,7 +42,10 @@ class LLCWebSocketPublisher:
     Uses the LiveEventManager channel ``company:{company_id}`` so only clients
     subscribed to that company receive the event (multi-tenant isolation).
 
-    Also fans out via EventManager for clients using the broadcast path.
+    Deliberately NOT published to ``EventManager``: its broadcast callbacks reach
+    every connected client regardless of company, and nothing consumes the
+    ``llc:*`` copy (no listener, and the chat-history persistence hook has no
+    formatter for these types) (#22564).
     Never raises — failures are logged but must not break the caller.
     """
 
@@ -72,10 +73,3 @@ class LLCWebSocketPublisher:
                 await get_live_event_manager().publish(channel, event_type, envelope)
         except Exception as exc:
             logger.warning("LLC publisher: LiveEventManager push failed: %s", exc)
-
-        try:
-            if get_event_manager is not None:
-                # EventManager uses publish(), not publish_event() (GH#8544)
-                await get_event_manager().publish(f"llc:{event_type}", envelope)
-        except Exception as exc:
-            logger.warning("LLC publisher: EventManager push failed: %s", exc)

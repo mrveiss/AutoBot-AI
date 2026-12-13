@@ -30,6 +30,11 @@ from config.manager import ConfigManager as ConfigManager
 # config/defaults.py, config/loader.py.
 
 
+@pytest.fixture(autouse=True)
+def _default_redis_port(default_redis_port):
+    """These tests answer for the defaults: the shared fixture drops the runner's ephemeral port (#22975)."""
+
+
 class TestConfigManager:
     """Test centralized configuration manager"""
 

@@ -39,7 +39,13 @@ def _session() -> AgentTerminalSession:
 
 
 async def _drain() -> None:
-    while pending_background_tasks():
+    """Wait for this test's own background tasks.
+
+    ``pending_background_tasks()`` is process-global: a task another test left pending on a closed loop never
+    finishes, so draining "everything" hangs whenever such a test ran earlier on the same worker.
+    """
+    loop = asyncio.get_running_loop()
+    while [t for t in pending_background_tasks() if t.get_loop() is loop]:
         await asyncio.sleep(0)
 
 

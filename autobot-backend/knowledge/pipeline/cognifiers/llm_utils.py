@@ -17,6 +17,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.pipeline.models.entity import Entity
+from llm_shared.admission import AdmissionPriority, is_admission_timeout
 
 logger = get_logger(__name__)
 
@@ -28,6 +29,28 @@ _R = TypeVar("_R")
 # chunk indices, which per-chunk fallback then has to recover (#11012).
 _BATCH_MAX_TOKENS_PER_CHUNK = env_int("AUTOBOT_COGNIFIER_BATCH_MAX_TOKENS_PER_CHUNK", 1024)
 _BATCH_MAX_TOKENS_CAP = env_int("AUTOBOT_COGNIFIER_BATCH_MAX_TOKENS_CAP", 8192)
+
+
+def response_failed(response: Any, *, what: str) -> bool:
+    """True (and logged at WARNING) when an LLM response carries an error (#21917).
+
+    Background callers run at ``AdmissionPriority.BACKGROUND``; an admission timeout comes back as
+    ``LLMResponse(content="", error=...)`` rather than raising, so each caller must treat it as the same
+    transient failure as a raised exception instead of parsing the empty content.
+    """
+    error = getattr(response, "error", None)
+    if not error:
+        return False
+    logger.warning("%s: LLM call returned an error response (transient): %s", what, error)
+    return True
+
+
+async def _extract_each(chunks: List[Any], extract_one: Callable[[Any], Awaitable[List[_R]]]) -> List[_R]:
+    """Run the per-chunk extractor over every chunk, in order."""
+    results: List[_R] = []
+    for chunk in chunks:
+        results.extend(await extract_one(chunk))
+    return results
 
 
 def parse_llm_json_response(
@@ -188,6 +211,45 @@ def parse_indexed_batch_response(content: str, n_chunks: int) -> Dict[int, List[
     return result
 
 
+def _batch_prompt(chunks: List[Any], template: str, max_chunk_chars: int, content_of: Callable, aux_of: Any) -> str:
+    """Fill the batch prompt template with the index-keyed chunk blocks."""
+    aux = [aux_of(c) for c in chunks] if aux_of is not None else None
+    blocks = build_indexed_chunk_blocks([content_of(c) for c in chunks], max_chunk_chars, aux=aux)
+    return template.format(chunks=blocks)
+
+
+async def _try_batch(
+    chunks: List[Any],
+    *,
+    llm: Any,
+    batch_prompt_template: str,
+    llm_type: str,
+    max_chunk_chars: int,
+    content_of: Callable[[Any], str],
+    aux_of: Callable[[Any], str] | None,
+) -> tuple[dict | None, bool]:
+    """One batched LLM call; returns ``(by_index, admission_timed_out)``.
+
+    ``by_index`` is None when the caller must fall back to per-chunk extraction.
+    """
+    try:
+        prompt = _batch_prompt(chunks, batch_prompt_template, max_chunk_chars, content_of, aux_of)
+        batch_max_tokens = min(_BATCH_MAX_TOKENS_PER_CHUNK * len(chunks), _BATCH_MAX_TOKENS_CAP)
+        response = await llm.chat(
+            [{"role": "user", "content": prompt}],
+            llm_type=llm_type,
+            structured_output=True,
+            max_tokens=batch_max_tokens,
+            priority=AdmissionPriority.BACKGROUND,
+        )
+        if response_failed(response, what="Batched extraction"):
+            return None, is_admission_timeout(response)
+        return parse_indexed_batch_response(response.content, len(chunks)), False
+    except Exception as exc:
+        logger.warning("Batched extraction failed (%s); falling back to per-chunk", exc)
+        return None, False
+
+
 async def batched_chunk_extract(
     chunks: List[Any],
     *,
@@ -242,24 +304,21 @@ async def batched_chunk_extract(
         for chunk in chunks:
             results.extend(await extract_one(chunk))
         return results
-    try:
-        aux = [aux_of(c) for c in chunks] if aux_of is not None else None
-        blocks = build_indexed_chunk_blocks([content_of(c) for c in chunks], max_chunk_chars, aux=aux)
-        prompt = batch_prompt_template.format(chunks=blocks)
-        batch_max_tokens = min(_BATCH_MAX_TOKENS_PER_CHUNK * len(chunks), _BATCH_MAX_TOKENS_CAP)
-        response = await llm.chat(
-            [{"role": "user", "content": prompt}],
-            llm_type=llm_type,
-            structured_output=True,
-            max_tokens=batch_max_tokens,
-        )
-        by_index = parse_indexed_batch_response(response.content, len(chunks))
-    except Exception as exc:
-        logger.warning("Batched extraction failed (%s); falling back to per-chunk", exc)
-        results: List[_R] = []
-        for chunk in chunks:
-            results.extend(await extract_one(chunk))
-        return results
+    by_index, admission_timeout = await _try_batch(
+        chunks,
+        llm=llm,
+        batch_prompt_template=batch_prompt_template,
+        llm_type=llm_type,
+        max_chunk_chars=max_chunk_chars,
+        content_of=content_of,
+        aux_of=aux_of,
+    )
+    if admission_timeout:
+        return []
+    if by_index is None:
+        # Fallback runs OUTSIDE the batch try/except so an error raised by a
+        # per-chunk extraction is not caught and re-run (#21917).
+        return await _extract_each(chunks, extract_one)
     items: List[_R] = []
     for i, chunk in enumerate(chunks):
         if i in by_index:

@@ -18,6 +18,7 @@ and Think Tool into a cohesive execution system.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import time
@@ -28,6 +29,7 @@ from agent_loop.belief_state import BeliefStateUpdater
 from agent_loop.pre_action_verifier import PreActionVerifier, VerifierResult, VerifierVerdict
 from agent_loop.slack_hook import get_slack_hook
 from agent_loop.think_tool import ThinkTool
+from agent_loop.timeouts import await_human, bounded_iteration, bounded_task, dispatch_tool_result
 from agent_loop.tool_output_spill import bind_task as _bind_spill_task
 from agent_loop.tool_output_spill import spill_results_async as _spill_results_async
 from agent_loop.types import (
@@ -387,6 +389,17 @@ class AgentLoop:
 
         return result
 
+    async def _plan_run_finalize(
+        self, task_description: str | None = None, initial_context: dict | None = None
+    ) -> dict:
+        """Plan (a new run only), run the main loop and finalise: what ``total_task_timeout_ms`` bounds (#17469).
+
+        Failure reporting and terminal cleanup stay outside that scope, in ``_run_teardown``.
+        """
+        if task_description is not None:
+            await self._create_task_plan(task_description, initial_context)
+        return await self._finalize_task(await self._execute_main_loop())
+
     async def run_task(
         self,
         task_description: str,
@@ -420,60 +433,59 @@ class AgentLoop:
 
         _task_start = time.monotonic()
 
+        async with self._run_teardown(task_id, task_description, _task_start):
+            try:
+                # Planning, the loop and finalisation share ONE total-task scope (#17469)
+                result = await bounded_task(self._plan_run_finalize(task_description, initial_context), self.config)
+
+                # Issue #4308: notify Slack on successful task completion
+                duration = time.monotonic() - _task_start
+                await slack.post_task_completion(
+                    task_id=task_id,
+                    task_title=task_description[:80],
+                    agent_name="AgentLoop",
+                    summary=(
+                        f"Completed {result.get('iterations', 0)} iteration(s), "
+                        f"{result.get('tools_executed', 0)} tool(s) executed."
+                    ),
+                    status="completed",
+                    duration_seconds=duration,
+                )
+                return result
+
+            except asyncio.CancelledError:
+                self._state = LoopState.CANCELLED
+                logger.warning("AgentLoop: Task %s cancelled", task_id)
+                raise
+
+            finally:
+                self._current_phase = LoopPhase.STANDBY
+
+    @contextlib.asynccontextmanager
+    async def _run_teardown(self, task_id: str, task_description: str, started: float):
+        """Terminal handling shared by run_task and resume_run: FAILED on error, then release the run.
+
+        The checkpoint (GH#11175) is cleared on every terminal path (success, failure, cancel); a hard
+        crash skips this, so its checkpoint survives for resume_run(). The spill binding (#13865) is
+        dropped too, so the next run in this asyncio context cannot read this run's artifacts.
+        """
         try:
-            # Issue #620: Use helper for plan creation
-            await self._create_task_plan(task_description, initial_context)
-
-            results = await self._execute_main_loop()
-
-            # Issue #620: Use helper for task finalization
-            result = await self._finalize_task(results)
-
-            # Issue #4308: notify Slack on successful task completion
-            duration = time.monotonic() - _task_start
-            await slack.post_task_completion(
-                task_id=task_id,
-                task_title=task_description[:80],
-                agent_name="AgentLoop",
-                summary=(
-                    f"Completed {result.get('iterations', 0)} iteration(s), "
-                    f"{result.get('tools_executed', 0)} tool(s) executed."
-                ),
-                status="completed",
-                duration_seconds=duration,
-            )
-            return result
-
-        except asyncio.CancelledError:
-            self._state = LoopState.CANCELLED
-            logger.warning("AgentLoop: Task %s cancelled", task_id)
-            raise
-
+            yield
         except Exception as e:
-            self._state = LoopState.FAILED
-            logger.error("AgentLoop: Task %s failed: %s", task_id, e)
-            # Issue #4308: notify Slack on task failure
-            duration = time.monotonic() - _task_start
-            await slack.post_task_completion(
-                task_id=task_id,
-                task_title=task_description[:80],
-                agent_name="AgentLoop",
-                summary=f"Task failed: {e}",
-                status="failed",
-                duration_seconds=duration,
-            )
+            await self._fail_task(task_id, task_description, started, e)
             raise
-
         finally:
-            self._current_phase = LoopPhase.STANDBY
-            # #13865: drop the spill run binding on every terminal path. Without
-            # this, a second run awaited in the same asyncio task inherits the
-            # previous run's binding and can read its artifacts.
             _bind_spill_task(None)
-            # GH#11175: clear the resume checkpoint on any terminal path
-            # (success/failure/cancel). A hard process crash skips finally, so its
-            # checkpoint survives for resume_run() — which is the intended behaviour.
             await self._clear_run_checkpoint(task_id)
+
+    async def _fail_task(self, task_id: str, task_description: str, started: float, error: Exception) -> None:
+        """Mark the run FAILED and notify Slack: the one failure path of run_task and resume_run."""
+        self._state = LoopState.FAILED
+        logger.error("AgentLoop: Task %s failed: %s", task_id, error)
+        # Issue #4308: notify Slack on task failure
+        await get_slack_hook().post_task_completion(
+            task_id, task_description[:80], "AgentLoop", f"Task failed: {error}", "failed", time.monotonic() - started
+        )
 
     async def resume_run(self, task_id: str) -> dict[str, Any]:
         """Resume a crashed/restarted run from its last persisted checkpoint (GH#11175).
@@ -497,17 +509,8 @@ class AgentLoop:
             self._iteration_count,
         )
 
-        try:
-            results = await self._execute_main_loop()
-            result = await self._finalize_task(results)
-            await self._clear_run_checkpoint(task_id)
-            return result
-        finally:
-            # #13865: same release as `run_task`. Without it a resumed run left
-            # its binding live, so the next run in this asyncio context
-            # inherited it and could read the resumed run's artifacts — the hole
-            # the run_task fix closes, reopened on the resume path.
-            _bind_spill_task(None)
+        async with self._run_teardown(task_id, self._current_context.description, time.monotonic()):
+            return await bounded_task(self._plan_run_finalize(), self.config)
 
     async def cancel(self) -> None:
         """Cancel the current task."""
@@ -768,7 +771,7 @@ class AgentLoop:
 
         with step_span(self._iteration_count, task_id=task_id):
             try:
-                result = await self._execute_iteration_phases(result)
+                result = await bounded_iteration(self._execute_iteration_phases(result), self.config)
             except Exception as e:
                 result.error = str(e)
                 result.should_continue = await self._handle_iteration_error(e)
@@ -972,13 +975,7 @@ class AgentLoop:
         results = {}
         for tool in tools:
             tool_name = tool.get("tool_name", "unknown")
-            try:
-                # This would integrate with actual tool dispatcher
-                result = await self._dispatch_tool(tool)
-                results[tool_name] = result
-            except Exception as e:
-                logger.error("Tool %s execution failed: %s", tool_name, e)
-                results[tool_name] = {"error": "Tool execution failed"}
+            results[tool_name] = await dispatch_tool_result(self._dispatch_tool(tool), self.config, tool_name)
 
         return results
 
@@ -1200,7 +1197,7 @@ class AgentLoop:
             return next(iter(done)).result()
 
         try:
-            answer = await asyncio.wait_for(_drain(), timeout=timeout)
+            answer = await await_human(asyncio.wait_for(_drain(), timeout=timeout))
         except asyncio.TimeoutError:
             if policy == "default":
                 answer = default_answer or ""
@@ -1213,7 +1210,7 @@ class AgentLoop:
                 re_ask_task_id = self._current_context.task_id if self._current_context else None
                 await self._emit_human_question(hq, re_ask_task_id, timeout)
                 try:
-                    answer = await asyncio.wait_for(_drain(), timeout=timeout)
+                    answer = await await_human(asyncio.wait_for(_drain(), timeout=timeout))
                 except asyncio.TimeoutError:
                     raise
             else:  # "abandon"
@@ -1836,10 +1833,7 @@ Duration: {self._current_context.get_duration_ms():.0f}ms{belief_summary}
             return False  # iterator exhausted without a match
 
         try:
-            return await asyncio.wait_for(
-                _await_response(),
-                timeout=self.config.approval_timeout_seconds,
-            )
+            return await await_human(asyncio.wait_for(_await_response(), timeout=self.config.approval_timeout_seconds))
         except asyncio.TimeoutError:
             logger.warning(
                 "AgentLoop: approval timed out for tool '%s' (approval_id=%s)",
