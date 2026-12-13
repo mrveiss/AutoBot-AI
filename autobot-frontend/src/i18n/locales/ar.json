@@ -1551,10 +1551,6 @@
       "refresh": "تحديث",
       "yes": "نعم",
       "no": "لا"
-    },
-    "threatSettings": {
-      "saving": "جارٍ الحفظ...",
-      "saveSettings": "حفظ الإعدادات"
     }
   },
   "vision": {

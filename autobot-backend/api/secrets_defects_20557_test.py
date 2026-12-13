@@ -217,7 +217,7 @@ def test_a_completed_rotate_records_its_outcome_after_the_intent(client_and_vaul
     assert client.put("/api/secrets/legacy-1", json={"value": "new"}).status_code == 200
 
     assert ops.await_args_list[0].kwargs["phase"] == "before_write"
-    assert _outcome(ops) == ("success", {"phase": "completed"})
+    assert _outcome(ops) == ("success", {"phase": "completed", "name": "same"})
 
 
 def test_best_effort_operations_still_survive_a_down_audit_store(real_audit, monkeypatch) -> None:

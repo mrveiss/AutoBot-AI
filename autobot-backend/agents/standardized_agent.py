@@ -14,6 +14,7 @@ This addresses the critical duplicate pattern identified in the codebase analysi
 """
 
 import asyncio
+import inspect
 import time
 from abc import abstractmethod
 from dataclasses import dataclass
@@ -302,7 +303,7 @@ class StandardizedAgent(BaseAgent):
 
     async def _call_handler_safely(self, handler_method: Callable, request: AgentRequest) -> Any:
         """Safely call the handler method with error handling"""
-        if asyncio.iscoroutinefunction(handler_method):
+        if inspect.iscoroutinefunction(handler_method):
             return await handler_method(request)
         else:
             return handler_method(request)
