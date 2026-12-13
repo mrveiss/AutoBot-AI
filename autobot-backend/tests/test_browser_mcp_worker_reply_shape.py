@@ -48,3 +48,13 @@ async def test_get_text_and_get_attribute_return_nested_payload():
         attr = await browser_mcp.get_attribute_mcp(BrowserGetAttributeRequest(selector="a", attribute="href"))
     assert text["text"] == "hi"
     assert attr["value"] == "v"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [{"success": True}, {"success": True, "result": "oops"}, {"result": ["x"]}])
+async def test_get_text_and_get_attribute_survive_a_missing_or_non_dict_result(reply):
+    with patch.object(browser_mcp, "send_to_browser_vm", AsyncMock(return_value=reply)):
+        text = await browser_mcp.get_text_mcp(BrowserGetTextRequest(selector="h1"))
+        attr = await browser_mcp.get_attribute_mcp(BrowserGetAttributeRequest(selector="a", attribute="href"))
+    assert text["text"] is None
+    assert attr["value"] is None

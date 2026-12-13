@@ -109,13 +109,10 @@ router = APIRouter(
     dependencies=[Depends(check_admin_permission)],
 )
 
-# URL admission lives in services/browser_url_guard.py (#15228). Re-exported
-# here because chat_workflow/browser_tool_handler.py imports these from this
-# module lazily, and several tests patch them at api.browser_mcp.<name>.
-#: The complete vocabulary of ``browser_vm.status`` on GET /mcp/status. The SLM
-#: frontend maps exactly this set (autobot-slm-frontend/src/utils/
-#: browserVmStatus.ts); tests/unit/api/test_browser_status_contract.py fails if
-#: either side changes without the other (#15228).
+# URL admission lives in services/browser_url_guard.py (#15228); re-exported: chat_workflow/browser_tool_handler.py
+# imports these lazily and several tests patch them at api.browser_mcp.<name>.
+#: Complete vocabulary of ``browser_vm.status`` on GET /mcp/status; the SLM frontend maps exactly this set
+#: (autobot-slm-frontend/src/utils/browserVmStatus.ts) and test_browser_status_contract.py pins both (#15228).
 BROWSER_VM_HEALTHY = "healthy"
 BROWSER_VM_DEGRADED = "degraded"
 BROWSER_VM_UNAVAILABLE = "unavailable"
@@ -127,10 +124,8 @@ is_url_allowed = _guard.is_url_allowed
 classify_url = _guard.classify_url
 BROWSER_VM_URL = ServiceURLs.BROWSER_SERVICE
 
-# #11539: the browser-worker keys one isolated BrowserContext per session_id
-# (cookies/localStorage/auth state never cross conversations). Every call
-# without an explicit session_id maps to this bucket, preserving prior
-# single-session behavior for a lone conversation.
+# #11539: the browser-worker keys one isolated BrowserContext per session_id (cookies/localStorage/auth never
+# cross conversations). A call without an explicit session_id maps to this bucket (prior single-session behavior).
 DEFAULT_BROWSER_SESSION_ID = "default"
 
 # Rate limiting: max requests per minute
@@ -139,6 +134,11 @@ RATE_LIMIT_WINDOW_SECONDS = env("AUTOBOT_MCP_BROWSER_RATE_WINDOW_S")  # register
 # One global Redis-backed count shared by every worker (#18087); fails open when Redis is down.
 _rate_limiter = RateLimiter("mcp:browser", log_label="mcp:browser")
 _RATE_LIMIT_KEY = "global"
+
+
+def _worker_payload(result: dict) -> dict:  # worker nests its payload under "result"; non-dict = none (#22142)
+    return r if isinstance(r := result.get("result"), dict) else {}
+
 
 # Blocked JavaScript patterns (security) - enhanced to prevent bypass vectors
 BLOCKED_JS_PATTERNS = [
@@ -823,7 +823,7 @@ async def screenshot_mcp(request: BrowserScreenshotRequest) -> Metadata:
         "action": "screenshot",
         "selector": request.selector,
         "full_page": request.full_page,
-        "base64_image": (result.get("result") or {}).get("image"),
+        "base64_image": _worker_payload(result).get("image"),
         "mime_type": "image/png",
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
@@ -922,7 +922,7 @@ async def get_text_mcp(request: BrowserGetTextRequest) -> Metadata:
         "success": True,
         "action": "get_text",
         "selector": request.selector,
-        "text": (result.get("result") or {}).get("text"),
+        "text": _worker_payload(result).get("text"),
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
 
@@ -952,7 +952,7 @@ async def get_attribute_mcp(request: BrowserGetAttributeRequest) -> Metadata:
         "action": "get_attribute",
         "selector": request.selector,
         "attribute": request.attribute,
-        "value": (result.get("result") or {}).get("value"),
+        "value": _worker_payload(result).get("value"),
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
 

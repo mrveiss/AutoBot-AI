@@ -221,4 +221,15 @@ describe('BrowserTool shows the page and follows history (#22142)', () => {
     expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('https://landed.test/prev')
     expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,WFla')
   })
+
+  it('leaves the address bar alone when the history reply url is not browsable', async () => {
+    const wrapper = await startWith('https://example.test/')
+    backendClient.post.mockReset()
+    backendClient.post.mockResolvedValue({ url: 'about:blank', screenshot: 'WFla' })
+    const title = en.tools.admin.browserTool.back
+    await wrapper.get(`button[title="${title}"]`).trigger('click')
+    await flushPromises()
+    expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('https://example.test/')
+    expect(goButton(wrapper).attributes('disabled')).toBeUndefined()
+  })
 })

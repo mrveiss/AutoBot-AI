@@ -128,7 +128,8 @@ async function takeScreenshot(): Promise<void> {
  * picture (`screenshot`), so the address bar follows history instead of keeping the typed text (#22142).
  */
 async function applyHistoryResult(data: Record<string, unknown>): Promise<void> {
-  if (typeof data.url === 'string' && data.url !== '') url.value = data.url
+  const landed = typeof data.url === 'string' ? parseBrowseUrl(data.url) : null
+  if (landed !== null) url.value = data.url as string
   if (typeof data.screenshot === 'string' && data.screenshot !== '') {
     screenshot.value = data.screenshot
     return
