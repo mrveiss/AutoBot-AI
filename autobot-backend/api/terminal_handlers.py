@@ -84,13 +84,15 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
         redis_client=None,
         owner: str | None = None,
         org_id: str | None = None,
+        principal_id: str | None = None,
     ):
-        """Initialize the handler; ``owner``/``org_id`` are the authenticated principal's (#23105)."""
+        """Initialize the handler; ``owner``/``org_id``/``principal_id`` are the authenticated principal's (#23105)."""
         self.websocket = websocket
         self.session_id = session_id
         self.conversation_id = conversation_id  # Link to chat session
         self.owner = owner
         self.org_id = org_id
+        self.principal_id = principal_id
         self.security_level = security_level
         self.enable_logging = security_level in LOGGING_SECURITY_LEVELS
         self.enable_workflow_control = True
@@ -129,20 +131,16 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
             return
         try:
             self.workspace_dir = await self._lease_workspace()
-            # Create PTY session with SimplePTY manager
             self.pty_process = simple_pty_manager.create_session(self.session_id, initial_cwd=self.workspace_dir)
-
-            if self.pty_process:
-                logger.info(f"PTY initialized successfully for session {self.session_id}")
-                # Output reader will be started when WebSocket is ready
-                self.pty_output_task = None
-            else:
-                logger.error("Failed to create PTY session %s", self.session_id)
-                self.pty_process = None
-
         except Exception as e:
             logger.error("Could not initialize PTY process: %s", e)
             self.pty_process = None
+        if not self.pty_process:  # no shell, so no use of the workspace: let go of it
+            logger.error("No PTY for session %s", self.session_id)
+            await self._release_workspace()
+            return
+        logger.info(f"PTY initialized successfully for session {self.session_id}")
+        self.pty_output_task = None  # the output reader starts when the WebSocket is ready
 
     async def _process_pty_event(self, event_type: str, content: str) -> bool:
         """

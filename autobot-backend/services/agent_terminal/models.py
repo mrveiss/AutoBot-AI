@@ -47,6 +47,7 @@ class AgentTerminalSession:
     # caller-supplied value), captured at creation -- it cannot be recovered
     # afterwards. None when undetermined; presence then reports UNKNOWN_TENANT.
     tenant_id: str | None = None
+    principal_id: str | None = None  # the creator's stable user id: keys a no-chat session's workspace (#23105)
     host: str = "main"  # Target host (main, frontend, npu-worker, etc.)
     state: AgentSessionState = AgentSessionState.AGENT_CONTROL
     created_at: float = field(default_factory=time.time)
@@ -272,6 +273,7 @@ class AgentTerminalSession:
             "agent_role": self.agent_role.value,
             "conversation_id": self.conversation_id,
             "tenant_id": self.tenant_id,  # #16975/#16978: lost on reload otherwise
+            "principal_id": self.principal_id,
             "host": self.host,
             "state": self.state.value,
             "created_at": self.created_at,

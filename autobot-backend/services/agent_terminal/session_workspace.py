@@ -13,21 +13,24 @@ company, no configured root, a root or directory overlapping the installation ro
 means nowhere to run: the command is refused with a reason, never started in the installation root.
 """
 
+import asyncio
 import uuid
 from pathlib import Path
 from typing import Any, Optional
 
 from sqlalchemy.exc import IntegrityError
 
+from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from constants.path_constants import PATH
 from llc.services.workspace_lease import (
+    LEASE_TTL_SECONDS,
     SESSION_RELEASE_REASON,
     WorkspaceCapacityExhausted,
     WorkspaceLeaseHeld,
     acquire_session_workspace,
-    release_for_owner,
+    release_holder,
 )
 from security.named_company import parse_uuid
 from security.session_owner_errors import SessionOwnerUnreadable
@@ -42,9 +45,14 @@ logger = get_logger(__name__)
 #: What a client is told when a refusal is a deployment matter (no root, overlap, escape, lease); the detail is logged.
 GENERIC_REFUSAL = "the session workspace is unavailable"
 
-#: owner -> the surfaces (agent terminal, terminal, overseer) now using that owner's workspace; the lease is released
-#: only when the last one closes. Per worker: a lease released while another worker still uses it is simply re-taken.
+#: How often a worker renews the lease of a workspace one of its shells is using, so an idle or long-running shell
+#: never lets it expire (and the sweep never proposes a live directory for disposal).
+HEARTBEAT_INTERVAL_S = env_int("LLC_WORKSPACE_HEARTBEAT_SECONDS", LEASE_TTL_SECONDS // 8)
+
+#: owner -> the surfaces on THIS worker using that owner's workspace: it drives the heartbeat. Whether the lease is
+#: released is decided by the holders recorded on the lease itself, which every worker shares.
 _holders: dict[str, set[str]] = {}
+_heartbeats: dict[str, "asyncio.Task[None]"] = {}
 
 
 class WorkspaceUnavailable(Exception):
@@ -62,9 +70,14 @@ def workspace_owner(conversation_id: str) -> str:
     return f"chat:{conversation_id}"
 
 
-def user_owner(username: str) -> str:
-    """The lease owner of an authenticated user's own workspace (a terminal opened with no chat)."""
-    return f"user:{username}"
+def user_owner(principal_id: str) -> str:
+    """The lease owner of a user's own workspace, keyed on the stable principal id: a username can be renamed."""
+    return f"user:{principal_id}"
+
+
+def owner_key(conversation_id: Optional[str], principal_id: Optional[str]) -> str:
+    """Whose workspace a session uses: its chat's, else its user's own."""
+    return workspace_owner(conversation_id) if conversation_id else user_owner(principal_id or "")
 
 
 def _outside_install_root(resolved: Path) -> Path:
@@ -94,9 +107,13 @@ def _session_directory(leased_path: str, root: Path) -> str:
     """The leased directory and its company directory, each checked for containment and then created at 0o700."""
     directory = Path(leased_path)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for level in (directory.parent, directory):
-        _contained(level, root)
-        level.mkdir(exist_ok=True, mode=0o700)
+    try:
+        for level in (directory.parent, directory):
+            _contained(level, root)
+            level.mkdir(exist_ok=True)
+            level.chmod(0o700)  # an existing directory keeps its mode, and mkdir's is subject to the umask
+    except OSError as exc:
+        raise _unavailable(f"the session workspace could not be prepared: {exc.__class__.__name__}") from None
     return str(_contained(directory, root))
 
 
@@ -126,13 +143,13 @@ async def require_chat_owner(chat_history_manager: Any, conversation_id: Optiona
         raise WorkspaceUnavailable("the chat could not be verified as yours")
 
 
-async def _take_lease(company: uuid.UUID, owner: str, root: Path):
+async def _take_lease(company: uuid.UUID, owner: str, root: Path, holder: str):
     """The owner's lease, taken or renewed. Two first acquires racing hit the live-path unique index (migration
     097) on one insert; that one retries, and then renews the lease the other took."""
     for attempt in (1, 2):
         try:
             async with get_async_session_factory()() as db:
-                lease = await acquire_session_workspace(db, company_id=company, owner=owner, root=root)
+                lease = await acquire_session_workspace(db, company_id=company, owner=owner, root=root, holder=holder)
                 await db.commit()
             return lease
         except WorkspaceLeaseHeld:
@@ -144,11 +161,26 @@ async def _take_lease(company: uuid.UUID, owner: str, root: Path):
     raise _unavailable(f"the session workspace of {owner} could not be leased")
 
 
+async def _beat(owner: str, company: uuid.UUID, root: Path) -> None:
+    """Renew *owner*'s lease on a timer for as long as a shell of this worker uses the workspace."""
+    while _holders.get(owner):
+        await asyncio.sleep(HEARTBEAT_INTERVAL_S)
+        holders = _holders.get(owner)
+        if not holders:
+            return
+        try:
+            await _take_lease(company, owner, root, next(iter(holders)))
+        except WorkspaceUnavailable:
+            logger.exception("Could not renew the workspace lease of %s; the next beat retries", owner)
+
+
 async def _leased_directory(company: uuid.UUID, owner: str, holder: str) -> str:
     root = _workspaces_root()
-    lease = await _take_lease(company, owner, root)
+    lease = await _take_lease(company, owner, root, holder)
     directory = _session_directory(lease.path, root)
     _holders.setdefault(owner, set()).add(holder)
+    if owner not in _heartbeats:
+        _heartbeats[owner] = asyncio.create_task(_beat(owner, company, root))
     return directory
 
 
@@ -161,12 +193,26 @@ async def conversation_workspace(
     return await _leased_directory(company, workspace_owner(conversation_id), holder)
 
 
-async def user_workspace(caller: Optional[str], org_id: Any, holder: str) -> str:
-    """The authenticated user's own leased workspace, for a terminal opened with no chat (never a client field)."""
+async def user_workspace(principal_id: Optional[str], org_id: Any, holder: str) -> str:
+    """The authenticated user's own leased workspace, for a session with no chat (ids from the principal only)."""
     company = parse_uuid(org_id)
-    if not caller or company is None:
-        raise WorkspaceUnavailable("the terminal has no authenticated user and organization, so no workspace")
-    return await _leased_directory(company, user_owner(caller), holder)
+    if not principal_id or company is None:
+        raise WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
+    return await _leased_directory(company, user_owner(str(principal_id)), holder)
+
+
+async def session_workspace_dir(
+    chat_history_manager: Any,
+    conversation_id: Optional[str],
+    caller: Optional[str],
+    principal_id: Optional[str],
+    org_id: Any,
+    holder: str,
+) -> str:
+    """A session's workspace: its chat's (the caller must own it), else the authenticated user's own."""
+    if conversation_id:
+        return await conversation_workspace(chat_history_manager, conversation_id, caller, holder)
+    return await user_workspace(principal_id, org_id, holder)
 
 
 def shell_in_workspace(pty_session_id: str, workspace_dir: str, manager: Any = None) -> Any:
@@ -189,35 +235,47 @@ async def shell_for_chat(
     manager: Any, chat_history_manager: Any, conversation_id: str, caller: Optional[str], pty_session_id: str
 ) -> Any:
     """The chat's shell in its leased workspace; ``WorkspaceUnavailable`` if the caller or chat has none."""
-    workspace_dir = await conversation_workspace(
-        chat_history_manager, conversation_id, caller, f"shell:{pty_session_id}"
-    )
+    holder = f"shell:{pty_session_id}"
+    workspace_dir = await conversation_workspace(chat_history_manager, conversation_id, caller, holder)
     pty = shell_in_workspace(pty_session_id, workspace_dir, manager)
     if pty is None:
+        await release_workspace(workspace_owner(conversation_id), holder)
         raise _unavailable("the shell could not be started in the session workspace")
     return pty
 
 
 async def release_workspace(owner: str, holder: str) -> None:
-    """*holder* is done with *owner*'s workspace; the lease is handed back once no holder here is left (#16818)."""
+    """*holder* is done with *owner*'s workspace. The lease is released only when no holder on any worker is left."""
     users = _holders.get(owner, set())
     users.discard(holder)
-    if users:
-        return
-    _holders.pop(owner, None)
+    if not users:
+        _holders.pop(owner, None)
+        beat = _heartbeats.pop(owner, None)
+        if beat:
+            beat.cancel()
     async with get_async_session_factory()() as db:
-        await release_for_owner(db, owner, SESSION_RELEASE_REASON)
+        await release_holder(db, owner, holder, SESSION_RELEASE_REASON)
         await db.commit()
 
 
 async def stamp_workspace(
-    chat_history_manager: Any, conversation_id: Optional[str], caller: Optional[str], holder: str, metadata: dict
+    chat_history_manager: Any,
+    conversation_id: Optional[str],
+    ids: tuple,
+    holder: str,
+    metadata: dict,
 ) -> Optional[str]:
-    """Resolve the workspace into *metadata* (server-set: any caller-supplied value is overwritten); None if refused."""
+    """Resolve the workspace into *metadata* (server-set: any caller-supplied value is overwritten); None if refused.
+
+    ``ids`` is the authenticated ``(caller, principal id, organization id)``.
+    """
+    caller, principal_id, org_id = ids
     metadata.pop(WORKSPACE_KEY, None)
     metadata.pop(REFUSAL_KEY, None)
     try:
-        metadata[WORKSPACE_KEY] = await conversation_workspace(chat_history_manager, conversation_id, caller, holder)
+        metadata[WORKSPACE_KEY] = await session_workspace_dir(
+            chat_history_manager, conversation_id, caller, principal_id, org_id, holder
+        )
     except WorkspaceUnavailable as exc:
         metadata[REFUSAL_KEY] = f"command not run: {exc}"
         logger.warning("Agent command workspace refused: %s", exc)

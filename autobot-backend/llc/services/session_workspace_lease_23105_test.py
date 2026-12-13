@@ -32,6 +32,7 @@ def _lease(owner, path, **kw) -> LLCWorkspaceLease:
         "expires_at": NOW + timedelta(minutes=5),
         "released_at": None,
         "release_reason": None,
+        "holders": [],
     }
     base.update(kw)
     return LLCWorkspaceLease(**base)
@@ -54,7 +55,9 @@ async def test_a_session_takes_its_own_lease_on_its_own_directory(monkeypatch):
     acquire = AsyncMock(return_value=taken)
     monkeypatch.setattr(svc, "acquire_lease", acquire)
 
-    got = await svc.acquire_session_workspace(object(), company_id=COMPANY, owner="chat:a", root=ROOT, now=NOW)
+    got = await svc.acquire_session_workspace(
+        object(), company_id=COMPANY, owner="chat:a", root=ROOT, holder="agent:s-1", now=NOW
+    )
 
     assert got is taken
     kwargs = acquire.await_args.kwargs
@@ -70,7 +73,9 @@ async def test_a_session_renews_the_lease_it_already_holds_instead_of_taking_ano
     acquire = AsyncMock()
     monkeypatch.setattr(svc, "acquire_lease", acquire)
 
-    got = await svc.acquire_session_workspace(object(), company_id=COMPANY, owner="chat:a", root=ROOT, now=NOW)
+    got = await svc.acquire_session_workspace(
+        object(), company_id=COMPANY, owner="chat:a", root=ROOT, holder="agent:s-1", now=NOW
+    )
 
     assert got is mine and mine.expires_at == NOW + timedelta(seconds=svc.LEASE_TTL_SECONDS)
     acquire.assert_not_awaited()
@@ -83,18 +88,38 @@ async def test_another_holders_live_lease_is_never_borrowed(monkeypatch):
     monkeypatch.setattr(svc, "acquire_lease", AsyncMock(side_effect=svc.WorkspaceLeaseHeld(path)))
 
     with pytest.raises(svc.WorkspaceLeaseHeld):
-        await svc.acquire_session_workspace(object(), company_id=COMPANY, owner="chat:a", root=ROOT, now=NOW)
+        await svc.acquire_session_workspace(
+            object(), company_id=COMPANY, owner="chat:a", root=ROOT, holder="agent:s-1", now=NOW
+        )
 
 
 @pytest.mark.asyncio
-async def test_closing_the_session_releases_its_lease_with_the_session_reason():
-    mine = _lease("chat:a", "/ws-root/x")
-    db = FakeAsyncSession(results=[FakeResult([mine])], default_result=FakeResult([]))
+async def test_the_lease_is_released_only_when_the_last_holder_on_any_worker_lets_go():
+    mine = _lease("chat:a", "/ws-root/x", holders=["agent:s-1", "terminal:t-1", "overseer:s-1"])
+    db = FakeAsyncSession(results=[FakeResult([mine])] * 3, default_result=FakeResult([]))
 
-    released = await svc.release_for_owner(db, "chat:a", svc.SESSION_RELEASE_REASON, now=NOW)
+    assert await svc.release_holder(db, "chat:a", "agent:s-1", svc.SESSION_RELEASE_REASON, now=NOW) == []
+    assert await svc.release_holder(db, "chat:a", "overseer:s-1", svc.SESSION_RELEASE_REASON, now=NOW) == []
+    assert mine.released_at is None and mine.holders == ["terminal:t-1"]
 
-    assert released == [mine] and mine.released_at == NOW
-    assert mine.release_reason == svc.SESSION_RELEASE_REASON
+    assert await svc.release_holder(db, "chat:a", "terminal:t-1", svc.SESSION_RELEASE_REASON, now=NOW) == [mine]
+    assert mine.released_at == NOW and mine.release_reason == svc.SESSION_RELEASE_REASON
+
+
+@pytest.mark.asyncio
+async def test_acquiring_records_the_holder_on_the_lease_under_the_row_lock(monkeypatch):
+    path = svc.session_workspace_path(ROOT, COMPANY, "chat:a")
+    mine = _lease("chat:a", path, holders=["agent:s-1"])
+    lookup = AsyncMock(return_value=mine)
+    monkeypatch.setattr(svc, "lease_for_path", lookup)
+
+    for _ in range(2):
+        await svc.acquire_session_workspace(
+            object(), company_id=COMPANY, owner="chat:a", root=ROOT, holder="terminal:t-1"
+        )
+
+    assert mine.holders == ["agent:s-1", "terminal:t-1"], "recorded once, however often it renews"
+    assert lookup.await_args.kwargs == {"lock": True}
 
 
 # --- the chat pool and the run pool are independent ---------------------------------------------------------------

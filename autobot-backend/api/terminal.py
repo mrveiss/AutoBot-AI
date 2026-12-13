@@ -236,7 +236,8 @@ async def create_terminal_session(
         "session_id": session_id,
         "user_id": request.user_id,
         "owner": owner,
-        "org_id": current_user.get("org_id"),  # the authenticated principal's, for a terminal with no chat (#23105)
+        "org_id": current_user.get("org_id"),  # the authenticated principal's ids, for a terminal with no chat (#23105)
+        "principal_id": build_owner_metadata(current_user).get("user_id"),
         "conversation_id": (request.conversation_id),  # For linking chat to terminal logging
         "chat_id": request.chat_id,  # For chat-scoped SSH keys (Issue #211)
         "security_level": request.security_level,

@@ -135,18 +135,14 @@ async def live_lease_count(
     return int((await session.execute(query)).scalar_one())
 
 
-async def lease_for_path(session: AsyncSession, path: str) -> Optional[LLCWorkspaceLease]:
-    """The lease currently held on *path*, or None.
+async def lease_for_path(session: AsyncSession, path: str, lock: bool = False) -> Optional[LLCWorkspaceLease]:
+    """The lease currently held on *path*, or None; ``lock`` takes the row lock, so a holder change cannot interleave.
 
     Only unreleased rows: a released lease is history, and treating history as a
     holder is what would make a path un-leasable for ever.
     """
-    result = await session.execute(
-        select(LLCWorkspaceLease).where(
-            LLCWorkspaceLease.path == path,
-            LLCWorkspaceLease.released_at.is_(None),
-        )
-    )
+    query = select(LLCWorkspaceLease).where(LLCWorkspaceLease.path == path, LLCWorkspaceLease.released_at.is_(None))
+    result = await session.execute(query.with_for_update() if lock else query)
     return result.scalars().first()
 
 
@@ -166,34 +162,55 @@ def session_workspace_path(root: Path, company_id: UUID, owner: str) -> str:
 
 
 async def acquire_session_workspace(
-    session: AsyncSession, *, company_id: UUID, owner: str, root: Path, now: Optional[datetime] = None
+    session: AsyncSession,
+    *,
+    company_id: UUID,
+    owner: str,
+    root: Path,
+    holder: str,
+    now: Optional[datetime] = None,
 ) -> LLCWorkspaceLease:
     """The session's OWN lease on its workspace directory: taken once, then renewed for as long as it is used (#23105).
 
     ``acquire_lease`` does the taking, so capacity and the live-path rule apply unchanged. A path held live by
     anyone else raises ``WorkspaceLeaseHeld``: another run's lease is never borrowed. A lease this owner already
     holds is renewed, not re-taken. It carries no heartbeat run (the column is optional): a chat is not a run.
+    *holder* is recorded on the lease in the same transaction, under the row lock, so a close elsewhere cannot
+    release the lease between the renewal and the record.
     """
     path = session_workspace_path(root, company_id, owner)
-    held = await lease_for_path(session, path)
+    held = await lease_for_path(session, path, lock=True)
     moment = _now(now)
     if held is not None and held.owner == owner and held.is_live(moment):
         held.expires_at = moment + timedelta(seconds=LEASE_TTL_SECONDS)
-        return held
-    return await acquire_lease(session, company_id=company_id, path=path, owner=owner, purpose=SESSION_PURPOSE, now=now)
+        lease = held
+    else:
+        lease = await acquire_lease(
+            session, company_id=company_id, path=path, owner=owner, purpose=SESSION_PURPOSE, now=now
+        )
+    if holder not in (lease.holders or []):
+        lease.holders = [*(lease.holders or []), holder]
+    return lease
 
 
-async def release_for_owner(
-    session: AsyncSession, owner: str, reason: str, now: Optional[datetime] = None
+async def release_holder(
+    session: AsyncSession, owner: str, holder: str, reason: str, now: Optional[datetime] = None
 ) -> list[LLCWorkspaceLease]:
-    """Release every live lease *owner* holds (a closed chat session's workspace)."""
+    """*holder* has let go of *owner*'s workspace; the lease is released only when no holder, on any worker, is left.
+
+    Under the row lock, so two closes cannot each see the other still holding it and both keep the lease.
+    """
     result = await session.execute(
-        select(LLCWorkspaceLease).where(LLCWorkspaceLease.owner == owner, LLCWorkspaceLease.released_at.is_(None))
+        select(LLCWorkspaceLease)
+        .where(LLCWorkspaceLease.owner == owner, LLCWorkspaceLease.released_at.is_(None))
+        .with_for_update()
     )
-    leases = list(result.scalars().all())
-    for lease in leases:
-        release_lease(lease, reason, now=now)
-    return leases
+    released = []
+    for lease in result.scalars().all():
+        lease.holders = [h for h in (lease.holders or []) if h != holder]
+        if not lease.holders:
+            released.append(release_lease(lease, reason, now=now))
+    return released
 
 
 async def acquire_lease(
@@ -321,7 +338,7 @@ __all__ = [
     "is_session_owner",
     "SESSION_RELEASE_REASON",
     "acquire_session_workspace",
-    "release_for_owner",
+    "release_holder",
     "session_workspace_path",
     "expired_lease_select",
     "lease_for_path",

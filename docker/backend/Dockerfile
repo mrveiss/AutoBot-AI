@@ -152,7 +152,9 @@ COPY docker/backend/entrypoint.sh /app/entrypoint.sh
 
 # Create required directories (including /opt/autobot for model storage)
 RUN mkdir -p /app/data /app/logs /app/huggingface /app/autobot-backend/data /opt/autobot/data \
-    && chown -R autobot:autobot /app /opt/autobot
+    # #23105: the session workspaces root, outside the app root, so a fresh volume inherits the service user
+    && mkdir -p -m 0700 /var/lib/autobot-workspaces \
+    && chown -R autobot:autobot /app /opt/autobot /var/lib/autobot-workspaces
 
 # Symlink for legacy import compatibility (database only)
 RUN ln -s /app/autobot-backend/database /app/database

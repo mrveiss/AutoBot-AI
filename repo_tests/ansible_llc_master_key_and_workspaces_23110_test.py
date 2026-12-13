@@ -87,3 +87,43 @@ def test_the_workspaces_root_is_set_outside_the_install_root_and_created_by_inst
         "playbooks/deploy-backend-env.yml",
     ):
         assert "ensure_workspaces_dir.yml" in _text(relative), f"{relative} does not create the workspaces root"
+
+
+def test_a_conflicting_operator_and_backend_env_master_key_stops_the_run_without_logging_either() -> None:
+    text = _text("roles/slm_manager/tasks/llc_secret_master_key.yml")
+    compare = text[text.index('name: "SLM | Compare the operator') : text.index('name: "SLM | Refuse two different')]
+    assert "no_log: true" in compare and "_llc_key_operator != _llc_key_backend_env" in compare
+    assert "ansible.builtin.fail" in text[text.index('name: "SLM | Refuse two different') :]
+
+
+# --- docker: the same two provisioning gaps ---------------------------------------------------------------------
+
+_DOCKER = repo_root() / "docker"
+
+
+def _docker(name: str) -> str:
+    path = _DOCKER / name
+    assert path.is_file(), f"{path} is missing -- this guard would otherwise pass vacuously"
+    return path.read_text(encoding="utf-8")
+
+
+def test_docker_generates_the_master_key_once_and_never_overwrites_it() -> None:
+    assert "ensure_secret LLC_SECRET_MASTER_KEY b64_32" in _docker("generate-secrets.sh")
+    assert 'grep -q "^${key}="' in _docker("generate-secrets.sh"), "ensure_secret keeps an existing value"
+    assert "ensure_key _GEN_LLC_SECRET_MASTER_KEY gen_b64_32" in _docker("secrets-init.sh")
+    assert 'grep -q "^${key}="' in _docker("secrets-init.sh"), "ensure_key reuses an existing value"
+
+
+def test_docker_exports_the_master_key_to_the_backend_with_an_operator_value_winning() -> None:
+    text = _docker("with-secrets.sh")
+    assert '"${LLC_SECRET_MASTER_KEY:=${_GEN_LLC_SECRET_MASTER_KEY:-}}"' in text
+    assert "LLC_SECRET_MASTER_KEY AUTOBOT_PROMETHEUS_SCRAPE_TOKEN" in text, "exported with the other secrets"
+
+
+def test_docker_compose_gives_backend_and_worker_a_workspaces_volume_outside_the_app_root() -> None:
+    compose = (repo_root() / "docker-compose.yml").read_text(encoding="utf-8")
+    assert compose.count("AUTOBOT_WORKSPACES_DIR=${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}") == 2
+    assert compose.count("backend_workspaces:/var/lib/autobot-workspaces") == 2
+    assert "\n  backend_workspaces:\n" in compose, "the named volume is declared"
+    dockerfile = _docker("backend/Dockerfile")
+    assert "mkdir -p -m 0700 /var/lib/autobot-workspaces" in dockerfile and "/var/lib/autobot-workspaces" in dockerfile

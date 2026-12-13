@@ -30,7 +30,11 @@ import api.agent_terminal_access as access
 from constants.error_constants import ERR_SESSION_NOT_FOUND
 from security.session_owner_errors import SessionOwnerUnreadable
 from security.session_ownership import SessionOwnershipValidator
-from services.agent_terminal.conversation_owner import ConversationNotOwnedError
+from services.agent_terminal.conversation_owner import (
+    ConversationNotOwnedError,
+    conversation_owner,
+    verified_conversation_owner,
+)
 from services.agent_terminal.session_manager import SessionManager
 from services.command_approval_manager import AgentRole
 
@@ -204,7 +208,6 @@ async def test_a_grant_on_a_readable_unowned_conversation_still_binds(monkeypatc
 @pytest.mark.asyncio
 async def test_a_missing_manager_with_a_matching_grant_is_refused(monkeypatch):
     """#22605: no manager means no durable owner to read, so the Redis grant is not consulted."""
-    from services.agent_terminal.conversation_owner import verified_conversation_owner
 
     await _grant(monkeypatch, "conv-unowned", "mallory")
 
@@ -214,7 +217,6 @@ async def test_a_missing_manager_with_a_matching_grant_is_refused(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_present_manager_with_the_durable_owner_is_allowed():
-    from services.agent_terminal.conversation_owner import verified_conversation_owner
 
     assert await verified_conversation_owner(_ChatHistory(), "conv-alice") == "alice"
 
@@ -239,7 +241,6 @@ async def test_the_gate_refuses_when_no_manager_is_present(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_missing_manager_leaves_the_implicit_owner_none_despite_a_grant(monkeypatch):
     """#22664: conversation_owner does not fall back to the Redis grant without a manager."""
-    from services.agent_terminal.conversation_owner import conversation_owner
 
     await _grant(monkeypatch, "conv-unowned", "mallory")
 
@@ -249,7 +250,6 @@ async def test_a_missing_manager_leaves_the_implicit_owner_none_despite_a_grant(
 @pytest.mark.asyncio
 async def test_a_present_manager_still_falls_back_to_the_grant_for_an_unowned_conversation(monkeypatch):
     """#22664 control: a readable but unowned conversation still resolves to the gate's grant (#17053)."""
-    from services.agent_terminal.conversation_owner import conversation_owner
 
     await _grant(monkeypatch, "conv-unowned", "mallory")
 

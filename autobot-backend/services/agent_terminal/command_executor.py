@@ -39,7 +39,13 @@ from services.pty_command import (  # noqa: F401
 from type_defs.common import Metadata
 
 from .models import REFUSAL_KEY, WORKSPACE_KEY, AgentTerminalSession
-from .session_workspace import WorkspaceUnavailable, conversation_workspace, shell_in_workspace
+from .session_workspace import (
+    WorkspaceUnavailable,
+    owner_key,
+    release_workspace,
+    session_workspace_dir,
+    shell_in_workspace,
+)
 from .utils import is_interactive_command
 
 logger = get_logger(__name__)
@@ -173,8 +179,13 @@ class CommandExecutor:
             logger.warning("No PTY session ID available for writing")
             return None
         try:
-            workspace_dir = await conversation_workspace(
-                self.chat_history_manager, session.conversation_id, session.owner, f"agent:{session.session_id}"
+            workspace_dir = await session_workspace_dir(
+                self.chat_history_manager,
+                session.conversation_id,
+                session.owner,
+                session.principal_id,
+                session.tenant_id,
+                f"agent:{session.session_id}",
             )
         except WorkspaceUnavailable as exc:
             session.metadata[REFUSAL_KEY] = f"command not run: {exc}"
@@ -185,6 +196,9 @@ class CommandExecutor:
         pty = shell_in_workspace(session.pty_session_id, workspace_dir)
         if pty is None:
             logger.error("Failed to create PTY session %s", session.pty_session_id)
+            await release_workspace(
+                owner_key(session.conversation_id, session.principal_id), f"agent:{session.session_id}"
+            )
         return pty
 
     def _write_to_pty(self, session: AgentTerminalSession, text: str) -> bool:

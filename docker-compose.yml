@@ -294,6 +294,7 @@ services:
       - docker/.env.docker
     volumes:
       - backend_data:/app/data
+      - backend_workspaces:/var/lib/autobot-workspaces
       - huggingface_cache:/app/huggingface  # #19869: the model cache survives a recreated container
       - backend_logs:${AUTOBOT_LOGS_DIR:-/app/logs}
       - autobot_secrets:/secrets:ro
@@ -313,6 +314,8 @@ services:
       # volume's mount point makes canonical == legacy for this service, so
       # the migration correctly no-ops instead of relocating anything.
       - AUTOBOT_DATA_DIR=${AUTOBOT_DATA_DIR:-/app/data}
+      # #23105: per-session workspaces for chat and terminal commands, on a volume outside the app root.
+      - AUTOBOT_WORKSPACES_DIR=${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}
       # #18293: the retired chat-transcript store (read-only legacy), where its old writer put
       # it -- data/conversation_transcripts under the image WORKDIR (/app). Pinned, not inferred.
       - AUTOBOT_LEGACY_TRANSCRIPTS_DIR=${AUTOBOT_LEGACY_TRANSCRIPTS_DIR:-/app/data/conversation_transcripts}
@@ -461,6 +464,7 @@ services:
       - docker/.env.docker
     volumes:
       - backend_data:/app/data
+      - backend_workspaces:/var/lib/autobot-workspaces
       - huggingface_cache:/app/huggingface  # #19869: the model cache survives a recreated container
       - backend_logs:${AUTOBOT_LOGS_DIR:-/app/logs}
       - autobot_secrets:/secrets:ro
@@ -474,6 +478,8 @@ services:
       # (see autobot-backend's AUTOBOT_DATA_DIR comment above for the full
       # data-loss mechanism this closes).
       - AUTOBOT_DATA_DIR=${AUTOBOT_DATA_DIR:-/app/data}
+      # #23105: per-session workspaces for chat and terminal commands, on a volume outside the app root.
+      - AUTOBOT_WORKSPACES_DIR=${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}
       # No AI Stack VM ships with compose — disable the poll to stop the per-boot
       # connection-error warning flood (#9782). Set to true if you run an AI Stack.
       - AUTOBOT_AI_STACK_ENABLED=${AUTOBOT_AI_STACK_ENABLED:-false}
@@ -1045,6 +1051,7 @@ volumes:
   redis_data:
   chroma_data:
   backend_data:
+  backend_workspaces:
   backend_logs:
   huggingface_cache:
   slm_data:

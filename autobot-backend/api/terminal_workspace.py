@@ -12,12 +12,10 @@ from autobot_shared.logging_manager import get_logger
 from llc.services.workspace_lease import LEASE_TTL_SECONDS
 from services.agent_terminal.session_workspace import (
     WorkspaceUnavailable,
-    conversation_workspace,
+    owner_key,
     release_workspace,
     require_chat_owner,
-    user_owner,
-    user_workspace,
-    workspace_owner,
+    session_workspace_dir,
 )
 from utils.chat_utils import get_chat_history_manager
 
@@ -25,7 +23,7 @@ logger = get_logger(__name__)
 
 #: Messages that use the shell, so renew its workspace lease; renewal runs at most once per interval.
 WORKSPACE_USING_MESSAGES = frozenset({"input", "terminal_stdin"})
-WORKSPACE_RENEW_INTERVAL_S = LEASE_TTL_SECONDS // 8
+WORKSPACE_RENEW_INTERVAL_S = LEASE_TTL_SECONDS // 8  # the worker's heartbeat keeps a live shell's lease between inputs
 
 
 async def require_terminal_chat_owner(http_request: Request, conversation_id: str | None, owner: str | None) -> None:
@@ -41,7 +39,7 @@ async def require_terminal_chat_owner(http_request: Request, conversation_id: st
 
 def terminal_principal(config: dict) -> dict:
     """The constructor arguments naming the authenticated principal a session was created for (#23105)."""
-    return {"owner": config.get("owner"), "org_id": config.get("org_id")}
+    return {"owner": config.get("owner"), "org_id": config.get("org_id"), "principal_id": config.get("principal_id")}
 
 
 class TerminalWorkspaceMixin:
@@ -50,6 +48,7 @@ class TerminalWorkspaceMixin:
     session_id: str
     conversation_id: str | None
     owner: str | None
+    principal_id: str | None
     org_id: str | None
     chat_history_manager: object
     workspace_dir: str | None = None
@@ -57,13 +56,20 @@ class TerminalWorkspaceMixin:
 
     async def _lease_workspace(self) -> str:
         """The terminal's workspace, leased now: its chat's (the caller must own it), else the user's own (#23105)."""
-        holder = f"terminal:{self.session_id}"
-        if self.conversation_id:
-            return await conversation_workspace(self.chat_history_manager, self.conversation_id, self.owner, holder)
-        return await user_workspace(self.owner, self.org_id, holder)
+        return await session_workspace_dir(
+            self.chat_history_manager,
+            self.conversation_id,
+            self.owner,
+            self.principal_id,
+            self.org_id,
+            f"terminal:{self.session_id}",
+        )
 
     async def _renew_workspace(self) -> bool:
         """Renew the lease while the terminal is used, at most once per interval; False if it can no longer be."""
+        if not self.pty_process:  # no shell, so no use of the workspace to keep alive
+            await self.send_message({"type": "error", "content": "command not run: the terminal has no shell"})
+            return False
         if time.monotonic() - self._last_renewal < WORKSPACE_RENEW_INTERVAL_S:
             return True
         try:
@@ -76,9 +82,8 @@ class TerminalWorkspaceMixin:
 
     async def _release_workspace(self) -> None:
         """Hand this terminal's hold on the workspace back; a failure is logged and never fails the cleanup."""
-        owner = workspace_owner(self.conversation_id) if self.conversation_id else user_owner(self.owner or "")
         try:
-            await release_workspace(owner, f"terminal:{self.session_id}")
+            await release_workspace(owner_key(self.conversation_id, self.principal_id), f"terminal:{self.session_id}")
         except Exception:
             logger.exception("Could not release the workspace of terminal %s; the lease will expire", self.session_id)
 
