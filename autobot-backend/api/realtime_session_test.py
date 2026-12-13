@@ -429,6 +429,31 @@ class TestToolCallIsTheOneScopedHandler:
         assert kwargs["company_id"] == "test-org"
         bridge.list_realtime_tools.assert_awaited_once_with(user_id="test-user", role="user")
 
+    def test_the_session_id_in_the_body_reaches_the_bridge_and_wins_over_the_header(self, client: TestClient):
+        """The ``session_id`` -> ``realtime_mcp_bridge`` capability the shadowed handler had (#17851)."""
+        bridge = self._bridge(["crm"])
+        with patch("services.realtime_mcp_bridge.get_realtime_bridge", AsyncMock(return_value=bridge)):
+            response = client.post(
+                "/api/voice/realtime/tools/call",
+                json={"call_id": "c1", "name": "crm", "arguments": {}, "session_id": "body-sess"},
+                headers={"X-Session-Id": "header-sess"},
+            )
+        assert response.status_code == 200
+        assert bridge.call_tool.call_args.kwargs["session_id"] == "body-sess"
+
+    def test_the_handler_itself_declares_get_current_user_so_an_anonymous_caller_is_refused(self):
+        """The handler's own parameters (not only the router) carry the auth dependency (#17851).
+
+        Resolved through the route's own dependency list rather than a fabricated token, so it holds under
+        whichever auth singleton a sibling test installed (see ``TestRouterIsGated``).
+        """
+        from api.realtime_session import router
+        from api.user_management.dependencies import get_current_user
+
+        route = next(r for r in router.routes if getattr(r, "path", "") == "/tools/call")
+        gate = {d.dependency for d in route.dependant.dependencies}
+        assert get_current_user in gate
+
 
 class TestTelemetryWriteFailureDegrades:
     """A failed telemetry write is logged and degrades; it never 500s and never skips the cost cap (#21678)."""
