@@ -271,6 +271,7 @@ async def test_the_vector_store_helper_raises_instead_of_swallowing():
 class _ErrorKB:
     def __init__(self, message):
         self.message = message
+        self.redis_client = MagicMock()
 
     async def delete_fact(self, fact_id, **kwargs):
         return {"status": "error", "message": self.message}
@@ -286,11 +287,16 @@ async def test_retention_counts_a_kept_fact_as_an_error_not_a_skip():
 
 @pytest.mark.asyncio
 async def test_a_replaced_chunk_that_could_not_be_dropped_stops_the_ingest():
-    from knowledge.document_ingest import _drop_orphans
+    from knowledge.document_ingest import _drop_orphans, _record_key
 
+    failing = _ErrorKB(delete_mod._VECTOR_FAILED)
     with pytest.raises(RuntimeError, match="could not drop replaced chunk"):
-        await _drop_orphans(_ErrorKB(delete_mod._VECTOR_FAILED), "doc", 1, {"chunks_total": "3"})
-    await _drop_orphans(_ErrorKB("Fact not found"), "doc", 1, {"chunks_total": "3"})  # never stored: fine
+        await _drop_orphans(failing, "doc", 1, {"chunks_total": "3"})
+    failing.redis_client.delete.assert_not_called()
+
+    never_stored = _ErrorKB("Fact not found")  # never stored: fine
+    await _drop_orphans(never_stored, "doc", 1, {"chunks_total": "3"})
+    never_stored.redis_client.delete.assert_called_once_with(_record_key("doc"))
 
 
 @pytest.mark.asyncio
