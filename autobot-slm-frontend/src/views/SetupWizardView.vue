@@ -353,10 +353,10 @@
             <input
               v-model="secretValues.hf_token"
               type="password"
-              :placeholder="secretIsSet.hf_token ? $t('setupWizardView.keyAlreadySetPlaceholder') : $t('setupWizardView.hf')"
+              :placeholder="$t(hfPlaceholderKey)"
               class="full-width"
             />
-            <p v-if="secretIsSet.hf_token" class="secret-set-hint">{{ $t('setupWizardView.keyAlreadySetHint') }}</p>
+            <p v-if="secretIsSet.hf_token" class="secret-desc">{{ $t('setupWizardView.keyAlreadySetHint') }}</p>
           </div>
         </div>
 
@@ -368,7 +368,7 @@
           {{ savingSecrets ? $t('setupWizardView.saving') : $t('setupWizardView.saveAPIKeys') }}
         </BaseButton>
         <BaseButton @click="completeStep('configure_secrets')">
-          {{ Object.values(secretValues).some(v => v) ? 'Continue' : 'Skip' }}
+          {{ $t(secretsStepLabelKey) }}
         </BaseButton>
       </div>
 
@@ -744,7 +744,8 @@ const savingSecrets = ref(false)
 const secretsSaved = ref(false)
 
 // #23103: set/unset status only; the plaintext value is never fetched on load.
-const { secretIsSet, loadSecretStatus: loadExistingSecrets } = useWizardSecretStatus(listSecrets, ['hf_token'])
+const { secretIsSet, loadSecretStatus: loadExistingSecrets, hfPlaceholderKey, secretsStepLabelKey } =
+  useWizardSecretStatus(listSecrets, ['hf_token'], secretValues)
 
 async function saveSecrets() {
   savingSecrets.value = true

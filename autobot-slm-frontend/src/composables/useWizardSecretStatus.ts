@@ -9,17 +9,25 @@
  * Reads metadata only (GET /secrets). The plaintext value is never fetched.
  */
 
-import { ref, type Ref } from 'vue'
+import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { createLogger } from '@autobot/ui'
 
 const logger = createLogger('WizardSecretStatus')
 
 type ListSecrets = () => Promise<{ key: string }[]>
 
+interface WizardSecretStatus {
+  secretIsSet: Ref<Record<string, boolean>>
+  loadSecretStatus: () => Promise<void>
+  hfPlaceholderKey: ComputedRef<string>
+  secretsStepLabelKey: ComputedRef<string>
+}
+
 export function useWizardSecretStatus(
   listSecrets: ListSecrets,
   keys: string[],
-): { secretIsSet: Ref<Record<string, boolean>>; loadSecretStatus: () => Promise<void> } {
+  values: Ref<Record<string, string>>,
+): WizardSecretStatus {
   const secretIsSet = ref<Record<string, boolean>>(
     Object.fromEntries(keys.map((k): [string, boolean] => [k, false])),
   )
@@ -33,5 +41,14 @@ export function useWizardSecretStatus(
     }
   }
 
-  return { secretIsSet, loadSecretStatus }
+  const hfPlaceholderKey = computed(() =>
+    secretIsSet.value.hf_token ? 'setupWizardView.keyAlreadySetPlaceholder' : 'setupWizardView.hf',
+  )
+  // "Continue" when a value is already stored or the user typed one; otherwise "Skip".
+  const secretsStepLabelKey = computed(() => {
+    const proceed = Object.values(secretIsSet.value).some(Boolean) || Object.values(values.value).some(Boolean)
+    return proceed ? 'setupWizardView.continue' : 'setupWizardView.skipStep'
+  })
+
+  return { secretIsSet, loadSecretStatus, hfPlaceholderKey, secretsStepLabelKey }
 }
