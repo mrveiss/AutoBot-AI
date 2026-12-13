@@ -12628,6 +12628,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/field-seal/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_field_sealed_sites_api_admin_field_seal_sites_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/field-seal/reseal-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_field_reseal_api_admin_field_seal_reseal_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analytics/dashboard/overview": {
         parameters: {
             query?: never;
@@ -55698,6 +55730,43 @@ export interface components {
          * @enum {string}
          */
         FeedbackType: "correct" | "incorrect" | "missed" | "partial" | "irrelevant";
+        /** FieldResealResponse */
+        FieldResealResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+            /** Sites */
+            sites: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** FieldSiteListResponse */
+        FieldSiteListResponse: {
+            /** Previous Root Key Configured */
+            previous_root_key_configured: boolean;
+            /** Sites */
+            sites: components["schemas"]["FieldSiteResponse"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** FieldSiteResponse */
+        FieldSiteResponse: {
+            /** Name */
+            name: string;
+            /** Store */
+            store: string;
+            /** Location */
+            location: string;
+            /** Resealable */
+            resealable: boolean;
+            /** Reseal Note */
+            reseal_note: string;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * FileAssociationType
          * @enum {string}
@@ -106021,6 +106090,44 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    list_field_sealed_sites_api_admin_field_seal_sites_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldSiteListResponse"];
+                };
+            };
+        };
+    };
+    propose_field_reseal_api_admin_field_seal_reseal_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldResealResponse"];
                 };
             };
         };
