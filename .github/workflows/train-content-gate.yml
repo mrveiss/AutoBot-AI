@@ -9,6 +9,11 @@
 # `pull_request` trigger (#20825): ci.yml's `fan-out` dispatches it before the train lands, and a push to main checks
 # it after. Making `train-content` a required status on main is a branch-protection setting
 # (maintainer), recorded on #20406.
+#
+# #22910: the `train-landed` job stays a push-to-main run on purpose. `--landed` reads the real merge commit
+# (`^1` main before, `^2` the train tip), which exists only once GitHub merges, so a stack tip cannot stand in
+# for it; it is a correctness check of the landed tree, listed in POST_MERGE_AUTOMATION
+# (repo_tests/no_ci_on_push_to_main_test.py), not CI of a pull request.
 
 name: train-content-gate
 
@@ -35,9 +40,11 @@ on:
 
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: train-content-gate-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
-  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
-  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  group: train-content-gate-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.sha || github.run_id) }}
+  # #22910: a push run is keyed on its own commit and is never cancelled. `train-landed` checks that THIS train's
+  # changes reached main; a later train merging onto main must not cancel the check of an earlier one (a shared
+  # per-ref group did, so the earlier train's content went unchecked). PR and dispatch runs keep cancelling.
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions: {}
 
@@ -46,7 +53,16 @@ jobs:
   train-content:
     name: train-content
     if: ${{ inputs.pr_number != '' }}
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -83,7 +99,16 @@ jobs:
   train-landed:
     name: train-content (landed)
     if: ${{ github.event_name == 'push' }}
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -94,6 +119,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
 
       - name: Is the pushed commit a train's merge
         id: train

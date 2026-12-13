@@ -53,7 +53,6 @@ UNCOVERED_READS: frozenset[str] = frozenset(
         # Covering them would run twelve shards on every frontend config or
         # component edit, which is the trade the CLAUDE.md entry below refuses.
         "autobot-frontend/vitest.config.ts",
-        "autobot-slm-frontend/openapi.json",
         "autobot-slm-frontend/vitest.config.ts",
         # #17129: doc_index_worktree_contamination_16934_test.py's "CLAUDE.md" is a
         # literal it writes inside a synthetic tmp_path repo fixture, never a read of
@@ -141,12 +140,13 @@ UNCOVERED_READS: frozenset[str] = frozenset(
 #: LOWERED 34 -> 32 by #21325 (the filter now covers the setup-python-suite action and hardened-smoke-test.yml).
 #: LOWERED 39 -> 38 by #19523: the filter now covers `.github/dependabot.yml`, which the
 #: dependabot coverage guards read; deleting a block's directory touches no .py file.
-#: LOWERED 32 -> 31 by #21359: the filter now covers `pytest.ini`, which the pre-board lane's guard reads.
+#: LOWERED 32 -> 31 by #21359: the filter now covers `pytest.ini`, which guards read.
 #: LOWERED 31 -> 30 by #18060: the filter now covers `constraints/shared.txt`, which several guards read.
 #: LOWERED 30 -> 27 by #18208: the three workflows `code-quality-required-context.yml`, `code-quality.yml` and
 #: `frontend-test.yml` no longer exist (their gates are `_gate-*.yml` bodies the filter now names), so no guard
 #: reads them.
-MAX_UNCOVERED_READS = 27
+#: LOWERED 27 -> 26 by #22745: the SLM `openapi.json` is no longer committed (gitignored) and no guard reads it.
+MAX_UNCOVERED_READS = 26
 
 #: A deliberate raise of ``MAX_UNCOVERED_READS`` is recorded here, as
 #: ``(value, "#issue")``. #17650's criterion is that raising is **justified**, not
