@@ -27,10 +27,10 @@ from autobot_shared import pre_action_verifier_guard as verifier_guard
 from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import redact_content
 from autobot_shared.tool_catalogue import SENSITIVE_TOOLS, match_tool_name
 from autobot_shared.verifier_degradation import NO_RATIONALE_TEXT, VerifierDegradation, degraded_response_blocks
 from chat_workflow.approval_binding import VERIFIER_FLAG_KEY
-from llm_shared.credential_redaction import redact_string
 from services.ai_line_enforcement import call_needs_approval, shown_call_fingerprint
 from services.verifier_audit import audit_verifier_degraded
 
@@ -45,7 +45,7 @@ VERIFIER_REASON_MAX_CHARS = env_int("VERIFIER_REASON_MAX_CHARS", 300)
 
 def verifier_reason(result: Any) -> str:
     """The verifier's words as they may be shown: credentials redacted, capped, never blank (the redactor first)."""
-    text = redact_string((result.rationale or "").strip())[:VERIFIER_REASON_MAX_CHARS].strip()
+    text = redact_content((result.rationale or "").strip())[:VERIFIER_REASON_MAX_CHARS].strip()
     return text or NO_RATIONALE_TEXT
 
 

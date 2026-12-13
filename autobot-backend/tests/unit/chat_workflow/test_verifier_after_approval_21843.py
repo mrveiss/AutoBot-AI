@@ -5,7 +5,7 @@
 """A verifier-flagged call is shown on its card, a yes on that card runs it once, and no path is silent (#21843)."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -184,13 +184,37 @@ async def test_the_reason_is_never_empty_in_the_message_or_the_results(monkeypat
 @pytest.mark.asyncio
 async def test_the_reason_is_redacted_capped_and_quoted_as_the_verifiers_words(monkeypatch) -> None:
     leaked = "sk-" + "a1B2c3D4" * 6  # pragma: allowlist secret
-    _verifier(monkeypatch, _result(VerifierVerdict.BLOCK, f"it passes {leaked} then " + "x" * 2000))
+    userinfo = "https://admin:hunter2pass@db.internal/x"  # pragma: allowlist secret
+    _verifier(monkeypatch, _result(VerifierVerdict.BLOCK, f"it passes {leaked} to {userinfo} then " + "x" * 2000))
 
     message, results = await _seam(_ctx())
 
-    assert leaked not in message.content and leaked not in results[-1]["verifier_rationale"]
+    shown = message.content + results[-1]["verifier_rationale"]
+    assert leaked not in shown and "hunter2pass" not in shown
     assert len(results[-1]["verifier_rationale"]) <= VERIFIER_REASON_MAX_CHARS
     assert 'The verifier said: "' in message.content
+
+
+@pytest.mark.asyncio
+async def test_a_prior_turns_reading_is_not_reused_in_the_next_turn(monkeypatch) -> None:
+    verify = _verifier(monkeypatch, _result(VerifierVerdict.BLOCK))
+    planned = _ctx()
+    await needs_card(_call(), planned)  # turn 1 records a flagged reading
+    first_turn = {"verifier_verdicts": dict(planned.verifier_verdicts)}
+    assert first_turn["verifier_verdicts"]
+
+    manager = MagicMock()
+    manager._initialize_chat_session = AsyncMock(return_value=(MagicMock(), "term", False))
+    manager._persist_user_message = AsyncMock()
+    new_turn = await graph.initialize_session(
+        {"session_id": "s1", "user_message": "again", **first_turn}, {"configurable": {"manager": manager}}
+    )
+    verify.return_value = _result(VerifierVerdict.PASS)
+    ctx = SimpleNamespace(**{**vars(_ctx()), "verifier_verdicts": new_turn["verifier_verdicts"]})
+    message, _ = await _seam(ctx)
+
+    assert new_turn["verifier_verdicts"] == {}
+    assert message is None and verify.await_count == 2  # turn 2 takes its own reading, which passes
 
 
 @pytest.mark.asyncio

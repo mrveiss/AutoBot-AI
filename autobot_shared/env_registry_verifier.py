@@ -6,7 +6,8 @@
 
 ``VERIFIER_MAX_TOKENS`` and ``VERIFIER_TIMEOUT_S`` keep their original, un-prefixed names: renaming them would
 silently drop an operator's existing setting. They are registered under those names so the registry, the generated
-docs and the guard see them. Every variable added since carries the ``AUTOBOT_`` prefix.
+docs and the guard see them. ``VERIFIER_REASON_MAX_CHARS`` (#21843) is un-prefixed to sit with them. Every other
+variable added since carries the ``AUTOBOT_`` prefix.
 """
 
 from __future__ import annotations
@@ -37,6 +38,17 @@ for _spec in (
         description="Token budget of the verifier LLM call (un-prefixed legacy name, kept for existing configs).",
         component=_COMPONENT,
         range=(1, 8192),
+    ),
+    EnvVarSpec(
+        name="VERIFIER_REASON_MAX_CHARS",
+        type=int,
+        default=300,
+        description=(
+            "Characters of the verifier's own reason that may reach an approval card, a refusal message or a log "
+            "(#21843); the reason is redacted first. Un-prefixed, like the verifier's other limits."
+        ),
+        component=_COMPONENT,
+        range=(1, 4000),
     ),
     EnvVarSpec(
         name="VERIFIER_TIMEOUT_S",
