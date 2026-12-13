@@ -50,6 +50,7 @@ _ENFORCEMENT = "autobot-backend/services/ai_line_enforcement.py"
 _TERMINAL = "autobot-backend/services/agent_terminal/ai_line_gate.py"
 _GUARDS = "autobot-backend/chat_workflow/tool_dispatch_guards.py"
 _GRAPH = "autobot-backend/chat_workflow/graph.py"
+_VERIFIER_FLAG = "autobot-backend/chat_workflow/verifier_flag.py"
 _HANDLER = "autobot-backend/services/ai_line_change_action.py"
 _STORE = "autobot-backend/llc/services/ai_lines.py"
 _DISPATCH = "autobot-backend/chat_workflow/tool_handler.py"
@@ -66,7 +67,9 @@ DECISION_FUNCTIONS: dict[tuple[str, str], str] = {
     ("autobot-backend/services/agent_terminal/approval_handler.py", "needs_approval"): (
         "input: wrapper over the role policy, called by the terminal's AI-line resolver"
     ),
-    (_GRAPH, "_tool_call_needs_approval"): "projection: delegates to call_needs_approval, the point's own resolver",
+    (_GRAPH, "_tool_call_needs_approval"): (
+        "projection: delegates to verifier_flag.needs_card, which reaches the point's call_needs_approval"
+    ),
     (_ENFORCEMENT, "call_needs_approval"): "the point itself: plan-time projection of resolve_action_line",
     ("autobot-backend/agent_loop/loop.py", "_requires_approval"): (
         "dormant: AgentLoop has no production caller (#11221); see the dormancy check"
@@ -160,7 +163,8 @@ def _callers(name: str, *, skip: frozenset[str] = frozenset()) -> set[str]:
 
 def test_the_scan_is_not_vacuous() -> None:
     sources = _sources()
-    for rel in (_ENFORCEMENT, _TERMINAL, _GUARDS, _GRAPH, _HANDLER, _STORE, _DISPATCH, _BRIDGE, *_VOICE_ROUTES):
+    scanned = (_ENFORCEMENT, _TERMINAL, _GUARDS, _GRAPH, _VERIFIER_FLAG, _HANDLER, _STORE, _DISPATCH, _BRIDGE)
+    for rel in (*scanned, *_VOICE_ROUTES):
         assert rel in sources, f"the scan never read {rel}"
 
 
@@ -192,7 +196,10 @@ def test_the_chat_seam_and_the_terminal_call_the_enforcement_point() -> None:
     sources = _sources()
     assert calls_of(sources[_GUARDS], "enforce_line"), "the chat seam no longer resolves a tool's line"
     assert calls_of(sources[_TERMINAL], "enforce_line"), "the agent terminal no longer resolves a command's line"
-    assert calls_of(sources[_GRAPH], "call_needs_approval"), "the plan-time interrupt decides without the point"
+    # #21843: graph.py asks verifier_flag.needs_card, which adds the verifier's flag on top of the point's own answer
+    # and reaches it through call_needs_approval; the interrupt still decides through the point, one hop away.
+    assert calls_of(sources[_GRAPH], "needs_card"), "the plan-time interrupt no longer asks the card decision"
+    assert calls_of(sources[_VERIFIER_FLAG], "call_needs_approval"), "the plan-time interrupt decides without the point"
 
 
 def test_exactly_the_known_entry_points_enforce_a_line() -> None:
