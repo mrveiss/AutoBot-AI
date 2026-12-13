@@ -37,7 +37,8 @@ except ImportError:  # Windows: no getrusage, so no report
 
 # stdlib logging on purpose: ``autobot_shared.logging_manager`` imports ``config`` from autobot-backend, which
 # binds backend ``services``/``models`` before autobot-slm-backend/conftest.py installs its own roots.
-# A root plugin must bind no backend package at load nor mid-session (guard: root_plugins_bind_no_backend_package_test).
+# This plugin imports nothing lazily inside its hooks, so the import-time guard
+# (root_plugins_bind_no_backend_package_test) covers every import it can make.
 logger = logging.getLogger(__name__)
 
 #: how many modules each worker keeps; env-backed, never hardcoded at the call site.

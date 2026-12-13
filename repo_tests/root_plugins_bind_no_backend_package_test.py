@@ -7,8 +7,8 @@
 pytest.ini puts the backend directory on ``pythonpath``, so a plugin that imports anything resolving through
 it (``autobot_shared.logging_manager`` pulls in ``config``, which pulls in ``services``) binds those top-level
 names before the SLM backend conftest installs its own ``config``/``services``/``models``/``api``. The SLM
-conftest then sees them present, skips its own, and five python-suite shards die with unrelated-looking import
-errors. The failure is import ordering in a fresh interpreter, so this guard runs one: it imports every module
+conftest then sees them present, skips its own, and every python-suite shard dies with unrelated-looking
+import errors. The failure is import ordering in a fresh interpreter, so this guard runs one: it imports every module
 named in the root conftest ``pytest_plugins`` and fails naming the plugin and the module it bound.
 """
 
@@ -40,7 +40,6 @@ for plugin in plugins:
     bound = sorted(m for m in sys.modules if m.split(".")[0] in roots)
     if bound:
         found[plugin] = bound[0]
-        break
 print(json.dumps(found))
 """
 
@@ -50,8 +49,15 @@ def _plugin_names() -> list[str]:
     tree = ast.parse(ROOT_CONFTEST.read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "pytest_plugins" for t in node.targets):
-            return [elt.value for elt in node.value.elts if isinstance(elt, ast.Constant)]
+            return _literal_names(node.value.elts)
     raise AssertionError("FIX THE SWEEP: root conftest no longer assigns pytest_plugins")
+
+
+def _literal_names(elts: list[ast.expr]) -> list[str]:
+    """Every entry must be a string literal: a computed one would be silently unprobed."""
+    bad = [ast.dump(e) for e in elts if not (isinstance(e, ast.Constant) and isinstance(e.value, str))]
+    assert not bad, f"FIX THE SWEEP: non-literal pytest_plugins entries cannot be probed: {bad}"
+    return [e.value for e in elts]
 
 
 def _pytest_pythonpath() -> list[str]:
