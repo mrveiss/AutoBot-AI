@@ -58,7 +58,10 @@ _api_mod = types.ModuleType("api")
 _api_mod.__path__ = [_API_DIR]  # type: ignore[assignment]
 _api_mod.__package__ = "api"
 _api_mod.__spec__ = None  # type: ignore[assignment]
-_api_was_absent = "api" not in sys.modules
+# #23021: a foreign config/models (a backend package imported first) must fail loudly, not be stubbed over.
+for _root in ("config", "models"):
+    _LIFETIME.claim(_root)
+_api_was_absent = _LIFETIME.claim("api")
 if _api_was_absent:
     _LIFETIME.install("api", _api_mod)
 
@@ -305,7 +308,7 @@ _EXTRA_SERVICE_MODULES = (
 # submodule. A hollow package -- the shape tests/services/conftest.py already
 # uses -- invents nothing: stubbed children are bound onto it below, and every
 # other submodule imports from its real file.
-if "services" not in sys.modules:
+if _LIFETIME.claim("services"):
     _services_pkg = types.ModuleType("services")
     _services_pkg.__path__ = [str(Path(__file__).parent / "services")]
     _services_pkg.__package__ = "services"
