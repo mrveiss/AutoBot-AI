@@ -37,6 +37,7 @@ from security.command_patterns import (
 from security.command_segments import command_segments, unparsed_segment_reasons
 from security.container_cli_check import container_cli_findings, piped_shell_findings
 from security.docker_exec_check import split_or_fallback
+from security.script_file_check import script_file_findings
 from services.tool_output_filter import get_tool_output_filter
 from utils.command_utils import execute_shell_command
 
@@ -119,13 +120,10 @@ _DNS_RECON_COMMANDS = frozenset({"dig", "nslookup", "host", "whois", "drill"})
 def _check_argument_aware_risk(command: str) -> Tuple["CommandRisk", List[str]] | None:
     """#7384: detect attack vectors that base-command lookup misses.
 
-    Returns ``(risk, reasons)`` for argument-shape-elevated commands,
-    or ``None`` if no argument-aware rule fires. The caller short-circuits
-    risk assessment so the more-specific reason wins over the generic
-    base-command classification.
+    Returns ``(risk, reasons)`` for argument-shape-elevated commands, or ``None`` if no rule fires. The caller
+    short-circuits risk assessment so the more-specific reason wins over base-command classification.
     """
-    # Tokenise once; we use string membership for flag checks but a
-    # token list for first-token (DNS) detection.
+    # Tokenise once: flag checks use the string, first-token (DNS) detection the token list.
     tokens = split_or_fallback(command)  # malformed quoting still gets the risk checks
     if not tokens:
         return None
@@ -135,6 +133,8 @@ def _check_argument_aware_risk(command: str) -> Tuple["CommandRisk", List[str]] 
     container_findings = container_cli_findings(command)
     if container_findings:
         return (CommandRisk.FORBIDDEN, container_findings)
+    if script_findings := script_file_findings(tokens):  # an interpreter running an uninspected file (#22929, #23123)
+        return (CommandRisk.HIGH, script_findings)
 
     # 2. `find` SUID / setgid recon.
     if tokens[0] == "find":
