@@ -179,7 +179,7 @@ def _is_type_checking(test: ast.expr) -> bool:
 
 
 def _runtime_nodes(body: list):  # noqa: ANN202
-    """Every statement that runs at import: module level, ``if``/``try``/``with`` arms, class bodies.
+    """Every statement that runs at import: module level, ``if``/``try``/``with``/loop/``match`` arms, class bodies.
 
     Function bodies are not entered. A ``TYPE_CHECKING`` arm is skipped; only its ``else`` runs.
     """
@@ -191,6 +191,10 @@ def _runtime_nodes(body: list):  # noqa: ANN202
             inner = node.body + node.orelse + node.finalbody + [n for h in node.handlers for n in h.body]
         elif isinstance(node, (ast.With, ast.AsyncWith, ast.ClassDef)):
             inner = node.body
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            inner = node.body + node.orelse
+        elif isinstance(node, ast.Match):
+            inner = [n for case in node.cases for n in case.body]
         else:
             continue
         yield from _runtime_nodes(inner)
@@ -235,8 +239,9 @@ def _resolve_from_name(module: str, name: str) -> str | None:
     if path is None or path.name != "__init__.py":
         return None
     tree = _parse_module(path)
-    if name in _lazy_attrs(tree):
-        return f"{module}.{_lazy_attrs(tree)[name]}"
+    lazy = _lazy_attrs(tree)
+    if name in lazy:
+        return f"{module}.{lazy[name]}"
     assert name in _bound_names(
         tree
     ), f"unresolved import `from {module} import {name}`: no module, lazy entry or binding"
