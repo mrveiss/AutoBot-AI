@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 
 try:
@@ -37,9 +38,9 @@ except ImportError:  # Windows: no getrusage, so no report
 logger = get_logger(__name__)
 
 #: how many modules each worker keeps; env-backed, never hardcoded at the call site.
-WORKER_RSS_TOP_N = int(os.environ.get("AUTOBOT_WORKER_RSS_TOP_N", "15"))
+WORKER_RSS_TOP_N = env_int_clamped("AUTOBOT_WORKER_RSS_TOP_N", 15, 1, 200)
 #: how many trailing lines of a crashed worker's file the controller prints.
-WORKER_RSS_CRASH_TAIL = int(os.environ.get("AUTOBOT_WORKER_RSS_CRASH_TAIL", "3"))
+WORKER_RSS_CRASH_TAIL = env_int_clamped("AUTOBOT_WORKER_RSS_CRASH_TAIL", 3, 0, 50)
 _SECTION_TITLE = "worker memory: top modules by RSS growth"
 _OUTPUT_KEY = "worker_rss_report"
 _TOKEN_KEY = "worker_rss_token"
@@ -51,7 +52,7 @@ _MODULE_GROWTH: dict[str, tuple[float, float]] = {}
 _MERGED_ROWS: list[tuple[str, str, float, float]] = []
 #: worker id -> last lines of its crash file, for workers that never reported.
 _CRASHED: dict[str, list[str]] = {}
-_SAMPLER: dict = {"module": None, "start": (0.0, 0.0), "path": None, "worker": "master"}
+_SAMPLER: dict = {"module": None, "start": (0.0, 0.0), "path": None, "worker": "master", "controller": False}
 
 
 def _peak_mb() -> float:
@@ -110,7 +111,20 @@ def _boundary(next_module: str | None) -> None:
         # a module split across several runs on one worker (xdist load) sums its visits
         _MODULE_GROWTH[running] = (_MODULE_GROWTH.get(running, (0.0, 0.0))[0] + growth, peak)
     _SAMPLER["module"], _SAMPLER["start"] = next_module, (peak, current)
-    _append_line(next_module, peak, current)
+    try:
+        _append_line(next_module, peak, current)
+    except OSError:
+        # the crash file is best effort: its failure must not cost the worker its published rows
+        logger.exception("worker RSS crash-file write failed")
+
+
+def _is_xdist_controller(config: pytest.Config, workerinput: dict) -> bool:
+    """True on the xdist controller: a ``dist`` mode other than "no" and no ``workerinput``.
+
+    xdist resolves ``-n`` into ``option.dist`` before configure runs, whereas the ``dsession``
+    plugin is registered by xdist's own configure hook, whose order against ours is not guaranteed.
+    """
+    return not workerinput and config.getoption("dist", "no") != "no"
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -119,6 +133,7 @@ def pytest_configure(config: pytest.Config) -> None:
     _CRASHED.clear()
     workerinput = getattr(config, "workerinput", None) or {}
     _SAMPLER.update(module=None, start=(0.0, 0.0), path=None, worker=workerinput.get("workerid", "master"))
+    _SAMPLER["controller"] = _is_xdist_controller(config, workerinput)
     token = workerinput.get(_TOKEN_KEY)
     if token:
         _SAMPLER["path"] = _crash_file(token, _SAMPLER["worker"])
@@ -131,6 +146,8 @@ def pytest_configure_node(node) -> None:
 
 
 def pytest_runtest_logstart(nodeid: str, location: object) -> None:
+    if _SAMPLER["controller"]:  # the controller runs no tests; its RSS is not a worker's
+        return
     module = nodeid.split("::", 1)[0]
     if module == _SAMPLER["module"]:
         return
@@ -182,6 +199,8 @@ def pytest_testnodedown(node, error) -> None:
 def _report_rows() -> list[tuple[str, str, float, float]]:
     if _MERGED_ROWS:
         return sorted(_MERGED_ROWS, key=lambda row: row[2], reverse=True)
+    if _SAMPLER["controller"]:  # every worker died: never present controller numbers as a worker row
+        return []
     return [(_SAMPLER["worker"], mod, grow, peak) for mod, grow, peak in _top()]
 
 

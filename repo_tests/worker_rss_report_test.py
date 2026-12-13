@@ -137,3 +137,63 @@ def test_repeat_visits_to_one_module_sum_their_growth(monkeypatch):
         current["s"] = next(samples)
         rss._boundary(module)
     assert rss._MODULE_GROWTH["a"][0] == pytest.approx(12.0)
+
+
+def _child_constants(**env: str) -> list[str]:
+    code = "from repo_tests import worker_rss_report as r; print(r.WORKER_RSS_TOP_N, r.WORKER_RSS_CRASH_TAIL)"
+    full = dict(os.environ, PYTHONPATH=str(_REPO_ROOT), **env)
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(_REPO_ROOT),
+        env=full,
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    return out.stdout.split()
+
+
+def test_blank_and_garbage_env_values_give_the_defaults():
+    assert _child_constants(AUTOBOT_WORKER_RSS_TOP_N="", AUTOBOT_WORKER_RSS_CRASH_TAIL="abc") == ["15", "3"]
+    assert _child_constants(AUTOBOT_WORKER_RSS_TOP_N="9999", AUTOBOT_WORKER_RSS_CRASH_TAIL="-4") == ["200", "0"]
+
+
+def test_unwritable_crash_file_still_publishes_workeroutput_rows(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from repo_tests import worker_rss_report as rss
+
+    monkeypatch.setitem(rss._SAMPLER, "path", tmp_path)  # a directory: open(..., "a") raises OSError
+    monkeypatch.setitem(rss._SAMPLER, "module", "m.py")
+    monkeypatch.setitem(rss._SAMPLER, "start", (0.0, 0.0))
+    monkeypatch.setattr(rss, "_MODULE_GROWTH", {})
+    config = SimpleNamespace(workeroutput={})
+    rss.pytest_sessionfinish(SimpleNamespace(config=config), 0)
+    assert config.workeroutput[rss._OUTPUT_KEY]["top"][0][0] == "m.py"
+
+
+class _Reporter:
+    def __init__(self):
+        self.lines: list[str] = []
+
+    def section(self, title, **_kw):
+        self.lines.append(title)
+
+    def write_line(self, text, **_kw):
+        self.lines.append(text)
+
+
+def test_controller_with_no_worker_rows_prints_crash_tail_but_no_master_row(monkeypatch):
+    from repo_tests import worker_rss_report as rss
+
+    monkeypatch.setitem(rss._SAMPLER, "controller", True)
+    monkeypatch.setattr(rss, "_MERGED_ROWS", [])
+    monkeypatch.setattr(rss, "_MODULE_GROWTH", {"ctl.py": (50.0, 99.0)})
+    monkeypatch.setattr(rss, "_CRASHED", {"gw0": ['{"running": "test_crash.py"}']})
+    reporter = _Reporter()
+    rss.pytest_terminal_summary(reporter, 1)
+    text = "\n".join(reporter.lines)
+    assert "gw0: CRASHED" in text and "test_crash.py" in text
+    assert "master" not in text and "ctl.py" not in text
