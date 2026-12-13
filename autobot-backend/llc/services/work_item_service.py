@@ -68,6 +68,7 @@ from .work_item_own_task import (
     InvalidTransition,
     checkout_fence_value,
     claim_conflict_holder,
+    create_assignee_type,
     drop_fence,
     fence_agent,
     is_own_task,
@@ -75,6 +76,7 @@ from .work_item_own_task import (
     refuse_past_reviewer,
     refuse_release,
     release_checkout,
+    restore_status,
     stamp_agent_checkout,
     stamp_and_release,
 )
@@ -220,6 +222,8 @@ class WorkItemService(LLCServiceBase):
         labels: Optional[List[str]] = None,
         requires_approval_before: Optional[List[str]] = None,
         wake_agents: bool = True,
+        status: Optional[WorkItemStatus] = None,
+        status_times: Optional[Dict[str, datetime]] = None,
     ) -> LLCWorkItem:
         project_id, parent = await validate_create(session, self.get, company_id, type, parent_id, project_id)
         # GH#6469: inherit goal_id from parent when not explicitly provided
@@ -228,13 +232,7 @@ class WorkItemService(LLCServiceBase):
             resolved_goal_id = parent.goal_id
 
         identifier = await self._next_identifier(session, company_id)
-        # GH#13937: mirror update()'s single-assignee invariant -- an assignee id must not
-        # land with a NULL discriminator (_assignee_display() would report the item unassigned).
-        resolved_assignee_type: Optional[str] = None
-        if assignee_user_id:
-            resolved_assignee_type = AssigneeType.USER.value
-        elif assignee_agent_id:
-            resolved_assignee_type = AssigneeType.AGENT.value
+        resolved_assignee_type = create_assignee_type(assignee_user_id, assignee_agent_id)
         item = LLCWorkItem(
             id=uuid.uuid4(),
             company_id=uuid.UUID(company_id),
@@ -257,6 +255,8 @@ class WorkItemService(LLCServiceBase):
             labels=labels or [],
             requires_approval_before=_validated_approval_categories(requires_approval_before),
         )
+        if status:
+            restore_status(item, status, datetime.now(timezone.utc), status_times)
         session.add(item)
         if wake_agents:  # an import passes False (#20472): it records work, it assigns none
             await wake_for_item_changes(session, item)  # #19582: before the flush clears the history
