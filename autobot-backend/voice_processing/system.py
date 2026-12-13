@@ -286,15 +286,19 @@ class VoiceProcessingSystem:
     async def synthesize_response(self, text: str, voice_settings: Dict[str, Any] | None = None) -> bytes:
         """Generate spoken response through the canonical TTS client (#17783).
 
-        The offline pyttsx3 engine is the fallback only when the TTS worker cannot be reached,
+        The offline pyttsx3 engine is the fallback only when the TTS worker cannot be reached or fails server-side;
+        a refused request (bad reference audio, 4xx) propagates instead of becoming a different voice,
         so there is one synthesis path and the second backend no longer answers first.
         """
-        from services.tts_client import get_tts_client  # noqa: PLC0415 -- keeps the worker client off package import
+        from services.tts_client import (  # noqa: PLC0415 -- keeps the worker client off package import
+            TTSWorkerUnavailable,
+            get_tts_client,
+        )
 
         settings = voice_settings or {}
         try:
             return await get_tts_client().synthesize(text, voice_id=settings.get("voice_id", ""))
-        except (RuntimeError, OSError, asyncio.TimeoutError, aiohttp.ClientError) as exc:
+        except (TTSWorkerUnavailable, OSError, asyncio.TimeoutError, aiohttp.ClientError) as exc:
             logger.warning("TTS worker synthesis failed, using the offline engine: %s", exc)
         request = SpeechSynthesisRequest(
             text=text,

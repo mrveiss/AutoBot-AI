@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from services.tts_client import TTSReferenceAudioRejected, TTSWorkerUnavailable, raise_for_worker_status
 from voice_processing.system import VoiceProcessingSystem
 
 
@@ -33,8 +34,31 @@ async def test_the_worker_answers_and_the_offline_engine_is_not_touched() -> Non
 async def test_contrast_an_unreachable_worker_falls_back_to_the_offline_engine() -> None:
     system, offline = _system()
     client = MagicMock()
-    client.synthesize = AsyncMock(side_effect=RuntimeError("TTS worker error 503"))
+    client.synthesize = AsyncMock(side_effect=TTSWorkerUnavailable("TTS worker error 503"))
     with patch("services.tts_client.get_tts_client", return_value=client):
         assert await system.synthesize_response("hi") == b"OFFLINE"
     request = offline.synthesize_speech.call_args.args[0]
     assert (request.text, request.output_format) == ("hi", "wav")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [TTSReferenceAudioRejected("bad reference"), RuntimeError("TTS worker error 400: bad request"), ValueError("x")],
+)
+async def test_a_caller_error_propagates_and_the_offline_engine_is_not_called(error: Exception) -> None:
+    system, offline = _system()
+    client = MagicMock()
+    client.synthesize = AsyncMock(side_effect=error)
+    with patch("services.tts_client.get_tts_client", return_value=client):
+        with pytest.raises(type(error)):
+            await system.synthesize_response("hi")
+    offline.synthesize_speech.assert_not_called()
+
+
+def test_the_client_types_a_5xx_as_unavailable_and_a_4xx_as_a_plain_refusal() -> None:
+    with pytest.raises(TTSWorkerUnavailable):
+        raise_for_worker_status(503, "down")
+    with pytest.raises(RuntimeError) as refused:
+        raise_for_worker_status(400, "bad")
+    assert not isinstance(refused.value, TTSWorkerUnavailable)
