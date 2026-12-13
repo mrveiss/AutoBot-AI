@@ -15,7 +15,7 @@ Extracted from llm_pattern_analyzer.py as part of Issue #381 refactoring.
 from typing import List
 
 from autobot_shared.doc_chunking import estimate_tokens as _canonical_estimate_tokens
-from code_intelligence.llm_pattern_analysis.prompt_analysis_result import PromptAnalysisResult
+from code_intelligence.llm_pattern_analysis.data_models import PromptAnalysisResult
 from code_intelligence.llm_pattern_analysis.types import (
     EXCESSIVE_CONTEXT_PATTERNS,
     FORMAT_INEFFICIENCY_PATTERNS,

@@ -15,7 +15,7 @@ import os
 import re
 from typing import Dict, List, Mapping, Set
 
-from knowledge.retrieval_gate_types import RETRIEVAL_GATE_GOLD_DIR, GoldQuery, RetrievalOutput
+from knowledge.retrieval_gate import RETRIEVAL_GATE_GOLD_DIR, GoldQuery, RetrievalOutput
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 

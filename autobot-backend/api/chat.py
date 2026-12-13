@@ -25,7 +25,6 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from api.chat_citations import retrieve_citations
-from api.chat_ownership import validate_chat_ownership
 from api.chat_response_metadata import ai_stack_reply_metadata, reply_metadata_of, thinking_metadata_of
 from api.chat_sessions import delete_session as _canonical_delete_session
 from api.chat_sessions import list_user_sessions, log_request_context, resolve_company_scope
@@ -89,7 +88,7 @@ from llm_shared.run_credentials import llm_principal_scope_for
 
 # CRITICAL SECURITY FIX: Import session ownership validation
 from security.chat_message_safety import scan_chat_message
-from security.session_ownership import build_owner_metadata
+from security.session_ownership import build_owner_metadata, validate_session_ownership
 from services.ai_stack_client import AIStackError, get_ai_stack_client
 from services.chat_budget_gate import budget_refusal_reply
 from services.llm_service import get_llm_service  # process-wide singleton (#18689)
@@ -109,6 +108,22 @@ from utils.response_helpers import create_error_response
 # Import models - DISABLED: Models don't exist yet
 # from backend.models.conversation import ConversationModel
 # from backend.models.message import MessageModel
+
+
+# Wrapper dependency to validate chat ownership using chat_id
+async def validate_chat_ownership(chat_id: str, request: Request) -> Dict:
+    """
+    Wrapper dependency that validates chat ownership by mapping chat_id to session_id.
+
+    Args:
+        chat_id: Chat ID from URL path parameter
+        request: FastAPI request object
+
+    Returns:
+        Dict with authorization status and user data
+    """
+    # chat_id IS the session_id - just pass it through with the correct name
+    return await validate_session_ownership(session_id=chat_id, request=request)
 
 
 def get_system_state(request: Request) -> Dict:

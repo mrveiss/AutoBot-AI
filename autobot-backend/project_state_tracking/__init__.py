@@ -29,9 +29,6 @@ from .database import (
     save_snapshot_sync,
 )
 
-# Tracking functions
-from .error_tracking import error_tracking_decorator, track_system_error
-
 # Metrics
 from .metrics import (
     calculate_progression_velocity,
@@ -62,7 +59,10 @@ from .reports import (
 
 # Main tracker class
 from .tracker import ProjectStateTracker, get_state_tracker
+
+# Tracking functions
 from .tracking import (
+    error_tracking_decorator,
     is_significant_interaction,
     track_api_call_to_redis,
     track_error_to_redis,
@@ -84,6 +84,15 @@ logger = get_logger(__name__)
 # ============================================================================
 # Convenience functions for easy integration
 # ============================================================================
+
+
+async def track_system_error(error: Exception, context: Dict[str, Any] | None = None):
+    """Convenience function to track system errors from anywhere in the codebase."""
+    try:
+        tracker = get_state_tracker()
+        await tracker.track_error(error, context)
+    except Exception as e:
+        logger.error("Failed to track system error: %s", e)
 
 
 async def track_api_request(endpoint: str, method: str = "GET", status_code: int | None = None):

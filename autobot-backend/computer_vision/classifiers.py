@@ -17,7 +17,7 @@ import numpy as np
 from autobot_shared.logging_manager import get_logger
 
 from .collections import UIElementCollection
-from .ui_element import ElementType, UIElement
+from .types import ElementType, UIElement
 
 logger = get_logger(__name__)
 

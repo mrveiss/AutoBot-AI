@@ -13,7 +13,7 @@ from typing import Any, Dict, List
 
 import numpy as np
 
-from .ui_element import UIElement
+from .types import UIElement
 
 
 class UIElementCollection:

@@ -5,7 +5,8 @@
 """
 Screen Analyzer for Advanced Screen Understanding
 
-Issue #381: Extracted from computer_vision_system.py; holds the screen analysis and multimodal processing logic.
+Issue #381: Extracted from computer_vision_system.py god class refactoring.
+Contains the main screen analysis and multimodal processing logic.
 """
 
 from __future__ import annotations
@@ -34,8 +35,7 @@ from task_execution_tracker import get_task_tracker
 
 from .classifiers import ElementClassifier, ScreenContextAnalyzer, TemplateMatchingEngine
 from .collections import ProcessingResultExtractor, UIElementCollection
-from .types import ScreenState
-from .ui_element import ElementType, InteractionType, UIElement
+from .types import ElementType, InteractionType, ScreenState, UIElement
 
 if TYPE_CHECKING:
     import cv2 as _cv2_type  # noqa: F401

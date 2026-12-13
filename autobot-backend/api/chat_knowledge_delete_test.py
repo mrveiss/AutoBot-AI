@@ -87,7 +87,7 @@ class TestDeleteContextOwnership:
         client = TestClient(_app(manager))
         ownership = AsyncMock(return_value={"authorized": True, "reason": "owner_match"})
 
-        with patch("api.chat_knowledge_delete.validate_chat_ownership", new=ownership):
+        with patch("api.chat.validate_chat_ownership", new=ownership):
             response = client.delete(f"{API_PREFIX}/context/{CHAT_ID}")
 
         assert response.status_code == 200, response.text
@@ -108,7 +108,7 @@ class TestDeleteContextOwnership:
         async def _refused(*_args, **_kwargs):
             raise HTTPException(status_code=403, detail="not your context")
 
-        with patch("api.chat_knowledge_delete.validate_chat_ownership", new=_refused):
+        with patch("api.chat.validate_chat_ownership", new=_refused):
             response = client.delete(f"{API_PREFIX}/context/{CHAT_ID}")
 
         assert response.status_code == 403

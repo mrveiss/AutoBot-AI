@@ -29,8 +29,13 @@ from .screen_analyzer import ScreenAnalyzer
 from .system import ComputerVisionSystem
 
 # Re-export all public types for backward compatibility
-from .types import ScreenState
-from .ui_element import FORM_SUBMISSION_KEYWORDS, ElementType, InteractionType, UIElement
+from .types import (
+    FORM_SUBMISSION_KEYWORDS,
+    ElementType,
+    InteractionType,
+    ScreenState,
+    UIElement,
+)
 
 # Global instance
 computer_vision_system = ComputerVisionSystem()
