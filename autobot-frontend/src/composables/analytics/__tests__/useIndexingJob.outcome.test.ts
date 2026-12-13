@@ -54,4 +54,28 @@ describe('useIndexingJob outcome state (#23115)', () => {
     expect(d.reportStatus).not.toHaveBeenCalled()
     scope.stop()
   })
+
+  describe('a job that ended, seen by the poll', () => {
+    const ended = (status: string, error?: string) => ({
+      ok: true, status: 200, text: async () => '',
+      json: async () => ({ has_active_job: false, status, error, source_id: 'autobot' }),
+    })
+
+    it.each([
+      ['completed', undefined, 'analytics.codebase.status.indexingCompleted', 'indexingCompleted'],
+      ['cancelled', undefined, 'analytics.codebase.status.indexingCancelled', 'indexingCancelled'],
+      ['failed', 'disk full', 'analytics.codebase.status.indexingFailed', 'indexingFailed'],
+    ] as const)('a %s job reports the %s state', async (status, error, text, state) => {
+      fetchWithAuth.mockReset()
+      fetchWithAuth.mockResolvedValue(ended(status, error))
+      const d = deps()
+      const scope = effectScope()
+      const job = scope.run(() => useIndexingJob(d))!
+
+      await job.pollJobStatus()
+
+      expect(d.reportStatus).toHaveBeenCalledWith(text, state)
+      scope.stop()
+    })
+  })
 })

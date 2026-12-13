@@ -9,7 +9,7 @@ import { ref, watch, type Ref } from 'vue'
 
 export type AnalyticsProgressState =
   | 'idle' | 'panelsLoaded' | 'panelsPartial' | 'panelsFailed'
-  | 'indexingCompleted' | 'indexingFailed' | 'indexingCancelled' | 'scansCompleted' | 'exportFailed'
+  | 'indexingCompleted' | 'indexingFailed' | 'indexingCancelled' | 'scansCompleted' | 'scansPartial' | 'exportFailed'
 
 type Translate = (key: string, params?: Record<string, unknown>) => string
 
@@ -21,6 +21,7 @@ interface PanelCounts {
 
 export function useAnalyticsProgressState(progressStatus: Ref<string>, t: Translate) {
   const progressState = ref<AnalyticsProgressState>('idle')
+  // The reset fires on a text change only, so outcome texts must stay distinct from the line before them.
   // Any other status text resets the state (sync, so the reporters below can set it right after their text).
   watch(progressStatus, () => { progressState.value = 'idle' }, { flush: 'sync' })
 

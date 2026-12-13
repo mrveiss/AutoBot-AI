@@ -194,6 +194,7 @@ const STATE_ICONS: Partial<Record<AnalyticsProgressState, string>> = {
   panelsLoaded: 'check-circle',
   indexingCompleted: 'check-circle',
   scansCompleted: 'check-circle',
+  scansPartial: 'times-circle',
   panelsPartial: 'times-circle',
   panelsFailed: 'times-circle',
   indexingFailed: 'times-circle',

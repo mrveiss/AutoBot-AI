@@ -55,6 +55,7 @@ describe('AnalyticsProgressSection progress state (#23115)', () => {
     ['indexingFailed', 'times-circle'],
     ['indexingCancelled', 'times-circle'],
     ['scansCompleted', 'check-circle'],
+    ['scansPartial', 'times-circle'],
     ['exportFailed', 'times-circle'],
   ] as const)('the %s state shows %s', (state, icon) => {
     expect(iconOf(state)).toContain(icon)

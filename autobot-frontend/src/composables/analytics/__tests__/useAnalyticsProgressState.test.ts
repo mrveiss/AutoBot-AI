@@ -33,3 +33,29 @@ describe('useAnalyticsProgressState.reportStatus', () => {
     expect(progressState.value).toBe('idle')
   })
 })
+
+describe('useAnalyticsProgressState panel reporters', () => {
+  const runner = (failed: number, completed: number, total: number) =>
+    ({ failedCount: ref(failed), completedCount: ref(completed), totalCount: ref(total) })
+
+  it('reportPanelLoads with no failed scan reports panelsLoaded', () => {
+    const { progressStatus, progressState, reportPanelLoads } = setup()
+    reportPanelLoads(runner(0, 12, 12))
+    expect(progressStatus.value).toBe('analytics.codebase.status.panelsLoaded')
+    expect(progressState.value).toBe('panelsLoaded')
+  })
+
+  it('reportPanelLoads with a failed scan reports panelsPartial', () => {
+    const { progressStatus, progressState, reportPanelLoads } = setup()
+    reportPanelLoads(runner(3, 9, 12))
+    expect(progressStatus.value).toBe('analytics.codebase.status.loadPartialFailed')
+    expect(progressState.value).toBe('panelsPartial')
+  })
+
+  it('reportPanelLoadFailed reports panelsFailed', () => {
+    const { progressStatus, progressState, reportPanelLoadFailed } = setup()
+    reportPanelLoadFailed('boom')
+    expect(progressStatus.value).toBe('analytics.codebase.status.loadFailed')
+    expect(progressState.value).toBe('panelsFailed')
+  })
+})
