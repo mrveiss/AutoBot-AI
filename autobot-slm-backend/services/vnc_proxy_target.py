@@ -19,7 +19,7 @@ from typing import Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.egress_allowlist import register_internal_origin_provider
+from autobot_shared.egress_allowlist import invalidate_internal_origin_cache, register_internal_origin_provider
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.vnc_relay import VNC_UPSTREAM_SCHEME, websockify_url
 from config import settings
@@ -113,3 +113,8 @@ async def _credential_origins() -> Iterable[str]:
 
 
 register_internal_origin_provider(_credential_origins)
+
+
+def forget_node_origins() -> None:
+    """A node's address changed: drop the cached origins so the allowlist re-reads the new address."""
+    invalidate_internal_origin_cache()

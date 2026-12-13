@@ -91,6 +91,7 @@ from services.role_removal_dir import record_role_report, role_removal_path
 from services.self_model_store import acknowledged_inventory_hash
 from services.ssh_utils import build_ssh_base_cmd
 from services.temp_inventory import write_linked_inventory
+from services.vnc_proxy_target import forget_node_origins
 
 logger = logging.getLogger(__name__)
 _SSH_TEST_TIMEOUT_S = 15.0  # one value for the SSH test wait and its message (#18056)
@@ -619,15 +620,10 @@ async def update_node(
         raise
     await db.refresh(node)
 
-    # Warn when IP changes — agent config has a stale admin_url until
-    # re-provisioned (#2833).
+    # Warn when IP changes (stale agent admin_url, #2833); drop the VNC egress origins cached for it (#22144).
     if "ip_address" in update_data and node.ip_address != old_ip:
-        logger.warning(
-            "Node %s IP changed %s -> %s; re-provision to update agent config",
-            node_id,
-            old_ip,
-            node.ip_address,
-        )
+        forget_node_origins()
+        logger.warning("Node %s IP changed %s -> %s; re-provision the agent config", node_id, old_ip, node.ip_address)
 
     logger.info("Node updated: %s", node_id)
     return NodeResponse.model_validate(node)

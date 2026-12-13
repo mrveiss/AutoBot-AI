@@ -288,3 +288,22 @@ def test_credential_responses_carry_the_relative_path_not_the_node_address(monke
 
     assert response.call_args.kwargs["websocket_url"] == "/slm/api/ws/vnc/c1"
     assert "10.9.9.9" not in response.call_args.kwargs["websocket_url"]
+
+
+@pytest.mark.asyncio
+async def test_an_http_upstream_is_dialled_over_ws_without_an_ssl_context():
+    ws = _fake_ws()
+    captured, patches = _wired(resolve=_TARGET)
+
+    with patch("api.vnc_proxy.websockify_url", return_value="ws://10.9.9.9:6081/websockify"):
+        await _run(ws, patches)
+
+    assert captured["url"].startswith("ws://")
+    assert captured["kwargs"]["ssl"] is None
+
+
+def test_a_node_address_change_drops_the_cached_egress_origins():
+    with patch("services.vnc_proxy_target.invalidate_internal_origin_cache") as invalidate:
+        vnc_proxy_target.forget_node_origins()
+
+    invalidate.assert_called_once_with()

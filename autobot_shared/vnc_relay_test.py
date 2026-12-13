@@ -238,3 +238,33 @@ async def test_a_silent_vnc_server_times_out_before_the_relay_starts(monkeypatch
 
 def test_the_handshake_timeout_defaults_to_15_seconds_and_is_env_backed():
     assert vnc_relay.VNC_RELAY_HANDSHAKE_TIMEOUT_S == 15
+
+
+@pytest.mark.asyncio
+async def test_the_relay_ends_and_cancels_the_quiet_direction_when_the_browser_leaves():
+    upstream, vnc_ws = _aiohttp_upstream()
+    cancelled = asyncio.Event()
+
+    async def quiet(*_args, **_kwargs):
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    vnc_ws.receive = AsyncMock(side_effect=quiet)
+    browser = _browser({"type": "websocket.disconnect"})
+
+    await asyncio.wait_for(vnc_relay._relay_until_either_side_ends(browser, upstream, "desktop"), timeout=2)
+
+    assert cancelled.is_set()
+
+
+def test_the_handshake_timeout_is_clamped_to_its_registered_range(monkeypatch):
+    from autobot_shared.env_utils import env_registered
+
+    name = "AUTOBOT_VNC_RELAY_HANDSHAKE_TIMEOUT_S"
+    monkeypatch.setenv(name, "0")
+    assert env_registered(name) == 1
+    monkeypatch.setenv(name, "99999")
+    assert env_registered(name) == 300

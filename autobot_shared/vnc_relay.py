@@ -28,7 +28,7 @@ import aiohttp
 from fastapi import WebSocket, WebSocketDisconnect
 
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
-from autobot_shared.env_utils import env_int, env_str
+from autobot_shared.env_utils import env_registered, env_str
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.vnc_rfb_auth import VncAuthError, authenticate_as_client, offer_no_auth_as_server
 
@@ -38,7 +38,7 @@ logger = get_logger(__name__)
 VNC_UPSTREAM_SCHEME = env_str("AUTOBOT_VNC_UPSTREAM_SCHEME", "https")
 
 #: Seconds both RFB handshakes (VNC server leg and browser leg) may take before the session is refused (#22144).
-VNC_RELAY_HANDSHAKE_TIMEOUT_S = env_int("AUTOBOT_VNC_RELAY_HANDSHAKE_TIMEOUT_S", 15)
+VNC_RELAY_HANDSHAKE_TIMEOUT_S = env_registered("AUTOBOT_VNC_RELAY_HANDSHAKE_TIMEOUT_S")
 
 #: noVNC endpoint scheme -> the websocket scheme of its ``/websockify`` path.
 VNC_WS_SCHEMES = {"https": "wss", "http": "ws"}
@@ -269,8 +269,19 @@ async def relay_authenticated(
         await websocket.send_bytes(upstream_leftover)
     if browser_leftover:
         await upstream.send_bytes(browser_leftover)
-    await asyncio.gather(
-        forward_client_to_upstream(websocket, upstream, label),
-        forward_upstream_to_client(websocket, upstream, label),
-        return_exceptions=True,
-    )
+    await _relay_until_either_side_ends(websocket, upstream, label)
+
+
+async def _relay_until_either_side_ends(websocket: WebSocket, upstream: UpstreamChannel, label: str) -> None:
+    """Run both forwarders; when one direction ends, cancel and await the other so a quiet peer cannot keep the
+    session (and its upstream connection) open after the other side has gone."""
+    tasks = [
+        asyncio.ensure_future(forward_client_to_upstream(websocket, upstream, label)),
+        asyncio.ensure_future(forward_upstream_to_client(websocket, upstream, label)),
+    ]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

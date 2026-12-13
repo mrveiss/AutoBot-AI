@@ -101,7 +101,7 @@ async def _relay_to_node(websocket: WebSocket, target: VncProxyTarget, credentia
     await assert_egress_policy(url)
     async with connect_no_redirect(
         url,
-        ssl=upstream_ssl_context(),
+        ssl=upstream_ssl_context() if url.startswith("wss://") else None,  # ws:// rejects an ssl argument
         open_timeout=VNC_PROXY_CONNECT_TIMEOUT_S,
         max_size=VNC_PROXY_MAX_MESSAGE_BYTES,
     ) as conn:
