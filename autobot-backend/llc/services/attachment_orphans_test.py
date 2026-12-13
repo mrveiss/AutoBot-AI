@@ -153,11 +153,16 @@ async def test_the_sweep_commits_before_it_publishes_the_proposal():
     service.drain_removals.return_value = {"removed": 0, "stuck": 0, "other_root": 0}
     service.sweep_staging.return_value = {}
     approval = SimpleNamespace(id=uuid.uuid4())
-    service.propose_orphans.return_value = ({"orphan_files": 2, "orphan_proposed": 1}, approval)
     session = FakeAsyncSession()
     events: list[str] = []
     with (
         patch.object(sweep, "get_attachment_service", return_value=service),
+        patch.object(sweep, "attachment_storage_root", return_value="root"),
+        patch.object(
+            sweep.orphans,
+            "propose_orphan_files",
+            new=AsyncMock(return_value=({"orphan_files": 2, "orphan_proposed": 1}, approval)),
+        ),
         patch.object(sweep, "get_async_session_factory", return_value=lambda: session),
         patch.object(sweep.ApprovalService, "publish_requested", new=AsyncMock(side_effect=_note(events, "publish"))),
     ):

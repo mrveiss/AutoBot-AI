@@ -22,8 +22,10 @@ from celery import shared_task
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
+from llc.services import attachment_orphans as orphans
 from llc.services.accessors import get_attachment_service
 from llc.services.approval import ApprovalService
+from llc.services.attachment_service import attachment_storage_root
 from user_management.database import get_async_session_factory
 from utils.celery_reliability import (
     CELERY_MAX_RETRIES,
@@ -57,11 +59,13 @@ async def _async_sweep() -> dict:
         outbox = await service.drain_removals(session)
         staging = await service.sweep_staging(session)
         _log_outbox(outbox, staging)
-        orphans, approval = await service.propose_orphans(session)
+        # The approval request lives here, not in AttachmentService: approval reaches the accessors,
+        # which import the attachment service, so the service must not depend on it (#20160, #17586).
+        found, approval = await orphans.propose_orphan_files(session, attachment_storage_root())
         await session.commit()
     await _publish(approval)
-    logger.info("#20160: attachment file sweep orphans %s", orphans)
-    return {**outbox, **staging, **orphans}
+    logger.info("#20160: attachment file sweep orphans %s", found)
+    return {**outbox, **staging, **found}
 
 
 def _log_outbox(outbox: dict, staging: dict) -> None:

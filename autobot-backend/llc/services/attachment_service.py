@@ -73,6 +73,11 @@ def _resolve_storage_root() -> Path:
     return root
 
 
+def attachment_storage_root() -> Path:
+    """The final attachment store's root, for callers outside this service (the orphan sweep, #20160)."""
+    return _resolve_storage_root()
+
+
 #: Upper bound on the extension copied from an uploaded filename (#17300).
 _MAX_SUFFIX_LEN = 16
 
@@ -477,11 +482,3 @@ class AttachmentService:
         return await files.sweep_staging(
             session, _resolve_storage_root(), LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS, _dest_for_row
         )
-
-    async def propose_orphans(self, session: AsyncSession) -> tuple[dict[str, int], object]:
-        """Count final-store files with no row and propose them for approval; delete nothing (#20160)."""
-        # lazy: attachment_orphans imports ApprovalService, whose hooks reach llc.services.accessors,
-        # which imports this module — a module-level import is a circular import at app start.
-        from llc.services import attachment_orphans as orphans  # noqa: PLC0415
-
-        return await orphans.propose_orphan_files(session, _resolve_storage_root())

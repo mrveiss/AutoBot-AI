@@ -253,9 +253,10 @@ async def test_the_sweep_warns_with_a_count_and_no_path_when_entries_belong_to_a
     service = AsyncMock()
     service.drain_removals.return_value = {"removed": 0, "stuck": 0, "other_root": 3}
     service.sweep_staging.return_value = {}
-    service.propose_orphans.return_value = ({}, None)
     with (
         patch.object(sweep, "get_attachment_service", return_value=service),
+        patch.object(sweep, "attachment_storage_root", return_value="root"),
+        patch.object(sweep.orphans, "propose_orphan_files", new=AsyncMock(return_value=({}, None))),
         patch.object(sweep, "get_async_session_factory", return_value=FakeAsyncSession),
     ):
         await sweep._async_sweep()
@@ -272,9 +273,10 @@ async def test_the_outbox_logs_survive_a_failing_orphan_pass(caplog):
     service = AsyncMock()
     service.drain_removals.return_value = {"removed": 0, "stuck": 2, "other_root": 3}
     service.sweep_staging.return_value = {}
-    service.propose_orphans.side_effect = RuntimeError("db down")
     with (
         patch.object(sweep, "get_attachment_service", return_value=service),
+        patch.object(sweep, "attachment_storage_root", return_value="root"),
+        patch.object(sweep.orphans, "propose_orphan_files", new=AsyncMock(side_effect=RuntimeError("db down"))),
         patch.object(sweep, "get_async_session_factory", return_value=FakeAsyncSession),
         pytest.raises(RuntimeError),
     ):
