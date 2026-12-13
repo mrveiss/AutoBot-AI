@@ -16,10 +16,10 @@ Registration contract (import side effect, ordering): see ``env_registry`` (#164
 
 from __future__ import annotations
 
-from autobot_shared import env_registry
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TOOL_OUTPUT_SPILL",
         type=bool,
         default=False,
@@ -31,8 +31,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TOOL_OUTPUT_SPILL_THRESHOLD",
         type=int,
         default=8000,
@@ -44,8 +44,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TOOL_OUTPUT_SPILL_EXCERPT",
         type=int,
         default=2000,
@@ -57,8 +57,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TOOL_OUTPUT_SPILL_MAX",
         type=int,
         default=5000000,
@@ -70,8 +70,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TOOL_OUTPUT_SPILL_MAX_WINDOW",
         type=int,
         default=8000,
@@ -83,8 +83,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_ESSENTIAL_STORY_SCAN_PAGE_SIZE",
         type=int,
         default=200,
@@ -95,8 +95,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_ESSENTIAL_STORY_CANDIDATE_POOL_SIZE",
         type=int,
         default=200,
@@ -108,8 +108,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_ESSENTIAL_STORY_CACHE_TTL_SECONDS",
         type=int,
         default=300,
@@ -121,8 +121,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_ESSENTIAL_STORY_REINFORCE",
         type=bool,
         default=True,
@@ -134,8 +134,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_ESSENTIAL_STORY_REINFORCE_WEIGHT",
         type=float,
         default=0.3,
@@ -147,8 +147,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_ESSENTIAL_STORY_RECENCY_HALFLIFE_SECONDS",
         type=float,
         default=2592000.0,
@@ -160,8 +160,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_FACTS_PRUNE_QUALITY_FLOOR",
         type=float,
         default=0.1,
@@ -170,8 +170,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_FACTS_PRUNE_MAX_AGE_DAYS",
         type=int,
         default=180,
@@ -180,8 +180,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_FACTS_PRUNE_SCAN_LIMIT",
         type=int,
         default=5000,
@@ -190,8 +190,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_FACT_SCAN_BATCH_SIZE",
         type=int,
         default=200,
@@ -202,8 +202,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_FACT_AGGREGATE_TTL_SECONDS",
         type=int,
         default=30,
@@ -215,8 +215,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_FACTS_PRUNE_MAX_PER_RUN",
         type=int,
         default=100,
@@ -228,8 +228,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_MEMORY_GRAPH_SCAN_KEY_BUDGET",
         type=int,
         default=20000,
@@ -241,8 +241,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_EDIT_MISS_OLD_TEXT_MAX_CHARS",
         type=int,
         default=2000,
@@ -254,8 +254,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_EDIT_MISS_MAX_WINDOWS",
         type=int,
         default=2000,
@@ -267,8 +267,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_EDIT_MISS_SEARCH_BUDGET_SECONDS",
         type=float,
         default=1.0,
@@ -280,8 +280,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_MEMORY_SESSION_READ_MAX_CHUNKS",
         type=int,
         default=500,
@@ -294,8 +294,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_MEMORY_SESSION_LIST_MAX_SCAN",
         type=int,
         default=5000,
@@ -308,8 +308,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_MEMORY_SESSION_LIST_LIMIT",
         type=int,
         default=50,
@@ -322,8 +322,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRANSCRIPT_MAX_DECOMPRESSED_BYTES",
         type=int,
         default=1073741824,
@@ -336,8 +336,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRANSCRIPT_MAX_LINE_BYTES",
         type=int,
         default=16777216,
@@ -350,8 +350,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRANSCRIPT_MAX_EVENTS",
         type=int,
         default=1000000,
@@ -364,8 +364,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRANSCRIPT_MAX_RETAINED_BYTES",
         type=int,
         default=268435456,
@@ -378,8 +378,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_MEMORY_SESSION_READ_MAX_BYTES",
         type=int,
         default=262144,
@@ -392,8 +392,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRANSCRIPT_EVENT_OVERHEAD_BYTES",
         type=int,
         default=1024,
