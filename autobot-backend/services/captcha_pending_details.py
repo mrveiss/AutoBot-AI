@@ -8,7 +8,7 @@ Kept apart from ``captcha_human_loop``: it records the URL, type and expiry when
 CAPTCHA starts waiting, and renders the entries the API returns.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, Mapping
 
 from autobot_shared.time_utils import now_utc
@@ -20,13 +20,25 @@ class PendingCaptchaDetails:
     def __init__(self) -> None:
         self._details: Dict[str, Dict[str, Any]] = {}
 
-    def register(self, captcha_id: str, url: str, captcha_type: str, timeout_seconds: float) -> None:
-        """Record a CAPTCHA that has just started waiting."""
+    @staticmethod
+    def deadline(timeout_seconds: float) -> datetime:
+        """The UTC instant a wait of ``timeout_seconds`` starting now runs out."""
+        return now_utc() + timedelta(seconds=timeout_seconds)
+
+    def remaining_seconds(self, captcha_id: str, default: float) -> float:
+        """Seconds until the registered deadline (0 once past); ``default`` when none is registered."""
+        expires_at = self._details.get(captcha_id, {}).get("expires_at")
+        return default if expires_at is None else max(0.0, (expires_at - now_utc()).total_seconds())
+
+    def register(
+        self, captcha_id: str, url: str, captcha_type: str, timeout_seconds: float, expires_at: datetime
+    ) -> None:
+        """Record a CAPTCHA that has just started waiting; ``expires_at`` is the deadline the wait uses."""
         self._details[captcha_id] = {
             "url": url,
             "captcha_type": captcha_type,
             "timeout_seconds": timeout_seconds,
-            "expires_at": now_utc() + timedelta(seconds=timeout_seconds),
+            "expires_at": expires_at,
         }
 
     def discard(self, captcha_id: str) -> None:

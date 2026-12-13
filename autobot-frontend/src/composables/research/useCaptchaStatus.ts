@@ -23,10 +23,16 @@ const logger = createLogger('useCaptchaStatus')
 type CaptchaPendingReply = components['schemas']['DataResponse_CaptchaPendingData_']
 type CaptchaPendingEntry = components['schemas']['CaptchaPendingEntry']
 
-/** Whole seconds left until `expiresAt`; 0 when it is unknown or already past. */
-function secondsUntil(expiresAt: string | null | undefined): number {
+/**
+ * Whole seconds left until `expiresAt`, on the server's clock: `serverTime` is the same reply's timestamp, so a
+ * skewed workstation clock never enters. `elapsedMs` (the request's local round trip) is then subtracted.
+ * 0 when either time is unknown or the deadline is past.
+ */
+function secondsUntil(expiresAt: string | null | undefined, serverTime: string | undefined, elapsedMs: number): number {
   const deadline = expiresAt ? Date.parse(expiresAt) : NaN
-  return Number.isNaN(deadline) ? 0 : Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+  const now = serverTime ? Date.parse(serverTime) : NaN
+  if (Number.isNaN(deadline) || Number.isNaN(now)) return 0
+  return Math.max(0, Math.ceil((deadline - now - elapsedMs) / 1000))
 }
 
 // ============================================================================
@@ -208,11 +214,15 @@ export function useCaptchaStatus() {
   async function loadPendingCaptchas() {
     pendingLoadFailed.value = false
     try {
+      const requestedAt = performance.now()
       const reply = (await apiClient.call('get', '/api/captcha/pending')) as unknown as CaptchaPendingReply
       if (disposed) return
+      const elapsedMs = performance.now() - requestedAt
+      const secondsLeft = (entry: CaptchaPendingEntry) =>
+        secondsUntil(entry.expires_at, reply.data?.timestamp, elapsedMs)
       const pending = reply.data?.pending_captchas ?? {}
       const isRestorable = ([id, entry]: [string, CaptchaPendingEntry]) =>
-        entry.status === 'pending' && !endedCaptchaIds.has(id) && secondsUntil(entry.expires_at) > 0
+        entry.status === 'pending' && !endedCaptchaIds.has(id) && secondsLeft(entry) > 0
       const found = Object.entries(pending).find(isRestorable)
       if (!found || activeCaptcha.value) return
       const [id, entry] = found
@@ -224,7 +234,7 @@ export function useCaptchaStatus() {
         timestamp: reply.data?.timestamp ?? '',
         message: '',
       })
-      timeRemaining.value = secondsUntil(entry.expires_at)
+      timeRemaining.value = secondsLeft(entry)
     } catch (error) {
       if (disposed) return
       pendingLoadFailed.value = true

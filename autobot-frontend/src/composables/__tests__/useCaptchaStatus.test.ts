@@ -176,8 +176,12 @@ describe('captchaTypeLabelKeyFor', () => {
   })
 })
 
-/** The declared `DataResponse[CaptchaPendingData]` body, with `expires_at` `secondsLeft` from now (#22232). */
-function pendingReply(entries: Record<string, { status: string; secondsLeft?: number }>) {
+/**
+ * The declared `DataResponse[CaptchaPendingData]` body, with `expires_at` `secondsLeft` after the server's own
+ * `timestamp`; the server clock runs `serverSkewMs` away from the workstation clock (#22232).
+ */
+function pendingReply(entries: Record<string, { status: string; secondsLeft?: number }>, serverSkewMs = 0) {
+  const serverNow = Date.now() + serverSkewMs
   const pending_captchas = Object.fromEntries(
     Object.entries(entries).map(([id, { status, secondsLeft = 90 }]) => [
       id,
@@ -186,13 +190,13 @@ function pendingReply(entries: Record<string, { status: string; secondsLeft?: nu
         url: `https://example.test/${id}`,
         captcha_type: 'recaptcha',
         timeout_seconds: 120,
-        expires_at: new Date(Date.now() + secondsLeft * 1000).toISOString(),
+        expires_at: new Date(serverNow + secondsLeft * 1000).toISOString(),
       },
     ]),
   )
   return {
     success: true,
-    data: { success: true, count: Object.keys(pending_captchas).length, timestamp: 't0', pending_captchas },
+    data: { success: true, count: Object.keys(pending_captchas).length, timestamp: new Date(serverNow).toISOString(), pending_captchas },
   }
 }
 
@@ -229,6 +233,30 @@ describe('loadPendingCaptchas (#22215)', () => {
     expect(state.shown?.captcha_type).toBe('recaptcha')
     expect(state.left).toBeGreaterThan(40)
     expect(state.left).toBeLessThanOrEqual(45)
+  })
+
+  it.each([-120_000, 120_000])('restores the server-derived time under a %i ms workstation clock skew', async (skew) => {
+    get.mockResolvedValue(pendingReply({ w: { status: 'pending', secondsLeft: 45 } }, skew))
+
+    const left = await withCaptchaStatus(async (api) => {
+      await api.loadPendingCaptchas()
+      return api.timeRemaining.value
+    })
+
+    expect(left).toBe(45)
+  })
+
+  it('subtracts the request round trip, measured locally, from the remaining time', async () => {
+    get.mockResolvedValue(pendingReply({ w: { status: 'pending', secondsLeft: 45 } }))
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(1_000).mockReturnValueOnce(4_000)
+
+    const left = await withCaptchaStatus(async (api) => {
+      await api.loadPendingCaptchas()
+      return api.timeRemaining.value
+    })
+
+    clock.mockRestore()
+    expect(left).toBe(42)
   })
 
   it('does not restore a CAPTCHA whose expiry has passed', async () => {

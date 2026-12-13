@@ -243,10 +243,8 @@ class CaptchaHumanLoop:
     ) -> tuple[CaptchaResolutionStatus, bool]:
         """Wait for human resolution with timeout handling."""
         try:
-            await asyncio.wait_for(
-                resolution_event.wait(),
-                timeout=self.timeout_seconds,
-            )
+            remaining = self._pending_details.remaining_seconds(captcha_id, self.timeout_seconds)
+            await asyncio.wait_for(resolution_event.wait(), timeout=remaining)
 
             status = self._resolution_results.get(captcha_id, CaptchaResolutionStatus.ERROR)
             success = status == CaptchaResolutionStatus.SOLVED
@@ -307,7 +305,8 @@ class CaptchaHumanLoop:
         resolution_event = asyncio.Event()
         self._pending_resolutions[captcha_id] = resolution_event
         self._resolution_results[captcha_id] = CaptchaResolutionStatus.PENDING
-        self._pending_details.register(captcha_id, url, captcha_type, self.timeout_seconds)
+        deadline = self._pending_details.deadline(self.timeout_seconds)
+        self._pending_details.register(captcha_id, url, captcha_type, self.timeout_seconds, deadline)
 
         await self._notify_captcha_detected(
             captcha_id=captcha_id,

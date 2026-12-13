@@ -5,6 +5,7 @@
 """GET /captcha/pending returns the declared DataResponse envelope with typed entries (#22232)."""
 
 import asyncio
+from datetime import timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -80,3 +81,34 @@ def test_cleanup_drops_the_entry_details(service) -> None:
 
     assert service.get_pending_captchas() == {}
     assert service._pending_details.entries(["abc"], {})["abc"]["url"] == ""
+
+
+def test_a_slow_notification_does_not_shorten_the_advertised_window(service, monkeypatch) -> None:
+    """The advertised expiry and the wait share ONE deadline, fixed before the notification runs."""
+    import services.captcha_pending_details as details_module
+
+    now = [details_module.now_utc()]
+    monkeypatch.setattr(details_module, "now_utc", lambda: now[0])
+    start = now[0]
+
+    async def _slow_notify(**_kwargs) -> None:
+        now[0] += timedelta(seconds=30)
+
+    service._notify_captcha_detected = _slow_notify
+    asyncio.run(service._setup_human_intervention("abc", _URL, "recaptcha", ""))
+
+    expires_at = service._pending_details._details["abc"]["expires_at"]
+    assert expires_at == start + timedelta(seconds=_TIMEOUT)
+    assert service._pending_details.remaining_seconds("abc", _TIMEOUT) == _TIMEOUT - 30
+
+
+def test_remaining_time_is_zero_past_the_deadline_and_default_when_unregistered(service, monkeypatch) -> None:
+    import services.captcha_pending_details as details_module
+
+    now = [details_module.now_utc()]
+    monkeypatch.setattr(details_module, "now_utc", lambda: now[0])
+    _register(service, "abc")
+    now[0] += timedelta(seconds=_TIMEOUT + 5)
+
+    assert service._pending_details.remaining_seconds("abc", _TIMEOUT) == 0.0
+    assert service._pending_details.remaining_seconds("nope", _TIMEOUT) == _TIMEOUT
