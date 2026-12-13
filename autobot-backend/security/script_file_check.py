@@ -40,6 +40,7 @@ class _Family(NamedTuple):
     inline_longs: FrozenSet[str] = frozenset()
     value_longs: FrozenSet[str] = frozenset()
     modules: bool = False  # ``-m <module>`` names a module, not a file
+    attached: str = ""  # short-option letters whose value is only ever attached (``-i.bak``); never the next token
 
 
 _SHELL = _Family("c", "oO", value_longs=frozenset({"--rcfile", "--init-file"}))
@@ -50,8 +51,8 @@ _FAMILIES = {
     "nodejs": _NODE,
     "bun": _NODE,
     "deno": _NODE,
-    "perl": _Family("eE", "IMmFi"),
-    "ruby": _Family("e", "IrCEFKix"),
+    "perl": _Family("eE", "I", attached="iMmF"),
+    "ruby": _Family("e", "IrCE", attached="FKix"),
     "php": _Family("rR", "cdz"),
     "lua": _Family("e", "l"),
     "tclsh": _Family("", ""),
@@ -85,6 +86,8 @@ def _read_option(tok: str, fam: _Family) -> tuple[bool, bool]:
             return True, False
         if ch in fam.value:
             return False, n == len(letters) - 1
+        if ch in fam.attached:
+            return False, False
     return False, False
 
 

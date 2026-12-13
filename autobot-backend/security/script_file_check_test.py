@@ -89,6 +89,10 @@ def test_inline_code_version_module_and_no_operand_keep_their_rating(cmd):
         ("ruby -E utf-8 x.rb", "ruby"),
         ("php -c php.ini x.php", "php"),  # -c is the ini path on php
         ("perl -mstrict x.pl", "perl"),  # -m is a module only for python
+        ("perl -pi x.pl", "perl"),  # -i's value is attached only, so x.pl is the script, not -i's value
+        ("perl -Mstrict x.pl", "perl"),
+        ("ruby -x x.rb", "ruby"),
+        ("ruby -Ku x.rb", "ruby"),
     ],
 )
 def test_an_option_that_is_not_inline_code_for_that_interpreter_still_rates_a_file_high(cmd, interpreter):
@@ -105,6 +109,7 @@ def test_an_option_that_is_not_inline_code_for_that_interpreter_still_rates_a_fi
         "php -r 'echo 1;'",
         "ruby -e 'p 1'",
         "perl -E 'say 1'",
+        "perl -pi -e 's/a/b/' notes.txt",  # attached -i must not swallow the -e that follows
         "lua -e 'print(1)'",
         "node -p '1'",
     ],
