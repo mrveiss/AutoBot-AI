@@ -4119,7 +4119,8 @@
       "goalsUnit": "{count} objectifs",
       "workItemsUnit": "{count} éléments de travail",
       "kbCollectionsUnit": "{count} collections de connaissances",
-      "createFailed": "Échec de la création de l'entreprise"
+      "createFailed": "Échec de la création de l'entreprise",
+      "tooLarge": "Les informations de l'entreprise sont trop volumineuses pour être envoyées. Raccourcissez la mission et réessayez."
     },
     "ceoChat": {
       "selectCompany": "Sélectionnez une entreprise pour afficher les fils."
