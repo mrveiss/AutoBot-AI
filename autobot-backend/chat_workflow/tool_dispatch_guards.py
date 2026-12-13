@@ -259,6 +259,8 @@ def _is_granted_repeat(tool_call: dict[str, Any], ctx: "LLMIterationContext | No
     return False
 
 
+#: The stated result of a call the AI line holds at dispatch with no card to answer (#23111): it did not run.
+NOT_RUN_NEEDS_APPROVAL = "It was not run: it needs your approval. Ask again and answer the approval card."
 #: Set on a held ``execute_command`` call: the terminal queues it whatever its own rules say (#19951).
 COMMAND_FORCE_APPROVAL_KEY = "force_approval"
 #: Set on an ``execute_command`` call a person already said yes to in the graph's interrupt (#21959): the
@@ -330,8 +332,10 @@ async def enforce_ai_line(
 
     Lines, approval baseline (#18294), ``requires_approval_before`` (GH#11160), learned rules (#16840): one
     decision in ``services.ai_line_enforcement`` -- this seam adds none.
-    Line 1 -> ``None`` (the call runs; the point reports it). Line 2 -> held with a pending approval. Line 3 ->
-    refused. A missing ``ctx`` still enforces, with no company and no declared categories.
+    Line 1 -> ``None`` (the call runs; the point reports it). Line 2 -> a call a person already approved in the
+    chat card runs; any other ends as a stated "not run, needs approval" result, never a queue row (#23111).
+    Line 3 -> refused.
+    A missing ``ctx`` still enforces, with no company and no declared categories.
     """
     from services.ai_line_enforcement import TERMINAL_TOOL, Outcome, enforce_line, turn_requires_approval
 
@@ -351,7 +355,7 @@ async def enforce_ai_line(
         role_requires_approval=turn_requires_approval(tool_name, ctx),  # #20195: an attachment turn gates every call
         learned_rules_apply=not turn_requires_approval(tool_name, ctx),  # a learned rule never lifts it (#16840)
         approved_fingerprints=getattr(ctx, "approved_fingerprints", frozenset()),
-        hold_in_approvals=not is_command,
+        hold_in_approvals=False,  # #23111: a queue row resumes nothing; the in-chat card is the only hold
         floor_waived=bool(getattr(ctx, "attachment_floor_waived", False)),  # #20195: the trail names the setting
     )
     if verdict.outcome is Outcome.RUN:
@@ -367,17 +371,15 @@ async def enforce_ai_line(
         "tool": tool_name,
         "line": verdict.resolution.line.value,
         "category": verdict.resolution.floor_category,
-        "approval_id": verdict.approval_id,
         "work_item_id": getattr(ctx, "work_item_id", None),
     }
     logger.warning("[#18430] %s tool '%s' on line %s", verdict.outcome.value, tool_name, verdict.resolution.line.rank)
-    execution_results.append(
-        {"tool": tool_name, "status": "error" if refused else "pending_approval", "reason": verdict.message, **meta}
-    )
+    content = verdict.message if refused else f"{verdict.message}. {NOT_RUN_NEEDS_APPROVAL}"
+    execution_results.append({"tool": tool_name, "status": "error", "reason": content, **meta})
     return WorkflowMessage(
-        type="error" if refused else "approval_required",
-        content=verdict.message,
-        metadata={**meta, "error": refused, "approval_required": not refused},
+        type="error",
+        content=content,
+        metadata={**meta, "error": True, "approval_required": False, "needs_approval": not refused},
     )
 
 

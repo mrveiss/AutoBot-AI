@@ -637,14 +637,14 @@ async def generate_response(state: ChatState, config: RunnableConfig) -> dict:
 
     await _emit_agent_execute_hook(session_id, iteration)  # Issue #3278
 
-    # GH#11202 flag-gated plan-only path; #20195: attachment turns (and that chat's later turns) take it whatever
-    # the flag, so a person can answer each call. Otherwise OFF falls through to the unchanged inline path.
-    from chat_workflow.session_role import CHAT_APPROVAL_GATE_ENABLED
-
-    if CHAT_APPROVAL_GATE_ENABLED or ctx.approve_every_call:
-        return await _generate_response_planned(
-            state, manager, ctx, iteration, messages, stream_cb, step_name, _cot_start
-        )
+    # GH#11202, #19957, #21843: chat ALWAYS takes the plan-only path, whatever the gate flag says. Every call the AI
+    # line holds is a card the person answers in chat (interrupt, bind_decision, approved_fingerprints), so no hold
+    # rests on a queue row that resumes nothing (#23111). The gate flag keeps only its category overlay (session_role).
+    # The inline path below is unreachable now; it goes, with its size ceiling, in the follow-up to #23111.
+    # Removing it lowers graph.py's recorded ceiling (scripts/python_file_size_known_large.py), a file another open
+    # PR edits, so it is left for that follow-up rather than folded here (same file, one PR).
+    # Until then the code after this return is never run, and no test reaches it.
+    return await _generate_response_planned(state, manager, ctx, iteration, messages, stream_cb, step_name, _cot_start)
 
     try:
         messages, llm_response, should_continue = await _run_llm_iteration(manager, ctx, iteration, messages, stream_cb)

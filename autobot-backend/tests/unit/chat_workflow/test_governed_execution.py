@@ -92,9 +92,9 @@ def test_work_item_approval_holds_declared_category():
         slm_relaxed=["pushing commits"],
     )
     assert msg is not None
-    assert msg.type == "approval_required" and filed == 1
+    assert msg.type == "error" and filed == 0
     assert msg.metadata["category"] == "pushing commits"
-    assert results[0]["status"] == "pending_approval"
+    assert results[0]["status"] == "error"
     assert results[0]["work_item_id"] == "wi-1"
 
 
@@ -140,5 +140,5 @@ async def test_dispatch_holds_approval_gated_tool():
         ):
             messages.append(item)
     assert len(messages) == 1
-    assert messages[0].type == "approval_required"
-    assert results[0]["status"] == "pending_approval"
+    assert messages[0].type == "error"
+    assert results[0]["status"] == "error"

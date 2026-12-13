@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from autobot_shared.ai_lines import AiLine
+from chat_workflow.tool_dispatch_guards import NOT_RUN_NEEDS_APPROVAL
 from tests.unit.chat_workflow.test_ai_line_support import VERIFIED_COMPANY, arun_guard
 
 L1, L2, L3 = AiLine.AUTONOMOUS, AiLine.DRAFT_THEN_SEND, AiLine.NEVER
@@ -40,7 +41,7 @@ async def test_each_action_of_one_tool_gets_its_own_line():
         outcomes[action] = (message and message.type, filed, results and results[0]["status"])
     assert outcomes == {
         "read": (None, 0, []),
-        "send": ("approval_required", 1, "pending_approval"),
+        "send": ("error", 0, "error"),  # held: no queue row, a stated not-run result (#23111)
         "delete": ("error", 0, "error"),
     }
 
@@ -56,9 +57,10 @@ async def test_a_refusal_carries_the_line_and_is_not_an_approval_request():
 
 
 @pytest.mark.asyncio
-async def test_a_held_call_reports_its_approval_so_the_person_can_find_it():
+async def test_a_held_call_with_no_card_is_a_stated_not_run_result_and_files_no_queue_row():
     message, _ = await arun_guard({"name": "crm", "params": {"action": "send"}}, _ctx(), [], stored={"crm:send": L2})
-    assert message.metadata["approval_id"] and message.metadata["line"] == "draft_then_send"
+    assert "approval_id" not in message.metadata and message.metadata["needs_approval"] is True
+    assert message.metadata["line"] == "draft_then_send" and NOT_RUN_NEEDS_APPROVAL in message.content
 
 
 @pytest.mark.asyncio
@@ -75,9 +77,9 @@ async def test_a_persons_yes_covers_only_the_calls_they_were_shown_and_never_lin
     not_shown, _ = await arun_guard(other, _ctx(approved_fingerprints=shown), [], stored=lines)
     refused, _ = await arun_guard(delete, _ctx(approved_fingerprints=shown), [], stored=lines)
     assert (held.type, passed, not_shown.type, refused.type) == (
-        "approval_required",
+        "error",
         None,
-        "approval_required",
+        "error",
         "error",
     )
 
@@ -88,7 +90,7 @@ async def test_a_request_cannot_satisfy_line_two_through_its_own_context():
         context={"verified_company_id": VERIFIED_COMPANY, "approved_fingerprints": ["x"], "person_approved": True}
     )
     message, _ = await arun_guard({"name": "crm", "params": {"action": "send"}}, ctx, [], stored={"crm:send": L2})
-    assert message is not None and message.type == "approval_required"
+    assert message is not None and message.type == "error"
 
 
 @pytest.mark.asyncio
@@ -117,7 +119,7 @@ async def test_an_unknown_tool_is_held_when_unset_and_a_known_read_runs():
     held, filed = await arun_guard({"name": "some_mcp_tool", "params": {}}, _ctx(), [])
     free, _ = await arun_guard({"name": "get_text", "params": {}}, _ctx(), [])
     reply, _ = await arun_guard({"name": "respond", "params": {}}, _ctx(), [])
-    assert held.type == "approval_required" and filed == 1
+    assert held.type == "error" and filed == 0
     assert free is None and reply is None
 
 
@@ -154,7 +156,7 @@ async def test_a_user_with_no_company_gets_line_two_and_can_approve_their_own_sh
     passed, _ = await arun_guard(
         call, _me(approved_fingerprints=shown), [], verified_company=False, slm_relaxed=["writing files"]
     )
-    assert held.type == "approval_required" and filed == 1 and passed is None
+    assert held.type == "error" and filed == 0 and passed is None
 
 
 @pytest.mark.asyncio
@@ -212,13 +214,13 @@ async def test_a_name_registered_nowhere_has_no_line_and_reaches_the_unknown_too
 @pytest.mark.asyncio
 async def test_a_tool_registered_with_mcp_but_absent_from_the_catalogue_is_still_held_when_unset():
     held = await _line_guard("some_registered_mcp_tool", _mcp({"name": "some_registered_mcp_tool"}))
-    assert held is not None and held.type == "approval_required"
+    assert held is not None and held.type == "error"
 
 
 @pytest.mark.asyncio
 async def test_an_unreadable_registry_keeps_the_line_rather_than_dropping_it():
     held = await _line_guard("some_registered_mcp_tool", _mcp(None, raises=True))
-    assert held is not None and held.type == "approval_required"
+    assert held is not None and held.type == "error"
 
 
 @pytest.mark.asyncio
@@ -275,7 +277,7 @@ async def test_a_tool_found_by_mcp_dispatch_is_resolved_against_its_line_again()
     results: list = []
     with patch("services.mcp_dispatch.get_mcp_dispatcher", return_value=dispatcher), ai_line_world_cm():
         held = await _try_mcp_dispatch("some_mcp_tool", {"name": "some_mcp_tool", "params": {}}, results, ctx=_ctx())
-    assert held is not None and held.type == "approval_required"
+    assert held is not None and held.type == "error"
     dispatcher.dispatch.assert_not_awaited()
 
 
@@ -294,7 +296,7 @@ async def test_an_approved_non_command_call_runs_once_and_its_repeat_is_held_222
         first, _ = await arun_guard(dict(send), ctx, [], stored=lines)
         second, _ = await arun_guard(dict(send), ctx, [], stored=lines)
     assert first is None
-    assert second is not None and second.type == "approval_required"
+    assert second is not None and second.type == "error"
     assert ctx.approved_fingerprints == frozenset()
 
 
@@ -360,7 +362,7 @@ async def test_the_same_approved_mcp_call_issued_twice_runs_then_is_held_22283()
     first = await _dispatch_mcp_call(handler, _mcp_call(), ctx, dispatcher, lines)
     second = await _dispatch_mcp_call(handler, _mcp_call(), ctx, dispatcher, lines)
     assert [m.type for m in first] == ["tool_result"]
-    assert [m.type for m in second] == ["approval_required"]
+    assert [m.type for m in second] == ["error"]
     dispatcher.dispatch.assert_awaited_once()
 
 
@@ -376,7 +378,7 @@ async def test_a_grant_never_lets_a_different_call_with_the_same_fingerprint_run
         first, _ = await arun_guard(_mcp_call(), ctx, [], stored=lines)
         assert first is None and ctx.consumed_grant is not None
         other, _ = await arun_guard(_mcp_call(), ctx, [], stored=lines)  # equal params, another object
-    assert other is not None and other.type == "approval_required"
+    assert other is not None and other.type == "error"
     assert ctx.consumed_grant is None
 
 
@@ -394,7 +396,7 @@ async def test_an_approved_non_mcp_tool_with_no_params_runs_once_and_leaves_no_g
         first, _ = await arun_guard({"name": "crm"}, ctx, [], stored=L2)
         second, _ = await arun_guard({"name": "crm"}, ctx, [], stored=L2)
     assert first is None and getattr(ctx, "consumed_grant", None) is None
-    assert second is not None and second.type == "approval_required"
+    assert second is not None and second.type == "error"
 
 
 @pytest.mark.asyncio
@@ -410,7 +412,7 @@ async def test_an_approved_mcp_tool_with_no_params_runs_once_and_its_repeat_is_h
     first = await _dispatch_mcp_call(handler, {"name": "crm"}, ctx, dispatcher, L2)
     second = await _dispatch_mcp_call(handler, {"name": "crm"}, ctx, dispatcher, L2)
     assert [m.type for m in first] == ["tool_result"]
-    assert [m.type for m in second] == ["approval_required"]
+    assert [m.type for m in second] == ["error"]
     dispatcher.dispatch.assert_awaited_once()
 
 
@@ -436,7 +438,7 @@ async def test_a_registry_tool_shadowed_by_an_earlier_route_leaves_no_grant_for_
         first = await _dispatch_mcp_call(handler, {"name": "delegate"}, ctx, dispatcher, L2)
         second = await _dispatch_mcp_call(handler, {"name": "delegate"}, ctx, dispatcher, L2)
     assert first == []  # ran once, on the yes
-    assert [m.type for m in second] == ["approval_required"]  # the repeat is held, not run on the old yes
+    assert [m.type for m in second] == ["error"]  # the repeat is held, not run on the old yes
     dispatcher.dispatch.assert_not_awaited()
 
 
@@ -448,7 +450,7 @@ async def test_a_registry_read_error_after_the_yes_is_consumed_holds_the_call_at
     ctx = _approved_mcp_ctx()
     with caplog.at_level("WARNING"):
         messages = await _dispatch_mcp_call(handler, _mcp_call(), ctx, dispatcher, {"crm:send": L2})
-    assert [m.type for m in messages] == ["approval_required"]
+    assert [m.type for m in messages] == ["error"]
     dispatcher.dispatch.assert_not_awaited()
     assert ctx.approved_fingerprints == frozenset()  # the yes was consumed at the seam
     assert getattr(ctx, "consumed_grant", None) is None

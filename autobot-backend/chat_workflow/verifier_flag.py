@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 from async_chat_workflow import WorkflowMessage
 from autobot_shared import pre_action_verifier_guard as verifier_guard
 from autobot_shared.ai_lines import VERIFIED_USER_KEY
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.tool_catalogue import SENSITIVE_TOOLS, match_tool_name
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 #: The verifier's words are model output, so only this many characters of them reach a card, a message or a log.
-VERIFIER_REASON_MAX_CHARS = env_int("VERIFIER_REASON_MAX_CHARS", 300)
+VERIFIER_REASON_MAX_CHARS = env_int_clamped("VERIFIER_REASON_MAX_CHARS", 300, 1, 4000)  # the registry range
 
 
 def verifier_reason(result: Any) -> str:

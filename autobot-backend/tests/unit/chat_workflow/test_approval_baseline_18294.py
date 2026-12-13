@@ -37,8 +37,8 @@ def _ctx(categories) -> SimpleNamespace:
 def test_a_default_run_raises_an_approval_request_for_the_category(category, tool):
     results: list = []
     msg, filed = run_guard({"name": tool, "params": {}}, _ctx([]), results)
-    assert msg is not None and msg.type == "approval_required" and filed == 1
-    assert results[0]["category"] == category and results[0]["status"] == "pending_approval"
+    assert msg is not None and msg.type == "error" and filed == 0
+    assert results[0]["category"] == category and results[0]["status"] == "error"
 
 
 @pytest.mark.parametrize(
@@ -62,7 +62,7 @@ def test_the_slm_setting_relaxes_exactly_the_named_categories():
     # Relaxed by the administrator: the category floor lifts, and an unset click is still a
     # mutating action, so it is line 2 by the unset default -- never silently line 1.
     msg, filed = run_guard({"name": "click", "params": {}}, _ctx([]), [], slm_relaxed=["browser actions"])
-    assert msg is not None and filed == 1 and msg.metadata["category"] is None
+    assert msg is not None and filed == 0 and msg.metadata["category"] is None
 
 
 @pytest.mark.parametrize("bad", ["browser actions", 7, {"categories": "browser actions"}, ["no such category"]])
@@ -99,7 +99,7 @@ def test_navigate_is_always_available_and_a_state_changing_browser_action_is_sti
     assert run_guard({"name": "navigate", "params": {"url": "https://example.test"}}, _ctx([]), []) == (None, 0)
     for tool in ("click", "fill", "select", "evaluate"):
         msg, filed = run_guard({"name": tool, "params": {}}, _ctx([]), [])
-        assert msg is not None and msg.type == "approval_required" and filed == 1
+        assert msg is not None and msg.type == "error" and filed == 0
 
 
 def test_navigate_keeps_its_role_forbiddance_and_verifier_coverage():
@@ -115,4 +115,4 @@ def test_a_work_item_can_still_ask_for_approval_before_navigating():
     msg, filed = run_guard(
         {"name": "navigate", "params": {"url": "https://example.test"}}, _ctx(["browser actions"]), []
     )
-    assert msg is not None and msg.type == "approval_required" and filed == 1
+    assert msg is not None and msg.type == "error" and filed == 0
