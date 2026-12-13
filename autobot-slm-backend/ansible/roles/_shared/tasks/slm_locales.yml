@@ -8,7 +8,17 @@
 # reader (locale-inputs-lib.sh, which fails on an invalid entry), the same one the build's entry point uses.
 # Generation itself happens in the build, not here.
 # Included ONCE, from build_publish_slm_frontend.yml, so every SLM build (slm_manager role, update-node,
-# update-all-nodes, provision-fleet-roles) gets it. Uses _slm_locales_root, set by the including file.
+# update-all-nodes, provision-fleet-roles) gets it. Uses _slm_locales_root and _slm_code_source (the explicit
+# code_source_dir, else autobot.base_dir's), set by the including file.
+- name: "{{ slm_frontend_publish_label }} | Locales: the code_source SSOT is loaded (#22819)"
+  ansible.builtin.assert:
+    that: code_source_dir is defined or (autobot is defined and autobot.base_dir is defined)
+    fail_msg: >-
+      code_source_dir is not set and autobot.base_dir is not defined: load inventory/group_vars/all.yml (the SSOT)
+      so the code_source path can be resolved; the locale inputs have no path of their own to fall back to.
+    quiet: true
+  tags: ['slm', 'frontend', 'slm-frontend']
+
 - name: "{{ slm_frontend_publish_label }} | Locales: read and validate the declared generator inputs (#22744)"
   ansible.builtin.command:
     argv:
@@ -19,7 +29,7 @@
       - "{{ _slm_locales_pkg }}/scripts/locale-inputs-lib.sh"
       - "{{ _slm_locales_pkg }}/scripts/locale-inputs.txt"
   vars:
-    _slm_locales_pkg: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-slm-frontend"
+    _slm_locales_pkg: "{{ _slm_code_source }}/autobot-slm-frontend"
   register: _slm_locales_declared
   delegate_to: localhost
   changed_when: false
@@ -30,7 +40,7 @@
 
 - name: "{{ slm_frontend_publish_label }} | Locales: sync the generator and its translation source (#22744)"
   ansible.posix.synchronize:
-    src: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/{{ item }}"
+    src: "{{ _slm_code_source }}/{{ item }}"
     dest: "{{ _slm_locales_root }}/{{ item }}"
     # delete only for a directory entry (trailing slash); a file entry must never delete its siblings.
     delete: "{{ item is match('.*/$') }}"

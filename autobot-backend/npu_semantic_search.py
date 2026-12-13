@@ -49,9 +49,9 @@ from npu_cpu_fallback import cpu_search, cpu_search_or_error
 # Issue #387: GPU-accelerated vector search
 from utils.gpu_vector_search import (
     FAISS_AVAILABLE,
-    FAISS_GPU_AVAILABLE,
     HybridVectorSearch,
     VectorSearchConfig,
+    faiss_gpu_available,
     get_hybrid_vector_search,
 )
 
@@ -950,7 +950,7 @@ class NPUSemanticSearch:
             # Issue #387: GPU-accelerated vector search stats
             "gpu_vector_search": gpu_search_stats,
             "faiss_available": FAISS_AVAILABLE,
-            "faiss_gpu_available": FAISS_GPU_AVAILABLE,
+            "faiss_gpu_available": faiss_gpu_available(),
         }
 
     async def _initialize_chromadb(self):

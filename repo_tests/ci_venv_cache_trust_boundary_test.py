@@ -86,38 +86,51 @@ def test_every_host_publish_step_is_gated_on_the_trusted_input() -> None:
     assert [s["name"] for s in publishing if "inputs.trusted == 'true'" not in s["if"]] == []
 
 
-def _heavy_runner_expression() -> str:
-    jobs = yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"]
-    return jobs["changes"]["outputs"]["heavy_runner"]
+def _trust_expression() -> str:
+    """The trust expression (#22975: the `route` step's HEAVY env), which every `pool` route entry is derived from."""
+    changes = yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"]["changes"]
+    route = next(s for s in changes["steps"] if s.get("id") == "route")
+    return route["env"]["HEAVY"]
 
 
 def test_a_pull_request_event_can_never_be_trusted() -> None:
-    expression = _heavy_runner_expression()
+    expression = _trust_expression()
     events = set(re.findall(r"github\.event_name == '([a-z_]+)'", expression))
-    assert events == {"merge_group", "workflow_dispatch", "push"}, events
+    # #22975: ci.yml has no push trigger any more, and its merge_group trigger routes hosted on purpose (a queued
+    # group can carry another author's code), so the one event ci.yml ever trusts is workflow_dispatch.
+    assert events == {"workflow_dispatch"}, events
     assert "pull_request" not in expression
 
 
 def test_a_dispatched_pull_request_is_trusted_only_from_the_same_repository() -> None:
-    expression = _heavy_runner_expression()
+    expression = _trust_expression()
     assert "(steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true')" in expression
     assert expression.index("github.event_name") < expression.index("same-repo"), "the event gate comes first"
 
 
-def _trust_passed_to_the_action() -> list[tuple[str, str]]:
+def _trust_passed_to_the_action() -> list[tuple[str, str, str]]:
     passed = []
     for path in sorted(_ROOT.glob(".github/workflows/*.yml")):
-        for job in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs", {}).values():
+        for name, job in ((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}).items():
             for step in job.get("steps") or []:
                 if str(step.get("uses", "")).endswith("setup-python-suite") and "trusted" in (step.get("with") or {}):
-                    passed.append((path.name, str(step["with"]["trusted"])))
+                    passed.append((path.name, name, str(step["with"]["trusted"])))
     return passed
+
+
+#: #23081: the per-entry trust value -- a job's own route entry, which the route step makes true only for a pool
+#: entry of a trusted run (ci_shard_overflow_23081_test.py pins that derivation for both route lists).
+_ROUTE_TRUST = {
+    ("ci.yml", "python-shard", "${{ matrix.pool }}"),
+    ("ci.yml", "provision-packages", "${{ matrix.pool }}"),
+}
 
 
 def test_every_caller_passes_the_same_trust_expression_and_nothing_else() -> None:
     passed = _trust_passed_to_the_action()
     assert passed, "the population (callers passing `trusted`) must not read as empty"
-    assert [p for p in passed if p[1] != "${{ needs.changes.outputs.heavy_runner }}"] == []
+    assert _ROUTE_TRUST <= set(passed)
+    assert [p for p in passed if p not in _ROUTE_TRUST] == []
 
 
 def test_the_script_header_states_the_publish_boundary_the_action_enforces() -> None:

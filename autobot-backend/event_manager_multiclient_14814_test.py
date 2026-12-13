@@ -148,3 +148,22 @@ def test_register_rejects_none_instead_of_silently_clearing():
     manager = EventManager()
     with pytest.raises(ValueError):
         manager.register_websocket_broadcast(None)
+
+
+@pytest.mark.asyncio
+async def test_failing_broadcast_callback_increments_dropped_counter():
+    """A broadcast callback failure is counted as a dropped message (#17287)."""
+    from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
+
+    labels = {"namespace": "events", "reason": "broadcast_callback_failed"}
+    registry = get_metrics_manager().registry
+    before = registry.get_sample_value("autobot_websocket_messages_dropped_total", labels) or 0.0
+
+    async def dead_socket(event):
+        raise RuntimeError("socket closed")
+
+    manager = EventManager()
+    manager.register_websocket_broadcast(dead_socket)
+    await manager.publish("progress", {"pct": 1})
+
+    assert registry.get_sample_value("autobot_websocket_messages_dropped_total", labels) == before + 1
