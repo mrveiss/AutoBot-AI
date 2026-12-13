@@ -260,6 +260,26 @@ async def test_the_relay_ends_and_cancels_the_quiet_direction_when_the_browser_l
     assert cancelled.is_set()
 
 
+@pytest.mark.asyncio
+async def test_the_relay_ends_and_cancels_the_quiet_direction_when_the_upstream_leaves():
+    upstream, _ = _aiohttp_upstream(SimpleNamespace(type=aiohttp.WSMsgType.CLOSED, data=None))
+    cancelled = asyncio.Event()
+
+    async def quiet(*_args, **_kwargs):
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    browser = _browser()
+    browser.receive = AsyncMock(side_effect=quiet)
+
+    await asyncio.wait_for(vnc_relay._relay_until_either_side_ends(browser, upstream, "desktop"), timeout=2)
+
+    assert cancelled.is_set()
+
+
 def test_the_handshake_timeout_is_clamped_to_its_registered_range(monkeypatch):
     from autobot_shared.env_utils import env_registered
 

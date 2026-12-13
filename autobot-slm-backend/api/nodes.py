@@ -1631,6 +1631,7 @@ async def delete_node(
     await db.commit()
 
     logger.info("Node deleted: %s", node_id)
+    forget_node_origins()  # #22144: its credentials' cached VNC egress origins are stale
 
     # Broadcast lifecycle event via WebSocket
     await _broadcast_lifecycle_event(

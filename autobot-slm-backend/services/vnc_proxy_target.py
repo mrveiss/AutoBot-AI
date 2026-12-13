@@ -13,7 +13,7 @@ and the one place that says how the SLM verifies the node's TLS for it.
 from __future__ import annotations
 
 import ssl
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterable
 
 from sqlalchemy import select
@@ -36,7 +36,7 @@ class VncProxyTarget:
 
     host: str
     port: int
-    password: bytes
+    password: bytes = field(repr=False)  # never in repr: it would reach logs and tracebacks
 
     @property
     def base_url(self) -> str:
