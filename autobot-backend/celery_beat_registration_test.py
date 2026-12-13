@@ -106,13 +106,16 @@ def test_autodiscover_imports_task_packages_not_dot_tasks():
     Guards the root-cause fix directly: the default related_name="tasks" imports
     "<pkg>.tasks" (non-existent) and registers nothing. Reverting to that default
     or dropping a package from the list would silently re-break discovery, so
-    assert the call keeps related_name=None and covers the three task packages.
+    assert the call keeps related_name=None and lists exactly the modules this test imports
+    (``_REGISTRATION_IMPORTS``, which includes ``services.pricing_refresh``, #17586), so the
+    test's registration surface and the real one cannot drift apart.
     """
     match = re.search(r"autodiscover_tasks\(\s*(\[[^\]]*\])\s*,\s*related_name=None\s*\)", _CELERY_APP_SRC)
     assert match, "autodiscover_tasks must be called with related_name=None (GH#12318 root cause)"
     packages = set(re.findall(r'"([\w.]+)"', match.group(1)))
-    for required in ("tasks", "workers", "llc.scheduler"):
-        assert required in packages, f"autodiscover_tasks must include the {required!r} package; got {packages!r}"
+    assert packages == set(
+        _REGISTRATION_IMPORTS
+    ), f"autodiscover_tasks lists {packages!r}; expected {_REGISTRATION_IMPORTS!r}"
 
 
 def test_every_beat_scheduled_task_is_registered():

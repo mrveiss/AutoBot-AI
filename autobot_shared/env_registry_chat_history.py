@@ -8,7 +8,7 @@ A sibling of ``env_registry_chat_attachments`` (which imports this module, becau
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
