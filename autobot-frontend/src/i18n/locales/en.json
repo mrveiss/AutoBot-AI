@@ -1345,6 +1345,7 @@
       "progress": {
         "indexingInProgress": "Indexing in Progress",
         "indexingStatus": "Indexing Status",
+        "panelsStatus": "Analysis Panels",
         "job": "Job",
         "batchProgress": "Batch Progress",
         "files": "files",
@@ -1668,7 +1669,8 @@
         "step3CrossLanguage": "Step 3/3: Cross-language analysis...",
         "analysisComplete": "Analysis complete: {succeeded}/{total} passed",
         "loadPartialFailed": "{failed} of {total} scans failed",
-        "loadComplete": "All scans completed successfully"
+        "loadComplete": "All scans completed successfully",
+        "panelsLoaded": "Analysis panels loaded: {loaded} / {total}"
       },
       "notify": {
         "codeIntelComplete": "Code Intelligence analysis complete: {count} suggestions",

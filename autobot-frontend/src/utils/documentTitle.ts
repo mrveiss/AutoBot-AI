@@ -14,8 +14,9 @@ function renderTitle(): void {
 }
 
 // The router's first navigation can run before initI18n() has loaded the locale messages, so the
-// title is re-rendered whenever the loaded locales or the active locale change (#23102).
-watch(() => [i18n.global.locale.value, i18n.global.availableLocales.join(',')], renderTitle)
+// title is re-rendered whenever the active locale or its messages change, including a same-locale
+// reload (#23102).
+watch(() => i18n.global.getLocaleMessage(i18n.global.locale.value), renderTitle, { deep: true })
 
 /**
  * Set the browser tab title to "<page> - <product name>" (#19982).

@@ -61,6 +61,7 @@
       :analyzing="analyzing"
       :analyzing-code-smells="analyzingCodeSmells"
       :progress-status="progressStatus"
+      :progress-state="progressState"
       :progress-percent="progressPercent"
       :current-job-id="currentJobId"
       :job-phases="jobPhases"
@@ -583,6 +584,7 @@ const {
   importTreeError,
   progressPercent,
   progressStatus,
+  progressState,
   hasAnyResults,
   availableCategories,
   smellsForPanel, smellsExport, smellsStale, smellsError, smellsLoading, smellCategory, selectSmellCategory, loadSmellProblems, resetSmells,
