@@ -35,6 +35,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import FrozenSet, List, Tuple
 
+from security.network_tool_commands import HTTP_SERVER_RE, NETWORK_TOOL_COMMANDS
 from utils.encoding_utils import strip_ansi_codes
 
 # =============================================================================
@@ -96,6 +97,7 @@ DANGEROUS_REGEX_PATTERNS: Tuple[DangerousPattern, ...] = (
         "rm -rf / pattern",
         "forbidden",
     ),
+    DangerousPattern(HTTP_SERVER_RE, "Local HTTP file server (python -m http.server)", "high"),  # #22845
     # Fork bomb
     DangerousPattern(
         re.compile(r":\s*\(\s*\)\s*\{\s*:\s*\|"),
@@ -253,11 +255,8 @@ SAFE_COMMANDS: FrozenSet[str] = frozenset(
         "dig",
         "nslookup",
         "host",
-        "nmap",
         "arp",
         "route",
-        "curl",
-        "wget",
         # Output and environment
         "echo",
         "printf",
@@ -278,26 +277,29 @@ SAFE_COMMANDS: FrozenSet[str] = frozenset(
 )
 
 # Commands that need approval for certain arguments
-MODERATE_RISK_COMMANDS: FrozenSet[str] = frozenset(
-    {
-        "cp",
-        "mv",
-        "mkdir",
-        "touch",
-        "chmod",
-        "chown",
-        "tar",
-        "zip",
-        "unzip",
-        "gzip",
-        "gunzip",
-        "sed",
-        "awk",
-        "cut",
-        "paste",
-        "join",
-    }
-)
+MODERATE_RISK_COMMANDS: FrozenSet[str] = (
+    frozenset(
+        {
+            "cp",
+            "mv",
+            "mkdir",
+            "touch",
+            "chmod",
+            "chown",
+            "tar",
+            "zip",
+            "unzip",
+            "gzip",
+            "gunzip",
+            "sed",
+            "awk",
+            "cut",
+            "paste",
+            "join",
+        }
+    )
+    | NETWORK_TOOL_COMMANDS
+)  # #22845
 
 # High-risk commands that always need approval
 HIGH_RISK_COMMANDS: FrozenSet[str] = frozenset(
