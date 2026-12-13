@@ -7,6 +7,7 @@
 from unittest.mock import AsyncMock
 
 import api.agent as agent_api
+from api.agent import AGENT_CAPABILITIES, merged_agent_roster
 from api.schemas_agent_roster import AgentStatusData
 from services.ai_stack_client import AIStackClient, AIStackError
 
@@ -51,9 +52,19 @@ async def test_status_route_accepts_dict_agents(monkeypatch) -> None:
     await _patched(monkeypatch)
     result = await agent_api.get_agents_status()
     data = AgentStatusData.model_validate(result.data)
-    assert data.total_agents == 1
+    assert data.total_agents == len(merged_agent_roster(OLLAMA_AGENTS, AGENT_CAPABILITIES))
     assert data.available_agents[0].name == "llama3.2:3b"
     assert data.available_agents[0].provider == "ollama"
+
+
+async def test_both_routes_report_one_agent_count(monkeypatch) -> None:
+    """One agent set fed to /agents/available and /agents/status gives the same count (#23100)."""
+    await _patched(monkeypatch)
+    available = await agent_api.list_available_agents()
+    status = await agent_api.get_agents_status()
+    assert status.data["total_agents"] == available.data["total_agents"]
+    assert available.data["total_agents"] == len(available.data["agents"])
+    assert available.data["total_agents"] > len(OLLAMA_AGENTS["agents"])  # the local registry is counted too
 
 
 async def test_client_fallback_returns_same_typed_shape() -> None:
