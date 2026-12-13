@@ -164,6 +164,8 @@ class UserLifecycleMixin(UserServiceBase):
         user.is_active = active
         user.updated_at = now_utc()
         await self.session.flush()
+        # the team lookup hides an inactive user; so must every worker's cache (#20443)
+        await self._queue_membership_epoch_bumps(user)
         action = IdentityAuditAction.USER_ACTIVATED if active else IdentityAuditAction.USER_DEACTIVATED
         # Reactivation revokes nothing: the tokens from before stay void, the user signs in again (#20443).
         details = {} if active else {**handover, **self._revoke_tokens_after_commit(user.username)}
@@ -284,9 +286,10 @@ class UserLifecycleMixin(UserServiceBase):
     async def _queue_membership_epoch_bumps(self, user: UserCore) -> None:
         """Queue a post-commit membership-epoch bump for every organisation *user* holds a team in (#19670).
 
-        Called BEFORE a hard delete: the ``team_memberships`` rows cascade away with the user, so
-        the organisations are read while the rows still exist. The user's own organisation is
-        included because the cached memberships are keyed by it.
+        Called on hard delete, soft delete, deactivation and reactivation (#20443): ``get_user_teams`` hides an
+        inactive user, so every worker's cache of those teams must drop. On a hard delete it runs BEFORE the
+        ``team_memberships`` rows cascade away with the user, so the organisations are read while they exist.
+        The user's own organisation is included because the cached memberships are keyed by it.
         """
         rows = await self.session.execute(
             select(Team.org_id)
@@ -332,9 +335,9 @@ class UserLifecycleMixin(UserServiceBase):
         else:
             user.deleted_at = user.deleted_at or now_utc()
             user.is_active = False
+            await self._queue_membership_epoch_bumps(user)  # same set as a hard delete (#20443)
         await self.session.flush()
         details.update(self._revoke_tokens_after_commit(user.username))  # after the reassign and the delete
-
         await self._audit_log(IdentityAuditAction.USER_DELETED, AuditResourceType.USER, user_id, details)
         logger.info("Deleted user: %s (hard=%s, reassign_to=%s)", user_id, hard_delete, reassign_to)
         return True

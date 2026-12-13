@@ -81,7 +81,7 @@ export const populateAutoBotDocs = (): Promise<AutoBotDocsResponse> =>
 /**
  * Search man pages (placeholder — current backend search returns man
  * pages through the unified /search endpoint; callers should invoke
- * useKnowledgeFacts().searchKnowledge with a man-page filter instead).
+ * the unified search composable (useKnowledgeSearch) with a man-page filter instead).
  * Kept as a thin wrapper here for API discoverability.
  */
 export const searchManPages = (query: string) =>
