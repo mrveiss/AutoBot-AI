@@ -64712,8 +64712,6 @@ export interface components {
             };
             /** Device Used */
             device_used?: string | null;
-            /** Error Message */
-            error_message?: string | null;
             /** Persistence */
             persistence?: ("stored" | "unowned" | "refused" | "failed") | null;
         } & {
