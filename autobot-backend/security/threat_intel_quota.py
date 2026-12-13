@@ -5,8 +5,8 @@
 """Per-day / per-month request quotas and slot acquisition for the threat-intel providers (#22614).
 
 The per-minute window lives in ``autobot_shared.rate_limiter``. This module adds the
-VirusTotal public-API daily and monthly quotas and the URLVoid plan's monthly credits, so an exhausted quota is a clear
-``quota_exhausted`` result and never a blocked wait or an outbound call. It also resolves
+VirusTotal public-API daily and monthly quotas and the URLVoid (APIVoid) plan's monthly credits, so an
+exhausted quota is a clear ``quota_exhausted`` result and never a blocked wait or an outbound call. It also resolves
 provider keys on every read, so a key saved on ``/secrets`` applies without a restart.
 """
 
@@ -162,6 +162,17 @@ def _exhausted(provider: str, period: str) -> Dict[str, Any]:
 def _period_stamp(provider: str) -> Dict[str, str]:
     """The counter key of each period now in force: a key changes when a UTC day or month rolls over."""
     return {period: _counter_key(provider, period) for period in _QUOTAS.get(provider, {})}
+
+
+def held_units(provider: str) -> Dict[str, str]:
+    """The counter keys holding this request's units once ``acquire_provider_slot`` granted it (#23063)."""
+    return _period_stamp(provider)
+
+
+async def refund_unbilled(held: Dict[str, str]) -> None:
+    """Return a granted request's units when the provider did not bill it: APIVoid charges only an HTTP 200 (#23063)."""
+    if held:
+        await _refund_reservation(held)
 
 
 async def acquire_provider_slot(limiter: Any, rl_key: str, provider: str, per_minute: int) -> Dict[str, Any] | None:

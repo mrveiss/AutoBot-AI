@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from autobot_shared.env_registry import REGISTRY
+from autobot_shared.network_constants import NetworkConstants
 from security import threat_intel_quota as quota
 from security.threat_intel_quota_test import FakeCounterRedis
 from security.threat_intelligence import URLVoidClient
@@ -96,3 +97,62 @@ async def test_urlvoid_monthly_quota_exhausted_refunds_the_day(redis):
 async def test_the_status_reports_the_urlvoid_quota(redis):
     status = await quota.quota_status(quota.URLVOID)
     assert status["day"] == {"limit": 2, "used": 0, "exhausted": False}
+
+
+def _client_answering(status: int, body: object = None, error: Exception | None = None) -> URLVoidClient:
+    """A client whose one HTTP call returns *status* and *body*, or raises *error*; the minute window always grants."""
+    response = AsyncMock(status=status)
+    response.json = AsyncMock(return_value=body)
+    response.__aenter__ = AsyncMock(return_value=response)
+    response.__aexit__ = AsyncMock(return_value=False)
+    client = URLVoidClient(api_key="k", rate_limit=10)  # pragma: allowlist secret
+    client._rate_limiter.acquire_window = AsyncMock(return_value=True)
+    client._http_client = MagicMock(tracked_request=MagicMock(return_value=response, side_effect=error))
+    return client
+
+
+def _month_used(redis) -> int:
+    return redis.counts[quota._counter_key(quota.URLVOID, "month")]
+
+
+@pytest.mark.asyncio
+async def test_an_http_200_spends_one_credit_and_keeps_it(redis):
+    body = {"blacklists": {"engines": [], "detections": 0, "engines_count": 30}}
+    result = await _client_answering(200, body).check_domain("https://x.test")
+    assert result["success"] is True and _month_used(redis) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 429, 500])
+async def test_a_response_that_is_not_http_200_is_not_billed_so_its_credit_is_returned(redis, status):
+    result = await _client_answering(status).check_domain("https://x.test")
+    assert result["success"] is False
+    assert _month_used(redis) == 0
+    assert redis.counts[quota._counter_key(quota.URLVOID, "day")] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [TimeoutError(), ConnectionError("down")])
+async def test_a_call_that_never_got_a_response_is_not_billed_so_its_credit_is_returned(redis, error):
+    result = await _client_answering(200, error=error).check_domain("https://x.test")
+    assert result["success"] is False
+    assert _month_used(redis) == 0
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_http_200_body_is_billed_so_its_credit_stays_spent(redis):
+    client = _client_answering(200)
+    client._http_client.tracked_request.return_value.json = AsyncMock(side_effect=ValueError("not json"))
+    assert (await client.check_domain("https://x.test"))["success"] is False
+    assert _month_used(redis) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_lookup_is_a_v2_post_with_the_key_in_a_header_and_never_in_the_url(redis):
+    client = _client_answering(500)
+    await client.check_domain("https://Sub.X.test/path")
+    (method, url), kwargs = client._http_client.tracked_request.call_args
+    assert (method, url) == ("POST", "https://api.apivoid.com/v2/domain-reputation")
+    assert url == NetworkConstants.APIVOID_DOMAIN_REPUTATION_URL  # the SSOT constant, not a literal in the client
+    assert kwargs["json"] == {"host": "sub.x.test"}
+    assert kwargs["headers"] == {"X-API-Key": "k"} and "k" not in url.rsplit("/", 1)[-1]

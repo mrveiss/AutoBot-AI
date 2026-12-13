@@ -7,7 +7,7 @@ Threat Intelligence Integration Module
 
 Provides external threat intelligence API integrations for URL/domain validation:
 - VirusTotal API for malware/phishing detection
-- URLVoid API for domain reputation checking
+- APIVoid v2 domain-reputation API (the former URLVoid API) for domain reputation checking
 
 Features:
 - Rate limiting to respect API quotas
@@ -20,7 +20,7 @@ import asyncio
 import hashlib
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict
 from urllib.parse import urlparse
 
 import aiohttp
@@ -30,15 +30,19 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monotonic_clock import Clock, monotonic_now
+from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
 from autobot_shared.ssot_config import config
 from constants.ttl_constants import THREAT_INTEL_CACHE_TTL
 from security.threat_intel_quota import (
     RATE_WINDOW_SECONDS,
+    URLVOID,
     VIRUSTOTAL,
     LazyProviderKey,
     acquire_provider_slot,
+    held_units,
     quota_status,
+    refund_unbilled,
 )
 
 _RATE_LIMIT_WINDOW_SECONDS = RATE_WINDOW_SECONDS  # one 1-minute window for both limiters (#12646)
@@ -288,9 +292,8 @@ class VirusTotalClient:
 
 
 class URLVoidClient:
-    """URLVoid API client for domain reputation checking"""
+    """Domain reputation through the APIVoid v2 API, which replaced the legacy URLVoid API (#23063)."""
 
-    BASE_URL = "https://api.urlvoid.com/api1000"
     _api_key = LazyProviderKey("URLVOID_API_KEY", "urlvoid_api_key")  # vault-first, read per call (#22614)
 
     def __init__(
@@ -300,10 +303,10 @@ class URLVoidClient:
         timeout: float = 10.0,
     ):
         """
-        Initialize URLVoid client.
+        Initialize the domain-reputation client.
 
         Args:
-            api_key: URLVoid API key (from env if not provided)
+            api_key: APIVoid API key (from the vault or env if not provided)
             rate_limit: Requests per minute
             timeout: Request timeout in seconds
         """
@@ -329,99 +332,42 @@ class URLVoidClient:
         domain = parsed.hostname or url
         return domain.lower().strip()
 
-    async def _handle_domain_response(self, response: aiohttp.ClientResponse, domain: str) -> Dict[str, Any]:
-        """
-        Handle the HTTP response from URLVoid domain check.
-
-        Issue #620.
-        """
-        if response.status == 200:
-            content = await response.text()
-            return self._parse_response(content, domain)
-        elif response.status == 429:
-            return {
-                "success": False,
-                "error": "URLVoid rate limit exceeded",
-                "score": None,
-            }
-        else:
-            return {
-                "success": False,
-                "error": f"URLVoid API error: HTTP {response.status}",
-                "score": None,
-            }
+    async def _handle_domain_response(
+        self, response: aiohttp.ClientResponse, domain: str, held: Dict[str, str]
+    ) -> Dict[str, Any]:
+        """Parse an HTTP 200; any other status was not billed, so its quota units go back (#23063)."""
+        if response.status == 200:  # billed, so the units stay spent even when the body is unreadable
+            try:
+                return self._parse_response(await response.json(content_type=None), domain)
+            except ValueError:
+                return self._parse_response(None, domain)
+        await refund_unbilled(held)
+        if response.status == 429:
+            return {"success": False, "error": "APIVoid rate limit exceeded", "score": None}
+        return {"success": False, "error": f"APIVoid API error: HTTP {response.status}", "score": None}
 
     async def check_domain(self, url: str) -> Dict[str, Any]:
-        """
-        Check domain reputation using URLVoid API.
-
-        Args:
-            url: URL or domain to check
-
-        Returns:
-            Dict with reputation data or error information
-        """
+        """Check a URL or domain with the APIVoid v2 domain-reputation API: reputation data or an error result."""
         if not (api_key := self._api_key):  # read once per request (#22614)
-            return {
-                "success": False,
-                "error": "URLVoid API key not configured",
-                "score": None,
-            }
-
+            return {"success": False, "error": "APIVoid API key not configured", "score": None}
         domain = self._extract_domain_from_url(url)
+        held: Dict[str, str] = {}  # the quota units this request holds once granted
 
         try:
-            if blocked := await acquire_provider_slot(self._rate_limiter, self._rl_key, "urlvoid", self._rate_limit):
+            if blocked := await acquire_provider_slot(self._rate_limiter, self._rl_key, URLVOID, self._rate_limit):
                 return blocked
-            endpoint = f"{self.BASE_URL}/{api_key}/host/{domain}/"
-
-            async with _guarded(self, "GET", endpoint) as response:
-                return await self._handle_domain_response(response, domain)
-
+            held = held_units(URLVOID)
+            request = {"headers": {"X-API-Key": api_key}, "json": {"host": domain}}  # key in a header, never the URL
+            async with _guarded(self, "POST", NetworkConstants.APIVOID_DOMAIN_REPUTATION_URL, **request) as response:
+                return await self._handle_domain_response(response, domain, held)
         except asyncio.TimeoutError:
-            logger.warning("URLVoid API timeout for domain: %s", domain)
+            await refund_unbilled(held)  # no HTTP 200 came back, so no credit was billed
+            logger.warning("APIVoid API timeout for domain: %s", domain)
             return {"success": False, "error": "Request timeout", "score": None}
         except Exception as e:
-            logger.error("URLVoid API error: %s", type(e).__name__)  # the exception text can carry the key-bearing URL
-            return {
-                "success": False,
-                "error": "URLVoid API request failed",
-                "score": None,
-            }
-
-    def _check_xml_error(self, root: Any) -> Dict[str, Any] | None:
-        """Check for error response in URLVoid XML.
-
-        Args:
-            root: Parsed XML root element.
-
-        Returns:
-            Error dict if error found, None otherwise. Issue #620.
-        """
-        error = root.find(".//error")
-        if error is not None:
-            return {
-                "success": False,
-                "error": error.text or "Unknown URLVoid error",
-                "score": None,
-            }
-        return None
-
-    def _extract_detection_counts(self, root: Any) -> Tuple[int, int]:
-        """Extract detection and engine counts from URLVoid XML.
-
-        Args:
-            root: Parsed XML root element.
-
-        Returns:
-            Tuple of (detection_count, total_engines). Issue #620.
-        """
-        detections = root.find(".//detections")
-        engines_count = root.find(".//engines_count")
-
-        detection_count = int(detections.text) if detections is not None and detections.text else 0
-        total_engines = int(engines_count.text) if engines_count is not None and engines_count.text else 0
-        return detection_count, total_engines
+            await refund_unbilled(held)
+            logger.error("APIVoid API error: %s", type(e).__name__)  # the exception text can carry the request detail
+            return {"success": False, "error": "APIVoid API request failed", "score": None}
 
     def _calculate_reputation_score(self, detection_count: int, total_engines: int) -> float:
         """Calculate reputation score from detection counts.
@@ -438,58 +384,31 @@ class URLVoidClient:
         score = 1.0 - (detection_count / total_engines)
         return max(0.0, min(1.0, score))
 
-    def _extract_blacklists(self, root: Any) -> List[str]:
-        """Extract blacklist names from URLVoid XML.
-
-        Args:
-            root: Parsed XML root element.
-
-        Returns:
-            List of blacklist names. Issue #620.
-        """
-        blacklists = []
-        for blacklist in root.findall(".//blacklist"):
-            name = blacklist.find("name")
-            if name is not None and name.text:
-                blacklists.append(name.text)
-        return blacklists
-
-    def _parse_response(self, content: str, domain: str) -> Dict[str, Any]:
-        """Parse URLVoid API response (XML format).
-
-        Uses defusedxml to prevent XXE (XML External Entity) attacks.
-        """
+    def _parse_response(self, payload: Any, domain: str) -> Dict[str, Any]:
+        """Parse the APIVoid v2 JSON body: ``blacklists`` carries the detection and engine counts and engine list."""
+        failure = {"success": False, "error": "Failed to parse APIVoid response", "score": None}
+        if not isinstance(payload, dict):
+            return failure
+        if payload.get("error"):
+            return {"success": False, "error": str(payload["error"]), "score": None}
         try:
-            import defusedxml.ElementTree as ET
-
-            root = ET.fromstring(content)
-
-            # Check for error response
-            error_result = self._check_xml_error(root)
-            if error_result:
-                return error_result
-
-            # Extract detection information and calculate score
-            detection_count, total_engines = self._extract_detection_counts(root)
-            score = self._calculate_reputation_score(detection_count, total_engines)
-            blacklists = self._extract_blacklists(root)
-
-            return {
-                "success": True,
-                "score": score,
-                "domain": domain,
-                "detections": detection_count,
-                "engines_count": total_engines,
-                "blacklists": blacklists,
-            }
-        except Exception as e:
-            # defusedxml raises various exceptions for malformed/malicious XML
-            logger.error("Failed to parse URLVoid XML response: %s", e)
-            return {
-                "success": False,
-                "error": "Failed to parse URLVoid response",
-                "score": None,
-            }
+            blacklists = payload["blacklists"]
+            engines = blacklists.get("engines") or []
+            engines = list(engines.values()) if isinstance(engines, dict) else list(engines)
+            detections = int(blacklists.get("detections") or 0)
+            total = int(blacklists.get("engines_count") or len(engines))
+            names = [e["engine"] for e in engines if e.get("detected") and e.get("engine")]
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
+            logger.error("Failed to parse APIVoid response: %s", type(e).__name__)
+            return failure
+        return {
+            "success": True,
+            "score": self._calculate_reputation_score(detections, total),
+            "domain": domain,
+            "detections": detections,
+            "engines_count": total,
+            "blacklists": names,
+        }
 
 
 class ThreatIntelligenceService:
