@@ -9,9 +9,11 @@ ceiling. Pure move: reporting-line linking, secret resolution and the goal,
 project and work-item inserts. ``_import_agent`` stays on the service.
 """
 
+import functools
 import re
 import uuid
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,10 +34,85 @@ logger = get_logger(__name__)
 _PLACEHOLDER_RE = re.compile(r"\{\{(\w+)\}\}")
 
 
+@dataclass
+class ImportRun:
+    """What one ``execute_import`` has created, skipped and warned about so far."""
+
+    created_entities: Dict[str, Any] = field(
+        default_factory=lambda: {"agents": [], "goals": [], "projects": [], "work_items": []}
+    )
+    skipped: Dict[str, List[str]] = field(default_factory=lambda: {"agents": [], "goals": [], "work_items": []})
+    warnings: List[str] = field(default_factory=list)
+    # Reporting lines the import could not honour because the manager was not created (#14811).
+    # Structured rather than folded into `warnings`: those are server-composed English f-strings
+    # the UI cannot translate, and this has to be renderable in every shipped locale.
+    dropped_links: List[Dict[str, str]] = field(default_factory=list)
+    # Template agent_id -> the agent id that actually landed.
+    landed: Dict[str, str] = field(default_factory=dict)
+
+    def result(self, company_id: uuid.UUID, skipped_items: Any) -> Dict[str, Any]:
+        """The import's response body."""
+        return {
+            "company_id": str(company_id),
+            "created_entities": self.created_entities,
+            "skipped": self.skipped,
+            "dropped_reporting_lines": self.dropped_links,
+            "skipped_work_items": skipped_items,
+            "warnings": self.warnings,
+        }
+
+
 class PortabilityImportMixin:
     """Reporting lines, secrets and entity inserts; mixed into ``PortabilityService``."""
 
     session: AsyncSession
+
+    if TYPE_CHECKING:  # declared by ``PortabilityService``; named here so the mixin type-checks alone
+
+        async def _import_agent(
+            self,
+            agent: Dict[str, Any],
+            company_id: uuid.UUID,
+            secret_mapping: Dict[str, str],
+            warnings: List[str],
+            agent_id_map: Optional[Dict[str, str]] = None,
+        ) -> Optional[str]: ...
+
+    async def _import_agents(
+        self,
+        template: Dict[str, Any],
+        company_id: uuid.UUID,
+        secret_mapping: Dict[str, str],
+        agent_id_map: Dict[str, str],
+        run: ImportRun,
+    ) -> None:
+        """Insert the template's agents. `reports_to` is deliberately NOT resolved here.
+
+        *agent_id_map* is pre-minted (``mint_agent_ids``) so reports_to can be remapped before any INSERT,
+        the source's default CEO node keeping the ``ceo-<id>`` convention (#19588).
+
+        Which agents land is decided in this loop (an existing name in the target company, an adapter
+        that cannot run on this host, or a duplicate name inside the template itself), while the
+        pre-minted map was built before any of those decisions. Resolving against the map inline
+        wrote a pre-minted UUID for a row that was never created (#14811).
+        """
+        for agent in template.get("agents", []):
+            agent_id = await self._import_agent(agent, company_id, secret_mapping, run.warnings, agent_id_map)
+            if not agent_id:
+                run.skipped["agents"].append(agent.get("name", ""))
+                continue
+            run.created_entities["agents"].append(agent_id)
+            if agent.get("agent_id"):
+                run.landed[str(agent["agent_id"])] = agent_id
+
+    async def _import_goals(self, template: Dict[str, Any], company_id: uuid.UUID, run: ImportRun) -> None:
+        """Insert the template's goals, naming the ones skipped."""
+        for goal in template.get("goals", []):
+            goal_id = await self._import_goal(goal, company_id)
+            if goal_id:
+                run.created_entities["goals"].append(str(goal_id))
+            else:
+                run.skipped["goals"].append(goal.get("title", ""))
 
     async def _link_reporting_lines(
         self,
@@ -151,9 +228,17 @@ class PortabilityImportMixin:
         return await create_project(self.session, project, company_id)
 
     async def _import_work_item(
-        self, item: Dict[str, Any], company_id: uuid.UUID, project_id: Optional[str], parent_id: Optional[str] = None
+        self,
+        item: Dict[str, Any],
+        company_id: uuid.UUID,
+        project_id: Optional[str],
+        parent_id: Optional[str] = None,
+        *,
+        actor_user_id: Optional[str] = None,
     ) -> Optional[uuid.UUID]:
-        return await create_work_item(self.session, item, company_id, project_id, parent_id)
+        return await create_work_item(
+            self.session, item, company_id, project_id, parent_id, actor_user_id=actor_user_id
+        )
 
     async def _import_seed_items(
         self,
@@ -172,24 +257,17 @@ class PortabilityImportMixin:
         self,
         template: Dict[str, Any],
         company_id: uuid.UUID,
-        created_entities: Dict[str, Any],
-        skipped: Dict[str, Any],
-        warnings: List[str],
-        landed_agents: Optional[Dict[str, str]] = None,
+        run: ImportRun,
+        actor_user_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Projects then work items, through the one shared import (#20472); returns the structured skips.
 
-        ``landed_agents`` (source agent slug -> landed slug) lets an item's assignee follow its agent (#21345).
+        ``run.landed`` (source agent slug -> landed slug) lets an item's assignee follow its agent (#21345).
+        *actor_user_id*, the user who ran the import, is bound per call, so no state leaks between imports.
         """
+        create_item = functools.partial(self._import_work_item, actor_user_id=actor_user_id)
         return await import_template_work(
-            self.session,
-            template,
-            company_id,
-            created_entities,
-            skipped,
-            warnings,
-            self._import_work_item,
-            landed_agents,
+            self.session, template, company_id, run.created_entities, run.skipped, run.warnings, create_item, run.landed
         )
 
     async def _goal_titles_exist(self, titles: List[str], company_id: Optional[uuid.UUID] = None) -> List[str]:
