@@ -59,6 +59,7 @@ async def _migrate_one(session: "AsyncSession", name: str, actor: uuid.UUID) -> 
     """Store one env key in the vault; returns ``migrated``, ``skipped`` or ``failed`` (never a value).
 
     Create-only: a name the vault holds, or one inserted concurrently (unique-constraint conflict), is skipped.
+    Any other constraint violation is a failure: after the rollback the name must be held to count as skipped.
     """
     value = os.environ.get(name, "")
     if not value or name not in VAULT_RESOLVED_CREDENTIAL_NAMES:
@@ -69,7 +70,10 @@ async def _migrate_one(session: "AsyncSession", name: str, actor: uuid.UUID) -> 
         await session.commit()
     except IntegrityError:
         await session.rollback()
-        return "skipped"  # another writer created the name first
+        if await _find_system_secret_id(session, name) is not None:
+            return "skipped"  # another writer created the name first
+        logger.error("provider-key migration of one key broke a constraint other than the name's: IntegrityError")
+        return "failed"
     except Exception as exc:  # noqa: BLE001 -- one key's failure is that key's outcome, never the batch's
         logger.error("provider-key migration of one key failed: %s", type(exc).__name__)
         await session.rollback()

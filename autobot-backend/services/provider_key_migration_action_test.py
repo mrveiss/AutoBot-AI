@@ -171,19 +171,27 @@ async def test_migration_only_ever_creates_never_rotates(monkeypatch, run):
 
 
 @pytest.mark.asyncio
-async def test_a_concurrent_insert_is_skipped_after_a_rollback_not_failed(monkeypatch, run):
+@pytest.mark.parametrize(("held_after", "label", "done_expected"), [(True, "skipped", True), (False, "failed", False)])
+async def test_an_integrity_error_is_skipped_only_when_another_writer_now_holds_the_name(
+    monkeypatch, run, held_after, label, done_expected
+):
+    """A lost unique-name race is skipped; any other constraint violation (FK, NOT NULL) is a failure."""
     monkeypatch.setenv(_NAME, _VALUE)
     approval = _approval([_NAME])
     session = run.go(approval)
 
-    async def _lost_race(_session, **_kw):
-        raise IntegrityError("insert", {}, Exception("unique"))
+    async def _conflict(_session, **_kw):
+        raise IntegrityError("insert", {}, Exception("constraint"))
 
-    monkeypatch.setattr(action, "capture_provider_key", _lost_race)
+    async def _held(_session, _name):
+        return uuid.uuid4() if held_after else None
+
+    monkeypatch.setattr(action, "capture_provider_key", _conflict)
+    monkeypatch.setattr(action, "_find_system_secret_id", _held)
     await action.execute_provider_key_migration(approval, session)
 
     _op, done, reason = run.outcomes[0]
-    assert done is True and f"skipped: {_NAME}" in reason and "failed" not in reason
+    assert done is done_expected and f"{label}: {_NAME}" in reason
     assert session.rollbacks == 1
 
 
