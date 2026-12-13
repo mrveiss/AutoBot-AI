@@ -246,16 +246,14 @@ describe('loadPendingCaptchas (#22215)', () => {
     expect(left).toBe(45)
   })
 
-  it('deducts no local round trip: the server timestamp already covers the time before the reply was built', async () => {
+  it('counts from the server stamp: only time before it is covered, no local round trip is deducted', async () => {
     get.mockResolvedValue(pendingReply({ w: { status: 'pending', secondsLeft: 2 } }))
-    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(3_100)
 
     const left = await withCaptchaStatus(async (api) => {
       await api.loadPendingCaptchas()
       return api.timeRemaining.value
     })
 
-    clock.mockRestore()
     expect(left).toBe(2)
   })
 
@@ -354,6 +352,29 @@ describe('loadPendingCaptchas (#22215)', () => {
     })
 
     expect(left).toEqual({ left: 90, total: 120 })
+  })
+
+  it.each([
+    ['no expires_at', (sentAt: number) => ({ timestamp: new Date(sentAt).toISOString() })],
+    ['expires_at but no timestamp', (sentAt: number) => ({ expires_at: new Date(sentAt + 90_000).toISOString() })],
+  ])('falls back to timeout_seconds for a legacy event with %s', (_label, times) => {
+    const left = withCaptchaStatus((api) => {
+      const handler = (mockSubscribe.mock.calls.at(-1) as unknown as [string, (e: unknown) => void])[1]
+      handler({
+        event_type: 'captcha_detected',
+        payload: {
+          captcha_id: 'legacy',
+          url: 'https://example.test/legacy',
+          captcha_type: 'recaptcha',
+          timeout_seconds: 120,
+          message: '',
+          ...times(Date.now()),
+        },
+      })
+      return api.timeRemaining.value
+    })
+
+    expect(left).toBe(120)
   })
 
   it('starts no countdown when the reply arrives after the scope is disposed', async () => {

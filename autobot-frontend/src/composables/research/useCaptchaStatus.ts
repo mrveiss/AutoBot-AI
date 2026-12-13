@@ -25,13 +25,14 @@ type CaptchaPendingEntry = components['schemas']['CaptchaPendingEntry']
 
 /**
  * Whole seconds left until `expiresAt`, on the server's clock: `now` is a timestamp the server stamped when it
- * built the same reply or event, so a skewed workstation clock never enters and no earlier time (retries, the
- * request's own round trip) is deducted twice. 0 when either time is unknown or the deadline is past.
+ * built the same reply or event, so a skewed workstation clock never enters. The stamp covers only the time
+ * BEFORE it (retries, building the reply); delivery latency after it is not deducted, and the server still
+ * enforces the real deadline. null when either time is missing or unparseable, so the caller can fall back.
  */
-function secondsUntil(expiresAt: string | null | undefined, serverTime: string | undefined): number {
+function secondsUntil(expiresAt: string | null | undefined, serverTime: string | undefined): number | null {
   const deadline = expiresAt ? Date.parse(expiresAt) : NaN
   const now = serverTime ? Date.parse(serverTime) : NaN
-  if (Number.isNaN(deadline) || Number.isNaN(now)) return 0
+  if (Number.isNaN(deadline) || Number.isNaN(now)) return null
   return Math.max(0, Math.ceil((deadline - now) / 1000))
 }
 
@@ -116,9 +117,8 @@ export function useCaptchaStatus() {
   function handleCaptchaDetected(data: CaptchaEvent | { payload: CaptchaEvent }) {
     const eventData = 'payload' in data ? data.payload : data
     activeCaptcha.value = eventData
-    timeRemaining.value = eventData.expires_at
-      ? secondsUntil(eventData.expires_at, eventData.timestamp)
-      : eventData.timeout_seconds
+    timeRemaining.value =
+      secondsUntil(eventData.expires_at, eventData.timestamp) ?? eventData.timeout_seconds
     startTimer()
   }
 
@@ -221,7 +221,7 @@ export function useCaptchaStatus() {
       const reply = (await apiClient.call('get', '/api/captcha/pending')) as unknown as CaptchaPendingReply
       if (disposed) return
       const secondsLeft = (entry: CaptchaPendingEntry) =>
-        secondsUntil(entry.expires_at, reply.data?.timestamp)
+        secondsUntil(entry.expires_at, reply.data?.timestamp) ?? 0
       const pending = reply.data?.pending_captchas ?? {}
       const isRestorable = ([id, entry]: [string, CaptchaPendingEntry]) =>
         entry.status === 'pending' && !endedCaptchaIds.has(id) && secondsLeft(entry) > 0
