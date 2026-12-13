@@ -28,7 +28,10 @@ def load_infra_script(filename: str, fallback_root: Path | None = None) -> Modul
     path = infrastructure_dir(fallback_root=fallback_root).joinpath(*_SCRIPTS_SUBDIR, filename)
     name = f"infra_script_{path.stem}"
     if name in sys.modules:
-        return sys.modules[name]
+        cached = sys.modules[name]
+        if cached is None:
+            raise ImportError(f"infrastructure script failed to load once and is not run again: {path}")
+        return cached
     spec = importlib.util.spec_from_file_location(name, path) if path.is_file() else None
     if spec is None or spec.loader is None:
         raise ImportError(f"infrastructure script not found: {path}")
@@ -37,6 +40,6 @@ def load_infra_script(filename: str, fallback_root: Path | None = None) -> Modul
     try:
         spec.loader.exec_module(module)
     except BaseException:
-        sys.modules.pop(name, None)
+        sys.modules[name] = None  # the first failure is final: a retry raises ImportError and never re-runs the file
         raise
     return module
