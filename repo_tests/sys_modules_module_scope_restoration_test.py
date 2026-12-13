@@ -126,7 +126,7 @@ GRANDFATHERED = frozenset(
 )
 
 
-def _module_scope_statements(statements):
+def _module_scope_statements(statements, refs=None):
     """Every statement executed at import: descends `if`/`try`/`for`/`with`, stops at `def`/`class`.
 
     A `with patch.dict(sys.modules, ..)` body is not descended: the block restores the mapping on exit,
@@ -136,15 +136,15 @@ def _module_scope_statements(statements):
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
         yield stmt
-        if _restores_sys_modules_on_exit(stmt):
+        if _restores_sys_modules_on_exit(stmt, refs):
             continue
         for field in ("body", "orelse", "finalbody"):
-            yield from _module_scope_statements(getattr(stmt, field, []))
+            yield from _module_scope_statements(getattr(stmt, field, []), refs)
         for handler in getattr(stmt, "handlers", []):
-            yield from _module_scope_statements(handler.body)
+            yield from _module_scope_statements(handler.body, refs)
 
 
-def _restores_sys_modules_on_exit(stmt: ast.stmt) -> bool:
+def _restores_sys_modules_on_exit(stmt: ast.stmt, refs=None) -> bool:
     """True for `with patch.dict(sys.modules, ..):` - the whole mapping is restored when the block exits."""
     if not isinstance(stmt, (ast.With, ast.AsyncWith)):
         return False
@@ -152,7 +152,7 @@ def _restores_sys_modules_on_exit(stmt: ast.stmt) -> bool:
         isinstance(item.context_expr, ast.Call)
         and _is_patch_dict(item.context_expr)
         and bool(item.context_expr.args)
-        and _is_sys_modules(item.context_expr.args[0])
+        and _is_sys_modules(item.context_expr.args[0], refs)
         for item in stmt.items
     )
 
@@ -160,21 +160,39 @@ def _restores_sys_modules_on_exit(stmt: ast.stmt) -> bool:
 _SYS_NAMES = frozenset({"sys", "_sys"})  # `import sys` and the `import sys as _sys` alias the repo uses
 
 
-def _is_sys_modules(node: ast.AST) -> bool:
-    """`sys.modules` (or its `_sys` alias), or the string "sys.modules" that `patch.dict` also accepts."""
+def _sys_refs(tree: ast.Module) -> tuple[frozenset[str], frozenset[str]]:
+    """(names that denote the `sys` module, bare names bound to `sys.modules`) as imported in this module.
+
+    `import sys as system` makes `system.modules` the real mapping; `from sys import modules as m` binds it
+    to a bare name. `foo.modules` on an unrelated object matches neither. The unaliased `sys`/`_sys` stay.
+    """
+    mods, bare = set(_SYS_NAMES), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            mods.update((a.asname or a.name) for a in node.names if a.name == "sys")
+        elif isinstance(node, ast.ImportFrom) and node.module == "sys" and not node.level:
+            bare.update((a.asname or a.name) for a in node.names if a.name == "modules")
+    return frozenset(mods), frozenset(bare)
+
+
+def _is_sys_modules(node: ast.AST, refs=None) -> bool:
+    """`sys.modules` through any imported alias, or the string "sys.modules" that `patch.dict` also accepts."""
+    mods, bare = refs or (_SYS_NAMES, frozenset())
     if isinstance(node, ast.Attribute):
-        return node.attr == "modules" and isinstance(node.value, ast.Name) and node.value.id in _SYS_NAMES
+        return node.attr == "modules" and isinstance(node.value, ast.Name) and node.value.id in mods
+    if isinstance(node, ast.Name):
+        return node.id in bare
     return isinstance(node, ast.Constant) and node.value == "sys.modules"
 
 
-def _writes_sys_modules(call: ast.Call) -> bool:
+def _writes_sys_modules(call: ast.Call, refs=None) -> bool:
     """`X.setitem(sys.modules, ..)`, `sys.modules.update(..)` or `patch.dict(sys.modules, ..)`."""
     func = call.func
     if not isinstance(func, ast.Attribute):
         return False
     if func.attr == "update":
-        return _is_sys_modules(func.value)
-    first_is_modules = bool(call.args) and _is_sys_modules(call.args[0])
+        return _is_sys_modules(func.value, refs)
+    first_is_modules = bool(call.args) and _is_sys_modules(call.args[0], refs)
     if func.attr == "setitem":
         return first_is_modules
     return _is_patch_dict(call) and first_is_modules
@@ -192,35 +210,40 @@ def _is_patch_dict(call: ast.Call) -> bool:
 def module_scope_sys_modules_writes(tree: ast.Module) -> list[int]:
     """Line numbers of `sys.modules[...] = ...` reachable at import time."""
     found: list[int] = []
-    for stmt in _module_scope_statements(tree.body):
+    refs = _sys_refs(tree)
+    for stmt in _module_scope_statements(tree.body, refs):
         if isinstance(stmt, ast.Assign):
             found.extend(
                 stmt.lineno
                 for target in stmt.targets
-                if isinstance(target, ast.Subscript) and _is_sys_modules(target.value)
+                if isinstance(target, ast.Subscript) and _is_sys_modules(target.value, refs)
             )
     return found
 
 
 def _module_scope_call_writes(tree: ast.Module) -> list[tuple[int, bool]]:
-    """(line, is_update) of each module-scope bare CALL that writes `sys.modules` (#18181).
+    """(line, is_update) of each module-scope CALL that writes `sys.modules` (#18181).
 
     The Assign matcher cannot see these: `pytest.MonkeyPatch().setitem(sys.modules, ..)` hid two
-    onboarding files from this guard. Only a bare statement counts. A `with patch.dict(..)` restores
+    onboarding files from this guard. The call may be a bare statement or the value of an executed
+    assignment (`_p = patch.dict(sys.modules, ..).start()` activates the patch
+    just the same). A `with patch.dict(..)` restores
     on exit, still inside the import, so it never outlives the module. `patch.dict(..).start()` has
     no such exit and is flagged.
     """
     found: list[tuple[int, bool]] = []
-    for stmt in _module_scope_statements(tree.body):
-        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
+    refs = _sys_refs(tree)
+    for stmt in _module_scope_statements(tree.body, refs):
+        value = stmt.value if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign)) else None
+        if not isinstance(value, ast.Call):
             continue
-        call = stmt.value
+        call = value
         started = isinstance(call.func, ast.Attribute) and call.func.attr == "start"
         if started and isinstance(call.func.value, ast.Call):
             call = call.func.value
         if _is_patch_dict(call) and not started:
             continue  # an inactive patcher never touches `sys.modules`
-        if _writes_sys_modules(call):
+        if _writes_sys_modules(call, refs):
             found.append((stmt.lineno, call.func.attr == "update"))
     return found
 
@@ -409,3 +432,26 @@ def test_a_patch_dict_of_another_modules_attribute_is_not_a_sys_modules_restore(
     assert module_scope_sys_modules_writes(parse_cache.parse(src))
     aliased = src.replace("foo.modules", "_sys.modules")
     assert not module_scope_sys_modules_writes(parse_cache.parse(aliased))
+
+
+def test_an_imported_sys_alias_write_is_flagged_and_an_unrelated_modules_attribute_is_not() -> None:
+    """Contrast pair (#18181): `import sys as system` still reaches the real mapping; `foo.modules` does not."""
+    aliased = "import sys as system\nsystem.modules['scratch'] = object()\n"
+    bare = "from sys import modules as m\nm['scratch'] = object()\n"
+    unrelated = "import sys\nfoo = object()\nfoo.modules['scratch'] = object()\n"
+    assert module_scope_sys_modules_writes(parse_cache.parse(aliased))
+    assert module_scope_sys_modules_writes(parse_cache.parse(bare))
+    assert not module_scope_sys_modules_writes(parse_cache.parse(unrelated))
+    call_alias = "import sys as system\nsystem.modules.update({'x': 1})\n"
+    assert module_scope_sys_modules_call_writes(parse_cache.parse(call_alias))
+
+
+def test_a_started_patch_dict_in_an_assignment_is_flagged_and_an_unstarted_one_is_not() -> None:
+    """Control (#18181): `_saved = patch.dict(sys.modules, ..).start()` activates the patch like the bare call."""
+    head = "import sys\nfrom unittest.mock import patch\n"
+    for shape in ("_saved = {}.start()", "_saved: object = {}.start()", "_saved += {}.start()"):
+        src = head + shape.format("patch.dict(sys.modules, {'x': 1})") + "\n"
+        assert module_scope_sys_modules_call_writes(parse_cache.parse(src)), shape
+        assert _leaks(parse_cache.parse(src), src), shape
+    inactive = head + "_p = patch.dict(sys.modules, {'x': 1})\n"
+    assert not module_scope_sys_modules_call_writes(parse_cache.parse(inactive))
