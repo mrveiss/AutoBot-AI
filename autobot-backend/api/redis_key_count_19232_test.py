@@ -13,7 +13,7 @@ import asyncio
 import types
 from collections import defaultdict
 
-from api import analytics_controller, knowledge_mcp
+from api import analytics_controller, knowledge_mcp_vector_ops
 
 _DECOY = {"db1": {"keys": 999}, "db8": {"keys": 999}, "used_memory_human": "1M", "used_memory": 1024}
 
@@ -36,7 +36,7 @@ class _AsyncDB:
 
 def test_vector_info_counts_the_vectors_connections_keys():
     redis_mgr = types.SimpleNamespace(get_connection=lambda database: _SyncDB())
-    result = asyncio.run(knowledge_mcp._vector_op_info(None, redis_mgr, {}))
+    result = asyncio.run(knowledge_mcp_vector_ops._vector_op_info(None, redis_mgr, {}))
     assert result["data"]["total_keys"] == 3
 
 
