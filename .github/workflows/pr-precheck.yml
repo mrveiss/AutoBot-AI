@@ -182,7 +182,11 @@ jobs:
           mkdir -p "$RESULT_DIR"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::${auth#AUTHORIZATION: basic }"
-          # retry_gh (#22828) is sourced inside each bounded call below, so a hung API read can never stall the loop.
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          # `timeout` runs a program, not a shell function: export the retry helpers so the bounded `bash -c` below
+          # runs the same retry_gh, and a hung API read can never stall the loop.
+          export -f retry_transient retry_gh
+          export GH_TRANSIENT_ERE
           state=infra
           deadline=$((SECONDS + MERGE_LOOKUP_BUDGET_S))
           for attempt in 1 2 3 4 5 6; do
@@ -194,8 +198,8 @@ jobs:
             # the live head. A base other than main is refused by the API's own field, not by commit ancestry (squash
             # merges, #15036). Anything but exactly "<true|false|null> <ref> <40-hex head>" (a failed call, an error body
             # on stdout, empty output) is an unreadable GitHub: infra and retry, never read as a base other than main.
-            if ! pr=$(timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" bash -c 'source "$0"; retry_gh api "$@"' \
-                  "$GITHUB_WORKSPACE/scripts/lib/retry.sh" "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.mergeable) \(.base.ref) \(.head.sha)"' 2>/dev/null) \
+            if ! pr=$(timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" bash -c 'retry_gh api "$@"' pr-read \
+                  "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.mergeable) \(.base.ref) \(.head.sha)"' 2>/dev/null) \
                 || ! [[ "$pr" =~ ^(true|false|null)\ [^[:space:]]+\ [0-9a-f]{40}$ ]]; then
               flat=${pr//[$'\r\n']/ }   # one line: a body line starting with `::` must never run as a workflow command
               flat=${flat:-no output}
