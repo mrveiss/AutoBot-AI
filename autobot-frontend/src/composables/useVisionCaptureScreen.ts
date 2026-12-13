@@ -84,16 +84,13 @@ type Translate = (key: string, values?: Record<string, unknown>) => string
 type AnalysisOutcome = { result: MultiModalResponse } | { failure: string }
 
 /**
- * The reply, or the user-facing reason it is not one. The image route can answer 200 with
- * `success: false`, an empty `result_data` and an `error_message`; that is a failure, not a result.
+ * The reply, or the user-facing reason it is not one. A route failure is a non-2xx error envelope,
+ * which the api client throws as an HttpError (the catch below). A 200 reply is always a result:
+ * the backend answers every processing failure with the error envelope (#22964).
  */
 async function requestAnalysis(request: AnalysisRequest, t: Translate): Promise<AnalysisOutcome> {
   try {
-    const result = await processImage(request.file, request.intent, request.question)
-    if (result.success) return { result }
-    logger.warn('Image analysis reported failure:', result.error_message)
-    const detail = result.error_message || t('visionCapture.errors.unknown')
-    return { failure: t('visionCapture.errors.analysisUnsuccessful', { detail }) }
+    return { result: await processImage(request.file, request.intent, request.question) }
   } catch (err) {
     logger.error('Image analysis failed:', err)
     return { failure: httpErrorText(err, t('visionCapture.errors.analysis')) }
