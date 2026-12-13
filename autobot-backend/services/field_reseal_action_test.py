@@ -228,3 +228,24 @@ async def test_a_redis_error_on_one_site_is_that_sites_failure_and_the_rest_are_
     body = _outcome(session)
     assert "did NOT run" in body and victim.name in body and "1 re-sealed" in body  # the healthy site counted
     assert len(_written_blobs(session)) == 2  # the PM configs re-sealed before it were not lost
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing", ["select", "update"])
+async def test_a_database_error_on_the_pm_site_is_its_failure_and_the_redis_sites_reseal(rotation, failing):
+    """#22994: the PM-config site raises, yet every Redis site is re-sealed and the outcome is recorded."""
+    rows = [types.SimpleNamespace(id=oid, external_pm_config=blob) for oid, blob in rotation.orgs.items()]
+    boom = ConnectionError("database went away")
+    results = [boom] if failing == "select" else [FakeResult(rows), FakeResult(rowcount=1), boom]
+    session = FakeAsyncSession(results=results)
+
+    await action.execute_field_reseal(_approval(), session)
+
+    for site in redis_sites():
+        assert (
+            open_tagged(rotation.redis.data[site.location], context=storage_context("redis", site.location)) == _VALUE
+        )
+    body = _outcome(session)
+    assert "did NOT run" in body
+    assert f"{action.PM_SITE}: 0 re-sealed, 0 unchanged, FAILED {action.PM_SITE} (database error)" in body
+    assert session.rollbacks == 1  # the savepoint undid the PM site's partial writes, nothing else

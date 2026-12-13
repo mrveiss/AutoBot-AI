@@ -138,8 +138,22 @@ async def _reseal_pm_configs(session: "AsyncSession", previous: bytes) -> SiteOu
     return out
 
 
+async def _reseal_pm_isolated(session: "AsyncSession", previous: bytes) -> SiteOutcome:
+    """A database error on the PM site is that site's failure, never the batch's, like the Redis sites (#22994).
+
+    The savepoint undoes the site's partial writes and keeps the transaction usable for the sites and the outcome
+    record that follow, so the site is reported as failed with nothing re-sealed in it.
+    """
+    try:
+        async with session.begin_nested():
+            return await _reseal_pm_configs(session, previous)
+    except Exception as exc:  # noqa: BLE001 -- any database error; CancelledError still propagates
+        logger.error("Re-seal of %s failed: %s", PM_SITE, type(exc).__name__)
+        return SiteOutcome(PM_SITE, failed=[f"{PM_SITE} (database error)"])
+
+
 async def _reseal_all(session: "AsyncSession", previous: bytes) -> list[SiteOutcome]:
-    outcomes = [await _reseal_pm_configs(session, previous)]
+    outcomes = [await _reseal_pm_isolated(session, previous)]
     redis = await get_async_redis_client()
     for site in redis_sites():
         if redis is None:
