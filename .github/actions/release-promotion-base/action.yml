@@ -69,6 +69,8 @@ outputs:
 runs:
   using: composite
   steps:
+    # #22975: the self-hosted runners have no gh; a no-op on hosted
+    - uses: ./.github/actions/setup-gh
     - name: Merge base with the integration branch
       id: compare
       shell: bash

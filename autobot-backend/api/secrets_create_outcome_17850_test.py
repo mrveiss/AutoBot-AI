@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException, Response
@@ -53,7 +53,7 @@ def exc_reason(exc) -> str:
 async def test_the_user_create_route_maps_a_conflict_to_409_not_500(exc):
     coordinator = MagicMock(create=AsyncMock(side_effect=exc))
     with pytest.raises(HTTPException) as raised:
-        await envelope_secrets.create_secret(_BODY, Response(), (_A, set()), AsyncMock(), coordinator)
+        await envelope_secrets.create_secret(_BODY, MagicMock(), Response(), (_A, set()), AsyncMock(), coordinator)
     assert raised.value.status_code == 409
 
 
@@ -63,7 +63,9 @@ async def test_the_service_create_route_maps_a_conflict_to_409_not_500(exc, monk
     coordinator = MagicMock(service_create=AsyncMock(side_effect=exc))
     monkeypatch.setattr(envelope_secrets, "_require_system_vault", lambda vault, service_id: None)
     with pytest.raises(HTTPException) as raised:
-        await envelope_secrets.service_create_system_secret(_BODY, Response(), "svc", AsyncMock(), coordinator)
+        await envelope_secrets.service_create_system_secret(
+            _BODY, MagicMock(), Response(), "svc", AsyncMock(), coordinator
+        )
     assert raised.value.status_code == 409
 
 
@@ -89,5 +91,6 @@ async def test_a_repeat_of_the_same_value_answers_200_and_a_new_secret_201():
     for already, expected in ((True, 200), (False, 201)):
         response = Response()
         coordinator = MagicMock(create=AsyncMock(return_value=_secret(already)))
-        await envelope_secrets.create_secret(_BODY, response, (_A, set()), AsyncMock(), coordinator)
+        with patch.object(envelope_secrets, "audit_secret_write", AsyncMock()):
+            await envelope_secrets.create_secret(_BODY, MagicMock(), response, (_A, set()), AsyncMock(), coordinator)
         assert response.status_code == expected == creation_status(_secret(already))
