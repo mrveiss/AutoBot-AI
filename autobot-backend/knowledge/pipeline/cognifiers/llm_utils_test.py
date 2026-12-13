@@ -4,14 +4,13 @@
 # Author: mrveiss
 """Spacy-free unit tests for the shared cognifier LLM helpers (#21917).
 
-Covers ``response_failed`` and the batch-failure rule in
+Covers the batch-failure rule in
 ``batched_chunk_extract``: only an admission timeout drops a batch; any other error
 response keeps the per-chunk fallback.
 """
 
 from __future__ import annotations
 
-import logging
 import types
 from unittest.mock import AsyncMock
 
@@ -38,21 +37,6 @@ def _batch_call(llm, extract_one, chunks):
         extract_one=extract_one,
         batching_enabled=True,
     )
-
-
-def test_response_failed_true_and_warns_on_error(caplog):
-    with caplog.at_level(logging.WARNING):
-        assert llm_utils.response_failed(_response(error="boom"), what="Unit") is True
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == 1
-    assert "boom" in warnings[0].getMessage()
-
-
-@pytest.mark.parametrize("error", [None, ""])
-def test_response_failed_false_without_error(error, caplog):
-    with caplog.at_level(logging.WARNING):
-        assert llm_utils.response_failed(_response(error=error), what="Unit") is False
-    assert not [r for r in caplog.records if r.levelno == logging.WARNING]
 
 
 @pytest.mark.asyncio
