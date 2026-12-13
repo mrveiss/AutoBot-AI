@@ -48,6 +48,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from api.chat_knowledge_manager import peek_chat_knowledge_manager
+from api.chat_ownership import validate_chat_ownership
 from api.schemas_common import DataResponse
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
@@ -157,11 +158,6 @@ async def delete_chat_context(chat_id: str, request: Request):
     manager = peek_chat_knowledge_manager(request)
     if manager is None or chat_id not in manager.chat_contexts:
         raise HTTPException(status_code=404, detail="No context found for chat")
-
-    # Local import: api.chat also imports api.chat_sessions at module level,
-    # and this module's own router gets pulled in from api.chat_sessions_
-    # delete_cleanup -- importing api.chat at this module's top would cycle.
-    from api.chat import validate_chat_ownership
 
     ownership = await validate_chat_ownership(chat_id, request)  # SECURITY: owner/org-admin/#689-shared only
 

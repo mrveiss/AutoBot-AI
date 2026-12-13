@@ -22,12 +22,14 @@ import json
 import math
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 from autobot_shared.env_utils import env_registered
 from autobot_shared.logging_manager import get_logger
 from knowledge.rag_benchmarks import BenchmarkSplit, is_dev_query
+from knowledge.retrieval_gate_fixture import factory as _fixture_retriever_factory
+from knowledge.retrieval_gate_types import RETRIEVAL_GATE_GOLD_DIR, GoldQuery, RetrievalOutput
 from knowledge.retrieval_metrics import (
     contradiction_rate,
     grounding_rate,
@@ -48,10 +50,6 @@ RETRIEVAL_GATE_MIN_IMPROVEMENT = env_registered("AUTOBOT_RETRIEVAL_GATE_MIN_IMPR
 #: Share of queries routed to the dev split.
 RETRIEVAL_GATE_DEV_FRACTION = env_registered("AUTOBOT_RETRIEVAL_GATE_DEV_FRACTION", positive_finite=True)
 
-#: Directory holding versioned gold sets (fixture_<bucket>.jsonl shipped; live_<bucket>.jsonl owner-curated).
-RETRIEVAL_GATE_GOLD_DIR = os.getenv("AUTOBOT_RETRIEVAL_GATE_GOLD_DIR") or os.path.join(
-    os.path.dirname(__file__), "benchmarks", "gold"
-)
 #: Which gold set the CLI loads by default: "fixture" (CI) or "live" (owner-curated).
 RETRIEVAL_GATE_GOLD_SET = os.getenv("AUTOBOT_RETRIEVAL_GATE_GOLD_SET") or "fixture"
 
@@ -66,25 +64,6 @@ METRICS: Dict[str, bool] = {
 }
 #: Production default toggles, read from the retrieval plan so the baseline is exactly today's behaviour.
 DEFAULT_TOGGLES: Dict[str, bool] = {t: bool(getattr(DEFAULT_PLAN, t)) for t in TECHNIQUES}
-
-
-@dataclass(frozen=True)
-class GoldQuery:
-    """One labelled query. ``gold`` maps doc id -> graded gain."""
-
-    id: str
-    query: str
-    bucket: str
-    gold: Mapping[str, float]
-
-
-@dataclass
-class RetrievalOutput:
-    """What a retriever returns for one query under one toggle set."""
-
-    ranked_ids: List[str]
-    chunks: List[str] = field(default_factory=list)
-    answer: Optional[str] = None
 
 
 class Retriever(Protocol):
@@ -308,10 +287,7 @@ def gate_reports(baseline: Mapping[str, Any], candidate: Mapping[str, Any], run:
 
 
 def _fixture_factory() -> Callable[[], Retriever]:
-    # Imported on use: the fixture module imports this one for GoldQuery/RetrievalOutput (circular otherwise).
-    from knowledge.retrieval_gate_fixture import factory
-
-    return factory
+    return _fixture_retriever_factory
 
 
 #: Named retrievers the CLI accepts for ``--retriever``; the real-index adapter (#21611) registers here too.

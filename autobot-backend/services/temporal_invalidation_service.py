@@ -14,12 +14,14 @@ import json
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_llm_logger
 from config.manager import get_config_manager as _get_config_manager
 from models.atomic_fact import AtomicFact, FactType, TemporalType
-from services.fact_extraction_service import FactExtractionService
+
+if TYPE_CHECKING:  # annotation only; fact_extraction_service imports this module at runtime (#17586)
+    from services.fact_extraction_service import FactExtractionService
 
 logger = get_llm_logger("temporal_invalidation")
 
@@ -139,7 +141,7 @@ class TemporalInvalidationService:
     contradictory facts based on temporal characteristics and business rules.
     """
 
-    def __init__(self, fact_extraction_service: FactExtractionService | None = None) -> None:
+    def __init__(self, fact_extraction_service: "FactExtractionService | None" = None) -> None:
         """
         Initialize the temporal invalidation service.
 
@@ -980,9 +982,7 @@ class TemporalInvalidationService:
                 logger.info("Periodic invalidation cancelled")
                 break
             except Exception as e:
-                logger.error("Error in periodic invalidation: %s", e)
-                # Continue running despite errors
-                continue
+                logger.error("Error in periodic invalidation: %s", e)  # keep the loop running
 
 
 # Singleton instance for global access

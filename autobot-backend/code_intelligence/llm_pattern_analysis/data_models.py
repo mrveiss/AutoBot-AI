@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Tuple
 
+from code_intelligence.llm_pattern_analysis.prompt_analysis_result import PromptAnalysisResult
+from code_intelligence.llm_pattern_analysis.prompt_analyzer import PromptAnalyzer
 from code_intelligence.llm_pattern_analysis.types import (
     HIGH_PRIORITY_LEVELS,
     VALID_BACKOFF_STRATEGIES,
@@ -49,53 +51,6 @@ class TokenUsage:
 
 
 @dataclass
-class PromptAnalysisResult:
-    """
-    Result of prompt analysis with integrated logic.
-
-    Fixes Feature Envy: Encapsulates analysis data with its operations (Issue #312)
-    """
-
-    issues: List[PromptIssueType] = field(default_factory=list)
-    estimated_tokens: int = 0
-    variables: List[str] = field(default_factory=list)
-
-    def get_suggestions(self, prompt_text: str) -> List[str]:
-        """
-        Generate improvement suggestions based on detected issues.
-
-        Args:
-            prompt_text: Original prompt text for context
-
-        Returns:
-            List of improvement suggestions
-        """
-        suggestions = []
-
-        # Get issue-specific suggestions
-        for issue in self.issues:
-            suggestions.append(issue.get_suggestion())
-
-        # Add length-based suggestions
-        if self.estimated_tokens > 2000:
-            suggestions.append(f"Consider reducing prompt length (~{self.estimated_tokens} tokens)")
-
-        return suggestions
-
-    def has_issue(self, issue_type: PromptIssueType) -> bool:
-        """Check if a specific issue type is present."""
-        return issue_type in self.issues
-
-    def to_dict(self) -> Dict[str, Any]:
-        """Convert to dictionary for serialization."""
-        return {
-            "issues": [issue.value for issue in self.issues],
-            "estimated_tokens": self.estimated_tokens,
-            "variables": self.variables,
-        }
-
-
-@dataclass
 class PromptTemplate:
     """Information about a detected prompt template."""
 
@@ -114,11 +69,6 @@ class PromptTemplate:
 
         Fixes Feature Envy: Template analyzes itself (Issue #312)
         """
-        # Import here to avoid circular dependency
-        from code_intelligence.llm_pattern_analysis.prompt_analyzer import (
-            PromptAnalyzer,
-        )
-
         issues = PromptAnalyzer.analyze_prompt(self.template_text)
         tokens = PromptAnalyzer.estimate_tokens(self.template_text)
         variables = PromptAnalyzer.extract_variables(self.template_text)
