@@ -26,6 +26,7 @@ from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.status_enums import Priority
 from constants.threshold_constants import TimingConstants
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 logger = get_llm_logger("temporal_knowledge_manager")
 
@@ -277,23 +278,26 @@ class TemporalKnowledgeManager:
 
         return expired_jobs
 
+    async def _delete_invalidated_fact(self, kb_instance, content_id: str) -> bool:
+        """Delete one content item; True when gone, False when kept (stays tracked for a retry, #21261)."""
+        try:
+            result = await kb_instance.delete_fact(content_id)
+            if result.get("status") != "success" and result.get("message") != FACT_NOT_FOUND:
+                logger.warning("Failed to invalidate content %s: %s", content_id, result.get("message"))
+                return False
+            return True
+        except Exception as e:
+            logger.warning("Failed to invalidate content %s: %s", content_id, e)
+            return False
+
     async def process_invalidation_job(self, job: InvalidationJob, kb_instance):
         """Process an invalidation job by removing expired content."""
         try:
             logger.info(f"Processing invalidation job: {len(job.content_ids)} items (priority: {job.priority.value})")
 
             # Delete all facts in parallel - eliminates N+1 sequential deletions
-            async def delete_content(content_id: str) -> bool:
-                """Delete a single content item and return success status."""
-                try:
-                    await kb_instance.delete_fact(content_id)
-                    return True
-                except Exception as e:
-                    logger.warning("Failed to invalidate content %s: %s", content_id, e)
-                    return False
-
             results = await asyncio.gather(
-                *[delete_content(cid) for cid in job.content_ids],
+                *[self._delete_invalidated_fact(kb_instance, cid) for cid in job.content_ids],
                 return_exceptions=True,
             )
 
