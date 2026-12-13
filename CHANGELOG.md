@@ -4,13 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-05
+
 ### Bug Fixes
 
 - *(deps)* Sync lockfile dependency maps to the bumped @intlify/vue-i18n 11.4.22 (#22728)
 
 - *(deps)* Bump ws, vue-i18n/@intlify, dompurify and cross-spawn past the 2026-12 advisories (#22728)
-
-- *(types)* Regenerate api types for fastapi's UploadFile format: binary (#22726)
 
 - *(types)* Regenerate api types for fastapi's UploadFile format: binary (#22726)
 
@@ -419,8 +419,6 @@ All notable changes to this project will be documented in this file.
 - *(slm)* Heartbeat test payload, one name-length source (#22280)
 
 - *(self-model)* Size ratchet and review findings (#22280)
-
-- *(backend)* Self-model review findings (#22280)
 
 - *(backend)* Self-model review findings (#22280)
 
@@ -1108,8 +1106,6 @@ All notable changes to this project will be documented in this file.
 
 - *(analytics)* Evolution routes require source_id and keep per-source data (#20513)
 
-- *(analytics)* Evolution routes require source_id and keep per-source data (#20513)
-
 - *(ui)* Read BaseCard's display rule by its data-slot selector in the notice spec (#18244)
 
 - *(knowledge)* Guard every search result write against a cleared or newer search (#18244)
@@ -1338,11 +1334,7 @@ All notable changes to this project will be documented in this file.
 
 - *(frontend)* Re-pin the reach floors this branch moved (#19832)
 
-- *(frontend)* Re-pin the reach floors this branch moved (#19832)
-
 - *(nginx)* Declare the ansible scan scope of the slm_port guard (#19832)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#19832)
 
 - *(nginx)* Verified HTTPS to a remote SLM, refuse open health routes, rate-limit SLM login (#19832)
 
@@ -1576,8 +1568,6 @@ All notable changes to this project will be documented in this file.
 
 - *(chat)* A share/unshare whose audit record cannot be written is refused (#18890)
 
-- *(chat)* A share/unshare whose audit record cannot be written is refused (#18890)
-
 - *(guards)* The unshadowed-read test sits above the parametrize it had split from its function (#21859)
 
 - *(guards)* The ollama_host guard keeps its declared roots (#21859)
@@ -1768,8 +1758,6 @@ All notable changes to this project will be documented in this file.
 
 - *(test-node)* An unreachable or hung node falls back to local; env values are validated; host-key trust is documented (#20935)
 
-- *(test-node)* An unreachable or hung node falls back to local; env values are validated; host-key trust is documented (#20935)
-
 - *(chat-workflow)* Scope stored reply ids to the turn, judge answers against replies only, harden the dedupe guard (#21904)
 
 - *(chat)* A Redis outage no longer denies shared access; the table answers (#18890)
@@ -1779,8 +1767,6 @@ All notable changes to this project will be documented in this file.
 - *(chat)* Delete is owner-only; export follows read access (#21898)
 
 - *(chat)* Share access is decided from the system of record, never from the Redis projection (#18890)
-
-- *(chat)* Address review threads on share adoption, rebuild and the share dialog (#18890)
 
 - *(chat)* Address review threads on share adoption, rebuild and the share dialog (#18890)
 
@@ -1918,8 +1904,6 @@ All notable changes to this project will be documented in this file.
 
 - *(guards)* The inline_generics ratchet counts code, not the prose that explains a removal (#15771, #17941)
 
-- *(guards)* The folded tooling entries keep test files in scope (#17995)
-
 - *(kb)* Rename the collection delete helpers and keep the ratcheted bulk-delete URL line as it was (#21383)
 
 - *(kb)* Collection delete and bulk fact delete only propose, approval runs them; widen the destructive-paths guard; env_analyzer reads the SSOT Ollama host (#21383, #21859)
@@ -1953,8 +1937,6 @@ All notable changes to this project will be documented in this file.
 - *(guards)* The seam guard uses is_test_filename (#16133)
 
 - *(agent-loop)* The seam guard reads through parse_cache; the reflection test patches the looked-up name; import order (#16133)
-
-- *(agent-loop)* Self-reflection asks for the schema it is judged against; failures are distinguishable (#16133)
 
 - *(agent-loop)* Self-reflection asks for the schema it is judged against; failures are distinguishable (#16133)
 
@@ -2186,8 +2168,6 @@ All notable changes to this project will be documented in this file.
 
 - *(chat)* Return a specific sanitized browser tool error (#21769)
 
-- *(chat)* Return a specific sanitized browser tool error (#21769)
-
 - *(ratchet)* Git timeout raises BaseUnavailable; document PINNED_BY_DESIGN as empty (#19676)
 
 - *(ci)* Scoped audit ignores unscanned relocation origins, sort baseline keys once, assert the isort hook args (#16796)
@@ -2197,8 +2177,6 @@ All notable changes to this project will be documented in this file.
 - *(ci)* The branch-cleanup guard test reads the step through the shared comment stripper (#21798)
 
 - *(ci)* Branch-cleanup guard fails loudly in CI and rejects conflicts explicitly (#21798)
-
-- *(ci)* Branch-cleanup keeps closed-issue branches with unlanded changes (#21798)
 
 - *(ci)* Branch-cleanup keeps closed-issue branches with unlanded changes (#21798)
 
@@ -2403,8 +2381,6 @@ All notable changes to this project will be documented in this file.
 - *(agents)* Safe optimizer defaults, single config lookup, visible empty state (#21718)
 
 - *(agents)* Declare tier in the agent listing schema (#21718)
-
-- *(agents)* Product code no longer reads dev agents; real tier-map validation (#21718)
 
 - *(agents)* Product code no longer reads dev agents; real tier-map validation (#21718)
 
@@ -2950,8 +2926,6 @@ All notable changes to this project will be documented in this file.
 
 - *(repo_tests)* No-in-repo-log-path floor follows the tracked file count (#20894)
 
-- *(repo_tests)* No-in-repo-log-path floor follows the tracked file count (#20894)
-
 - *(logging)* Every python service unit sets AUTOBOT_LOGS_DIR, with a guard; clean up the test temp log dir (#20894)
 
 - *(logging)* Pin the log-path guard floor to the merged population (#20894)
@@ -2967,8 +2941,6 @@ All notable changes to this project will be documented in this file.
 - *(logging)* Record the 20894 guard as an unscoped whole-tree declaration (#20894)
 
 - *(logging)* Repin the 20894 guard reach floor to the merged tree (#20894)
-
-- *(logging)* One log-directory resolver that never writes into the repo tree (#20894)
 
 - *(logging)* One log-directory resolver that never writes into the repo tree (#20894)
 
@@ -3416,8 +3388,6 @@ All notable changes to this project will be documented in this file.
 
 - *(dashboard)* Agent feeds are measured or not reported (#21270)
 
-- *(dashboard)* Agent feeds are measured or not reported (#21270)
-
 - *(deps)* Sync kb-mcp lock specifiers and state the guard, tts-worker and setup.py limits (#18060)
 
 - *(ci)* Boarding on the lane needs base_sha equal to the base tip, not behind_base 0 (#21359)
@@ -3633,8 +3603,6 @@ All notable changes to this project will be documented in this file.
 - *(auth)* Transient lock failures are retryable; refused copies retry on a slow cadence (#21018)
 
 - *(auth)* One lock order, refusals change nothing, real-PG proof (#21018)
-
-- *(auth)* Never leave zero platform admins (#21018)
 
 - *(auth)* Never leave zero platform admins (#21018)
 
@@ -3874,12 +3842,6 @@ All notable changes to this project will be documented in this file.
 
 - *(auth)* Verify configured user credentials through the canonical hasher (#21088)
 
-- *(auth)* Verify configured user credentials through the canonical hasher (#21088)
-
-- *(auth)* Verify configured user credentials through the canonical hasher (#21088)
-
-- *(auth)* Verify configured user credentials through the canonical hasher (#21088)
-
 - *(ui)* FillPathParams placeholder regex excludes '{' so it stays linear (#12363)
 
 - *(frontend)* Typed call honours the configured API base, SLM refuses keys outside /api, gen:types refreshes its schema, shared wiring filter covers the args helper (#12363)
@@ -3980,8 +3942,6 @@ All notable changes to this project will be documented in this file.
 
 - *(mcp)* Thread verified caller identity to external MCP audit rows (#20709)
 
-- *(mcp)* Thread verified caller identity to external MCP audit rows (#20709)
-
 - *(knowledge)* Assert the OAuth state-binding mismatch via the opener payload on a one-cookie jar (#20761)
 
 - *(design-system)* Every real-tree colour failure names its replacement and links #17567 (#17567)
@@ -4019,8 +3979,6 @@ All notable changes to this project will be documented in this file.
 - *(test)* Answer review on the base-gated size ratchets; state the base and drop the train-repin claim (#19673)
 
 - *(test)* Gate the size ratchets against the merge base, not a shared ceiling table (#19673)
-
-- *(train)* Reach floors return to mid-window on the merged tree (#17844)
 
 - *(train)* Re-freeze the security workflow's static-analysis digest for the SARIF upload pin (#20900)
 
@@ -4324,8 +4282,6 @@ All notable changes to this project will be documented in this file.
 
 - *(python)* Refuse interpreters below the .python-version floor at import, derive the pre-push floor, sweep every declaration (#20903)
 
-- *(budget-policies)* Budget policy routes use the admin permission dependency (#21115)
-
 - *(files)* Admin file routes use the admin permission dependency (#21029)
 
 - *(test)* Sudoers guard fails on an unparseable playbook that touches sudoers.d (#20979)
@@ -4420,8 +4376,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* Code rollback composable takes its logger from the kit (#20214)
 
-- *(train)* Reach floors return to mid-window on the merged tree (#17844)
-
 - *(train)* Regenerate SLM openapi.json and generated types for the rollback routes (#20214)
 
 - *(rollback)* Scope leak-guard owner reuse to the owner's tree and kill a timed-out checkout (#20214)
@@ -4436,8 +4390,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* T90 red CI — typed chat-list entries, stale primary-fill pins, parse_cache in guard test, stdlib-shadow-safe probe subprocess (#20865)
 
-- *(train)* Inline-lazy-singleton floor follows the merged tree's python file count (#20889)
-
 - *(train)* Reach floor follows the merged tree; scope-claim test stays under the 600-line cap (#17844)
 
 - *(train)* T89 red lint — step-lock clear iterates the set without a spread copy (#21028)
@@ -4445,10 +4397,6 @@ All notable changes to this project will be documented in this file.
 - *(train)* Human claim respects a live agent checkout, fence value carries its generation, a repeated step approve is refused, a failed status refresh keeps the step locked (#21028)
 
 - *(train)* An agent checkout clears the user assignee again (#15964)
-
-- *(train)* An agent checkout clears the user assignee again (#15964)
-
-- *(train)* Reach floors return to mid-window on the merged tree (#17844)
 
 - *(workflow)* Match the executor stub to _execute_command's signature (#17677)
 
@@ -4499,8 +4447,6 @@ All notable changes to this project will be documented in this file.
 - *(train)* Interpreter guards accept the shared resolve.yml the floor now lives in (#20969)
 
 - *(train)* Operations list uses design tokens for its status colours (#11515)
-
-- *(train)* Reach floors return to mid-window on the merged tree (#17844)
 
 - *(train)* Venv-builder guard reads comments through tools.lint._comment_syntax (#17941)
 
@@ -4726,17 +4672,9 @@ All notable changes to this project will be documented in this file.
 
 - *(frontend)* Re-pin the reach floors this branch moved (#20512)
 
-- *(frontend)* Re-pin the reach floors this branch moved (#20512)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#20512)
-
 - *(frontend)* Re-pin the reach floors this branch moved (#20465)
 
 - *(slm)* Chat approval panel waits for its reads, separates a failed read from an absent key, and ships all locales (#20465)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#20465)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#20465)
 
 - *(frontend)* Convert the last --font-size-xs use and drop the #20388 waiver (#20390)
 
@@ -4838,8 +4776,6 @@ All notable changes to this project will be documented in this file.
 
 - *(frontend)* The router imports getSLMAdminUrl again, which the SLM redirects still call (#20631)
 
-- *(train)* Reach floors return to mid-window on the merged tree (#17844)
-
 - *(slm)* Setup wizard is admin only, 403 on /auth/me clears an admin only when it says so (#20631)
 
 - *(gui)* Non-admins are not sent to the SLM (#20631)
@@ -4847,8 +4783,6 @@ All notable changes to this project will be documented in this file.
 - *(slm)* The SLM console, its API keys and the main-app link are admin only (#20631)
 
 - *(company-os)* Generated types include the company team routes (#14106)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#14106)
 
 - *(frontend)* Re-pin the reach floors this branch moved (#14106)
 
@@ -4922,8 +4856,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* Reach floors return to mid-window on the merged tree (#20764)
 
-- *(train)* Reach floors return to mid-window on the merged tree (#20764)
-
 - *(train)* One storage_context for sealed-field contexts, and the systemctl builder keeps the shape both command guards read (#17981)
 
 - *(train)* The AEAD sweep drops test packages after enumerating, so it declares no glob outside the python filter (#17981)
@@ -4931,8 +4863,6 @@ All notable changes to this project will be documented in this file.
 - *(train)* Review of #20789 — the quoting guard reads the whole systemctl line again, an empty unit list is refused, and five guards and tests close their gaps (#20767)
 
 - *(train)* The egress baseline follows the three main-backend proxies into their one client (#20760)
-
-- *(train)* Reach floors return to mid-window on the merged tree (#20764)
 
 - *(slm)* Review of #20786 — the TLS note lives with the client, the sweep matches the import, four more cases tested (#20760)
 
@@ -5136,8 +5066,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* The EmptyState adapter's test from #14776 joins its stories file in the frozen import baseline, as the #17571 freeze would have recorded had #14776 landed first (#17571)
 
-- *(train)* Reach floors return to mid-window on the merged tree (#20650)
-
 - *(train)* Generated types follow the merged API (#20715)
 
 - *(train)* The canonical-rule fixtures' deliberate violations are kept out of the frontend lint (#17571)
@@ -5159,8 +5087,6 @@ All notable changes to this project will be documented in this file.
 - *(frontend)* Re-pin the reach floors this branch moved (#17099)
 
 - *(secrets)* The system-vault list uses kit components with no styles of its own, and its English-only keys are recorded (#17099)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#17099)
 
 - *(secrets)* The Secrets Manager lists SYSTEM-vault secrets for admins and rotates and deletes them (#17099)
 
@@ -5225,8 +5151,6 @@ All notable changes to this project will be documented in this file.
 - *(train)* Generated types follow the merged API (#20713)
 
 - *(train)* The failsafe agent's recommended model follows its routing tier, and the cap test names the forced final answer (#20621)
-
-- *(train)* Reach floors return to mid-window on the merged tree (#20668)
 
 - *(llm)* The failsafe needs no stated model, so the role adds no literal (#19733)
 
@@ -5322,19 +5246,13 @@ All notable changes to this project will be documented in this file.
 
 - *(chat)* Name the cleanup attempt cap apart from other retry helpers (#20234)
 
-- *(frontend)* Re-pin the reach floors this branch moved (#20234)
-
 - *(chat)* One pending cleanup proposal per file in the database, refused removals capped (#20234)
 
 - *(chat)* Keep _hard_delete_file, note it is unwired behind the gate (#20234)
 
 - *(chat)* Re-propose failed or expired file cleanups, gate hard_delete bytes (#20234)
 
-- *(frontend)* Re-pin the reach floors this branch moved (#20234)
-
 - *(chat)* Name the conversation file cleanup registration apart from the orphan one (#20234)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#20234)
 
 - *(chat)* Deleted conversation files go to the approval queue as removal proposals (#20234)
 
@@ -5378,8 +5296,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* Real-torch lane installs aiohttp, registry imports the slm-health sibling, two tests follow the failover contract and one stops leaking sys.modules (#20379)
 
-- *(train)* Reach floors return to mid-window on the merged tree (#20568)
-
 - *(slm)* An admin with an unseen random password is told the way back (#20527)
 
 - *(monitoring)* Grafana moves to 11.6.16, off a release with a published CVE (#19804)
@@ -5414,8 +5330,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* Generated types follow the merged API (#20667)
 
-- *(train)* Reach floors return to mid-window on the merged tree (#20634)
-
 - *(train)* Generated types follow the merged API (#20646)
 
 - *(train)* Permission parity compares the admin rows the two services still share (#20634)
@@ -5430,11 +5344,7 @@ All notable changes to this project will be documented in this file.
 
 - *(chat)* Derive the attachment floor from the session record, not only an evictable Redis key (#20195)
 
-- *(frontend)* Re-pin the reach floors this branch moved (#20195)
-
 - *(chat)* Name the attachment text cache reset apart from other caches (#20195)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#20195)
 
 - *(chat)* Attachment approvals reach the graph, the floor sticks to the chat, admin setting can lift it (#20195)
 
@@ -5442,11 +5352,7 @@ All notable changes to this project will be documented in this file.
 
 - *(chat)* Name the attachment deadline helper apart from the route decorator (#20195)
 
-- *(frontend)* Re-pin the reach floors this branch moved (#20195)
-
 - *(chat)* Attachments need the strict session posture, stay out of checkpoints, and gate every tool call (#20195)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#20195)
 
 - *(chat)* The file preview opens through the authenticated client (#20195)
 
@@ -5502,8 +5408,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* Members follow the guards and tests of the merged tree (#20594)
 
-- *(train)* Reach floors return to mid-window on the merged tree (#20592)
-
 - *(train)* Guards record the moved analytics reads and the new globs (#20543)
 
 - *(llm)* A failed model download retries and says what failed and how much room was left (#20082)
@@ -5521,8 +5425,6 @@ All notable changes to this project will be documented in this file.
 - *(frontend)* Re-pin the reach floors this branch moved (#17651)
 
 - *(analytics)* Panels tell a failed read, an unindexed source and an empty result apart (#17651)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#17651)
 
 - *(frontend)* Analytics sections show a failed load instead of an empty result (#17651)
 
@@ -5604,10 +5506,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* Duplication pins follow the merged tree (#20442)
 
-- *(train)* Reach floors return to mid-window on the merged tree (#20388)
-
-- *(train)* Reach floors return to mid-window on the merged tree (#20388)
-
 - *(frontend)* Replace hex colours and hex fallbacks with design tokens (#19907)
 
 - *(guards)* A floor stale on main no longer blocks a push that left its guard alone (#20050)
@@ -5627,8 +5525,6 @@ All notable changes to this project will be documented in this file.
 - *(security)* A new admin cannot start with a guessable password (#16299)
 
 - *(install)* A play that pulls after the backend only warns about a missing model (#19731)
-
-- *(train)* Reach floors return to mid-window on the merged tree (#20389)
 
 - *(train)* Reach floors return to mid-window on the merged tree (#20389)
 
@@ -5687,8 +5583,6 @@ All notable changes to this project will be documented in this file.
 - *(auth)* One user service per file, a revocation time is not a claim, and the reassign test has a commit scope (#20443)
 
 - *(train)* The bare cast reach floor returns to mid-window, by hand as it is a named constant (#20444)
-
-- *(train)* Reach floors return to mid-window on the merged tree (#20444)
 
 - *(slm)* Self-update requires only its own node to have run, and reports the rest (#19766)
 
@@ -5796,8 +5690,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* Generated types follow the merged API (#20412)
 
-- *(train)* Reach floors return to mid-window on the merged tree (#20412)
-
 - *(company-os)* Close the review findings on approval enforcement (#8214)
 
 - *(company-os)* Board approvals are enforced, and a hire happens only after approval (#8214)
@@ -5815,8 +5707,6 @@ All notable changes to this project will be documented in this file.
 - *(logging)* Share one rotating file handler per log file per process (#20139)
 
 - *(train)* The takeover route test reads the admin section's children (#19833)
-
-- *(infra)* The shell source floors follow the native-vm block move (#18557)
 
 - *(infra)* The shell source floors follow the native-vm block move (#18557)
 
@@ -5890,8 +5780,6 @@ All notable changes to this project will be documented in this file.
 
 - *(redaction)* Scope the key mask guard's reach and record its verdict (#18221)
 
-- *(redaction)* Scope the key mask guard's reach and record its verdict (#18221)
-
 - *(redaction)* No mask shows part of a key, and every placeholder has one home (#19337)
 
 - *(gui)* Size migrated .icon rules by width/height, retarget 29 pinned rules (#19875)
@@ -5917,8 +5805,6 @@ All notable changes to this project will be documented in this file.
 - *(chat)* Upload dedup matches only the uploading session's own files (#20133)
 
 - *(chat)* The admin-gated file routes stay recognised as route handlers (#20133)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#20133)
 
 - *(chat)* Ownership stands in for files.upload on the owner upload, and a first attachment creates its session (#20133)
 
@@ -5996,8 +5882,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* The port defaults carry frontendServed, as the port config now requires (#20058)
 
-- *(train)* Reach floors return to mid-window on the merged tree (#17844)
-
 - *(company-os)* A mixed-currency cost bucket lists each amount (#20123)
 
 - *(kb)* A chunk the KB already holds counts as stored, and stays while a file relies on it (#20074)
@@ -6007,8 +5891,6 @@ All notable changes to this project will be documented in this file.
 - *(company-os)* Review fixes for the plan follow-ups: one blocked_by seed, a skipped lane is a G6 error, the cost event maps only its own foreign key, the wait is clamped where read, malformed plans are named failures (#20187)
 
 - *(company-os)* The By Hand acknowledgement needs a person, any edit voids it, and relation direction, policy targets, wait clamp and retries are corrected (#20187)
-
-- *(train)* A ratchet table keyed by a module constant reads at the base (#20004)
 
 - *(train)* The glob record names the new icon rule ratchet (#19875)
 
@@ -6061,8 +5943,6 @@ All notable changes to this project will be documented in this file.
 - *(company-os)* A by-hand step stays with a person, and AI-line proposals follow the committed conversion (#19936)
 
 - *(train)* Reach floors, and the date formatter detector uses the shared comment helper (#20004)
-
-- *(frontend)* Re-pin the reach floors this branch moved (#19938)
 
 - *(company-os)* Type the Workflow Planner calls from the generated contract, restore inline_generics 551 (#19938)
 
@@ -6422,8 +6302,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* The 16665 visibility tests empty the stale filter's hash cache, which moved from services.rag_service, member #19644 (#16665)
 
-- *(train)* Reach floors re-pinned on main plus this train (#19282)
-
 - *(train)* The SLM locale bundles are re-lifted and the generated API types follow #19644's route docstrings (#16665)
 
 - *(train)* /ground-response grounds by the caller's normal visibility, with no admin bypass, as scoped_reader documents, member #19644 (#16665)
@@ -6441,8 +6319,6 @@ All notable changes to this project will be documented in this file.
 - *(slm)* The users DSN fallback reads the role's SLM_DB_SLM_USERS key; the unreadable-store message names the autobot user (#19407)
 
 - *(slm)* Autobot-admin reads the canonical db-credentials.env, and the users DSN never falls back to the control-plane database (#19407)
-
-- *(train)* Reach floors re-pinned on main plus this train (#19282)
 
 - *(train)* Keep main's re-pin note on the root-resolver floor that #19644's stale base replaced, member #19644 (#16665)
 
@@ -6476,8 +6352,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* The ceiling-table sweep declares its reach, member #19707 (#19544)
 
-- *(train)* Reach floors re-pinned on main plus this train (#19282)
-
 - *(kb)* Service-account and bare key files are secret-shaped, a failed .doc parse is rejected, and the file-type guard covers ALL_CODE_EXTENSIONS and stale allowlist entries (#19339, #19796)
 
 - *(kb)* The file-server connector never discovers a secret-named file; the canonical name list lives in autobot_shared.secret_file_names (#19339)
@@ -6493,8 +6367,6 @@ All notable changes to this project will be documented in this file.
 - *(files)* One home for the extension and skip-dir sets; .doc is not docx; scanners skip worktree copies (#19339)
 
 - *(train)* The SSOT re-hardcode sweep's scope claim is recorded, member #19743 (#19730)
-
-- *(train)* Reach floors re-pinned on main plus this train (#19282)
 
 - *(train)* The SSOT re-hardcode and user-mode sweeps declare their reach with roots and a policy verdict, member #19797 (#19730)
 
@@ -6530,8 +6402,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* The SLM palette baseline drops by what the shared tabbed layout removed, member #19858 (#14580)
 
-- *(train)* Reach floors re-pinned on main plus this train (#19282)
-
 - *(train)* MonitoringView and PerformanceView share one tabbed layout instead of two copies, member #19858 (#9794)
 
 - *(train)* ReasoningTrace styles use the canonical design tokens instead of hex fallbacks, member #19857 (#11515)
@@ -6558,8 +6428,6 @@ All notable changes to this project will be documented in this file.
 
 - *(frontend)* Keep each migrated formatter's visible output, extend the kit with per-tier decimals and ms styles (#19680)
 
-- *(train)* Reach floors re-pinned on main plus this train (#19282)
-
 - *(train)* The symbol-fork triage drops AddResult and UploadResult, which left the baseline, member #19702 (#18559)
 
 - *(train)* The postgres listen guard reads the fleet-address check where #19871 moved it, member #19871 (#19239)
@@ -6569,8 +6437,6 @@ All notable changes to this project will be documented in this file.
 - *(train)* The INSTALL.md pull guard follows the derived pull #19692 introduced, member #19692 (#19332)
 
 - *(train)* The ai-stack failsafe model references the system tier instead of restating its model, and the tier guard resolves that reference, member #19692 (#19332)
-
-- *(train)* Reach floors re-pinned on main plus this train (#19282)
 
 - *(train)* The seed-item constants live only in portability_export, where they are used, member #19855 (#19643)
 
@@ -6610,8 +6476,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* The PostgreSQL client libraries install even when the server is preinstalled, so the readiness wait finds psycopg2, member #19412 (#19403)
 
-- *(train)* Reach floors re-pinned on main plus this train (#19282)
-
 - *(train)* The stateful promote/stop tests swap in a plain service double instead of monkeypatching attributes of the sys.modules MagicMock stub (#19878)
 
 - *(train)* The typo'd-timeout test takes the real BackupStatus the way every sibling does instead of trusting whatever stub is in sys.modules (#18281)
@@ -6629,8 +6493,6 @@ All notable changes to this project will be documented in this file.
 - *(train)* Prune the two nodesource baseline entries the one-home fix made stale, member #19662 (#19328)
 
 - *(train)* The nodesource URL has one home that every installer and play reads, member #19662 (#19328)
-
-- *(train)* Reach floors re-pinned on main plus this train (#19282)
 
 - *(toolchain)* Review -- enroll-node.yml loads node_major from its definition under a bare inventory, and install.sh's NodeSource major is its engines floor's, so no override can fall below it (#19328)
 
@@ -6678,8 +6540,6 @@ All notable changes to this project will be documented in this file.
 
 - *(train)* The dead-icon guard's vue floor is a reach declaration and its glob read is recorded, member #19744 (#19491)
 
-- *(train)* Reach floors re-pinned on main plus this train (#19282)
-
 - *(deploy)* The embedding-model messages render where the role never defines backend_embedding_model; an empty capability list is unknown (#19736)
 
 - *(deploy)* An update replaces a deployed embedding model the model server says cannot embed (#19736)
@@ -6691,8 +6551,6 @@ All notable changes to this project will be documented in this file.
 - *(gui)* 200 icon style rules target the kit Icon's .icon again, after the Icon migration left them aimed at <i>; a ratchet keeps the rest from coming back (#19491)
 
 - *(ci)* The dependabot root guard matches Dockerfile names, workspace and directories globs per segment, and counts dependency-groups (#19523)
-
-- *(train)* Reach floors re-pinned on main plus this train (#19282)
 
 - *(ansible)* The mark-synced no_log sits inside its task; the guard also flags a printed credential field (#19764)
 
@@ -6868,8 +6726,6 @@ All notable changes to this project will be documented in this file.
 
 - *(reach)* Repin the reach floors this branch's own files tip into the stale band (#19232)
 
-- *(reach)* Repin the reach floors this branch's own files tip into the stale band (#19232)
-
 - *(cache)* Re-record AppConfig.js at 612 lines in the uncovered-oversized ratchet (#19232)
 
 - *(cache)* A Redis cache clear is admin-only, audited with its actor, and offers only real caches (cache, analytics); durable databases are a 400 (#19497, #19232)
@@ -6928,8 +6784,6 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* The docker-smoke-test smoke-test job hash is re-frozen for its #19322 comment edit (#19321, #19322, #15360)
 
-- *(reach)* Repin the reach floors this branch's own files tip into the stale band (#19321)
-
 - *(config)* A blank SLM node id is unset, and both one-home guards sweep pinned files and bound what they read (#19321, #19322)
 
 - *(config)* The onboarding doctor probes ChromaDB's v2 heartbeat -- v1 returns 410 on the pinned 1.5.9 server (#19321)
@@ -6985,8 +6839,6 @@ All notable changes to this project will be documented in this file.
 - *(docs)* The runbook, guides, PKI and Grafana docs and agent guides name only playbooks that exist; a guard pins the class (#19611)
 
 - *(ansible)* Deploy.sh, the ansible README, two role templates and the deployment docs stop naming playbooks that do not exist (#19239)
-
-- *(train)* The stale-durations ceiling is 0.20 until a test-durations refresh lands; the SLM file measured 16.6% and every refresh run on 2026-10-26 was cancelled, maintainer decision (#19703)
 
 - *(train)* #19393's admin_seed_password uses get_logger now that #19288 retired the stdlib exception, and the SLM conftest real-loads it for its co-located test (#19318, #19288, #14307)
 
@@ -7167,16 +7019,6 @@ All notable changes to this project will be documented in this file.
 - *(security)* The two fixed-argv subprocess calls in the DNS helper carry their bandit rationale (#19324)
 
 - *(ci)* The browser-port guard uses the shared comment helper and a declared reach floor; its filter entry is a declared widening (#19324)
-
-- *(browser)* #19432 rebase on train 84 — the browser-port guard stays recorded in the glob record for the globs it declares (#19324)
-
-- *(browser)* #19432 review — prune the 13 hardcoded-values baseline entries the 3000 fixes retired (#19324)
-
-- *(browser)* #19432 review — health-check probes port.browser, one env name across the deploy scripts, the unrelated reflow reverted (#19324)
-
-- *(deploy)* The Docker browser service binds port.browser 9001 like the fleet (#19418)
-
-- *(config)* One home for the browser-service port, 9001 not Grafana's 3000 (#19324)
 
 - *(llc)* One KB collection name builder for create and query, so heartbeat company context is found (#19519)
 
@@ -7623,8 +7465,6 @@ All notable changes to this project will be documented in this file.
 - *(frontend)* #19145 review — copy feedback timer cleared; Esc, backdrop and mouseup tests; WorkItemDetail drawer test (#14780)
 
 - *(security)* One and_where combinator for quarantine and non-private filters (#18946)
-
-- *(security)* AND the caller's MCP search filter with the quarantine filter (#18946)
 
 - *(security)* AND the caller's MCP search filter with the quarantine filter (#18946)
 
@@ -8442,8 +8282,6 @@ All notable changes to this project will be documented in this file.
 
 - *(lint)* A checker's whole-repo mode follows its parsed file list, not argv length (#14896)
 
-- *(lint)* A checker's whole-repo mode follows its parsed file list, not argv length (#14896)
-
 - *(forks)* Only the cron computation may flag a trigger invalid (#18449)
 
 - *(forks)* Stored crons are reported at startup, backend keeps AND day semantics, croniter pinned once (#18449)
@@ -8527,18 +8365,6 @@ All notable changes to this project will be documented in this file.
 - *(mypy)* Resolve autobot_shared from the config dir so enum aliases stay types (#18345)
 
 - *(codebase-analytics)* No import-time sys.path edits, no fixed sleeps, real router mount, canonical Severity (#18067)
-
-- *(codebase-analytics)* Resolve the env-var table rows left by the rebase (#18067)
-
-- *(codebase-analytics)* The shared error decorator lets an unreadable registry reach its 503 handler (#17982)
-
-- *(codebase-analytics)* Every caller of the source registry handles an unreadable registry on purpose (#17982)
-
-- *(codebase-analytics)* The duplicate scan can finish on AutoBot's own tree, and config-duplicates says when it read nothing (#18067)
-
-- *(codebase-analytics)* A scan that refuses or examines nothing is a failure, and a lookup that threw is not 'no such source' (#17982)
-
-- *(codebase-analytics)* Split the busy and timeout scan responses, bound the orphan lock, lift the request cap off the background scan (#18013)
 
 - *(codebase-analytics)* Resolve the env-var table rows left by the rebase (#18067)
 
@@ -8826,10 +8652,7 @@ All notable changes to this project will be documented in this file.
 
 - *(kb)* The watch folder notices deletes and renames, and stops ignoring edits (#17546, #17547) (#17714)
 
-
 ### CI/CD
-
-- Frontend-only guards keep the reach-floor staleness step (#22584)
 
 - Frontend-only guards keep the reach-floor staleness step (#22584)
 
@@ -8847,10 +8670,6 @@ All notable changes to this project will be documented in this file.
 
 - *(guards)* Re-pin the reach floors main has outgrown (#22110)
 
-- *(guards)* Re-pin the reach floors main has outgrown (#22110)
-
-- *(guards)* Re-pin the reach floors main has outgrown (#22110)
-
 - *(workflows)* Cover git_scope_connect_history pass and fatal paths (#20825)
 
 - *(workflows)* Leave the Postgres-copy skip to #22266 (#20825)
@@ -8858,8 +8677,6 @@ All notable changes to this project will be documented in this file.
 - *(workflows)* Dispatched runs connect the shallow head to the base, and the lane lists the SLM Postgres skip (#20825)
 
 - *(workflows)* Align pr-structure permissions test and keep the backend-importing floor test out of the light actionlint job (#20825)
-
-- *(guards)* Re-pin the reach floors main has outgrown (#22110)
 
 - *(workflows)* Move workflow-tree guards off the debt record, gate store-durations on pr-context, cover every admission check (#20825)
 
@@ -8897,19 +8714,7 @@ All notable changes to this project will be documented in this file.
 
 - *(guards)* Re-pin every stale reach floor main has outgrown (#22317)
 
-- *(guards)* Re-pin the reach floors main has outgrown (#22110)
-
-- *(guards)* Re-pin the reach floors main has outgrown (#22110)
-
 - *(requirements)* Install opentelemetry-instrumentation-fastapi in CI, one version in constraints/shared.txt (#21685)
-
-- *(guards)* Re-pin the reach floors main has outgrown (#22110)
-
-- *(guards)* Re-pin the reach floors main has outgrown (#22110)
-
-- *(guards)* Re-pin the reach floors main has outgrown (#22110)
-
-- *(guards)* Re-pin the reach floors main has outgrown (#22110)
 
 - *(canary)* Main-only guard and the freeze diff in the artifact (#22137)
 
@@ -9053,11 +8858,7 @@ All notable changes to this project will be documented in this file.
 
 - Run CI on the synced head (#21029)
 
-- *(duplication-guard)* Lower the pins main has moved under (#16324)
-
 - Run CI on the synced head (#20513)
-
-- *(duplication-guard)* Lower the pins main has moved under (#16324)
 
 - Run CI on the synced head (#20670)
 
@@ -9095,15 +8896,11 @@ All notable changes to this project will be documented in this file.
 
 - *(pr)* Every non-train PR needs its issue's milestone and phase label (#20516)
 
-- *(duplication-guard)* Lower the pins main has moved under (#16324)
-
 - *(migrations)* A missing alembic fails the migration test modules instead of skipping them (#20146)
 
 - *(branches)* The sync summary reports branches skipped for having no open PR (#20261)
 
 - *(branches)* The sync leaves a branch with no open PR alone (#20261)
-
-- *(duplication-guard)* Lower the pins main has moved under (#16324)
 
 - *(migrations)* The gate runs when the cost event test's modules change (#20187)
 
@@ -9128,8 +8925,6 @@ All notable changes to this project will be documented in this file.
 - *(perf)* Record the two smoke-action filter entries the equivalence guard compares as strings (#19527)
 
 - *(perf)* Smoke images build concurrently with a per-image cache, python-suite runs 8 balanced shards (#19527)
-
-- *(duplication-guard)* Lower the pins main has moved under (#16324)
 
 - *(deps)* Record the dependabot.yml filter entry in the #15360 equivalence allowance (#19523)
 
@@ -9182,8 +8977,6 @@ All notable changes to this project will be documented in this file.
 - *(filters)* The python suite runs when one of the five Company OS docs the #19184 guard reads changes (#19184)
 
 - *(duplication-guard)* Lower the main and SLM pins to their measurements, 10910 and 1832 (#18559, #16324, #18461)
-
-- *(duplication-guard)* Pins move to a data file, PAT-only bot PR, trigger coverage per extension (#18559, #16324, #18461)
 
 - *(duplication-guard)* Pins move to a data file, PAT-only bot PR, trigger coverage per extension (#18559, #16324, #18461)
 
@@ -9240,7 +9033,6 @@ All notable changes to this project will be documented in this file.
 - *(dependabot)* Spread the 23 update entries across five days (#17760)
 
 - *(gate)* A draft PR runs no expensive CI, and a failed bandit scan no longer reads as clean (#17957, #16185)
-
 
 ### Documentation
 
@@ -9357,8 +9149,6 @@ All notable changes to this project will be documented in this file.
 - *(security)* State that picomatch does not reach the browser bundle (#21736)
 
 - *(logging)* EmitOnceFilter must be the last filter on its handler (#21773)
-
-- *(research)* Ternary-weight CPU inference — comparison with AutoBot (#21775)
 
 - *(changelog)* Fragments for the chat formatter and browser tool list (#21771)
 
@@ -9750,7 +9540,6 @@ All notable changes to this project will be documented in this file.
 
 - *(research)* Private-tenant chat reference app (#17826) (#17835)
 
-
 ### Features
 
 - *(egress)* Admin toggle for the third-party fast paths, default off (#21850)
@@ -9886,8 +9675,6 @@ All notable changes to this project will be documented in this file.
 - *(kit)* BaseCard padding follows --card-padding so density applies (#17564)
 
 - *(slm)* Switch all four Refined themes, fold legacy high-contrast into contrast (#18239)
-
-- *(ci)* Send pre-push fast guards to a remote test node, with local fallback (#20935)
 
 - *(ci)* Send pre-push fast guards to a remote test node, with local fallback (#20935)
 
@@ -10355,14 +10142,11 @@ All notable changes to this project will be documented in this file.
 
 - *(llc)* A heartbeat wake with no work costs nothing, and still leaves a trace (#17726) (#17759)
 
-
 ### Miscellaneous
 
 - *(types)* Regenerate API types after the main sync (#19801)
 
 - *(merge)* Merge main into issue-19801-cache-clear (#19801)
-
-- *(merge)* Merge main into issue-22349-chat-panels (#22349)
 
 - *(merge)* Merge main into issue-22349-chat-panels (#22349)
 
@@ -10384,23 +10168,13 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* Start the suite on the synced head (#22381)
 
-- *(ci)* Start the suite on the synced head (#22381)
-
-- *(ci)* Start the suite on the synced head (#22381)
-
 - *(ci)* Start the suite on the synced head (#22335)
-
-- *(ci)* Start the suite on the synced head (#22334)
 
 - *(ci)* Start the suite on the synced head (#22334)
 
 - Sync with main (#21902)
 
 - *(ci)* Start the suite on the synced head (#22329)
-
-- *(ci)* Start the suite on the synced head (#22329)
-
-- *(ci)* Start the suite on the synced head (#22195)
 
 - *(ci)* Start the suite on the synced head (#22195)
 
@@ -10426,8 +10200,6 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* Start the suite on the synced head (#22209)
 
-- *(ci)* Start the suite on the synced head (#22209)
-
 - *(i18n)* Drop the two workflow-id placeholder keys no caller uses (#21466)
 
 - *(types)* Regenerate api.ts for the M365 route docs (#13710)
@@ -10440,11 +10212,7 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* Start the suite on the synced head (#22173)
 
-- *(ci)* Start the suite on the synced head (#22173)
-
 - *(merge)* Merge origin/main into issue-22016 (#22016)
-
-- *(ci)* Start the suite on the synced head (#22189)
 
 - *(ci)* Start the suite on the synced head (#22189)
 
@@ -10460,11 +10228,7 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* Start the suite on the synced head (#22105)
 
-- *(ci)* Start the suite on the synced head (#22105)
-
 - *(ci)* Start the suite on the synced head (#22131)
-
-- *(ci)* Start the suite on the synced head (#22138)
 
 - *(ci)* Start the suite on the synced head (#22089)
 
@@ -10486,25 +10250,11 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* Start the suite on the synced head (#22030)
 
-- *(ci)* Start the suite on the synced head (#22030)
-
 - *(ci)* Start the suite on the synced head (#22025)
 
 - *(guards)* Lower the shrunk file-size ceilings and re-point the stale comment note (#21643)
 
 - *(frontend)* Regenerate api.ts (#21997)
-
-- *(ci)* Start the suite on the synced head (#22014)
-
-- *(ci)* Start the suite on the synced head (#22014)
-
-- *(ci)* Start the suite on the synced head (#22014)
-
-- *(ci)* Start the suite on the synced head (#22014)
-
-- *(ci)* Start the suite on the synced head (#22014)
-
-- *(ci)* Start the suite on the synced head (#22014)
 
 - *(ci)* Start the suite on the synced head (#22014)
 
@@ -10520,13 +10270,9 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* Start the suite on the synced head (#21999)
 
-- *(ci)* Start the suite on the synced head (#21999)
-
 - *(types)* Regenerate api.ts for the heartbeat routes after the main sync (#21376)
 
 - *(ci)* Start the suite on the synced head (#22069)
-
-- *(ci)* Start the suite on the synced head (#21985)
 
 - *(ci)* Start the suite on the synced head (#21985)
 
@@ -10546,15 +10292,11 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* Start the suite on the synced head (#21960)
 
-- *(ci)* Start the suite on the synced head (#21960)
-
 - *(types)* Regenerate api.ts for the release-route docstring (#20521)
 
 - *(ci)* Start the suite on the synced head (#21965)
 
 - *(ci)* Start the suite on the synced head (#21981)
-
-- *(ci)* Start the suite on the synced head (#21956)
 
 - *(ci)* Start the suite on the synced head (#21956)
 
@@ -10570,12 +10312,6 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* Start the suite on the synced head (#21936)
 
-- *(ci)* Start the suite on the synced head (#21955)
-
-- *(ci)* Start the suite on the synced head (#21955)
-
-- *(ci)* Start the suite on the synced head (#21955)
-
 - *(types)* Regenerate the frontend API types for the secrets changes (#17850)
 
 - *(slm)* Locale keys for the theme picker and node-not-found text (#18239)
@@ -10583,12 +10319,6 @@ All notable changes to this project will be documented in this file.
 - *(ci)* Start the suite on the synced head (#21934)
 
 - *(ci)* Start the suite on the synced head (#21930)
-
-- *(ci)* Start the suite on the synced head (#21930)
-
-- *(ci)* Start the suite on the synced head (#21930)
-
-- *(ci)* Start the suite on the synced head (#21912)
 
 - *(ci)* Start the suite on the synced head (#21912)
 
@@ -10599,8 +10329,6 @@ All notable changes to this project will be documented in this file.
 - *(ci)* Start the suite on the synced head (#21821)
 
 - *(i18n)* Drop the metrics-unavailable key the NPU monitor no longer reads (#19068)
-
-- *(ci)* Start the suite on the synced head (#21889)
 
 - *(ci)* Start the suite on the synced head (#21889)
 
@@ -10616,8 +10344,6 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* Start the suite on the synced head (#21815)
 
-- *(ci)* Start the suite on the synced head (#21815)
-
 - *(ci)* Start the suite on the synced head (#21749)
 
 - *(ci)* Start the suite on the synced head (#21857)
@@ -10625,10 +10351,6 @@ All notable changes to this project will be documented in this file.
 - *(ci)* Start the suite on the synced head (#21840)
 
 - *(ci)* Start the suite on the synced head (#21817)
-
-- *(ci)* The duplication guard scans scripts/, tools/ and pipeline-scripts/ (#17377)
-
-- *(ci)* Pin the duplication guard at its measured figures, 11707 -> 11604 and 2831 -> 2830 (#17377)
 
 - *(ci)* Start the suite on the synced head (#21767)
 
@@ -10638,41 +10360,17 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* Start the suite on the synced head (#21757)
 
-- *(ci)* Start the suite on the synced head (#21757)
-
-- *(ci)* Start the suite on the synced head (#21757)
-
 - *(ci)* Start the suite on the synced head (#16796)
 
 - *(ci)* Start the suite on the synced head (#21808)
 
-- *(ci)* Start the suite on the synced head (#21808)
-
-- *(ci)* Start the suite on the synced head (#16796)
-
-- *(ci)* Start the suite on the synced head (#21805)
-
 - *(ci)* Start the suite on the synced head (#21805)
 
 - *(ci)* Start the suite on the synced head (#21746)
-
-- *(ci)* Start the suite on the synced head (#21746)
-
-- *(ci)* Start the suite on the synced head (#21746)
-
-- *(ci)* Start the suite on the synced head (#21746)
-
-- *(ci)* Start the suite on the synced head (#21749)
 
 - *(ci)* Start the suite on the synced head (#21605)
 
 - *(ci)* Start the suite on the synced head (#21738)
-
-- *(ci)* Start the suite on the synced head (#21738)
-
-- *(ci)* Start the suite on the synced head (#21738)
-
-- *(ci)* Start the suite on the synced head (#21735)
 
 - *(ci)* Start the suite on the synced head (#21735)
 
@@ -10744,8 +10442,6 @@ All notable changes to this project will be documented in this file.
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#18208)
 
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#18208)
-
 - *(ci)* Repin reach floors after merging main (#18208)
 
 - *(guards)* Repin the collectable-modules reach floor after merging main (#18208)
@@ -10753,8 +10449,6 @@ All notable changes to this project will be documented in this file.
 - *(ci)* The cutover drops the records of the retired equivalence guard (#18208)
 
 - *(ci)* Merge main into the one-workflow cutover and port main's workflow edits (#18208)
-
-- *(merge)* Merge origin/main into issue-18431-handbook (#20622)
 
 - *(merge)* Merge origin/main into issue-18431-handbook (#20622)
 
@@ -10780,15 +10474,9 @@ All notable changes to this project will be documented in this file.
 
 - *(chat)* Keep ChatMessages imports as on main, card addition only (#21022)
 
-- *(types)* Regenerate api.ts on the merged train tree (#21029)
-
 - *(types)* Regenerate api.ts on the merged tree (#20513)
 
 - *(types)* Regenerate api.ts (#20513)
-
-- *(types)* Regenerate api.ts on the merged train tree (#12363)
-
-- *(types)* Regenerate api.ts on the merged train tree (#12363)
 
 - *(guard)* Drop the VisionMultimodalApiClient size ceiling #21070 shrank (#12363)
 
@@ -10832,15 +10520,11 @@ All notable changes to this project will be documented in this file.
 
 - *(tests)* Repin the reach floors on the merged tree (#20046)
 
-- *(tests)* Repin the reach floors on the merged tree (#20046)
-
 - *(guards)* Re-pin the reach floors this branch's new files moved (#19807)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20244)
 
 - *(guards)* Reach floors on the merged tree (#20244)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20086)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20086)
 
@@ -10856,27 +10540,11 @@ All notable changes to this project will be documented in this file.
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#18978)
 
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#18978)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#18978)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#18978)
-
 - *(merge)* Merge origin/main into issue-20512-unconnected-code-gate (#20512)
-
-- *(merge)* Merge origin/main into issue-20512-unconnected-code-gate (#20512)
-
-- *(merge)* Merge origin/main into issue-20465-chat-approval-settings (#20465)
-
-- *(merge)* Merge origin/main into issue-20465-chat-approval-settings (#20465)
 
 - *(merge)* Merge origin/main into issue-20465-chat-approval-settings (#20465)
 
 - *(merge)* Merge origin/main into issue-20390-one-font-scale (#20390)
-
-- *(deps)* Bump the all-dependencies group
-
-- *(merge)* Merge origin/main into issue-17677-gui-defects (#20679)
 
 - *(merge)* Merge origin/main into issue-17677-gui-defects (#20679)
 
@@ -10887,8 +10555,6 @@ All notable changes to this project will be documented in this file.
 - *(guards)* Repin the deployment-mode scan floor after merging main (#20030)
 
 - *(tests)* Repin the reach floors on the merged tree (#20030)
-
-- *(tests)* Repin the reach floors main moved (#20030)
 
 - *(tests)* Repin the reach floors main moved (#20030)
 
@@ -10910,14 +10576,6 @@ All notable changes to this project will be documented in this file.
 
 - *(deps-dev)* Bump the all-dependencies group
 
-- *(deps-dev)* Bump the oxlint group
-
-- *(deps)* Bump the all-dependencies group
-
-- *(deps)* Bump the all-dependencies group
-
-- *(deps)* Bump pydantic
-
 - *(deps)* Update playwright requirement
 
 - *(deps)* Bump the opentelemetry group
@@ -10928,15 +10586,11 @@ All notable changes to this project will be documented in this file.
 
 - *(merge)* Merge origin/main into issue-20631-slm-admin-only (#20648)
 
-- *(merge)* Merge origin/main into issue-20631-slm-admin-only (#20648)
-
 - *(ci)* Refresh per-test split durations (#17313)
 
 - *(merge)* Merge #20558 into issue-14106-company-team-routes so both land in order (#14106)
 
 - *(merge)* Merge origin/main into issue-14106-company-team-routes (#14106)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20426)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20426)
 
@@ -10962,10 +10616,6 @@ All notable changes to this project will be documented in this file.
 
 - *(merge)* Merge origin/main into issue-20557-secret-defects (#20557)
 
-- *(merge)* Merge origin/main into issue-20557-secret-defects (#20557)
-
-- *(merge)* Merge origin/main into issue-17099-system-vault-secret (#17099)
-
 - *(merge)* Merge origin/main into issue-17099-system-vault-secret (#17099)
 
 - *(tests)* Repin the reach floors on the merged tree (#19714)
@@ -10982,21 +10632,9 @@ All notable changes to this project will be documented in this file.
 
 - *(merge)* Merge origin/main into issue-20519-agent-names (#20519)
 
-- *(merge)* Merge origin/main into issue-20519-agent-names (#20519)
-
 - *(guards)* The #15360 snapshot and python filter follow the retired triggers (#20564)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20443)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20443)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20443)
-
-- *(merge)* Merge origin/main into issue-20234-file-cleanup-proposals (#20234)
-
-- *(merge)* Merge origin/main into issue-20234-file-cleanup-proposals (#20234)
-
-- *(merge)* Merge origin/main into issue-20234-file-cleanup-proposals (#20234)
 
 - *(merge)* Merge origin/main into issue-20234-file-cleanup-proposals (#20234)
 
@@ -11005,8 +10643,6 @@ All notable changes to this project will be documented in this file.
 - *(ci)* Re-freeze the docker smoke job's digest for its new step (#19406)
 
 - *(merge)* Merge origin/main into issue-14776-kit-grandfather-empty (#14776)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20491)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20491)
 
@@ -11020,31 +10656,13 @@ All notable changes to this project will be documented in this file.
 
 - *(merge)* Merge origin/main into issue-20195-attachments-reach-answer (#20195)
 
-- *(merge)* Merge origin/main into issue-20195-attachments-reach-answer (#20195)
-
-- *(merge)* Merge origin/main into issue-20195-attachments-reach-answer (#20195)
-
-- *(merge)* Merge origin/main into issue-20195-attachments-reach-answer (#20195)
-
-- *(merge)* Merge origin/main into issue-20195-attachments-reach-answer (#20195)
-
-- *(merge)* Merge origin/main into issue-20195-attachments-reach-answer (#20195)
-
-- *(merge)* Merge origin/main into issue-20195-attachments-reach-answer (#20195)
-
 - *(tests)* Repin the reach floors on the merged tree (#20029)
-
-- *(tests)* Repin the reach floors on the merged tree (#19712)
 
 - *(tests)* Repin the reach floors on the merged tree (#19712)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20496)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#8214)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#8214)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#8214b)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#8214b)
 
@@ -11060,13 +10678,9 @@ All notable changes to this project will be documented in this file.
 
 - *(tests)* Repin the reach floors main moved (#19721)
 
-- *(tests)* Repin the reach floors main moved (#19721)
-
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20406)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19650)
-
-- *(merge)* Merge origin/main into issue-20233-kb-transfer-owner (#20233)
 
 - *(merge)* Merge origin/main into issue-20233-kb-transfer-owner (#20233)
 
@@ -11090,8 +10704,6 @@ All notable changes to this project will be documented in this file.
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20267)
 
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20267)
-
 - *(tests)* Repin the reach floors main moved (#19997)
 
 - *(guards)* Re-pin the reach floors main's growth left stale (#19812)
@@ -11100,15 +10712,9 @@ All notable changes to this project will be documented in this file.
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20444)
 
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20444)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#18557)
-
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#18557)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20222)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20156)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20156)
 
@@ -11118,19 +10724,7 @@ All notable changes to this project will be documented in this file.
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19860)
 
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19860)
-
 - *(guards)* Reach floors on the merged tree (#19964)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19950)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19950)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19950)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19950)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19950)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19950)
 
@@ -11138,39 +10732,15 @@ All notable changes to this project will be documented in this file.
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19240)
 
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19240)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19240)
-
 - *(guards)* Re-pin the no-created-by-admin-literal reach floor the pre-push gate reported stale (#19240)
 
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20264)
-
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20247)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#8214)
 
 - *(merge)* Merge origin/main into issue-20241-planner-followups (#20241)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20232)
 
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20232)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20222)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#8214)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#8214)
-
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19756)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19756)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19756)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19461)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19461)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19461)
 
@@ -11182,15 +10752,11 @@ All notable changes to this project will be documented in this file.
 
 - *(merge)* Merge origin/main into issue-19929-duration-labels (#19929)
 
-- *(merge)* Merge origin/main into issue-19929-duration-labels (#19929)
-
 - *(merge)* Merge origin/main into issue-20133-own-conversation-upload (#20225)
 
 - *(merge)* Merge the synced branch into issue-20133-own-conversation-upload (#20133)
 
 - *(merge)* Merge origin/main into issue-20133-own-conversation-upload (#20133)
-
-- *(merge)* Merge origin/main into issue-19904-basebutton-batch-2 (#19904)
 
 - *(merge)* Merge origin/main into issue-19904-basebutton-batch-2 (#19904)
 
@@ -11206,10 +10772,6 @@ All notable changes to this project will be documented in this file.
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19649)
 
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19649)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19253)
-
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20073)
 
 - *(merge)* Merge origin/main into issue-19938-planner-approve-convert (#19938)
@@ -11222,13 +10784,7 @@ All notable changes to this project will be documented in this file.
 
 - *(merge)* Merge origin/main into issue-19885-i18n-size-and-tabs (#19885)
 
-- *(merge)* Merge origin/main into issue-19885-i18n-size-and-tabs (#19885)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20202)
-
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#20103)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#16016)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#16016)
 
@@ -11250,8 +10806,6 @@ All notable changes to this project will be documented in this file.
 
 - *(merge)* Merge origin/main into issue-19983-upload-auth (#20133)
 
-- *(merge)* Merge origin/main into issue-19983-upload-auth (#20133)
-
 - *(guards)* Repin the model-tier reach floor this PR's new modules move past its window (#20026)
 
 - *(guards)* Repin the reach floors this PR's two new modules move past their window (#20026)
@@ -11264,13 +10818,7 @@ All notable changes to this project will be documented in this file.
 
 - *(merge)* Merge origin/main into issue-19905-kit-date-format (#19905)
 
-- *(merge)* Merge the synced branch into issue-19905-kit-date-format (#19905)
-
-- *(merge)* Merge origin/main into issue-19905-kit-date-format (#19905)
-
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19985)
-
-- *(merge)* Merge origin/main into issue-19906-kit-loading (#19906)
 
 - *(merge)* Merge origin/main into issue-19906-kit-loading (#19906)
 
@@ -11292,10 +10840,6 @@ All notable changes to this project will be documented in this file.
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#11137)
 
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#11137)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#11137)
-
 - *(guards)* Repin the reach floors the pre-push gate reports stale (#19661)
 
 - *(merge)* Merge origin/main into issue-19904-basebutton-batch-1 (#19904)
@@ -11305,8 +10849,6 @@ All notable changes to this project will be documented in this file.
 - *(merge)* Merge origin/main into issue-14908-apiclient-kit-base (#14908)
 
 - *(frontend)* Generated API types carry the Workflow Planner routes (#20038)
-
-- *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19934)
 
 - *(guards)* Re-pin the reach floors the pre-push gate reported stale (#19934)
 
@@ -11334,10 +10876,6 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* Merge main into the critical-path branch (#19527)
 
-- *(deps-dev)* Bump the all-dependencies group
-
-- *(deps-dev)* Bump the oxlint group
-
 - *(baseline)* Prune the 6 hybrid-deploy model literals the shared list replaced, and repin the browser-port floor (#19736)
 
 - *(ci)* Re-pin the four reach floors this PR's files push toward the bottom of their windows (#19582)
@@ -11353,8 +10891,6 @@ All notable changes to this project will be documented in this file.
 - *(ci)* Re-pin the browser-port-single-home-scan reach floor that this PR's files push toward the bottom of its window (#19522)
 
 - *(ci)* Re-pin the collectable-modules-inert-on-import reach floor that this PR's new pipeline modules push toward the bottom of its window (#19522)
-
-- *(ci)* Start CI on the review follow-ups after the branch-sync commit (#19413)
 
 - *(ci)* Start CI on the review follow-ups after the branch-sync commit (#19413)
 
@@ -11380,15 +10916,11 @@ All notable changes to this project will be documented in this file.
 
 - *(release)* Changelog and fragments for v0.10.0 (#17723)
 
-- *(deps)* Bump the all-dependencies group with 4 updates
-
 - *(hooks)* Remove the pre-push open-PR cap — owner rule: no cap on open PRs, push finished work (#19397)
 
 - *(types)* Regenerate the backend contract for the web research settings schemas (#19226)
 
 - *(scripts)* #18553 -- metrics_collector drops 6 unused imports (#18553)
-
-- *(deps)* Bump the npm_and_yarn group across 3 directories with 1 update
 
 - *(deps)* Bump the pip group across 1 directory with 2 updates
 
@@ -11396,17 +10928,9 @@ All notable changes to this project will be documented in this file.
 
 - *(deps)* Bump the all-dependencies group across 1 directory with 27 updates
 
-- *(deps)* Bump the all-dependencies group
-
-- *(deps-dev)* Bump the oxlint group
-
 - *(deps)* Bump the uv group across 1 directory with 2 updates
 
 - *(deps)* Update fastapi requirement
-
-- *(deps)* Bump the npm_and_yarn group across 3 directories with 1 update
-
-- *(deps)* Bump the all-dependencies group
 
 - *(changelog)* Link routing fragment to PR #18812
 
@@ -11423,14 +10947,6 @@ All notable changes to this project will be documented in this file.
 - *(types)* Regenerate api.ts on the train-45 tree — the retired duplicate share routes' types go (#18795)
 
 - *(changelog)* Record PR number for #18270
-
-- *(deps)* Bump the all-dependencies group
-
-- *(deps)* Bump the all-dependencies group
-
-- *(deps)* Bump pydantic
-
-- *(deps)* Bump the all-dependencies group
 
 - *(train)* Generated api.ts regenerated for train 38 (#18826)
 
@@ -11466,16 +10982,6 @@ All notable changes to this project will be documented in this file.
 
 - *(deps)* Carry the dependabot floors into sibling manifests, CI pins and ansible (#17448, #15568)
 
-- *(deps)* Bump the all-dependencies group
-
-- *(deps)* Bump the all-dependencies group
-
-- *(deps)* Bump the all-dependencies group
-
-- *(deps)* Bump the all-dependencies group
-
-- *(deps)* Bump the all-dependencies group
-
 - *(deps)* Update numpy requirement
 
 - *(ci)* Refresh per-test split durations from test-durations run 38425248659 (#17886, #17313)
@@ -11490,21 +10996,13 @@ All notable changes to this project will be documented in this file.
 
 - *(deps)* Bump the all-dependencies group across 1 directory with 3 updates
 
-- *(deps)* Bump the all-dependencies group across 1 directory with 3 updates
-
 - *(deps)* Bump the all-dependencies group across 1 directory with 6 updates
-
-- *(deps)* Bump the all-dependencies group across 1 directory with 3 updates
 
 - *(deps)* Bump the all-dependencies group across 1 directory with 10 updates
 
 - *(deps)* Bump the all-dependencies group across 1 directory with 18 updates
 
 - *(deps)* Bump the all-dependencies group across 1 directory with 5 updates
-
-- *(deps)* Update fastapi requirement
-
-- *(deps)* Bump pydantic
 
 - *(types)* Regenerate frontend API types for the train-11 tree (#18390)
 
@@ -11531,8 +11029,6 @@ All notable changes to this project will be documented in this file.
 - *(train)* Train-7b guard fixes on the merged tree (#16375)
 
 - *(baseline)* Drop the removed ChatManager.js from the hardcoded-values baseline (#12363)
-
-- *(codebase-analytics)* Re-pin the size ceilings after the rebase (#18067)
 
 - *(codebase-analytics)* Re-pin the size ceilings after the rebase (#18067)
 
@@ -11626,7 +11122,6 @@ All notable changes to this project will be documented in this file.
 
 - *(deps)* Update uvicorn requirement from >=0.53.0 to >=0.54.0 in /autobot-browser-worker in the all-dependencies group (#17702)
 
-
 ### Other / Uncategorized
 
 - *(orchestration)* Admin endpoint and daily beat job for the capability audit (#22271)
@@ -11647,8 +11142,6 @@ All notable changes to this project will be documented in this file.
 
 - Issue-22249-sweep-fixes into issue-22249-chat-session-fixes (#22249)
 
-- Origin/main into issue-22249-chat-session-fixes (#22249)
-
 - *(identity-admin)* Event logs and command history in the audit logs screen (#22214)
 
 - *(identity-admin)* Load pending captchas on mount (#22215)
@@ -11656,8 +11149,6 @@ All notable changes to this project will be documented in this file.
 - *(identity-admin)* Declare the 6 routes with real external callers in the unconnected-code gate (#22212)
 
 - *(vnc)* Desktop server is VNC only; xrdp removed through provisioning (#22211)
-
-- Origin/main into issue-18810-bind-vs-advertised-host (#18810, #22146)
 
 - Origin/main into issue-18810-bind-vs-advertised-host (#18810, #22146)
 
@@ -11681,8 +11172,6 @@ All notable changes to this project will be documented in this file.
 
 - Revert "fix(chat): return a specific sanitized browser tool error (#21769)"
 
-- Revert "fix(chat): return a specific sanitized browser tool error (#21769)"
-
 - Revert "fix(chat): read vision capability from Ollama /api/show (#21770)"
 
 - *(gui)* Retire the SLM Vision and Batch views ahead of the main-app screens (#20644)
@@ -11691,19 +11180,11 @@ All notable changes to this project will be documented in this file.
 
 - Revert "Revert \"Merge #21435 into the merge train\""
 
-- *(deps)* Bump the npm_and_yarn group across 3 directories with 1 update
-
-- *(deps)* Bump pydantic
-
-- *(deps-dev)* Bump the oxlint group across 1 directory with 2 updates
-
 - Revert "Merge #21435 into the merge train"
 
 - Revert "fix(train): take #21224 out of the train - clean-install host is not marked synced, to fix in its own PR (#18663)"
 
 - Origin/issue-20884-model-id-ssot into issue-20884-model-id-ssot (#20884)
-
-- Origin/main into issue-20884-model-id-ssot (#20884)
 
 - Origin/main into issue-20884-model-id-ssot (#20884)
 
@@ -11887,8 +11368,6 @@ All notable changes to this project will be documented in this file.
 
 - *(deps)* Bump opentelemetry-api
 
-- *(deps)* Bump the npm_and_yarn group across 3 directories with 1 update
-
 - *(config)* One env-fallback fork guard, SLM users DSN has one resolver, deployment-mode registry text corrected (#18094)
 
 - *(data)* Retire the stale tracked data/system_knowledge procedures and workflows snapshot (#18556, #18577)
@@ -11912,10 +11391,6 @@ All notable changes to this project will be documented in this file.
 - Revert "fix(slm-inventory): derive groups and node_roles from declared roles only (#19197)"
 
 - *(infra)* The deployment scripts' registry accessor is get_deployment_registry -- no longer a fork of the backend's get_service_registry (#18964)
-
-- *(deps)* Bump the all-dependencies group
-
-- *(deps)* Bump the all-dependencies group
 
 - *(llm)* Layer_layout_for raises UnsupportedArchitectureError for known non-transformer families, one shared error class, taxonomy docstring fixed (#13049)
 
@@ -12009,7 +11484,6 @@ All notable changes to this project will be documented in this file.
 
 - *(api)* Gate the chat-knowledge router, which was reachable anonymously (#16375) (#17724)
 
-
 ### Performance
 
 - *(analytics)* Count distinct duplicate locations with union-find (#22194)
@@ -12057,7 +11531,6 @@ All notable changes to this project will be documented in this file.
 - *(slm)* Enrollment ships autobot_shared as one filtered archive instead of ~480 copy round trips; non-BMP passwords survive the secrets file (#18606)
 
 - *(ci)* Shard balance used test count, which was balanced while wall clock was not (#17787) (#17789)
-
 
 ### Refactoring
 
@@ -12251,14 +11724,6 @@ All notable changes to this project will be documented in this file.
 
 - *(kb)* One executor skeleton for the three approved knowledge deletes; identity and count checks, router tests, guard blind spots (#21383)
 
-- *(guards)* Fold on-main concept guards into the extraction registry (#17995)
-
-- *(guards)* One extraction registry and guard; the egress decision gets its one helper (#17995, #14901)
-
-- *(guards)* A URL or protocol check is not a comment skip, delist the false positive, record the meta-guard limit (#17941)
-
-- *(guards)* Two class-(a) source scanners read their file with its own processor's comment syntax, not a text skip (#17941)
-
 - *(gates)* One ratchet engine, all three size gates as configuration (#17377)
 
 - *(kb)* Fresh_kb_setup delegates the wipe request to kb_wipe_cli (#21383)
@@ -12272,8 +11737,6 @@ All notable changes to this project will be documented in this file.
 - *(chat)* Browser tool prompt wording lives beside BROWSER_PROMPT_TOOLS in the catalogue (#21772)
 
 - *(chat)* Move the inline generation update out of graph.py (#21843)
-
-- *(gates)* One ratchet engine, all three size gates as configuration (#17377)
 
 - *(chat)* Vision capability builds its URL through ollama_urls (#21770)
 
@@ -13025,7 +12488,6 @@ All notable changes to this project will be documented in this file.
 
 - *(speech)* One Whisper inference path, one MIME map, and that path is pinned (#17780) (#17809)
 
-
 ### Reverted
 
 - *(frontend)* Health probes stay HEAD; the backend serves HEAD on both routes (#22613)
@@ -13049,7 +12511,6 @@ All notable changes to this project will be documented in this file.
 - *(knowledge)* Leave pattern_analysis/analyzer.py to the #18143 branch, which resolves the model through the index space (#15722)
 
 - *(search)* NPU query embeddings stay in the index's space; the three-space mismatch is tracked separately (#18185)
-
 
 ### Styling
 
@@ -13110,7 +12571,6 @@ All notable changes to this project will be documented in this file.
 - *(slm)* Formatter output for the #18366 validator and its tests (#18366)
 
 - *(i18n)* Blank-line spacing the formatter requires in personality_service (#18442)
-
 
 ### Testing
 
@@ -13408,12 +12868,6 @@ All notable changes to this project will be documented in this file.
 
 - *(ci)* The stray-log test never overwrites a live /tmp log (#17377)
 
-- *(ci)* The duplication-guard explain tests no longer read the real /tmp logs (#17377)
-
-- *(ci)* The duplication-guard explain tests no longer read the real /tmp logs (#17377)
-
-- *(gates)* The python ratchet tests inject through the engine, not module patches (#17377)
-
 - *(frontend)* The internal-message spec reads the raw store and the visible list separately (#21846)
 
 - *(frontend)* The forged-placeholder test uses the noncharacter placeholder (#21771)
@@ -13523,8 +12977,6 @@ All notable changes to this project will be documented in this file.
 - *(ci)* The fixer-restore guard checks the restore covers the whole tree (#21535)
 
 - *(i18n)* Contrast fixtures and a key-presence floor for the Arabic duration guard (#21314)
-
-- *(company-os)* The readonly org chart canvas gestures never reach a mutation (#14749)
 
 - *(company-os)* The readonly org chart canvas gestures never reach a mutation (#14749)
 
@@ -13671,8 +13123,6 @@ All notable changes to this project will be documented in this file.
 - *(deploy)* Use the canonical repo_root helper in the .python-version guard (#20942)
 
 - *(analytics)* Main's problem-query tests follow the required source_id (#20493)
-
-- *(kb)* A re-sync leaves exactly the new facts in both stores (#20026)
 
 - *(kb)* A re-sync leaves exactly the new facts in both stores (#20026)
 
@@ -13977,8 +13427,6 @@ All notable changes to this project will be documented in this file.
 - *(guards)* Collectable-modules-inert-on-import reach floor re-pinned mid-window on the merged tree (#19355)
 
 - *(kb)* The reranker mismatch test asserts reranking is reported inactive and restores the flag (#19355)
-
-- *(guards)* The collectable-modules floor note states the population of its re-pin (#17844)
 
 - *(guards)* Collectable-modules-inert-on-import reach floor re-pinned mid-window on the merged tree (#19730)
 
@@ -14793,7 +14241,6 @@ All notable changes to this project will be documented in this file.
 - *(security)* Enforce revision pinning on every statically-knowable model repo (#17804) (#17817)
 
 - *(kb)* The redaction guard's three-entry list read as coverage (#16985) (#17732)
-
 
 ## [0.10.0] - 2026-09-28
 
@@ -41720,6 +41167,3 @@ All notable changes to this project will be documented in this file.
 - Backend validation and live workflow testing
 
 - Comprehensive workflow orchestration test suite
-
-
-

@@ -71,3 +71,28 @@ def test_entries_left_under_unreleased_is_an_error():
 
 def test_empty_unreleased_is_allowed():
     fc.finalize("## [Unreleased]\n\n" + CLIFF, "v0.11.0", "2026-12-05")
+
+
+def test_older_released_sections_take_their_per_version_file_date():
+    out = fc.finalize(CLIFF, "v0.11.0", "2026-12-05", {"0.10.0": "2026-09-27"})
+    assert "## [0.10.0] - 2026-09-27" in out
+    assert "## [0.11.0] - 2026-12-05" in out
+
+
+def test_sections_without_a_file_keep_the_cliff_date():
+    out = fc.finalize(CLIFF, "v0.11.0", "2026-12-05", {})
+    assert "## [0.10.0] - 2026-09-28" in out
+
+
+def test_duplicates_in_a_previously_released_section_are_dropped():
+    head = "## [0.10.0] - 2026-09-28\n"
+    text = CLIFF.replace(head, head + "\n- *(ci)* Dup (#2)\n\n- *(ci)* Dup (#2)\n")
+    out = fc.finalize(text, "v0.11.0", "2026-12-05")
+    assert out.count("Dup (#2)") == 1
+
+
+def test_released_dates_reads_every_per_version_file(tmp_path):
+    (tmp_path / "v0.11.0.md").write_text("## [v0.11.0] - 2026-12-05\n", encoding="utf-8")
+    (tmp_path / "v0.10.0.md").write_text("## [v0.10.0] - 2026-09-28\n", encoding="utf-8")
+    (tmp_path / "v0.9.0.md").write_text("no heading\n", encoding="utf-8")
+    assert fc.released_dates(tmp_path) == {"0.11.0": "2026-12-05", "0.10.0": "2026-09-28"}

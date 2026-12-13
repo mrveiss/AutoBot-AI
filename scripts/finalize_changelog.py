@@ -8,7 +8,7 @@ commit since the last release under ``## [Unreleased]`` (the v0.11.0 PR carried
 14.8k lines there and no ``## [0.11.0]`` heading). The workflow now passes
 ``--tag``; this script then enforces what cliff cannot:
 
-* the release section's date is the one ``changelog/{tag}.md`` carries, and
+* every released section's date is the one its ``changelog/v<X>.md`` carries (cliff re-cuts old tags), and
 * a bullet appears once per section (the same commit subject reached cliff via
   more than one commit, e.g. "Regenerate api types ... (#22726)" twice).
 
@@ -40,9 +40,26 @@ def version_file_date(version_file_text: str, version: str) -> str:
     raise ValueError(f"per-version file has no '## [{version}] - <date>' heading")
 
 
-def finalize(text: str, version: str, date: str) -> str:
-    """Date the ``[version]`` section, dedupe its bullets, require ``[Unreleased]`` empty."""
+def released_dates(changelog_dir: Path) -> dict[str, str]:
+    """Map bare version -> date for every ``changelog/v<X>.md`` that carries its heading."""
+    dates: dict[str, str] = {}
+    for path in sorted(changelog_dir.glob("v*.md")):
+        try:
+            dates[path.stem.lstrip("v")] = version_file_date(path.read_text(encoding="utf-8"), path.stem)
+        except ValueError:
+            continue  # not a per-version notes file; the target version is checked in main()
+    return dates
+
+
+def finalize(text: str, version: str, date: str, dates: dict[str, str] | None = None) -> str:
+    """Date released sections from their per-version files, dedupe every section's bullets.
+
+    ``[version]`` takes ``date``; any other section with an entry in ``dates`` takes that date
+    (git-cliff re-cuts released tags on every run, so they need the same treatment). Requires the
+    ``[version]`` section to exist and ``[Unreleased]`` to be empty.
+    """
     bare = version.lstrip("v")
+    dates = {**(dates or {}), bare: date}
     out: list[str] = []
     section = None
     seen: set[str] = set()
@@ -53,22 +70,25 @@ def finalize(text: str, version: str, date: str) -> str:
             m = _HEADING.match(line)
             section = m.group("ver") if m else line[3:].strip("[] ")
             seen = set()
-            if m and m.group("ver") == bare:
-                found = True
-                line = f"## [{bare}] - {date}"
+            if m and m.group("ver") in dates:
+                found = found or m.group("ver") == bare
+                line = f"## [{section}] - {dates[section]}"
         elif line.startswith("- "):
-            if section == "Unreleased":
-                unreleased_bullets += 1
-            if section == bare:
-                if line in seen:
-                    continue
-                seen.add(line)
+            unreleased_bullets += section == "Unreleased"
+            if line in seen:
+                continue
+            seen.add(line)
         out.append(line)
+    _require(found, unreleased_bullets, bare)
+    return _collapse_blank_runs(out)
+
+
+def _require(found: bool, unreleased_bullets: int, bare: str) -> None:
+    """Fail loudly when cliff did not cut the release section or left entries under [Unreleased]."""
     if not found:
         raise ValueError(f"CHANGELOG.md has no '## [{bare}]' section (git-cliff ran without --tag?)")
     if unreleased_bullets:
         raise ValueError(f"{unreleased_bullets} entries left under [Unreleased] after cutting {bare}")
-    return _collapse_blank_runs(out)
 
 
 def _collapse_blank_runs(lines: list[str]) -> str:
@@ -88,7 +108,8 @@ def main() -> int:
     tag = f"v{args.version.lstrip('v')}"
     vfile = CHANGELOG_DIR / f"{tag}.md"
     date = version_file_date(vfile.read_text(encoding="utf-8"), tag)
-    CHANGELOG.write_text(finalize(CHANGELOG.read_text(encoding="utf-8"), tag, date), encoding="utf-8")
+    text = finalize(CHANGELOG.read_text(encoding="utf-8"), tag, date, released_dates(CHANGELOG_DIR))
+    CHANGELOG.write_text(text, encoding="utf-8")
     print(f"CHANGELOG.md: [{tag.lstrip('v')}] - {date}")
     return 0
 
