@@ -154,12 +154,18 @@ delete_mod = sys.modules["knowledge.fact_delete"]
 class _DeleteKB(FactsMixin):
     """A FactsMixin host recording what the delete path did; the stores are stubs."""
 
-    def __init__(self, vector_error: Exception | None = None, row_error: Exception | None = None):
+    def __init__(
+        self,
+        vector_error: Exception | None = None,
+        row_error: Exception | None = None,
+        cleanup_error: Exception | None = None,
+    ):
         self.vector_store = MagicMock()
         self.vector_store.delete.side_effect = vector_error
         self.row_deleted = False
         self.stats: list = []
         self._row_error = row_error
+        self._cleanup_error = cleanup_error
         self.redis = MagicMock()
 
     def ensure_initialized(self):
@@ -175,7 +181,8 @@ class _DeleteKB(FactsMixin):
         return True, None
 
     async def _cleanup_fact_mappings(self, fact_id, content, metadata):
-        return None
+        if self._cleanup_error:
+            raise self._cleanup_error
 
     async def _increment_stat(self, field, amount=1):
         self.stats.append(("incr", field))
@@ -242,6 +249,20 @@ async def test_a_row_failure_after_the_vector_went_names_that_case_and_invalidat
 
 
 @pytest.mark.asyncio
+async def test_a_cleanup_failure_after_the_row_went_names_cleanup_not_the_row():
+    kb = _DeleteKB(cleanup_error=RuntimeError("redis down"))
+
+    result, invalidate = await _delete(kb)
+
+    assert result["status"] == "error"
+    assert kb.row_deleted is True
+    assert "cleanup" in result["message"]
+    assert "row delete failed" not in result["message"]
+    assert "unsearchable until re-vectorized" not in result["message"]
+    invalidate.assert_called_once_with(kb)
+
+
+@pytest.mark.asyncio
 async def test_the_vector_store_helper_raises_instead_of_swallowing():
     with pytest.raises(RuntimeError):
         await _DeleteKB(vector_error=RuntimeError("x"))._delete_fact_from_vector_store("f1")
@@ -279,9 +300,34 @@ async def test_temporal_invalidation_keeps_tracking_a_fact_that_was_not_deleted(
     from temporal_knowledge_manager import TemporalKnowledgeManager
 
     job = SimpleNamespace(content_ids=["f1"], priority=SimpleNamespace(value="high"))
-    manager = SimpleNamespace(temporal_metadata={"f1": object()}, temporal_analytics={"total_invalidations": 0})
+    manager = TemporalKnowledgeManager()
+    manager.temporal_metadata["f1"] = object()
+    kb = MagicMock()
+    kb.delete_fact = AsyncMock(return_value={"status": "error", "message": delete_mod._VECTOR_FAILED})
 
-    await TemporalKnowledgeManager.process_invalidation_job(manager, job, _ErrorKB(delete_mod._VECTOR_FAILED))
+    await manager.process_invalidation_job(job, kb)
 
+    kb.delete_fact.assert_awaited_once_with("f1")
     assert "f1" in manager.temporal_metadata
     assert manager.temporal_analytics["total_invalidations"] == 0
+
+
+@pytest.mark.asyncio
+async def test_temporal_invalidation_untracks_a_deleted_or_absent_fact():
+    from types import SimpleNamespace
+
+    from temporal_knowledge_manager import TemporalKnowledgeManager
+
+    job = SimpleNamespace(content_ids=["f1", "f2"], priority=SimpleNamespace(value="high"))
+    manager = TemporalKnowledgeManager()
+    manager.temporal_metadata.update({"f1": object(), "f2": object()})
+    kb = MagicMock()
+    kb.delete_fact = AsyncMock(
+        side_effect=[{"status": "success"}, {"status": "error", "message": delete_mod.FACT_NOT_FOUND}]
+    )
+
+    await manager.process_invalidation_job(job, kb)
+
+    assert kb.delete_fact.await_count == 2
+    assert manager.temporal_metadata == {}
+    assert manager.temporal_analytics["total_invalidations"] == 2

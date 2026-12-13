@@ -7,7 +7,8 @@
 Order: the vector goes FIRST, the durable row and the Redis mappings after. A failed vector delete returns
 ``status: error`` with the row still in place, so the fact stays findable and a retry finishes the job; the
 reverse order left a vector no row pointed at, still returned by search, with a success reported. If the vector
-goes and the row delete then fails, the fact is merely unsearchable (re-vectorizable), never a stale hit.
+goes and the row delete then fails, the fact is merely unsearchable (re-vectorizable), never a stale hit. If the
+row goes and only the mapping cleanup fails, the message says the cleanup is incomplete (nothing to re-vectorize).
 
 Each failed vector delete is counted on ``kb:stats`` as ``vector_delete_failures``. The cached fact rows are
 dropped only when a store may have changed: a refused delete changed nothing, so it does not invalidate.
@@ -34,6 +35,14 @@ _VECTOR_FAILED = "Vector delete failed; the fact was not deleted and can be retr
 _ROW_FAILED_AFTER_VECTOR = (
     "The vector was deleted but the fact row delete failed; the fact is unsearchable until re-vectorized"
 )
+_CLEANUP_FAILED_AFTER_ROW = (
+    "The fact row was deleted but cleanup of its mappings and counters is incomplete; "
+    "the fact is gone and nothing needs re-vectorizing"
+)
+
+
+class _ProjectionCleanupFailed(Exception):
+    """The durable row is already gone; a later projection or mapping step raised (``__cause__`` holds why)."""
 
 
 class FactDeleteMixin:
@@ -71,8 +80,11 @@ class FactDeleteMixin:
         removed, category_id = await self._durable_delete(fact_id)  # #21984: the category held at the DEL
         if not removed:
             return False
-        await self._cleanup_fact_mappings(fact_id, content, metadata)
-        await asyncio.gather(self._decrement_stat("total_facts"), self._decrement_stat("total_vectors"))
+        try:
+            await self._cleanup_fact_mappings(fact_id, content, metadata)
+            await asyncio.gather(self._decrement_stat("total_facts"), self._decrement_stat("total_vectors"))
+        except Exception as exc:
+            raise _ProjectionCleanupFailed(str(exc)) from exc
         await unindex_deleted_fact(self.redis(), fact_id, category_id)  # #21984: last; logs, never fails the delete
         return True
 
@@ -105,6 +117,9 @@ class FactDeleteMixin:
                 self._schedule_bm25_refresh()
             logger.info("Deleted fact %s", fact_id)
             return {"status": "success", "fact_id": fact_id, "action": "deleted"}
+        except _ProjectionCleanupFailed as e:
+            logger.error("Fact %s: %s: %s", fact_id, _CLEANUP_FAILED_AFTER_ROW, e)
+            return {"status": "error", "message": _CLEANUP_FAILED_AFTER_ROW}
         except Exception as e:
             logger.error("Fact %s: %s: %s", fact_id, _ROW_FAILED_AFTER_VECTOR, e)
             return {"status": "error", "message": _ROW_FAILED_AFTER_VECTOR}
