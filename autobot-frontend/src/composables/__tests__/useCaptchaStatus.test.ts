@@ -246,9 +246,9 @@ describe('loadPendingCaptchas (#22215)', () => {
     expect(left).toBe(45)
   })
 
-  it('subtracts the request round trip, measured locally, from the remaining time', async () => {
-    get.mockResolvedValue(pendingReply({ w: { status: 'pending', secondsLeft: 45 } }))
-    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(1_000).mockReturnValueOnce(4_000)
+  it('deducts no local round trip: the server timestamp already covers the time before the reply was built', async () => {
+    get.mockResolvedValue(pendingReply({ w: { status: 'pending', secondsLeft: 2 } }))
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(3_100)
 
     const left = await withCaptchaStatus(async (api) => {
       await api.loadPendingCaptchas()
@@ -256,7 +256,7 @@ describe('loadPendingCaptchas (#22215)', () => {
     })
 
     clock.mockRestore()
-    expect(left).toBe(42)
+    expect(left).toBe(2)
   })
 
   it('does not restore a CAPTCHA whose expiry has passed', async () => {
@@ -332,6 +332,28 @@ describe('loadPendingCaptchas (#22215)', () => {
     })
 
     expect(shown).toBeNull()
+  })
+
+  it('counts a live captcha_detected down to the shared server deadline, not the full timeout', () => {
+    const left = withCaptchaStatus((api) => {
+      const handler = (mockSubscribe.mock.calls.at(-1) as unknown as [string, (e: unknown) => void])[1]
+      const sentAt = Date.now()
+      handler({
+        event_type: 'captcha_detected',
+        payload: {
+          captcha_id: 'live',
+          url: 'https://example.test/live',
+          captcha_type: 'recaptcha',
+          timeout_seconds: 120,
+          expires_at: new Date(sentAt + 90_000).toISOString(),
+          timestamp: new Date(sentAt).toISOString(),
+          message: '',
+        },
+      })
+      return { left: api.timeRemaining.value, total: api.activeCaptcha.value?.timeout_seconds }
+    })
+
+    expect(left).toEqual({ left: 90, total: 120 })
   })
 
   it('starts no countdown when the reply arrives after the scope is disposed', async () => {

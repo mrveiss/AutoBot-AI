@@ -112,3 +112,36 @@ def test_remaining_time_is_zero_past_the_deadline_and_default_when_unregistered(
 
     assert service._pending_details.remaining_seconds("abc", _TIMEOUT) == 0.0
     assert service._pending_details.remaining_seconds("nope", _TIMEOUT) == _TIMEOUT
+
+
+def test_a_resolution_accepted_before_the_deadline_survives_a_slow_notification(service, monkeypatch) -> None:
+    """The user resolved in time but delivery crossed the deadline: the wait reports SOLVED, not TIMEOUT."""
+    import services.captcha_pending_details as details_module
+
+    now = [details_module.now_utc()]
+    monkeypatch.setattr(details_module, "now_utc", lambda: now[0])
+    _register(service, "abc")
+    service._resolution_results["abc"] = CaptchaResolutionStatus.SOLVED
+    event = service._pending_resolutions["abc"]
+    event.set()
+    now[0] += timedelta(seconds=_TIMEOUT + 5)
+
+    status, success = asyncio.run(service._wait_for_human_resolution("abc", _URL, event))
+
+    assert (status, success) == (CaptchaResolutionStatus.SOLVED, True)
+
+
+def test_the_live_detected_event_carries_the_shared_deadline(service, monkeypatch) -> None:
+    import services.captcha_human_loop as loop_module
+
+    published: list[dict] = []
+
+    async def _capture(_channel, event_type, payload, **_kwargs) -> None:
+        if event_type == "captcha_detected":
+            published.append(payload)
+
+    monkeypatch.setattr(loop_module, "publish_event", _capture)
+    asyncio.run(service._setup_human_intervention("abc", _URL, "recaptcha", ""))
+
+    assert published[0]["expires_at"] == service._pending_details.expires_at_iso("abc")
+    assert published[0]["timeout_seconds"] == _TIMEOUT

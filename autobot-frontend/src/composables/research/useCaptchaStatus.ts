@@ -24,15 +24,15 @@ type CaptchaPendingReply = components['schemas']['DataResponse_CaptchaPendingDat
 type CaptchaPendingEntry = components['schemas']['CaptchaPendingEntry']
 
 /**
- * Whole seconds left until `expiresAt`, on the server's clock: `serverTime` is the same reply's timestamp, so a
- * skewed workstation clock never enters. `elapsedMs` (the request's local round trip) is then subtracted.
- * 0 when either time is unknown or the deadline is past.
+ * Whole seconds left until `expiresAt`, on the server's clock: `now` is a timestamp the server stamped when it
+ * built the same reply or event, so a skewed workstation clock never enters and no earlier time (retries, the
+ * request's own round trip) is deducted twice. 0 when either time is unknown or the deadline is past.
  */
-function secondsUntil(expiresAt: string | null | undefined, serverTime: string | undefined, elapsedMs: number): number {
+function secondsUntil(expiresAt: string | null | undefined, serverTime: string | undefined): number {
   const deadline = expiresAt ? Date.parse(expiresAt) : NaN
   const now = serverTime ? Date.parse(serverTime) : NaN
   if (Number.isNaN(deadline) || Number.isNaN(now)) return 0
-  return Math.max(0, Math.ceil((deadline - now - elapsedMs) / 1000))
+  return Math.max(0, Math.ceil((deadline - now) / 1000))
 }
 
 // ============================================================================
@@ -45,6 +45,8 @@ export interface CaptchaEvent {
   captcha_type: string
   screenshot?: string
   timeout_seconds: number
+  /** The shared server deadline; the countdown runs to it, `timeout_seconds` only scales the progress bar. */
+  expires_at?: string | null
   timestamp: string
   message: string
 }
@@ -114,7 +116,9 @@ export function useCaptchaStatus() {
   function handleCaptchaDetected(data: CaptchaEvent | { payload: CaptchaEvent }) {
     const eventData = 'payload' in data ? data.payload : data
     activeCaptcha.value = eventData
-    timeRemaining.value = eventData.timeout_seconds
+    timeRemaining.value = eventData.expires_at
+      ? secondsUntil(eventData.expires_at, eventData.timestamp)
+      : eventData.timeout_seconds
     startTimer()
   }
 
@@ -214,12 +218,10 @@ export function useCaptchaStatus() {
   async function loadPendingCaptchas() {
     pendingLoadFailed.value = false
     try {
-      const requestedAt = performance.now()
       const reply = (await apiClient.call('get', '/api/captcha/pending')) as unknown as CaptchaPendingReply
       if (disposed) return
-      const elapsedMs = performance.now() - requestedAt
       const secondsLeft = (entry: CaptchaPendingEntry) =>
-        secondsUntil(entry.expires_at, reply.data?.timestamp, elapsedMs)
+        secondsUntil(entry.expires_at, reply.data?.timestamp)
       const pending = reply.data?.pending_captchas ?? {}
       const isRestorable = ([id, entry]: [string, CaptchaPendingEntry]) =>
         entry.status === 'pending' && !endedCaptchaIds.has(id) && secondsLeft(entry) > 0
@@ -231,10 +233,10 @@ export function useCaptchaStatus() {
         url: entry.url,
         captcha_type: entry.captcha_type,
         timeout_seconds: entry.timeout_seconds,
+        expires_at: entry.expires_at,
         timestamp: reply.data?.timestamp ?? '',
         message: '',
       })
-      timeRemaining.value = secondsLeft(entry)
     } catch (error) {
       if (disposed) return
       pendingLoadFailed.value = true

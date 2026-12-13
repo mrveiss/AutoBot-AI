@@ -30,6 +30,11 @@ class PendingCaptchaDetails:
         expires_at = self._details.get(captcha_id, {}).get("expires_at")
         return default if expires_at is None else max(0.0, (expires_at - now_utc()).total_seconds())
 
+    def expires_at_iso(self, captcha_id: str) -> str | None:
+        """The registered deadline as ISO-8601, or None when none is registered."""
+        expires_at = self._details.get(captcha_id, {}).get("expires_at")
+        return expires_at.isoformat() if expires_at else None
+
     def register(
         self, captcha_id: str, url: str, captcha_type: str, timeout_seconds: float, expires_at: datetime
     ) -> None:
@@ -51,11 +56,10 @@ class PendingCaptchaDetails:
 
     def _entry(self, captcha_id: str, status: Any) -> Dict[str, Any]:
         detail = self._details.get(captcha_id, {})
-        expires_at = detail.get("expires_at")
         return {
             "status": status.value if status else "pending",
             "url": detail.get("url", ""),
             "captcha_type": detail.get("captcha_type", "unknown"),
             "timeout_seconds": detail.get("timeout_seconds", 0.0),
-            "expires_at": expires_at.isoformat() if expires_at else None,
+            "expires_at": self.expires_at_iso(captcha_id),
         }

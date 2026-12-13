@@ -244,15 +244,12 @@ class CaptchaHumanLoop:
         """Wait for human resolution with timeout handling."""
         try:
             remaining = self._pending_details.remaining_seconds(captcha_id, self.timeout_seconds)
-            await asyncio.wait_for(resolution_event.wait(), timeout=remaining)
+            if not resolution_event.is_set():  # a resolution accepted before the deadline stands (#22232)
+                await asyncio.wait_for(resolution_event.wait(), timeout=remaining)
 
             status = self._resolution_results.get(captcha_id, CaptchaResolutionStatus.ERROR)
             success = status == CaptchaResolutionStatus.SOLVED
-
-            if success:
-                logger.info("CAPTCHA %s solved by user", captcha_id)
-            else:
-                logger.info("CAPTCHA %s skipped by user", captcha_id)
+            logger.info("CAPTCHA %s %s by user", captcha_id, "solved" if success else "skipped")
 
             return status, success
 
@@ -512,6 +509,7 @@ class CaptchaHumanLoop:
                 "url": url,
                 "captcha_type": captcha_type,
                 "timeout_seconds": self.timeout_seconds,
+                "expires_at": self._pending_details.expires_at_iso(captcha_id),
                 "timestamp": utc_timestamp(),
                 "message": f"CAPTCHA detected at {url}. Please solve manually via VNC.",
             },
