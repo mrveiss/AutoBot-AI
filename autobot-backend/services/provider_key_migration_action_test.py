@@ -130,6 +130,7 @@ async def test_one_failing_key_is_named_and_does_not_stop_the_others(monkeypatch
         if name == _NAME:
             raise RuntimeError("vault down")
         run.captured[name] = plaintext
+        return True  # the real capture returns True once it has stored the key
 
     monkeypatch.setattr(action, "capture_provider_key", _flaky)
     await action.execute_provider_key_migration(approval, session)
