@@ -194,12 +194,12 @@ async def test_detect_changes_incremental_still_returns_all():
 
 
 # ---------------------------------------------------------------------------
-# AudioConnector.fetch_content — NPU path
+# AudioConnector.fetch_content — canonical pipeline path
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_fetch_content_uses_npu_when_available():
+async def test_fetch_content_uses_the_canonical_pipeline():
     with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
         tmp_path = tmp.name
 
@@ -208,13 +208,13 @@ async def test_fetch_content_uses_npu_when_available():
         source_id = _source_id_for(tmp_path)
 
         with patch(
-            "knowledge.connectors.audio_connector._transcribe_with_npu",
-            new=AsyncMock(return_value="NPU transcript text"),
+            "knowledge.connectors.audio_connector._transcribe_with_pipeline",
+            new=AsyncMock(return_value="pipeline transcript text"),
         ):
             result = await connector.fetch_content(source_id)
 
         assert result is not None
-        assert result.content == "NPU transcript text"
+        assert result.content == "pipeline transcript text"
         assert result.metadata["type"] == "audio_transcript"
     finally:
         os.unlink(tmp_path)
@@ -236,8 +236,8 @@ async def test_fetch_content_falls_back_to_cpu_whisper():
 
         with (
             patch(
-                "knowledge.connectors.audio_connector._transcribe_with_npu",
-                new=AsyncMock(return_value=None),  # NPU unavailable
+                "knowledge.connectors.audio_connector._transcribe_with_pipeline",
+                new=AsyncMock(return_value=None),  # pipeline unavailable
             ),
             patch(
                 "knowledge.connectors.audio_connector._transcribe_with_whisper_cpu",

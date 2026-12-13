@@ -9,7 +9,8 @@ Issue #3243: Ingests audio/video content into the knowledge base by:
   1. Accepting a local audio/video file path, a YouTube URL, or a direct
      audio URL.
   2. Extracting audio via yt-dlp (YouTube/remote) or direct read (local).
-  3. Transcribing via Whisper — NPU-accelerated where available, CPU fallback.
+  3. Transcribing via the canonical pinned Whisper pipeline (media.audio.pipeline),
+     with openai-whisper CPU as the fallback. No NPU route is involved (#20604).
   4. Feeding the transcription through the standard ECL pipeline so it lands
      in ChromaDB with timestamp-anchored chunk metadata.
 
@@ -22,7 +23,8 @@ Configuration keys (all under ConnectorConfig.config):
   sources (list[str]):        File paths or URLs to ingest.
   whisper_model (str):        Whisper model size. Default "base".
   language (str|None):        ISO-639-1 hint, e.g. "en".  None = auto-detect.
-  npu_timeout (float):        Seconds to wait for NPU transcription. Default 120.
+  npu_timeout (float):        Seconds to wait for pipeline transcription (key name kept
+                              for existing configs). Default 120.
 """
 
 import hashlib
@@ -75,28 +77,26 @@ def _source_id_for(path_or_url: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-async def _transcribe_with_npu(
+async def _transcribe_with_pipeline(
     audio_path: str,
-    model_name: str,
     language: str | None,
     timeout: float,
 ) -> str | None:
-    """Attempt transcription via the NPU worker. Returns None on failure."""
-    try:
-        from services.npu_client import get_npu_client
+    """Transcribe via the canonical pinned pipeline on this node. Returns None on failure.
 
-        client = get_npu_client()
-        if not await client.is_available():
+    #20604: this used to POST to an NPU worker's ``/whisper/transcribe``, a route no
+    worker serves. It now takes the path ``/voice/transcribe`` and the transcriber
+    share (``media.audio.pipeline``), so audio stays on AutoBot nodes.
+    """
+    try:
+        from media.audio.pipeline import transcribe_file
+
+        text = await transcribe_file(audio_path, language=language or "", timeout=timeout)
+        if text is None:
             return None
-        result = await client.transcribe_audio(
-            audio_path=audio_path,
-            model=model_name,
-            language=language,
-            timeout=timeout,
-        )
-        return result
+        return _reject_hallucinated_transcript({"text": text}, language)
     except Exception as exc:
-        logger.warning("NPU transcription failed, will fall back to CPU: %s", exc)
+        logger.warning("Pipeline transcription failed, will fall back to CPU Whisper: %s", exc)
         return None
 
 
@@ -227,7 +227,7 @@ class AudioConnector(AbstractConnector):
         sources (list[str]):   File paths or URLs to process.
         whisper_model (str):   Whisper model size ("tiny", "base", "small", …).
         language (str|None):   Language hint. None = auto-detect.
-        npu_timeout (float):   Seconds to wait for NPU worker. Default 120.
+        npu_timeout (float):   Seconds to wait for the pipeline. Default 120.
     """
 
     connector_type = "audio"
@@ -351,10 +351,9 @@ class AudioConnector(AbstractConnector):
         return audio_path, extra_meta
 
     async def _run_transcription(self, audio_path: str) -> str:
-        """Try NPU transcription; fall back to CPU Whisper."""
-        transcript = await _transcribe_with_npu(
+        """Try the canonical pinned pipeline; fall back to CPU Whisper."""
+        transcript = await _transcribe_with_pipeline(
             audio_path=audio_path,
-            model_name=self._whisper_model,
             language=self._language,
             timeout=self._npu_timeout,
         )
