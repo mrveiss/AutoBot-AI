@@ -15,6 +15,12 @@ import inspect
 from typing import Any
 
 from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.logging_manager import get_logger
+
+logger = get_logger(__name__)
+
+
+_PARKED_ATTR = "_parked_client"
 
 
 def _close_best_effort(client: Any) -> None:
@@ -29,8 +35,8 @@ def _close_best_effort(client: Any) -> None:
                 fire_and_forget(result, name="retire-client")
             except RuntimeError:  # no running loop: drop the coroutine without a "never awaited" warning
                 result.close()
-    except Exception:  # nosec B110  # best-effort: the old client is already unreferenced
-        return
+    except Exception:  # best-effort: the old client is already unreferenced
+        logger.debug("closing a retired client failed", exc_info=True)
 
 
 def retire_client(owner: Any, client: Any) -> None:
@@ -43,9 +49,6 @@ def retire_client(owner: Any, client: Any) -> None:
     parked = getattr(owner, _PARKED_ATTR, None)
     setattr(owner, _PARKED_ATTR, client)
     _close_best_effort(parked)
-
-
-_PARKED_ATTR = "_parked_client"
 
 
 class KeyRotatingClientMixin:

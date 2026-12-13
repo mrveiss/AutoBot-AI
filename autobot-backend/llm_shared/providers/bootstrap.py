@@ -129,9 +129,7 @@ def _register_api_key_providers(registry: "ProviderRegistry", fallback: List[str
         # no api_key/base_url: the provider reads the vault on use and the base URL from config (#22628)
         return MistralProvider(settings={"default_model": hosted_default_model("mistral")})
 
-    _register_keyed(
-        registry, fallback, "OPENAI_API_KEY", _openai, lambda k: OpenAIProvider(settings={"api_key": k}), "openai"
-    )
+    _register_keyed(registry, fallback, "OPENAI_API_KEY", _openai, lambda _k: OpenAIProvider(settings={}), "openai")
     _register_keyed(
         registry,
         fallback,
