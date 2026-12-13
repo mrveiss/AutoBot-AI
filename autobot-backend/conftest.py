@@ -499,13 +499,13 @@ if "llm_shared" not in sys.modules:
     # multimodal_processor + vision/voice, incremental_trainer). No deps beyond
     # stdlib threading — safe to real-load unconditionally, early.
     _real_load_and_bind("llm_shared.torch_loader", _llm_root / "torch_loader.py")
-    # #11520: canonical JSON parser / schema extraction helper (lightweight; load real, not the stub).
-    _real_load_and_bind("llm_shared.json_utils", _llm_root / "json_utils.py")
-    # #17307/#17308: shared validated loop + decision seam, imported at module level by five call sites.
-    _real_load_and_bind("llm_shared.validated_llm", _llm_root / "validated_llm.py")
-    _real_load_and_bind("llm_shared.quality_judgment", _llm_root / "quality_judgment.py")  # #16133
-    _real_load_and_bind("llm_shared.decisions", _llm_root / "decisions.py")
-    _real_load_and_bind("llm_shared.structured_ops", _llm_root / "structured_ops.py")
+    # Lightweight llm_shared leaves imported at module level by many call sites, real-loaded in this order:
+    # json_utils (#11520, canonical JSON parser), response_failure (#22602, the one response_failed check),
+    # validated_llm + decisions + structured_ops (#17307/#17308, validated loop + decision seam),
+    # quality_judgment (#16133).
+    _llm_leaves = ("json_utils", "response_failure", "validated_llm", "quality_judgment", "decisions", "structured_ops")
+    for _llm_leaf in _llm_leaves:
+        _real_load_and_bind(f"llm_shared.{_llm_leaf}", _llm_root / f"{_llm_leaf}.py")
     _real_load_and_bind("llm_shared.optimization.rate_limiter", _llm_root / "optimization" / "rate_limiter.py")
     _real_load_and_bind("llm_shared.fallback_chain", _llm_root / "fallback_chain.py")
     # #10551/#15022/#19241: provider_auth (+ its split-out token helpers) before provider_degradation.

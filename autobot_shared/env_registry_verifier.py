@@ -11,7 +11,7 @@ docs and the guard see them. Every variable added since carries the ``AUTOBOT_``
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 _COMPONENT = "verifier"
 
