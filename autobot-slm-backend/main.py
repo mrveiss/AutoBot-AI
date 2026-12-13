@@ -61,6 +61,7 @@ from api import (
     stateful_router,
     tls_router,
     updates_router,
+    vnc_proxy_ws_router,
     vnc_router,
     websocket_router,
 )
@@ -549,6 +550,8 @@ install_middleware(app, cors_origins=settings.cors_origins)  # the whole stack, 
 #   sso_router      — SSO provider list; accessed before credentials are available
 #   sso_auth_router — OAuth callback; must complete before a token exists
 #   websocket_router — out of scope (#10198); has separate async auth handling
+#   vnc_proxy_ws_router — a websocket the router-level dependency cannot run on; the handler authenticates (admin
+#       session) and checks service.management itself, before any relay (#22144)
 #   scim_router     — authenticated per route by _require_scim_bearer (all 11 carry it), not by this gate;
 #       declared here because that is what this list tracks, and it was absent before #14339 added the check below
 #   performance_metrics_router — prometheus scrape surface; a scraper cannot
@@ -584,6 +587,7 @@ _SM_OR_AGENT = [Depends(require_service_management_or_internal)]
 app.include_router(health_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 app.include_router(websocket_router, prefix="/api")
+app.include_router(vnc_proxy_ws_router, prefix="/api")  # #22144: authenticates itself, like websocket_router
 # SSO Integration (Issue #576 Phase 4) — open: auth entry points
 app.include_router(sso_router, prefix="/api")
 app.include_router(sso_auth_router, prefix="/api")

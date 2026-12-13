@@ -446,6 +446,9 @@ class Settings(RedactedReprMixin, BaseSettings):
     # VNC defaults (configurable via env vars)
     vnc_default_port: int = int(os.getenv("SLM_VNC_DEFAULT_PORT", "6080"))
     vnc_default_display: int = int(os.getenv("SLM_VNC_DEFAULT_DISPLAY", "1"))
+    # Browser-facing prefix of this API behind the reverse proxy (nginx serves it at /slm/api and strips
+    # it to /api here). The same-origin VNC proxy path handed to the browser is built on it (#22144).
+    public_api_prefix: str = os.getenv("SLM_PUBLIC_API_PREFIX", "/slm/api")
 
     # Monitoring
     monitoring_mode: str = "local"  # local or remote

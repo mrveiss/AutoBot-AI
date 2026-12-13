@@ -62,6 +62,7 @@ from .tls import node_tls_router, tls_router
 from .update_report import router as update_report_router
 from .updates import router as updates_router
 from .vnc import node_vnc_router, vnc_router
+from .vnc_proxy import ws_router as vnc_proxy_ws_router
 from .websocket import router as websocket_router
 
 # #16281: a node's GPU state belongs to the monitoring surface, so it is served as
@@ -131,6 +132,7 @@ __all__ = [
     "node_rdp_router",
     "rdp_router",
     "node_vnc_router",
+    "vnc_proxy_ws_router",
     "vnc_router",
     "node_tls_router",
     "tls_router",

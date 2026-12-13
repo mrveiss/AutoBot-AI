@@ -17,7 +17,8 @@ register_env_var(
         default="https",
         description=(
             "Scheme of the upstream noVNC/websockify endpoints the backend probes and proxies "
-            "(api/vnc_proxy.py). websockify runs --ssl-only, so the default is https; the WebSocket scheme "
+            "(api/vnc_proxy.py, and the SLM backend proxy in autobot-slm-backend/api/vnc_proxy.py). "
+            "websockify runs --ssl-only, so the default is https; the WebSocket scheme "
             "follows (https->wss, http->ws)."
         ),
         component="desktop",
@@ -142,9 +143,37 @@ register_env_var(
         default=65536,
         description=(
             "Largest failure-reason string, in bytes, an upstream VNC server may send during the RFB security "
-            "handshake before the proxy refuses it unread (security/vnc_rfb_auth.py)."
+            "handshake before the proxy refuses it unread (autobot_shared/vnc_rfb_auth.py)."
         ),
         component="desktop",
         range=(1, 1048576),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VNC_PROXY_CONNECT_TIMEOUT_S",
+        type=int,
+        default=10,
+        description=(
+            "Seconds the SLM backend's same-origin VNC proxy waits for a node's websockify handshake "
+            "(autobot-slm-backend/api/vnc_proxy.py)."
+        ),
+        component="desktop",
+        range=(1, 120),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VNC_PROXY_MAX_MESSAGE_BYTES",
+        type=int,
+        default=16777216,
+        description=(
+            "Largest single websocket message, in bytes, the SLM backend's VNC proxy accepts from a node's "
+            "websockify (one framebuffer update). A larger message closes the session."
+        ),
+        component="desktop",
+        range=(65536, 268435456),
     )
 )
