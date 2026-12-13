@@ -75,7 +75,8 @@ def test_waiting_for_a_lease_does_not_spend_the_work_budget(workflow, name, var,
 
 
 def test_no_lease_is_age_reaped_while_its_job_can_still_run():
-    """#23053: a lease lives at most as long as its job; a smaller max age reaps a running job's lease."""
+    """#23053: lease age counts from admission, and only the job timeout bounds the time after it; a smaller max age
+    would reap a running job's lease (the per-step bounds do not bound their sum)."""
     longest_s = max(_job(workflow, name)[1]["timeout-minutes"] * 60 for workflow, name, *_ in _HEAVY)
     assert _MAX_AGE_S >= longest_s
 

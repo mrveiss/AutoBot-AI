@@ -20,12 +20,13 @@
 # A runner runs one job at a time, so a new acquire first drops any lease the same runner still holds.
 # Settings (set by the workflow; repository variables override them there):
 #   CI_MEM_POOL_MB, CI_MEM_LEASE_POLL_S, CI_MEM_LEASE_TIMEOUT_S, CI_MEM_LEASE_MAX_AGE_S
-#   CI_MEM_LEASE_MAX_AGE_S is at least the longest heavy job's timeout-minutes: a lease cannot outlive its job, so a
-#   smaller age would reap a lease while its job still runs (pinned by repo_tests/ci_mem_lease_wiring_22975_test.py).
-# The wait is measured on EPOCHREALTIME (microseconds), not whole-second epochs: a start just before a second
-# boundary truncates down, so `date +%s` differences give up to one poll interval early (#23053).
 #   CI_MEM_POOL_DIR (default $HOME/.ci-mem-pool), RUNNER_NAME, GITHUB_RUN_ID, GITHUB_JOB, GITHUB_ENV
 # Test hooks: PROC_ROOT (default /proc), CI_MEM_OWNER_COMM (default Runner.Worker).
+# A lease's age counts from its admission, and its job's timeout-minutes bounds the time after admission (the per-step
+# bounds do not bound their sum). CI_MEM_LEASE_MAX_AGE_S is therefore at least the longest heavy job's timeout, or the
+# age backstop could reap a lease while its job still runs (pinned by repo_tests/ci_mem_lease_wiring_22975_test.py).
+# The wait is measured on EPOCHREALTIME (microseconds), not whole-second epochs: a start just before a second
+# boundary truncates down, so `date +%s` differences gave up to one poll interval early (#23053).
 set -euo pipefail
 
 pool_dir="${CI_MEM_POOL_DIR:-$HOME/.ci-mem-pool}"
@@ -154,6 +155,7 @@ wait_for_room() {
 acquire() {
   local mb="${1:?usage: mem_lease.sh acquire <MB>}" start t0
   [[ "$mb" =~ ^[0-9]+$ ]] || { echo "::error::lease size '$mb' is not a whole number of MB" >&2; exit 1; }
+  [[ -n "${EPOCHREALTIME:-}" ]] || { echo "::error::mem_lease.sh acquire needs bash 5 (EPOCHREALTIME)" >&2; exit 2; }
   if (( mb > CI_MEM_POOL_MB )); then
     echo "::error::lease of ${mb} MB exceeds the whole pool of ${CI_MEM_POOL_MB} MB" >&2
     exit 1
@@ -170,7 +172,6 @@ main() {
   : "${CI_MEM_LEASE_POLL_S:?CI_MEM_LEASE_POLL_S must be set by the workflow}"
   : "${CI_MEM_LEASE_TIMEOUT_S:?CI_MEM_LEASE_TIMEOUT_S must be set by the workflow}"
   : "${CI_MEM_LEASE_MAX_AGE_S:?CI_MEM_LEASE_MAX_AGE_S must be set by the workflow}"
-  [[ -n "${EPOCHREALTIME:-}" ]] || { echo "::error::mem_lease.sh needs bash 5 (EPOCHREALTIME)" >&2; exit 2; }
   me="$(encode "$RUNNER_NAME")"
   mkdir -p "$pool_dir"
   case "${1:-}" in

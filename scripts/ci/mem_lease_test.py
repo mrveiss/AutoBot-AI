@@ -107,10 +107,15 @@ def test_a_full_pool_blocks_then_times_out_with_an_error(tmp_path):
 
 
 def test_a_start_just_before_a_second_boundary_still_waits_the_whole_timeout(tmp_path):
-    """#23053: whole-second epochs truncate the start down and gave up up to one poll early (1.06 s of a 2 s timeout)."""
+    """#23053: whole-second epochs truncated the start down and gave up up to one poll early (1.06 s of a 2 s timeout).
+
+    The fixed script passes this every time: the clock starts before the spawn. It reproduces the old early exit only when
+    the script's own start lands past the next second boundary, which a start in the last 5% of a second makes likely
+    but cannot guarantee, so it is a regression check, not a proof.
+    """
     owner = _live_owner(tmp_path)
     _seed(tmp_path, [f"lease r1 600 {_now()} {owner} 7/job"])
-    while time.time() % 1 < 0.9:  # start in the last tenth of a second, the case that truncated a whole second away
+    while not 0.95 <= time.time() % 1 < 0.99:  # the last 5% of a second: the case that truncated a whole second away
         time.sleep(0.01)
     started = time.monotonic()
     blocked = _run(tmp_path, ["acquire", "500"], runner="r2", timeout_s=2)
