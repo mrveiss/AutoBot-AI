@@ -226,10 +226,14 @@ async def _git_clone(url: str, ref: str | None, dest: Path) -> None:
         "git",
         "-c",
         "protocol.file.allow=never",
+        # Recursion is OFF by default for a clone. Never pass --recurse-submodules in
+        # any form: its value is a PATHSPEC, so "=no" populates a submodule at path
+        # "no". submodule.recurse=false pins it off against ambient config (#19080).
+        "-c",
+        "submodule.recurse=false",
         "clone",
         "--depth=1",
         "--no-tags",
-        "--recurse-submodules=no",
     ]
     if ref:
         cmd += ["--branch", ref]

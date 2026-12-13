@@ -164,3 +164,40 @@ def test_read_manifest_missing_required_field_rejected(tmp_path: Path):
     with pytest.raises(HTTPException) as exc:
         _read_manifest(tmp_path)
     assert exc.value.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# #19080: the clone argv must not use --recurse-submodules in any form
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_git_clone_argv_has_no_recurse_submodules_pathspec(monkeypatch, tmp_path):
+    """--recurse-submodules=<x> takes a pathspec: '=no' populates a submodule at 'no'."""
+    captured = {}
+
+    class _Proc:
+        returncode = 0
+
+        async def communicate(self):
+            return b"", b""
+
+    async def _fake_exec(*cmd, **kwargs):
+        captured["cmd"] = list(cmd)
+        return _Proc()
+
+    monkeypatch.setattr(plugin_install.asyncio, "create_subprocess_exec", _fake_exec)
+    await plugin_install._git_clone("https://example.invalid/p.git", "v1", tmp_path / "c")
+
+    cmd = captured["cmd"]
+    assert not [a for a in cmd if a.startswith("--recurse-submodules")]
+    assert cmd[:7] == [
+        "git",
+        "-c",
+        "protocol.file.allow=never",
+        "-c",
+        "submodule.recurse=false",
+        "clone",
+        "--depth=1",
+    ]
+    assert cmd[-3:] == ["--", "https://example.invalid/p.git", str(tmp_path / "c")]
