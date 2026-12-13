@@ -501,6 +501,9 @@ if "llm_shared" not in sys.modules:
     _real_load_and_bind("llm_shared.torch_loader", _llm_root / "torch_loader.py")
     # #11520: canonical JSON parser / schema extraction helper (lightweight; load real, not the stub).
     _real_load_and_bind("llm_shared.json_utils", _llm_root / "json_utils.py")
+    # #22602: the one response_failed check (stdlib + logging only), imported at module level by
+    # services.context_sufficiency and the cognifiers; the stub's empty __path__ cannot resolve it.
+    _real_load_and_bind("llm_shared.response_failure", _llm_root / "response_failure.py")
     # #17307/#17308: shared validated loop + decision seam, imported at module level by five call sites.
     _real_load_and_bind("llm_shared.validated_llm", _llm_root / "validated_llm.py")
     _real_load_and_bind("llm_shared.quality_judgment", _llm_root / "quality_judgment.py")  # #16133
