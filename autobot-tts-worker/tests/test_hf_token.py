@@ -4,61 +4,27 @@
 # Author: mrveiss
 """Tests for HuggingFace token handling in the TTS worker (issue #3078).
 
-These tests exercise the helper functions copied from tts-worker.py.j2 in
-isolation, without loading torch or pocket_tts. The template is not directly
-importable, so the helpers are re-implemented here to match their signatures
-exactly — changes to the template must be reflected here.
+These run the worker's OWN ``_is_gated_model``, ``_warn_missing_token`` and ``_configure_hf_token``, loaded
+from ``tts-worker.py.j2`` by ``testkit.tts_worker_template`` (#21363), without loading torch or pocket_tts. The module
+state the worker reads (``HF_TOKEN``, ``TTS_MODEL_ID``) is set on the loaded namespace.
 """
 
 import logging
 from unittest.mock import MagicMock, patch
 
-# ---------------------------------------------------------------------------
-# Inline the helpers under test (mirrors tts-worker.py.j2 exactly)
-# ---------------------------------------------------------------------------
-
-_GATED_MODEL_PREFIXES = (
-    "meta-llama/",
-    "mistralai/",
-    "liquid-ai/",
-    "stabilityai/",
-)
-
-logger = logging.getLogger("tts-worker")
+from testkit.tts_worker_template import load_template
 
 
 def _is_gated_model(model_id: str) -> bool:
-    """Return True when model_id belongs to a known gated-model namespace."""
-    return any(model_id.startswith(prefix) for prefix in _GATED_MODEL_PREFIXES)
+    return load_template({"_is_gated_model"})["_is_gated_model"](model_id)
 
 
-def _warn_missing_token(model_id: str) -> None:
-    """Log a warning when HF_TOKEN is absent for a potentially gated model."""
-    if _is_gated_model(model_id):
-        logger.warning(
-            "HF_TOKEN is not set and model '%s' may be gated. "
-            "Set the HF_TOKEN environment variable (via vault_hf_token in Ansible) "
-            "to authenticate with HuggingFace Hub. "
-            "Model download will fail with a 401/403 error if access is restricted.",
-            model_id,
-        )
-    else:
-        logger.info(
-            "HF_TOKEN is not set. Model '%s' will be downloaded without authentication. "
-            "This is fine for public models.",
-            model_id,
-        )
-
-
-def _configure_hf_token(hf_token: str | None, model_id: str) -> None:
-    """Authenticate with HuggingFace Hub using hf_token when present."""
-    if hf_token:
-        import huggingface_hub
-
-        huggingface_hub.login(token=hf_token, add_to_git_credential=False)
-        logger.info("HuggingFace Hub authenticated via HF_TOKEN.")
-    else:
-        _warn_missing_token(model_id)
+def _configure_hf_token(hf_token: str | None, model_id: str) -> dict:
+    """Run the worker's ``_configure_hf_token`` with that token and model; returns its namespace."""
+    worker = load_template({"_configure_hf_token"})
+    worker.update(HF_TOKEN=hf_token, TTS_MODEL_ID=model_id)
+    worker["_configure_hf_token"]()
+    return worker
 
 
 # ---------------------------------------------------------------------------
@@ -183,3 +149,31 @@ class TestEmptyTokenTreatedAsAbsent:
         with patch.dict("sys.modules", {"huggingface_hub": mock_hub}):
             _configure_hf_token("", "liquid-ai/kani-tts-2")
         mock_hub.login.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Tests: the auth state the worker records for /health (#11718), only visible on the real code
+# ---------------------------------------------------------------------------
+
+
+class TestRecordedAuthState:
+    def test_a_successful_login_records_auth_ok(self):
+        with patch.dict("sys.modules", {"huggingface_hub": MagicMock()}):
+            worker = _configure_hf_token("hf_testtoken123", "liquid-ai/kani-tts-2")
+        assert (worker["_hf_auth_ok"], worker["_hf_auth_error"]) == (True, None)
+
+    def test_a_failed_login_records_the_reason(self):
+        hub = MagicMock()
+        hub.login.side_effect = RuntimeError("Invalid user token")
+        with patch.dict("sys.modules", {"huggingface_hub": hub}):
+            worker = _configure_hf_token("hf_bad", "liquid-ai/kani-tts-2")
+        assert worker["_hf_auth_ok"] is False
+        assert "Invalid user token" in worker["_hf_auth_error"]
+
+    def test_no_token_for_a_gated_model_records_a_failure(self):
+        worker = _configure_hf_token(None, "liquid-ai/kani-tts-2")
+        assert worker["_hf_auth_ok"] is False and "gated" in worker["_hf_auth_error"]
+
+    def test_contrast_no_token_for_a_public_model_stays_ok(self):
+        worker = _configure_hf_token(None, "facebook/mms-tts-eng")
+        assert (worker["_hf_auth_ok"], worker["_hf_auth_error"]) == (True, None)
