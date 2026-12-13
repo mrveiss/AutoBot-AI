@@ -80,7 +80,6 @@ BASELINE: dict[frozenset[str], str] = {
         {
             "autobot-slm-backend/api/__init__.py",
             "autobot-slm-backend/api/code_rollback.py",
-            "autobot-slm-backend/api/code_sync.py",
         }
     ): _FACADE,
     frozenset(
@@ -231,6 +230,13 @@ def test_a_planted_cycle_through_each_import_form_is_found(tmp_path: Path) -> No
 def test_a_cycle_visible_only_through_from_package_import_submodule_is_found(tmp_path: Path) -> None:
     graph = _plant(tmp_path, {"top.py": "from p import mod\n", "p/__init__.py": "", "p/mod.py": "import top\n"})
     assert len(_cycles(graph)) == 1
+
+
+def test_a_name_the_package_binds_itself_adds_no_submodule_edge(tmp_path: Path) -> None:
+    """``from pkg import sub`` reads ``pkg.sub`` when ``pkg/__init__`` defines it; ``pkg/sub.py`` never loads."""
+    files = {"top.py": "from p import sub\n", "p/sub.py": "import top\n"}
+    assert _cycles(_plant(tmp_path / "bound", {**files, "p/__init__.py": "sub = 1\n"})) == []
+    assert len(_cycles(_plant(tmp_path / "loaded", {**files, "p/__init__.py": ""}))) == 1
 
 
 def test_a_planted_facade_cycle_that_is_not_in_the_baseline_fails_the_guard(tmp_path: Path) -> None:

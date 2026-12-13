@@ -110,3 +110,10 @@ def test_module_path_from_file_walks_init_packages(tmp_path) -> None:
     assert module_path_from_file(tmp_path / "pkg" / "sub" / "mod.py") == "pkg.sub.mod"
     assert module_path_from_file(tmp_path / "pkg" / "sub" / "__init__.py") == "pkg.sub.__init__"
     assert module_path_from_file(tmp_path / "loose.py") == "loose"
+
+
+def test_resolve_relative_reaching_the_package_root_or_beyond_is_unresolved() -> None:
+    """``from ..x`` in ``pkg.mod`` would be top-level ``x``: outside the containing package."""
+    assert resolve_import_from_module(_from("from ..x import f"), "pkg.mod") is None
+    assert resolve_import_from_module(_from("from . import y"), "mod") is None
+    assert resolve_import_from_module(_from("from .x import f"), "pkg.mod") == "pkg.x"

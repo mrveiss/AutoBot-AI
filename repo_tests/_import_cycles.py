@@ -15,6 +15,12 @@ What counts, and what does not
   ``with``/loop bodies and class bodies, ``try: import x / except ImportError`` included.
 * Not counted: imports inside a function (run at call time) and under ``if TYPE_CHECKING:``.
   The function-local figure is recorded in ``docs/developer/IMPORT_CYCLES.md``, not asserted.
+* Not counted: the ancestor packages an import executes. ``import p.child`` also runs ``p/__init__``,
+  but the graph records only the edge to the imported module. The ordering hazard (``a`` does
+  ``from p.child import X`` and ``p/__init__`` does ``from a import Y``, so ``Y`` is read from a
+  half-initialised ``a``) is out of this guard's scope. Recording ancestor edges would make every
+  ``from pkg.sub import x`` inside a facade package a cycle through ``pkg/__init__``, which is
+  the facade population #23095 tracks, and it needs an owner decision on the baseline.
 * No facade exemption: a child importing its own package's ``__init__`` (``from pkg import sub``
   where ``pkg/__init__`` imports the child) is an edge like any other and counts as a cycle (owner
   decision, #17586); the known ones are baselined against #23095.
@@ -140,9 +146,43 @@ class Resolver:
         return None
 
 
+def _bound_names(body: Iterable[ast.stmt]) -> set[str]:
+    """Names a module binds at import time (def/class/assignment/import alias), not in function bodies."""
+    names: set[str] = set()
+    for node in body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update((a.asname or a.name.split(".")[0]) for a in node.names)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names.update(n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name))
+        else:
+            for field_name in ("body", "orelse", "finalbody"):
+                names |= _bound_names(getattr(node, field_name, None) or [])
+            for part in getattr(node, "handlers", None) or []:
+                names |= _bound_names(part.body)
+    return names
+
+
+def package_bindings(repo: Path, resolver: Resolver) -> dict[str, set[str]]:
+    """Package dotted name -> names its ``__init__`` binds itself, so ``from pkg import name`` loads no submodule."""
+    bindings: dict[str, set[str]] = {}
+    for rel in resolver.tracked:
+        if not rel.endswith("/__init__.py"):
+            continue
+        for root in resolver.roots:
+            if not root or rel.startswith(root + "/"):
+                tree = parse_cache.parse((repo / rel).read_text(encoding="utf-8"))
+                name = _module_name(rel, root).removesuffix(".__init__")
+                bindings.setdefault(name, set()).update(_bound_names(tree.body))
+    return bindings
+
+
 def build_graph(repo: Path, tracked: Sequence[str], population: Sequence[str], roots: Sequence[str], analyzer) -> Graph:
     """The module-level graph of *population* resolved against *roots* (files read from *repo*)."""
     resolver = Resolver(tracked, roots)
+    bindings = package_bindings(repo, resolver)
     graph = Graph(nodes=sorted(population))
     for rel in graph.nodes:
         own = _own_root(rel)
@@ -151,7 +191,7 @@ def build_graph(repo: Path, tracked: Sequence[str], population: Sequence[str], r
         for node in module_level_imports(tree.body):
             wrapped = ast.Module(body=[node], type_ignores=[])
             relative = isinstance(node, ast.ImportFrom) and node.level > 0
-            for target in analyzer.extract_module_dependencies(wrapped, module_path, resolver.known):
+            for target in analyzer.extract_module_dependencies(wrapped, module_path, resolver.known, bindings):
                 dst = resolver.resolve(target, own if relative else None)
                 if dst is None:
                     graph.unresolved += 1

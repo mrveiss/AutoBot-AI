@@ -59,15 +59,16 @@ def resolve_import_from_module(node: ast.ImportFrom, module_path: str | None) ->
     importing file's own dotted path (``pkg.sub.mod``, or ``pkg.sub.__init__``
     for a package). ``from .x import y`` in ``pkg.sub.mod`` -> ``pkg.sub.x``;
     ``from . import y`` -> ``pkg.sub``; ``from ..z import y`` -> ``pkg.z``.
-    Returns ``""`` for the root package and ``None`` when a relative import
-    cannot be resolved (unknown *module_path*, or it climbs past the top).
+    Returns ``None`` when a relative import cannot be resolved: unknown
+    *module_path*, or it reaches the containing package's root or beyond
+    (``from ..x`` in ``pkg.mod`` would be top-level ``x``, outside the package).
     """
     if not node.level:
         return node.module
     if module_path is None:
         return None
     parts = module_path.split(".")
-    if node.level > len(parts):
+    if node.level >= len(parts):
         return None
     return ".".join(parts[: len(parts) - node.level] + ([node.module] if node.module else []))
 
@@ -86,7 +87,7 @@ def import_from_targets(node: ast.ImportFrom, module_path: str | None) -> list[s
     if node.module:
         return [base]
     names = [a.name for a in node.names if a.name != "*"]
-    return [f"{base}.{n}" if base else n for n in names] or ([base] if base else [])
+    return [f"{base}.{n}" for n in names] or [base]
 
 
 # Repo root: this file is autobot_shared/code_graph/identity.py.

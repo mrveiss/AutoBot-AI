@@ -60,6 +60,13 @@ _EXCLUDED_SCAN_DIRS = {
 }
 
 
+def _register_short_names(module_to_file: Dict[str, str], module_path: str, rel_path: str) -> None:
+    """Map every dotted suffix of *module_path* to *rel_path* unless already taken."""
+    parts = module_path.split(".")
+    for i in range(len(parts)):
+        module_to_file.setdefault(".".join(parts[i:]), rel_path)
+
+
 def _build_module_to_file_mapping_from_paths(rel_paths: List[str]) -> Dict[str, str]:
     """Build module path to file path mapping from relative path strings.
 
@@ -73,13 +80,12 @@ def _build_module_to_file_mapping_from_paths(rel_paths: List[str]) -> Dict[str, 
         try:
             module_path = rel_path.replace("/", ".").replace(".py", "")
             module_to_file[module_path] = rel_path
-
-            # Also map shorter versions
-            parts = module_path.split(".")
-            for i in range(len(parts)):
-                short_module = ".".join(parts[i:])
-                if short_module not in module_to_file:
-                    module_to_file[short_module] = rel_path
+            _register_short_names(module_to_file, module_path, rel_path)
+            if module_path.endswith(".__init__"):
+                # A package is also reachable by its own dotted name (#17583).
+                package = module_path.removesuffix(".__init__")
+                module_to_file.setdefault(package, rel_path)
+                _register_short_names(module_to_file, package, rel_path)
         except Exception:
             continue
 
@@ -101,11 +107,19 @@ def _build_module_to_file_mapping(python_files: List[Path], project_root: Path) 
     return _build_module_to_file_mapping_from_paths(rel_paths)
 
 
-def _process_import_node(module_name: str, module_to_file: Dict[str, str]) -> Tuple[Dict, str | None]:
-    """Process a single import and return import info and target file (Issue #315)."""
+def _process_import_node(
+    module_name: str, module_to_file: Dict[str, str], member_of_package: bool = False
+) -> Tuple[Dict, str | None]:
+    """Process a single import and return import info and target file (Issue #315).
+
+    ``member_of_package``: *module_name* came from ``from pkg import name``. An exact module match
+    wins; otherwise ``name`` is a member of ``pkg`` and resolves to the package file (#17583).
+    """
     base_module = module_name.split(".")[0]
     is_external = base_module in STDLIB_MODULES or base_module not in INTERNAL_MODULE_PREFIXES
     target_file = module_to_file.get(module_name)
+    if target_file is None and member_of_package and "." in module_name:
+        target_file = module_to_file.get(module_name.rsplit(".", 1)[0])
 
     import_info = {
         "module": module_name,
@@ -150,7 +164,7 @@ def _extract_imports_from_ast(
     elif isinstance(node, ast.ImportFrom):
         # Level-aware (#17583): a relative import resolves against this file's own package.
         for target in import_from_targets(node, module_path_from_rel_path(rel_path)):
-            import_info, target_file = _process_import_node(target, module_to_file)
+            import_info, target_file = _process_import_node(target, module_to_file, member_of_package=not node.module)
             file_imports[rel_path].append(import_info)
             _add_imported_by_relation(file_imported_by, target_file, rel_path, target)
 

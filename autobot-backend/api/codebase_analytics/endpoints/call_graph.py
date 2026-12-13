@@ -383,7 +383,7 @@ def _extract_import_context(tree: ast.AST, module_path: str | None = None) -> Im
                 if alias.name == "*":
                     # Star import - can't track specific names
                     continue
-                ctx.add_import(module=module, name=alias.name, alias=alias.asname)
+                ctx.add_import(module=module, name=alias.name, alias=alias.asname, internal=bool(node.level))
 
     return ctx
 

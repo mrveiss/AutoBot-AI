@@ -32,7 +32,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
-from api import full_tree_drift
 from api._pricing_post_sync import _load_env_file, run_pricing_refresh_post_sync
 from api._rsync_paths import (  # noqa: F401 -- re-exported: callers and tests reach these via api.code_sync
     _ensure_dist_writable,
@@ -53,6 +52,7 @@ from api.code_sync_paths import (  # noqa: F401
     _deploy_repo_root_requirements,
     _run_alembic_upgrade_subprocess,
 )
+from api.full_tree_drift import router as full_tree_drift_router
 from api.venv_reconcile import (
     EXPLICIT_LIST_COMPONENTS,
 )
@@ -5742,4 +5742,4 @@ async def get_update_all_status(
     )
 
 
-router.include_router(full_tree_drift.router)  # GET /drift/full (#16310) and POST /drift/prune[/preview] (#22082)
+router.include_router(full_tree_drift_router)  # GET /drift/full (#16310) and POST /drift/prune[/preview] (#22082)
