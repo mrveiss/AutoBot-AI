@@ -8,6 +8,9 @@
 exhaustion and over-budget refusals as ``LLMResponse(content="", error=...)``. A caller that reads
 ``.content`` first turns that failure into an empty answer (or an unrelated ``JSONDecodeError``),
 so every caller asks :func:`response_failed` before it touches the content.
+
+The one definition: the ECL cognifiers' copy (#21917) folded in here (#17312), so background
+callers -- whose admission timeout comes back the same way -- ask the same question.
 """
 
 from typing import Any
