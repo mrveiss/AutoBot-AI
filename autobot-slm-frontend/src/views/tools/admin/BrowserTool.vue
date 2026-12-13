@@ -13,7 +13,7 @@ const logger = createLogger('BrowserTool')
  * Migrated from main AutoBot frontend - Issue #729.
  */
 
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { autobotApiErrorMessage, useAutobotApi } from '@/composables/useAutobotApi'
 import { parseBrowseUrl } from '@/utils/browseUrl'
@@ -33,6 +33,11 @@ const error = ref<string | null>(null)
 // default that could be submitted as-is (#22142).
 const url = ref('')
 const screenshot = ref<string | null>(null)
+/** The address the Go button would submit; null while the field is empty or not an http(s) URL. */
+const addressTarget = computed<string | null>(() => parseBrowseUrl(url.value))
+const urlHint = computed<string | null>(() =>
+  url.value.trim() !== '' && addressTarget.value === null ? t('tools.admin.browserTool.invalidUrl') : null,
+)
 const browserStatus = ref<BrowserUiStatus>('unknown')
 
 const isConnected = ref(false)
@@ -112,17 +117,29 @@ async function takeScreenshot(): Promise<void> {
 
   try {
     const data = await api.browserScreenshot()
-    screenshot.value = (data.screenshot as string) || null
+    screenshot.value = (data.base64_image as string) || null
   } catch (e) {
     logger.error('Failed to take screenshot:', e)
   }
 }
 
+/**
+ * Apply a Back/Forward/Refresh reply: the worker returns the page it landed on (`url`) and its
+ * picture (`screenshot`), so the address bar follows history instead of keeping the typed text (#22142).
+ */
+async function applyHistoryResult(data: Record<string, unknown>): Promise<void> {
+  if (typeof data.url === 'string' && data.url !== '') url.value = data.url
+  if (typeof data.screenshot === 'string' && data.screenshot !== '') {
+    screenshot.value = data.screenshot
+    return
+  }
+  await takeScreenshot()
+}
+
 async function goBack(): Promise<void> {
   if (!isConnected.value) return
   try {
-    await api.browserGoBack()
-    await takeScreenshot()
+    await applyHistoryResult(await api.browserGoBack())
   } catch (e) {
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.backFailed'))
   }
@@ -131,8 +148,7 @@ async function goBack(): Promise<void> {
 async function goForward(): Promise<void> {
   if (!isConnected.value) return
   try {
-    await api.browserGoForward()
-    await takeScreenshot()
+    await applyHistoryResult(await api.browserGoForward())
   } catch (e) {
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.forwardFailed'))
   }
@@ -141,8 +157,7 @@ async function goForward(): Promise<void> {
 async function refresh(): Promise<void> {
   if (!isConnected.value) return
   try {
-    await api.browserRefresh()
-    await takeScreenshot()
+    await applyHistoryResult(await api.browserRefresh())
   } catch (e) {
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.refreshFailed'))
   }
@@ -187,7 +202,7 @@ onMounted(() => {
           <button
             v-if="!isConnected"
             @click="startBrowser"
-            :disabled="loading || !url.trim()"
+            :disabled="loading || addressTarget === null"
             class="px-3 py-1 text-xs bg-autobot-success text-(--text-on-success) rounded-sm hover:bg-autobot-success-hover transition-colors disabled:opacity-50"
           >
             {{ $t('tools.admin.browserTool.startBrowser') }}
@@ -254,7 +269,8 @@ onMounted(() => {
             </div>
             <button
               @click="navigate"
-              :disabled="!isConnected || loading"
+              :disabled="!isConnected || loading || addressTarget === null"
+              :title="urlHint ?? undefined"
               class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors disabled:opacity-50 text-sm"
             >
               {{ $t('tools.admin.browserTool.go') }}
@@ -274,6 +290,7 @@ onMounted(() => {
             </svg>
           </button>
         </div>
+        <p v-if="urlHint" class="mt-1 text-xs text-autobot-text-tertiary" role="status">{{ urlHint }}</p>
       </div>
 
       <!-- Error Message -->

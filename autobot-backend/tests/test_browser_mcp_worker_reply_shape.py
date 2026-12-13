@@ -45,8 +45,6 @@ async def test_get_text_and_get_attribute_return_nested_payload():
     with patch.object(browser_mcp, "send_to_browser_vm", AsyncMock(return_value=_reply({"text": "hi"}))):
         text = await browser_mcp.get_text_mcp(BrowserGetTextRequest(selector="h1"))
     with patch.object(browser_mcp, "send_to_browser_vm", AsyncMock(return_value=_reply({"value": "v"}))):
-        attr = await browser_mcp.get_attribute_mcp(
-            BrowserGetAttributeRequest(selector="a", attribute="href")
-        )
+        attr = await browser_mcp.get_attribute_mcp(BrowserGetAttributeRequest(selector="a", attribute="href"))
     assert text["text"] == "hi"
     assert attr["value"] == "v"
