@@ -309,6 +309,7 @@ async def test_an_outbox_path_outside_the_root_is_refused_and_recorded(root, tmp
 @pytest.mark.asyncio
 @pytest.mark.parametrize("target", ["root", "staging"])
 async def test_an_outbox_path_naming_the_root_or_staging_is_refused(root, target):
+    _mounted(root)
     victim = root / files.STAGING_DIRNAME / f"{uuid.uuid4()}.part" if target == "staging" else root
     victim.parent.mkdir(parents=True, exist_ok=True)
     if target == "staging":
@@ -355,6 +356,7 @@ async def test_a_delete_with_nothing_staged_enqueues_only_the_published_file(roo
 
 @pytest.mark.asyncio
 async def test_a_delete_that_won_the_publish_race_removes_the_staged_file_through_the_same_route(root):
+    _mounted(root)
     session = FakeAsyncSession(default_result=FakeResult([]))  # upload()'s row lock finds nothing: deleted first
     with pytest.raises(AttachmentNotFound):
         await AttachmentService().upload(
@@ -375,6 +377,7 @@ async def test_a_delete_that_won_the_publish_race_removes_the_staged_file_throug
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["other-id", "quarantine", "staging-other-name"])
 async def test_a_forged_entry_cannot_reach_anything_else_under_staging(root, kind):
+    _mounted(root)
     mine = uuid.uuid4()
     staging = root / files.STAGING_DIRNAME
     victims = {
@@ -393,6 +396,7 @@ async def test_a_forged_entry_cannot_reach_anything_else_under_staging(root, kin
 
 @pytest.mark.asyncio
 async def test_the_entrys_own_staged_file_is_removable_but_not_through_another_attachments_entry(root):
+    _mounted(root)
     mine, other = uuid.uuid4(), uuid.uuid4()
     staged = files.stage_bytes(root, str(mine), b"x")
     refused = _entry(staged, root, attachment_id=other)

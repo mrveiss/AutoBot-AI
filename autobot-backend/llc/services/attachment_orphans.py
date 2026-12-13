@@ -28,6 +28,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.constant_time import secure_compare
 from llc.models.attachment import LLCWorkItemAttachment
 from llc.models.attachment_deletion import LLCAttachmentFileDeletion
 from llc.models.enums import ApprovalStatus, ApprovalType
@@ -130,7 +131,7 @@ def _recently_rejected(approval: Approval, digest: str) -> bool:
     since = datetime.now(timezone.utc) - timedelta(days=LLC_ATTACHMENT_ORPHAN_REJECTION_DAYS)
     decided = approval.decided_at
     recent = decided is None or decided.replace(tzinfo=decided.tzinfo or timezone.utc) >= since
-    return recent and (approval.context or {}).get("digest") == digest
+    return recent and secure_compare((approval.context or {}).get("digest"), digest)
 
 
 async def propose_orphan_files(session: AsyncSession, root: Path) -> tuple[dict[str, int], Any]:
