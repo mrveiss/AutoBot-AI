@@ -118,7 +118,7 @@ def frontend_targets(changed: Sequence[str], root: str) -> Dict[str, List[str]]:
     return out
 
 
-def select(
+def select_tests(
     changed: Sequence[str],
     exists: Callable[[str], bool],
     root: str = "",
@@ -273,7 +273,7 @@ DESELECTED = re.compile(r"\b\d+ deselected\b")
 FAILED_SETUP = ("failure", "cancelled")
 
 
-def verdict_of(
+def precheck_verdict(
     selection: Dict[str, object],
     failed: Sequence[str],
     broken_steps: Sequence[str],
@@ -315,7 +315,7 @@ def build_result(
         "head_sha": head_sha,
         "selected": selection,
         "failed": failed + broken,
-        "verdict": verdict_of(selection, failed, broken, merge_state, nothing_ran),
+        "verdict": precheck_verdict(selection, failed, broken, merge_state, nothing_ran),
         "notes": list(notes),
         "steps": dict(steps or {}),
     }
@@ -358,7 +358,7 @@ def cmd_select(args: argparse.Namespace) -> int:
     ini = Path("pytest.ini")
     roots = pythonpath_roots(ini.read_text(encoding="utf-8")) if ini.is_file() else ["."]
     roots += [SLM_BACKEND_DIR] * (SLM_BACKEND_DIR not in roots)  # the SLM session's root; not on pytest.ini's path
-    selection = select(changed, lambda p: Path(p).is_file(), str(Path.cwd()), load_tests(), roots, cap, slm_cap)
+    selection = select_tests(changed, lambda p: Path(p).is_file(), str(Path.cwd()), load_tests(), roots, cap, slm_cap)
     python: List[str] = selection["python"]  # type: ignore[assignment]
     Path(args.out).write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
     for kind, files in split_python(python).items():

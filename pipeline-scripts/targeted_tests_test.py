@@ -19,7 +19,7 @@ GUARD = "repo_tests/preboard_guard_lane_21359_test.py"
 
 def pick(changed, existing=None):
     present = set(existing) if existing is not None else None
-    return tt.select(changed, (lambda p: p in present) if present is not None else (lambda p: True), ROOT)
+    return tt.select_tests(changed, (lambda p: p in present) if present is not None else (lambda p: True), ROOT)
 
 
 def test_a_changed_test_file_selects_itself_and_the_guard() -> None:
@@ -58,7 +58,7 @@ def test_the_guard_pattern_for_the_lane_script_selects_the_guard_without_a_test_
 def test_no_change_that_selects_nothing_is_empty_and_the_verdict_says_so() -> None:
     sel = pick(["docs/README.md", "autobot-backend/api/chat.py"], existing=[])
     assert sel == {"python": [], "frontend": {}} and tt.is_empty(sel)
-    assert tt.verdict_of(sel, [], []) == "nothing-to-check"
+    assert tt.precheck_verdict(sel, [], []) == "nothing-to-check"
 
 
 def test_duplicates_are_collapsed_in_order() -> None:
@@ -245,12 +245,12 @@ def test_only_a_non_mergeable_pr_is_conflict_stale_and_infra_are_distinct_failur
 
 
 def test_nothing_to_check_is_green_but_never_a_pass() -> None:
-    assert tt.verdict_of({"python": [], "frontend": {}}, [], []) == "nothing-to-check"
+    assert tt.precheck_verdict({"python": [], "frontend": {}}, [], []) == "nothing-to-check"
     assert "pass" != "nothing-to-check" and "pass" in tt.GREEN_VERDICTS
 
 
 def test_conflict_outranks_a_nothing_to_check_selection() -> None:
-    assert tt.verdict_of({"python": [], "frontend": {}}, [], [], "conflict") == "conflict"
+    assert tt.precheck_verdict({"python": [], "frontend": {}}, [], [], "conflict") == "conflict"
 
 
 FIXTURE_TESTS = {
@@ -285,7 +285,9 @@ def test_the_importers_rule_finds_tests_by_every_import_form_and_ignores_the_res
 
 def test_select_unions_siblings_and_importers_without_truncating() -> None:
     many = {f"t/test_{i}.py": "from services.chat import x\n" for i in range(500)}
-    sel = tt.select(["autobot-backend/services/chat.py"], lambda p: p.startswith("t/"), "/w", many, ROOTS, cap=1000)
+    sel = tt.select_tests(
+        ["autobot-backend/services/chat.py"], lambda p: p.startswith("t/"), "/w", many, ROOTS, cap=1000
+    )
     assert len(sel["python"]) == 500
 
 
@@ -320,7 +322,7 @@ def test_a_shared_module_reaches_both_backends_tests() -> None:
 def test_a_backend_selection_over_the_cap_is_dropped_and_too_broad_but_the_frontend_still_runs(tmp_path: Path) -> None:
     many = {f"t/test_{i}.py": "from services.chat import x\n" for i in range(5)}
     changed = ["autobot-backend/services/chat.py", "autobot-frontend/src/a.ts"]
-    sel = tt.select(changed, lambda p: True, "/w", many, ROOTS, cap=3)
+    sel = tt.select_tests(changed, lambda p: True, "/w", many, ROOTS, cap=3)
     assert sel == {
         "python": [],
         "frontend": {"autobot-frontend": ["src/a.ts"]},
@@ -345,7 +347,7 @@ def test_the_slm_part_has_its_own_cap_and_the_backend_part_still_runs() -> None:
     tests = {f"autobot-slm-backend/tests/test_{i}.py": "from services.chat import x\n" for i in range(5)}
     tests["autobot-backend/tests/test_b.py"] = "from services.chat import x\n"
     changed = ["autobot-slm-backend/services/chat.py", "autobot-backend/services/chat.py"]
-    sel = tt.select(changed, lambda p: True, "/w", tests, SLM_ROOTS, cap=10, slm_cap=3)
+    sel = tt.select_tests(changed, lambda p: True, "/w", tests, SLM_ROOTS, cap=10, slm_cap=3)
     assert sel["python"] == ["autobot-backend/tests/test_b.py"]
     assert sel["too_broad"] == {"slm": {"count": 5, "cap": 3}}
 
