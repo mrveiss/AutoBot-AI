@@ -53,6 +53,7 @@ from autobot_shared.status_enums import SecretType
 from llc.models.secret import LLCSecret
 from models.secret import Secret
 from models.secret_grant import SecretGrant
+from services.legacy_secrets_migrator import existing_markers
 
 _MARKER = "imported_from_llc_secrets"
 
@@ -83,9 +84,7 @@ async def _read_active_rows(session: AsyncSession) -> list[LLCSecret]:
 
 async def _existing_markers(session: AsyncSession) -> set[str]:
     """Source (legacy) row ids already imported (so a re-run is idempotent)."""
-    marker = Secret.extra_data[_MARKER].astext
-    rows = (await session.execute(select(marker).where(marker.isnot(None)))).scalars().all()
-    return {r for r in rows if r}
+    return await existing_markers(session, _MARKER)
 
 
 def _build_secret_grant(row: LLCSecret, plaintext: bytes, root_key: bytes) -> tuple[Secret, SecretGrant]:
