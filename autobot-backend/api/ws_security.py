@@ -302,7 +302,7 @@ async def enforce_ws_desktop_auth(websocket: WebSocket) -> "dict | None":
     """The desktop surface's guard: a device credential must hold BOTH desktop capabilities.
 
     The RFB proxy carries framebuffer and input on one stream —
-    ``api.vnc_proxy._forward_client_to_vnc`` forwards the client's KeyEvent and
+    ``autobot_shared.vnc_relay.forward_client_to_upstream`` forwards the client's KeyEvent and
     PointerEvent frames verbatim — so opening that socket grants input as
     inseparably as it grants view. Requiring view alone would be a view-only
     grant that is not view-only. Separating the two needs RFB message-level
