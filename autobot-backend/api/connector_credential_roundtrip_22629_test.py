@@ -109,17 +109,64 @@ def test_no_key_is_declared_both_a_legacy_credential_and_plain(connector_type):
     assert both == set(), "%s declares %s as both plain and a legacy credential" % (connector_type, sorted(both))
 
 
-@pytest.mark.parametrize("connector_type", ["gitlab", "gitea", "forgejo"])
-def test_a_declared_legacy_alias_is_a_credential_whatever_the_vocabulary_says(connector_type):
+def test_a_declared_legacy_alias_is_a_credential_even_when_the_vocabulary_misses_it(monkeypatch):
+    from knowledge.connectors.gitlab import GitLabConnector
     from services.connector_credential_scan import credential_matcher_for
 
-    matches = credential_matcher_for(connector_type)
-    assert matches("token") and matches("TOKEN") and matches("key")
-    assert not matches("gitlab_url")
+    alias = "session"  # measured: MatchPolicy.BROAD does not catch it
+    assert not is_credential_field(alias, MatchPolicy.BROAD)
+    assert not credential_matcher_for("gitlab")(alias)
+    monkeypatch.setattr(GitLabConnector, "__legacy_credential_fields__", frozenset({alias}))
+    assert credential_matcher_for("gitlab")(alias) and credential_matcher_for("gitlab")(alias.upper())
+
+
+def test_a_declared_legacy_alias_wins_over_a_plain_declaration(monkeypatch):
+    from knowledge.connectors.jira import JiraConnector
+    from services.connector_credential_scan import credential_matcher_for
+
+    assert not credential_matcher_for("jira")("project_keys")  # plain
+    monkeypatch.setattr(JiraConnector, "__legacy_credential_fields__", frozenset({"project_keys"}))
+    assert credential_matcher_for("jira")("project_keys")
+
+
+@pytest.mark.parametrize("connector_type", ["gitlab", "gitea", "forgejo"])
+def test_the_git_connectors_declare_token_as_their_legacy_alias(connector_type):
+    klass = ConnectorRegistry.registered_types()[connector_type]
+    assert klass.__legacy_credential_fields__ == frozenset({"token"})
+
+
+#: Reads each connector must be seen making: if the scanner stops reaching them, the guard is blind.
+_MUST_SEE = {
+    "jira": {"project_keys", "password"},
+    "confluence": {"space_keys", "password"},
+    "external_adapter": {"source_config", "state_key"},
+    "gitlab": {"key", "token"},
+    "database": {"connection_string"},
+}
+_MIN_TOTAL_READS = 97  # measured over the registered types when this guard was written
+
+
+@pytest.mark.parametrize("connector_type", sorted(_MUST_SEE))
+def test_the_scanner_sees_the_reads_it_exists_to_check(connector_type):
+    klass = ConnectorRegistry.registered_types()[connector_type]
+    seen: set[str] = set()
+    for path in _connector_modules(klass):
+        seen |= config_reads(path.read_text(encoding="utf-8"))
+    assert _MUST_SEE[connector_type] <= seen, sorted(_MUST_SEE[connector_type] - seen)
+
+
+def test_the_scanner_reads_at_least_as_much_as_when_it_was_written():
+    total = 0
+    for connector_type in _types():
+        seen: set[str] = set()
+        for path in _connector_modules(ConnectorRegistry.registered_types()[connector_type]):
+            seen |= config_reads(path.read_text(encoding="utf-8"))
+        total += len(seen)
+    assert total >= _MIN_TOTAL_READS, total
 
 
 def test_the_guard_reaches_every_registered_connector_type():
-    assert len(_types()) >= 10 and {"jira", "confluence", "external_adapter", "gitlab"} <= set(_types())
+    assert len(_types()) >= 15 and {"jira", "confluence", "external_adapter", "gitlab"} <= set(_types())
 
 
 def test_control_a_planted_undeclared_credential_read_fails_the_guard():
@@ -246,3 +293,114 @@ async def test_reshaping_a_list_that_holds_a_stored_credential_is_refused_not_lo
     with pytest.raises(HTTPException) as err:
         await cav.apply_credential_update(cfg, request)
     assert err.value.status_code == 422
+
+
+# --------------------------------------------------------------------------------------------------
+# Update refusals happen BEFORE the store is touched; nothing is silently ignored (reviewer round)
+# --------------------------------------------------------------------------------------------------
+
+
+async def _apply(connector_type, stored, request_config, secret_id="s1"):
+    from fastapi import HTTPException  # noqa: F401  (the tests below expect it)
+
+    cfg = _record(connector_type, copy.deepcopy(stored), secret_id)
+    request, store = _update(request_config), _Store()
+    with patch.object(cav, "get_credential_store", return_value=store):
+        await cav.apply_credential_update(cfg, request)
+    return cfg, request, store
+
+
+_OPT_A = {"name": "a", "api_key": "ka"}  # pragma: allowlist secret
+_OPT_B = {"name": "b", "api_key": "kb"}  # pragma: allowlist secret
+_ADAPTER_LIST = {"source_config": {"opts": [_OPT_A, _OPT_B]}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("secret_id", ["s1", None], ids=["rotate", "create"])
+async def test_a_refused_update_never_touches_the_credential_store(secret_id):
+    from fastapi import HTTPException
+
+    stored = {"username": "u", "list": [{"n": 1, "token": "t"}]}
+    cfg = _record("gitlab", {**stored, "key": "old"}, secret_id)
+    request, store = _update({"key": "new-key", "list": []}), _Store()
+    with patch.object(cav, "get_credential_store", return_value=store):
+        with pytest.raises(HTTPException) as err:
+            await cav.apply_credential_update(cfg, request)
+    assert err.value.status_code == 422 and store.saved == {}
+    assert cfg.secret_id == secret_id and cfg.auth_type is None  # no orphaned secret either
+
+
+@pytest.mark.asyncio
+async def test_a_reordered_list_refuses_instead_of_crossing_credentials():
+    from fastapi import HTTPException
+
+    reordered = {"source_config": {"opts": [{"name": "b"}, {"name": "a"}]}}
+    with pytest.raises(HTTPException) as err:
+        await _apply("external_adapter", _ADAPTER_LIST, reordered, None)
+    assert err.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_replaced_list_item_does_not_inherit_the_old_items_credential():
+    from fastapi import HTTPException
+
+    replaced = {"source_config": {"opts": [{"name": "a"}, {"name": "other-endpoint"}]}}
+    with pytest.raises(HTTPException):
+        await _apply("external_adapter", _ADAPTER_LIST, replaced, None)
+
+
+@pytest.mark.asyncio
+async def test_an_unchanged_or_appended_list_keeps_each_items_own_credential():
+    same = {"source_config": {"opts": [{"name": "a"}, {"name": "b"}, {"name": "c"}]}}
+    cfg, request, _ = await _apply("external_adapter", _ADAPTER_LIST, same, None)
+    opts = request.config["source_config"]["opts"]
+    assert [o.get("api_key") for o in opts] == ["ka", "kb", None] and opts[2] == {"name": "c"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["key", "KEY", "Key"])
+async def test_a_schema_field_in_any_case_is_routed_to_its_canonical_name(field):
+    stored = {"gitlab_url": "u", "key": "old"}
+    cfg, request, store = await _apply("gitlab", stored, {"gitlab_url": "u", field: "new"})
+    assert store.saved == {"key": "new"} and field not in request.config and "key" not in request.config
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("connector_type", ["gitlab", "gitea"])
+async def test_a_new_value_under_a_legacy_alias_is_refused_naming_the_field_to_use(connector_type):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as err:
+        await _apply(connector_type, {"gitlab_url": "u"}, {"gitlab_url": "u", "token": "new"})
+    assert err.value.status_code == 422 and "'token'" in err.value.detail and "key" in err.value.detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["top", "nested"])
+async def test_a_non_blank_value_under_an_unrecognised_credential_name_is_refused(where):
+    from fastapi import HTTPException
+
+    body = {"webhook_token": "x"} if where == "top" else {"hooks": [{"webhook_token": "x"}]}
+    with pytest.raises(HTTPException) as err:
+        await _apply("gitlab", {"gitlab_url": "u"}, {"gitlab_url": "u", **body})
+    assert err.value.status_code == 422 and "webhook_token" in err.value.detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blank", ["", "   ", None])
+async def test_a_blank_or_null_credential_keeps_the_stored_one_at_every_depth(blank):
+    stored = {
+        "extra_service_token": "top-secret-value",
+        "source_config": {"password": "nested-pass"},  # pragma: allowlist secret
+    }  # pragma: allowlist secret
+    sent = {"extra_service_token": blank, "source_config": {"password": blank}}
+    cfg, request, _ = await _apply("external_adapter", stored, sent, None)
+    assert request.config == stored
+
+
+@pytest.mark.asyncio
+async def test_a_non_blank_nested_credential_on_a_type_without_a_store_is_still_accepted():
+    sent = {"source_config": {"password": "rotated-by-hand"}}  # pragma: allowlist secret
+    stored = {"source_config": {"password": "old"}}  # pragma: allowlist secret
+    cfg, request, _ = await _apply("external_adapter", stored, sent, None)
+    assert request.config["source_config"]["password"] == "rotated-by-hand"  # pragma: allowlist secret

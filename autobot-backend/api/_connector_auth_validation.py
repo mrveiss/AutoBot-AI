@@ -74,33 +74,109 @@ def _holds_credential(value: Any, matches: Callable[[Any], bool]) -> bool:
     return isinstance(value, list) and any(_holds_credential(v, matches) for v in value)
 
 
+def _is_blank(value: Any) -> bool:
+    """None, or a string with nothing but whitespace: "keep the current value", never "erase it"."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _refuse_reshape() -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail="This config change would drop or move a stored credential; re-enter it instead of reshaping its list",
+    )
+
+
+def _carry_dict(stored: dict, incoming: dict, matches: Callable[[Any], bool], superseded: frozenset) -> dict:
+    out = dict(incoming)
+    present = {k.lower(): k for k in out if isinstance(k, str)}
+    for key, value in stored.items():
+        if not matches(key):
+            if key in out:
+                out[key] = _carry_credentials(value, out[key], matches)
+        elif key.lower() not in superseded:
+            have = present.get(key.lower())
+            if have is None:
+                out[key] = value
+            elif _is_blank(out[have]):  # a blank or null credential means "keep", at every depth
+                out[have] = value
+    return out
+
+
+def _carry_list(stored: list, incoming: list, matches: Callable[[Any], bool]) -> list:
+    """Carry an item's stored credential only onto the SAME item: its credential-free form must be unchanged."""
+    out = list(incoming)
+    for index, item in enumerate(stored):
+        if not _holds_credential(item, matches):
+            continue
+        if index >= len(incoming) or _without_credentials(item, matches) != _without_credentials(
+            incoming[index], matches
+        ):
+            raise _refuse_reshape()
+        out[index] = _carry_credentials(item, incoming[index], matches)
+    return out
+
+
 def _carry_credentials(
     stored: Any, incoming: Any, matches: Callable[[Any], bool], superseded: frozenset = frozenset()
 ) -> Any:
-    """*incoming* plus every credential-named key *stored* holds that it omits, at any depth (#22629).
+    """*incoming* plus every credential-named key *stored* holds that it omits or blanks, at any depth (#22629).
 
     The served config hides those keys, so an edit that round-trips it omits them and the update replaces the
-    stored config wholesale. A key the request does carry wins; *superseded* (lowercased, top level) are the
-    schema fields whose new value goes to the credential store instead. A list whose length changed cannot be
-    matched item by item, so a stored credential inside it is refused rather than lost.
+    stored config wholesale. A non-blank value the request carries wins (a type without a credential store);
+    *superseded* (lowercased, top level) are the schema fields whose new value goes to the store instead.
     """
     if isinstance(stored, dict) and isinstance(incoming, dict):
-        out = dict(incoming)
-        for key, value in stored.items():
-            if not matches(key):
-                if key in out:
-                    out[key] = _carry_credentials(value, out[key], matches)
-            elif key not in out and key.lower() not in superseded:
-                out[key] = value
-        return out
-    if isinstance(stored, list) and isinstance(incoming, list) and len(stored) == len(incoming):
-        return [_carry_credentials(s, i, matches) for s, i in zip(stored, incoming)]
+        return _carry_dict(stored, incoming, matches, superseded)
+    if isinstance(stored, list) and isinstance(incoming, list):
+        return _carry_list(stored, incoming, matches)
     if _holds_credential(stored, matches):
-        raise HTTPException(
-            status_code=422,
-            detail="This config change would drop a stored credential; re-enter it instead of reshaping its container",
-        )
+        raise _refuse_reshape()
     return incoming
+
+
+def _wrong_credential_key(key: str, canon: dict) -> HTTPException:
+    fields = ", ".join(sorted(canon.values()))
+    return HTTPException(
+        status_code=422,
+        detail="'%s' is not a credential field of this connector; send the credential as: %s" % (key, fields),
+    )
+
+
+def _nested_credential_key(value: Any, matches: Callable[[Any], bool]) -> str | None:
+    """The first credential-named key below *value* that carries a non-blank value, if any."""
+    children = list(value.values()) if isinstance(value, dict) else value if isinstance(value, list) else []
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if matches(key) and not _is_blank(child):
+                return key
+    for child in children:
+        found = _nested_credential_key(child, matches)
+        if found is not None:
+            return found
+    return None
+
+
+def _split_request(config: dict, matches: Callable[[Any], bool], canon: dict) -> tuple[dict, dict]:
+    """(config without credentials, new credentials by canonical schema field), or a 422 naming the key to use.
+
+    A schema field matches in any case; a blank one is dropped ("keep"). A non-blank value under any other
+    credential-named key, at any depth (a legacy alias, a vocabulary match), is refused, never silently ignored.
+    """
+    rest: dict = {}
+    new_creds: dict = {}
+    for key, value in config.items():
+        if isinstance(key, str) and key.lower() in canon:
+            if not _is_blank(value):
+                new_creds[canon[key.lower()]] = value
+        elif matches(key):
+            if not _is_blank(value):
+                raise _wrong_credential_key(key, canon)
+        else:
+            rest[key] = value
+    nested = _nested_credential_key(rest, matches)
+    if nested is not None:
+        raise _wrong_credential_key(nested, canon)
+    return rest, new_creds
 
 
 async def _save_credentials(cfg: Any, auth_cls: type, new_creds: dict, owner_id: str) -> None:
@@ -116,24 +192,24 @@ async def _save_credentials(cfg: Any, auth_cls: type, new_creds: dict, owner_id:
 async def apply_credential_update(cfg: Any, request: Any) -> None:
     """Route the credential fields of an update into the credential store, never into the stored config (#22629).
 
-    A blank (or whitespace-only) value means "keep the current credential". A new value is validated against the
-    auth schema, then rotates the stored secret or, for a record with none yet, creates it. Every other stored
-    credential-named key, at any depth, is carried into the new config when the request omits it: the served
-    config hides them, so an edit that round-trips it must not delete them (no stored value is lost; a record's
-    clear-text copy is moved only by an approved proposal).
+    A blank or null value means "keep the current credential", at every depth. A new value is validated against
+    the auth schema, then rotates the stored secret or, for a record with none yet, creates it. Every other stored
+    credential-named key, at any depth, is carried into the new config when the request omits or blanks it: the
+    served config hides them, so an edit that round-trips it must not delete them. Everything that can refuse
+    the update runs BEFORE the store is touched, so a refused update leaves no rotated or orphaned secret.
     """
     if request.config is None:
         return
     matches = credential_matcher_for(cfg.connector_type)
-    sensitive = sensitive_fields_for(cfg.connector_type)
+    sensitive = sensitive_fields_for(cfg.connector_type) or frozenset()
     auth_cls = _auth_cls(cfg.connector_type)
     schema_backed = bool(sensitive) and auth_cls is not None
-    new_creds = {k: v for k, v in request.config.items() if k in (sensitive or ()) and str(v or "").strip()}
-    rest = {k: v for k, v in request.config.items() if not (schema_backed and matches(k))}
-    if new_creds and schema_backed:
+    canon = {name.lower(): name for name in sensitive}
+    rest, new_creds = _split_request(request.config, matches, canon) if schema_backed else (dict(request.config), {})
+    merged = _carry_credentials(cfg.config or {}, rest, matches, frozenset(k.lower() for k in new_creds))
+    if new_creds:
         errors = validate_config_against_schema(auth_cls, {**rest, **new_creds})
         if errors:
             raise HTTPException(status_code=422, detail="Auth config invalid: %s" % "; ".join(errors))
         await _save_credentials(cfg, auth_cls, new_creds, cfg.owner_id or "system")
-    superseded = frozenset(k.lower() for k in new_creds) if schema_backed else frozenset()
-    request.config = _carry_credentials(cfg.config or {}, rest, matches, superseded)
+    request.config = merged
