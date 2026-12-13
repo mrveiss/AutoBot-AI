@@ -370,7 +370,8 @@ async def test_a_disconnect_after_a_command_ran_stores_the_approval_the_result_a
     await _first_chunk_then_close(mgr, "s-22018-d", fake)
 
     stored = _stored(mgr)
-    assert not any(mgr._persist_workflow_messages.await_args.args[2]), "no completed answer is claimed"
+    responses = mgr._persist_workflow_messages.await_args.args[2]
+    assert [r for r in responses if r] == [], "no non-empty prose is claimed as a completed answer ([''] is padding)"
     assert stored[0].content == "Approved and run: touch /tmp/x (exit code 0)"
     assert [m.content for m in stored[1:3]] == ["touch ran", "exit 0"]
     assert stored[-1].type == "error" and stored[-1].content.startswith("This turn did not finish")

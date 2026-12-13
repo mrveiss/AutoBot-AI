@@ -48,7 +48,6 @@ from fastapi.testclient import TestClient  # noqa: E402
 from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
 
 _BACKEND = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(_BACKEND / "tests"))
 from test_slm_vault_double import install as _install_slm_vault  # noqa: E402
 
 _PATH = "/settings/admin/llm"

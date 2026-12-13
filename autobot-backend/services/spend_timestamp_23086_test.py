@@ -82,3 +82,10 @@ def test_event_time_prefers_the_records_own_stamp_and_falls_back_for_a_missing_o
     assert event_time(EVENT, LATE) == datetime(2026, 12, 13, 23, 59, 59, 900000, tzinfo=timezone.utc)
     assert event_time(None, LATE) == LATE
     assert event_time("not a time", LATE) == LATE
+
+
+def test_event_time_normalises_an_offset_stamp_to_utc():
+    """00:30 at +02:00 is 22:30 UTC the day before: the counters' day and hour are UTC's, not the stamp's."""
+    got = event_time("2026-12-14T00:30:00+02:00", LATE)
+    assert got == datetime(2026, 12, 13, 22, 30, tzinfo=timezone.utc)
+    assert got.utcoffset().total_seconds() == 0 and got.strftime("%Y-%m-%d") == "2026-12-13"

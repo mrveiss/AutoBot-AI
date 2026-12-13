@@ -304,6 +304,9 @@ async def _update_metadata(db: AsyncSession, key: str, data: SecretUpdate) -> No
     """A category or description edit: the vault entry's, or a not-yet-migrated legacy row's."""
     if await slm_vault.update_metadata(db, key, category=data.category, description=data.description) is None:
         legacy = await _legacy_row(db, key)
+        if legacy is None:  # deleted between the route's lookup and this write
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Secret not found")
         legacy.category = data.category or legacy.category
         legacy.description = data.description if data.description is not None else legacy.description
     await db.commit()

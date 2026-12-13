@@ -42,6 +42,18 @@ from autobot_shared.time_utils import utc_timestamp
 
 logger = logging.getLogger(__name__)
 
+
+def _slm_vault():
+    """The SLM vault module, resolved at call time: one import for the whole module instead of one per function.
+
+    Kept out of the module header because ``services.slm_vault`` imports ``user_management.services`` (the cycle
+    ``api_key_service`` documents) and callers' tests replace ``services.slm_vault`` in ``sys.modules`` per test.
+    """
+    from services import slm_vault
+
+    return slm_vault
+
+
 # ---------------------------------------------------------------------------
 # Module-level constant: max secret age before a staleness warning is emitted.
 # Never hard-coded — reads from env; falls back to 90 days.
@@ -190,8 +202,7 @@ async def _backend_vault_id(session: AsyncSession, provider_id: uuid.UUID, field
 
 async def _slm_located(name: str) -> dict[str, Any]:
     """Where a just-rewrapped SLM vault entry is held; the route answers with its id, as rotate_value does."""
-    from services import slm_vault
-
+    slm_vault = _slm_vault()
     entry = await slm_vault.get_entry(None, name)
     if entry is None:  # the entry went between the rewrap and this read
         raise SSORotationError(f"KEK rotation: vault entry {name} vanished after the rewrap")
@@ -211,7 +222,7 @@ async def rotate_kek(
     The sealed plaintext is unchanged (key-hygiene rotation only).
     Returns metadata from the vault response.
     """
-    from services import slm_vault
+    slm_vault = _slm_vault()
     from user_management.services.sso_secrets import _vault_name
     from user_management.services.vault_client import VaultClientError, vault_rewrap_kek
 
@@ -254,7 +265,7 @@ async def rotate_value(
     actor; the rotation is timestamped in the provider config. Consumers resolve on use, so the new
     value is served at once.
     """
-    from services import slm_vault
+    slm_vault = _slm_vault()
     from user_management.models.sso import SSOProvider
     from user_management.services.sso_secrets import _SECRET_TYPE, _vault_name
 

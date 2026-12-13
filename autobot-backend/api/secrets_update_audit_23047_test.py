@@ -222,3 +222,23 @@ def test_a_rotate_of_an_unknown_secret_records_one_not_found_outcome(api):
     assert client.put("/api/secrets/does-not-exist", json={"value": "x"}).status_code == 404
 
     assert _update_records() == [("attempted", None), ("failed", "not_found")]
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (404, ("failed", "not_found")),
+        (409, ("denied", "conflict")),
+        (503, ("denied", "http_503")),
+        (500, ("failed", "http_500")),
+        (502, ("failed", "http_502")),
+        (403, ("denied", "http_403")),
+    ],
+)
+def test_an_update_refusal_is_recorded_with_the_update_mapping_not_the_delete_one(status, expected):
+    """#22190: a 409 on an update is a conflict (not ``has_dependents``) and a 5xx other than 503 is ``failed``."""
+    from fastapi import HTTPException
+
+    from api.secrets_update_audit import update_outcome_for
+
+    assert update_outcome_for(HTTPException(status_code=status)) == expected

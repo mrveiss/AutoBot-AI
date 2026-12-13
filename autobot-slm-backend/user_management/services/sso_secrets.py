@@ -34,6 +34,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
+
+def _slm_vault():
+    """The SLM vault module, resolved at call time: one import for the whole module instead of one per function.
+
+    Kept out of the module header because ``services.slm_vault`` imports ``user_management.services`` (the cycle
+    ``api_key_service`` documents) and callers' tests replace ``services.slm_vault`` in ``sys.modules`` per test.
+    """
+    from services import slm_vault
+
+    return slm_vault
+
+
 # Sensitive fields extracted from provider config before persistence.
 SENSITIVE_FIELDS: list[str] = ["client_secret", "bind_password"]
 
@@ -118,8 +130,7 @@ class SSOSecretsManager:
         self, provider_id: uuid.UUID, field: str, value: str, actor: str | None, sanitized: dict
     ) -> None:
         """Seal one field in the SLM vault and swap its plaintext in *sanitized* for the vault name."""
-        from services import slm_vault
-
+        slm_vault = _slm_vault()
         name = _vault_name(provider_id, field)
         try:
             operation = await slm_vault.set_secret(
@@ -141,8 +152,7 @@ class SSOSecretsManager:
 
     async def retrieve_secret(self, provider_id: uuid.UUID, field: str) -> str | None:
         """Return the plaintext secret, resolved on every call: the SLM vault first, then the legacy reads."""
-        from services import slm_vault
-
+        slm_vault = _slm_vault()
         name = _vault_name(provider_id, field)
         if await slm_vault.readable_or_refuse(None, name):  # raises when an entry exists the key cannot open
             value = await slm_vault.get_secret(None, name)
@@ -182,8 +192,7 @@ class SSOSecretsManager:
 
     async def _delete_slm_entries(self, provider_id: uuid.UUID, actor: str | None) -> set[str]:
         """Remove the provider's entries from the SLM vault (each audited); the fields that had one."""
-        from services import slm_vault
-
+        slm_vault = _slm_vault()
         removed: set[str] = set()
         for field in SENSITIVE_FIELDS:  # a delete needs no key, so an unusable root key must not leave an entry
             name = _vault_name(provider_id, field)
@@ -196,8 +205,7 @@ class SSOSecretsManager:
 
         A field whose only copy was an earlier one (no vault entry) is audited as a legacy delete.
         """
-        from services import slm_vault
-
+        slm_vault = _slm_vault()
         in_vault = await self._delete_slm_entries(provider_id, actor)
         earlier = await self._delete_backend_copies(provider_id) | await self._delete_legacy(provider_id)
         for field in sorted(earlier - in_vault):

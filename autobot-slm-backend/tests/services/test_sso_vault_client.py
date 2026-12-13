@@ -28,7 +28,6 @@ from autobot_shared.time_utils import utc_timestamp
 
 # Directory of the autobot-slm-backend package root
 _BACKEND = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(_BACKEND / "tests"))
 import test_slm_vault_double as _slm_double  # noqa: E402  (#22630: the SLM vault over in-memory rows)
 
 _TYPE_SSO = "sso-credential"

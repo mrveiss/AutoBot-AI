@@ -21,7 +21,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import test_slm_vault_double as _slm_double  # noqa: E402  (#22630: the real SLM vault module over in-memory rows)
 from _real_audit_actions import load_real_audit_actions  # noqa: E402
 

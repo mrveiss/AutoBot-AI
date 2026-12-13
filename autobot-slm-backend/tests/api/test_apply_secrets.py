@@ -36,12 +36,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import test_slm_vault_double as _slm_double  # tests/ is on sys.path (pytest prepends conftest.py's dir)
 from _slm_secrets_route_loader import load_secrets_route
 
 from testkit.fake_async_session import FakeAsyncSession
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import test_slm_vault_double as _slm_double  # noqa: E402
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
@@ -273,13 +271,11 @@ def test_a_write_the_vault_cannot_audit_is_a_503_and_never_a_silent_success(vaul
     from fastapi import HTTPException
 
     vault_routes.audit_fails = True
+    db = FakeAsyncSession()
     with pytest.raises(HTTPException) as refused:
-        _run(
-            _secrets_mod.create_secret(
-                _secrets_mod.SecretCreate(key=_KEY, value="v-0123456789"), FakeAsyncSession(), _ADMIN
-            )
-        )
+        _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="v-0123456789"), db, _ADMIN))
     assert refused.value.status_code == 503
+    assert db.commits == 0 and db.rollbacks >= 1, "nothing half-applied: no commit, and the session is rolled back"
 
 
 def test_deleting_a_legacy_only_secret_is_audited_with_the_actor_and_the_legacy_store(vault_routes, monkeypatch):
@@ -385,3 +381,17 @@ def test_sso_resolves_the_edited_vault_value_and_never_the_stale_legacy_one(vaul
 
     assert value == "edited-sso-value-02"
     manager._retrieve_legacy.assert_not_awaited()
+
+
+def test_a_legacy_only_key_deleted_mid_request_is_a_404_not_a_500(vault_routes, monkeypatch):
+    """A metadata edit whose legacy row vanished between the route's lookup and the write (#22630 review)."""
+    from fastapi import HTTPException
+
+    legacy = SimpleNamespace(id=7, category="system", description=None, created_at=None, updated_at=None)
+    monkeypatch.setattr(_secrets_mod, "_legacy_row", AsyncMock(side_effect=[legacy, None]))
+    db = FakeAsyncSession()
+
+    with pytest.raises(HTTPException) as gone:
+        _run(_secrets_mod.update_secret(_KEY, _secrets_mod.SecretUpdate(description="d"), db, _ADMIN))
+
+    assert gone.value.status_code == 404 and db.commits == 0

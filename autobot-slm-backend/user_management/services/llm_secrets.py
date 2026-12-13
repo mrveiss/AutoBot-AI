@@ -31,6 +31,18 @@ from autobot_shared.secret_redaction import LEGACY_PLACEHOLDERS, LOG_MASK, REDAC
 
 logger = logging.getLogger(__name__)
 
+
+def _slm_vault():
+    """The SLM vault module, resolved at call time: one import for the whole module instead of one per function.
+
+    Kept out of the module header because ``services.slm_vault`` imports ``user_management.services`` (the cycle
+    ``api_key_service`` documents) and callers' tests replace ``services.slm_vault`` in ``sys.modules`` per test.
+    """
+    from services import slm_vault
+
+    return slm_vault
+
+
 # The only sensitive field in an LLM provider config entry.
 _SENSITIVE_FIELD = "api_key"
 _SECRET_TYPE = "llm-api-key"  # nosec B105  # type label, not a hardcoded secret
@@ -70,8 +82,7 @@ async def store_provider_api_key(
     back with the caller's save, so a save that fails later leaves no earlier provider's key replaced.
     Raises ``VaultClientError`` (a subclass) when the vault cannot be used; nothing is written inline.
     """
-    from services import slm_vault
-
+    slm_vault = _slm_vault()
     api_key = provider_dict.get(_SENSITIVE_FIELD)
     if not api_key:
         return provider_dict
@@ -98,8 +109,7 @@ async def retrieve_provider_api_key(provider_name: str, provider_dict: dict[str,
     Fallback, until the key is re-entered or migrated: the earlier main-backend vault copy, then the
     inline-encrypted value. Returns ``""`` when no key is stored.
     """
-    from services import slm_vault
-
+    slm_vault = _slm_vault()
     name = _vault_name(provider_name)
     if await slm_vault.readable_or_refuse(None, name):  # raises when an entry exists the key cannot open
         value = await slm_vault.get_secret(None, name)
@@ -156,8 +166,7 @@ async def delete_provider_vault_row(
     back with the caller's save. A delete needs no key: it works even when the root key is unusable.
     Returns whether a vault entry was removed.
     """
-    from services import slm_vault
-
+    slm_vault = _slm_vault()
     ref = _valid_ref(provider_dict)
     removed = bool(ref) and await slm_vault.delete_secret(db, ref, actor=actor or slm_vault.SERVICE_ACTOR)
     if removed:
@@ -180,7 +189,7 @@ async def delete_provider_legacy_copy(
     its ref and the retry is idempotent, since a 404 counts as removed. Leaving a copy would let the key
     resurrect through the fallback read (#10337).
     """
-    from services import slm_vault
+    slm_vault = _slm_vault()
     from user_management.services.vault_client import copy_id_or_none, delete_backend_copy, is_configured
 
     legacy_removed = bool(provider_dict.get(_SENSITIVE_FIELD))

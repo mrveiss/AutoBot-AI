@@ -31,7 +31,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 _BACKEND = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(_BACKEND / "tests"))
 from test_slm_vault_double import install as _install_slm_vault  # noqa: E402
 
 _TYPE_LLM = "llm-api-key"

@@ -47,7 +47,7 @@ from api.schemas_system import (
     SecretUpdateRequest,
 )
 from api.secrets_audit import audit_secret_op, remember_actor, secret_name_of
-from api.secrets_delete_outcome import checked_secret_name, error_for, outcome_for, record_delete_failure
+from api.secrets_delete_outcome import checked_secret_name, error_for, record_delete_failure
 from api.secrets_failure_log import describe_failure
 from api.secrets_ownership import stamp_owner
 from api.secrets_system_vault import create_system_vault_secret as _create_system_vault_secret
@@ -56,7 +56,7 @@ from api.secrets_system_vault import (
     list_system_vault_secrets,
     rotate_system_vault_secret,
 )
-from api.secrets_update_audit import attempted_secret_name
+from api.secrets_update_audit import attempted_secret_name, update_outcome_for
 from auth_middleware import check_admin_permission, get_auth_middleware
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_shared.auth import resolve_auth_type, validate_config_against_schema
@@ -922,6 +922,22 @@ async def get_secret(
         raise HTTPException(status_code=500, detail="Failed to get secret")
 
 
+async def _rotate_secret(secret_id: str, request: SecretUpdateRequest, chat_id, owner_id: str, headers) -> dict:
+    """Apply the update in the store that holds the secret and return its response data; 404 when none does."""
+    secret = await asyncio.to_thread(secrets_manager.update_secret, secret_id, request, chat_id=chat_id)
+    if secret:
+        return secret.model_dump(mode="json")  # one serialization for the cache, the file and every response (#19476)
+    if system_data := await rotate_system_vault_secret(secret_id, request, owner_id, headers):
+        return system_data  # #17099/#17731: a SYSTEM secret lives in the vault; rotate it there
+    if request.credentials:  # #16428: not a legacy secret; rotate it in ConnectorCredentialStore (#13632)
+        try:
+            await get_credential_store().rotate(secret_id, request.credentials, owner_id)
+        except LookupError:
+            raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])  # recorded as not_found by the route
+        return await _get_connector_bridged_secret(secret_id, owner_id)
+    raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])  # recorded as not_found by the route
+
+
 @router.put("/{secret_id}", response_model=DataResponse[SecretCreatedData])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -942,22 +958,7 @@ async def update_secret(
         if request.value or request.credentials:  # #20557: no credential is replaced without its record
             name = await attempted_secret_name(secret_id, request, chat_id, owner_id, secrets_manager.list_secrets)
             await audit_secret_op("UPDATE", secret_id, http_request, "attempted", phase="before_write", name=name)
-        secret = await asyncio.to_thread(secrets_manager.update_secret, secret_id, request, chat_id=chat_id)
-        if secret:
-            # One serialization for the cache, the file and every response (#19476)
-            secret_data = secret.model_dump(mode="json")
-        elif system_data := await rotate_system_vault_secret(secret_id, request, owner_id, http_request.headers):
-            # #17099/#17731: a SYSTEM secret lives in the vault; rotate it there.
-            secret_data = system_data
-        elif request.credentials:
-            # #16428: not a legacy secret; rotate it in ConnectorCredentialStore (#13632).
-            try:
-                await get_credential_store().rotate(secret_id, request.credentials, owner_id)
-            except LookupError:
-                raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])  # recorded as not_found below
-            secret_data = await _get_connector_bridged_secret(secret_id, owner_id)
-        else:
-            raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])  # recorded as not_found below
+        secret_data = await _rotate_secret(secret_id, request, chat_id, owner_id, http_request.headers)
         await audit_secret_op("UPDATE", secret_id, http_request, phase="completed", name=secret_name_of(secret_data))
         return JSONResponse(
             status_code=200,
@@ -974,8 +975,7 @@ async def update_secret(
         await audit_secret_op("UPDATE", secret_id, http_request, "failed", reason=type(e).__name__)
         raise HTTPException(status_code=400, detail=REFUSAL_TEXT[400])
     except HTTPException as exc:  # #22190: a refusal (the vault's, or a 404) leaves the attempt its outcome row
-        result, reason = outcome_for(exc)
-        await audit_secret_op("UPDATE", secret_id, http_request, result, reason=reason)
+        await audit_secret_op("UPDATE", secret_id, http_request, *update_outcome_for(exc))
         raise
     except Exception as e:
         await audit_secret_op("UPDATE", secret_id, http_request, "failed", reason=type(e).__name__)

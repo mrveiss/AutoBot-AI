@@ -10,8 +10,8 @@ module, replaces just those five and the audit writer, and returns a :class:`Dou
 back is what the vault would store (sealed JSON, by key name) and what it audited. Nothing here fakes the
 crypto, so a test that sets a key, rotates it and reads it back proves the envelope round trip.
 
-Shared by the per-surface tests (system secrets route, LLM keys, SSO secrets); ``tests/`` is added to
-``sys.path`` by each importing test file.
+Shared by the per-surface tests (system secrets route, LLM keys, SSO secrets); ``tests/`` is on
+``sys.path`` (pytest prepends the dir of ``tests/conftest.py``), so a test file imports this by name.
 """
 
 from __future__ import annotations

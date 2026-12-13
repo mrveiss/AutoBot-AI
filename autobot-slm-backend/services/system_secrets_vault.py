@@ -48,6 +48,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
+
+def _slm_vault():
+    """The SLM vault module, resolved at call time: one import for the whole module instead of one per function.
+
+    Kept out of the module header because ``services.slm_vault`` imports ``user_management.services`` (the cycle
+    ``api_key_service`` documents) and callers' tests replace ``services.slm_vault`` in ``sys.modules`` per test.
+    """
+    from services import slm_vault
+
+    return slm_vault
+
+
 #: Auth-bootstrap credential — gates access to the vault this module talks to.
 #: Migrating it would create a confused-deputy cycle; see module docstring.
 IRREDUCIBLE_KEYS: frozenset[str] = frozenset({"autobot_internal_api_key"})  # nosec B105  # key name, not a credential
@@ -135,8 +147,7 @@ async def _slm_vault_get(session: AsyncSession, key: str) -> str | None:
     """The key's value in the SLM's own vault, or ``None`` (not there, or the vault is not configured)."""
     if key in IRREDUCIBLE_KEYS:
         return None  # the auth-bootstrap key stays in system_secrets
-    from services import slm_vault
-
+    slm_vault = _slm_vault()
     if not await slm_vault.readable_or_refuse(session, key):  # raises when an entry exists the key cannot open
         return None
     return await slm_vault.get_secret(session, key)
@@ -189,8 +200,7 @@ async def _fallback_vault_read(key: str) -> str | None:
         # A copy that exists but cannot be read is a REFUSAL, never "not found": the caller must not treat
         # it as an absent secret and render it blank (#22630).
         logger.warning("system-secrets-vault: read failed (%s)", type(exc).__name__)
-        from services import slm_vault
-
+        slm_vault = _slm_vault()
         raise slm_vault.SlmVaultError(f"the fallback vault read failed ({type(exc).__name__})") from exc
 
 
@@ -224,8 +234,7 @@ async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None 
     """
     if not is_migratable(key) or key.startswith(_SSO_KEY_PREFIX):
         return False
-    from services import slm_vault
-
+    slm_vault = _slm_vault()
     if not slm_vault.root_key_usable():
         return False
     try:
@@ -240,8 +249,7 @@ async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None 
 
 async def _create_in_vault(session: AsyncSession, key: str, plaintext: str, actor: str | None) -> bool:
     """Create *key*'s vault entry from its legacy value, never replacing one: ``False`` when it already exists."""
-    from services import slm_vault
-
+    slm_vault = _slm_vault()
     secret_type, category = _vault_kind(key)
     try:
         await slm_vault.set_secret(
@@ -269,8 +277,7 @@ async def migrate_key_to_vault(session: AsyncSession, key: str, *, actor: str | 
     """
     if not is_migratable(key):
         return False
-    from services import slm_vault
-
+    slm_vault = _slm_vault()
     if not slm_vault.root_key_usable() or await slm_vault.has_secret(session, key):
         return False
     plaintext = await _legacy_get(session, key)
