@@ -36,21 +36,21 @@ from constants.threshold_constants import (
     TimingConstants,
 )
 from knowledge.search import map_kb_result_to_dict  # Issue #10740 shared mapper
-from llm_shared.torch_loader import lazy_torch
+from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
 from services.npu_worker_routing import npu_worker_urls, post_inference_with_failover
 
 if TYPE_CHECKING:
     import torch as _torch_type  # noqa: F401
     from PIL import Image as _pil_type  # noqa: F401
 
-# Import transformers models for multi-modal embeddings
-try:
-    import librosa
-    from transformers import CLIPModel, CLIPProcessor, Wav2Vec2Model, Wav2Vec2Processor
-
-    MULTIMODAL_MODELS_AVAILABLE = True
-except (ImportError, RuntimeError):
-    MULTIMODAL_MODELS_AVAILABLE = False
+# Multi-modal embedding models, resolved on first use: importing transformers here pulled torch in at
+# module import time (#22946), which is not hermetic and not lazy (#3016).
+librosa = LazyAttr("librosa")
+CLIPModel = LazyAttr("transformers", "CLIPModel")
+CLIPProcessor = LazyAttr("transformers", "CLIPProcessor")
+Wav2Vec2Model = LazyAttr("transformers", "Wav2Vec2Model")
+Wav2Vec2Processor = LazyAttr("transformers", "Wav2Vec2Processor")
+MULTIMODAL_MODELS_AVAILABLE = modules_available("transformers", "librosa")
 
 logger = get_llm_logger("ai_hardware_accelerator")
 

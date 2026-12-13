@@ -33,9 +33,10 @@ inputs:
 
   trusted:
     description: >-
-      'true' lets this run seal its virtualenvs into the self-hosted host cache (#22924). Pass `heavy_runner` from
-      ci.yml's `changes` job: the one trust expression that also routes a job onto the host, so no second copy of it
-      exists. Default 'false': a run that never reached the host by that routing publishes nothing.
+      'true' lets this run seal its virtualenvs into the self-hosted host cache (#22924). Pass the job's own route
+      entry (`matrix.pool`, #23081) from ci.yml's `changes` job `route` step: it comes from the one trust
+      expression that also routes a job onto the host, so no second copy of it exists. Default 'false': a job that
+      never reached the host by that routing publishes nothing.
     default: 'false'
   slm:
     description: >-
@@ -558,8 +559,8 @@ runs:
         fi
 
     - name: Publish the virtualenv to the host cache (self-hosted)
-      # Only a TRUSTED run seals a venv for later runs (#22912, #22924): `inputs.trusted` is the caller's
-      # `changes.outputs.heavy_runner`, the one trust expression (push to main, merge_group, or a same-repo
+      # Only a TRUSTED run seals a venv for later runs (#22912, #22924): `inputs.trusted` is the caller's route
+      # entry (#23081) from the route step's one trust expression (push to main, merge_group, or a same-repo
       # workflow_dispatch; never a pull_request or fork run). An untrusted run keeps its own build for its job.
       if: inputs.trusted == 'true' && steps.host-venv.outputs.hit == 'false'
       shell: bash
