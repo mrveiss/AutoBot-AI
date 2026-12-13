@@ -34,12 +34,17 @@ from autobot_shared.auth.jwt_core import hash_password, verify_password
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.user_management.audit_rows import audit_row
 from autobot_shared.user_management.base_service import BaseService, TenantContext
-from autobot_shared.user_management.email_normalization import normalize_email
+from autobot_shared.user_management.email_normalization import email_match_forms
 from autobot_shared.user_management.models.role import UserRole
 from autobot_shared.user_management.models.user import UserCore
 from autobot_shared.user_management.user_service_errors import DuplicateUserError
 
 logger = get_logger(__name__)
+
+
+def _email_matches(column: Any, email: str) -> Any:
+    """SQL predicate: *column* holds *email* in any form ``lower()`` can give it (see ``email_match_forms``, #23040)."""
+    return func.lower(column).in_(email_match_forms(email))
 
 
 class UserServiceBase(BaseService):
@@ -142,8 +147,8 @@ class UserServiceBase(BaseService):
         with none exact the row is None and the count is above one. Never an arbitrary pick.
         """
         column = getattr(self.user_model, field)
-        folded = normalize_email(value) if field == "email" else value.lower()
-        query = self._user_with_roles().where(func.lower(column) == folded)
+        matches_value = _email_matches(column, value) if field == "email" else func.lower(column) == value.lower()
+        query = self._user_with_roles().where(matches_value)
         matches = list((await self.session.execute(query)).scalars().all())
         if len(matches) <= 1:
             return (matches[0] if matches else None), len(matches)
@@ -201,7 +206,7 @@ class UserServiceBase(BaseService):
         result = await self.session.execute(
             select(user).where(
                 or_(
-                    func.lower(user.email) == normalize_email(email),
+                    _email_matches(user.email, email),
                     func.lower(user.username) == username.lower(),
                 )
             )
