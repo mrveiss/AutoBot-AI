@@ -11,7 +11,7 @@ endpoint (Graph ``sendMail``, Gmail ``messages().send``, SMTP ``sendmail`` / ``s
 or a Teams Graph chat/channel message post from a function with no governor verdict ahead of
 the send.
 
-The guard itself lives in ``email_egress_guard`` (its rules are documented there).
+The guard itself lives in ``testkit.email_egress_guard`` (its rules are documented there).
 """
 
 import ast
@@ -24,7 +24,7 @@ import pytest
 
 from autobot_shared.testfile_names import is_test_filename
 from services.gateway.egress_governor import EgressVerdict, mask_email
-from services.gateway.email_egress_guard import (
+from testkit.email_egress_guard import (
     governed_helper_names,
     ungoverned_email_sends,
 )
@@ -134,7 +134,7 @@ class TestGmailSeam:
         svc._service.users().messages().send.assert_called_once()
 
 
-_GUARD_RELPATH = "services/gateway/email_egress_guard.py"
+_GUARD_RELPATH = "testkit/email_egress_guard.py"
 _FORBIDDEN_IMPORTS = {"smtplib", "aiosmtplib", "httpx", "requests", "aiohttp"}
 _FORBIDDEN_CALLS = {"post", "send", "sendmail", "request"}
 
