@@ -11,7 +11,8 @@ from an SSOT module) but never assign it a value of its own: ``HIGH_RISK_INTENTS
 ``HIGH_RISK_COMMAND_TYPES`` is the one name the SSOT does not own (it holds the names; the enum lives in the voice
 package), so it is guarded everywhere except its single derivation in ``voice_processing/constants.py``. Sources are parsed with ``ast``, not imported, so the guard does not execute the code it reads.
 
-What it cannot see: a constant defined under a different name, or defined inside a function or class body.
+What it cannot see: a constant defined under a different name, or defined inside a function or class body. It does
+see module-level control flow (if/try/with/for/while) and ends an alias's SSOT provenance when it is rebound.
 """
 
 from __future__ import annotations
@@ -74,28 +75,48 @@ def _owned_names() -> set[str]:
     return (owned | set(_DERIVED_HOMES)) & _VOICE_NAMES
 
 
-def _ssot_imports(tree: ast.Module) -> set[str]:
-    """Names the module imports from an SSOT module (``autobot_shared.ssot*``)."""
-    return {
-        a.asname or a.name
-        for n in tree.body
-        if isinstance(n, ast.ImportFrom) and (n.module or "").startswith(_SSOT_MODULE_PREFIX)
-        for a in n.names
-    }
+def _module_level_statements(body: list[ast.stmt]):
+    """Statements that run at import, in source order: descends into if/try/with/for/while, never def/class bodies."""
+    for node in body:
+        yield node
+        if isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try)):
+            yield from _module_level_statements(node.body)
+            yield from _module_level_statements(getattr(node, "orelse", []))
+            for handler in getattr(node, "handlers", []):
+                yield from _module_level_statements(handler.body)
+            yield from _module_level_statements(getattr(node, "finalbody", []))
+
+
+def _rebound_names(node: ast.stmt) -> set[str]:
+    """Names a statement binds, which ends any SSOT provenance they held."""
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return {(a.asname or a.name).split(".")[0] for a in node.names}
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return {node.name}
+    if isinstance(node, ast.Assign):
+        return {t.id for t in node.targets if isinstance(t, ast.Name)}
+    if isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name):
+        return {node.target.id}
+    return set()
 
 
 def _shadowing_definitions(source: str, owned: set[str]) -> list[str]:
-    """Owned names the source defines itself: an assignment whose value is not a bare name imported from the SSOT."""
+    """Owned names the source defines itself: an assignment whose value is not a bare name still imported from the SSOT.
+
+    Bindings are tracked in source order, so an imported alias that is rebound locally loses its SSOT provenance.
+    """
     found: list[str] = []
-    tree = ast.parse(source)
-    imported = _ssot_imports(tree)
-    for node in tree.body:
+    imported: set[str] = set()
+    for node in _module_level_statements(ast.parse(source).body):
+        bound = _rebound_names(node)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in owned:
             found.append(node.name)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and bound:
             is_alias = isinstance(node.value, ast.Name) and node.value.id in imported
-            found.extend(t.id for t in targets if isinstance(t, ast.Name) and t.id in owned and not is_alias)
+            found.extend(sorted(n for n in bound if n in owned and not is_alias))
+        imported -= bound
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(_SSOT_MODULE_PREFIX):
+            imported |= bound
     return found
 
 
@@ -143,3 +164,26 @@ def test_contrast_a_bare_name_that_is_not_an_ssot_import_is_still_a_placeholder(
     local = "from voice_processing.local import _EMPTY\nHIGH_RISK_INTENTS = _EMPTY\n"
     assert _shadowing_definitions(local, owned) == ["HIGH_RISK_INTENTS"]
     assert _shadowing_definitions("HIGH_RISK_COMMAND_TYPES = frozenset()\n", owned) == ["HIGH_RISK_COMMAND_TYPES"]
+
+
+def test_contrast_module_level_control_flow_is_scanned_but_function_and_class_bodies_are_not():
+    owned = {"HIGH_RISK_INTENTS", "NUMBER_RE"}
+    assert _shadowing_definitions("if True:\n    HIGH_RISK_INTENTS = []\n", owned) == ["HIGH_RISK_INTENTS"]
+    assert _shadowing_definitions("try:\n    pass\nexcept ImportError:\n    NUMBER_RE = None\n", owned) == ["NUMBER_RE"]
+    cond_reexport = "from autobot_shared.ssot_constants import NUMBER_RE as _N\nif True:\n    NUMBER_RE = _N\n"
+    assert _shadowing_definitions(cond_reexport, owned) == []
+    assert _shadowing_definitions("def f():\n    NUMBER_RE = None\nclass C:\n    NUMBER_RE = None\n", owned) == []
+
+
+def test_contrast_a_bare_annotation_is_not_a_definition_but_an_annotated_value_is():
+    owned = {"NUMBER_RE"}
+    imp = "from autobot_shared.ssot_constants import NUMBER_RE\n"
+    assert _shadowing_definitions(imp + "NUMBER_RE: object\n", owned) == []
+    assert _shadowing_definitions(imp + "NUMBER_RE: object = None\n", owned) == ["NUMBER_RE"]
+
+
+def test_contrast_a_rebound_alias_loses_its_ssot_provenance():
+    owned = {"NUMBER_RE"}
+    imp = "from autobot_shared.ssot_constants import NUMBER_RE as _N\n"
+    assert _shadowing_definitions(imp + "_N = None\nNUMBER_RE = _N\n", owned) == ["NUMBER_RE"]
+    assert _shadowing_definitions(imp + "NUMBER_RE = _N\n", owned) == []
