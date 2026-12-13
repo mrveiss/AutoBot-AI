@@ -80,23 +80,29 @@ def _source_id_for(path_or_url: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+async def _measure_source_peak_rms(audio_path: str) -> float:
+    """Read, decode and measure the file; every blocking step runs off the event loop (#20604)."""
+
+    def _read() -> bytes:
+        with open(audio_path, "rb") as fh:
+            return fh.read()
+
+    samples = await decode_audio_bytes_async(await asyncio.to_thread(_read))
+    return await asyncio.to_thread(peak_window_rms, samples, STT_SAMPLE_RATE)
+
+
 async def _source_peak_rms(audio_path: str, timeout: float) -> float | None:
-    """Peak short-window RMS of the source audio, or None when it cannot be decoded (#20604).
+    """Peak short-window RMS of the source audio, or None when it cannot be measured in time (#20604).
 
     The pipeline returns text only (no ``no_speech_prob``, no detected language), so the acoustic
     silence gate of ``is_silence_hallucination`` needs the energy measured from the file, with the
-    same ``peak_window_rms`` the live voice paths use.
+    same ``peak_window_rms`` the live voice paths use. The whole measurement (read, decode, RMS) is
+    bounded by ``timeout``; on timeout or failure the phrase gates alone remain.
     """
     try:
-
-        def _read() -> bytes:
-            with open(audio_path, "rb") as fh:
-                return fh.read()
-
-        samples = await decode_audio_bytes_async(await asyncio.wait_for(asyncio.to_thread(_read), timeout))
-        return peak_window_rms(samples, STT_SAMPLE_RATE)
+        return await asyncio.wait_for(_measure_source_peak_rms(audio_path), timeout)
     except Exception as exc:
-        logger.warning("Could not measure source audio energy for %s: %s", audio_path, exc)
+        logger.warning("Could not measure source audio energy for %s: %s", audio_path, exc or type(exc).__name__)
         return None
 
 

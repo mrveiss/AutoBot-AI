@@ -10,6 +10,8 @@ now use the pinned pipeline in ``media.audio.pipeline``, shared with
 ``aiohttp.ClientSession._request``, the single point every aiohttp call passes.
 """
 
+import asyncio
+import time
 import wave
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,7 +19,7 @@ import aiohttp
 import numpy as np
 import pytest
 
-from knowledge.connectors.audio_connector import AudioConnector
+from knowledge.connectors.audio_connector import AudioConnector, _source_peak_rms
 from knowledge.connectors.models import ConnectorConfig
 from media.audio.pipeline import WhisperTranscription
 from services.npu_client import NPUClient
@@ -146,3 +148,27 @@ async def test_connector_forwards_the_path_language_and_timeout_to_the_pipeline(
     with patch("media.audio.pipeline.transcribe_file", transcribe):
         assert await connector._run_transcription("/tmp/a.wav") == _TEXT
     transcribe.assert_awaited_once_with("/tmp/a.wav", language="en", timeout=connector._npu_timeout)
+
+
+@pytest.mark.asyncio
+async def test_a_slow_energy_measurement_times_out_to_none_without_blocking_the_loop(tmp_path):
+    """#20604: the RMS pass runs off the loop inside the connector timeout; on timeout the phrase gates remain."""
+    path = _wav(tmp_path / "long.wav", 0.5)
+    ticks: list[float] = []
+
+    async def _heartbeat():
+        while True:
+            ticks.append(time.monotonic())
+            await asyncio.sleep(0.01)
+
+    beat = asyncio.create_task(_heartbeat())
+    with (
+        patch("knowledge.connectors.audio_connector.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
+        patch("knowledge.connectors.audio_connector.peak_window_rms", lambda *_: time.sleep(0.5)),
+    ):
+        started = time.monotonic()
+        assert await _source_peak_rms(path, 0.05) is None
+        elapsed = time.monotonic() - started
+    beat.cancel()
+    assert elapsed < 0.4  # returned at the timeout, not after the 0.5s measurement
+    assert len(ticks) >= 3  # the loop kept running while the measurement was in flight
