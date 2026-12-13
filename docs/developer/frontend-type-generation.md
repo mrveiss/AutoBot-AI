@@ -66,7 +66,7 @@ npm run gen:types           # runs gen:types:openapi first (a fresh schema, neve
 live server serves. `scripts/audit_api_wiring.py` is the one dumper (the SLM app has its own,
 `autobot-slm-backend/scripts/dump_openapi.py`); there is no second one, and CI no longer carries an inline
 python step. The backend must import in the environment you run it in (the repo's Python test environment
-does). `openapi.json` is git-ignored for the main app: regenerate, never commit it.
+does). `openapi.json` is git-ignored for both apps (the SLM one since #22745): regenerate, never commit it.
 
 This overwrites `src/types/generated/api.ts` in place. Commit the result
 together with the backend change that motivated regeneration.

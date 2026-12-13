@@ -40,7 +40,16 @@ concurrency:
 jobs:
   repin:
     name: Re-pin stale reach floors
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: write
@@ -51,6 +60,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2  # the guards the script imports read the base commit (HEAD^1)
+      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
 
       - uses: ./.github/actions/setup-python-suite
 
@@ -104,14 +114,20 @@ jobs:
           fi
           SHORT_SHA="$(git rev-parse --short=10 HEAD)"
           REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          BOT_EMAIL="github-actions[bot]@users.noreply.github.com"
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.email "${BOT_EMAIL}"
           git checkout -B "$BRANCH"
           git add repo_tests
           git commit -m "ci(guards): re-pin the reach floors main has outgrown (#22110)"
-          # The bot branch is regenerated from main every time and overwritten BY DESIGN: nobody commits
-          # to it by hand, so a human push here is replaced on the next run.
+          # The bot branch is regenerated from main, but never over a hand commit (#22910): a person's
+          # completion of this PR was destroyed once by a plain force-push. The guard exits 3 when the remote
+          # head holds a commit the bot did not author; then nothing is pushed and the open PR stays as it is.
           REMOTE_HEAD="$(git ls-remote "${REMOTE}" "refs/heads/${BRANCH}" | cut -f1)"
+          guard=0
+          bash scripts/ci/bot_branch_guard.sh "$BRANCH" "$BOT_EMAIL" "$REMOTE_HEAD" "github-actions[bot]" || guard=$?
+          if [ "$guard" = 3 ]; then exit 0; fi
+          [ "$guard" = 0 ] || exit "$guard"
           git push --force-with-lease="${BRANCH}:${REMOTE_HEAD}" "${REMOTE}" "$BRANCH"
 
           # --state open: a MERGED earlier PR for this branch name must not stop a new one.

@@ -4,6 +4,8 @@
 
 PR bodies use `Refs #N`, never `Closes/Fixes/Resolves` (auto-close fires at merge, before any closure comment exists); close as a separate step after each AC is ticked with code evidence from origin/main ([OWNER_RULES.md](OWNER_RULES.md) row 35).
 
+A PR opened before row 35 can still carry `Closes #N` and auto-close an issue at merge. Whoever merges it checks every issue the merge closed, then either ticks each AC with code evidence and posts the closure comment, or reopens the issue; no hook does this after merge (`pipeline-scripts/check-issue-close-refs.sh` runs before a close only) (#22900).
+
 ## The Three Mechanical Gates (#11599 — post-mortem of #6828/#8082)
 
 These compare the delivery against the ORIGINAL ISSUE BODY — implementation health (tests pass, modules have callers) is necessary but not sufficient.
