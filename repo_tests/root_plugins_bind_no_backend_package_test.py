@@ -23,6 +23,8 @@ import sys
 
 from repo_tests._paths import repo_root
 
+from tools.lint import _parse_cache as parse_cache
+
 REPO_ROOT = repo_root()
 ROOT_CONFTEST = REPO_ROOT / "conftest.py"
 PYTEST_INI = REPO_ROOT / "pytest.ini"
@@ -48,7 +50,7 @@ print(json.dumps(found))
 
 def _plugin_names() -> list[str]:
     """The string items of the root conftest's module-level ``pytest_plugins`` list."""
-    tree = ast.parse(ROOT_CONFTEST.read_text(encoding="utf-8"))
+    tree = parse_cache.parse(ROOT_CONFTEST.read_text(encoding="utf-8"), str(ROOT_CONFTEST))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "pytest_plugins" for t in node.targets):
             return _literal_names(node.value.elts)
