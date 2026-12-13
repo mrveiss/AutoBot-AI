@@ -101,7 +101,7 @@ async def test_a_row_removed_from_the_vault_returns_to_the_env_fallback(monkeypa
 
 def test_a_capture_clears_the_refusal() -> None:
     pkv._unreadable_keys.add(_NAME)
-    pkv._refresh_hydrated_key(_NAME, _VAULT_VALUE)
+    pkv.refresh_hydrated_key(_NAME, _VAULT_VALUE)
     assert pkv.resolve_provider_key(_NAME, _ENV_VALUE) == _VAULT_VALUE
 
 

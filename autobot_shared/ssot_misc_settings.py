@@ -1,0 +1,17 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The settings groups split out of ``ssot_config.MiscConfig``, joined into one base.
+
+``ssot_config.py`` is over the file-size ceiling and may not grow, so ``MiscConfig`` inherits this one base
+instead of importing each group (#18057, #21685, #22425). Add the next split-out group here.
+"""
+
+from autobot_shared.ssot_codebase_index import CodebaseIndexSettings
+from autobot_shared.ssot_slm_admin import SlmAdminSettings
+from autobot_shared.ssot_tracing_settings import TracingSettings
+
+
+class MiscSplitSettings(CodebaseIndexSettings, TracingSettings, SlmAdminSettings):
+    """The ``config.misc`` fields defined outside ``ssot_config.py``."""

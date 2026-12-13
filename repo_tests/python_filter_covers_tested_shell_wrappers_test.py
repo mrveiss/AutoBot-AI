@@ -189,7 +189,7 @@ def test_the_source_extractor_reads_both_spellings():
     expected = {
         "check-pre-commit-hook-pr.sh": {"scripts/lib/git-scope.sh"},
         "check_baseline_no_growth.sh": {"scripts/lib/git-scope.sh", "scripts/lib/hardcoded-value-rules.sh"},
-        "detect-hardcoded-values.sh": {"scripts/lib/hardcoded-value-rules.sh"},
+        "detect-hardcoded-values.sh": {"scripts/lib/hardcoded-value-rules.sh", "scripts/lib/hardcoded-value-prune.sh"},
         "pr-queue-open-list.sh": {"scripts/lib/retry.sh"},
     }
     for name, want in expected.items():

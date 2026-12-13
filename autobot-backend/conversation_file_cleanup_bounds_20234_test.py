@@ -27,8 +27,9 @@ from models.approval import (
     ApprovalComment,
     TaskApprovalLink,
 )
-from services import approval_execution, conversation_file_cleanup_action, conversation_file_cleanup_proposals
+from services import conversation_file_cleanup_action, conversation_file_cleanup_proposals
 from services.approval_gate_service import ApprovalGateService
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 
 pytestmark = pytest.mark.asyncio
 
@@ -63,12 +64,8 @@ async def engine(tmp_path):
 
 
 @pytest.fixture
-def gate(monkeypatch, manager):
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", AsyncMock())
-    monkeypatch.setattr(conversation_file_cleanup_action, "audit_log", AsyncMock(return_value=True))
-    monkeypatch.setattr(approval_execution, "audit_log", AsyncMock(return_value=True))
+def gate(approval_chain, monkeypatch, manager):  # noqa: F811
+    approval_chain.capture_audit("services.conversation_file_cleanup_action.audit_log")
     monkeypatch.setattr("conversation_file_manager.get_conversation_file_manager", AsyncMock(return_value=manager))
     conversation_file_cleanup_action.register_conversation_file_cleanup_action()
 

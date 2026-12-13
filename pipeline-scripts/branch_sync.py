@@ -116,6 +116,10 @@ class Git:
         count = self.out("rev-list", "--count", f"origin/{branch}..origin/{base}")
         return int(count) if count and count.isdigit() else None
 
+    def contains(self, ancestor: str, tip: str) -> bool:
+        """Whether ``ancestor`` is in ``tip``'s history; an unknown commit answers False (#23045)."""
+        return self.out("merge-base", "--is-ancestor", ancestor, tip) is not None
+
     def checkout(self, branch: str) -> bool:
         return self._run(["checkout", "--quiet", "-B", WORK_BRANCH, f"origin/{branch}"])[0] == 0
 
@@ -198,6 +202,12 @@ class SyncApi:
         body = self._expect((200,), "GET", path)
         return body.get("workflow_runs", []) if isinstance(body, dict) else []
 
+    def stack_runs(self) -> List[Dict[str, Any]]:
+        """The newest dispatched ci.yml runs; the core keeps those on ``stack/*`` branches (#23045)."""
+        workflow = f"/repos/{self.repo}/actions/workflows/{core.CI_WORKFLOW_FILE}"
+        body = self._expect((200,), "GET", f"{workflow}/runs?event=workflow_dispatch&per_page={PAGE_SIZE}")
+        return body.get("workflow_runs", []) if isinstance(body, dict) else []
+
     def _expect(self, ok: Sequence[int], method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
         status, body = self.call(method, path, payload)
         if status not in ok:
@@ -238,6 +248,7 @@ class Syncer:
 
     def __init__(self, git: Git, gh: SyncApi, base: str = "main", dry_run: bool = False) -> None:
         self.git, self.gh, self.base, self.dry_run = git, gh, base, dry_run
+        self._stack_runs: Optional[List[Dict[str, Any]]] = None  # listed once per sync run, on first need
 
     def flag(self, target: core.SyncTarget, outcome: str, body: str) -> None:
         """One label and one marker-deduped comment; a PR-less branch is reported only."""
@@ -285,10 +296,19 @@ class Syncer:
         if behind == 0:
             self.clear(target)
             return core.CURRENT, "already up to date", local
-        held = core.ci_hold_reason(self.gh.ci_runs(target.head_sha)) if target.pr and target.head_sha else ""
+        held = self.held_by_ci(target.head_sha) if target.pr and target.head_sha else ""
         if held:
             return core.CI_HELD, f"{behind} behind, not synced: {held}", local
         return None, f"{behind} behind", local
+
+    def held_by_ci(self, head: str) -> str:
+        """A running or green ci.yml run at the head (#22884), else one in a stack that contains it (#23045)."""
+        held = core.ci_hold_reason(self.gh.ci_runs(head))
+        if held:
+            return held
+        if self._stack_runs is None:
+            self._stack_runs = self.gh.stack_runs()
+        return core.stack_hold_reason(self._stack_runs, lambda tip: self.git.contains(head, tip))
 
     def merge(self, target: core.SyncTarget, local: str) -> Tuple[str, str]:
         if not self.git.checkout(target.branch):
