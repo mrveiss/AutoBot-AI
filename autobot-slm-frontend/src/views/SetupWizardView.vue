@@ -353,9 +353,10 @@
             <input
               v-model="secretValues.hf_token"
               type="password"
-              :placeholder="$t('setupWizardView.hf')"
+              :placeholder="$t(hfPlaceholderKey)"
               class="full-width"
             />
+            <p v-if="secretIsSet.hf_token" class="secret-desc">{{ $t('setupWizardView.keyAlreadySetHint') }}</p>
           </div>
         </div>
 
@@ -367,7 +368,7 @@
           {{ savingSecrets ? $t('setupWizardView.saving') : $t('setupWizardView.saveAPIKeys') }}
         </BaseButton>
         <BaseButton @click="completeStep('configure_secrets')">
-          {{ Object.values(secretValues).some(v => v) ? 'Continue' : 'Skip' }}
+          {{ $t(secretsStepLabelKey) }}
         </BaseButton>
       </div>
 
@@ -508,6 +509,7 @@ import { useSlmApi } from '@/composables/useSlmApi'
 import { useProvisionStore } from '@/stores/provision'
 import type { NodeRole } from '@/types/slm'
 import { useToast } from '@/composables/useToast'
+import { useWizardSecretStatus } from '@/composables/useWizardSecretStatus'
 import { useI18n } from 'vue-i18n'
 import { PollingPausedAlert, BaseButton, createLogger } from '@autobot/ui'
 
@@ -522,7 +524,7 @@ const {
   enrollNode,
   updateNodeRoles,
   upsertSecret,
-  getSecretValue,
+  listSecrets,
   getWizardStatus,
   completeWizardStep,
   skipWizardSetup,
@@ -741,23 +743,21 @@ const secretValues = ref<Record<string, string>>({ hf_token: '' })
 const savingSecrets = ref(false)
 const secretsSaved = ref(false)
 
-async function loadExistingSecrets() {
-  for (const key of Object.keys(secretValues.value)) {
-    const val = await getSecretValue(key)
-    if (val) secretValues.value[key] = val
-  }
-}
+// #23103: set/unset status only; the plaintext value is never fetched on load.
+const { secretIsSet, loadSecretStatus, hfPlaceholderKey, secretsStepLabelKey, refreshAfterSave, snapshotValues } =
+  useWizardSecretStatus(listSecrets, ['hf_token'], secretValues)
 
 async function saveSecrets() {
   savingSecrets.value = true
   secretsSaved.value = false
   try {
-    for (const [key, value] of Object.entries(secretValues.value)) {
+    for (const [key, value] of Object.entries(snapshotValues())) {
       if (value.trim()) {
         await upsertSecret(key, value.trim(), 'api_key', 'Set via setup wizard')
       }
     }
     secretsSaved.value = true
+    await refreshAfterSave()
   } catch (err) {
     logger.error('Failed to save secrets:', err)
     showToast(t('setupWizardView.failedToSaveKeys'), 'error')
@@ -1102,7 +1102,7 @@ onMounted(async () => {
   await loadWizardStatus()
   await loadNodes()
   await loadRoles()
-  await loadExistingSecrets()
+  await loadSecretStatus()
   // #7096: pick up any in-flight or recently-finished provision state
   // so the user sees live progress even after navigating away and back.
   await provisionStore.restoreFromBackend()
