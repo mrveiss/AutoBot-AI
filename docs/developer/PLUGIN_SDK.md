@@ -109,7 +109,7 @@ Optional lifecycle methods:
 
 - `async def enable()` - Called when plugin enabled
 - `async def disable()` - Called when plugin disabled
-- `async def reload()` - Hot-reload (default: shutdown + initialize)
+- `async def reload()` - Re-initialise state in place (default: shutdown + initialize); changed code needs a restart
 
 ### PluginManifest
 
@@ -276,7 +276,7 @@ Configuration is persisted in Redis at `plugin:config:{plugin_name}`.
 | `/api/plugins/discover` | GET | Discover available plugins |
 | `/api/plugins/{name}/load` | POST | Load plugin |
 | `/api/plugins/{name}/unload` | POST | Unload plugin |
-| `/api/plugins/{name}/reload` | POST | Reload plugin |
+| `/api/plugins/{name}/reload` | POST | Schedule a backend restart so the plugin loads its current code |
 | `/api/plugins/{name}/enable` | POST | Enable plugin |
 | `/api/plugins/{name}/disable` | POST | Disable plugin |
 | `/api/plugins/{name}` | GET | Get plugin info |
@@ -431,15 +431,16 @@ hook_registry.register_hook(
 await hook_registry.call_hook("my_plugin:custom_event", data="foo")
 ```
 
-### Hot Reload Development
+### Picking up changed plugin code
 
-Enable hot reload for faster development:
+A module never executes twice in one process, so a plugin's changed code is not re-imported in place (#22946).
+Reloading asks the builtin updater for a backend restart, so every worker loads the plugin once:
 
 ```bash
 # Make changes to plugin code
 vim plugins/my-plugin/main.py
 
-# Reload without restart
+# Schedule the restart; the response is {"status": "accepted", ...}
 curl -X POST http://localhost:8001/api/plugins/my-plugin/reload
 ```
 

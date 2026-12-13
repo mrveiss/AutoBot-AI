@@ -16,9 +16,15 @@ from typing import List, Optional
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.logging_manager import get_logger
 from media.audio.decode import decode_audio_bytes
-from media.audio.pipeline import WhisperTranscription, get_whisper_pipeline, transcribe_path, whisper_loadable
+from media.audio.pipeline import (
+    WhisperTranscription,
+    get_whisper_pipeline,
+    transcribe_path,
+    whisper_dependency_failed,
+    whisper_loadable,
+)
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
-from voice_processing.providers import SpeechProvider, TranscriptSegment
+from voice_processing.providers import ProviderUnavailable, SpeechProvider, TranscriptSegment
 from voice_processing.providers.generic_provider import GENERIC_LANGUAGES
 
 logger = get_logger(__name__)
@@ -76,6 +82,8 @@ class WhisperProvider(SpeechProvider):
     def _transcribe_blocking(self, audio_path: str, language: str) -> List[TranscriptSegment]:
         """Load (first use) and run Whisper with ``return_timestamps=True`` (any length)."""
         pipe = get_whisper_pipeline()
+        if pipe is None and whisper_dependency_failed():
+            raise ProviderUnavailable("Whisper's transformers dependency failed to import")
         if pipe is None:
             raise WhisperUnavailableError("Whisper pipeline could not be loaded")
         result = transcribe_path(pipe, audio_path, language=language, timestamps=True)

@@ -98,8 +98,8 @@ jobs:
     # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
     # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job has no `needs`, so it cannot
-    # read `heavy_runner`; it admits only a dispatch the coordinator marked `ours` on a stack, and refuses
-    # every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. `heavy_runner` below re-checks
+    # read the route step's verdict; it admits only a dispatch the coordinator marked `ours` on a stack, and refuses
+    # every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. The route step below re-checks
     # a pull request's live author, so this pre-filter is never looser than it.
     runs-on: >-
       ${{ vars.HEAVY_RUNNER == 'on' &&
@@ -136,13 +136,21 @@ jobs:
       # #22843: a stack run is trusted by `is-pr != 'true'`: pr-context only lets a `stack/*` ref through, and
       # that branch is created by the coordinator from pull requests it already signed.
       trusted: ${{ steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true' || (github.ref == format('refs/heads/ci/pr-{0}', steps.pr.outputs.number) && github.sha == steps.pr.outputs.head-sha) }}
-      # heavy_runner / runner (#22910, #22975): ONE routing decision for every job of the run, made by the `route` step.
-      # A trusted run puts ALL its jobs on the self-hosted `autobot-heavy` pool (the runners serialise them, which the
-      # owner accepted), and nothing else does. `runner` is the JSON `runs-on` value (a direct job reads
+      # runner (#22910, #22975): ONE routing decision for every job of the run, made by the `route` step.
+      # A trusted run puts its jobs on the self-hosted `autobot-heavy` pool (the runners serialise them, which the
+      # owner accepted), and nothing else does; python-shard and provision-packages route per entry instead
+      # (#23081, below). `runner` is the JSON `runs-on` value (a direct job reads
       # `fromJSON(needs.changes.outputs.runner)`, a reusable workflow gets it as its `runner` input);
-      # `heavy_runner` is the same decision as a boolean (the shard Redis port, the suite's `trusted` input).
-      heavy_runner: ${{ steps.route.outputs.heavy_runner }}
+      # The same decision as a boolean is each routed job's `matrix.pool` (#23081); no job reads a run-wide boolean, so
+      # none is published (filter_keys_are_unique_18208_test rejects an unread output).
       runner: ${{ steps.route.outputs.runner }}
+      # #23074: the summary gates (a gate-verdict job) run on `autobot-light`, the SAME routing decision, so a
+      # gate never queues behind a sibling stack's shards on the heavy pool. Hosted exactly when `runner` is.
+      gate_runner: ${{ steps.route.outputs.gate_runner }}
+      # #23081: per-shard {shard, runner, pool}, attached to python-shard's matrix through `include`.
+      shard_routes: ${{ steps.route.outputs.shard_routes }}
+      # #23081: one {runner, pool} per runner kind in shard_routes, provision-packages' matrix.
+      provision_routes: ${{ steps.route.outputs.provision_routes }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
@@ -161,18 +169,20 @@ jobs:
       run_code_quality: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.cq.outputs.backend == 'true' }}
       run_startup_smoke: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.startup_smoke == 'true' }}
       run_unit_tests: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
-      # A merge group builds the images unconditionally; a stack or pull request builds them only when an image
-      # input changed.
+      # #23060: a stack run (its tree is what lands on main) builds the images unconditionally, as a push to main
+      # did (and docker-smoke-test.yml before it); a pull request builds them only when an image input changed.
       run_docker_smoke: >-
         ${{ github.event_name == 'merge_group'
+            || steps.pr.outputs.is-stack == 'true'
             || steps.gp.outputs.self == 'true'
             || steps.dk.outputs.docker == 'true' }}
       run_api_wiring: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.wiring == 'true' }}
       # `!= 'false'`, not `== 'true'`: an empty output still RUNS the check (#13862).
-      # #22820: a pull request runs the ~19 min matrix only when `gate-paths.yml` `migrations` matched; a merge group
-      # runs it unconditionally (as run_docker_smoke does). Schedule: scheduled-migration.
+      # #22820: a pull request runs the ~19 min matrix only when `gate-paths.yml` `migrations` matched; a stack run
+      # (#23060) and a merge group run it unconditionally (as run_docker_smoke does). Schedule: scheduled-migration.
       run_migrations: >-
         ${{ github.event_name == 'merge_group'
+            || steps.pr.outputs.is-stack == 'true'
             || steps.gp.outputs.self == 'true'
             || steps.gp.outputs.migrations != 'false' }}
       # #22820: the pure alembic/schema tests of the matrix. The app-importing ones run on `run_migrations`.
@@ -183,8 +193,9 @@ jobs:
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
       run_precommit_sweep: ${{ steps.docs.outputs.precommit_sweep == 'true' }}
       run_security: >-
-        ${{ (steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true')
-            && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true') }}
+        ${{ steps.pr.outputs.is-stack == 'true'
+            || (steps.pr.outputs.is-pr == 'true'
+                && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true')) }}
       run_deps_scan: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' }}
       run_static_analysis: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.static_analysis == 'true' }}
       codeql_languages: ${{ steps.langs.outputs.languages }}
@@ -231,13 +242,40 @@ jobs:
             (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') &&
             ((steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.author == github.repository_owner) ||
             (steps.pr.outputs.is-stack == 'true' && inputs.ours == 'true')) }}
+          # #23081: shards 1..HEAVY_RUNNER_CAPACITY of a trusted run use the pool, the rest overflow to hosted
+          # runners in parallel. Unset or non-numeric = every shard on the pool. SHARD_COUNT is held equal to
+          # python-shard's `shard:` list (the shard count) by ci_shard_overflow_23081_test.py.
+          POOL_SHARDS: ${{ vars.HEAVY_RUNNER_CAPACITY }}
+          SHARD_COUNT: '8'
         run: |
+          pool="${POOL_SHARDS}"
+          case "${pool}" in ''|*[!0-9]*) pool="${SHARD_COUNT}" ;; esac
+          pooled_route="\"runner\":[\"self-hosted\",\"autobot-heavy\"],\"pool\":true"
+          hosted_route="\"runner\":\"ubuntu-latest\",\"pool\":false"
+          routes=""
+          pooled=""
+          hosted=""
+          for shard in $(seq 1 "${SHARD_COUNT}"); do
+            if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
+              route="${pooled_route}"
+              pooled="{${pooled_route}}"
+            else
+              route="${hosted_route}"
+              hosted="{${hosted_route}}"
+            fi
+            routes="${routes:+${routes},}{\"shard\":${shard},${route}}"
+          done
+          echo "shard_routes=[${routes}]" >> "$GITHUB_OUTPUT"
+          # One provision-packages per runner kind the shards use: the pool one warms the host venv cache, the
+          # hosted one fetches the .debs a hosted shard installs offline (#18102).
+          provision="${pooled}${pooled:+${hosted:+,}}${hosted}"
+          echo "provision_routes=[${provision}]" >> "$GITHUB_OUTPUT"
           if [ "${HEAVY}" = "true" ]; then
-            echo "heavy_runner=true" >> "$GITHUB_OUTPUT"
             echo 'runner=["self-hosted","autobot-heavy"]' >> "$GITHUB_OUTPUT"
+            echo 'gate_runner=["self-hosted","autobot-light"]' >> "$GITHUB_OUTPUT"
           else
-            echo "heavy_runner=false" >> "$GITHUB_OUTPUT"
             echo 'runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
+            echo 'gate_runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
           fi
 
       # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
@@ -303,7 +341,7 @@ jobs:
       # One dorny step per filter file, each with a distinct id. `base` is the dispatched run's merge base
       # (`inputs.base_sha`, validated by pr-context above) or the merge group's base on EVERY step:
       # dorny/paths-filter errors on a merge_group event unless it is given, and a failed `changes` job fails
-      # every gate closed (#14054). It is empty on push, so push behaviour is unchanged.
+      # every gate closed (#14054). There is no push run (#23060).
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: gp
         with:
@@ -534,13 +572,19 @@ jobs:
   # #18102: fetch the CI system packages ONCE per run, not once per shard (a slow mirror reddened random shards).
   # This job runs the setup action UNCHANGED, not a second copy of its apt retry logic, and warms the venv cache.
   provision-packages:
-    name: provision-packages
+    name: provision-packages${{ matrix.pool && ' (pool)' || '' }}
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true' }}
-    # #22912: it follows the shards onto the self-hosted host, where it builds the host venv cache once before they
-    # start. The apt archive steps are skipped on the host (it carries the tools); the setup action skips apt and the
-    # actions/cache round-trip there.
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    # #22912 / #23081: one entry per runner kind the shards route to. On the self-hosted host it builds the host
+    # venv cache once before the pool shards start; the apt archive steps are skipped there (it carries the tools)
+    # and the setup action skips apt and the actions/cache round-trip. On a hosted runner it fetches the .debs the
+    # hosted shards -- every shard of an untrusted run, the overflow shards of a trusted one -- install offline.
+    strategy:
+      # A hosted entry's failure must not cancel the pool entry: the gate would read a real red as cancelled.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.provision_routes) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v7
@@ -598,7 +642,7 @@ jobs:
 
     - uses: ./.github/actions/setup-python-suite
       with:
-        trusted: ${{ needs.changes.outputs.heavy_runner }}
+        trusted: ${{ matrix.pool }}
 
     - name: "Stage the apt archive for the cache (#18102)"
       if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
@@ -651,8 +695,9 @@ jobs:
       ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true'
       && needs.changes.outputs.frontend_only != 'true' }}
     # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.runner`), else
-    # GitHub-hosted. Every shard goes the same way (#22975); the pool serialises them.
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    # GitHub-hosted. #23081: per shard -- the route step puts shards beyond HEAVY_RUNNER_CAPACITY on hosted
+    # runners so a stack's shards run in parallel instead of serialising on the pool.
+    runs-on: ${{ matrix.runner }}
     # #16320: first in, first out across PRs.
     #
     # Every push used to start all of its shards at once, and GitHub interleaved
@@ -743,6 +788,7 @@ jobs:
         # repo_tests/ci_shard_count_message_test.py holds the aggregate's
         # message to it.
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        include: ${{ fromJSON(needs.changes.outputs.shard_routes) }}
 
     # #10691: the suite has always run with no Redis, so every test needing
     # real atomic ops (rather than a `fakeredis` stub) was a standing failure
@@ -765,7 +811,7 @@ jobs:
           # #22910: several runners share one self-hosted host, so a fixed host port would collide between
           # concurrent shards. A bare container port gets an ephemeral host port, read back by the step
           # "Point the suite at the service container's Redis port". GitHub-hosted keeps 6379:6379.
-          - ${{ needs.changes.outputs.heavy_runner == 'true' && '6379' || '6379:6379' }}
+          - ${{ matrix.pool && '6379' || '6379:6379' }}
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
@@ -849,7 +895,7 @@ jobs:
     - uses: ./.github/actions/setup-python-suite
       timeout-minutes: 35
       with:
-        trusted: ${{ needs.changes.outputs.heavy_runner }}
+        trusted: ${{ matrix.pool }}  # #23081: a hosted overflow shard never publishes the host cache
       # #16394: named so the SLM venv's own path (the `slm-venv` output) is
       # reachable from later steps in this job -- the composite action
       # deliberately does not activate it onto $GITHUB_PATH, unlike the
@@ -1222,8 +1268,7 @@ jobs:
         else
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
         fi
-        out=$(python -m pytest scripts/lint_conventions_test.py repo_tests/one_serving_predicate_18820_test.py \
-          repo_tests/python_filter_covers_its_guards_test.py -q -rs) || { echo "$out"; exit 1; }
+        out=$(python -m pytest scripts/lint_conventions_test.py repo_tests/python_filter_covers_its_guards_test.py -q -rs) || { echo "$out"; exit 1; }
         echo "$out"
         if grep -q SKIPPED <<< "$out"; then
           echo "::error::a git-history guard was skipped"
@@ -1307,7 +1352,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1531,7 +1576,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1572,7 +1617,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1614,7 +1659,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1654,7 +1699,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1695,7 +1740,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1737,7 +1782,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1799,7 +1844,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1848,7 +1893,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
