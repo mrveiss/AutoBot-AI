@@ -454,7 +454,14 @@ def test_manual_runs_still_need_the_release_confirmation_and_scheduled_runs_skip
 
 def test_permissions_are_the_release_push_the_pr_and_the_tracking_issue_only():
     assert _spec().get("permissions") in (None, {}), "no workflow-level grant beyond the job's"
-    expected = {"contents": "write", "pull-requests": "write", "issues": "write"}
+    # statuses + actions read: the release-eligibility step lists the main tip's commit statuses and ci.yml runs (#22979).
+    expected = {
+        "contents": "write",
+        "pull-requests": "write",
+        "issues": "write",
+        "statuses": "read",
+        "actions": "read",
+    }
     assert _job()["permissions"] == expected, "issues: write is explicit: the default token is read-only (#15834)"
 
 

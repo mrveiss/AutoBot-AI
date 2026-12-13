@@ -1,5 +1,7 @@
 # A PR with any merge conflict fails CI at once (#19769)
 #
+# Owner rule 2026-12-09: no CI on a push to main. The sweep runs on the schedule (every ten minutes) and on dispatch.
+#
 # Maintainer decision (2026-10-27): "if there is a single conflict in pr ci should
 # autofail". A push to main can put an open PR into conflict while its CI is mid-run;
 # those runs measure a tree that can never merge and hold runner slots.
@@ -35,9 +37,6 @@
 name: pr-merge-conflict-gate
 
 on:
-  push:
-    branches:
-      - main
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
@@ -55,7 +54,16 @@ jobs:
   gate:
     name: no-merge-conflicts gate
     # Only a land-next pull request runs (#20825); push, schedule and dispatch are unaffected.
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read

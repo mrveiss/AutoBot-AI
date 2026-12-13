@@ -133,9 +133,13 @@ async def _serializer_creator(owner_id) -> _Manager:
 
 @pytest.mark.asyncio
 async def test_execute_workflow_runs_as_its_verified_caller(monkeypatch, runner):
-    assert (await runner((await _chat_creator(monkeypatch, _ADMIN)).owner))["exit_code"] == 0
+    admin_manager = await _chat_creator(monkeypatch, _ADMIN)
+    assert admin_manager.owner == "admin-1", "execute_workflow must record the verified caller as owner_id"
+    assert (await runner(admin_manager.owner))["exit_code"] == 0
+    user_manager = await _chat_creator(monkeypatch, _PLAIN)
+    assert user_manager.owner == "user-1", "execute_workflow must record the verified caller as owner_id"
     with pytest.raises(CommandStepFailed, match="administrator"):
-        await runner((await _chat_creator(monkeypatch, _PLAIN)).owner)
+        await runner(user_manager.owner)
 
 
 @pytest.mark.asyncio

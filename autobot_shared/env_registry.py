@@ -82,6 +82,7 @@ from autobot_shared import (  # noqa: E402,F401
     env_registry_postgres,
     env_registry_rag,
     env_registry_rate_limit,
+    env_registry_restart,
     env_registry_security,
     env_registry_self_model,
     env_registry_slm,
@@ -437,8 +438,7 @@ register_env_var(
     )
 )
 
-# --- tls, network: env_registry_tls.py (#18765; one line to make room for the mesh sibling import) ---
-# --- voice / speech-to-text: env_registry_voice.py (#22280) ---
+# --- tls, network: env_registry_tls.py (#18765); voice / speech-to-text: env_registry_voice.py (#22280) ---
 
 # --- provider OAuth / device-code flow (#14223) ------------------------------
 
