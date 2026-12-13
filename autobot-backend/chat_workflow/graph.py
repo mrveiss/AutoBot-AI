@@ -32,7 +32,7 @@ from langchain_core.runnables import RunnableConfig
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from chat_workflow import limits
-from chat_workflow.approval_binding import approval_card, bind_decision
+from chat_workflow.approval_binding import approval_card, bind_decision, decision_fingerprints
 from chat_workflow.attachment_context import attachment_prompt, deliver_notices, without_block
 from chat_workflow.checkpointer_connection import describe_connection, describe_error, get_checkpointer_connection
 from chat_workflow.graph_hooks import (
@@ -417,7 +417,7 @@ def _build_llm_iteration_context(state: ChatState):
     )
     # #18430: a person's yes covers exactly the calls request_approval bound it to; line 3 never is.
     decision = state.get("approval_decision") or {}
-    ctx.approved_fingerprints = frozenset(decision.get("bound") or ()) if decision.get("approved") else frozenset()
+    ctx.approved_fingerprints, ctx.flag_seen_fingerprints = decision_fingerprints(decision)  # #21843
     ctx.consecutive_invalid_tool_calls = state.get("consecutive_invalid_tool_calls", 0)  # #20848
     return ctx
 
@@ -474,9 +474,9 @@ async def _tool_call_needs_approval(tool_call: Dict[str, Any], ctx) -> bool:
     Not a policy of its own: it asks the AI-line point's resolver (stored line, approval baseline and
     the work item's declared categories), so the plan-time interrupt and the dispatch seam agree.
     """
-    from services.ai_line_enforcement import call_needs_approval
+    from chat_workflow.verifier_flag import needs_card  # #21843: the verifier's flag also needs a card
 
-    return await call_needs_approval(tool_call, ctx)
+    return await needs_card(tool_call, ctx)
 
 
 async def _run_llm_iteration_plan(manager, ctx, iteration, messages, stream_cb):

@@ -27,6 +27,12 @@ from autobot_shared.pre_action_verifier_guard import VerifierResult, VerifierVer
 from chat_workflow.tool_handler import ToolHandlerMixin
 
 
+@pytest.fixture(autouse=True)
+def _card_store(monkeypatch):
+    """The approval queue is not under test here: a flagged call's card is filed and its id returned (#21843)."""
+    monkeypatch.setattr("chat_workflow.verifier_flag.file_verifier_card", AsyncMock(return_value="card-1"))
+
+
 def _mixin() -> ToolHandlerMixin:
     return ToolHandlerMixin.__new__(ToolHandlerMixin)
 

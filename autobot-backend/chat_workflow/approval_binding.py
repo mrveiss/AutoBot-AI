@@ -15,10 +15,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Dict, List, Mapping, Sequence
+from typing import Any, Dict, FrozenSet, List, Mapping, Sequence, Tuple
 
 from autobot_shared.secret_redaction import redact_nested
 from services.ai_line_enforcement import shown_call_fingerprint
+
+#: Set on a planned call by the verifier's plan-time check, never from the model: the reason the card shows (#21843).
+VERIFIER_FLAG_KEY = "verifier_flag"
 
 
 def _params(tool_call: Mapping[str, Any]) -> Dict[str, Any]:
@@ -28,7 +31,23 @@ def _params(tool_call: Mapping[str, Any]) -> Dict[str, Any]:
 
 def ai_line_calls_shown(shown: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
     """What the interrupt displays for every call that needs a person: tool and redacted params."""
-    return [{"tool": tc.get("name", ""), "params": redact_nested(_params(tc))} for tc in shown]
+    return [
+        {
+            "tool": tc.get("name", ""),
+            "params": redact_nested(_params(tc)),
+            **({VERIFIER_FLAG_KEY: tc[VERIFIER_FLAG_KEY]} if tc.get(VERIFIER_FLAG_KEY) else {}),
+        }
+        for tc in shown
+    ]
+
+
+def _flag_lines(calls: Sequence[Mapping[str, Any]]) -> str:
+    """One line per call the verifier flagged: the card's text must say what the person is saying yes to (#21843)."""
+    return "\n".join(
+        f"The adversarial verifier flagged {c['tool']}: {c[VERIFIER_FLAG_KEY]}"
+        for c in calls
+        if c.get(VERIFIER_FLAG_KEY)
+    )
 
 
 def calls_summary(calls: Sequence[Mapping[str, Any]]) -> str:
@@ -66,7 +85,7 @@ def approval_card(state: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) 
     return {
         "id": card_id(state, shown),
         "type": "command_approval_request",
-        "content": pending.get("description", ""),
+        "content": "\n".join(t for t in (pending.get("description", ""), _flag_lines(calls)) if t),
         "metadata": {
             "command": _card_command(pending, calls),
             "host": pending.get("host", ""),
@@ -86,4 +105,17 @@ def bind_decision(decision: Any, shown: Sequence[Mapping[str, Any]]) -> Dict[str
         "approved": approved,
         "reason": str(answer.get("reason") or ""),
         "bound": [shown_call_fingerprint(tc.get("name", ""), _params(tc)) for tc in shown] if approved else [],
+        # #21843: the yes given on a card that displayed the verifier's flag; a yes without it never lifts a flag.
+        "flag_seen": (
+            [shown_call_fingerprint(tc.get("name", ""), _params(tc)) for tc in shown if tc.get(VERIFIER_FLAG_KEY)]
+            if approved
+            else []
+        ),
     }
+
+
+def decision_fingerprints(decision: Mapping[str, Any]) -> Tuple[FrozenSet[str], FrozenSet[str]]:
+    """``(approved, flag_seen)`` fingerprints a stored decision lifts onto the iteration context (#18430, #21843)."""
+    if not decision.get("approved"):
+        return frozenset(), frozenset()
+    return frozenset(decision.get("bound") or ()), frozenset(decision.get("flag_seen") or ())
