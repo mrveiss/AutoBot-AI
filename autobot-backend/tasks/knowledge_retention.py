@@ -37,8 +37,11 @@ class KBRetentionRunFailed(RuntimeError):
     """A retention run ended with ``errors > 0``; ``result`` holds the run counts (#22352)."""
 
     def __init__(self, result: Dict[str, int]):
-        super().__init__(f"KB retention run failed: {result}")
+        super().__init__(result)  # args == (result,) so Celery/pickle rebuilds via cls(result)
         self.result = result
+
+    def __str__(self) -> str:
+        return f"KB retention run failed: {self.result}"
 
 
 def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[str, int]], int]:

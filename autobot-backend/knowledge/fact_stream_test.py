@@ -244,7 +244,11 @@ def test_the_exemption_load_failure_is_logged_again_after_a_successful_load(monk
 def _run_retention_task(result):
     import tasks.knowledge_retention as retention
 
-    with patch.object(retention, "run_in_worker_loop", return_value=result):
+    def close_coroutine_return_result(coro):
+        coro.close()  # the real coroutine is built but never awaited under this fake
+        return result
+
+    with patch.object(retention, "run_in_worker_loop", side_effect=close_coroutine_return_result):
         return retention.cleanup_expired_kb_entries.run(30)
 
 
@@ -258,12 +262,25 @@ def test_a_retention_run_with_errors_surfaces_as_a_failed_task():
     assert caught.value.result == partial and "errors" in str(caught.value)
 
 
-def test_the_exemption_load_abort_surfaces_as_a_failed_task():
+def test_the_task_wrapper_fails_on_the_exemption_load_abort_result():
+    """The wrapper raises on the abort's ``errors: 1`` result; that the abort returns it is pinned by
+    ``test_retention_abort_reports_one_error_and_never_opens_the_knowledge_base``."""
     import tasks.knowledge_retention as retention
 
     with pytest.raises(retention.KBRetentionRunFailed) as caught:
         _run_retention_task({"deleted_entries": 0, "skipped": 0, "errors": 1})
     assert caught.value.result["errors"] == 1
+
+
+def test_kb_retention_run_failed_survives_pickle_round_trip():
+    """#22352: Celery rebuilds the exception via ``cls(*args)``; ``.result`` must stay the counts dict."""
+    import pickle
+
+    import tasks.knowledge_retention as retention
+
+    result = {"deleted_entries": 3, "skipped": 1, "errors": 2}
+    rebuilt = pickle.loads(pickle.dumps(retention.KBRetentionRunFailed(result)))
+    assert rebuilt.result == result and "'errors': 2" in str(rebuilt)
 
 
 def test_a_clean_retention_run_returns_its_result_unchanged():
