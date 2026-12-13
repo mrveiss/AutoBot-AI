@@ -24,7 +24,6 @@ from models.approval import ApprovalType
 from user_management.models.organization import Organization
 
 from ..models.enums import ActivityEventType
-from .accessors import get_budget_service
 from .activity_log import LLCActivityLogService
 from .actor import audit, resolve_actor
 
@@ -110,6 +109,8 @@ async def insert_hired_agent(session: AsyncSession, company_id: uuid.UUID, hire:
     )
     await session.flush()
     # Auto-provision a budget row for the newly hired agent (GH#9901); idempotent.
+    from .accessors import get_budget_service  # lazy: the accessors import the services that import this module
+
     await get_budget_service().provision_budget(session, hire.agent_id, str(company_id))
     return node_id
 
