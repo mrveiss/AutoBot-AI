@@ -109,5 +109,55 @@ describe('useWizardSecretStatus over the real HTTP seam (#23103)', () => {
       expect(secretIsSet.value.hf_token).toBe(true)
       expect(secretsStepLabelKey.value).toBe('setupWizardView.continue')
     })
+
+    it('ignores a late response from an older request (#23103 review)', async () => {
+      const present = jsonResponse([{ key: 'hf_token', category: 'api_key', description: '' }])
+      let releaseOld: (r: unknown) => void = () => {}
+      mockRaw.mockReturnValueOnce(new Promise(res => { releaseOld = res }))
+      const { values, loadSecretStatus, refreshAfterSave, secretIsSet } = setup('hf_abc')
+      const oldLoad = loadSecretStatus()
+
+      mockRaw.mockResolvedValue(present)
+      await refreshAfterSave()
+      expect(values.value.hf_token).toBe('')
+      expect(secretIsSet.value.hf_token).toBe(true)
+
+      releaseOld(jsonResponse([]))
+      await oldLoad
+      expect(secretIsSet.value.hf_token).toBe(true)
+    })
+
+    it('failed load is distinct from empty and keeps confirmed status', async () => {
+      const { loadSecretStatus, statusLoadFailed, secretIsSet, secretsStepLabelKey } = setup('')
+      await loadSecretStatus()
+      expect(statusLoadFailed.value).toBe(false)
+
+      mockRaw.mockRejectedValue(new Error('network down'))
+      await loadSecretStatus()
+      expect(statusLoadFailed.value).toBe(true)
+      expect(secretIsSet.value.hf_token).toBe(true)
+
+      mockRaw.mockResolvedValue(jsonResponse([]))
+      await loadSecretStatus()
+      expect(statusLoadFailed.value).toBe(false)
+      expect(secretIsSet.value.hf_token).toBe(false)
+      expect(secretsStepLabelKey.value).toBe('setupWizardView.skipStep')
+    })
+
+    it('initial failed load reports unknown, not unset', async () => {
+      mockRaw.mockRejectedValue(new Error('network down'))
+      const { loadSecretStatus, statusLoadFailed, secretsStepLabelKey } = setup('')
+      await loadSecretStatus()
+      expect(statusLoadFailed.value).toBe(true)
+      expect(secretsStepLabelKey.value).toBe('setupWizardView.continue')
+    })
+
+    it('refreshAfterSave keeps a value edited while the save was pending', async () => {
+      const { values, snapshotValues, refreshAfterSave } = setup('token_a')
+      snapshotValues()
+      values.value.hf_token = 'token_b'
+      await refreshAfterSave()
+      expect(values.value.hf_token).toBe('token_b')
+    })
   })
 })

@@ -744,14 +744,14 @@ const savingSecrets = ref(false)
 const secretsSaved = ref(false)
 
 // #23103: set/unset status only; the plaintext value is never fetched on load.
-const { secretIsSet, loadSecretStatus: loadExistingSecrets, hfPlaceholderKey, secretsStepLabelKey, refreshAfterSave } =
+const { secretIsSet, loadSecretStatus, hfPlaceholderKey, secretsStepLabelKey, refreshAfterSave, snapshotValues } =
   useWizardSecretStatus(listSecrets, ['hf_token'], secretValues)
 
 async function saveSecrets() {
   savingSecrets.value = true
   secretsSaved.value = false
   try {
-    for (const [key, value] of Object.entries(secretValues.value)) {
+    for (const [key, value] of Object.entries(snapshotValues())) {
       if (value.trim()) {
         await upsertSecret(key, value.trim(), 'api_key', 'Set via setup wizard')
       }
@@ -1102,7 +1102,7 @@ onMounted(async () => {
   await loadWizardStatus()
   await loadNodes()
   await loadRoles()
-  await loadExistingSecrets()
+  await loadSecretStatus()
   // #7096: pick up any in-flight or recently-finished provision state
   // so the user sees live progress even after navigating away and back.
   await provisionStore.restoreFromBackend()
