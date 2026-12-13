@@ -42,7 +42,10 @@ def _is_update(statement) -> bool:
 async def test_more_descendants_than_one_batch_go_out_in_several_updates_in_one_transaction():
     ids = [uuid.uuid4() for _ in range(2 * SUBTREE_UPDATE_BATCH + 5)]
     session = AsyncMock()
-    session.execute.side_effect = [_children(ids), _children([])] + [MagicMock() for _ in range(3)]
+    # Level two's frontier is the 2 * BATCH + 5 children, so its lookup is three bounded selects (#21790), then
+    # the three batched updates.
+    level_two_selects = [_children([]) for _ in range(3)]
+    session.execute.side_effect = [_children(ids), *level_two_selects] + [MagicMock() for _ in range(3)]
 
     assert await move_subtree_to_project(session, ROOT, PROJECT, COMPANY) == len(ids)
 
