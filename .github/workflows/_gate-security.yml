@@ -61,6 +61,10 @@ name: Security Scanning (reusable body)
 on:
   workflow_call:
     inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
       deps:
         description: "'true' runs the dependency scan (ci.yml passes the deps filter; scheduled runs keep the default)"
         type: string
@@ -83,7 +87,7 @@ jobs:
     name: Dependency Security Scan
     # Always run on schedule (daily security scan); gate on `deps` for push/PR.
     if: inputs.deps == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
 
     steps:
     - name: Checkout code
@@ -198,7 +202,7 @@ jobs:
       uses: actions/setup-node@v7
       with:
         node-version-file: .nvmrc
-        cache: 'npm'
+        cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
         cache-dependency-path: autobot-frontend/package-lock.json
 
     - name: Install Frontend dependencies
@@ -331,7 +335,7 @@ jobs:
     name: Static Application Security Testing (SAST)
     # Always run on schedule (daily SAST scan); gate on `python` for push/PR.
     if: inputs.static_analysis == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
 
     steps:
     - name: Checkout code
@@ -341,7 +345,7 @@ jobs:
       uses: actions/setup-python@v7
       with:
         python-version-file: '.python-version'
-        cache: 'pip'
+        cache: ${{ runner.environment != 'self-hosted' && 'pip' || '' }}
         cache-dependency-path: |
           requirements*.txt
           autobot-backend/requirements*.txt
@@ -465,7 +469,7 @@ jobs:
     # `if`. Gating it would let a draft carry key material past the one scan
     # that looks at the whole tree, and a draft is still a pushed branch.
     name: Secret Detection (whole tree)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 45
 
     steps:
@@ -555,7 +559,7 @@ jobs:
   compliance-check:
     if: ${{ inputs.draft != 'true' }}
     name: Security Compliance Check
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
 
     steps:
     - name: Checkout code
@@ -610,7 +614,7 @@ jobs:
 
   security-summary:
     name: Security Summary Report
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     needs: [dependency-security, static-analysis, secret-detection, compliance-check]
     if: always()
 

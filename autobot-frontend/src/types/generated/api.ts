@@ -14639,10 +14639,12 @@ export interface paths {
         put?: never;
         /**
          * Reload Mcp Bridge
-         * @description Hot-reload a bridge module and refresh its manifest (Issue #4462).
+         * @description Pick up a changed bridge by restarting the backend (Issue #4462, #22946).
          *
-         *     Returns 202 because importlib.reload only affects the current uvicorn worker;
-         *     other workers retain the previous state until they are restarted.
+         *     Nothing is re-imported in a running worker: ``importlib.reload`` reached only the worker that took the
+         *     request. The restart is scheduled through the SLM, on every node holding the backend role, so each loads the
+         *     bridge once and rebuilds the manifest registry from the fresh module at boot. Returns 202 (accepted); the
+         *     message names the nodes.
          */
         post: operations["reload_mcp_bridge_api_mcp_bridges__name__reload_post"];
         delete?: never;
@@ -19338,13 +19340,7 @@ export interface paths {
         put?: never;
         /**
          * Reload Plugin
-         * @description Reload a plugin.
-         *
-         *     Args:
-         *         plugin_name: Plugin name
-         *
-         *     Returns:
-         *         Success message
+         * @description Pick up changed plugin code: a backend restart on every backend node, never an in-place reload (#22946).
          */
         post: operations["reload_plugin_api_plugins__plugin_name__reload_post"];
         delete?: never;
@@ -23901,6 +23897,87 @@ export interface paths {
          *     Requires admin authentication.
          */
         post: operations["trigger_evolution_analysis_api_evolution_analyze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis History
+         * @description Newest-first stored analyses, from the per-record summaries (the snippet bodies are never loaded).
+         */
+        get: operations["get_analysis_history_api_code_intelligence_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/analysis/{analysis_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stored Analysis */
+        get: operations["get_stored_analysis_api_code_intelligence_analysis__analysis_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Stored Analysis */
+        delete: operations["delete_stored_analysis_api_code_intelligence_analysis__analysis_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis Trends
+         * @description Per-day mean quality and maintainability, and issue totals, over the last *days* days.
+         */
+        get: operations["get_analysis_trends_api_code_intelligence_trends_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare Analyses
+         * @description Compare the newest stored analyses of two different filenames.
+         *
+         *     Inline analyses sent without a filename are all stored as ``inline``, so ``inline`` resolves to only the
+         *     newest of them; equal ``file1`` and ``file2`` are rejected with 422 rather than compared with themselves.
+         */
+        post: operations["compare_analyses_api_code_intelligence_compare_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -37187,7 +37264,7 @@ export interface paths {
         put?: never;
         /**
          * Reload Chat Workflow
-         * @description Reload all chat workflow modules without restarting the backend
+         * @description Pick up changed chat workflow modules: schedules a backend restart (#22946), so every worker loads them once
          */
         post: operations["reload_chat_workflow_api_hot_reload_chat_workflow_post"];
         delete?: never;
@@ -37207,7 +37284,7 @@ export interface paths {
         put?: never;
         /**
          * Reload Module
-         * @description Reload a specific module
+         * @description Pick up a changed module: schedules a backend restart (#22946); the module is not re-imported in place
          */
         post: operations["reload_module_api_hot_reload_module_post"];
         delete?: never;
@@ -59523,6 +59600,62 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AnalysisCompareDifferences */
+        AnalysisCompareDifferences: {
+            /** Added Lines */
+            added_lines: number;
+            /** Removed Lines */
+            removed_lines: number;
+            /** Modified Lines */
+            modified_lines: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * AnalysisCompareRequest
+         * @description Filenames, as ``compareCode`` sends them; each resolves to its newest stored analysis.
+         *
+         *     Inline analyses without a filename are all stored as ``inline``, so ``inline`` names only the newest of
+         *     them; comparing a file with itself would compare that record with itself, so equal names are a 422.
+         */
+        AnalysisCompareRequest: {
+            /** File1 */
+            file1: string;
+            /** File2 */
+            file2: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisCompareResponse */
+        AnalysisCompareResponse: {
+            /** File1 */
+            file1: string;
+            /** File2 */
+            file2: string;
+            /** Similarity Percent */
+            similarity_percent: number;
+            differences: components["schemas"]["AnalysisCompareDifferences"];
+            /** Quality Change */
+            quality_change: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisDeleteResponse */
+        AnalysisDeleteResponse: {
+            /** Status */
+            status: string;
+            /** Id */
+            id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisHistoryResponse */
+        AnalysisHistoryResponse: {
+            /** Analyses */
+            analyses: components["schemas"]["CodeAnalysisRecord"][];
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * AnalysisResponse
          * @description Response model for anti-pattern analysis.
@@ -59537,6 +59670,26 @@ export interface components {
             }[];
             /** Recommendations */
             recommendations: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisTrendPoint */
+        AnalysisTrendPoint: {
+            /** Date */
+            date: string;
+            /** Quality Score */
+            quality_score: number;
+            /** Health Score */
+            health_score: number;
+            /** Issues Count */
+            issues_count: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisTrendsResponse */
+        AnalysisTrendsResponse: {
+            /** Trends */
+            trends: components["schemas"]["AnalysisTrendPoint"][];
         } & {
             [key: string]: unknown;
         };
@@ -66407,6 +66560,50 @@ export interface components {
          * @enum {string}
          */
         CodeActionKind: "quickfix" | "refactor" | "refactor.extract" | "refactor.inline" | "refactor.rewrite" | "source" | "source.organizeImports" | "source.fixAll";
+        /**
+         * CodeAnalysisRecord
+         * @description One stored analysis; the frontend ``CodeAnalysisResult``.
+         */
+        CodeAnalysisRecord: {
+            /** Id */
+            id: string;
+            /**
+             * Code
+             * @default
+             */
+            code: string;
+            /**
+             * Language
+             * @default python
+             */
+            language: string;
+            /** Filename */
+            filename?: string | null;
+            /** Metrics */
+            metrics?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Quality Score
+             * @default 0
+             */
+            quality_score: number;
+            /** Issues */
+            issues?: {
+                [key: string]: unknown;
+            }[];
+            /** Suggestions */
+            suggestions?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Timestamp
+             * @default
+             */
+            timestamp: string;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * CodeAnalysisRequest
          * @description Code analysis request model
@@ -141834,6 +142031,163 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvolutionAnalysisResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_analysis_history_api_code_intelligence_history_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisHistoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stored_analysis_api_code_intelligence_analysis__analysis_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeAnalysisRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_stored_analysis_api_code_intelligence_analysis__analysis_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_analysis_trends_api_code_intelligence_trends_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisTrendsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_analyses_api_code_intelligence_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalysisCompareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisCompareResponse"];
                 };
             };
             /** @description Validation Error */

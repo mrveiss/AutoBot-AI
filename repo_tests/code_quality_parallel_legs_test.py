@@ -6,15 +6,13 @@
 
 Pins: the legs share no `needs` edge, so they run side by side; the aggregate keeps the job id and name the required
 `code-quality` gate has always been fed by, and is the only producer of the `ok` output ci.yml reads; Black, isort,
-flake8 and autoflake check the changed files on a pre-flight run and the whole tree otherwise, on the one tier signal
-ci.yml already computes; the informational mypy runs are absent from pre-flight; every cache key is content-only; and
-the flake8 reach filter keeps a diff-scoped run a subset of the whole-tree run. Each guard asserts its population is
+flake8 and autoflake check the whole tree on every run (no pre-flight tier exists, owner rule 2026-12-09); every cache
+key is content-only; and the mypy cache is content-keyed with a warm fallback. Each guard asserts its population is
 non-empty before it asserts anything about it (MEASUREMENT_DISCIPLINE.md).
 """
 
 from __future__ import annotations
 
-import importlib.util
 import re
 
 import pytest
@@ -24,13 +22,10 @@ from repo_tests._paths import repo_root
 _ROOT = repo_root()
 _BODY = _ROOT / ".github/workflows/_gate-code-quality.yml"
 _CI = _ROOT / ".github/workflows/ci.yml"
-_REACH = _ROOT / "scripts/ci/flake8_reach.py"
 
 AGGREGATE_ID = "audit"
 AGGREGATE_NAME = "Code Quality Audit"
 LEGS = ("format-lint", "type-check", "audits", "codeql-ceiling")
-TREE_ONLY = "steps.scope.outputs.mode == 'tree'"
-PREFLIGHT_SKIP = "!inputs.preflight"
 CHECKED_TREES = ("autobot-backend/", "autobot-slm-backend/", "autobot_shared/")
 UNSTABLE_KEY = re.compile(r"run_id|run_number|github\.sha|github\.ref|date|timestamp", re.IGNORECASE)
 
@@ -116,55 +111,41 @@ def test_the_gate_still_reads_the_aggregate_through_run_code_quality() -> None:
     jobs = yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"]
     # A `uses:` reference is repo-relative with a leading `./`; derive it from _BODY, so the file is named once.
     assert jobs["run-code-quality"]["uses"] == f"./{_BODY.relative_to(_ROOT).as_posix()}"
-    assert jobs["run-code-quality"]["with"]["preflight"] == "${{ needs.changes.outputs.preflight == 'true' }}"
+    assert "preflight" not in jobs["run-code-quality"]["with"], "no pre-flight tier exists"
     verdict = next(s for s in jobs["code-quality"]["steps"] if str(s.get("uses", "")).endswith("gate-verdict"))
     assert verdict["with"]["work-ok"] == "${{ needs.run-code-quality.outputs.ok == 'true' }}"
-
-
-def test_the_scope_signal_is_the_preflight_input_and_nothing_else() -> None:
-    scope = _step("format-lint", "Resolve the check scope")
-    assert scope["env"]["PREFLIGHT"] == "${{ inputs.preflight }}"
-    assert "[ \"$PREFLIGHT\" != 'true' ]" in scope["run"]
-    assert "mode=tree" in scope["run"] and "mode=changed" in scope["run"]
-    assert "changed .py file(s)" in scope["run"] and 'cat "$changed"' in scope["run"], "the log lists the files"
 
 
 def _tool_steps(job: str, tool: str) -> list[dict]:
     return [s for s in _jobs()[job]["steps"] if f"-m {tool}" in str(s.get("run", ""))]
 
 
-def test_each_file_level_check_has_a_whole_tree_step_and_a_changed_files_step() -> None:
+def test_each_file_level_check_runs_over_the_whole_tree_on_every_run() -> None:
     for tool in ("black", "isort", "flake8", "autoflake"):
-        tree, changed = _tool_steps("format-lint", tool)
-        assert TREE_ONLY in tree["if"], f"{tool}: the whole-tree step must be tree mode only"
+        (tree,) = _tool_steps("format-lint", tool)
+        assert "if" not in tree, f"{tool}: the whole-tree step has no scope condition"
         assert all(root in tree["run"] for root in CHECKED_TREES), f"{tool}: whole tree names every root"
-        assert "mode == 'changed'" in changed["if"], f"{tool}: the second step is the pre-flight one"
-        assert "xargs -a" in changed["run"], f"{tool}: pre-flight reads the changed-file list"
-        assert not any(root in changed["run"] for root in CHECKED_TREES), f"{tool}: pre-flight checks no tree"
 
 
-def test_the_flake8_changed_list_is_the_reach_filtered_one() -> None:
-    _, changed = _tool_steps("format-lint", "flake8")
-    assert "steps.scope.outputs.flake8_files" in changed["run"]
-    assert "scripts/ci/flake8_reach.py" in _step("format-lint", "Resolve the check scope")["run"]
-
-
-def test_the_informational_type_checks_are_absent_from_preflight_and_the_required_one_is_not() -> None:
+def test_the_type_checks_run_on_every_run() -> None:
     informational = [s for s in _jobs()["type-check"]["steps"] if "(informational)" in str(s.get("name", ""))]
     assert len(informational) == 2, "backend and slm"
-    assert [s["name"] for s in informational if s.get("if") != "${{ " + PREFLIGHT_SKIP + " }}"] == []
+    assert [s["name"] for s in informational if "if" in s] == []
     required = _step("type-check", "Type-check autobot_shared (required)")
-    assert "if" not in required, "the required mypy run is on every tier"
+    assert "if" not in required, "the required mypy run is on every run"
 
 
 def _cache_steps(job: str) -> list[dict]:
     return [s for s in _jobs()[job]["steps"] if str(s.get("uses", "")).startswith("actions/cache@")]
 
 
-def test_the_mypy_cache_is_restored_off_preflight_with_a_content_key_and_a_warm_fallback() -> None:
+def test_the_mypy_cache_is_restored_with_a_content_key_and_a_warm_fallback() -> None:
     mypy_cache = [s for s in _cache_steps("type-check") if s["with"]["path"] == ".mypy_cache"]
     assert len(mypy_cache) == 1
-    assert mypy_cache[0]["if"] == "${{ " + PREFLIGHT_SKIP + " }}"
+    assert mypy_cache[0].get("if") == "runner.environment != 'self-hosted'", (
+        "the cache restores on every GitHub-hosted run and stays on the host for the pool, whose uplink cannot "
+        "upload it (#22975)"
+    )
     assert mypy_cache[0]["with"]["restore-keys"], "restore-keys give a warm partial cache"
     key_step = _step("type-check", "Compute the mypy cache key")
     assert "hashFiles('requirements*.txt'" in str(key_step["env"]), "the key carries the requirements hash"
@@ -185,26 +166,3 @@ def test_tools_come_from_the_cached_virtualenv_never_a_bare_install_per_run() ->
                 installs += 1
                 assert step["if"] == "steps.tools.outputs.cache-hit != 'true'", f"{leg}: {step['name']}"
     assert installs >= 3, "the population (tool install steps) must not read as empty"
-
-
-def _reach_module():
-    spec = importlib.util.spec_from_file_location("flake8_reach", _REACH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_the_reach_filter_drops_what_recursion_would_prune_and_keeps_the_rest() -> None:
-    reach = _reach_module()
-    patterns = reach.exclude_patterns("[flake8]\nexclude =\n    .git,\n    # a comment\n    tests,\n    a/anchored\n")
-    assert patterns == [".git", "tests", "a/anchored"]
-    paths = ["autobot_shared/x.py", "autobot_shared/tests/y.py", "a/anchored/z.py", "a/other/w.py"]
-    assert reach.reached(paths, patterns) == ["autobot_shared/x.py", "a/other/w.py"]
-
-
-def test_the_reach_filter_prunes_an_anchored_directory_entry_and_a_bare_name_at_any_depth() -> None:
-    reach = _reach_module()
-    patterns = ["infra/", "monitoring"]
-    assert reach.is_pruned("infra/shared/x.py", patterns)
-    assert reach.is_pruned("autobot_shared/monitoring/x.py", patterns)
-    assert not reach.is_pruned("autobot_shared/infrastructure/x.py", patterns)

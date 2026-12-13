@@ -76,6 +76,7 @@ jobs:
           done
 
       - name: Build images
+        id: build-images
         # Concurrent bake with a per-image layer cache, pulling the service images
         # meanwhile -- which is why the two compose-environment steps above now
         # run first (#19527).
@@ -267,6 +268,13 @@ jobs:
           echo ""
           echo "=== SLM Health Check ==="
           fe wget -S -O /dev/null http://localhost/slm/api/health 2>&1 | head -20 || true
+
+      # #22910: after the smoke passed (success() of every step above), from a trusted ref only.
+      - name: Save Docker layers
+        uses: ./.github/actions/save-smoke-images-cache
+        with:
+          cache-hit: ${{ steps.build-images.outputs.cache-hit }}
+          cache-key: ${{ steps.build-images.outputs.cache-primary-key }}
 
       - name: Collect logs on failure
         if: failure()
