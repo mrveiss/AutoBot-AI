@@ -226,14 +226,16 @@ def test_submodule_at_path_no_is_not_populated(tmp_path: Path, flag, populated):
     if flag:
         cmd[cmd.index(_NEW_FLAG)] = flag
     # The argv forbids the local transport (protocol.file.allow=never), so the
-    # test source would be refused. Git honours the LAST -c, so this override
-    # re-enables the file transport for this local fixture only; it is not in the
-    # production argv.
-    cmd[1:1] = ["-c", "protocol.file.allow=always"]
+    # test source would be refused. Git honours the LAST -c, so this override sits
+    # after the hardened -c block (just before "clone") and re-enables the file
+    # transport for this local fixture only; it is not in the production argv.
+    at = cmd.index("clone")
+    cmd[at:at] = ["-c", "protocol.file.allow=always"]
     subprocess.run(
         cmd,
         check=True,
         capture_output=True,
         env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"},
     )
+    assert (dest / ".gitmodules").exists(), "the fixture must declare the submodule, or 'not populated' proves nothing"
     assert (dest / "no" / "f.txt").exists() is populated
