@@ -65,7 +65,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/analytics_precommit.py": 788,
     "autobot-backend/api/analytics_quality.py": 1713,
     "autobot-backend/api/analytics_root_cause_test.py": 628,
-    "autobot-backend/api/api_endpoint_migrations_test.py": 30485,
+    "autobot-backend/api/api_endpoint_migrations_test.py": 22709,
     "autobot-backend/api/auth.py": 646,
     "autobot-backend/api/batch_jobs.py": 856,  # #21653: 909 -> 867
     "autobot-backend/api/browser_mcp.py": 1320,
@@ -112,7 +112,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/mcp_registry.py": 1173,
     "autobot-backend/api/memory.py": 1512,
     "autobot-backend/api/monitoring.py": 1296,
-    "autobot-backend/api/multimodal.py": 831,
+    "autobot-backend/api/multimodal.py": 641,
     "autobot-backend/api/natural_language_search.py": 1256,
     "autobot-backend/api/npu_workers.py": 1481,
     "autobot-backend/api/orchestration.py": 608,
@@ -233,7 +233,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/llc/api/roles.py": 712,
     "autobot-backend/llc/api/sprints.py": 1207,
     "autobot-backend/llc/api/work_items.py": 1252,  # #21559: was 1284; #18978: 1302 -> 1287; #19582: wake moved
-    "autobot-backend/llc/scheduler/heartbeat_scheduler.py": 961,  # #19240, #20533 (terminal-status raises moved out)
+    "autobot-backend/llc/scheduler/heartbeat_scheduler.py": 954,  # #19240, #20533 (terminal-status raises moved out)
     "autobot-backend/llc/services/template.py": 637,
     "autobot-backend/llc/services/work_item_service.py": 961,  # #18978: -19; #20102, #20930: code moved out
     "autobot-backend/llc/tests/conftest.py": 832,
