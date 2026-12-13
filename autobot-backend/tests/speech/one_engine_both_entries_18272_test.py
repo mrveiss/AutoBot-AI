@@ -14,6 +14,7 @@ never about the transcript text.
 import math
 import struct
 import wave
+from pathlib import Path
 from unittest.mock import create_autospec
 
 import pytest
@@ -45,13 +46,26 @@ def _tone_wav(path) -> bytes:
 
 
 @pytest.fixture
-def engine(monkeypatch):
+def seen() -> list[tuple[bytes, dict | None]]:
+    """What the engine was handed, as ``(file content, generate_kwargs)`` per call."""
+    return []
+
+
+@pytest.fixture
+def engine(monkeypatch, seen):
     asr = create_autospec(_Asr, instance=True, spec_set=True)
-    asr.return_value = {
+    result = {
         "text": "hello world",
         "language": "en",
         "chunks": [{"text": "hello world", "timestamp": (0.0, 1.0)}],
     }
+
+    def _record(inputs, *, return_timestamps=None, generate_kwargs=None):
+        # The route hands the engine a temp path it removes afterwards: capture the content now.
+        seen.append((Path(inputs).read_bytes(), generate_kwargs))
+        return result
+
+    asr.side_effect = _record
     monkeypatch.setattr(audio_pipeline, "_TRANSFORMERS_AVAILABLE", True)
     monkeypatch.setattr(audio_pipeline, "_whisper_pipeline", asr)
     return asr
@@ -79,7 +93,9 @@ def _route_client() -> TestClient:
 
 
 @pytest.mark.asyncio
-async def test_the_transcriber_and_the_route_reach_the_same_engine_with_the_same_file(monkeypatch, tmp_path, engine):
+async def test_the_transcriber_and_the_route_reach_the_same_engine_with_the_same_file(
+    monkeypatch, tmp_path, engine, seen
+):
     clip = tmp_path / "clip.wav"
     audio = _tone_wav(clip)
 
@@ -92,3 +108,5 @@ async def test_the_transcriber_and_the_route_reach_the_same_engine_with_the_same
     )
     assert response.status_code == 200, response.text
     assert engine.call_count == 2, "the route did not reach the engine the transcriber used"
+    assert [content for content, _ in seen] == [audio, audio], "an entry sent a different recording"
+    assert [kwargs for _, kwargs in seen] == [{"language": "en"}] * 2, "an entry dropped the language hint"
