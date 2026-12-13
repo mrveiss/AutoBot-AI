@@ -151,16 +151,32 @@ async def test_connector_forwards_the_path_language_and_timeout_to_the_pipeline(
 
 
 @pytest.mark.asyncio
-async def test_a_slow_energy_measurement_times_out_to_none_and_runs_off_the_loop_thread(tmp_path):
-    """#20604: the RMS pass runs off the loop thread inside the connector timeout; on timeout the phrase gates remain."""
+async def test_the_energy_measurement_runs_off_the_loop_thread(tmp_path):
+    """#20604: the RMS pass runs off the loop thread; no timing pressure, so the thread always runs."""
+    path = _wav(tmp_path / "long.wav", 0.5)
+    seen: dict[str, int] = {}
+
+    def _rms(*_a, **_k):
+        seen["t"] = threading.get_ident()
+        return 0.0
+
+    with (
+        patch("knowledge.connectors.audio_connector.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
+        patch("knowledge.connectors.audio_connector.peak_window_rms", _rms),
+    ):
+        assert await _source_peak_rms(path, 30.0) == 0.0
+    assert seen["t"] != threading.get_ident()
+
+
+@pytest.mark.asyncio
+async def test_a_slow_energy_measurement_times_out_to_none(tmp_path):
+    """#20604: a measurement exceeding the connector timeout yields None so the phrase gates remain."""
     path = _wav(tmp_path / "long.wav", 0.5)
     release = threading.Event()
-    seen: dict[str, int] = {}
     timeouts: list[float] = []
     real_wait_for = asyncio.wait_for
 
     def _slow(*_a, **_k):
-        seen["t"] = threading.get_ident()
         release.wait(1)
         return 0.0
 
@@ -171,11 +187,11 @@ async def test_a_slow_energy_measurement_times_out_to_none_and_runs_off_the_loop
     with (
         patch("knowledge.connectors.audio_connector.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
         patch("knowledge.connectors.audio_connector.peak_window_rms", _slow),
-        patch("knowledge.connectors.audio_connector.asyncio.wait_for", _spy),
+        # The connector uses the asyncio module attribute: this patch is global for the test body and restored on exit.
+        patch.object(asyncio, "wait_for", _spy),
     ):
         try:
             assert await _source_peak_rms(path, 0.05) is None
         finally:
             release.set()
-    assert seen["t"] != threading.get_ident()  # RMS ran off the event-loop thread
     assert timeouts == [0.05]
