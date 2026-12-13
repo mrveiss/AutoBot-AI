@@ -183,6 +183,30 @@ def my_function():
         assert ctx.resolve_name("hf") == "utils.helper.helper_func"
 
 
+class TestExtractImportContextRelative:
+    """#17583: relative imports resolve against the importing module's own path."""
+
+    def test_level_one_resolves_to_the_sibling_module(self):
+        ctx = _extract_import_context(ast.parse("from .helper import run"), "pkg.sub.mod")
+        assert ctx.resolve_name("run") == "pkg.sub.helper.run"
+
+    def test_level_two_and_package_init(self):
+        assert _extract_import_context(ast.parse("from ..x import f"), "pkg.sub.mod").resolve_name("f") == "pkg.x.f"
+        assert (
+            _extract_import_context(ast.parse("from .x import f"), "pkg.sub.__init__").resolve_name("f")
+            == "pkg.sub.x.f"
+        )
+
+    def test_from_dot_import_submodule_maps_to_the_submodule(self):
+        assert (
+            _extract_import_context(ast.parse("from . import base"), "pkg.sub.mod").resolve_name("base")
+            == "pkg.sub.base"
+        )
+
+    def test_relative_without_module_path_is_not_guessed_as_a_bare_name(self):
+        assert _extract_import_context(ast.parse("from .helper import run")).resolve_name("run") is None
+
+
 class TestResolveCalleeId:
     """Tests for _resolve_callee_id function with import context."""
 

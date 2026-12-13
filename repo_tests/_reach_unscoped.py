@@ -85,6 +85,8 @@ UNSCOPED = frozenset(
         "shell-scripts-under-pipefail",
         # #21343: items are variable names and (variable, variable) pairs parsed from YAML, not paths.
         "inventory-variable-cycle-variables-21343",
+        # #17586: items are (runtime, importer, imported) module-level import edges, not paths.
+        "import-cycle-edges",
         "inventory-variable-cycle-references-21343",
         "audio-extension-allowlist",
         "blanket-skip-test-module-sweep",
