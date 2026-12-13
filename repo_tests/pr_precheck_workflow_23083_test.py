@@ -11,13 +11,15 @@ competing with) a landing stack. Each of these properties is what makes that tru
 * the run is bounded (20 minutes at most) and its step budgets sum to less than that;
 * the tests are selected by ``pipeline-scripts/targeted_tests.py`` and by nothing else in the workflow;
 * pytest and vitest only ever receive the selected files, never a directory, a root or the suite;
-* the token carries no write scope beyond the one ``pr-context`` needs to cancel a stale dispatch; no secret is read.
+* the one write scope (``actions``, for ``pr-context``'s cancel of a stale dispatch) lives in the ``control`` job, which
+  runs no pull-request code; the job that does run it holds read scopes only; no secret is read.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List
+import shlex
+from typing import Any, Dict, List, Mapping
 
 import pytest
 from repo_tests._pr_dispatch import WORKFLOWS, dispatch_inputs, load, strings, triggers
@@ -27,11 +29,15 @@ _DOC = load(_PATH)
 _TEXT = _PATH.read_text(encoding="utf-8")
 _MAX_MINUTES = 20
 _HOSTED = {"ubuntu-latest", "ubuntu-24.04"}
-#: Scopes allowed to be anything but `read`: `pr-context` cancels a stale dispatch through the Actions API.
+#: The one scope allowed to be anything but `read`, and only in the control job: `pr-context` cancels a stale dispatch
+#: through the Actions API.
 _ALLOWED_WRITE = {"actions"}
+_CONTROL, _TESTS = "control", "pr-precheck"
 _SCRIPT = "pipeline-scripts/targeted_tests.py"
-_PYTEST_CALL = re.compile(r"-m pytest\s+(\S+)")
 _VITEST_CALL = re.compile(r"vitest\s+(\S+)")
+_PYTEST_INVOCATION = re.compile(r"-m pytest\b(?P<args>.*?)(?:2>&1|$)", re.DOTALL)
+_PYTEST_OPTIONS_WITH_VALUE = {"-p", "-m", "-o"}
+_SELECTED = "${FILES[@]}"
 
 
 def _jobs() -> Dict[str, Dict[str, Any]]:
@@ -55,11 +61,23 @@ def test_the_run_name_and_concurrency_follow_the_dispatch_convention() -> None:
     assert "inputs.pr_number" in concurrency["group"] and concurrency["cancel-in-progress"] is True
 
 
+def _is_hosted(job: Mapping[str, Any]) -> bool:
+    """A job on a literal GitHub-hosted runner: no reusable workflow routing its own, no list, no expression."""
+    return "uses" not in job and job.get("runs-on") in _HOSTED
+
+
 def test_there_is_at_least_one_job_and_every_job_is_hosted() -> None:
-    assert _jobs(), "no jobs parsed: the guard would pass vacuously"
+    assert len(_jobs()) == 2, "no jobs parsed (or an unexpected job): the guard would pass vacuously"
     for name, job in _jobs().items():
-        assert "uses" not in job, f"{name}: a reusable workflow would route its own runner"
-        assert job["runs-on"] in _HOSTED, f"{name}: runs-on {job['runs-on']!r} is not a literal hosted runner"
+        assert _is_hosted(job), f"{name}: runs-on {job.get('runs-on')!r} is not a literal hosted runner"
+
+
+def test_control_the_hosted_predicate_rejects_a_pooled_runner_and_accepts_a_literal_one() -> None:
+    assert _is_hosted({"runs-on": "ubuntu-latest"})
+    assert not _is_hosted({"runs-on": ["pool", "heavy"]}), "a runner label list routes to a pool"
+    assert not _is_hosted({"runs-on": "${{ vars.RUNNER }}"}), "an expression routes at run time"
+    assert not _is_hosted({"runs-on": "ubuntu-latest", "uses": "./.github/workflows/x.yml"})
+    assert not _is_hosted({})
 
 
 def test_nothing_in_the_file_names_the_self_hosted_pool() -> None:
@@ -88,6 +106,12 @@ def test_the_ci_environment_comes_from_the_shared_composite_actions() -> None:
     assert "trusted" not in suite.get("with", {}), "a precheck run must never seal a host cache"
 
 
+def test_ffmpeg_and_tesseract_are_provisioned_for_a_backend_selection_through_the_shared_action() -> None:
+    suite = next(s for j in _jobs().values() for s in j["steps"] if s.get("uses", "").endswith("setup-python-suite"))
+    assert suite["with"]["system-packages"] == "${{ steps.select.outputs.has_backend }}"
+    assert "has_backend=" in _step("Select the tests")["run"]
+
+
 def _step(name_part: str) -> Dict[str, Any]:
     return next(s for j in _jobs().values() for s in j["steps"] if name_part in s.get("name", ""))
 
@@ -96,15 +120,45 @@ def test_the_merge_ref_is_fetched_and_its_second_parent_must_be_the_pinned_head(
     run = _step("merged onto main")["run"]
     assert "refs/pull/${PR_NUMBER}/merge" in run
     assert 'git rev-parse origin/pr-merge^2)" = "$HEAD_SHA"' in run, "a stale merge ref must be refused"
-    assert '"$base_ref" = main' in run and ".base.ref" in run, "the merge ref must be built on main"
+    assert '"$base_ref" != main' in run and ".base.ref" in run, "the merge ref must be built on main"
     assert "--is-ancestor" not in run, "ancestry is not landing in a squash-merging repository (#15036)"
     assert "state=stale" in run and "state=conflict" in run and "mergeable" in run
     assert "extraheader" in run, "the token must reach the fetch as a per-command header only"
 
 
-def test_pr_context_runs_before_the_merge_ref_is_fetched_and_selection_reads_the_merge_parents() -> None:
-    names = [s.get("name", s.get("uses", "")) for s in list(_jobs().values())[0]["steps"]]
-    assert names.index("./.github/actions/pr-context") < names.index(_step("merged onto main")["name"])
+def test_the_merge_ref_must_be_built_on_the_current_main_fetched_with_it() -> None:
+    run = _step("merged onto main")["run"]
+    assert 'git rev-parse origin/pr-merge^1)" = "$(git rev-parse origin/main)"' in run, "an outdated main must not pass"
+    fetch = run[run.index("refs/pull/${PR_NUMBER}/merge:") :].splitlines()[0]
+    assert fetch.rstrip().endswith("main 2>/dev/null; then"), "main is refetched in every attempt, with the merge ref"
+
+
+def test_the_pins_are_validated_before_a_mergeable_false_is_read_as_a_conflict() -> None:
+    run = _step("merged onto main")["run"]
+    assert ".head.sha" in run and "$live_head" in run
+    order = [run.index(marker) for marker in ('"$live_head" != "$HEAD_SHA"', '"$base_ref" != main', "state=conflict")]
+    assert order == sorted(order), "a moved head or another base must be refused before `false` is read as a conflict"
+
+
+def test_the_merge_lookup_is_bounded_by_a_budget_and_its_own_step_timeout() -> None:
+    step = _step("merged onto main")
+    env = _jobs()[_TESTS]["env"]
+    assert "MERGE_LOOKUP_BUDGET_S" in step["run"] and '"$SECONDS" -ge "$deadline"' in step["run"]
+    assert step["env"]["GH_RETRY_ATTEMPTS"] == 3, "the bounded retry_gh a failed API read waits through"
+    assert step["timeout-minutes"] * 60 >= env["MERGE_LOOKUP_BUDGET_S"] + 60, "the attempt in flight needs headroom"
+
+
+def test_pr_context_validates_in_the_control_job_which_the_test_job_waits_for() -> None:
+    control = [s.get("uses", "") for s in _jobs()[_CONTROL]["steps"]]
+    assert "./.github/actions/pr-context" in control
+    assert "./.github/actions/pr-context" not in [s.get("uses", "") for s in _jobs()[_TESTS]["steps"]]
+    assert _jobs()[_TESTS]["needs"] == _CONTROL
+    assert set(_jobs()[_CONTROL]["outputs"]) == {"number", "head-sha"}
+    merge = _step("merged onto main")
+    assert "needs.control.outputs.number" in str(merge["env"]) and "needs.control.outputs.head-sha" in str(merge["env"])
+
+
+def test_selection_reads_the_merge_parents() -> None:
     select = _step("Select the tests")
     assert "--base origin/pr-merge^1 --head origin/pr-merge^2" in select["run"]
     assert "steps.merge.outputs.state == 'ok'" in select["if"]
@@ -115,10 +169,30 @@ def test_the_conflict_state_reaches_the_verdict() -> None:
     assert "--merge-state" in verdict["run"] and "steps.merge.outputs.state" in str(verdict["env"])
 
 
+def _pytest_targets(script: str) -> List[List[str]]:
+    """The positional arguments of every pytest invocation in a script: every token that is neither an option nor an
+    option's value, across the WHOLE invocation (a target appended after the selected files counts)."""
+    out: List[List[str]] = []
+    for match in _PYTEST_INVOCATION.finditer(script.replace("\\\n", " ")):
+        tokens, targets, skip = shlex.split(match.group("args")), [], False
+        for token in tokens:
+            if skip:
+                skip = False
+            elif token in _PYTEST_OPTIONS_WITH_VALUE:
+                skip = True
+            elif not token.startswith("-"):
+                targets.append(token)
+        out.append(targets)
+    return out
+
+
 def test_pytest_only_ever_receives_the_selected_files() -> None:
-    calls = [m.group(1) for script in _run_scripts() for m in _PYTEST_CALL.finditer(script)]
+    calls = [targets for script in _run_scripts() for targets in _pytest_targets(script)]
     assert len(calls) == 2, f"expected the backend and SLM pytest calls, found {calls}"
-    assert set(calls) == {'"${FILES[@]}"'}, f"pytest runs on something other than the selected files: {calls}"
+    assert all(targets == [_SELECTED] for targets in calls), f"pytest runs on more than the selected files: {calls}"
+    for script in _run_scripts():
+        if "-m pytest" in script:
+            assert re.search(r"mapfile -d '' -t FILES < \"\$RESULT_DIR/selection\.json\.(backend|slm)\.txt\"", script)
 
 
 def test_vitest_only_runs_related_to_the_selected_files() -> None:
@@ -126,27 +200,74 @@ def test_vitest_only_runs_related_to_the_selected_files() -> None:
     assert calls and set(calls) == {"related"}, f"vitest runs something other than `related`: {calls}"
     scripts = "\n".join(_run_scripts())
     assert "npm test" not in scripts and "vitest run" not in scripts
+    run = _step("related frontend specs")["run"]
+    assert '["frontend"][sys.argv[2]]' in run and '"${FILES[@]}")' in run, "the targets come from the selection only"
 
 
-@pytest.mark.parametrize("bad", ["pytest autobot-backend", "pytest repo_tests", "pytest .", "pytest\n", "-m pytest -q"])
-def test_control_a_full_suite_call_would_be_caught(bad: str) -> None:
-    found = [m.group(1) for m in _PYTEST_CALL.finditer(f"python {bad.replace('pytest', '-m pytest', 1)}")] or ["<none>"]
-    assert found != ['"${FILES[@]}"'], f"{bad!r} would pass the selected-files check"
+def _frontend_selection(changed: List[str], monkeypatch: pytest.MonkeyPatch) -> Dict[str, List[str]]:
+    """The workflow's selection policy for frontend files: the one script's `frontend_targets`."""
+    monkeypatch.syspath_prepend(str(WORKFLOWS.parent.parent / "pipeline-scripts"))
+    import targeted_tests  # noqa: PLC0415  # importable only once the script directory is on the path
+
+    return targeted_tests.frontend_targets(changed, "/w")
 
 
-def test_permissions_hold_no_write_scope_beyond_the_stale_dispatch_cancel() -> None:
-    blocks = [_DOC["permissions"]] + [job["permissions"] for job in _jobs().values() if "permissions" in job]
-    for block in blocks:
-        assert block.get("contents") == "read"
-        writes = {scope for scope, level in block.items() if level != "read"}
-        assert writes <= _ALLOWED_WRITE, f"unexpected write scope(s): {sorted(writes - _ALLOWED_WRITE)}"
+def test_a_force_rerun_config_never_reaches_vitest_related_and_a_source_file_does(monkeypatch) -> None:
+    """Vitest's default `forceRerunTriggers` (`**/{vitest,vite}.config.*`) make `related` run every spec, so the
+    selection the workflow hands to `vitest related` must never carry one; a source file must still be targeted."""
+    config = _frontend_selection(["autobot-frontend/vitest.config.ts"], monkeypatch)
+    assert config == {}, "a config-only change would run the full suite"
+    source = _frontend_selection(["autobot-frontend/src/a.ts", "autobot-frontend/vitest.config.ts"], monkeypatch)
+    assert source == {"autobot-frontend": ["src/a.ts"]}
+
+
+_ACCEPTED_CALL = 'timeout -k 1 5 python -m pytest "${FILES[@]}" -p no:cacheprovider -m "$M" -o a=b --tb=short \\\n  -q -rfE 2>&1 | tee x.log'
+
+
+def test_control_the_current_pytest_invocation_is_accepted() -> None:
+    assert _pytest_targets(_ACCEPTED_CALL) == [[_SELECTED]]
+
+
+@pytest.mark.parametrize(
+    "rejected",
+    [
+        _ACCEPTED_CALL.replace("-p no:cache", ". -p no:cache"),
+        _ACCEPTED_CALL.replace("2>&1", "autobot-backend 2>&1"),
+        _ACCEPTED_CALL.replace('"${FILES[@]}"', "repo_tests"),
+        _ACCEPTED_CALL.replace('"${FILES[@]}" ', ""),
+        _ACCEPTED_CALL.replace("-q -rfE", "-q -rfE ."),
+    ],
+)
+def test_control_a_broader_pytest_invocation_is_caught_wherever_the_target_sits(rejected: str) -> None:
+    assert _pytest_targets(rejected) != [[_SELECTED]], f"{rejected!r} would pass the selected-files check"
+
+
+def _write_scopes(block: Mapping[str, str]) -> set:
+    return {scope for scope, level in block.items() if level != "read"}
+
+
+def test_the_write_scope_lives_in_the_control_job_and_the_job_running_pr_code_holds_none() -> None:
+    assert _write_scopes(_DOC["permissions"]) == set() and _DOC["permissions"].get("contents") == "read"
+    control, tests = _jobs()[_CONTROL]["permissions"], _jobs()[_TESTS]["permissions"]
+    assert control.get("contents") == "read" and _write_scopes(control) == _ALLOWED_WRITE
+    assert tests.get("contents") == "read" and _write_scopes(tests) == set(), "the PR's code must see a read-only token"
+
+
+def test_control_the_write_scope_detector_flags_a_write_and_passes_read_only() -> None:
+    assert _write_scopes({"contents": "read", "actions": "write"}) == {"actions"}
+    assert _write_scopes({"contents": "read", "pull-requests": "read"}) == set()
+
+
+def test_the_control_job_runs_no_pull_request_code() -> None:
+    steps = _jobs()[_CONTROL]["steps"]
+    assert [s["uses"] for s in steps if "uses" in s and s["uses"].startswith("./")] == ["./.github/actions/pr-context"]
 
 
 def test_no_secret_is_read_but_the_automatic_token_and_the_token_is_not_persisted() -> None:
     used = set(re.findall(r"secrets\.(\w+)", "\n".join(strings(_DOC))))
     assert used <= {"GITHUB_TOKEN"}, f"pr-precheck.yml reads a secret: {sorted(used)}"
-    checkout = next(s for j in _jobs().values() for s in j["steps"] if s.get("uses", "").startswith("actions/checkout"))
-    assert checkout["with"]["persist-credentials"] is False
+    checkouts = [s for j in _jobs().values() for s in j["steps"] if s.get("uses", "").startswith("actions/checkout")]
+    assert len(checkouts) == 2 and all(c["with"]["persist-credentials"] is False for c in checkouts)
 
 
 def test_the_job_has_the_hosted_redis_service_ci_gives_its_pytest_shards() -> None:
@@ -185,7 +306,7 @@ def test_the_result_artifact_is_named_for_stack_land_and_uploaded_even_when_red(
 
 
 def test_the_job_fails_when_the_verdict_is_red() -> None:
-    last = list(_jobs().values())[0]["steps"][-1]
+    last = _jobs()[_TESTS]["steps"][-1]
     assert "exit 1" in last["run"] and "status" in last["if"]
 
 
@@ -197,29 +318,35 @@ _BUDGETS = {  # step-name fragment -> (env constant, how many times its budget c
 _MARGIN_S = 120
 
 
-def _test_budget_seconds() -> int:
-    env = _jobs()["pr-precheck"]["env"]
-    return sum(env[const] * times for const, times in _BUDGETS.values())
+def _spent_seconds(const: str, times: int) -> int:
+    """What a step can spend: its budget and, when the process ignores TERM, the kill grace, once per run."""
+    env = _jobs()[_TESTS]["env"]
+    return (env[const] + env["KILL_GRACE_S"]) * times
 
 
-def test_every_test_step_has_its_own_env_budget_and_a_step_timeout_of_that_plus_a_minute() -> None:
-    env = _jobs()["pr-precheck"]["env"]
-    assert (env["BACKEND_PYTEST_TIMEOUT_S"], env["SLM_PYTEST_TIMEOUT_S"], env["VITEST_TIMEOUT_S"]) == (420, 150, 180)
+def _job_spend_seconds() -> int:
+    """Every bounded phase of the test job: the merge lookup step's own timeout and each test step's spend."""
+    lookup = _step("merged onto main")["timeout-minutes"] * 60
+    return lookup + sum(_spent_seconds(const, times) for const, times in _BUDGETS.values())
+
+
+def test_every_test_step_has_its_own_env_budget_a_kill_deadline_and_a_step_timeout_beyond_both() -> None:
+    env = _jobs()[_TESTS]["env"]
+    assert (env["BACKEND_PYTEST_TIMEOUT_S"], env["SLM_PYTEST_TIMEOUT_S"], env["VITEST_TIMEOUT_S"]) == (340, 120, 130)
+    assert env["KILL_GRACE_S"] == 10
     for fragment, (const, times) in _BUDGETS.items():
         step = _step(fragment)
-        assert f'timeout "${const}"' in step["run"], f"{fragment}: the inner budget must come from {const}"
-        minutes = step["timeout-minutes"]
-        assert (
-            minutes * 60 >= env[const] * times + 60
-        ), f"{fragment}: step timeout {minutes} min is under budget + 1 min"
-        assert (
-            minutes * 60 <= env[const] * times + 120
-        ), f"{fragment}: step timeout {minutes} min is far over its budget"
+        inner = f'timeout -k "$KILL_GRACE_S" "${const}"'
+        assert inner in step["run"], f"{fragment}: the inner budget must come from {const} with a kill deadline"
+        assert step["run"].count("timeout -k") == step["run"].count("timeout "), f"{fragment}: a timeout without -k"
+        seconds = step["timeout-minutes"] * 60
+        assert seconds >= _spent_seconds(const, times) + 60, f"{fragment}: step timeout is under budget + grace + 1 min"
+        assert seconds <= _spent_seconds(const, times) + 120, f"{fragment}: step timeout is far over its budget"
 
 
-def test_the_step_budgets_plus_two_minutes_of_margin_fit_inside_the_job_timeout() -> None:
-    job = _jobs()["pr-precheck"]
-    assert _test_budget_seconds() + _MARGIN_S <= job["timeout-minutes"] * 60, "the job cancel would pre-empt a step"
+def test_the_lookup_and_step_budgets_plus_two_minutes_of_margin_fit_inside_the_job_timeout() -> None:
+    job = _jobs()[_TESTS]
+    assert _job_spend_seconds() + _MARGIN_S <= job["timeout-minutes"] * 60, "the job cancel would pre-empt a step"
     assert job["timeout-minutes"] <= _MAX_MINUTES
 
 
