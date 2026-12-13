@@ -90,6 +90,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Repo Python (targeted_tests.py imports autobot_shared) runs on the interpreter floor, not the image's (#20903).
+      - name: Set up Python from .python-version
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version-file: '.python-version'
+
       # The merge base with main, from the checkout: it is on main and an ancestor of the head by construction, which is
       # what pr-context checks.
       - name: Merge base with main
@@ -129,9 +135,10 @@ jobs:
           mkdir -p "$RESULT_DIR"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::${auth#AUTHORIZATION: basic }"
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           state=infra
           for attempt in 1 2 3 4 5 6; do
-            mergeable=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .mergeable || echo unknown)
+            mergeable=$(retry_gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .mergeable || echo unknown)
             if [ "$mergeable" = "false" ]; then state=conflict; break; fi
             if ! git -c http.extraheader="$auth" fetch --no-tags --quiet origin \
                 "+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pr-merge" 2>/dev/null; then

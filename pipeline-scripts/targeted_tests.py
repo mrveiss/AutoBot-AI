@@ -44,6 +44,9 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from autobot_shared.testfile_names import is_test_filename  # noqa: E402  # the one test-file rule (#21078)
+
 #: The two frontend packages, by directory.
 FRONTEND_PACKAGES = ("autobot-frontend", "autobot-slm-frontend")
 #: The shared UI kit both packages resolve ``@autobot/ui`` to.
@@ -80,7 +83,7 @@ def env_cap(name: str, default: int) -> int:
 
 def is_test_file(path: str) -> bool:
     name = path.rsplit("/", 1)[-1]
-    return name.endswith(".py") and (name.endswith("_test.py") or name.startswith("test_"))
+    return is_test_filename(name, include_js=False, include_conftest=False)
 
 
 def sibling_tests(path: str) -> List[str]:
