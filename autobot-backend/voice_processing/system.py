@@ -10,8 +10,10 @@ natural language processing, and text-to-speech components.
 Extracted from voice_processing_system.py as part of Issue #381 god class refactoring.
 """
 
+import asyncio
 from typing import Any, Dict, List
 
+import aiohttp
 import numpy as np
 
 from autobot_shared.logging_manager import get_logger
@@ -282,17 +284,26 @@ class VoiceProcessingSystem:
         return next_steps
 
     async def synthesize_response(self, text: str, voice_settings: Dict[str, Any] | None = None) -> bytes:
-        """Generate spoken response"""
+        """Generate spoken response through the canonical TTS client (#17783).
 
-        synthesis_request = SpeechSynthesisRequest(
+        The offline pyttsx3 engine is the fallback only when the TTS worker cannot be reached,
+        so there is one synthesis path and the second backend no longer answers first.
+        """
+        from services.tts_client import get_tts_client  # noqa: PLC0415 -- keeps the worker client off package import
+
+        settings = voice_settings or {}
+        try:
+            return await get_tts_client().synthesize(text, voice_id=settings.get("voice_id", ""))
+        except (RuntimeError, OSError, asyncio.TimeoutError, aiohttp.ClientError) as exc:
+            logger.warning("TTS worker synthesis failed, using the offline engine: %s", exc)
+        request = SpeechSynthesisRequest(
             text=text,
-            voice_settings=voice_settings or {},
+            voice_settings=settings,
             output_format="wav",
             priority=TaskPriority.MEDIUM,
             metadata={"response_type": "voice_command_feedback"},
         )
-
-        return await self.tts_engine.synthesize_speech(synthesis_request)
+        return await self.tts_engine.synthesize_speech(request)
 
     def get_command_history(self, limit: int | None = None) -> List[Dict[str, Any]]:
         """Get recent voice command history"""
