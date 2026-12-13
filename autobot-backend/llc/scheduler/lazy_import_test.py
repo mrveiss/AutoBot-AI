@@ -28,8 +28,6 @@ Making either half pass by weakening the other fails this module.
 """
 
 import ast
-import functools
-import importlib.util
 import sys
 
 import pytest
@@ -160,20 +158,8 @@ def test_package_import_does_not_import_llm_shared_or_llc_kb() -> None:
     assert_import_leaks_nothing("import llc.scheduler", _BLOCKED_PREFIXES)
 
 
-@functools.lru_cache(maxsize=1)
-def _parse_cache():  # noqa: ANN202
-    """The guards' shared parse memo (``tools/lint/_parse_cache.py``, #20814), loaded once by path.
-
-    By path because ``tools`` on the backend's ``sys.path`` is the backend's own package.
-    """
-    spec = importlib.util.spec_from_file_location("_parse_cache_by_path", repo_root() / "tools/lint/_parse_cache.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def _parse_module(path):  # noqa: ANN001, ANN202
-    return _parse_cache().parse(path.read_text(encoding="utf-8"), str(path))
+    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
 
 def _module_file(name: str):  # noqa: ANN202
@@ -185,26 +171,92 @@ def _module_file(name: str):  # noqa: ANN202
     return None
 
 
-def _module_level_imports(body: list, package: str) -> set[str]:
-    """Absolute names a module's top-level statements import, ``if``/``try`` arms included, none run."""
-    found: set[str] = set()
+def _is_type_checking(test: ast.expr) -> bool:
+    """``TYPE_CHECKING`` or ``typing.TYPE_CHECKING``: an ``if`` on it has no runtime body."""
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _runtime_nodes(body: list):  # noqa: ANN202
+    """Every statement that runs at import: module level, ``if``/``try``/``with`` arms, class bodies.
+
+    Function bodies are not entered. A ``TYPE_CHECKING`` arm is skipped; only its ``else`` runs.
+    """
     for node in body:
-        if isinstance(node, ast.Import):
-            found.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            parts = package.split(".")[: len(package.split(".")) - (node.level - 1)] if node.level else []
-            module = ".".join(parts + ([node.module] if node.module else []))
-            found.add(module)
-            found.update(f"{module}.{alias.name}" for alias in node.names)
-        elif isinstance(node, (ast.If, ast.Try)):
-            arms = [node.body, node.orelse] + ([h.body for h in node.handlers] if isinstance(node, ast.Try) else [])
-            for arm in arms:
-                found |= _module_level_imports(arm, package)
-    return found
+        yield node
+        if isinstance(node, ast.If):
+            inner = node.orelse if _is_type_checking(node.test) else node.body + node.orelse
+        elif isinstance(node, ast.Try):
+            inner = node.body + node.orelse + node.finalbody + [n for h in node.handlers for n in h.body]
+        elif isinstance(node, (ast.With, ast.AsyncWith, ast.ClassDef)):
+            inner = node.body
+        else:
+            continue
+        yield from _runtime_nodes(inner)
+
+
+def _lazy_attrs(tree: ast.Module) -> dict[str, str]:
+    """The package's PEP 562 ``_LAZY_ATTRS`` literal (name -> submodule), ``{}`` if it has none."""
+    for node in tree.body:
+        target = (
+            node.target
+            if isinstance(node, ast.AnnAssign)
+            else (node.targets[0] if isinstance(node, ast.Assign) else None)
+        )
+        if isinstance(target, ast.Name) and target.id == "_LAZY_ATTRS" and isinstance(node.value, ast.Dict):
+            return ast.literal_eval(node.value)
+    return {}
+
+
+def _bound_names(tree: ast.Module) -> set[str]:
+    """Names a module binds at import: imports, defs, classes and plain assignments."""
+    names: set[str] = set()
+    for node in _runtime_nodes(tree.body):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update((a.asname or a.name).split(".")[0] for a in node.names)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names.update(t.id for t in targets if isinstance(t, ast.Name))
+    return names
+
+
+def _resolve_from_name(module: str, name: str) -> str | None:
+    """The backend module that ``from module import name`` loads, ``None`` when *name* is an object.
+
+    A submodule file wins; then the package's lazy ``_LAZY_ATTRS`` map (PEP 562). A name that is
+    neither, and that the package ``__init__`` does not bind, is a lost edge: fail, never drop it.
+    """
+    if _module_file(f"{module}.{name}"):
+        return f"{module}.{name}"
+    path = _module_file(module)
+    if path is None or path.name != "__init__.py":
+        return None
+    tree = _parse_module(path)
+    if name in _lazy_attrs(tree):
+        return f"{module}.{_lazy_attrs(tree)[name]}"
+    assert name in _bound_names(
+        tree
+    ), f"unresolved import `from {module} import {name}`: no module, lazy entry or binding"
+    return None
+
+
+def _import_edges(node: ast.AST, package: str) -> set[str]:
+    """Absolute module names one import statement loads (``from . import x`` adds ``pkg.x``, not ``pkg``)."""
+    if isinstance(node, ast.Import):
+        return {alias.name for alias in node.names}
+    parts = package.split(".")
+    base = parts[: len(parts) - (node.level - 1)] if node.level else []
+    module = ".".join(base + ([node.module] if node.module else []))
+    found = {module} if node.module else set()
+    resolved = (_resolve_from_name(module, alias.name) for alias in node.names)
+    return found | {name for name in resolved if name}
 
 
 def _reachable_modules(start: str) -> set[str]:
-    """Every backend module *start* reaches through module-level imports, read statically.
+    """Every backend module *start* reaches through import-time imports, read statically.
 
     Parent-package ``__init__`` files are not followed: Python runs them for any submodule, which is
     the eager half this test is not about. What is asked is whether ``start``'s OWN import chain
@@ -219,7 +271,9 @@ def _reachable_modules(start: str) -> set[str]:
             continue
         seen.add(name)
         package = name if path.name == "__init__.py" else name.rpartition(".")[0]
-        todo.extend(_module_level_imports(_parse_module(path).body, package))
+        for node in _runtime_nodes(_parse_module(path).body):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                todo.extend(_import_edges(node, package))
     return seen
 
 
