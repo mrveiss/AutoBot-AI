@@ -29,6 +29,7 @@ from autobot_shared.ai_lines import (
 )
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.tool_catalogue import SENSITIVE_TOOLS, match_tool_name, tool_effect
+from autobot_shared.verifier_degradation import NO_RATIONALE_TEXT
 from chat_workflow import limits
 from llc.agent_tools import LLC_TOOL_NAMES
 from services.verifier_audit import audit_verifier_degraded
@@ -161,6 +162,37 @@ def enforce_fact_forcing(
     )
 
 
+def _verifier_reason(result: Any) -> str:
+    """The verifier's reason, never blank: a reading with no text says so (#21843)."""
+    return (result.rationale or "").strip() or NO_RATIONALE_TEXT
+
+
+def _person_approved_call(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> bool:
+    """Whether a person already said yes to exactly this call (#21843); the yes is not consumed here."""
+    from services.ai_line_enforcement import shown_call_fingerprint
+
+    approved = getattr(ctx, "approved_fingerprints", frozenset())
+    return bool(approved) and shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call)) in approved
+
+
+def _refused_after_approval(tool_name: str, result: Any, execution_results: list[dict[str, Any]]) -> WorkflowMessage:
+    """End the step as refused: a person's yes was given and a second hold would have no card to answer (#21843).
+
+    The verifier still blocks the call; the model and the person read why, as a failed step, not a pending one.
+    """
+    error = (
+        f"Tool '{tool_name}' was approved by you but refused by the adversarial verifier "
+        f"({result.evidence_label()}): {_verifier_reason(result)}. It did not run."
+    )
+    logger.warning("[#21843] verifier refused approved tool '%s' — %s", tool_name, _verifier_reason(result)[:120])
+    execution_results.append({"tool": tool_name, "status": "error", "error": error, "verifier_refused_approved": True})
+    return WorkflowMessage(
+        type="error",
+        content=error,
+        metadata={"tool": tool_name, "error": True, "verifier_refused_approved": True},
+    )
+
+
 async def enforce_pre_action_verifier(
     tool_call: dict[str, Any],
     ctx: "LLMIterationContext | None",
@@ -213,7 +245,7 @@ async def enforce_pre_action_verifier(
     if HARD_BLOCK:
         error = (
             f"Tool '{tool_name}' was hard-blocked by the adversarial verifier "
-            f"({result.evidence_label()}): {result.rationale}"
+            f"({result.evidence_label()}): {_verifier_reason(result)}"
         )
         logger.warning("[#14031] verifier hard-blocked tool '%s' — %s", tool_name, result.rationale[:120])
         execution_results.append({"tool": tool_name, "status": "error", "error": error, "verifier_hard_block": True})
@@ -223,12 +255,15 @@ async def enforce_pre_action_verifier(
             metadata={"tool": tool_name, "error": True, "verifier_hard_block": True},
         )
 
+    if _person_approved_call(tool_call, ctx):
+        return _refused_after_approval(tool_name, result, execution_results)
+
     # #17306: `evidence_label` says `degradation=call_failed` rather than
     # `prob=0.00` when the block came from the degraded-response policy — a
     # fail-closed block is not a verifier reading of zero.
     msg = (
         f"Action '{tool_name}' requires approval before proceeding — the adversarial "
-        f"verifier flagged it ({result.evidence_label()}): {result.rationale}"
+        f"verifier flagged it ({result.evidence_label()}): {_verifier_reason(result)}"
     )
     logger.warning("[#14031] verifier held tool '%s' pending approval — %s", tool_name, result.rationale[:120])
     execution_results.append(

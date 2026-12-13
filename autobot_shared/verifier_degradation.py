@@ -101,6 +101,10 @@ def parse_probability(raw: str) -> float | None:
     return None
 
 
+#: Stated when the verifier reply has no text to quote, so a block never shows a blank reason (#21843).
+NO_RATIONALE_TEXT = "the verifier's reply was empty or unreadable, so it gave no reason"
+
+
 def parse_rationale(raw: str) -> str:
     """Extract ``RATIONALE`` from a verifier reply. Pure."""
     lines = raw.splitlines()
@@ -147,7 +151,7 @@ class VerifierObservation:
         probability = parse_probability(raw)
         return cls(
             probability=probability,
-            rationale=parse_rationale(raw),
+            rationale=parse_rationale(raw) or NO_RATIONALE_TEXT,
             degradation=VerifierDegradation.NONE if probability is not None else VerifierDegradation.UNPARSEABLE,
             provider_used=provider_used,
             model_used=model_used,
@@ -178,5 +182,6 @@ __all__ = [
     "VerifierObservation",
     "degraded_response_blocks",
     "parse_probability",
+    "NO_RATIONALE_TEXT",
     "parse_rationale",
 ]
