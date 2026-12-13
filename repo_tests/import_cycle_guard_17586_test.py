@@ -246,12 +246,12 @@ def test_a_name_the_package_binds_itself_adds_no_submodule_edge(tmp_path: Path) 
         "try:\n    sub = 1\nexcept ImportError:\n    pass\n",
         "import os\nif os.environ.get('X'):\n    sub = 1\n",
         "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from p import sub\n",
-        "import types\nsub_holder = types.SimpleNamespace()\nsub_holder.sub = 1\n",
-        "d = {}\nd['sub'] = 1\n",
+        "sub.attr = 1\n",
+        "d = {}\nd[sub] = 1\n",
     ],
 )
 def test_a_name_bound_only_conditionally_or_by_attribute_still_loads_the_submodule(tmp_path: Path, init: str) -> None:
-    """A conditional, type-only or attribute binding may leave ``sub`` unbound, so ``pkg/sub.py`` still loads."""
+    """A conditional or type-only binding, or ``sub`` only read as a target's base or index, leaves it unbound."""
     files = {"top.py": "from p import sub\n", "p/sub.py": "import top\n", "p/__init__.py": init}
     assert len(_cycles(_plant(tmp_path, files))) == 1
 
