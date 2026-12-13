@@ -33,6 +33,14 @@ _KB_RETENTION_DAYS = ssot_config.kb_retention_days
 _FACT_PATTERN = "fact:*"
 
 
+class KBRetentionRunFailed(RuntimeError):
+    """A retention run ended with ``errors > 0``; ``result`` holds the run counts (#22352)."""
+
+    def __init__(self, result: Dict[str, int]):
+        super().__init__(f"KB retention run failed: {result}")
+        self.result = result
+
+
 def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[str, int]], int]:
     """Scan fact hashes; return ``(fact_id, age_days)`` older than *cutoff* and the skipped count."""
     skipped = 0
@@ -169,4 +177,8 @@ def cleanup_expired_kb_entries(self, retention_days: int = None, dry_run: bool =
     """
     if retention_days is None:
         retention_days = _KB_RETENTION_DAYS
-    return run_in_worker_loop(_async_cleanup_expired_kb_entries(retention_days, dry_run))
+    result = run_in_worker_loop(_async_cleanup_expired_kb_entries(retention_days, dry_run))
+    if result.get("errors", 0) > 0:
+        # Raising lets Celery record FAILURE (as analytics_tasks does); the counts ride in the exception (#22352).
+        raise KBRetentionRunFailed(result)
+    return result

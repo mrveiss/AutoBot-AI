@@ -239,3 +239,33 @@ def test_the_exemption_load_failure_is_logged_again_after_a_successful_load(monk
         fs.retention_exemption_rules()
     assert len(failure_records()) == 2  # the later outage is logged again
     reset_log_once(fs.logger, fs._EXEMPTION_LOG_KEY)
+
+
+def _run_retention_task(result):
+    import tasks.knowledge_retention as retention
+
+    with patch.object(retention, "run_in_worker_loop", return_value=result):
+        return retention.cleanup_expired_kb_entries.run(30)
+
+
+def test_a_retention_run_with_errors_surfaces_as_a_failed_task():
+    """#22352: errors > 0 raises so the Celery task ends FAILURE, with the counts kept on the exception."""
+    import tasks.knowledge_retention as retention
+
+    partial = {"deleted_entries": 3, "skipped": 1, "errors": 2}
+    with pytest.raises(retention.KBRetentionRunFailed) as caught:
+        _run_retention_task(partial)
+    assert caught.value.result == partial and "errors" in str(caught.value)
+
+
+def test_the_exemption_load_abort_surfaces_as_a_failed_task():
+    import tasks.knowledge_retention as retention
+
+    with pytest.raises(retention.KBRetentionRunFailed) as caught:
+        _run_retention_task({"deleted_entries": 0, "skipped": 0, "errors": 1})
+    assert caught.value.result["errors"] == 1
+
+
+def test_a_clean_retention_run_returns_its_result_unchanged():
+    clean = {"deleted_entries": 4, "skipped": 1, "errors": 0}
+    assert _run_retention_task(clean) == clean
