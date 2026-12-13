@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import targeted_tests as tt  # noqa: E402
+
+from autobot_shared.paths import scrubbed_git_env  # noqa: E402
 
 ROOT = "/work"
 GUARD = "repo_tests/preboard_guard_lane_21359_test.py"
@@ -312,6 +315,7 @@ def _slm_tests() -> dict[str, str]:
         "autobot-slm-backend/tests/test_own.py": "from services.chat import send\n",
         "autobot-backend/tests/test_own.py": "from services.chat import send\n",
         "autobot-slm-backend/tests/test_shared.py": "from redis_client import get\n",
+        "autobot-backend/tests/test_shared.py": "from redis_client import get\n",
     }
 
 
@@ -327,7 +331,7 @@ def test_slm_modules_match_only_slm_tests_and_backend_modules_only_backend_tests
 
 def test_a_shared_module_reaches_both_backends_tests() -> None:
     found = tt.importer_tests(["autobot_shared/redis_client.py"], _slm_tests(), SLM_ROOTS)
-    assert found == ["autobot-slm-backend/tests/test_shared.py"]
+    assert found == ["autobot-backend/tests/test_shared.py", "autobot-slm-backend/tests/test_shared.py"]
 
 
 def test_a_backend_selection_over_the_cap_is_dropped_and_too_broad_but_the_frontend_still_runs(tmp_path: Path) -> None:
@@ -404,3 +408,135 @@ def test_a_missing_selection_is_a_broken_step_never_nothing_to_check(tmp_path: P
 def test_a_failed_select_step_outcome_fails_the_verdict(tmp_path: Path) -> None:
     result = run_verdict(tmp_path, {"python": [], "frontend": {}}, "--setup-outcome", "select=failure")
     assert result["verdict"] == "fail" and result["failed"] == ["setup select: failure"]
+
+
+def _git(repo: Path, *args: str) -> None:
+    ident = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, env={**scrubbed_git_env(), **ident})
+
+
+def test_git_path_lists_are_read_nul_delimited_so_unusual_names_arrive_intact(tmp_path: Path, monkeypatch) -> None:
+    names = ["tests/test a_test.py", "tests/t\u00e9st_\u00fc_test.py", "tests/plain_test.py"]
+    _git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/seed.txt").write_text("x", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "seed")
+    _git(tmp_path, "checkout", "-q", "-b", "feat")
+    for name in names:
+        (tmp_path / name).write_text("def test_x():\n    pass\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "tests")
+    monkeypatch.chdir(tmp_path)
+    assert sorted(tt.changed_files("main", "feat")) == sorted(names)
+    assert sorted(tt.load_tests()) == sorted(names)
+
+
+def test_the_selection_lists_are_written_nul_delimited(tmp_path: Path, monkeypatch) -> None:
+    _git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "a_test.py").write_text("", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "seed")
+    _git(tmp_path, "checkout", "-q", "-b", "feat")
+    (tmp_path / "test b_test.py").write_text("", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "more")
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "sel.json"
+    assert tt.main(["select", "--base", "main", "--head", "feat", "--out", str(out)]) == 0
+    listed = (tmp_path / "sel.json.backend.txt").read_text(encoding="utf-8")
+    assert listed.split("\0")[:-1] == ["test b_test.py"] and "\n" not in listed
+
+
+def test_a_vitest_config_change_is_never_a_related_target_but_a_source_change_is() -> None:
+    config = [
+        "autobot-frontend/vitest.config.ts",
+        "autobot-slm-frontend/vite.config.mjs",
+        "libs/autobot-ui/vite.config.ts",
+    ]
+    assert tt.frontend_targets(config, ROOT) == {}, "a config-only change must not trigger vitest's full-suite rerun"
+    mixed = tt.frontend_targets(["autobot-frontend/vitest.config.ts", "autobot-frontend/src/a.ts"], ROOT)
+    assert mixed == {"autobot-frontend": ["src/a.ts"]}
+    assert tt.is_empty(pick(config)), "a config-only change is nothing-to-check, loudly, not a full run"
+    assert tt.frontend_targets(["autobot-frontend/src/vitest_config_helper.ts"], ROOT) == {
+        "autobot-frontend": ["src/vitest_config_helper.ts"]
+    }
+
+
+def _vitest_run(tmp_path: Path, report: str | None, rc: str) -> dict:
+    sel = {"python": [], "frontend": {"autobot-frontend": ["src/a.ts"]}}
+    args = ["--rc", f"vitest-autobot-frontend={rc}"]
+    if report is not None:
+        path = tmp_path / "v.json"
+        path.write_text(report, encoding="utf-8")
+        args += ["--vitest-json", f"autobot-frontend={path}"]
+    else:
+        args += ["--vitest-json", f"autobot-frontend={tmp_path / 'absent.json'}"]
+    return run_verdict(tmp_path, sel, *args)
+
+
+def test_a_vitest_run_that_ran_no_test_is_nothing_to_check_never_a_pass(tmp_path: Path) -> None:
+    result = _vitest_run(tmp_path, json.dumps({"numTotalTests": 0, "testResults": []}), "0")
+    assert result["verdict"] == "nothing-to-check" and result["code"] == 0
+    assert result["notes"] == ["vitest-autobot-frontend: vitest ran no test"]
+
+
+def test_a_vitest_exit_0_without_a_report_is_unproven_not_a_pass(tmp_path: Path) -> None:
+    result = _vitest_run(tmp_path, None, "0")
+    assert result["verdict"] == "nothing-to-check"
+    assert "no test is proven to have run" in result["notes"][0]
+
+
+def test_a_vitest_run_with_a_passing_test_stays_a_pass(tmp_path: Path) -> None:
+    ran = {"testResults": [{"name": "/w/autobot-frontend/a.test.ts", "assertionResults": [{"status": "passed"}]}]}
+    assert _vitest_run(tmp_path, json.dumps(ran), "0")["verdict"] == "pass"
+    skipped = {"testResults": [{"name": "/w/autobot-frontend/a.test.ts", "assertionResults": [{"status": "skipped"}]}]}
+    assert _vitest_run(tmp_path, json.dumps(skipped), "0")["verdict"] == "nothing-to-check"
+
+
+def test_a_truncated_vitest_report_still_writes_a_red_verdict_with_the_exit_code(tmp_path: Path) -> None:
+    result = _vitest_run(tmp_path, "{", "124")
+    assert result["verdict"] == "fail" and result["code"] == 1
+    assert result["failed"] == [
+        "vitest-autobot-frontend: exit 124",
+        "vitest-autobot-frontend: report unreadable (truncated or not JSON)",
+    ]
+    assert _vitest_run(tmp_path, "[1]", "0")["failed"] == [
+        "vitest-autobot-frontend: report unreadable (truncated or not JSON)"
+    ]
+
+
+def test_a_valid_report_still_contributes_its_ids_beside_an_unreadable_one(tmp_path: Path) -> None:
+    good = tmp_path / "good.json"
+    bad = tmp_path / "bad.json"
+    good.write_text(
+        json.dumps(
+            {
+                "testResults": [
+                    {
+                        "name": "/w/autobot-frontend/a.test.ts",
+                        "assertionResults": [{"status": "failed", "fullName": "x"}],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    bad.write_text("{", encoding="utf-8")
+    sel = {"python": [], "frontend": {"autobot-frontend": ["a.ts"], "autobot-slm-frontend": ["b.ts"]}}
+    result = run_verdict(
+        tmp_path,
+        sel,
+        "--vitest-json",
+        f"autobot-frontend={good}",
+        "--vitest-json",
+        f"autobot-slm-frontend={bad}",
+        "--rc",
+        "vitest-autobot-frontend=1",
+        "--rc",
+        "vitest-autobot-slm-frontend=124",
+    )
+    assert (
+        "autobot-frontend/a.test.ts::x" in result["failed"]
+        and "vitest-autobot-slm-frontend: exit 124" in result["failed"]
+    )

@@ -45,16 +45,27 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from autobot_shared.testfile_names import is_test_filename  # noqa: E402  # the one test-file rule (#21078)
-from tools.lint._comment_syntax import strip_trailing_comment  # noqa: E402  # the one comment stripper (#17941)
+from targeted_imports import (  # noqa: E402  # the importers rule (#23083), split out for the file-size ceiling
+    SLM_BACKEND_DIR,
+    imported_names,
+    importer_tests,
+    is_test_file,
+    module_names,
+    pythonpath_roots,
+)
+
+from autobot_shared.paths import scrubbed_git_env  # noqa: E402  # GIT_DIR in a hook must not redirect git (#15783)
+
+__all__ = ["SLM_BACKEND_DIR", "importer_tests", "imported_names", "is_test_file", "module_names", "pythonpath_roots"]
 
 #: The two frontend packages, by directory.
 FRONTEND_PACKAGES = ("autobot-frontend", "autobot-slm-frontend")
 #: The shared UI kit both packages resolve ``@autobot/ui`` to.
 KIT_DIR = "libs/autobot-ui"
 FRONTEND_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
-#: The SLM backend collides on package names with autobot-backend, so it runs in its own pytest session (#13084).
-SLM_BACKEND_DIR = "autobot-slm-backend"
+#: Vitest's default ``forceRerunTriggers`` include ``**/{vitest,vite}.config.*`` (both locked versions): ``related`` on
+#: such a file runs EVERY spec. It is therefore never a target; a config-only change selects nothing (said loudly).
+FORCE_RERUN_CONFIG = re.compile(r"^(vitest|vite)\.config\.")
 #: Same rows as stack-land's GUARD_TESTS: (changed-path pattern, guard test it selects).
 GUARD_TESTS = (
     ("pipeline-scripts/preboard_guard_lane_skips.py", "repo_tests/preboard_guard_lane_21359_test.py"),
@@ -82,11 +93,6 @@ def env_cap(name: str, default: int) -> int:
     return value
 
 
-def is_test_file(path: str) -> bool:
-    name = path.rsplit("/", 1)[-1]
-    return is_test_filename(name, include_js=False, include_conftest=False)
-
-
 def sibling_tests(path: str) -> List[str]:
     """Candidate test files of one changed source ``.py``: beside it and under a ``tests/`` beside it."""
     directory, _, name = path.rpartition("/")
@@ -110,13 +116,18 @@ def python_candidates(changed: Iterable[str]) -> List[str]:
     return list(dict.fromkeys(out))
 
 
+def is_frontend_target(path: str) -> bool:
+    """A changed frontend code file ``vitest related`` can map to specs: not a config that forces the full suite."""
+    return path.endswith(FRONTEND_EXTENSIONS) and not FORCE_RERUN_CONFIG.match(path.rsplit("/", 1)[-1])
+
+
 def frontend_targets(changed: Sequence[str], root: str) -> Dict[str, List[str]]:
     """``{package: [file, ...]}`` for ``vitest related``: the package's own files relative to it, then kit files."""
-    kit = [f"{root}/{p}" for p in changed if p.startswith(KIT_DIR + "/") and p.endswith(FRONTEND_EXTENSIONS)]
+    kit = [f"{root}/{p}" for p in changed if p.startswith(KIT_DIR + "/") and is_frontend_target(p)]
     out: Dict[str, List[str]] = {}
     for package in FRONTEND_PACKAGES:
         prefix = package + "/"
-        own = [p[len(prefix) :] for p in changed if p.startswith(prefix) and p.endswith(FRONTEND_EXTENSIONS)]
+        own = [p[len(prefix) :] for p in changed if p.startswith(prefix) and is_frontend_target(p)]
         if own or kit:
             out[package] = own + kit
     return out
@@ -145,88 +156,6 @@ def select_tests(
     if over:
         selection["too_broad"] = over
     return selection
-
-
-_IMPORT_FROM = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+(.*)$")
-_IMPORT_PLAIN = re.compile(r"^\s*import\s+([A-Za-z_][\w.\s,]*)")
-
-
-def pythonpath_roots(ini_text: str) -> List[str]:
-    """The ``pythonpath`` entries of a pytest.ini (what makes a module importable as a dotted name)."""
-    match = re.search(r"^pythonpath\s*=\s*(.*)$", ini_text, re.MULTILINE)
-    return match.group(1).split() if match else ["."]
-
-
-def module_names(path: str, roots: Sequence[str]) -> List[str]:
-    """Dotted import names of a source file, one per pythonpath root that contains it."""
-    out: List[str] = []
-    for root in roots:
-        rel = path if root == "." else path[len(root) + 1 :] if path.startswith(root + "/") else ""
-        parts = rel[:-3].split("/") if rel.endswith(".py") else []
-        if parts and parts[-1] == "__init__":
-            parts = parts[:-1]
-        if parts and all(part.isidentifier() for part in parts):
-            out.append(".".join(parts))
-    return out
-
-
-def _joined(text: str) -> str:
-    """Join a parenthesised ``from x import (\\n a,\\n b)`` block and backslash continuations onto one line."""
-    text = text.replace("\\\n", " ")
-
-    def one(match: "re.Match[str]") -> str:
-        body = " ".join(strip_trailing_comment(line, ("#",)) for line in match.group(2).split("\n"))
-        return match.group(1) + body + ")"
-
-    return re.sub(r"(^[ \t]*from\s+[\w.]+\s+import\s*\()([^)]*)\)", one, text, flags=re.MULTILINE)
-
-
-def _from_names(rest: str) -> List[str]:
-    """Names of a ``from m import <rest>``: the token before any ``as``, so ``d as e`` yields ``d`` only."""
-    parts = re.split(r"[,()]", strip_trailing_comment(rest, ("#",)))
-    return [t[0] for t in (part.split() for part in parts) if t and t[0].isidentifier()]
-
-
-def imported_names(text: str) -> Set[str]:
-    """Every module a file imports, plus ``<pkg>.<name>`` for each name of a ``from <pkg> import <name>``."""
-    out: Set[str] = set()
-    for line in _joined(text).splitlines():
-        found = _IMPORT_FROM.match(line)
-        if found:
-            module, rest = found.groups()
-            out.add(module)
-            out.update(f"{module}.{n}" for n in _from_names(rest))
-            continue
-        plain = _IMPORT_PLAIN.match(line)
-        if plain:
-            out.update(part.split()[0] for part in plain.group(1).split(",") if part.split())
-    return out
-
-
-def _scope(path: str) -> str:
-    """Which import namespace a path lives in: the two backends collide on ``api``/``services`` (#13084)."""
-    if path.startswith(SLM_BACKEND_DIR + "/"):
-        return "slm"
-    return "backend" if path.startswith("autobot-backend/") else "shared"
-
-
-def importer_tests(changed: Iterable[str], tests: Mapping[str, str], roots: Sequence[str]) -> List[str]:
-    """Test files importing a changed source module; sorted, never truncated.
-
-    SLM tests match only SLM and shared module names, every other test only backend and shared ones, so a changed
-    ``autobot-backend/services/x.py`` never selects an SLM test importing its own ``services.x`` (nor the reverse).
-    ``roots`` should include the SLM root (pytest.ini's ``pythonpath`` omits it).
-    """
-    sources = [p for p in changed if p.endswith(".py") and not is_test_file(p)]
-    names: Dict[str, Set[str]] = {"slm": set(), "backend": set(), "shared": set()}
-    for path in sources:
-        names[_scope(path)].update(module_names(path, roots))
-    wanted = {"slm": names["slm"] | names["shared"], "backend": names["backend"] | names["shared"]}
-    return sorted(
-        path
-        for path, text in tests.items()
-        if path not in set(changed) and wanted["slm" if _scope(path) == "slm" else "backend"] & imported_names(text)
-    )
 
 
 def split_python(python: Sequence[str]) -> Dict[str, List[str]]:
@@ -260,6 +189,27 @@ def vitest_failures(report: dict, package: str) -> List[str]:
         if file.get("status") == "failed" and not failed:
             out.append(name)
     return out
+
+
+def read_vitest(path: str, package: str) -> Tuple[List[str], str]:
+    """``(failing ids, state)`` of one package's JSON report.
+
+    ``state`` is ``ran`` (a test passed or failed), ``empty`` (a valid report in which no test ran), ``missing`` (no
+    report file) or ``unreadable`` (not JSON: a run killed mid-write leaves a truncated file). The caller turns each
+    into a finding, so a bad report never hides the exit code or the other packages' results.
+    """
+    file = Path(path)
+    if not file.is_file():
+        return [], "missing"
+    try:
+        report = json.loads(file.read_text(encoding="utf-8"))
+    except ValueError:
+        return [], "unreadable"
+    if not isinstance(report, dict):
+        return [], "unreadable"
+    ids = vitest_failures(report, package)
+    results = [a for f in report.get("testResults", []) for a in f.get("assertionResults", [])]
+    return ids, "ran" if ids or any(a.get("status") in ("passed", "failed") for a in results) else "empty"
 
 
 #: The merge ref states the workflow reports: tested (``ok``); ``mergeable == false`` (``conflict``: the pull request
@@ -326,17 +276,24 @@ def build_result(
     }
 
 
+def _git_paths(*cmd: str) -> List[str]:
+    """The paths a git command prints with ``-z``: NUL-delimited, so a name git would otherwise quote (a space, a
+    non-ASCII byte, a newline) arrives byte for byte."""
+    run = subprocess.run(
+        ["git", *cmd], check=True, capture_output=True, text=True, encoding="utf-8", env=scrubbed_git_env()
+    )
+    out = run.stdout
+    return [name for name in out.split("\0") if name]
+
+
 def changed_files(base: str, head: str) -> List[str]:
     """Paths the pull request changes, three-dot from the merge base; deleted ones are excluded."""
-    cmd = ["git", "diff", "--name-only", "--diff-filter=d", f"{base}...{head}"]
-    out = subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8").stdout
-    return [line for line in out.splitlines() if line]
+    return _git_paths("diff", "-z", "--name-only", "--diff-filter=d", f"{base}...{head}")
 
 
 def load_tests() -> Dict[str, str]:
     """``{path: text}`` of every tracked test file in the checkout."""
-    cmd = ["git", "ls-files", "*.py"]
-    names = subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
+    names = _git_paths("ls-files", "-z", "*.py")
     return {n: Path(n).read_text(encoding="utf-8", errors="replace") for n in names if is_test_file(n)}
 
 
@@ -367,7 +324,7 @@ def cmd_select(args: argparse.Namespace) -> int:
     python: List[str] = selection["python"]  # type: ignore[assignment]
     Path(args.out).write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
     for kind, files in split_python(python).items():
-        Path(f"{args.out}.{kind}.txt").write_text("".join(f"{f}\n" for f in files), encoding="utf-8")
+        Path(f"{args.out}.{kind}.txt").write_text("".join(f"{f}\0" for f in files), encoding="utf-8")
     sys.stdout.write(f"{len(changed)} changed file(s); selected {len(python)} python test file(s)\n")
     sys.stdout.write(f"frontend packages: {sorted(selection['frontend'])}\n")  # type: ignore[call-overload]
     if selection.get("too_broad"):
@@ -408,22 +365,50 @@ def classify_step(step: str, code: str, log: str, ids: Sequence[str]) -> Tuple[O
     return f"{step}: exit {code}", None
 
 
+def vitest_finding(step: str, code: str, state: str) -> Tuple[Optional[str], Optional[str]]:
+    """``(broken, note)`` from a vitest report's state: a truncated report is red, an exit 0 with no test is a no-op.
+
+    ``--passWithNoTests`` makes "no spec imports the changed file" exit 0, which must never read as a pass."""
+    if state == "unreadable":
+        return f"{step}: report unreadable (truncated or not JSON)", None
+    if code == "0" and state == "empty":
+        return None, f"{step}: vitest ran no test"
+    if code == "0" and state == "missing":
+        return None, f"{step}: vitest wrote no report, so no test is proven to have run"
+    return None, None
+
+
 def step_problems(
-    selection: Dict[str, object], rcs: Dict[str, str], logs: Dict[str, str], ids: Dict[str, List[str]]
+    selection: Dict[str, object],
+    rcs: Dict[str, str],
+    logs: Dict[str, str],
+    ids: Dict[str, List[str]],
+    vitest_states: Optional[Mapping[str, str]] = None,
 ) -> Tuple[List[str], List[str], Set[str]]:
     """``(broken, notes, no_op)``: a required step with no exit code did not run (a vacuous green otherwise).
 
-    ``no_op`` holds the steps that ran nothing (pytest deselected or collected nothing)."""
+    ``no_op`` holds the steps that ran nothing (pytest deselected or collected nothing; vitest ran no test)."""
     broken = [f"{step}: did not run" for step in required_steps(selection) if step not in rcs]
     notes: List[str] = []
     no_op: Set[str] = set()
     for step, code in rcs.items():
         bad, note = classify_step(step, code, _read_log(logs.get(step)), ids.get(step, []))
-        broken += [bad] if bad else []
+        more_bad, more_note = vitest_finding(step, code, (vitest_states or {}).get(step, ""))
+        broken += [b for b in (bad, more_bad) if b]
+        note = note or more_note
         notes += [note] if note else []
         if note:
             no_op.add(step)
     return broken, notes, no_op
+
+
+def _vitest_reports(pairs: Optional[Iterable[str]]) -> Tuple[Dict[str, List[str]], Dict[str, str]]:
+    """``--vitest-json <package>=<path>`` -> (failing ids, report state), keyed by the ``vitest-<package>`` step."""
+    ids: Dict[str, List[str]] = {}
+    states: Dict[str, str] = {}
+    for package, path in _labelled(pairs).items():
+        ids[f"vitest-{package}"], states[f"vitest-{package}"] = read_vitest(path, package)
+    return ids, states
 
 
 def cmd_verdict(args: argparse.Namespace) -> int:
@@ -432,10 +417,10 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     selection = selection or {"python": [], "frontend": {}}
     logs = _labelled(args.pytest_log)
     ids = {step: pytest_failures(_read_log(path)) for step, path in logs.items()}
-    for pkg, path in _labelled(args.vitest_json).items():
-        ids[f"vitest-{pkg}"] = vitest_failures(_read_json(path), pkg)
+    vitest_ids, vitest_states = _vitest_reports(args.vitest_json)
+    ids.update(vitest_ids)
     rcs = _labelled(args.rc)
-    broken, notes, no_op = step_problems(selection, rcs, logs, ids)
+    broken, notes, no_op = step_problems(selection, rcs, logs, ids, vitest_states)
     required = required_steps(selection)
     nothing_ran = bool(required) and all(step in no_op for step in required)
     broken = missing + broken
@@ -450,7 +435,7 @@ def cmd_verdict(args: argparse.Namespace) -> int:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sel = sub.add_parser("select", help="changed files -> selection JSON (+ .backend.txt / .slm.txt lists)")
+    sel = sub.add_parser("select", help="changed files -> selection JSON (+ .backend.txt / .slm.txt, NUL-delimited)")
     sel.add_argument("--base", required=True)
     sel.add_argument("--head", required=True)
     sel.add_argument("--out", required=True)
