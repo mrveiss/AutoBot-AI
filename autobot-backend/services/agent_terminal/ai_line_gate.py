@@ -62,7 +62,11 @@ async def owner_user_id(owner: str | None) -> str | None:
 
 
 async def resolve_command_line(
-    approval_handler: ApprovalHandler, session: AgentTerminalSession, command: str, risk
+    approval_handler: ApprovalHandler,
+    session: AgentTerminalSession,
+    command: str,
+    risk,
+    cwd: str | None = None,
 ) -> LineVerdict:
     """Resolve *command*'s line for this session's company (its tenant) and agent role."""
     return await enforce_line(
@@ -74,6 +78,7 @@ async def resolve_command_line(
         surface="agent_terminal",
         role_requires_approval=approval_handler.needs_approval(session.agent_role, risk),
         hold_in_approvals=False,
+        cwd=cwd,  # the shell's live directory (#19990); None when unknown
     )
 
 
@@ -85,15 +90,17 @@ async def decide_command(
     *,
     force_approval: bool,
     person_approved: bool = False,
+    cwd: str | None = None,
 ) -> tuple[bool, str | None]:
     """``(runs without a person, refusal)``: line 3 refuses, line 1 runs (a learned rule makes it so), line 2 asks.
 
     ``force_approval`` sends the command to a person whatever line 1 or a learned rule would say.
     The learned rules are part of ``resolve_action_line`` (#16840): chat and terminal decide once. Nothing lifts
     line 3. ``person_approved``: a person said yes to exactly this command in the chat graph's approval interrupt
-    (#21959), so line 2 is satisfied and the command is not held a second time.
+    (#21959), so line 2 is satisfied and the command is not held a second time. ``cwd``: the shell's live
+    directory, when known (#19990).
     """
-    verdict = await resolve_command_line(approval_handler, session, command, risk)
+    verdict = await resolve_command_line(approval_handler, session, command, risk, cwd)
     if verdict.outcome is Outcome.REFUSE:
         return False, verdict.message
     # A person's yes to this exact command skips the pending-slot check on purpose: it runs, it does not queue.
