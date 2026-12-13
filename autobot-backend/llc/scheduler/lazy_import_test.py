@@ -27,11 +27,15 @@ So this module asserts both halves against each other:
 Making either half pass by weakening the other fails this module.
 """
 
+import ast
+import functools
+import importlib.util
 import sys
 
 import pytest
+from repo_tests._paths import repo_root
 
-from tests.helpers._fresh_interpreter import assert_import_leaks_nothing, run_fresh
+from tests.helpers._fresh_interpreter import assert_import_leaks_nothing
 
 # Names a package import of llc.scheduler must never load (#13332).
 _SCHEDULER_PREFIX = "llc.scheduler"
@@ -156,24 +160,82 @@ def test_package_import_does_not_import_llm_shared_or_llc_kb() -> None:
     assert_import_leaks_nothing("import llc.scheduler", _BLOCKED_PREFIXES)
 
 
-def test_run_status_does_not_import_the_stalled_run_sweep() -> None:
-    """``run_status`` itself never reaches the sweep or ``workspace_lease`` (#19642).
+@functools.lru_cache(maxsize=1)
+def _parse_cache():  # noqa: ANN202
+    """The guards' shared parse memo (``tools/lint/_parse_cache.py``, #20814), loaded once by path.
 
-    The package ``__init__`` imports the sweep eagerly (GH#12318), so a plain leak check on
-    ``import llc.scheduler.run_status`` always sees it. Import the package, drop the two
-    modules, then import ``run_status``: if its own import chain reaches either, it is back.
+    By path because ``tools`` on the backend's ``sys.path`` is the backend's own package.
+    """
+    spec = importlib.util.spec_from_file_location("_parse_cache_by_path", repo_root() / "tools/lint/_parse_cache.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _parse_module(path):  # noqa: ANN001, ANN202
+    return _parse_cache().parse(path.read_text(encoding="utf-8"), str(path))
+
+
+def _module_file(name: str):  # noqa: ANN202
+    """The backend source file that ``import name`` runs, or ``None`` for anything not in the backend."""
+    base = repo_root() / "autobot-backend" / name.replace(".", "/")
+    for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _module_level_imports(body: list, package: str) -> set[str]:
+    """Absolute names a module's top-level statements import, ``if``/``try`` arms included, none run."""
+    found: set[str] = set()
+    for node in body:
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            parts = package.split(".")[: len(package.split(".")) - (node.level - 1)] if node.level else []
+            module = ".".join(parts + ([node.module] if node.module else []))
+            found.add(module)
+            found.update(f"{module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, (ast.If, ast.Try)):
+            arms = [node.body, node.orelse] + ([h.body for h in node.handlers] if isinstance(node, ast.Try) else [])
+            for arm in arms:
+                found |= _module_level_imports(arm, package)
+    return found
+
+
+def _reachable_modules(start: str) -> set[str]:
+    """Every backend module *start* reaches through module-level imports, read statically.
+
+    Parent-package ``__init__`` files are not followed: Python runs them for any submodule, which is
+    the eager half this test is not about. What is asked is whether ``start``'s OWN import chain
+    names the sweep or ``workspace_lease``.
+    """
+    seen: set[str] = set()
+    todo = [start]
+    while todo:
+        name = todo.pop()
+        path = _module_file(name)
+        if name in seen or path is None:
+            continue
+        seen.add(name)
+        package = name if path.name == "__init__.py" else name.rpartition(".")[0]
+        todo.extend(_module_level_imports(_parse_module(path).body, package))
+    return seen
+
+
+def test_run_status_does_not_import_the_stalled_run_sweep() -> None:
+    """``run_status`` never reaches the stalled-run sweep or ``workspace_lease`` (#19642).
+
+    Not a fresh-interpreter leak check, deliberately: ``llc/scheduler/__init__.py`` imports the sweep
+    eagerly because Celery autodiscovery imports only that ``__init__`` and the sweep's ``@shared_task``
+    must run there (GH#12318), so ``import llc.scheduler.run_status`` always loads it through the
+    package. Instead the import edges are read from source, nothing executed or reloaded (#22946).
     The stall deadline it needs comes from the leaf ``llc.services.run_liveness``.
     """
-    dropped = ("llc.scheduler.stalled_run_sweep", "llc.services.workspace_lease")
-    result = run_fresh(
-        "import sys, llc.scheduler; "
-        f"[sys.modules.pop(m, None) for m in {dropped!r}]; "
-        "import llc.scheduler.run_status; "
-        f"back = [m for m in {dropped!r} if m in sys.modules]; "
-        "sys.stdout.write('LEAKED:' + ','.join(back) if back else 'CLEAN')"
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.strip() == "CLEAN", f"run_status reached the sweep stack: {result.stdout}\n{result.stderr}"
+    reached = _reachable_modules("llc.scheduler.run_status")
+    assert "llc.services.run_liveness" in reached, "the walk did not reach the leaf; the resolver is broken"
+    forbidden = {"llc.scheduler.stalled_run_sweep", "llc.services.workspace_lease"}
+    assert not reached & forbidden, f"run_status reaches {sorted(reached & forbidden)} through its imports"
 
 
 def test_package_import_does_not_import_the_scheduler_classes(isolated_llc_scheduler) -> None:
