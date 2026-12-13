@@ -451,8 +451,12 @@ class TestToolCallIsTheOneScopedHandler:
         from api.user_management.dependencies import get_current_user
 
         route = next(r for r in router.routes if getattr(r, "path", "") == "/tools/call")
-        gate = {d.dependency for d in route.dependant.dependencies}
-        assert get_current_user in gate
+        import inspect
+
+        param = inspect.signature(route.endpoint).parameters["current_user"]
+        assert getattr(param.default, "dependency", None) is get_current_user
+        # The router-level gate is a separate declaration (``APIRouter.dependencies`` holds ``Depends``).
+        assert any(d.dependency is get_current_user for d in router.dependencies)
 
 
 class TestTelemetryWriteFailureDegrades:
