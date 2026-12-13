@@ -192,3 +192,33 @@ def test_a_credentials_only_rotate_of_a_connector_secret_names_it_on_both_rows(a
     assert response.status_code == 200
     rows = _rows()
     assert rows[0][1]["name"] == rows[-1][1]["name"] == "conn-name"
+
+
+# --- #22190: a refused rotating UPDATE leaves its attempt an outcome row ---------------------------------------
+
+
+def _update_records() -> list[tuple]:
+    """The (result, reason) of each UPDATE record the route wrote after its ``attempted`` one."""
+    calls = secrets_module.audit_secret_op.await_args_list
+    updates = [c for c in calls if c.args[0] == "UPDATE"]
+    return [(c.args[3] if len(c.args) > 3 else "success", c.kwargs.get("reason")) for c in updates]
+
+
+def test_a_system_secret_rotate_refused_by_the_vault_records_a_denied_outcome(api, monkeypatch):
+    """AC2: the vault's 503 (``HTTPException``) is re-raised, and the trail still ends in an outcome."""
+    from api import secrets_system_vault
+
+    client, _ = api
+    monkeypatch.setattr(secrets_system_vault, "_coordinator_or_none", lambda: None)
+
+    assert client.put(f"/api/secrets/{_SECRET_ID}", json={"value": "x"}).status_code == 503
+
+    assert _update_records() == [("attempted", None), ("denied", "http_503")]
+
+
+def test_a_rotate_of_an_unknown_secret_records_one_not_found_outcome(api):
+    client, _ = api
+
+    assert client.put("/api/secrets/does-not-exist", json={"value": "x"}).status_code == 404
+
+    assert _update_records() == [("attempted", None), ("failed", "not_found")]

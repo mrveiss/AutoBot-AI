@@ -47,7 +47,7 @@ from api.schemas_system import (
     SecretUpdateRequest,
 )
 from api.secrets_audit import audit_secret_op, remember_actor, secret_name_of
-from api.secrets_delete_outcome import checked_secret_name, error_for, record_delete_failure
+from api.secrets_delete_outcome import checked_secret_name, error_for, outcome_for, record_delete_failure
 from api.secrets_failure_log import describe_failure
 from api.secrets_ownership import stamp_owner
 from api.secrets_system_vault import create_system_vault_secret as _create_system_vault_secret
@@ -954,12 +954,10 @@ async def update_secret(
             try:
                 await get_credential_store().rotate(secret_id, request.credentials, owner_id)
             except LookupError:
-                await audit_secret_op("UPDATE", secret_id, http_request, "failed", reason="not_found")
-                raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])
+                raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])  # recorded as not_found below
             secret_data = await _get_connector_bridged_secret(secret_id, owner_id)
         else:
-            await audit_secret_op("UPDATE", secret_id, http_request, "failed", reason="not_found")
-            raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])
+            raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])  # recorded as not_found below
         await audit_secret_op("UPDATE", secret_id, http_request, phase="completed", name=secret_name_of(secret_data))
         return JSONResponse(
             status_code=200,
@@ -975,7 +973,9 @@ async def update_secret(
     except ValueError as e:  # #16428: rotate()'s merged-bundle validation failure: a bad request
         await audit_secret_op("UPDATE", secret_id, http_request, "failed", reason=type(e).__name__)
         raise HTTPException(status_code=400, detail=REFUSAL_TEXT[400])
-    except HTTPException:
+    except HTTPException as exc:  # #22190: a refusal (the vault's, or a 404) leaves the attempt its outcome row
+        result, reason = outcome_for(exc)
+        await audit_secret_op("UPDATE", secret_id, http_request, result, reason=reason)
         raise
     except Exception as e:
         await audit_secret_op("UPDATE", secret_id, http_request, "failed", reason=type(e).__name__)
