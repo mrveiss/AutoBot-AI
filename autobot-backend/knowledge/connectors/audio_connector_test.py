@@ -207,12 +207,11 @@ async def test_fetch_content_uses_the_canonical_pipeline():
         connector = AudioConnector(_make_config(sources=[tmp_path]))
         source_id = _source_id_for(tmp_path)
 
-        with patch(
-            "knowledge.connectors.audio_connector._transcribe_with_pipeline",
-            new=AsyncMock(return_value="pipeline transcript text"),
-        ):
+        pipeline = AsyncMock(return_value="pipeline transcript text")
+        with patch("knowledge.connectors.audio_connector._transcribe_with_pipeline", new=pipeline):
             result = await connector.fetch_content(source_id)
 
+        pipeline.assert_awaited_once_with(audio_path=tmp_path, language="en", timeout=connector._npu_timeout)
         assert result is not None
         assert result.content == "pipeline transcript text"
         assert result.metadata["type"] == "audio_transcript"
@@ -234,18 +233,18 @@ async def test_fetch_content_falls_back_to_cpu_whisper():
         connector = AudioConnector(_make_config(sources=[tmp_path]))
         source_id = _source_id_for(tmp_path)
 
+        pipeline = AsyncMock(return_value=None)  # pipeline unavailable
         with (
-            patch(
-                "knowledge.connectors.audio_connector._transcribe_with_pipeline",
-                new=AsyncMock(return_value=None),  # pipeline unavailable
-            ),
+            patch("knowledge.connectors.audio_connector._transcribe_with_pipeline", new=pipeline),
             patch(
                 "knowledge.connectors.audio_connector._transcribe_with_whisper_cpu",
                 return_value="CPU fallback transcript",
-            ),
+            ) as cpu,
         ):
             result = await connector.fetch_content(source_id)
 
+        pipeline.assert_awaited_once_with(audio_path=tmp_path, language="en", timeout=connector._npu_timeout)
+        cpu.assert_called_once_with(audio_path=tmp_path, model_name="tiny", language="en")
         assert result is not None
         assert result.content == "CPU fallback transcript"
     finally:

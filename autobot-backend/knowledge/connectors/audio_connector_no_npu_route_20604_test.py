@@ -25,15 +25,16 @@ from media.audio.pipeline import WhisperTranscription
 from services.npu_client import NPUClient
 
 _TEXT = "the quarterly report is ready for review"
+_PHANTOM = "Thank you for watching."
+_RMS = "knowledge.connectors.audio_connector._source_peak_rms"
+_CPU = "knowledge.connectors.audio_connector._transcribe_with_whisper_cpu"
 
 
-def _connector() -> AudioConnector:
-    cfg = ConnectorConfig(
-        connector_id="c-20604",
-        connector_type="audio",
-        name="audio",
-        config={"sources": [], "language": "en"},
-    )
+def _connector(language: str | None = "en") -> AudioConnector:
+    config: dict = {"sources": []}
+    if language is not None:
+        config["language"] = language
+    cfg = ConnectorConfig(connector_id="c-20604", connector_type="audio", name="audio", config=config)
     return AudioConnector(cfg)
 
 
@@ -60,16 +61,16 @@ def _urls(request: AsyncMock) -> list[str]:
 @pytest.mark.asyncio
 async def test_connector_transcribes_through_the_pipeline_with_no_http_request():
     request = AsyncMock(side_effect=AssertionError("HTTP request issued"))
+    pipe = MagicMock()
     with (
         patch.object(aiohttp.ClientSession, "_request", request),
-        patch("media.audio.pipeline.get_whisper_pipeline", return_value=MagicMock()),
+        patch("media.audio.pipeline.get_whisper_pipeline", return_value=pipe),
         patch("media.audio.pipeline.transcribe_path", return_value=_pipeline_result()) as run,
+        patch(_RMS, AsyncMock(return_value=0.5)),
     ):
         transcript = await _connector()._run_transcription("/tmp/a.wav")
     assert transcript == _TEXT
-    run.assert_called_once()
-    assert run.call_args.args[1] == "/tmp/a.wav"
-    assert run.call_args.kwargs["language"] == "en"
+    run.assert_called_once_with(pipe, "/tmp/a.wav", language="en", timestamps=True)
     request.assert_not_awaited()
 
 
@@ -112,40 +113,60 @@ async def test_contrast_the_http_probe_does_record_a_whisper_transcribe_request(
     assert _urls(request) == ["http://worker.invalid/whisper/transcribe"]
 
 
-async def _ingest(path, text: str) -> str:
+def _pipeline_says(text: str):
+    return patch(
+        "media.audio.pipeline.transcribe_path",
+        return_value=WhisperTranscription(text=text, language="unknown", chunks=[]),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("language", ["en", None])
+async def test_a_stock_phrase_on_silent_audio_is_rejected_before_ingestion(tmp_path, language):
+    """#20604: the text-only pipeline result carries no no_speech_prob, so energy is measured from the file.
+
+    ``None`` is the connector default: the phrase gates are off then, so only the energy gate rejects it.
+    """
     with (
         patch("media.audio.pipeline.get_whisper_pipeline", return_value=MagicMock()),
-        patch(
-            "media.audio.pipeline.transcribe_path",
-            return_value=WhisperTranscription(text=text, language="unknown", chunks=[]),
-        ),
-        patch("knowledge.connectors.audio_connector._transcribe_with_whisper_cpu", return_value="") as cpu,
+        _pipeline_says(_PHANTOM),
+        patch(_CPU, return_value="") as cpu,
     ):
-        out = await _connector()._run_transcription(path)
+        assert await _connector(language)._run_transcription(_wav(tmp_path / "s.wav", 0.0)) == ""
     cpu.assert_called_once()  # a rejected pipeline transcript falls through to CPU, never to the store
-    return out
 
 
 @pytest.mark.asyncio
-async def test_a_stock_phrase_on_silent_audio_is_rejected_before_ingestion(tmp_path):
-    """#20604: the text-only pipeline result carries no no_speech_prob, so energy is measured from the file."""
-    assert await _ingest(_wav(tmp_path / "s.wav", 0.0), "Thank you for watching.") == ""
-
-
-@pytest.mark.asyncio
-async def test_real_speech_text_on_audible_audio_passes(tmp_path):
+@pytest.mark.parametrize("language", ["en", None])
+async def test_real_speech_text_on_audible_audio_passes(tmp_path, language):
     with (
         patch("media.audio.pipeline.get_whisper_pipeline", return_value=MagicMock()),
-        patch("media.audio.pipeline.transcribe_path", return_value=_pipeline_result()),
+        _pipeline_says(_TEXT),
+        patch(_CPU, side_effect=AssertionError("CPU fallback on audible audio")),
     ):
-        assert await _connector()._run_transcription(_wav(tmp_path / "v.wav", 0.5)) == _TEXT
+        assert await _connector(language)._run_transcription(_wav(tmp_path / "v.wav", 0.5)) == _TEXT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("language", ["en", None])
+async def test_no_energy_reading_defers_the_pipeline_text_to_cpu_whisper(language):
+    """#20604: with no RMS the pipeline text has no acoustic gate, so CPU Whisper (no_speech_prob) decides."""
+    with (
+        patch("media.audio.pipeline.get_whisper_pipeline", return_value=MagicMock()),
+        _pipeline_says(_PHANTOM),
+        patch(_RMS, AsyncMock(return_value=None)),
+        patch(_CPU, return_value="cpu verdict") as cpu,
+    ):
+        connector = _connector(language)
+        assert await connector._run_transcription("/tmp/a.wav") == "cpu verdict"
+    cpu.assert_called_once_with(audio_path="/tmp/a.wav", model_name=connector._whisper_model, language=language)
 
 
 @pytest.mark.asyncio
 async def test_connector_forwards_the_path_language_and_timeout_to_the_pipeline():
     transcribe = AsyncMock(return_value=_TEXT)
     connector = _connector()
-    with patch("media.audio.pipeline.transcribe_file", transcribe):
+    with patch("media.audio.pipeline.transcribe_file", transcribe), patch(_RMS, AsyncMock(return_value=0.5)):
         assert await connector._run_transcription("/tmp/a.wav") == _TEXT
     transcribe.assert_awaited_once_with("/tmp/a.wav", language="en", timeout=connector._npu_timeout)
 
@@ -170,7 +191,7 @@ async def test_the_energy_measurement_runs_off_the_loop_thread(tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_slow_energy_measurement_times_out_to_none(tmp_path):
-    """#20604: a measurement exceeding the connector timeout yields None so the phrase gates remain."""
+    """#20604: a measurement exceeding the connector timeout yields None, which defers to CPU Whisper."""
     path = _wav(tmp_path / "long.wav", 0.5)
     release = threading.Event()
     timeouts: list[float] = []

@@ -97,7 +97,8 @@ async def _source_peak_rms(audio_path: str, timeout: float) -> float | None:
     The pipeline returns text only (no ``no_speech_prob``, no detected language), so the acoustic
     silence gate of ``is_silence_hallucination`` needs the energy measured from the file, with the
     same ``peak_window_rms`` the live voice paths use. The whole measurement (read, decode, RMS) is
-    bounded by ``timeout``; on timeout or failure the phrase gates alone remain.
+    bounded by ``timeout``; on timeout or failure the caller defers to CPU Whisper, whose
+    ``no_speech_prob`` keeps an acoustic gate when no energy reading exists.
     """
     try:
         return await asyncio.wait_for(_measure_source_peak_rms(audio_path), timeout)
@@ -124,6 +125,11 @@ async def _transcribe_with_pipeline(
         if text is None:
             return None
         rms = await _source_peak_rms(audio_path, timeout)
+        if rms is None:
+            # Text-only result and no energy: no acoustic gate is left, so defer to CPU Whisper,
+            # which reports no_speech_prob and the detected language (#20604).
+            logger.info("Source energy unavailable for %s; deferring to CPU Whisper", audio_path)
+            return None
         return _reject_hallucinated_transcript({"text": text}, language, rms=rms)
     except Exception as exc:
         logger.warning("Pipeline transcription failed, will fall back to CPU Whisper: %s", exc)
