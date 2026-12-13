@@ -372,8 +372,9 @@ def test_a_trusted_run_publishes_and_the_host_pip_cache_serves_every_build() -> 
         if _on_venv_cache([step])
     ]
     assert len(callers) == 2, "the two self-hosted callers of the suite"
-    for step in callers:
-        assert step["with"]["trusted"] == "${{ needs.changes.outputs.heavy_runner }}"
+    # #23081: each publishes only when its own route entry put it on the pool.
+    trust = [step["with"]["trusted"] for step in callers]
+    assert trust == ["${{ matrix.pool }}", "${{ matrix.pool }}"]
     # The lookup runs before the install on the host and exports PIP_CACHE_DIR, so a miss reuses downloaded wheels.
     names = [s.get("id") or s.get("name") for s in steps]
     assert names.index("host-venv") < names.index("Install Python dependencies")

@@ -2614,6 +2614,14 @@
     "disablePolicy": "Disable policy: {name}",
     "enablePolicy": "Enable policy: {name}"
   },
+  "secretsHomeLink": {
+    "checking": "Checking...",
+    "configured": "Configured.",
+    "manage": "Manage on the Secrets page",
+    "notConfigured": "Not configured.",
+    "setAfterSave": "Save the provider first, then set this credential on the Secrets page.",
+    "statusUnavailable": "Status unavailable"
+  },
   "settings": {
     "aPISettings": {
       "aPIEndpoints": "API Endpoints",
@@ -3079,7 +3087,6 @@
         "lastSuccessValue0": "Last success: {value0}",
         "lastSyncValue0": "Last sync: {value0}",
         "ldapLdapCompanyCom389": "ldap://ldap.company.com:389",
-        "leaveBlankToKeepCurrent": "(leave blank to keep current)",
         "manageSingleSignOnProvidersFor": "Manage single sign-on providers for user authentication",
         "mapIdPClaimsToAutoBotUser": "Map IdP claims to AutoBot user fields",
         "name": "name",
@@ -3129,6 +3136,8 @@
         "cancel": "Cancel",
         "category": "Category",
         "categoryApiToken": "API Token",
+        "categorySso": "SSO",
+        "categoryLlm": "LLM",
         "categoryService": "Service",
         "categorySystem": "System",
         "confirmDeleteSecret": "Delete secret \"{key}\"? This cannot be undone.",
@@ -4133,9 +4142,13 @@
       },
       "mCPTool": {
         "acrossValue0Bridges": "Across {value0} bridges",
+        "actionFailed": "Could not update bridge {name}: {message}",
         "availableTools": "Available Tools",
         "bridge": "Bridge:",
+        "disable": "Disable",
+        "disabled": "Disabled",
         "eNDPOINT": "ENDPOINT:",
+        "enable": "Enable",
         "fEATURES": "FEATURES:",
         "features": "Features",
         "healthStatus": "Health Status",
@@ -4147,7 +4160,9 @@
         "noMCPBridgesFound": "No MCP bridges found",
         "noMCPToolsFound": "No MCP tools found",
         "overallMCPSystemHealth": "Overall MCP System Health",
+        "refreshFailed": "{name} was updated, but the bridge list could not be refreshed. Reload to see its current state.",
         "refreshNow": "Refresh Now",
+        "reload": "Reload",
         "responseTime": "Response Time",
         "retry": "Retry",
         "schema": "Schema",
@@ -4503,5 +4518,37 @@
     "modal": {
       "closeDialog": "Close dialog"
     }
+  },
+  "autobotConfigSettings": {
+    "description": "Every section of the AutoBot configuration. Each section saves on its own.",
+    "failedToLoad": "Could not load the AutoBot configuration",
+    "failedToSave": "Could not save this section",
+    "invalidJson": "Not valid JSON",
+    "invalidNumber": "Enter a number",
+    "loading": "Loading the AutoBot configuration...",
+    "maskedHelp": "Secrets show as masked placeholders. Leave a placeholder as it is to keep the stored value.",
+    "readOnly": {
+      "llm": "Read-only: the backend's own LLM configuration (config.yaml). The SLM has no editor for it; the LLM settings view configures the fleet's LLM services, a separate setting that does not change this value.",
+      "logLevels": "Read-only: the backend computes log levels, so a change made here would not be kept.",
+      "openEditor": "Open fleet LLM settings",
+      "serverHost": "Read-only: this is the reported host, and the backend keeps the stored bind setting on save, so a change made here would not be kept."
+    },
+    "reload": "Reload",
+    "save": "Save section",
+    "saved": "Section saved",
+    "sections": {
+      "backend": "Backend",
+      "chat": "Chat",
+      "developer": "Developer",
+      "knowledge_base": "Knowledge base",
+      "logging": "Logging",
+      "memory": "Memory",
+      "message_display": "Message display",
+      "security": "Security",
+      "ui": "Interface",
+      "voice_interface": "Voice interface"
+    },
+    "tabName": "AutoBot Config",
+    "title": "AutoBot Configuration"
   }
 }

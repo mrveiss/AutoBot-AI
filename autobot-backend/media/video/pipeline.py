@@ -16,16 +16,13 @@ import tempfile
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from llm_shared.torch_loader import LazyAttr, modules_available
 from media.core.pipeline import BasePipeline
 from media.core.types import MediaInput, MediaType, ProcessingResult
 
 # Optional: OpenCV for frame extraction and video metadata
-try:
-    import cv2
-
-    _CV2_AVAILABLE = True
-except ImportError:
-    _CV2_AVAILABLE = False
+cv2 = LazyAttr("cv2")
+_CV2_AVAILABLE = modules_available("cv2")
 
 logger = get_logger(__name__)
 
