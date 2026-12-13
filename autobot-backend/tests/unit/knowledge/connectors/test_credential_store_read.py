@@ -233,8 +233,9 @@ async def test_a_legacy_only_credential_is_still_served_until_migrated(vault):
 
 def _legacy_db(tmp_path, *, active=1, expires_at=None, present=True, updated_at="2020-01-01T00:00:00+00:00"):
     import sqlite3
+    import uuid
 
-    path = str(tmp_path / "legacy.db")
+    path = str(tmp_path / f"legacy-{uuid.uuid4().hex}.db")  # a fresh database per call: a test may build two
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE secrets (id TEXT PRIMARY KEY, is_active INTEGER, expires_at TEXT, updated_at TEXT)")
     if present:

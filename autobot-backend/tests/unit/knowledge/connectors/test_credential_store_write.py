@@ -35,11 +35,16 @@ class _FakeSvc:
 
 def test_write_flag_parsing(monkeypatch):
     monkeypatch.delenv(cs.VAULT_WRITE_ENV, raising=False)
-    assert cs._vault_write_enabled() is False
-    monkeypatch.setenv(cs.VAULT_WRITE_ENV, "true")
-    assert cs._vault_write_enabled() is True
-    monkeypatch.setenv(cs.VAULT_WRITE_ENV, "0")
-    assert cs._vault_write_enabled() is False
+    assert cs._vault_write_enabled() is True  # #22629: the vault is canonical, so every write mirrors by default
+    for v in ("true", "1", "YES", " True "):
+        monkeypatch.setenv(cs.VAULT_WRITE_ENV, v)
+        assert cs._vault_write_enabled() is True
+    for v in ("false", "0", "no", "off"):  # the operator rollback
+        monkeypatch.setenv(cs.VAULT_WRITE_ENV, v)
+        assert cs._vault_write_enabled() is False
+    for v in ("", "nope"):  # blank or a typo keeps the default rather than silently stopping the mirror
+        monkeypatch.setenv(cs.VAULT_WRITE_ENV, v)
+        assert cs._vault_write_enabled() is True
 
 
 async def test_store_flag_off_no_mirror(monkeypatch):
