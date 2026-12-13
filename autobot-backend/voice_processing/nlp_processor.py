@@ -35,6 +35,9 @@ from voice_processing.types import VoiceCommand
 
 logger = get_logger(__name__)
 
+# VoiceCommand values are lowercase (#23113); a pattern key outside the enum maps to no command (UNKNOWN).
+_COMMANDS_BY_VALUE: Dict[str, VoiceCommand] = {member.value: member for member in VoiceCommand}
+
 
 class NaturalLanguageProcessor:
     """Natural language processing for voice commands"""
@@ -292,9 +295,10 @@ class NaturalLanguageProcessor:
         for command_name, count in match_counts.items():
             if count > 0:
                 confidence = count / pattern_counts[command_name]
-                if confidence > max_confidence:
+                member = _COMMANDS_BY_VALUE.get(command_name)
+                if member is not None and confidence > max_confidence:
                     max_confidence = confidence
-                    best_command = VoiceCommand(command_name.upper())
+                    best_command = member
 
         return best_command, max_confidence
 

@@ -80,3 +80,18 @@ def _analysis(command_type, intent, confidence=0.95):
 def test_risk_assessment_uses_the_real_sets(command_type, intent, expected):
     system = VoiceProcessingSystem.__new__(VoiceProcessingSystem)
     assert asyncio.run(system._assess_risk_level(_analysis(command_type, intent))) == expected
+
+
+def test_a_matched_command_name_resolves_to_the_enum_member():
+    """#23113: the pattern keys are lowercase, like the enum values; ``.upper()`` raised ValueError on every match."""
+    nlp = NaturalLanguageProcessor()
+    nlp.command_patterns = {"navigation": {"patterns": [r"\bgo to\b"]}}
+    command, confidence = asyncio.run(nlp._classify_command_type("go to settings"))
+    assert (command, confidence) == (VoiceCommand.NAVIGATION, 1.0)
+
+
+def test_contrast_an_unknown_command_name_is_no_command_not_a_raised_error():
+    nlp = NaturalLanguageProcessor()
+    nlp.command_patterns = {"not_a_command": {"patterns": [r"\bgo to\b"]}}
+    command, confidence = asyncio.run(nlp._classify_command_type("go to settings"))
+    assert (command, confidence) == (VoiceCommand.UNKNOWN, 0.0)
