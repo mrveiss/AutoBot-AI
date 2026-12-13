@@ -16,6 +16,7 @@ from llc.models.attachment_deletion import LLCAttachmentFileDeletion
 from llc.services import attachment_files as files
 from llc.services import attachment_outbox as outbox
 from llc.services.attachment_service import AttachmentService
+from llc.storage_root import is_store_internal
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
 
 _COMPANY = str(uuid.uuid4())
@@ -40,7 +41,7 @@ def _write(path: Path, data: bytes) -> None:
 
 
 def _published(root: Path) -> list[Path]:
-    return [p for p in root.rglob("*") if p.is_file() and files.STAGING_DIRNAME not in p.parts]
+    return [p for p in root.rglob("*") if p.is_file() and not is_store_internal(p.relative_to(root).parts[0])]
 
 
 def _staged(root: Path) -> list[Path]:
