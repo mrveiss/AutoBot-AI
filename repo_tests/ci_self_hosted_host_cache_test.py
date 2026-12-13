@@ -72,7 +72,8 @@ def test_a_host_miss_installs_into_the_build_path_and_publishes_it(install: str,
     steps = _steps()
     assert f"steps.{lookup}.outputs.hit != 'true'" in steps[install]["if"]
     assert f"steps.{lookup}.outputs.venv ||" in str(steps[install]["env"])
-    # Published only from a trusted run: the caller's heavy_runner, the one trust expression (#22910, #22924).
+    # Published only from a trusted run: the caller's route entry (`matrix.pool`, #23081) from the one trust
+    # expression (#22910, #22924).
     assert f"inputs.trusted == 'true' && steps.{lookup}.outputs.hit == 'false'" in steps[publish]["if"]
     names = list(steps)
     assert names.index(install) < names.index(publish)

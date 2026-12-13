@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import pytest
 
@@ -48,22 +48,41 @@ PLUGIN_NAME = "slm-backend-stub-lifetime"
 
 
 class StubLifetime:
-    """Installs and withdraws *stubs* as collection and execution move around."""
+    """Installs and withdraws *stubs* as collection and execution move around.
 
-    def __init__(self, root: Path, stubs: Dict[str, Any]) -> None:
+    Every stub goes in through its OWN ``pytest.MonkeyPatch.setitem`` and comes out through that patch's
+    ``undo()``, which puts back whatever ``sys.modules`` held before (or removes the key if there was nothing).
+    One patch per key, not one for all of them: ``undo()`` is all-or-nothing, and withdrawal must be
+    identity-checked per key. If something replaced a stub with a real module, that key's patch is simply
+    forgotten, never undone, so the real module is left alone.
+    """
+
+    def __init__(self, root: Path, stubs: Optional[Dict[str, Any]] = None) -> None:
         self._root = root.resolve()
-        self._stubs = stubs
+        self._stubs: Dict[str, Any] = {}
+        self._patches: Dict[str, pytest.MonkeyPatch] = {}
+        for name, stub in (stubs or {}).items():
+            self.install(name, stub)
+
+    def install(self, name: str, stub: Any) -> None:
+        """Put *stub* in ``sys.modules`` under *name*, remembering what it displaced."""
+        self._stubs[name] = stub
+        patch = pytest.MonkeyPatch()
+        patch.setitem(sys.modules, name, stub)
+        self._patches[name] = patch
 
     def drop(self) -> None:
-        """Remove our keys, identity-checked so a real module is never clobbered."""
+        """Withdraw our keys, identity-checked so a real module is never clobbered."""
         for name, stub in self._stubs.items():
-            if sys.modules.get(name) is stub:
-                del sys.modules[name]
+            patch = self._patches.pop(name, None)
+            if patch is not None and sys.modules.get(name) is stub:
+                patch.undo()
 
     def restore(self) -> None:
         """Reinstate them without displacing anything that arrived meanwhile."""
         for name, stub in self._stubs.items():
-            sys.modules.setdefault(name, stub)
+            if name not in sys.modules:
+                self.install(name, stub)
 
     def owns(self, node: Any) -> bool:
         """Whether *node* lives in the directory these stubs belong to."""
@@ -93,7 +112,9 @@ class StubLifetime:
         yield
 
 
-def register_stub_lifetime(config: Any, root: Path, stubs: Dict[str, Any]) -> None:
-    """Register the lifetime manager once, globally."""
+def register_stub_lifetime(
+    config: Any, root: Path, stubs: Optional[Dict[str, Any]] = None, lifetime: Optional[StubLifetime] = None
+) -> None:
+    """Register the lifetime manager once, globally (*lifetime* if the conftest already installed through one)."""
     if not config.pluginmanager.hasplugin(PLUGIN_NAME):
-        config.pluginmanager.register(StubLifetime(root, stubs), PLUGIN_NAME)
+        config.pluginmanager.register(lifetime or StubLifetime(root, stubs), PLUGIN_NAME)
