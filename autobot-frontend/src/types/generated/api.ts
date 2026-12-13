@@ -118619,16 +118619,17 @@ export interface operations {
     list_resources_api_integrations_cloud__provider__resources_get: {
         parameters: {
             query?: {
-                api_key?: string | null;
-                api_secret?: string | null;
-                token?: string | null;
                 region?: string | null;
                 subscription_id?: string | null;
                 tenant_id?: string | null;
                 project_id?: string | null;
                 zone?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Integration-Api-Key"?: string | null;
+                "X-Integration-Api-Secret"?: string | null;
+                "X-Integration-Token"?: string | null;
+            };
             path: {
                 provider: string;
             };
@@ -118657,15 +118658,16 @@ export interface operations {
     list_storage_api_integrations_cloud__provider__storage_get: {
         parameters: {
             query?: {
-                api_key?: string | null;
-                api_secret?: string | null;
-                token?: string | null;
                 region?: string | null;
                 subscription_id?: string | null;
                 tenant_id?: string | null;
                 project_id?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Integration-Api-Key"?: string | null;
+                "X-Integration-Api-Secret"?: string | null;
+                "X-Integration-Token"?: string | null;
+            };
             path: {
                 provider: string;
             };
@@ -118694,15 +118696,16 @@ export interface operations {
     get_account_info_api_integrations_cloud__provider__account_get: {
         parameters: {
             query?: {
-                api_key?: string | null;
-                api_secret?: string | null;
-                token?: string | null;
                 region?: string | null;
                 subscription_id?: string | null;
                 tenant_id?: string | null;
                 project_id?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Integration-Api-Key"?: string | null;
+                "X-Integration-Api-Secret"?: string | null;
+                "X-Integration-Token"?: string | null;
+            };
             path: {
                 provider: string;
             };
@@ -119395,12 +119398,13 @@ export interface operations {
     };
     list_channels_api_integrations_communication__provider__channels_get: {
         parameters: {
-            query: {
-                token: string;
+            query?: {
                 guild_id?: string | null;
                 team_id?: string | null;
             };
-            header?: never;
+            header: {
+                "X-Integration-Token": string;
+            };
             path: {
                 provider: string;
             };
@@ -119430,10 +119434,10 @@ export interface operations {
     };
     send_message_api_integrations_communication__provider__messages_post: {
         parameters: {
-            query: {
-                token: string;
+            query?: never;
+            header: {
+                "X-Integration-Token": string;
             };
-            header?: never;
             path: {
                 provider: string;
             };
@@ -119467,11 +119471,12 @@ export interface operations {
     };
     get_channel_history_api_integrations_communication__provider__channels__channel_id__history_get: {
         parameters: {
-            query: {
-                token: string;
+            query?: {
                 limit?: number;
             };
-            header?: never;
+            header: {
+                "X-Integration-Token": string;
+            };
             path: {
                 provider: string;
                 channel_id: string;

@@ -14,6 +14,11 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from api.integration_credential_headers import (
+    OptionalApiKeyHeader,
+    OptionalApiSecretHeader,
+    OptionalPatHeader,
+)
 from api.schemas_code import (
     CloudAccountInfoResponse,
     CloudConnectionTestResponse,
@@ -117,9 +122,9 @@ async def test_connection(request: CloudConnectionTestRequest):
 )
 async def list_resources(
     provider: str,
-    api_key: str | None = None,
-    api_secret: str | None = None,
-    token: str | None = None,
+    api_key: OptionalApiKeyHeader = None,
+    api_secret: OptionalApiSecretHeader = None,
+    token: OptionalPatHeader = None,
     region: str | None = None,
     subscription_id: str | None = None,
     tenant_id: str | None = None,
@@ -159,9 +164,9 @@ async def list_resources(
 )
 async def list_storage(
     provider: str,
-    api_key: str | None = None,
-    api_secret: str | None = None,
-    token: str | None = None,
+    api_key: OptionalApiKeyHeader = None,
+    api_secret: OptionalApiSecretHeader = None,
+    token: OptionalPatHeader = None,
     region: str | None = None,
     subscription_id: str | None = None,
     tenant_id: str | None = None,
@@ -200,9 +205,9 @@ async def list_storage(
 )
 async def get_account_info(
     provider: str,
-    api_key: str | None = None,
-    api_secret: str | None = None,
-    token: str | None = None,
+    api_key: OptionalApiKeyHeader = None,
+    api_secret: OptionalApiSecretHeader = None,
+    token: OptionalPatHeader = None,
     region: str | None = None,
     subscription_id: str | None = None,
     tenant_id: str | None = None,
