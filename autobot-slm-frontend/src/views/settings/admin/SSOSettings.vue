@@ -13,6 +13,7 @@
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SecretsHomeLink from '@/components/common/SecretsHomeLink.vue'
 import { autobotApiErrorMessage } from '@/composables/useAutobotApi'
 import {
   useSsoApi,
@@ -64,8 +65,6 @@ interface ProviderFormData {
   okta_domain?: string
   azure_tenant_id?: string
   client_id?: string
-  client_secret?: string
-  client_secret_changed: boolean
   authorize_url?: string
   token_url?: string
   userinfo_url?: string
@@ -73,7 +72,6 @@ interface ProviderFormData {
   // LDAP fields
   server_uri?: string
   bind_dn?: string
-  bind_password?: string
   base_dn?: string
   search_filter?: string
   user_dn_template?: string
@@ -94,13 +92,17 @@ const formData = reactive<ProviderFormData>({
   is_active: true,
   allow_user_creation: true,
   default_role: 'user',
-  client_secret_changed: false,
   scope: 'openid email profile',
   claim_email: 'email',
   claim_display_name: 'name',
   claim_username: 'preferred_username',
   claim_groups: 'groups',
 })
+
+// #22630: credentials live only on the SLM secrets page; the form links there.
+function secretKeyFor(field: string): string | null {
+  return editingProvider.value ? `sso:provider:${editingProvider.value.id}:${field}` : null
+}
 
 function showSuccessMsg(msg: string) {
   success.value = msg
@@ -166,7 +168,6 @@ function resetForm() {
     is_active: true,
     allow_user_creation: true,
     default_role: 'user',
-    client_secret_changed: false,
     scope: 'openid email profile',
     claim_email: 'email',
     claim_display_name: 'name',
@@ -175,13 +176,11 @@ function resetForm() {
     okta_domain: '',
     azure_tenant_id: '',
     client_id: '',
-    client_secret: '',
     authorize_url: '',
     token_url: '',
     userinfo_url: '',
     server_uri: '',
     bind_dn: '',
-    bind_password: '',
     base_dn: '',
     search_filter: '',
     user_dn_template: '',
@@ -212,8 +211,6 @@ function editProvider(provider: SSOProviderResponse) {
   formData.is_active = provider.is_active
   formData.allow_user_creation = provider.allow_user_creation
   formData.default_role = provider.default_role || 'user'
-  formData.client_secret_changed = false
-  formData.client_secret = '' // Write-only, show as ••••
 
   // Parse config object (provider-specific fields stored in config JSON)
   const cfg = provider as unknown as { config?: Record<string, unknown> }
@@ -260,9 +257,6 @@ async function saveProvider(): Promise<void> {
 
     if (isOAuth2Provider.value) {
       config.client_id = formData.client_id
-      if (formData.client_secret_changed && formData.client_secret) {
-        config.client_secret = formData.client_secret
-      }
       config.authorize_url = formData.authorize_url
       config.token_url = formData.token_url
       config.userinfo_url = formData.userinfo_url
@@ -270,9 +264,6 @@ async function saveProvider(): Promise<void> {
     } else if (isLDAPProvider.value) {
       config.server_uri = formData.server_uri
       config.bind_dn = formData.bind_dn
-      if (formData.bind_password) {
-        config.bind_password = formData.bind_password
-      }
       config.base_dn = formData.base_dn
       config.search_filter = formData.search_filter
       config.user_dn_template = formData.user_dn_template
@@ -514,7 +505,7 @@ onMounted(fetchProviders)
             <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('settings.admin.sSOSettings.providerName') }}</label>
             <input
               v-model="formData.name"
-              type="text"
+              type="text" data-testid="sso-provider-name"
               class="w-full px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-focus focus:border-transparent"
               :placeholder="$t('settings.admin.sSOSettings.eGCompanyOkta')"
             />
@@ -607,17 +598,10 @@ onMounted(fetchProviders)
             />
           </div>
 
-          <div>
-            <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('settings.admin.sSOSettings.clientSecret') }}<span v-if="editingProvider" class="text-xs text-autobot-text-tertiary">{{ $t('settings.admin.sSOSettings.leaveBlankToKeepCurrent') }}</span>
-            </label>
-            <input
-              v-model="formData.client_secret"
-              @input="formData.client_secret_changed = true"
-              type="password"
-              :placeholder="editingProvider ? '••••••••' : ''"
-              class="w-full px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-focus focus:border-transparent"
-            />
-          </div>
+          <SecretsHomeLink
+            :label="$t('settings.admin.sSOSettings.clientSecret')"
+            :secret-key="secretKeyFor('client_secret')"
+          />
 
           <div>
             <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('settings.admin.sSOSettings.authorizationURL') }}</label>
@@ -681,14 +665,10 @@ onMounted(fetchProviders)
             />
           </div>
 
-          <div>
-            <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('settings.admin.sSOSettings.bindPassword') }}</label>
-            <input
-              v-model="formData.bind_password"
-              type="password"
-              class="w-full px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-focus focus:border-transparent"
-            />
-          </div>
+          <SecretsHomeLink
+            :label="$t('settings.admin.sSOSettings.bindPassword')"
+            :secret-key="secretKeyFor('bind_password')"
+          />
 
           <div>
             <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('settings.admin.sSOSettings.baseDN') }}</label>
