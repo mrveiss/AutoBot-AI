@@ -20,6 +20,7 @@ Measurement only: it never fails, skips or reorders a test, and every error is l
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -28,14 +29,16 @@ from pathlib import Path
 import pytest
 
 from autobot_shared.env_utils import env_int_clamped
-from autobot_shared.logging_manager import get_logger
 
 try:
     import resource
 except ImportError:  # Windows: no getrusage, so no report
     resource = None
 
-logger = get_logger(__name__)
+# stdlib logging on purpose: ``autobot_shared.logging_manager`` imports ``config`` from autobot-backend, which
+# binds backend ``services``/``models`` before autobot-slm-backend/conftest.py installs its own roots.
+# A root plugin must bind no backend package at load nor mid-session (guard: root_plugins_bind_no_backend_package_test).
+logger = logging.getLogger(__name__)
 
 #: how many modules each worker keeps; env-backed, never hardcoded at the call site.
 WORKER_RSS_TOP_N = env_int_clamped("AUTOBOT_WORKER_RSS_TOP_N", 15, 1, 200)

@@ -10,6 +10,7 @@ Each test runs a real child pytest session against a scratch repo, because the s
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
@@ -197,3 +198,11 @@ def test_controller_with_no_worker_rows_prints_crash_tail_but_no_master_row(monk
     text = "\n".join(reporter.lines)
     assert "gw0: CRASHED" in text and "test_crash.py" in text
     assert "master" not in text and "ctl.py" not in text
+
+
+def test_the_plugin_logs_through_stdlib_not_the_backend_logging_manager():
+    """#23021: ``logging_manager`` binds backend ``config``/``services``; the plugin must stay clear of it."""
+    from repo_tests import worker_rss_report as rss
+
+    assert isinstance(rss.logger, logging.Logger)
+    assert "get_logger" not in vars(rss)
