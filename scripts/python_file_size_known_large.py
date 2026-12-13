@@ -125,7 +125,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/schemas_knowledge.py": 5108,
     "autobot-backend/api/schemas_system.py": 4100,  # #18734 -> 4176; #17731 -> 4175; #21136 -> 4117
     "autobot-backend/api/schemas_workflows.py": 2823,
-    "autobot-backend/api/secrets.py": 1136,  # #20557 (was 1145); #19476; vault writes: secrets_system_vault.py; #21204
+    "autobot-backend/api/secrets.py": 1135,  # #20557 (was 1145); #19476; vault writes: secrets_system_vault.py; #21204
     "autobot-backend/api/security_assessment.py": 913,
     "autobot-backend/api/settings.py": 873,
     "autobot-backend/api/system.py": 993,
@@ -422,7 +422,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/stateful.py": 685,
     "autobot-slm-backend/api/tls.py": 992,
     "autobot-slm-backend/api/updates.py": 1107,
-    "autobot-slm-backend/main.py": 772,  # #19368: admin seed password into services/admin_seed_password.py
+    "autobot-slm-backend/main.py": 727,  # #22946: startup reconcile -> services/startup_reconcile.py (was 772, #19368)
     "autobot-slm-backend/models/database.py": 1140,
     "autobot-slm-backend/models/schemas.py": 2144,
     "autobot-slm-backend/monitoring/business_intelligence_dashboard.py": 1159,

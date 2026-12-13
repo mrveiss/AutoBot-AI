@@ -71,6 +71,33 @@ The general rule this suggests: when a tool is missing on a runner, check whethe
 
 Docker is deliberately **not** listed. Image builds stay on GitHub-hosted runners, where Docker and buildx ship preinstalled and hosted concurrency is worth more than runner locality (#15310).
 
+## Runner pools: heavy work and summary gates (#23074)
+
+A trusted run routes every job through one decision in `ci.yml` (`changes` → `route` step), and the decision has two outputs:
+
+| Output | Label | Jobs |
+|---|---|---|
+| `runner` | `autobot-heavy` | every real-work job: shards, short-check, provisioning, frontend, the reusable gates |
+| `gate_runner` | `autobot-light` | the summary gates (each job whose steps use `.github/actions/gate-verdict`) |
+
+Both outputs are `ubuntu-latest` on an untrusted run. A summary gate only queues once all its upstream jobs are done. When several landing stacks run at once, the oldest job queued for the heavy pool wins, so a finished stack's gates used to wait behind sibling stacks' shards.
+
+- **Dedicated runners:** the `autobot-light` label has 4 small runners of its own, so up to 4 gates run in parallel and each starts in seconds.
+- **Fallback:** the heavy runners also carry `autobot-light`, so a gate still runs if the light runner is offline.
+- **Same provisioning as the heavy runners:** the light runners share the host tool cache, `jq` and `python3.14`, and the gates need all three (`setup-gh`, `setup-python`).
+- **The light runner must never carry `autobot-heavy`.** Shard memory budgets assume only heavy runners take shards.
+- **Guard:** `repo_tests/ci_sidepiece_every_job_22975_test.py` keeps both routes in step and finds the gate set from the workflow itself.
+
+### Shard overflow (#23081)
+
+The python-suite shards route one by one. The `route` step emits `shard_routes`, which python-shard's matrix attaches through `include`.
+
+- **Pool:** shards 1 to `HEAVY_RUNNER_CAPACITY` (a repository variable; 2 = what the host's memory holds at once) of a trusted run.
+- **Hosted:** every later shard runs on GitHub-hosted runners in parallel, so a stack's shards no longer serialise behind each other.
+- **A hosted shard:** maps Redis on the fixed port and passes `trusted: false`, so it never publishes the host venv cache.
+- **Unset or non-numeric:** every shard of a trusted run stays on the pool.
+- **Guard:** `repo_tests/ci_shard_overflow_23081_test.py` runs the route script itself.
+
 ## Verifying
 
 After provisioning, confirm a job actually landed on a runner rather than falling back:

@@ -1,40 +1,6 @@
 name: actionlint
 
 on:
-  push:
-    branches: [ main ]
-    # #21713: the promotion-base wiring guard below also reads its own file and the action it checks for.
-    paths:
-      - ".github/workflows/**"
-      - ".github/actions/release-promotion-base/**"  # #21713
-      - "repo_tests/release_promotion_base_wiring_21713_test.py"  # #21713
-      - "scripts/**"  # #22195: the pipefail guard reads every script
-      - "**/*.sh"  # #22195: ... wherever it is tracked, not only under scripts/
-      - "tools/git-hooks/**"  # #22195: extensionless hooks are scripts by shebang
-      - "autobot-infrastructure/shared/scripts/hooks/**"
-      - "docker/apt/**"
-      - "autobot"
-      - "autobot-infrastructure/shared/scripts/setup/system/**"
-      - "**/*.sh.j2"
-      - "repo_tests/test_pr_issue_validation_14241.py"  # #22195
-      - ".github/filters/**"  # #20825
-      - "repo_tests/_pr_dispatch.py"  # #20825: the dispatch guards
-      - "repo_tests/pr_workflows_are_dispatch_only_test.py"
-      - "repo_tests/pr_event_fields_are_gone_test.py"
-      - "repo_tests/pr_dispatch_contract_test.py"
-      - "repo_tests/satellite_filter_covers_push_paths_test.py"  # #22841
-      - "repo_tests/comment_line_number_citations_test.py"  # #20825: moved off the python-suite debt record
-      - "repo_tests/python_version_declaration_drift_test.py"  # #20825
-      - "repo_tests/workflow_rc_capture_test.py"  # #20825
-      - "repo_tests/durations_cache_save_and_restore_test.py"  # #22743
-      - ".github/actions/**"  # #22828: the gh-retry guard reads every composite action
-      - "repo_tests/gh_calls_go_through_retry_test.py"  # #22828
-      - "repo_tests/python_gh_calls_go_through_retry_test.py"  # #22830
-      - "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py"  # #22943
-      - "repo_tests/ci_venv_cache_trust_boundary_test.py"  # #22944
-      - "repo_tests/ci_download_caches_22924_test.py"  # #22948: the download-cache guard runs from here
-      - "scripts/lib/gh_retry.py"  # #22830
-# Least privilege (#15331). Lints workflow files; no token writes.
   workflow_dispatch:
     inputs:
       pr_number:
@@ -52,14 +18,14 @@ on:
         required: false
         default: ''
         type: string
+# Least privilege (#15331). Lints workflow files; no token writes.
 permissions:
   contents: read
 
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
-  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
-  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 jobs:
   # #20825: a dispatched run validates its pins and ends CANCELLED when its head is stale. Parallel to the work on
@@ -67,7 +33,16 @@ jobs:
   pr-context:
     name: pr-context
     if: ${{ inputs.pr_number != '' }}
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -76,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -86,7 +61,16 @@ jobs:
 
   lint:
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca  # v1.7.12
@@ -99,7 +83,16 @@ jobs:
   promotion-base-wiring:
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     name: Base-reading jobs take the release-promotion base
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -124,7 +117,7 @@ jobs:
           head-sha: ${{ steps.pr.outputs.head-sha }}
       - name: Ratchet base (#19283)  # #21713
         env:
-          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || inputs.base_sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || inputs.base_sha || github.event.merge_group.base_sha || '' }}
         run: |
           if [ -n "${EVENT_BASE//0/}" ]; then
             git fetch --no-tags --depth=1 origin "$EVENT_BASE"
@@ -152,7 +145,7 @@ jobs:
         run: >-
           python3 -m pytest repo_tests/_pr_dispatch.py repo_tests/pr_workflows_are_dispatch_only_test.py
           repo_tests/pr_event_fields_are_gone_test.py repo_tests/pr_dispatch_contract_test.py
-          repo_tests/satellite_filter_covers_push_paths_test.py -q
+          repo_tests/no_ci_on_push_to_main_test.py -q
 
       # #20825: these three declared `.github/workflows/*.yml` as debt (the twelve-shard suite skipped them on a
       # workflow-only change); they now run here, where that tree already fires. Each imports only pyyaml, pytest,
@@ -191,3 +184,13 @@ jobs:
       # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
       - name: Every CI download is cached by content
         run: python3 -m pytest repo_tests/ci_download_caches_22924_test.py -q
+
+      # #22975: every ci.yml job reaches the self-hosted runners only through the trust gate; the guard reads every
+      # workflow, so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: Self-hosted runners are reached only through the trust gate
+        run: python3 -m pytest repo_tests/ci_sidepiece_every_job_22975_test.py -q
+
+      # #22975: the trusted-sidepiece guard reads every workflow and composite action, so it runs here
+      # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: Every workflow job reaches the self-hosted pool only on a trusted run
+        run: python3 -m pytest repo_tests/ci_trusted_sidepiece_all_workflows_test.py -q

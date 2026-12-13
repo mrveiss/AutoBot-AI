@@ -56,6 +56,7 @@ from api.secrets_system_vault import (
     list_system_vault_secrets,
     rotate_system_vault_secret,
 )
+from api.secrets_update_audit import attempted_secret_name
 from auth_middleware import check_admin_permission, get_auth_middleware
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_shared.auth import resolve_auth_type, validate_config_against_schema
@@ -937,12 +938,10 @@ async def update_secret(
     """Update a secret's metadata (Issue #744: requires admin authentication)"""
     await check_rate_limit(http_request)
     owner_id = remember_actor(http_request, get_auth_middleware().get_user_from_request(http_request))
-    rotating = bool(request.value or request.credentials)
     try:
-        if rotating:  # #20557: no credential is replaced without its record
-            await audit_secret_op(
-                "UPDATE", secret_id, http_request, "attempted", phase="before_write", name=request.name or ""
-            )
+        if request.value or request.credentials:  # #20557: no credential is replaced without its record
+            name = await attempted_secret_name(secret_id, request, chat_id, owner_id, secrets_manager.list_secrets)
+            await audit_secret_op("UPDATE", secret_id, http_request, "attempted", phase="before_write", name=name)
         secret = await asyncio.to_thread(secrets_manager.update_secret, secret_id, request, chat_id=chat_id)
         if secret:
             # One serialization for the cache, the file and every response (#19476)
