@@ -103,3 +103,21 @@ def test_a_proposal_is_one_pending_request_audited_before_it_exists_and_carries_
     assert [op for op, _ in audited] == ["provider_key.env_migration_proposed"]
     assert audited[0][1]["details"] == {"approval_id": str(approval.id)}
     assert _VALUE not in repr(approval.context) + approval.description + response.text
+
+
+def test_the_response_names_the_keys_of_the_returned_pending_proposal_not_todays_scan(env_key, audited, monkeypatch):
+    older = Approval(
+        id=uuid.uuid4(),
+        status="pending",
+        context={"action": "provider_key_env_migration", "scope": "all", "names": ["OLDER_NAME"]},
+    )
+
+    async def _existing(*_args, **_kwargs):
+        return older
+
+    monkeypatch.setattr(route, "create_proposal_once", _existing)
+    with _as_admin():
+        response = _client().post(f"{_URL}/migration-requests")
+
+    assert response.status_code == 201, response.text
+    assert response.json()["names"] == ["OLDER_NAME"]  # today's scan says VIRUSTOTAL_API_KEY

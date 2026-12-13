@@ -20,8 +20,13 @@ if someone restored the parameter, and they do not care how the re-read is spelt
 
 from __future__ import annotations
 
+import uuid
+from unittest.mock import AsyncMock
+
 import pytest
 
+from services import provider_key_vault as vault
+from services.envelope_secrets_service import EnvelopeSecretsService
 from services.provider_key_vault import VAULT_RESOLVED_CREDENTIAL_NAMES, mirror_provider_key_best_effort
 from testkit.fake_async_session import FakeAsyncSession
 
@@ -207,3 +212,27 @@ def test_an_evicted_key_stops_resolving_from_the_process_cache(monkeypatch) -> N
     assert name not in vault._hydrated_keys
     assert vault.resolve_provider_key(name, "") == ""
     vault.evict_hydrated_key(name)  # evicting an absent key is a no-op
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held, rotates, creates", [(True, 0, 0), (False, 0, 1)])
+async def test_create_only_never_rotates_a_held_name_and_still_creates_an_absent_one(
+    monkeypatch, held, rotates, creates
+):
+    rotate, create = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(vault, "_find_system_secret_id", AsyncMock(return_value=uuid.uuid4() if held else None))
+    monkeypatch.setattr(EnvelopeSecretsService, "rotate_value", rotate)
+    monkeypatch.setattr(EnvelopeSecretsService, "create", create)
+    monkeypatch.setattr(vault, "refresh_hydrated_key", lambda *_a: None)
+
+    wrote = await vault.capture_provider_key(
+        object(),
+        name="VIRUSTOTAL_API_KEY",
+        plaintext=_SECRET,
+        created_by=uuid.uuid4(),
+        root_key=bytes(range(32)),
+        create_only=True,
+    )
+
+    assert wrote is (not held)
+    assert (rotate.await_count, create.await_count) == (rotates, creates)

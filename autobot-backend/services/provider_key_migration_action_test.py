@@ -7,9 +7,9 @@
 import os
 import types
 import uuid
-from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from services import approval_execution
 from services import provider_key_migration_action as action
@@ -20,10 +20,41 @@ _NAME = "VIRUSTOTAL_API_KEY"
 _OTHER = "URLVOID_API_KEY"
 
 
+class _Approval:
+    """An approval whose ``id`` raises once expired, as a real ORM row does after a session rollback (MissingGreenlet)."""
+
+    def __init__(self, **fields):
+        self.__dict__.update(fields)
+        self.expired = False
+
+    @property
+    def id(self):
+        if self.expired:
+            raise RuntimeError("MissingGreenlet: attribute expired by rollback")
+        return self._id
+
+
+class _ExpiringSession(FakeAsyncSession):
+    """A session whose rollback expires the loaded approval and whose refresh reloads it (SQLAlchemy semantics)."""
+
+    def __init__(self, approval):
+        super().__init__()
+        self.approval = approval
+        self._loaded(approval)
+
+    async def rollback(self):
+        await super().rollback()
+        self.approval.expired = True
+
+    async def refresh(self, instance, *args, **kwargs):
+        await super().refresh(instance, *args, **kwargs)
+        instance.expired = False
+
+
 def _approval(names, decider="verified"):
     """An approval; *decider* "verified" sets a verified decider id, None sets none (what an unverified route does)."""
-    approval = types.SimpleNamespace(
-        id=uuid.uuid4(),
+    approval = _Approval(
+        _id=uuid.uuid4(),
         decided_by_user="alice",  # a display name: never the actor
         requested_by_agent=str(uuid.uuid4()),  # a UUID, which must NOT be used as the actor either
         context={"action": action.ACTION, "names": names},
@@ -35,25 +66,27 @@ def _approval(names, decider="verified"):
 @pytest.fixture
 def run(monkeypatch):
     """Run the handler with the vault faked: ``held`` names are already in it; ``captured`` records the writes."""
-    captured, outcomes = {}, []
+    captured, outcomes, kwargs_seen = {}, [], []
+    held_names = set()
 
-    async def _capture(_session, *, name, plaintext, created_by):
-        if name == "FAIL":
-            raise RuntimeError("vault down")
+    async def _capture(_session, *, name, plaintext, created_by, create_only=False):
+        kwargs_seen.append(create_only)
+        if create_only and name in held_names:
+            return False  # the real create-only path never rotates a held name
         captured[name] = (plaintext, created_by)
         return True
 
     async def _record(approval, session, *, operation, done, resource, summary, reason):
+        _ = approval.id  # the real recorder reads it; raises when a rollback left it expired
         outcomes.append((operation, done, reason))
 
     def _go(approval, held=()):
+        held_names.update(held)
         monkeypatch.setattr(action, "capture_provider_key", _capture)
         monkeypatch.setattr(action, "record_cleanup_outcome", _record)
-        monkeypatch.setattr(action, "_find_system_secret_id", AsyncMock(side_effect=lambda s, n: n in held or None))
-        session = FakeAsyncSession()
-        return session
+        return _ExpiringSession(approval)
 
-    return types.SimpleNamespace(go=_go, captured=captured, outcomes=outcomes)
+    return types.SimpleNamespace(go=_go, captured=captured, outcomes=outcomes, kwargs_seen=kwargs_seen)
 
 
 @pytest.mark.asyncio
@@ -93,7 +126,7 @@ async def test_one_failing_key_is_named_and_does_not_stop_the_others(monkeypatch
     approval = _approval([_NAME, _OTHER])
     session = run.go(approval)
 
-    async def _flaky(_session, *, name, plaintext, created_by):
+    async def _flaky(_session, *, name, plaintext, created_by, create_only=False):
         if name == _NAME:
             raise RuntimeError("vault down")
         run.captured[name] = plaintext
@@ -127,3 +160,44 @@ def test_the_handler_is_registered_server_only_and_admin_only():
     action.register_provider_key_migration()
     assert approval_execution._PROPOSERS[action.ACTION] == action.PROPOSED_BY
     assert action.ACTION in approval_execution._SERVER_ONLY and action.ACTION in approval_execution._ADMIN_ONLY
+
+
+@pytest.mark.asyncio
+async def test_migration_only_ever_creates_never_rotates(monkeypatch, run):
+    monkeypatch.setenv(_NAME, _VALUE)
+    approval = _approval([_NAME])
+    await action.execute_provider_key_migration(approval, run.go(approval))
+    assert run.kwargs_seen == [True]  # the default path rotates a held key
+
+
+@pytest.mark.asyncio
+async def test_a_concurrent_insert_is_skipped_after_a_rollback_not_failed(monkeypatch, run):
+    monkeypatch.setenv(_NAME, _VALUE)
+    approval = _approval([_NAME])
+    session = run.go(approval)
+
+    async def _lost_race(_session, **_kw):
+        raise IntegrityError("insert", {}, Exception("unique"))
+
+    monkeypatch.setattr(action, "capture_provider_key", _lost_race)
+    await action.execute_provider_key_migration(approval, session)
+
+    _op, done, reason = run.outcomes[0]
+    assert done is True and f"skipped: {_NAME}" in reason and "failed" not in reason
+    assert session.rollbacks == 1
+
+
+@pytest.mark.asyncio
+async def test_the_approval_is_refreshed_after_a_rollback_so_the_outcome_can_be_recorded(monkeypatch, run):
+    monkeypatch.setenv(_NAME, _VALUE)
+    approval = _approval([_NAME])
+    session = run.go(approval)
+
+    async def _boom(_session, **_kw):
+        raise RuntimeError("vault down")
+
+    monkeypatch.setattr(action, "capture_provider_key", _boom)
+    await action.execute_provider_key_migration(approval, session)  # the recorder raises on an expired approval
+
+    assert session.rollbacks == 1 and session.refreshed == [approval]
+    assert run.outcomes[0][1] is False and f"failed: {_NAME}" in run.outcomes[0][2]
