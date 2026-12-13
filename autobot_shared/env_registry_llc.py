@@ -256,6 +256,45 @@ env_registry.register_env_var(
 
 env_registry.register_env_var(
     env_registry.EnvVarSpec(
+        name="AUTOBOT_LLC_ATTACHMENT_ORPHAN_LISTED_MAX",
+        type=int,
+        default=200,
+        description=(
+            "Orphan attachment files named in one approval proposal (#20160); the full count is always "
+            "reported. Floored at 1."
+        ),
+        range=(1, None),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_LLC_ATTACHMENT_ORPHAN_REJECTION_DAYS",
+        type=int,
+        default=30,
+        description=(
+            "Days a rejected orphan-attachment-file proposal suppresses a new one for the same file set "
+            "(#20160). Floored at 1."
+        ),
+        range=(1, None),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_LLC_ATTACHMENT_ORPHAN_SCAN_MAX_FILES",
+        type=int,
+        default=200000,
+        description=("Most files one orphan-attachment-file scan examines per sweep tick (#20160). Floored at 1."),
+        range=(1, None),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
         name="AUTOBOT_LLC_ATTACHMENT_REMOVAL_RETRY_SECONDS",
         type=int,
         default=300,
