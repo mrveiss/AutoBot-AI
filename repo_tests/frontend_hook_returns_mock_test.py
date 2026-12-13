@@ -35,7 +35,6 @@ _HOOK_CALL = re.compile(r"\b(?:beforeEach|beforeAll|afterEach|afterAll)\(\s*")
 _EXPRESSION_ARROW = re.compile(r"(?:async\s*)?(?:\([^()]*\)|[\w$]+)\s*=>\s*(?!\{)")
 _MOCK_CALL = re.compile(r"\.mock[A-Z]\w*\(")
 _BARE_MOCK_REFERENCE = re.compile(r"[\w.$]+\.mock(?:Reset|Clear|Restore)\s*")
-_FLOOR = 852
 
 
 def _skip_literal(text: str, i: int) -> int:
@@ -149,7 +148,6 @@ def test_no_hook_arrow_returns_a_mock() -> None:
     for rel in _ROOTS:
         assert (root / rel).is_dir(), f"{rel} has moved; this guard reads it by path"
     paths = REACH.examined(root)
-    assert len(paths) >= _FLOOR, f"only {len(paths)} test files reached; floor is {_FLOOR}"
     bad = {p: n for p in paths if (n := offending((root / p).read_text(encoding="utf-8")))}
     assert not bad, (
         f"hook arrows returning a mock (Vitest runs the return value as teardown, #22231): {bad}. "

@@ -171,12 +171,11 @@ celery_app.conf.update(
 # re-exports its task modules (tasks/__init__.py, workers/__init__.py,
 # llc/scheduler/__init__.py), so their @celery_app.task / @shared_task
 # decorators all run at worker/beat startup.
-celery_app.autodiscover_tasks(["tasks", "workers", "llc.scheduler"], related_name=None)
-# GH#6480: pricing refresh lives in services/, outside the discovered packages —
-# import explicitly so workers register pricing.refresh_daily and
-# pricing.refresh_if_empty, and connect the worker_ready handler that queues
-# the latter on worker startup (#16231, #16250).
-import services.pricing_refresh  # noqa: F401
+# GH#6480: services.pricing_refresh lives outside those packages, so it is listed by module: workers
+# register pricing.refresh_daily and pricing.refresh_if_empty and connect the worker_ready handler that
+# queues the latter on startup (#16231, #16250). Listed here, not imported here, because that module
+# imports ``celery_app`` from this one (#17586).
+celery_app.autodiscover_tasks(["tasks", "workers", "llc.scheduler", "services.pricing_refresh"], related_name=None)
 from llc.storage_root import LLC_ATTACHMENT_SWEEP_INTERVAL_SECONDS  # noqa: E402
 from llm_shared.pricing.redis_store import REFRESH_INTERVAL_HOURS as _PRICING_REFRESH_INTERVAL_HOURS  # noqa: E402
 from services.trigger_secrets import TRIGGER_SECRET_AUDIT_SCHEDULE  # noqa: E402
@@ -214,6 +213,11 @@ celery_app.conf.beat_schedule = {
     "llc-sprint-autoclose-daily": {
         "task": "llc.scheduler.sprint_autoclose.run_daily_check",
         "schedule": crontab(hour=0, minute=5),
+    },
+    # #20209: re-run the KB summary of a closed sprint whose summary failed after the close committed
+    "llc-sprint-summary-rerun": {
+        "task": "llc.scheduler.sprint_autoclose.run_summary_rerun",
+        "schedule": crontab(minute=40),
     },
     # #11129 P2: dispose pending_disposal projects whose retention has elapsed
     "llc-project-disposal-sweep": {

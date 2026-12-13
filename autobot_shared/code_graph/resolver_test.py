@@ -113,3 +113,12 @@ class TestIsExternalModule:
 
     def test_unknown_top_level_defaults_external(self) -> None:
         assert is_external_module("some_unknown_package") is True
+
+
+def test_a_relative_import_named_like_a_third_party_package_is_not_external() -> None:
+    """``requests/a.py``: ``from .b import run`` resolves to ``requests.b.run``, project code (#17583)."""
+    ctx = ImportContext()
+    ctx.add_import(module="requests.b", name="run", internal=True)
+    ctx.add_import(module="requests", name="get")
+    assert ctx.is_external("run") is False
+    assert ctx.is_external("get") is True

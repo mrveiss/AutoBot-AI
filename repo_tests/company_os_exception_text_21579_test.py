@@ -27,9 +27,6 @@ from repo_tests._reach import declare
 
 _BASELINE = "repo_tests/_company_os_exception_text_baseline.py"
 _TABLE = "COMPANY_OS_EXCEPTION_TEXT_SITES"
-#: Measured 297 non-test modules (2026-11-23, #22106); growth 20 makes the pin mid-window (297 - 10). A new guard pins
-#: `floor=` until it lands on the base (#19676).
-_LLC_FILES_FLOOR = 287
 
 REACH_LLC_EXCEPTION_TEXT_FILES = declare(
     "llc-exception-text-sweep-files-21579",
@@ -158,8 +155,6 @@ def test_the_scan_reads_the_llc_tree(measured: dict[str, int]) -> None:
     root = repo_root()
     assert (root / LLC_ROOT / "api" / "_common.py").is_file(), "llc has moved; update the scan"
     assert all(k.startswith(f"{LLC_ROOT}/") for k in measured)
-    parsed = exc_text_scan_report(root)[1]
-    assert parsed >= _LLC_FILES_FLOOR, f"the sweep parsed {parsed} files, below its floor {_LLC_FILES_FLOOR}"
     REACH_LLC_EXCEPTION_TEXT_FILES.examined(root)
 
 

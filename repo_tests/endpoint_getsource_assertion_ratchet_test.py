@@ -45,7 +45,7 @@ _ROUTER_PACKAGES = frozenset({"api", "routers"})
 #: Per-file router-handler ``getsource`` assertions on this tree; down-only (#22754). A new file or a rise fails,
 #: and a fall must lower its entry here, so one removal cannot pay for one addition elsewhere.
 BASELINE: dict[str, int] = {
-    "autobot-backend/api/api_endpoint_migrations_test.py": 1521,
+    "autobot-backend/api/api_endpoint_migrations_test.py": 1293,
     "autobot-backend/api/codebase_analytics/endpoints/duplicates_source_resolution_17982_test.py": 1,
     "autobot-backend/api/developer_test.py": 10,
     "autobot-backend/api/embeddings_switch_19379_test.py": 1,
@@ -147,6 +147,8 @@ def measure(root: Path) -> dict[str, int]:
     return found
 
 
+#: Backend test files this scan reads. The declaration is on main, so the floor is computed from the base commit
+#: (#19676); a hand pin went stale as the population grew past its window.
 
 # The scan must reach the population, or a moved folder reads as a clean 0.
 REACH = declare(

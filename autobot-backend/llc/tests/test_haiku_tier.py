@@ -152,13 +152,13 @@ class TestHireAgentNamedBindDict:
 
         body = mod.AgentHireRequest(agent_name="ABR CEO", org_role="manager", title="Chief Executive")
         company_id = uuid.uuid4()
-
         with (
             patch.object(mod, "registered_adapter_types", return_value=["claude_code"]),
             # #12681: hiring also checks the adapter can run; CI has no `claude` binary.
             patch.object(mod, "adapter_unavailable_reason", return_value=None),
             patch("llc.services.budget.BudgetService.provision_budget", new=AsyncMock()),
             patch.object(mod, "company_requires_hire_approval", new=AsyncMock(return_value=False)),
+            patch.object(mod, "record_direct_hire", new=AsyncMock()),  # the audit row has its own test (#20101)
         ):
             ctx = TenantContext(org_id=None, user_id=uuid.uuid4(), is_platform_admin=True)
             await mod.hire_agent(

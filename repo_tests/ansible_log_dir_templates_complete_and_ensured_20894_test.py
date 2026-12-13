@@ -35,7 +35,6 @@ _INCLUDE_ACTIONS = (
     "ansible.builtin.import_tasks",
     "import_tasks",
 )
-# Measured population when written: 12 (task file, template) renderings; the floor sits mid-window ([6, 12]).
 
 #: Names no entry defines because the controller supplies them: inventory structure and gathered facts.
 #: `slm_backend_port` is declared once, in inventory/group_vars/all.yml (#20600), which every play sees; so is

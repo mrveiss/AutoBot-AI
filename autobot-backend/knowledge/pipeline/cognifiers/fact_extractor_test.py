@@ -202,7 +202,7 @@ class TestErrorResponseIsTransient:
         extractor = FactExtractor(mode="llm")
         extractor.llm = MagicMock()
         extractor.llm.chat = AsyncMock(return_value=SimpleNamespace(content="", error="admission timeout: x"))
-        with patch("knowledge.pipeline.cognifiers.llm_utils.logger") as log:
+        with patch("llm_shared.response_failure.logger") as log:
             result = await extractor._extract_from_chunk(sample_chunks[0], pipeline_context)
         assert result == []
         log.warning.assert_called_once()
