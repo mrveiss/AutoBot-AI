@@ -4,8 +4,8 @@
 # Author: mrveiss
 """Delete, rename and reset are owner-only; export follows read access (#21898).
 
-The routes run through the real FastAPI dependency chain: ``validate_session_ownership`` is patched to return a
-given ``reason`` and everything the route would do afterwards is a recorded mock, so "deletes nothing" is asserted.
+The routes run through the real FastAPI dependency chain: ``validate_session_ownership`` is patched where each route's
+ownership helper binds it (``api.chat_ownership`` for the ``/chats`` alias) to return a given ``reason`` and everything the route would do afterwards is a recorded mock, so "deletes nothing" is asserted.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -14,6 +14,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import api.chat_ownership as chat_ownership
 import api.chat_session_sharing as sharing
 import api.chat_sessions as chat_sessions
 from api.chat_session_sharing import validate_session_owner
@@ -126,7 +127,7 @@ def chats_client(client):
 @pytest.mark.parametrize("reason", NON_OWNER_REASONS)
 def test_chats_alias_refuses_non_owner_and_deletes_nothing(chats_client, reason):
     http, chat_api = chats_client
-    with patch.object(chat_api, "validate_session_ownership", AsyncMock(return_value=_ownership(reason))):
+    with patch.object(chat_ownership, "validate_session_ownership", AsyncMock(return_value=_ownership(reason))):
         response = http.delete(f"/api/chats/{SID}")
     assert response.status_code == 403
     assert response.json()["detail"] == REFUSAL
@@ -137,7 +138,7 @@ def test_chats_alias_refuses_non_owner_and_deletes_nothing(chats_client, reason)
 @pytest.mark.parametrize("reason", sorted(session_shares.OWNER_REASONS))
 def test_chats_alias_lets_the_owner_delete(chats_client, reason):
     http, chat_api = chats_client
-    with patch.object(chat_api, "validate_session_ownership", AsyncMock(return_value=_ownership(reason))):
+    with patch.object(chat_ownership, "validate_session_ownership", AsyncMock(return_value=_ownership(reason))):
         response = http.delete(f"/api/chats/{SID}")
     assert response.status_code == 200, response.text
     chat_sessions.delete_session_or_refer.assert_awaited_once()
