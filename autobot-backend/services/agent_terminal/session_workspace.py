@@ -10,7 +10,7 @@ live workspace, has nowhere to run: the command is refused with a stated reason 
 installation root, because that fallback is the defect this closes.
 """
 
-import os
+from pathlib import Path
 from typing import Any, Optional
 
 from autobot_shared.logging_manager import get_logger
@@ -20,11 +20,9 @@ from security.named_company import parse_uuid
 from security.session_owner_errors import SessionOwnerUnreadable
 from user_management.database import get_async_session_factory
 
-logger = get_logger(__name__)
+from .models import REFUSAL_KEY, WORKSPACE_KEY
 
-#: Session metadata keys: the resolved working directory, and the reason there is none.
-WORKSPACE_KEY = "workspace_dir"
-REFUSAL_KEY = "workspace_refusal"
+logger = get_logger(__name__)
 
 
 class WorkspaceUnavailable(Exception):
@@ -32,13 +30,14 @@ class WorkspaceUnavailable(Exception):
 
 
 def _usable_directory(path: str) -> str:
-    """*path* resolved, if it is an existing directory that is not the installation root."""
-    resolved = os.path.realpath(path)
-    if resolved == os.path.realpath(str(PATH.PROJECT_ROOT)):
-        raise WorkspaceUnavailable("the company workspace is the installation root")
-    if not os.path.isdir(resolved):
+    """*path* resolved, if it is an existing directory neither inside the installation root nor containing it."""
+    resolved = Path(path).resolve()
+    root = Path(str(PATH.PROJECT_ROOT)).resolve()
+    if resolved.is_relative_to(root) or root.is_relative_to(resolved):
+        raise WorkspaceUnavailable("the company workspace overlaps the installation root")
+    if not resolved.is_dir():
         raise WorkspaceUnavailable("the company workspace directory does not exist")
-    return resolved
+    return str(resolved)
 
 
 async def _chat_company(chat_history_manager: Any, conversation_id: Optional[str]):

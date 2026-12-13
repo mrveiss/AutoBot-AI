@@ -38,8 +38,8 @@ from services.pty_command import (  # noqa: F401
 )
 from type_defs.common import Metadata
 
-from .models import AgentTerminalSession
-from .session_workspace import REFUSAL_KEY, WORKSPACE_KEY
+from .models import REFUSAL_KEY, WORKSPACE_KEY, AgentTerminalSession
+from .session_workspace import WorkspaceUnavailable, conversation_workspace
 from .utils import is_interactive_command
 
 logger = get_logger(__name__)
@@ -154,26 +154,35 @@ class CommandExecutor:
         logger.info(f"[CANCEL] ✅ Command cancellation complete for " f"session {session.session_id}")
         return True
 
-    def _live_pty(self, session: AgentTerminalSession):
-        """The session's PTY, recreated if stale (e.g. after a backend restart); None if unavailable."""
+    def _alive_pty(self, session: AgentTerminalSession):
+        """The session's PTY if it exists and is alive; never recreates one."""
         if not session.pty_session_id:
             logger.warning("No PTY session ID available for writing")
             return None
         from services.simple_pty import simple_pty_manager
 
         pty = simple_pty_manager.get_session(session.pty_session_id)
-        if pty and pty.is_alive():
+        return pty if pty and pty.is_alive() else None
+
+    async def _live_pty(self, session: AgentTerminalSession):
+        """The session's PTY, recreated if stale in the workspace re-resolved now (#23105); None if unavailable."""
+        pty = self._alive_pty(session)
+        if pty or not session.pty_session_id:
             return pty
-        logger.warning(
-            f"[PTY_WRITE] PTY session {session.pty_session_id} not alive (exists={pty is not None}), recreating..."
-        )
-        workspace_dir = session.metadata.get(WORKSPACE_KEY)
-        if not workspace_dir:
-            logger.error("Not recreating PTY session %s: the session has no company workspace", session.pty_session_id)
+        logger.warning("[PTY_WRITE] PTY session %s not alive, recreating...", session.pty_session_id)
+        try:
+            workspace_dir = await conversation_workspace(self.chat_history_manager, session.conversation_id)
+        except WorkspaceUnavailable as exc:
+            session.metadata[REFUSAL_KEY] = f"command not run: {exc}"
+            logger.error("Not recreating PTY session %s: %s", session.pty_session_id, exc)
             return None
+        session.metadata[WORKSPACE_KEY] = workspace_dir
+        session.metadata.pop(REFUSAL_KEY, None)
+        from services.simple_pty import simple_pty_manager
+
         new_pty = simple_pty_manager.create_session(session.pty_session_id, initial_cwd=workspace_dir, pipefail=True)
         if not new_pty:
-            logger.error(f"Failed to recreate PTY session {session.pty_session_id}")
+            logger.error("Failed to recreate PTY session %s", session.pty_session_id)
             return None
         logger.info("Recreated PTY session %s", session.pty_session_id)
         return new_pty
@@ -191,7 +200,7 @@ class CommandExecutor:
             True if written successfully
         """
         try:
-            pty = self._live_pty(session)
+            pty = self._alive_pty(session)
             if pty is None:
                 return False
             success = pty.write_input(text)
@@ -397,7 +406,7 @@ class CommandExecutor:
 
         marker = new_marker()
         try:
-            pty = self._live_pty(session)
+            pty = await self._live_pty(session)
         except Exception as e:
             logger.error("Error preparing PTY: %s", e)
             pty = None

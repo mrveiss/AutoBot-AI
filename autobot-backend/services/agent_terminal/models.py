@@ -28,6 +28,13 @@ class AgentSessionState(Enum):
     AWAITING_APPROVAL = "awaiting_approval"  # Waiting for command approval
 
 
+#: Session metadata keys the server sets: the resolved working directory (an internal path) and the reason there is
+#: none. They never reach an API client (``to_info_dict``) (#23105).
+WORKSPACE_KEY = "workspace_dir"
+REFUSAL_KEY = "workspace_refusal"
+INTERNAL_METADATA_KEYS = frozenset({WORKSPACE_KEY, REFUSAL_KEY})
+
+
 @dataclass
 class AgentTerminalSession:
     """Represents an agent terminal session"""
@@ -253,7 +260,7 @@ class AgentTerminalSession:
             "uptime": time.time() - self.created_at,
             "command_count": len(self.command_history),
             "pending_approval": self.pending_approval,
-            "metadata": self.metadata,
+            "metadata": {k: v for k, v in self.metadata.items() if k not in INTERNAL_METADATA_KEYS},
             "pty_alive": pty_alive,
         }
 

@@ -84,23 +84,20 @@ class SessionManager:
 
         existing_pty = simple_pty_manager.get_session(pty_session_id)
 
-        if not existing_pty or not existing_pty.is_alive():
-            if existing_pty and not existing_pty.is_alive():
-                logger.warning(
-                    f"PTY session {pty_session_id} exists but is dead " f"(killed during restart). Recreating..."
-                )
-                simple_pty_manager.close_session(pty_session_id)
-
-            pty = simple_pty_manager.create_session(pty_session_id, initial_cwd=workspace_dir, pipefail=True)
-            if pty:
-                logger.info(f"Created PTY session {pty_session_id} for agent terminal {session_id}")
-                return pty_session_id
-            else:
-                logger.warning(f"Failed to create PTY session for agent terminal {session_id}")
-                return None
-        else:
-            logger.info(f"Reusing existing ALIVE PTY session {pty_session_id} " f"for agent terminal {session_id}")
+        if existing_pty and existing_pty.is_alive() and existing_pty.start_cwd == workspace_dir:
+            logger.info(f"Reusing existing ALIVE PTY session {pty_session_id} for agent terminal {session_id}")
             return pty_session_id
+        if existing_pty:
+            logger.warning(
+                "PTY session %s is dead or started outside the workspace %s; recreating", pty_session_id, workspace_dir
+            )
+            simple_pty_manager.close_session(pty_session_id)
+        pty = simple_pty_manager.create_session(pty_session_id, initial_cwd=workspace_dir, pipefail=True)
+        if pty:
+            logger.info(f"Created PTY session {pty_session_id} for agent terminal {session_id}")
+            return pty_session_id
+        logger.warning(f"Failed to create PTY session for agent terminal {session_id}")
+        return None
 
     def _register_pty_with_terminal_manager(self, pty_session_id: str, conversation_id: str, owner: str | None) -> None:
         """

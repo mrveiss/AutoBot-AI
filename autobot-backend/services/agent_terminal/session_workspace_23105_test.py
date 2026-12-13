@@ -4,7 +4,6 @@
 # Author: mrveiss
 """An agent command from a chat runs in the chat's company workspace, never the installation root (#23105)."""
 
-import os
 import uuid
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
@@ -16,9 +15,8 @@ from security.session_owner_errors import SessionOwnerUnreadable
 from services import simple_pty
 from services.agent_terminal import session_workspace
 from services.agent_terminal.command_executor import CommandExecutor
-from services.agent_terminal.models import AgentTerminalSession
+from services.agent_terminal.models import REFUSAL_KEY, WORKSPACE_KEY, AgentTerminalSession
 from services.agent_terminal.session_manager import SessionManager
-from services.agent_terminal.session_workspace import REFUSAL_KEY, WORKSPACE_KEY
 from services.command_approval_manager import AgentRole
 
 COMPANY = str(uuid.uuid4())
@@ -67,8 +65,8 @@ async def test_a_company_chat_starts_its_shell_in_the_company_workspace(monkeypa
 
     assert pty_id == "conv-1"
     assert leased.await_args.args[1] == uuid.UUID(COMPANY)
-    assert pty_manager.create_session.call_args.kwargs["initial_cwd"] == os.path.realpath(str(tmp_path))
-    assert metadata[WORKSPACE_KEY] == os.path.realpath(str(tmp_path))
+    assert pty_manager.create_session.call_args.kwargs["initial_cwd"] == str(tmp_path.resolve())
+    assert metadata[WORKSPACE_KEY] == str(tmp_path.resolve())
 
 
 @pytest.mark.asyncio
@@ -136,19 +134,73 @@ def _session(metadata):
     )
 
 
-def test_a_stale_shell_is_recreated_in_the_workspace_it_was_started_in(pty_manager):
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", [lambda: str(PATH.PROJECT_ROOT) + "/company-a", lambda: str(PATH.PROJECT_ROOT.parent)])
+async def test_a_workspace_inside_or_above_the_installation_root_is_refused(monkeypatch, pty_manager, path):
+    _leased(monkeypatch, path())
+    metadata: dict = {}
+
+    pty_id = await SessionManager(chat_history_manager=_Chats(COMPANY))._setup_pty_for_session(
+        "s-1", "conv-1", None, metadata
+    )
+
+    assert pty_id is None and "overlaps the installation root" in metadata[REFUSAL_KEY]
+    pty_manager.create_session.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_stale_shell_is_recreated_in_the_workspace_resolved_now(monkeypatch, tmp_path, pty_manager):
+    _leased(monkeypatch, str(tmp_path))
     pty_manager.get_session.return_value = None
+    session = _session({WORKSPACE_KEY: "/ws/stale-company"})
+    session.conversation_id = "conv-1"
 
-    CommandExecutor()._live_pty(_session({WORKSPACE_KEY: "/ws/company-a"}))
+    await CommandExecutor(chat_history_manager=_Chats(COMPANY))._live_pty(session)
 
+    assert pty_manager.create_session.call_args.kwargs["initial_cwd"] == str(tmp_path.resolve())
+    assert session.metadata[WORKSPACE_KEY] == str(tmp_path.resolve())
+
+
+@pytest.mark.asyncio
+async def test_a_stale_shell_is_not_recreated_when_the_company_no_longer_resolves(monkeypatch, pty_manager):
+    _leased(monkeypatch, None)
+    pty_manager.get_session.return_value = None
+    session = _session({WORKSPACE_KEY: "/ws/company-a"})
+    session.conversation_id = "conv-1"
+
+    assert await CommandExecutor(chat_history_manager=_Chats(None))._live_pty(session) is None
+    pty_manager.create_session.assert_not_called()
+    assert REFUSAL_KEY in session.metadata
+
+
+def test_an_alive_shell_started_in_another_directory_is_not_reused(pty_manager):
+    old = MagicMock(start_cwd="/ws/other-company")
+    old.is_alive.return_value = True
+    pty_manager.get_session.return_value = old
+
+    SessionManager()._create_or_reuse_pty_session("conv-1", "s-1", "/ws/company-a")
+
+    pty_manager.close_session.assert_called_once_with("conv-1")
     assert pty_manager.create_session.call_args.kwargs["initial_cwd"] == "/ws/company-a"
 
 
-def test_a_stale_shell_with_no_workspace_is_not_recreated_in_the_install_root(pty_manager):
-    pty_manager.get_session.return_value = None
+def test_an_alive_shell_started_in_the_workspace_is_reused(pty_manager):
+    old = MagicMock(start_cwd="/ws/company-a")
+    old.is_alive.return_value = True
+    pty_manager.get_session.return_value = old
 
-    assert CommandExecutor()._live_pty(_session({})) is None
+    assert SessionManager()._create_or_reuse_pty_session("conv-1", "s-1", "/ws/company-a") == "conv-1"
     pty_manager.create_session.assert_not_called()
+
+
+def test_the_api_view_of_a_session_omits_the_workspace_path_and_refusal_text():
+    session = _session({WORKSPACE_KEY: "/ws/company-a", REFUSAL_KEY: "command not run: x", "k": "v"})
+
+    assert session.to_info_dict()["metadata"] == {"k": "v"}
+
+
+def test_a_shell_with_no_working_directory_is_refused_not_started_in_the_install_root():
+    assert simple_pty.SimplePTY("no-cwd", pipefail=True).start(None) is False
 
 
 @pytest.mark.asyncio
