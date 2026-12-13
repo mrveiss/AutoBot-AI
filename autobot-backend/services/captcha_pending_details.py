@@ -8,8 +8,10 @@ Kept apart from ``captcha_human_loop``: it records the URL, type and expiry when
 CAPTCHA starts waiting, and renders the entries the API returns.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any, Dict, Iterable, Mapping
+
+from autobot_shared.time_utils import now_utc
 
 
 class PendingCaptchaDetails:
@@ -24,7 +26,7 @@ class PendingCaptchaDetails:
             "url": url,
             "captcha_type": captcha_type,
             "timeout_seconds": timeout_seconds,
-            "expires_at": datetime.now(timezone.utc) + timedelta(seconds=timeout_seconds),
+            "expires_at": now_utc() + timedelta(seconds=timeout_seconds),
         }
 
     def discard(self, captcha_id: str) -> None:
