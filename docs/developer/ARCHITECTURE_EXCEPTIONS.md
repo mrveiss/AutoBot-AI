@@ -724,3 +724,20 @@ truncates with an ellipsis. The selector uses the kit's stable `data-slot` attri
 **Removal condition:** the kit `BaseButton` gains a label layout/truncate prop (#22362); the rule is then deleted.
 
 **Grep check:** `git grep -n 'button-label' -- 'autobot-frontend/src/**/*.vue'` returns only this rule.
+
+---
+
+## Root pytest plugins — stdlib logging
+
+**File:** root `pytest_plugins` modules named in `conftest.py` (e.g. `repo_tests/worker_rss_report.py`)
+**Diverges from:** `autobot_shared.logging_manager.get_logger` ([`CLAUDE_RULES.md`](CLAUDE_RULES.md), Rule 3)
+**Issue:** #23021
+
+**Reason:** `get_logger` lazily imports `config`. Under `pytest.ini`'s `pythonpath` that name resolves to the
+backend package, binding it (and `services`/`models`/`api`) before the SLM backend conftest installs its own.
+That conftest then sees them present and the suite runs against the wrong packages. Root plugins therefore use
+`logging.getLogger(__name__)`. The exception covers root `pytest_plugins` modules only; all other backend code
+keeps `get_logger`.
+
+**Grep check:** `repo_tests/root_plugins_bind_no_backend_package_test.py` imports every root plugin in a fresh
+interpreter and fails naming any that binds a backend package.

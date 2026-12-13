@@ -19,6 +19,7 @@ from llc.services.company_os.plan_types import TURN_ON_TRACKING_ISSUE, PlanAppro
 from llc.tests.test_company_os_plan_convert_19936 import (  # noqa: F401 -- fixtures are used by name
     ADMIN_A,
     COMPANY_A,
+    COMPANY_B,
     PREFIX,
     _approved,
     _client,
@@ -173,7 +174,8 @@ async def test_a_revision_2_conversion_files_its_own_request_beside_a_pending_re
     second = [
         AiLineProposal(tool_action=p["tool_action"], line=p["line"], sub_step_key=p["sub_step_key"]) for p in first
     ]
-    await file_proposals(COMPANY_A, "intake", 2, second, ADMIN_A)
+    async with factory() as session:
+        await file_proposals(session, COMPANY_A, "intake", 2, second, ADMIN_A)
     assert await _count(factory, Approval, None) == 4  # two new requests, not the pending revision-1 ones
     assert {p.outcome.value for p in second} == {"filed"}
     assert not {p.approval_id for p in second} & before  # revision 2 is not filed against a revision-1 approval
@@ -249,3 +251,65 @@ async def test_a_stored_plan_with_a_policy_reads_back_and_the_derived_fields_are
     served = (await admin.get(f"{PREFIX}/intake")).json()
     assert served["policy_enforcement"] == "not_enforced"  # in the response all the same
     assert served["approval_policies"][0]["approval_type"] == "workflow_gate"
+
+
+async def test_a_filed_proposal_reads_declined_once_its_pending_request_is_rejected(ctx):
+    """A proposal filed while pending follows its request when read, and a retry keeps it (#20240)."""
+    admin, role, factory = ctx
+    await _approved(admin, role)
+    filed = (await admin.post(f"{PREFIX}/intake/convert")).json()["conversion"]["ai_line_proposals"]
+    assert {p["outcome"] for p in filed} == {"filed"}
+    async with factory() as s:  # a person rejects both pending requests after the conversion
+        await s.execute(update(Approval).values(status=ApprovalStatus.REJECTED.value))
+        await s.commit()
+    read = (await admin.get(f"{PREFIX}/intake")).json()["conversion"]["ai_line_proposals"]
+    assert {p["outcome"] for p in read} == {"declined"}
+    assert {p["approval_id"] for p in read} == {p["approval_id"] for p in filed}
+    retried = (await admin.post(f"{PREFIX}/intake/convert/retry-ai-line-proposals")).json()
+    assert {p["outcome"] for p in retried["conversion"]["ai_line_proposals"]} == {"declined"}
+    assert await _count(factory, Approval, None) == 2  # nothing was filed again
+
+
+async def _filed_proposals(admin, role, factory, monkeypatch):
+    await _approved(admin, role)
+    return (await admin.post(f"{PREFIX}/intake/convert")).json()["conversion"]["ai_line_proposals"]
+
+
+@pytest.mark.parametrize("status", [ApprovalStatus.WITHDRAWN, ApprovalStatus.EXPIRED])
+async def test_a_filed_proposal_reads_declined_once_its_request_is_withdrawn_or_expired(ctx, monkeypatch, status):
+    """A request that ended without the line changing means the line will not go ahead (#20240)."""
+    admin, role, factory = ctx
+    filed = await _filed_proposals(admin, role, factory, monkeypatch)
+    assert {p["outcome"] for p in filed} == {"filed"}
+    async with factory() as s:
+        await s.execute(update(Approval).values(status=status.value))
+        await s.commit()
+    read = (await admin.get(f"{PREFIX}/intake")).json()["conversion"]["ai_line_proposals"]
+    assert {p["outcome"] for p in read} == {"declined"}
+
+
+async def test_an_approval_of_another_company_is_never_used_for_an_outcome(ctx, monkeypatch):
+    """The lookup is scoped to the plan's company: a same-id request of another company is not read (#20240)."""
+    admin, role, factory = ctx
+    filed = await _filed_proposals(admin, role, factory, monkeypatch)
+    async with factory() as s:  # the requests now belong to another company and are rejected
+        await s.execute(update(Approval).values(company_id=COMPANY_B, status=ApprovalStatus.REJECTED.value))
+        await s.commit()
+    read = (await admin.get(f"{PREFIX}/intake")).json()["conversion"]["ai_line_proposals"]
+    assert {p["outcome"] for p in read} == {"filed"}
+    assert {p["approval_id"] for p in read} == {p["approval_id"] for p in filed}
+
+
+async def test_a_malformed_stored_approval_id_does_not_fail_the_read(ctx, monkeypatch):
+    admin, role, factory = ctx
+    await _filed_proposals(admin, role, factory, monkeypatch)
+    async with factory() as s:
+        row = (await s.execute(select(CompanyOsWorkflowPlan))).scalars().first()
+        doc = json.loads(json.dumps(row.document))
+        doc["conversion"]["ai_line_proposals"][0]["approval_id"] = "not-a-uuid"
+        row.document = doc
+        await s.commit()
+    r = await admin.get(f"{PREFIX}/intake")
+    assert r.status_code == 200, r.text
+    props = r.json()["conversion"]["ai_line_proposals"]
+    assert props[0]["approval_id"] == "not-a-uuid" and props[0]["outcome"] == "filed"
