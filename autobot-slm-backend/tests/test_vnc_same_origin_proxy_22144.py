@@ -28,10 +28,11 @@ _TARGET = VncProxyTarget(host="10.9.9.9", port=6081, password=b"stored-pw")
 _ADMIN = {"sub": "admin1", "admin": True, "role": "admin"}
 
 
-def _fake_ws(**query: str) -> AsyncMock:
+def _fake_ws(subprotocol: str = "bearer, jwt", **query: str) -> AsyncMock:
     ws = AsyncMock()
     ws.headers = MagicMock()
-    ws.headers.get = MagicMock(side_effect=lambda key, default=None: default)
+    headers = {"sec-websocket-protocol": subprotocol} if subprotocol else {}
+    ws.headers.get = MagicMock(side_effect=lambda key, default=None: headers.get(key, default))
     ws.url = MagicMock(path="/ws/vnc/c1")
     ws.client = ("127.0.0.1", 12345)
     ws.query_params = query
@@ -86,6 +87,19 @@ async def test_an_unauthenticated_socket_is_closed_before_anything_is_resolved_o
     assert _close_code(ws) == 4001
     resolve.assert_not_awaited()
     connect.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_query_token_alone_is_rejected_4001_and_never_decoded():
+    ws = _fake_ws(subprotocol="", token="a.jwt.in-the-url")
+    captured, patches = _wired(resolve=_TARGET)
+    authenticate = AsyncMock(return_value=_ADMIN)
+    with patch("api.vnc_proxy._authenticate_websocket_token", authenticate):
+        await _run(ws, list(patches[1:]))
+
+    assert _close_code(ws) == 4001
+    authenticate.assert_not_awaited()
+    assert "url" not in captured
 
 
 @pytest.mark.asyncio

@@ -28,7 +28,7 @@ import aiohttp
 from fastapi import WebSocket, WebSocketDisconnect
 
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
-from autobot_shared.env_utils import env_str
+from autobot_shared.env_utils import env_int, env_str
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.vnc_rfb_auth import VncAuthError, authenticate_as_client, offer_no_auth_as_server
 
@@ -36,6 +36,9 @@ logger = get_logger(__name__)
 
 # websockify runs --ssl-only (#22144): every probe of it is https, and its WebSocket is wss.
 VNC_UPSTREAM_SCHEME = env_str("AUTOBOT_VNC_UPSTREAM_SCHEME", "https")
+
+#: Seconds both RFB handshakes (VNC server leg and browser leg) may take before the session is refused (#22144).
+VNC_RELAY_HANDSHAKE_TIMEOUT_S = env_int("AUTOBOT_VNC_RELAY_HANDSHAKE_TIMEOUT_S", 15)
 
 #: noVNC endpoint scheme -> the websocket scheme of its ``/websockify`` path.
 VNC_WS_SCHEMES = {"https": "wss", "http": "ws"}
@@ -232,6 +235,20 @@ async def forward_upstream_to_client(websocket: WebSocket, upstream: UpstreamCha
         logger.error("[%s] Error forwarding from VNC: %s", label, e)
 
 
+async def _handshake_within_timeout(
+    upstream: UpstreamChannel, websocket: WebSocket, password: bytes
+) -> tuple[bytes, bytes]:
+    """``authenticate_both_legs`` bounded by ``VNC_RELAY_HANDSHAKE_TIMEOUT_S``: a peer that goes quiet mid-handshake
+    must not hold the session (and its upstream connection) open forever. A timeout is a ``VncAuthError``, so
+    every caller refuses it exactly as it refuses a failed handshake."""
+    try:
+        return await asyncio.wait_for(
+            authenticate_both_legs(upstream, websocket, password), timeout=VNC_RELAY_HANDSHAKE_TIMEOUT_S
+        )
+    except asyncio.TimeoutError as exc:
+        raise VncAuthError(f"RFB handshake timed out after {VNC_RELAY_HANDSHAKE_TIMEOUT_S}s") from exc
+
+
 async def relay_authenticated(
     websocket: WebSocket,
     upstream: UpstreamChannel,
@@ -245,7 +262,7 @@ async def relay_authenticated(
     failure -- never falls back to an unauthenticated or partially-authenticated connection.
     """
     password = await get_password()
-    upstream_leftover, browser_leftover = await authenticate_both_legs(upstream, websocket, password)
+    upstream_leftover, browser_leftover = await _handshake_within_timeout(upstream, websocket, password)
     # Bytes read past the handshake boundary on either leg belong to the framebuffer protocol the plain
     # relay is about to take over: send them on before its own receive loop starts, or they are lost.
     if upstream_leftover:

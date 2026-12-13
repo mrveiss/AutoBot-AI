@@ -31,7 +31,7 @@ from autobot_shared.http_egress_guard import EgressBlockedError, assert_egress_p
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.vnc_relay import WebsocketsUpstream, relay_authenticated, websockify_url
 from autobot_shared.vnc_rfb_auth import VncAuthError
-from autobot_shared.websocket_subprotocol import accept_websocket
+from autobot_shared.websocket_subprotocol import accept_websocket, bearer_subprotocol_token
 from autobot_shared.ws_no_redirect import connect_no_redirect
 from services.auth import _permission_gate, is_admin_session
 from services.database import db_service
@@ -39,24 +39,42 @@ from services.vnc_proxy_target import VncProxyTarget, resolve_vnc_proxy_target, 
 
 logger = get_logger(__name__)
 
-# Websocket route: mounted outside the router-level service-management dependency (it cannot run on a
-# websocket), so ``vnc_websocket_proxy`` authenticates and authorizes itself, before any relay.
-ws_router = APIRouter(prefix="/ws/vnc", tags=["vnc-proxy"])
+# Websocket route: nested in ``websocket_router`` (-> ``/ws/vnc/{id}``, mounted outside the router-level
+# service-management dependency, which cannot run on a websocket), so ``vnc_websocket_proxy`` authenticates and
+# authorizes itself, before any relay.
+ws_router = APIRouter(prefix="/vnc", tags=["vnc-proxy"])
 
 VNC_PROXY_CONNECT_TIMEOUT_S = env_int("AUTOBOT_VNC_PROXY_CONNECT_TIMEOUT_S", 10)
 VNC_PROXY_MAX_MESSAGE_BYTES = env_int("AUTOBOT_VNC_PROXY_MAX_MESSAGE_BYTES", 16 * 1024 * 1024)
 
+_CLOSE_UNAUTHENTICATED = 4001
 _CLOSE_FORBIDDEN = 4003
 _CLOSE_NOT_FOUND = 4404
 _CLOSE_UPSTREAM_FAILED = 1011
 
 
+async def _require_subprotocol_token(websocket: WebSocket) -> bool:
+    """True when the JWT arrived in the ``bearer`` subprotocol; else close 4001 and return False.
+
+    The shared helper also reads ``?token=``, which nginx writes to its access log. This route refuses that
+    fallback so the credential never lands there; the other SLM websocket routes keep it (#22144).
+    """
+    if bearer_subprotocol_token(websocket):
+        return True
+    await accept_websocket(websocket)
+    await websocket.close(code=_CLOSE_UNAUTHENTICATED, reason="Authentication required")
+    return False
+
+
 async def _authorize(websocket: WebSocket) -> dict | None:
     """The authenticated admin session allowed to use VNC, or ``None`` after the socket was closed.
 
-    ``_authenticate_websocket_token`` closes (4001) on a missing, invalid or expired token. It also admits the
-    backend's service token, which the VNC credential routes do not, so a non-admin principal is closed 4003.
+    The token must come in the subprotocol, never the URL. ``_authenticate_websocket_token`` closes (4001) on a
+    missing, invalid or expired one. It also admits the backend's service token, which the VNC credential
+    routes do not, so a non-admin principal is closed 4003.
     """
+    if not await _require_subprotocol_token(websocket):
+        return None
     payload = await _authenticate_websocket_token(websocket)
     if payload is None:
         return None

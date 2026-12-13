@@ -177,3 +177,32 @@ register_env_var(
         range=(65536, 268435456),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VNC_RELAY_HANDSHAKE_TIMEOUT_S",
+        type=int,
+        default=15,
+        description=(
+            "Seconds the shared VNC relay allows for the RFB handshake on both legs (the VNC server and the "
+            "browser) before it refuses the session as a handshake failure (autobot_shared/vnc_relay.py). "
+            "Applies to the user backend and the SLM backend alike."
+        ),
+        component="desktop",
+        range=(1, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="SLM_PUBLIC_API_PREFIX",
+        type=str,
+        default="/slm/api",
+        description=(
+            "Browser-facing prefix of the SLM API behind the reverse proxy (nginx serves it at /slm/api and "
+            "strips it to /api). The same-origin VNC proxy path handed to the browser is built on it "
+            "(autobot-slm-backend/config.py, services/vnc_proxy_target.py)."
+        ),
+        component="slm",
+    )
+)

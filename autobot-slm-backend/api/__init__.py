@@ -65,6 +65,10 @@ from .vnc import node_vnc_router, vnc_router
 from .vnc_proxy import ws_router as vnc_proxy_ws_router
 from .websocket import router as websocket_router
 
+# #22144: the VNC proxy websocket rides ``websocket_router`` (``/ws/vnc/{id}``): the same unguarded-by-dependency
+# mount, and the handler authenticates and authorizes itself.
+websocket_router.include_router(vnc_proxy_ws_router)
+
 # #16281: a node's GPU state belongs to the monitoring surface, so it is served as
 # /api/monitoring/gpu/nodes. Its guard is NOT inherited from monitoring_router,
 # which declares no dependencies of its own: it is the include-level

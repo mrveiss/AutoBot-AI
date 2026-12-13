@@ -12,12 +12,14 @@ so the user backend (aiohttp) and the SLM backend (websockets) are covered by th
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import pytest
 
+from autobot_shared import vnc_relay
 from autobot_shared.vnc_relay import (
     KIND_BINARY,
     KIND_TEXT,
@@ -153,7 +155,8 @@ async def test_authenticate_both_legs_runs_the_full_handshake_and_surfaces_lefto
 
 @pytest.mark.asyncio
 async def test_relay_answers_the_challenge_with_the_injected_password_and_forwards_leftovers():
-    upstream, vnc_ws = _aiohttp_upstream(*_server_script(leftover=b"X"), SimpleNamespace(type=aiohttp.WSMsgType.CLOSED))
+    closed = SimpleNamespace(type=aiohttp.WSMsgType.CLOSED)
+    upstream, vnc_ws = _aiohttp_upstream(*_server_script(leftover=b"X"), closed)
     browser = _browser(
         {"bytes": RFB_VERSION},
         {"bytes": bytes([SECURITY_TYPE_NONE]) + b"Y"},
@@ -197,3 +200,41 @@ async def test_forwarders_pass_bytes_and_text_in_both_directions_and_stop_on_clo
     vnc_ws.send_str.assert_awaited_once_with("txt")
     browser.send_bytes.assert_awaited_once_with(b"frame")
     browser.send_text.assert_awaited_once_with("t")
+
+
+@pytest.mark.asyncio
+async def test_a_silent_browser_times_out_the_handshake_as_a_vnc_auth_error(monkeypatch):
+    """A browser that never answers the RFB version must not hold the session open: the bounded handshake
+    raises VncAuthError, so every caller closes it as it closes any failed handshake."""
+    monkeypatch.setattr(vnc_relay, "VNC_RELAY_HANDSHAKE_TIMEOUT_S", 0.05)
+    upstream, _ = _aiohttp_upstream(*_server_script())
+    browser = _browser()
+
+    async def never(*_args, **_kwargs):
+        await asyncio.sleep(3600)
+
+    browser.receive = AsyncMock(side_effect=never)
+
+    with pytest.raises(VncAuthError, match="timed out"):
+        await relay_authenticated(browser, upstream, "desktop", AsyncMock(return_value=_PASSWORD))
+
+
+@pytest.mark.asyncio
+async def test_a_silent_vnc_server_times_out_before_the_relay_starts(monkeypatch):
+    monkeypatch.setattr(vnc_relay, "VNC_RELAY_HANDSHAKE_TIMEOUT_S", 0.05)
+    upstream, vnc_ws = _aiohttp_upstream()
+
+    async def never(*_args, **_kwargs):
+        await asyncio.sleep(3600)
+
+    vnc_ws.receive = AsyncMock(side_effect=never)
+    browser = _browser()
+
+    with pytest.raises(VncAuthError, match="timed out"):
+        await relay_authenticated(browser, upstream, "desktop", AsyncMock(return_value=_PASSWORD))
+
+    browser.send_bytes.assert_not_awaited()
+
+
+def test_the_handshake_timeout_defaults_to_15_seconds_and_is_env_backed():
+    assert vnc_relay.VNC_RELAY_HANDSHAKE_TIMEOUT_S == 15
