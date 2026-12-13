@@ -34,12 +34,14 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from services.deploy_artifacts import SYSTEMD_UNIT_DIR
+
 logger = logging.getLogger(__name__)
 
 #: Artifacts are small config/unit files; refuse to slurp anything unexpected.
 MAX_ARTIFACT_BYTES = 256 * 1024
 
-_UNIT_DIR = Path(os.getenv("SLM_SYSTEMD_UNIT_DIR", "/etc/systemd/system"))
+_UNIT_DIR = SYSTEMD_UNIT_DIR
 _CREDENTIALS_DIR = Path(os.getenv("SLM_CREDENTIALS_DIR", "/etc/autobot"))
 
 # #13765: the two trees `systemctl set-property` writes into. NOTHING in this

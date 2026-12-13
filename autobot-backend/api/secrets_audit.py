@@ -54,6 +54,11 @@ def _actor(request: Request) -> str | None:
     return str((user or {}).get("user_id", "")) or None
 
 
+def secret_name_of(secret_data: dict | None) -> str:
+    """The secret's name for an audit record (an identifier, never the value); empty when unknown (#22614)."""
+    return str((secret_data or {}).get("name", ""))
+
+
 def remember_actor(request: Request, user: dict | None) -> str:
     """The user id of the session *user* ("unknown" when none), kept for every record of this request.
 

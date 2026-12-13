@@ -3,7 +3,8 @@
 # Copyright (c) 2025 mrveiss
 # Author: mrveiss
 #
-# Post-checkout hook:
+# Post-checkout hook (#17921: sections 4, 5 and 6 write the shared .git/hooks and run
+# only from the main checkout on the base branch, see scripts/lib/hook-sync-guard.sh):
 #   1. Fix WSL2 symlink breakage (Issue #886)
 #   2. Fix pre-commit hook script permissions (Issue #1683)
 #   3. Auto-install prepare-commit-msg hook type (Issue #1679)
@@ -25,6 +26,32 @@ if [ -n "$GIT_DIR" ]; then
     GIT_ROOT="$(cd "$GIT_DIR/.." 2>/dev/null && pwd)" || exit 0
 else
     GIT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+fi
+
+# ---------------------------------------------------------------------------
+# #17921: the shared hooks directory is installed from the main checkout on the
+# base branch ONLY. `.git/hooks` serves every worktree, so an install from a
+# linked worktree, or from a checkout of any other branch, replaces the hooks
+# of every session with that tree's copy: older (a downgrade) or unmerged (an
+# upgrade no review has passed). Checked once; the shared-hook installs below
+# (sections 4, 5 and 6) are skipped, with one line saying why, and the per-tree
+# steps still run. Never fails the checkout.
+# ---------------------------------------------------------------------------
+# The checked-out tree's copy wins; the installed hook may be newer than the tree it
+# was installed from, so it falls back to the hook's own repository. A missing library
+# fails CLOSED (nothing installs); a post-* hook never exits non-zero.
+_SYNC_GUARD_LIB="$GIT_ROOT/scripts/lib/hook-sync-guard.sh"
+[ -r "$_SYNC_GUARD_LIB" ] || _SYNC_GUARD_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd)/scripts/lib/hook-sync-guard.sh"
+# shellcheck source=../lib/hook-sync-guard.sh
+if [ -r "$_SYNC_GUARD_LIB" ] && . "$_SYNC_GUARD_LIB"; then
+    SYNC_SKIP_REASON="$(_hook_sync_skip_reason)"
+else
+    SYNC_SKIP_REASON="guard library missing ($_SYNC_GUARD_LIB)"
+fi
+SYNC_OK=1
+if [ -n "$SYNC_SKIP_REASON" ]; then
+    SYNC_OK=0
+    echo "post-checkout: shared hooks not synced: $SYNC_SKIP_REASON; they install only from the main checkout on the base branch (#17921)" >&2
 fi
 
 # ---------------------------------------------------------------------------
@@ -191,7 +218,7 @@ fi
 WRAPPER_SRC="$GIT_ROOT/scripts/hooks/pre-commit-branch-guard-wrapper"
 NEW_PRECOMMIT_SRC="$GIT_ROOT/tools/git-hooks/pre-commit"
 
-if [ -d "$HOOKS_DIR" ] && [ -f "$NEW_PRECOMMIT_SRC" ]; then
+if [ "$SYNC_OK" = 1 ] && [ -d "$HOOKS_DIR" ] && [ -f "$NEW_PRECOMMIT_SRC" ]; then
     # tools/git-hooks/pre-commit exists in this checkout, so it -- not the
     # older wrapper -- is what .git/hooks/pre-commit is kept in sync with.
     # Self-synced the same way section 6 below keeps post-checkout itself
@@ -234,7 +261,7 @@ if [ -d "$HOOKS_DIR" ] && [ -f "$NEW_PRECOMMIT_SRC" ]; then
             chmod +x "$PRECOMMIT_HOOK"
         fi
     fi
-elif [ -d "$HOOKS_DIR" ] && [ -f "$WRAPPER_SRC" ]; then
+elif [ "$SYNC_OK" = 1 ] && [ -d "$HOOKS_DIR" ] && [ -f "$WRAPPER_SRC" ]; then
     # tools/git-hooks/pre-commit does not exist in this checkout (a branch
     # or tag from before #16923) -- fall back to the original wrapper-based
     # install/update behaviour unchanged.
@@ -279,8 +306,15 @@ fi
 # The lock file lives in git-common-dir (shared across worktrees).
 # The fd (200) is inherited by the exec'd pre-commit process and
 # auto-released when pre-commit exits.
+#
+# #17921: gated. The script edits "$(git rev-parse --git-dir)/hooks/pre-commit",
+# which is the SHARED .git/hooks/pre-commit in the main checkout, and the script
+# run is this tree's own copy; an off-main checkout would rewrite every session's
+# pre-commit with unreviewed code. (In a linked worktree it finds no hook and no-ops.)
 INJECT_SCRIPT="$GIT_ROOT/autobot-infrastructure/shared/scripts/hooks/inject-flock-wrapper"
-if [ -x "$INJECT_SCRIPT" ]; then
+if [ "$SYNC_OK" != 1 ]; then
+    :
+elif [ -x "$INJECT_SCRIPT" ]; then
     "$INJECT_SCRIPT"
 elif [ -f "$INJECT_SCRIPT" ]; then
     bash "$INJECT_SCRIPT"
@@ -330,7 +364,7 @@ fi
 # before the guard existed. A tree without the mode now simply does not sync,
 # which is correct and silent.
 INSTALLER="$GIT_ROOT/scripts/install-git-hooks.sh"
-if [ -f "$INSTALLER" ] && grep -q 'SYNC_ONLY=' "$INSTALLER"; then
+if [ "$SYNC_OK" = 1 ] && [ -f "$INSTALLER" ] && grep -q 'SYNC_ONLY=' "$INSTALLER"; then
     # Provenance (#17578, 63's ask): say which pre-push is in place, so nobody
     # has to ask afterwards which hook ran. `git hash-object` is the same
     # identity git itself uses, so the two sides are directly comparable, and
@@ -349,7 +383,7 @@ fi
 CANONICAL="$GIT_ROOT/scripts/hooks/post-checkout"
 COMMON_HOOKS="$(git rev-parse --git-common-dir 2>/dev/null)/hooks"
 INSTALLED="${COMMON_HOOKS}/post-checkout"
-if [ -f "$CANONICAL" ] && [ -d "$COMMON_HOOKS" ]; then
+if [ "$SYNC_OK" = 1 ] && [ -f "$CANONICAL" ] && [ -d "$COMMON_HOOKS" ]; then
     if [ ! -f "$INSTALLED" ] || ! diff -q "$CANONICAL" "$INSTALLED" > /dev/null 2>&1; then
         # #15532: never cp over the path this script is executing from. bash reads
         # a script incrementally and remembers a byte offset; rewriting the live

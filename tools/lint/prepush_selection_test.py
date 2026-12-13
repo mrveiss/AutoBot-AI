@@ -21,6 +21,7 @@ from tools.lint.prepush_selection import (
     declared_roots,
     format_selection,
     pytest_settings,
+    read_declared_roots,
     select,
     tests_naming,
 )
@@ -236,9 +237,7 @@ def test_a_raw_prefix_root_covers_every_tree_it_prefixes():
 
 
 def test_the_real_record_parses_to_every_guard_it_names():
-    text = (_REPO_ROOT / "repo_tests" / "_reach_roots_record.py").read_text(encoding="utf-8")
-
-    assert len(declared_roots(text)) >= 80
+    assert len(read_declared_roots(_REPO_ROOT)) >= 80
 
 
 def test_a_test_that_names_a_changed_file_runs_with_it():

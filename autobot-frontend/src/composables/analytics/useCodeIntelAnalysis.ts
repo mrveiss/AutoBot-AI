@@ -55,12 +55,10 @@ export function useCodeIntelAnalysis(
     suggestions: codeIntelSuggestions,
     healthScore: codeIntelHealthScore,
     qualityScore: codeIntelQualityScore,
-    analysisHistory: codeIntelAnalysisHistory,
     analyzeCode: codeIntelAnalyzeCode,
     getSuggestions: codeIntelGetSuggestions,
     getHealthScore: codeIntelGetHealthScore,
     getQualityScore: codeIntelGetQualityScore,
-    getAnalysisHistory: codeIntelGetAnalysisHistory,
     scanFile: codeIntelScanFile,
   } = useCodeIntelligence({ withSourceId })
   // #5365: codeIntel{Security,Performance,Redis}Findings are declared
@@ -321,10 +319,8 @@ export function useCodeIntelAnalysis(
     codeIntelTotalFindings,
     codeIntelHealthScore,
     codeIntelQualityScore,
-    codeIntelAnalysisHistory,
     codeIntelGetHealthScore,
     codeIntelGetQualityScore,
-    codeIntelGetAnalysisHistory,
     runCodeIntelligenceAnalysis,
     handleFileScan,
     // Cache (facade-owned)
