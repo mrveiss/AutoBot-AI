@@ -218,7 +218,7 @@ class PlanConversionService(LLCServiceBase):
         plan = plan_store.read_plan(row)
         if plan.conversion is None or plan.conversion.status is not ConversionStatus.COMMITTED:
             raise CompanyOsConflict("this plan has not been converted: there is nothing to file")
-        await file_proposals(company_id, plan.key, plan.revision, plan.conversion.ai_line_proposals, actor)
+        await file_proposals(session, company_id, plan.key, plan.revision, plan.conversion.ai_line_proposals, actor)
         return await plan_store.save_plan(session, row, plan, actor=actor, clears_approval=False)
 
     # ------------------------------------------------------------ the writes

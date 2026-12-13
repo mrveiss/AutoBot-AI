@@ -32,6 +32,7 @@ Usage Examples:
 
 import asyncio
 import functools
+import inspect
 import time
 from typing import Any, Callable
 
@@ -551,10 +552,9 @@ def audit_operation(
 
     def decorator(func: Callable):
         """Create wrapper function with audit logging and result tracking."""
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             return _create_async_audit_wrapper(func, operation, result_handler, resource_handler)
-        else:
-            return _create_sync_audit_wrapper(func, operation, result_handler, resource_handler)
+        return _create_sync_audit_wrapper(func, operation, result_handler, resource_handler)
 
     return decorator
 

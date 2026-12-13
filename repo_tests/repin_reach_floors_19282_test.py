@@ -151,7 +151,7 @@ def test_ci_enforces_staleness_on_merge_trains() -> None:
     """The one place staleness fails must stay wired: the reach-running job calls the shared scope entry.
 
     #22147 moved the train-*/merge-group/main rule out of the step's ``if:`` into
-    ``pipeline-scripts/reach_audit_scope.py`` (shared with the pre-board lane); the step must run it
+    ``pipeline-scripts/reach_audit_scope.py``; the step must run it
     unconditionally, and the entry must still turn the audit on for a train-* head.
     """
     import yaml

@@ -41,6 +41,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import scan_fact_keys
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
 
@@ -1505,18 +1506,17 @@ async def delete_fact(
     # Call delete_fact method
     result = await kb.delete_fact(fact_id=fact_id)
 
-    # Check if deletion was successful
-    if result.get("success"):
+    if result.get("status") == "success":  # delete_fact reports ``status``, never ``success`` (#21261)
         return {
             "status": "success",
             "fact_id": fact_id,
-            "vector_deleted": result.get("vector_deleted", False),
+            "vector_deleted": True,  # delete_fact fails closed when the vector delete fails
             "message": result.get("message", "Fact deleted successfully"),
         }
     else:
         # Deletion failed - return error
         error_message = result.get("message", "Unknown error")
-        if "not found" in error_message.lower():
+        if error_message == FACT_NOT_FOUND:
             raise HTTPException(status_code=404, detail=error_message)
         else:
             raise HTTPException(status_code=500, detail=error_message)

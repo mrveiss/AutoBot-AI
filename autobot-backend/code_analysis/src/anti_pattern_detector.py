@@ -246,6 +246,9 @@ class AntiPatternType(Enum):
     UNWIRED_TRACKER = "unwired_tracker"
     COMPOSABLE_OPPORTUNITY = "composable_opportunity"
 
+    # --- Import hygiene (#22946) ---
+    DOUBLE_LOAD = "double_load"
+
 
 @dataclass
 class AntiPatternInstance:

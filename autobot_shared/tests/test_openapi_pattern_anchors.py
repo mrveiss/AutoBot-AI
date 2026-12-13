@@ -28,17 +28,17 @@ and the check meaningful.
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from autobot_shared.openapi_schema import normalize_pattern_anchors
+from autobot_shared.openapi_schema import normalize_pattern_anchors, pattern_defects, publishable_spec
 
 _REPO = Path(__file__).resolve().parents[2]
-_SLM_SPEC = _REPO / "autobot-slm-frontend" / "openapi.json"
+#: The three codegen dump paths; the spec they write is git-ignored (#22745), so the dump is the guard.
+_DUMP_PATHS = ("autobot-slm-backend/scripts/dump_openapi.py", "scripts/audit_api_wiring.py")
 
 
 def test_trailing_rust_anchor_becomes_dollar():
@@ -80,36 +80,55 @@ def test_a_literal_backslash_z_mid_pattern_survives():
     assert normalize_pattern_anchors(spec) == spec
 
 
-def test_committed_slm_spec_carries_no_rust_anchor():
-    """The published artifact itself, not just the helper."""
-    if not _SLM_SPEC.is_file():
-        pytest.skip(f"{_SLM_SPEC} not present")
+def test_a_rust_anchor_that_survives_normalisation_refuses_the_dump():
+    """The published artifact is judged where it is produced: the spec is no longer committed (#22745).
 
-    offending = [
-        (path, value)
-        for path, value in _iter_patterns(json.loads(_SLM_SPEC.read_text(encoding="utf-8")))
-        if value.endswith("\\z")
+    ``normalize_pattern_anchors`` rewrites only a trailing anchor, so the check runs on the normalised
+    output. A ``\\z`` it could not fix, planted after normalisation, is reported rather than published.
+    """
+    assert pattern_defects({"a": {"pattern": "^(hour|day)\\z"}}) == [
+        "$.a.pattern: '^(hour|day)\\\\z' ends in the Rust anchor \\z"
     ]
-    assert not offending, (
-        "the committed SLM OpenAPI spec publishes Rust end anchors, which every JS "
-        "consumer misreads and every Python one refuses to compile:\n  "
-        + "\n  ".join(f"{p}: {v}" for p, v in offending)
-    )
+    assert publishable_spec({"a": {"pattern": "^(hour|day)\\z"}}) == {"a": {"pattern": "^(hour|day)$"}}
 
 
-def test_every_committed_pattern_compiles_as_a_python_regex():
+def test_an_uncompilable_pattern_refuses_the_dump():
     """A pattern no consumer can compile is not a constraint, it is a landmine."""
-    if not _SLM_SPEC.is_file():
-        pytest.skip(f"{_SLM_SPEC} not present")
+    spec = {"components": {"schemas": {"X": {"properties": {"y": {"type": "string", "pattern": "^(open"}}}}}}
+    with pytest.raises(ValueError, match=r"components\.schemas\.X\.properties\.y\.pattern.*does not compile"):
+        publishable_spec(spec)
 
-    broken = []
-    for path, value in _iter_patterns(json.loads(_SLM_SPEC.read_text(encoding="utf-8"))):
-        try:
-            re.compile(value)
-        except re.error as exc:
-            broken.append(f"{path}: {value!r} -> {exc}")
 
-    assert not broken, "uncompilable patterns in the published spec:\n  " + "\n  ".join(broken)
+def test_a_pattern_key_inside_caller_data_is_not_judged_as_a_constraint():
+    """A ``default``/``example`` value or ``x-*`` extension holding ``{"pattern": "["}`` is data (#22742 review)."""
+    spec = {
+        "schemas": {
+            "S": {
+                "default": {"pattern": "["},
+                "example": {"pattern": "^(a\\z"},
+                "x-meta": {"pattern": "("},
+                "properties": {"p": {"type": "string", "pattern": "^ok$"}},
+            }
+        }
+    }
+    assert pattern_defects(spec) == []
+    assert publishable_spec(spec)["schemas"]["S"]["default"] == {"pattern": "["}  # data passes through unchanged
+
+
+@pytest.mark.parametrize("name", ["default", "example", "examples", "enum", "const", "x-trace"])
+def test_a_property_named_like_an_opaque_keyword_is_still_a_schema(name):
+    """Under ``properties`` the key is a NAME: its uncompilable ``pattern`` is a real constraint (#22742 review)."""
+    spec = {"schemas": {"S": {"properties": {name: {"type": "string", "pattern": "["}}}}}
+    defects = pattern_defects(spec)
+    assert len(defects) == 1 and f"properties.{name}.pattern" in defects[0]
+    with pytest.raises(ValueError):
+        publishable_spec(spec)
+
+
+def test_a_clean_spec_is_published_with_its_patterns_intact():
+    spec = {"paths": {"/a": {"get": {"summary": "prose", "parameters": [{"schema": {"pattern": "^[a-z]+$"}}]}}}}
+    assert publishable_spec(spec) == {"paths": {"/a": {"get": {"parameters": [{"schema": {"pattern": "^[a-z]+$"}}]}}}}
+    assert pattern_defects(spec) == []
 
 
 def test_both_dump_paths_normalize():
@@ -118,12 +137,15 @@ def test_both_dump_paths_normalize():
     If only one normalises, every PR touching the SLM backend is reported as
     having stale generated types — which is exactly how this was found.
     """
-    for script in ("autobot-slm-backend/scripts/dump_openapi.py", "scripts/audit_api_wiring.py"):
-        text = (_REPO / script).read_text(encoding="utf-8")
-        assert "normalize_pattern_anchors(app.openapi())" in text, (
-            f"{script} dumps app.openapi() without normalising; the two dump paths "
-            "must produce byte-identical specs or the freshness check is meaningless"
-        )
+    counts = {
+        script: (_REPO / script).read_text(encoding="utf-8").count("publishable_spec(app.openapi())")
+        for script in _DUMP_PATHS
+    }
+    # dump_openapi.py dumps the SLM app; audit_api_wiring.py dumps both apps (dump_openapi, dump_slm_openapi).
+    assert counts == {"autobot-slm-backend/scripts/dump_openapi.py": 1, "scripts/audit_api_wiring.py": 2}, (
+        f"every codegen dump must publish through publishable_spec, so all three produce byte-identical, "
+        f"pattern-checked specs (#22745): {counts}"
+    )
 
 
 def test_rust_anchor_is_genuinely_unusable_in_python():
@@ -175,16 +197,3 @@ def test_node_reads_the_rust_anchor_as_a_literal_z():
     assert out.stdout.strip() == "false true", (
         "expected the valid value to fail and the invalid one to pass; got " + out.stdout.strip()
     )
-
-
-def _iter_patterns(node, path="$"):
-    """Yield ``(json_path, pattern)`` for every ``pattern`` string in the spec."""
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if key == "pattern" and isinstance(value, str):
-                yield f"{path}.{key}", value
-            else:
-                yield from _iter_patterns(value, f"{path}.{key}")
-    elif isinstance(node, list):
-        for index, item in enumerate(node):
-            yield from _iter_patterns(item, f"{path}[{index}]")

@@ -22,6 +22,10 @@ name: SLM Frontend Check (reusable body)
 on:
   workflow_call:
     inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
       slm_frontend:
         description: "'true' when autobot-slm-frontend or its i18n inputs changed"
         type: string
@@ -54,7 +58,7 @@ jobs:
   slm-frontend-check:
     if: ${{ inputs.draft != 'true' }}
     name: SLM Frontend Check
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     defaults:
       run:
         working-directory: autobot-slm-frontend
@@ -80,7 +84,7 @@ jobs:
       - name: Ratchet base (#19283)  # #21713
         if: inputs.slm_frontend == 'true'
         env:
-          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || inputs.base_sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || inputs.base_sha || github.event.merge_group.base_sha || '' }}
         run: |
           if [ -n "${EVENT_BASE//0/}" ]; then
             git fetch --no-tags --depth=1 origin "$EVENT_BASE"
@@ -96,7 +100,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: 'npm'
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
           cache-dependency-path: autobot-slm-frontend/package-lock.json
 
       - name: Install dependencies
