@@ -198,6 +198,14 @@ REACH_ROOTS = {
         "plugins",
     ),
     "repo_tests/icon_rule_sets_font_size_only_19875_test.py": ("autobot-frontend/src",),
+    "repo_tests/import_cycle_guard_17586_test.py": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "repo_tests",
+        "scripts",
+        "tools",
+    ),
     "repo_tests/import_double_load_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/infra_scripts_no_backend_imports_18288_test.py": ("autobot-infrastructure",),
     "repo_tests/inline_lazy_singleton_20889_test.py": (
@@ -383,10 +391,4 @@ REACH_ROOTS = {
     "repo_tests/one_fake_redis_pipeline_18991_test.py": ("autobot-backend", "autobot-slm-backend"),
     "repo_tests/one_gateway_adapter_package_15024_test.py": ("autobot-backend/services/gateway",),
     "repo_tests/one_hybrid_search_17599_test.py": ("autobot-backend", "autobot_shared"),
-    "repo_tests/one_internal_api_key_reader_17856_test.py": (
-        "autobot-backend",
-        "autobot-slm-backend",
-        "autobot_shared",
-    ),
-    "repo_tests/one_paths_filter_job_15360_test.py": (".github/workflows",),
 }
