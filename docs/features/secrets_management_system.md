@@ -433,3 +433,36 @@ async function handleChatDeletion(chatId) {
 - **Integration Failures**: Comprehensive testing and fallback mechanisms
 
 This comprehensive secrets management system will provide secure, user-friendly credential handling for the AutoBot platform while maintaining proper isolation between chat sessions and enabling seamless agent integration.
+
+## Operator Tools: the Four Legacy Secrets Importers (#22867, umbrella #10088)
+
+These four modules move legacy secret stores onto the envelope store (`autobot_shared.secrets_envelope`). They are
+**kept** as operator tools (owner decision, 2026-12-07; they handle credentials, so no agent removes them, #17038).
+Nothing in the running product imports them: only the migration tests do, which is why a sweep sees them as unwired.
+None has a CLI, a `__main__` block or an API route, and no builtin maintenance or updater step calls them yet. The
+supported invocation is therefore the entry function itself, awaited once inside a maintenance step that owns one
+database session and commits it after the call. Wiring them into the builtin maintenance path is not done by this section
+and needs its own issue under #10088.
+
+Common rules for all four:
+
+- **Additive and idempotent.** A re-run skips rows already imported (a marker in `extra_data`, or a populated
+  `sealed_value`), so running twice is safe. No source row is deleted; the legacy store stays intact for rollback.
+- **Report, then commit.** Each returns a report with counts and a `failed` list of row ids with the reason (never a
+  value). Read the report, then commit the session once. A bad row is skipped in its own savepoint and never aborts the batch.
+- **Keys.** `root_key` is the value of `AUTOBOT_SECRETS_ROOT_KEY`; the legacy key each tool needs is named below.
+  Take them from the secrets store or the service environment, never from a command line or a file in the repository.
+- **When.** Run before the reader cutover that repoints each legacy reader at the envelope store, so the unified store
+  is populated and verified while the legacy store is still the one in use.
+
+| Tool | Imports (source store to target vault) | Precondition | Entry function |
+|------|----------------------------------------|--------------|----------------|
+| [`json_secrets_importer.py`](../../autobot-backend/services/json_secrets_importer.py) | Legacy JSON file store (`secrets.json`, behind `api/secrets.py`) to the System vault. Rows carry no owner, so every row gets the fixed system owner. | The file's own key (`secrets.key`) builds the `Fernet`. | `import_json_secrets(session, *, secrets_path, fernet, root_key)` |
+| [`legacy_secrets_migrator.py`](../../autobot-backend/services/legacy_secrets_migrator.py) | In place: legacy Fernet rows of the PostgreSQL `secrets` table to envelope crypto, same row id. `encrypted_value` is kept until a later cleanup. | Legacy `AUTOBOT_SECRETS_KEY` builds the `Fernet`. | `migrate_pg_legacy_secrets(session, *, fernet, root_key)` |
+| [`llc_secrets_importer.py`](../../autobot-backend/services/llc_secrets_importer.py) | Active rows of the legacy `llc_secrets` table (per-company HKDF plus Fernet) to envelope rows owned by the company vault. Revoked rows are not imported. | `LLC_SECRET_MASTER_KEY` bytes as `master_key`. | `import_llc_secrets(session, *, master_key, root_key)` |
+| [`sqlite_secrets_importer.py`](../../autobot-backend/services/sqlite_secrets_importer.py) | Legacy SQLite `secrets` table (`secrets.db`) to envelope rows owned by each creator's user vault. Rows whose creator is not a valid user id are skipped and reported, never given an invented owner. | Legacy `AUTOBOT_SECRETS_KEY` builds the `Fernet`; the SQLite file path as `sqlite_path`. | `import_sqlite_secrets(session, *, sqlite_path, fernet, root_key)` |
+
+Verification: the call shape and the expected report for each tool are the tests under
+`autobot-backend/tests/migrations/` (`test_json_secrets_importer.py`, `test_legacy_secrets_migrator.py`,
+`test_llc_secrets_importer.py`, `test_sqlite_secrets_importer.py`). After a run, confirm `failed` is empty and every
+source row is accounted for in the report's counts (total, imported or migrated, skipped) before committing.
