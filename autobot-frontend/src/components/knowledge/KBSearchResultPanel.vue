@@ -74,11 +74,16 @@
       </ul>
 
       <!-- One grid cell for the viewer column, so the load-failure notice never displaces the viewer. -->
-      <div class="viewer-column">
-        <p v-if="loadFailed" class="doc-load-error" role="alert">
-          <Icon name="exclamation-triangle" aria-hidden="true" /> {{ $t('knowledge.searchPanel.loadFailed') }}
-        </p>
+      <div class="flex min-h-0 min-w-0 flex-col gap-2" data-testid="viewer-column">
+        <BaseAlert
+          v-if="loadFailed"
+          variant="warning"
+          size="compact"
+          :message="$t('knowledge.searchPanel.loadFailed')"
+          data-testid="doc-load-error"
+        />
         <KBSearchDocViewer
+          class="flex-1"
           :result="activeResult"
           :content="viewerContent"
           :query="query"
@@ -99,7 +104,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseButton, BaseSkeleton, BaseTooltip } from '@autobot/ui'
+import { BaseAlert, BaseBadge, BaseButton, BaseSkeleton, BaseTooltip } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import KBSearchDocViewer from './KBSearchDocViewer.vue'
 import { KnowledgeRepository } from '@/models/repositories'
@@ -396,26 +401,5 @@ function scrollListItemIntoView(index: number): void {
   border-radius: var(--radius-xs);
   padding: var(--spacing-0) var(--spacing-px);
   font-weight: 600;
-}
-
-.viewer-column {
-  display: flex;
-  flex-direction: column;
-  min-inline-size: 0;
-  min-block-size: 0;
-}
-
-.viewer-column > :last-child {
-  flex: 1;
-  min-block-size: 0;
-}
-
-.doc-load-error {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  margin: 0 0 var(--spacing-sm);
-  color: var(--color-warning);
-  font-size: var(--text-sm);
 }
 </style>

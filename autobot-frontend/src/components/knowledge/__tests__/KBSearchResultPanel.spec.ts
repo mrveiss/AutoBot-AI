@@ -112,18 +112,18 @@ describe('KBSearchResultPanel', () => {
       const { w, repository } = mountWithSimilar()
       await w.findAll('[role="option"]')[0].trigger('click')
       await flushPromises()
-      expect(w.find('.doc-load-error').exists()).toBe(false) // the ranked document loaded
+      expect(w.find('[data-testid="doc-load-error"]').exists()).toBe(false) // the ranked document loaded
       repository.getDocument.mockRejectedValueOnce(new Error('down')) // only the similar hit's load fails
       await w.findAll('button').find((b) => b.text().includes('Open'))!.trigger('click')
       await flushPromises()
-      expect(w.find('.doc-load-error').exists()).toBe(true)
+      expect(w.find('[data-testid="doc-load-error"]').exists()).toBe(true)
       expect(w.get('.viewer-content').text()).toBe('short') // the excerpt is shown, flagged as such
       // The notice shares the viewer's grid cell: the panel body keeps exactly two columns' worth of children.
       expect(w.get('.panel-body').element.children).toHaveLength(2)
-      expect(w.get('.viewer-column').find('.doc-load-error').exists()).toBe(true)
+      expect(w.get('[data-testid="viewer-column"]').find('[data-testid="doc-load-error"]').exists()).toBe(true)
       await w.findAll('[role="option"]')[0].trigger('click') // back to the ranked hit: a successful load clears it
       await flushPromises()
-      expect(w.find('.doc-load-error').exists()).toBe(false)
+      expect(w.find('[data-testid="doc-load-error"]').exists()).toBe(false)
     })
 
     it('opens a similar hit outside the ranked results and shows its document', async () => {
