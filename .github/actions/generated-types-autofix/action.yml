@@ -133,7 +133,6 @@ runs:
           autobot-frontend/src/types/_generated/ssotConstants.ts
           autobot-slm-frontend/src/types/_generated/ssotConstants.ts
           libs/autobot-ui/src/utils/sshPort.ts
-          autobot-slm-frontend/openapi.json
           autobot-slm-frontend/src/types/generated/api.ts"
         # shellcheck disable=SC2086  # deliberate word splitting over the path list
         if git diff --quiet -- $GENERATED; then
