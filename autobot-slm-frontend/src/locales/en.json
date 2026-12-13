@@ -3750,6 +3750,8 @@
   },
   "setupWizardView": {
     "aPIKeysAmpTokens": "API Keys & Tokens",
+    "keyAlreadySetHint": "A token is already set. Leave blank to keep it, or enter a new one to replace it.",
+    "keyAlreadySetPlaceholder": "Already set (leave blank to keep)",
     "acceptLicense": "Accept license",
     "addANode": "Add a Node",
     "addFleetNodes": "Add Fleet Nodes",
@@ -3808,6 +3810,7 @@
     "setupComplete": "Setup Complete!",
     "sharedLibrary": "Shared Library",
     "skipSetup": "Skip Setup",
+    "skipStep": "Skip",
     "someServicesRequireAPI": "Some services require API keys or license acceptance to download gated models.\n          These are optional — you can skip this step and configure them later.",
     "startProvisioning": "Start Provisioning",
     "testAllConnections": "Test All Connections",
