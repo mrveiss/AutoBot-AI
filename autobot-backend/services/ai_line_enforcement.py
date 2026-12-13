@@ -79,8 +79,6 @@ logger = get_logger(__name__)
 #: Kind markers in ``Approval.context`` -- NOT ``action``, which would dispatch a post-approval
 #: handler; a held tool call has nothing to execute on approval (HOOK for #18404 is in ``_file_hold``).
 KIND_HOLD = "ai_line_hold"
-#: The approval record of a call the adversarial verifier flagged; it carries the verifier's reason (#21843).
-KIND_VERIFIER_HOLD = "verifier_flag_hold"
 REQUESTER_PREFIX = "ai-line"
 
 #: The tool name a shell command carries in the tool-effect catalogue.
@@ -256,39 +254,6 @@ async def _existing_hold(session, company_id: Optional[uuid.UUID], requester: st
     return rows.scalars().first()
 
 
-async def _file_card(
-    key: str,
-    params: Mapping[str, Any],
-    scope: LineScope,
-    requester: str,
-    title: str,
-    description: str,
-    context: Mapping[str, Any],
-) -> Approval:
-    """File (or reuse) the one pending approval record for *key* and these exact params, under *requester*."""
-    fingerprint = shown_call_fingerprint(key.split(":", 1)[0], params)
-    company_id = scope.id if scope.kind == SCOPE_COMPANY else None  # a personal hold is an unscoped approval
-    async with get_async_session_factory()() as session:
-        existing = await _existing_hold(session, company_id, requester, fingerprint)
-        if existing is not None:
-            return existing
-        return await ApprovalGateService(session).create_approval(
-            title=title,
-            approval_type=ApprovalType.WORKFLOW_GATE.value,
-            requested_by_agent=requester,
-            description=description,
-            context={
-                **context,
-                "action_key": key,
-                "params": redact_nested(dict(params)),
-                "fingerprint": fingerprint,
-                "scope_kind": scope.kind,
-                "scope_id": str(scope.id),
-            },
-            company_id=company_id,
-        )
-
-
 async def _file_hold(
     resolution: LineResolution,
     params: Mapping[str, Any],
@@ -300,48 +265,31 @@ async def _file_hold(
 
     HOOK: #18404's source/risk_tier go in ``context`` until that record lands, then into its columns.
     """
-    return await _file_card(
-        resolution.key,
-        params,
-        scope,
-        f"{REQUESTER_PREFIX}:{requested_by}",
-        f"AI drafted '{resolution.key}'; a person sends",
-        f"Line 2 for '{resolution.key}': {resolution.reason}. Nothing ran.",
-        {"kind": KIND_HOLD, "surface": surface, "line_source": resolution.source},
-    )
-
-
-async def file_verifier_card(
-    tool_name: str,
-    params: Mapping[str, Any],
-    reason: str,
-    *,
-    company_id: Any,
-    user_id: Any,
-    requested_by: str,
-) -> Optional[str]:
-    """File the approval card of a call the verifier flagged; its id, or ``None`` if none was filed (#21843).
-
-    The card carries the verifier's *reason*, so a person's yes is given to the flag, not to the call alone.
-    It is filed under its own requester, so it never reuses the plain line-2 hold of the same call.
-    """
-    scope = resolve_scope(company_id, user_id)
-    if scope is None:
-        return None
-    try:
-        approval = await _file_card(
-            tool_name,
-            params,
-            scope,
-            f"{REQUESTER_PREFIX}-verifier:{requested_by}",
-            f"The adversarial verifier flagged '{tool_name}'",
-            f"The adversarial verifier flagged this call: {reason}. Nothing ran.",
-            {"kind": KIND_VERIFIER_HOLD, "verifier_reason": reason},
+    requester = f"{REQUESTER_PREFIX}:{requested_by}"
+    safe_params = redact_nested(dict(params))
+    fingerprint = shown_call_fingerprint(resolution.key.split(":", 1)[0], params)
+    company_id = scope.id if scope.kind == SCOPE_COMPANY else None  # a personal hold is an unscoped approval
+    async with get_async_session_factory()() as session:
+        existing = await _existing_hold(session, company_id, requester, fingerprint)
+        if existing is not None:
+            return existing
+        return await ApprovalGateService(session).create_approval(
+            title=f"AI drafted '{resolution.key}'; a person sends",
+            approval_type=ApprovalType.WORKFLOW_GATE.value,
+            requested_by_agent=requester,
+            description=f"Line 2 for '{resolution.key}': {resolution.reason}. Nothing ran.",
+            context={
+                "kind": KIND_HOLD,
+                "action_key": resolution.key,
+                "surface": surface,
+                "line_source": resolution.source,
+                "params": safe_params,
+                "fingerprint": fingerprint,
+                "scope_kind": scope.kind,
+                "scope_id": str(scope.id),
+            },
+            company_id=company_id,
         )
-    except Exception as exc:  # noqa: BLE001 - no card filed means the caller refuses; nothing may wait on none
-        logger.error("Could not record the verifier's card for %s: %s", tool_name, exc)
-        return None
-    return str(approval.id)
 
 
 async def _report(

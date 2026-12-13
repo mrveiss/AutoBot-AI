@@ -4,14 +4,16 @@
 # Author: mrveiss
 """The adversarial verifier's flag on a chat tool call: shown on the approval card, bound to the person's yes (#21843).
 
-A flagged call (not a hard block) is held for a person. Two places can hold it, and every path ends in a terminal
-step or in a pending step with a live card:
+One call, one verifier reading. At plan time (``needs_card``) the graph reads the verifier once per sensitive call,
+records the reading on the iteration context (it travels in the graph state, never on the model-visible call), and
+sets the reason on the call so the graph's own approval card shows it. A yes given on that card is recorded as having
+seen the flag. At the dispatch seam (``enforce``) the recorded reading is reused: nothing is read twice. Only a call
+that never had a plan-time reading is read there. Every path ends in a run or a terminal step; none leaves a pending
+step without a card the person can answer in chat:
 
-* plan time (``needs_card``): the graph's own card is raised with the verifier's reason on it, and a yes given on
-  that card is recorded as having seen the flag (``flag_seen`` in the bound decision);
-* the dispatch seam (``enforce``): a flag whose yes saw it runs exactly that call once; a flag the yes did not see
-  (the AI line's yes of the same call, or a flag the plan-time check did not raise) files a NEW card carrying the
-  reason, or ends the step as refused when no card can be filed. A hard block is refused whatever was approved.
+* a flagged call whose yes saw the flag runs exactly that call once;
+* a hard block is refused, whatever was approved;
+* any other flagged call is refused with the reason, and the person is told to ask again so its card shows the flag.
 
 One yes, one run: whatever the seam does with a call, the yes it was given is spent.
 """
@@ -22,12 +24,14 @@ from typing import TYPE_CHECKING, Any
 
 from async_chat_workflow import WorkflowMessage
 from autobot_shared import pre_action_verifier_guard as verifier_guard
-from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY, VERIFIED_USER_KEY
+from autobot_shared.ai_lines import VERIFIED_USER_KEY
+from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.tool_catalogue import SENSITIVE_TOOLS, match_tool_name
-from autobot_shared.verifier_degradation import NO_RATIONALE_TEXT
+from autobot_shared.verifier_degradation import NO_RATIONALE_TEXT, VerifierDegradation, degraded_response_blocks
 from chat_workflow.approval_binding import VERIFIER_FLAG_KEY
-from services.ai_line_enforcement import call_needs_approval, file_verifier_card, shown_call_fingerprint
+from llm_shared.credential_redaction import redact_string
+from services.ai_line_enforcement import call_needs_approval, shown_call_fingerprint
 from services.verifier_audit import audit_verifier_degraded
 
 if TYPE_CHECKING:
@@ -35,10 +39,14 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+#: The verifier's words are model output, so only this many characters of them reach a card, a message or a log.
+VERIFIER_REASON_MAX_CHARS = env_int("VERIFIER_REASON_MAX_CHARS", 300)
+
 
 def verifier_reason(result: Any) -> str:
-    """The verifier's reason, never blank: a reading with no text says so."""
-    return (result.rationale or "").strip() or NO_RATIONALE_TEXT
+    """The verifier's words as they may be shown: credentials redacted, capped, never blank (the redactor first)."""
+    text = redact_string((result.rationale or "").strip())[:VERIFIER_REASON_MAX_CHARS].strip()
+    return text or NO_RATIONALE_TEXT
 
 
 def _args_of(tool_call: dict[str, Any]) -> dict[str, Any]:
@@ -50,35 +58,60 @@ def _fingerprint(tool_call: dict[str, Any]) -> str:
     return shown_call_fingerprint(tool_call.get("name", ""), _args_of(tool_call))
 
 
-async def _verify(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> Any:
-    """The verifier's result for a sensitive call, or ``None`` when the verifier does not apply to it."""
-    tool_name = tool_call.get("name", "")
-    if match_tool_name(tool_name, SENSITIVE_TOOLS) is None or not verifier_guard.pre_action_verifier_enabled():
+def _failed_result(tool_name: str, exc: Exception) -> Any:
+    """A verifier that raised resolves under the degradation policy: fail open by default, blocked when fail-closed."""
+    blocks = degraded_response_blocks(VerifierDegradation.CALL_FAILED)
+    logger.error("[#21843] verifier raised for tool '%s' (%s) — fail_closed=%s", tool_name, type(exc).__name__, blocks)
+    return verifier_guard.VerifierResult(
+        verdict=verifier_guard.VerifierVerdict.BLOCK if blocks else verifier_guard.VerifierVerdict.SKIP,
+        refutation_probability=0.0,
+        rationale=f"the verifier raised {type(exc).__name__}",
+        tool_name=tool_name,
+        degradation=VerifierDegradation.CALL_FAILED,
+    )
+
+
+async def _read(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> dict[str, Any] | None:
+    """One verifier reading of a sensitive call, or ``None`` when the verifier does not apply to it."""
+    name = tool_call.get("name", "")
+    if match_tool_name(name, SENSITIVE_TOOLS) is None or not verifier_guard.pre_action_verifier_enabled():
         return None
     # `session_id` is only an opaque trajectory/log identifier here, so a ctx double without it must not crash.
     task_id = getattr(ctx, "session_id", None) if ctx is not None else None
-    verifier = verifier_guard.PreActionVerifier()
-    result = await verifier.verify(tool_name, _args_of(tool_call), tool_call.get("reason", ""), task_id=task_id)
-    verified_user = (getattr(ctx, "context", None) or {}).get(VERIFIED_USER_KEY)
-    await audit_verifier_degraded(result, task_id, user_id=verified_user)  # #21844: no reading is an audit event
-    return result
-
-
-def _flags(result: Any) -> bool:
-    return result is not None and result.verdict == verifier_guard.VerifierVerdict.BLOCK
+    try:
+        verifier = verifier_guard.PreActionVerifier()
+        result = await verifier.verify(name, _args_of(tool_call), tool_call.get("reason", ""), task_id=task_id)
+        await audit_verifier_degraded(
+            result, task_id, user_id=(getattr(ctx, "context", None) or {}).get(VERIFIED_USER_KEY)
+        )
+    except Exception as exc:  # noqa: BLE001 - resolved under the degradation policy, never an escape
+        result = _failed_result(name, exc)
+    return {
+        "flagged": result.verdict == verifier_guard.VerifierVerdict.BLOCK,
+        "reason": verifier_reason(result),
+        "label": result.evidence_label(),
+        "probability": result.refutation_probability,
+        "degradation": result.degradation.value,
+    }
 
 
 async def needs_card(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> bool:
     """Plan time: whether the call needs the graph's card, because the AI line holds it or the verifier flags it.
 
-    The verifier runs first so its reason is on the call (``VERIFIER_FLAG_KEY``) when the card is built, even when
-    the AI line holds the call too. The key is set only here: a model-supplied value is dropped.
+    The reading is recorded on ``ctx`` for the seam, and its reason set on the call (``VERIFIER_FLAG_KEY``) so the
+    card shows it even when the AI line holds the call too; that key is set only here, a model's value is dropped.
+    A hard block is refused at the seam whatever a card says, so it is neither read nor carded here.
     """
     tool_call.pop(VERIFIER_FLAG_KEY, None)
-    result = await _verify(tool_call, ctx)
-    flagged = _flags(result) and not verifier_guard.HARD_BLOCK
+    if verifier_guard.HARD_BLOCK:
+        return await call_needs_approval(tool_call, ctx)
+    reading = await _read(tool_call, ctx)
+    store = getattr(ctx, "verifier_verdicts", None)
+    if reading is not None and store is not None:
+        store[_fingerprint(tool_call)] = reading
+    flagged = bool(reading and reading["flagged"])
     if flagged:
-        tool_call[VERIFIER_FLAG_KEY] = verifier_reason(result)
+        tool_call[VERIFIER_FLAG_KEY] = reading["reason"]
     return await call_needs_approval(tool_call, ctx) or flagged
 
 
@@ -99,73 +132,37 @@ def _flag_was_seen(tool_call: dict[str, Any], ctx: "LLMIterationContext | None")
     return fingerprint in approved and fingerprint in getattr(ctx, "flag_seen_fingerprints", frozenset())
 
 
-def _end_step(
-    name: str, result: Any, execution_results: list[dict[str, Any]], note: str, **flags: Any
-) -> WorkflowMessage:
-    """A terminal ``error`` step that names the verifier's reason and says the call did not run."""
-    error = f"Tool '{name}' was refused by the adversarial verifier ({result.evidence_label()}): "
-    error += f"{verifier_reason(result)}. {note}"
-    execution_results.append({"tool": name, "status": "error", "error": error, **flags})
+def _refusal(name: str, reading: dict[str, Any], execution_results: list[dict[str, Any]], note: str, **flags: Any):
+    """A terminal ``error`` step: the verifier's words, quoted and marked as its own, and that the call did not run."""
+    error = f"Tool '{name}' was refused by the adversarial verifier ({reading['label']}). "
+    error += f'The verifier said: "{reading["reason"]}". {note}'
+    result = {"tool": name, "status": "error", "error": error, "verifier_rationale": reading["reason"], **flags}
+    execution_results.append(result)
     return WorkflowMessage(type="error", content=error, metadata={"tool": name, "error": True, **flags})
 
 
-def _held_message(name: str, result: Any, card_id: str, execution_results: list[dict[str, Any]]) -> WorkflowMessage:
-    """A pending step on a live card (``card_id``) that carries the verifier's reason in text and metadata."""
-    reason = verifier_reason(result)
-    msg = (
-        f"Action '{name}' requires approval before proceeding — the adversarial verifier flagged it "
-        f"({result.evidence_label()}): {reason}"
-    )
-    execution_results.append(
-        {
-            "tool": name,
-            "status": "pending_approval",
-            "reason": msg,
-            "approval_id": card_id,
-            "verifier_rationale": reason,
-            "verifier_refutation_probability": result.refutation_probability,
-            "verifier_degradation": result.degradation.value,
-        }
-    )
-    meta = {"tool": name, "approval_required": True, "approval_id": card_id, "verifier_rationale": reason}
-    return WorkflowMessage(type="approval_required", content=msg, metadata=meta)
-
-
-async def _hold_on_card(
-    tool_call: dict[str, Any], ctx: "LLMIterationContext | None", result: Any, execution_results: list[dict[str, Any]]
-) -> WorkflowMessage:
-    """A new card carrying the reason, and a pending step on it; with no card to file, a refusal instead."""
-    name, context = tool_call.get("name", ""), getattr(ctx, "context", None) or {}
-    _spend_yes(tool_call, ctx)
-    card_id = await file_verifier_card(
-        name,
-        _args_of(tool_call),
-        verifier_reason(result),
-        company_id=context.get(VERIFIED_COMPANY_KEY),  # server-verified, never the request's claim
-        user_id=context.get(VERIFIED_USER_KEY),
-        requested_by=str(getattr(ctx, "session_id", None) or "chat"),
-    )
-    if card_id is None:
-        note = "No approval card could be raised for it, so it did not run."
-        return _end_step(name, result, execution_results, note, verifier_no_card=True)
-    logger.warning("[#21843] verifier held tool '%s' on a new card — %s", name, verifier_reason(result)[:120])
-    return _held_message(name, result, card_id, execution_results)
+def _recorded(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> dict[str, Any] | None:
+    """The plan-time reading of exactly this call, if the graph took one."""
+    return (getattr(ctx, "verifier_verdicts", None) or {}).get(_fingerprint(tool_call))
 
 
 async def enforce(
     tool_call: dict[str, Any], ctx: "LLMIterationContext | None", execution_results: list[dict[str, Any]]
 ) -> WorkflowMessage | None:
-    """Run the verifier on a sensitive call at the dispatch seam: ``None`` lets it run, a message ends or holds it."""
-    result = await _verify(tool_call, ctx)
-    if not _flags(result):
-        return None
+    """The dispatch seam: ``None`` lets the call run; a message ends it. The plan-time reading is reused."""
+    reading = _recorded(tool_call, ctx) or await _read(tool_call, ctx)
     name = tool_call.get("name", "")
+    if reading is None or not reading["flagged"]:
+        _spend_yes(tool_call, ctx, keep_line_yes=True)  # a flag-seen yes is spent whenever the call is dispatched
+        return None
     if verifier_guard.HARD_BLOCK:
         _spend_yes(tool_call, ctx)
-        logger.warning("[#14031] verifier hard-blocked tool '%s' — %s", name, verifier_reason(result)[:120])
-        return _end_step(name, result, execution_results, "It did not run.", verifier_hard_block=True)
+        logger.warning("[#14031] verifier hard-blocked tool '%s' — %s", name, reading["reason"][:120])
+        return _refusal(name, reading, execution_results, "It did not run.", verifier_hard_block=True)
     if _flag_was_seen(tool_call, ctx):
         _spend_yes(tool_call, ctx, keep_line_yes=True)  # the AI line consumes its own yes when the call runs
         logger.warning("[#21843] verifier flag on tool '%s' was shown and approved — running it once", name)
         return None
-    return await _hold_on_card(tool_call, ctx, result, execution_results)
+    _spend_yes(tool_call, ctx)
+    note = "It did not run: your yes did not cover this flag. Ask again; the approval card will show it."
+    return _refusal(name, reading, execution_results, note, verifier_flag_unseen=True)

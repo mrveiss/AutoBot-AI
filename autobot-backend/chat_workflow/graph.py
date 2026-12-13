@@ -67,6 +67,7 @@ from chat_workflow.tool_call_loop import (
     are_already_executed,
     planned_loop_update,
 )
+from chat_workflow.verifier_flag import needs_card
 
 try:
     from langgraph.checkpoint.redis.aio import AsyncRedisSaver
@@ -135,6 +136,7 @@ class ChatState(TypedDict, total=False):
     approval_decision: Dict[str, Any] | None
     parse_retries: int  # #21843: re-asks after an unparsed TOOL_CALL this turn
     parse_retry_pending: bool  # #21843: the last reply's TOOL_CALL did not parse; generate again
+    verifier_verdicts: Dict[str, Dict[str, Any]]  # #21843: plan-time verifier reading per call; the seam reuses it
     approval_plan_id: str  # #19951: minted per planned pass; seeds the hold's card id (not the planner's plan_id)
 
     # Output messages streamed to frontend
@@ -418,6 +420,7 @@ def _build_llm_iteration_context(state: ChatState):
     # #18430: a person's yes covers exactly the calls request_approval bound it to; line 3 never is.
     decision = state.get("approval_decision") or {}
     ctx.approved_fingerprints, ctx.flag_seen_fingerprints = decision_fingerprints(decision)  # #21843
+    ctx.verifier_verdicts = dict(state.get("verifier_verdicts") or {})
     ctx.consecutive_invalid_tool_calls = state.get("consecutive_invalid_tool_calls", 0)  # #20848
     return ctx
 
@@ -469,13 +472,9 @@ async def _run_llm_iteration(manager, ctx, iteration, messages, stream_cb):
 
 
 async def _tool_call_needs_approval(tool_call: Dict[str, Any], ctx) -> bool:
-    """Whether a planned tool call must wait for a person (GH#11202, #18430).
+    """Whether a planned tool call must wait for a person (GH#11202, #18430, #21843).
 
-    Not a policy of its own: it asks the AI-line point's resolver (stored line, approval baseline and
-    the work item's declared categories), so the plan-time interrupt and the dispatch seam agree.
-    """
-    from chat_workflow.verifier_flag import needs_card  # #21843: the verifier's flag also needs a card
-
+    The AI line's resolver and the verifier's plan-time flag (its reading is kept on ``ctx`` for the seam)."""
     return await needs_card(tool_call, ctx)
 
 
@@ -588,6 +587,7 @@ async def _generate_response_planned(
             "approval_decision": None,
             "pending_approval": None,
             "approval_plan_id": uuid.uuid4().hex,
+            "verifier_verdicts": ctx.verifier_verdicts,  # #21843: one reading per call, planned and dispatched
         },
         stream_cb,
     )

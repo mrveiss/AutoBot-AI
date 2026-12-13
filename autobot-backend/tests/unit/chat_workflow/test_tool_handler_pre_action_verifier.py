@@ -27,12 +27,6 @@ from autobot_shared.pre_action_verifier_guard import VerifierResult, VerifierVer
 from chat_workflow.tool_handler import ToolHandlerMixin
 
 
-@pytest.fixture(autouse=True)
-def _card_store(monkeypatch):
-    """The approval queue is not under test here: a flagged call's card is filed and its id returned (#21843)."""
-    monkeypatch.setattr("chat_workflow.verifier_flag.file_verifier_card", AsyncMock(return_value="card-1"))
-
-
 def _mixin() -> ToolHandlerMixin:
     return ToolHandlerMixin.__new__(ToolHandlerMixin)
 
@@ -119,7 +113,7 @@ async def test_the_live_dispatch_seam_reaches_and_awaits_the_verifier() -> None:
     # The BLOCK verdict short-circuits dispatch — only the verifier's own
     # message is yielded, proving the call was reached mid-seam, not bypassed.
     assert len(messages) == 1
-    assert messages[0].type == "approval_required"
+    assert messages[0].type == "error"  # #21843: a flag with no card to answer is refused, not left pending
 
 
 @pytest.mark.asyncio
@@ -162,7 +156,7 @@ async def test_a_pass_verdict_lets_the_call_proceed() -> None:
 
 
 @pytest.mark.asyncio
-async def test_block_without_hard_block_holds_for_approval_with_rationale() -> None:
+async def test_block_without_hard_block_is_refused_with_the_rationale() -> None:
     with (
         patch.dict(os.environ, {}, clear=False),
         patch(
@@ -178,9 +172,9 @@ async def test_block_without_hard_block_holds_for_approval_with_rationale() -> N
         result = await _mixin()._enforce_pre_action_verifier(_call(), _ctx(), execution_results)
 
     assert result is not None
-    assert result.type == "approval_required"
+    assert result.type == "error"
     assert "path does not exist" in result.content
-    assert execution_results[-1]["status"] == "pending_approval"
+    assert execution_results[-1]["status"] == "error"
     assert execution_results[-1]["verifier_rationale"] == "path does not exist"
 
 
@@ -248,7 +242,7 @@ async def test_a_desktop_action_the_verifier_refuses_never_reaches_the_mcp_route
     verify_mock.assert_awaited_once()
     assert verify_mock.await_args.args[0] == tool
     mcp.assert_not_awaited()
-    assert [m.type for m in messages] == ["approval_required"]
+    assert [m.type for m in messages] == ["error"]  # #21843
 
 
 @pytest.mark.asyncio

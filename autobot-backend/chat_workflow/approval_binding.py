@@ -44,7 +44,7 @@ def ai_line_calls_shown(shown: Sequence[Mapping[str, Any]]) -> List[Dict[str, An
 def _flag_lines(calls: Sequence[Mapping[str, Any]]) -> str:
     """One line per call the verifier flagged: the card's text must say what the person is saying yes to (#21843)."""
     return "\n".join(
-        f"The adversarial verifier flagged {c['tool']}: {c[VERIFIER_FLAG_KEY]}"
+        f"The adversarial verifier flagged {c['tool']}. The verifier said: \"{c[VERIFIER_FLAG_KEY]}\""
         for c in calls
         if c.get(VERIFIER_FLAG_KEY)
     )
