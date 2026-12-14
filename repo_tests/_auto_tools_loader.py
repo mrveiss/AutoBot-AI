@@ -6,8 +6,9 @@
 
 auto-tools has no ``__init__.py`` and every script's first import is ``_bootstrap``, which resolved for
 a repo_tests guard only when another test had put auto-tools on ``sys.path`` earlier in the session.
-Here ``_bootstrap`` is loaded by path into ``sys.modules`` for the duration of the load, and ``sys.path``
-and ``sys.modules`` are restored afterwards, so nothing leaks into the rest of the session.
+Here ``_bootstrap`` is loaded by path into ``sys.modules`` for the duration of the load; afterwards
+``sys.path`` and the ``_bootstrap`` entry are restored. Packages the script imports while loading
+(``utils``, ``code_intelligence``, ``autobot_shared.*``) stay cached in ``sys.modules``, as any import does.
 """
 
 from __future__ import annotations
