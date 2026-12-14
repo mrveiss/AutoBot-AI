@@ -16,6 +16,8 @@ import re
 
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_text
+
 ROOT = repo_root()
 DECLARING = {
     "autobot-backend/config/defaults.py",
@@ -59,12 +61,11 @@ def _is_read(name: str, rel: str, text: str) -> bool:
     """A real read: a word-bounded access in Python, or the variable/key used in an Ansible role or template.
 
     A comment is no read, and a YAML line that only assigns the name (``name: "10m"``) is a declaration, not a use.
-    Accepted under-detection: a ``#`` inside a string on the same line hides the rest of that line, and a
-    self-referencing ``name: "{{ name }}"`` counts as a declaration.
+    Comments go through the shared quote-aware stripper (#17941), so a ``#`` inside a string is data. Accepted
+    under-detection: a self-referencing ``name: "{{ name }}"`` counts as a declaration.
     """
     n = re.escape(name)
-    text = re.sub(r"\{#.*?#\}", "", text, flags=re.S)  # a Jinja comment
-    text = re.sub(r"(?m)(?:^|[ \t])#.*$", "", text)  # a Python / YAML comment, whole-line or trailing
+    text = code_text(text, name=rel, strip_trailing=True)
     if rel.endswith(".py"):
         access = rf'\bmisc\.{n}\b|\[["\']{n}["\']\]|\.get\(\s*["\']{n}["\']|getattr\([^)]*["\']{n}["\']'
         return re.search(access, text) is not None
