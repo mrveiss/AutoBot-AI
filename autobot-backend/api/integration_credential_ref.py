@@ -9,7 +9,13 @@ stored value is JSON in the shape the integration already accepts. A caller may 
 that one of ITS OWN companies' vaults holds, tagged ``integration:<kind>``. The value is read through
 the secrets coordinator (vault grant AND the secret's own scope) and every read leaves an access
 record (``secrets_access_log``: the secret id and the accessor, never a name or a value). A missing,
-revoked, expired, wrong-company, untagged or unreadable secret is one fixed 403.
+revoked, expired, wrong-company, untagged or unreadable secret is one fixed 403. The record's
+actor is the secret's owner and its ``reader_id`` is the calling user, so a company-vault secret read
+by another member says who read it.
+
+A refusal before any secret is found (no match, ambiguous, or another company) is logged only: there
+is no secret id to record. A value that fails ``_parse_stored`` after a granted read is recorded as
+granted (the read happened) and then refused with 403.
 
 Resolution is a FastAPI dependency, so its refusal is raised before a route body's own
 ``except Exception`` could turn it into a 500.
@@ -76,6 +82,13 @@ def _usable_for(secret: Secret, kind: str) -> bool:
     return f"{INTEGRATION_SCOPE_PREFIX}{kind}" in (secret.tags or [])
 
 
+def _record(secret: Secret, accessor: str, reader: uuid.UUID, *, granted: bool) -> None:
+    """One access record: the secret's owner as the acting principal, the calling user as the reader."""
+    record_secret_access(
+        secret.id, accessor=accessor, actor_id=str(secret.owner_id), granted=granted, reader_id=str(reader)
+    )
+
+
 async def read_credential_ref(
     session: AsyncSession,
     coordinator: SecretsCoordinator,
@@ -96,14 +109,14 @@ async def read_credential_ref(
         raise _refused()
     accessor = f"{INTEGRATION_SCOPE_PREFIX}{kind}"
     if not _usable_for(secret, kind):
-        record_secret_access(secret.id, accessor=accessor, actor_id=str(secret.owner_id), granted=False)
+        _record(secret, accessor, user_id, granted=False)
         raise _refused()
     try:
         raw = await coordinator.read(session, user_id=user_id, permissions=permissions, secret_id=secret.id)
     except (SecretAccessError, SecretNotFoundError):
-        record_secret_access(secret.id, accessor=accessor, actor_id=str(secret.owner_id), granted=False)
+        _record(secret, accessor, user_id, granted=False)
         raise _refused()
-    record_secret_access(secret.id, accessor=accessor, actor_id=str(secret.owner_id), granted=True)
+    _record(secret, accessor, user_id, granted=True)
     return _parse_stored(raw, kind)
 
 

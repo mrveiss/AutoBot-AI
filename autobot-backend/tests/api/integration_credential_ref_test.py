@@ -8,6 +8,7 @@ edge (secret lookup, coordinator read, audit emit).
 
 import json
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -66,8 +67,16 @@ class Harness:
         async def find(session, *, owner_vault, name):
             return self.vault.get((owner_vault, name))
 
-        def audit(secret_id, *, accessor, actor_id, granted):
-            self.audit.append({"secret_id": secret_id, "accessor": accessor, "granted": granted})
+        def audit(secret_id, *, accessor, actor_id, granted, reader_id=None):
+            self.audit.append(
+                {
+                    "secret_id": secret_id,
+                    "accessor": accessor,
+                    "granted": granted,
+                    "actor_id": actor_id,
+                    "reader_id": reader_id,
+                }
+            )
             return True
 
         monkeypatch.setattr(ref_module, "resolve_principal_facts", facts)
@@ -158,6 +167,33 @@ def test_a_revoked_secret_is_403(h):
     assert h.cicd(ref()).status_code == 403
 
 
+def test_an_expired_secret_is_403(h):
+    secret = _secret()
+    secret.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+    h.hold(secret)
+    assert h.cicd(ref()).status_code == 403
+    assert h.coordinator.reads == []
+
+
+def test_an_unsealed_secret_is_403(h):
+    secret = _secret()
+    secret.sealed_value = None
+    h.hold(secret)
+    assert h.cicd(ref()).status_code == 403
+    assert h.coordinator.reads == []
+
+
+def test_the_same_name_in_two_of_the_callers_company_vaults_is_403(h, monkeypatch):
+    async def facts(session, user_id, permissions):
+        return PrincipalFacts(user_id=str(USER), company_roles={MY_COMPANY: "member", "company-second": "member"})
+
+    monkeypatch.setattr(ref_module, "resolve_principal_facts", facts)
+    h.hold(_secret())
+    h.hold(_secret(), company="company-second")
+    assert h.cicd(ref()).status_code == 403
+    assert h.coordinator.reads == []
+
+
 def test_a_missing_secret_is_403(h):
     assert h.cicd(ref("no-such-secret")).status_code == 403
 
@@ -185,7 +221,18 @@ def test_every_read_writes_an_access_record_by_id_never_value(h):
     assert [a["granted"] for a in h.audit] == [True, True]
     assert {a["secret_id"] for a in h.audit} == {secret.id}
     assert {a["accessor"] for a in h.audit} == {f"{INTEGRATION_SCOPE_PREFIX}{KIND_CICD}"}
-    assert all(set(a) == {"secret_id", "accessor", "granted"} for a in h.audit)  # ids and labels, no name or value
+    assert all(
+        set(a) == {"secret_id", "accessor", "granted", "actor_id", "reader_id"} for a in h.audit
+    )  # ids and labels, no name or value
+
+
+def test_the_access_record_names_the_caller_not_the_secrets_owner(h):
+    owner = uuid.uuid4()
+    secret = _secret()
+    secret.owner_id = owner
+    h.hold(secret)
+    assert h.cicd(ref()).status_code == 200
+    assert [(a["actor_id"], a["reader_id"]) for a in h.audit] == [(str(owner), str(USER))]
 
 
 def test_a_refused_read_of_an_existing_secret_is_recorded_as_a_failure(h):
