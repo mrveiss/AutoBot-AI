@@ -284,6 +284,8 @@ async def test_a_codeless_worker_422_keeps_the_typed_rejection_so_a_mixed_deploy
     no_code = (
         json.dumps({"detail": "Reference audio could not be decoded: Format not recognised"}),
         json.dumps({"detail": [{"loc": ["body", "name"], "msg": "field required"}]}),
+        json.dumps({"detail": {"code": None, "message": "no code"}}),
+        json.dumps({"error": "no detail key"}),
         "Format not recognised",
         "[]",
     )
