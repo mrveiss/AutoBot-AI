@@ -70,7 +70,9 @@ _REPO = pathlib.Path(__file__).resolve().parents[2]
 _SHARED = _REPO / "autobot_shared" / "user_management"
 _SERVICES = ("autobot-backend", "autobot-slm-backend")
 # Instrument floor: each service currently has 15 modules with a shared counterpart
-# (30 total). Below this the guard is scanning nothing and would pass vacuously.
+# (30 total). The floor only catches an empty or missing scan (a guard that passes
+# vacuously). A deliberate consolidation that deletes a service module with a shared
+# counterpart is a legitimate de-fork step (#22559) and lowers this floor in the same PR.
 _MIN_SCANNED_PER_SERVICE = 15
 
 
@@ -85,27 +87,39 @@ def _top_level_classes(tree: ast.Module) -> dict:
     return {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
 
 
-def _import_aliases(tree: ast.Module) -> dict:
-    """Map each local alias (``import-as`` name) to the name it was imported as."""
-    aliases = {}
+_SHARED_PKG = "autobot_shared.user_management"
+
+
+def _import_origins(tree: ast.Module) -> dict:
+    """Map each locally bound name to the dotted path it was imported from."""
+    origins = {}
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom):
-            aliases.update({(a.asname or a.name): a.name for a in n.names})
-    return aliases
+            mod = "." * n.level + (n.module or "")
+            origins.update({(a.asname or a.name): f"{mod}.{a.name}" for a in n.names})
+        elif isinstance(n, ast.Import):
+            for a in n.names:
+                origins[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+    return origins
 
 
-def _base_identifier(base: ast.expr, aliases: dict):
-    """Final identifier of a base (``Name.id`` / ``Attribute.attr``), alias resolved."""
+def _dotted_origin(base: ast.expr, origins: dict):
+    """Fully qualified dotted path of a base expression, or None if it is not an imported name."""
     if isinstance(base, ast.Name):
-        return aliases.get(base.id, base.id)
+        return origins.get(base.id)
     if isinstance(base, ast.Attribute):
-        return base.attr
+        head = _dotted_origin(base.value, origins)
+        return f"{head}.{base.attr}" if head else None
     return None
 
 
-def _is_shared_subclass(node: ast.ClassDef, shared_name: str, aliases: dict) -> bool:
-    """A binder subclass whose base's final identifier is the shared class (alias-resolved)."""
-    return any(_base_identifier(b, aliases) == shared_name for b in node.bases)
+def _is_shared_subclass(node: ast.ClassDef, shared_name: str, origins: dict) -> bool:
+    """True when a base resolves to ``autobot_shared.user_management[.sub].<shared_name>``."""
+    for b in node.bases:
+        path = _dotted_origin(b, origins)
+        if path and path.startswith(_SHARED_PKG + ".") and path.rsplit(".", 1)[1] == shared_name:
+            return True
+    return False
 
 
 def fork_violations(rel: pathlib.Path, source: str, shared_source: str) -> list:
@@ -117,13 +131,13 @@ def fork_violations(rel: pathlib.Path, source: str, shared_source: str) -> list:
     if source == shared_source:
         return [f"{rel}: byte-identical to its shared module"]
     tree = ast.parse(source)
-    aliases = _import_aliases(tree)
+    origins = _import_origins(tree)
     mine = _top_level_classes(tree)
     theirs = _top_level_classes(ast.parse(shared_source))
     return [
         f"{rel}: redefines shared class {name} without subclassing it"
         for name, node in mine.items()
-        if name in theirs and not _is_shared_subclass(node, name, aliases)
+        if name in theirs and not _is_shared_subclass(node, name, origins)
     ]
 
 
@@ -180,3 +194,15 @@ def test_fork_guard_rejects_lookalike_bases():
     assert fork_violations(rel, other, shared)
     core = "class User(UserCore):\n    pass\n"
     assert fork_violations(rel, core, shared)
+
+
+def test_fork_guard_rejects_same_name_base_from_another_module():
+    """Matching the final identifier is not enough: the base must come from the shared package."""
+    rel = pathlib.Path("services/x.py")
+    shared = "class User:\n    pass\n"
+    attr = "from other_pkg import other_module\n\nclass User(other_module.User):\n    pass\n"
+    assert fork_violations(rel, attr, shared)
+    aliased = "from other_pkg.x import User as U\n\nclass User(U):\n    pass\n"
+    assert fork_violations(rel, aliased, shared)
+    plain = "import autobot_shared.user_management.x\n\nclass User(autobot_shared.user_management.x.User):\n    pass\n"
+    assert fork_violations(rel, plain, shared) == []
