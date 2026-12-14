@@ -160,12 +160,17 @@ def test_the_flag_alone_never_unlocks_the_vault_for_another_host(monkeypatch):
 def test_a_vault_refusal_reading_the_system_url_sends_only_the_callers_creds(monkeypatch):
     import services.provider_key_vault as vault_mod
 
-    def _refuse(name, fallback=""):
-        raise vault_mod.VaultKeyUnavailableError(name)
+    real = vault_mod.resolve_provider_key
 
+    def _refuse_only_the_url(name, fallback=""):  # the token stays readable, so a leak would show
+        if name == "SEARXNG_INSTANCE_URL":
+            raise vault_mod.VaultKeyUnavailableError(name)
+        return real(name, fallback)
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_TOKEN", "system-token")
     provider = SearXNGSearchProvider(
         settings={"instance_url": "https://searx.invalid", "system_endpoint": True, "token": "caller-token"}
     )
-    monkeypatch.setattr(vault_mod, "resolve_provider_key", _refuse)
+    monkeypatch.setattr(vault_mod, "resolve_provider_key", _refuse_only_the_url)
 
     assert provider._build_headers() == {"Authorization": "Bearer caller-token"}
