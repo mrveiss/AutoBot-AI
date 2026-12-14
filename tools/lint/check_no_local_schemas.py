@@ -14,9 +14,8 @@ Scan target:
   (*_test.py / test_*.py: their models are fixtures, not endpoint schemas;
   owner ruling 2026-09-11, #16298)
 
-Allowlisted files (tightly-coupled domain logic, exempt by design):
-  workflow_state.py  — WorkflowState tightly coupled with WorkflowStateMachine;
-                       circular import risk if extracted (per #5996 audit)
+Allowlisted files (tightly-coupled domain logic, exempt by design): none. The one
+  entry, workflow_state.py (#5996), left with WorkflowStateMachine (#23002).
 
 Changed-lines scoping (#16178):
   --changed-lines-only           count only models whose ``class`` line this
@@ -79,11 +78,8 @@ HOOK_ID = "no-local-schemas"
 
 # Files in autobot-backend/api/ that are exempt from the check.
 # Filename only (no directory prefix) — matched against path.name.
-ALLOWLISTED_FILENAMES: frozenset[str] = frozenset(
-    {
-        "workflow_state.py",  # WorkflowState tightly coupled with WorkflowStateMachine (#5996)
-    }
-)
+# Empty since #23002 retired workflow_state.py, its one entry (#5996).
+ALLOWLISTED_FILENAMES: frozenset[str] = frozenset()
 
 # The file-size guard owns the ceilings. Loaded by path so this hook reports the
 # numbers that guard enforces, not a copy that drifts from them (#16178).

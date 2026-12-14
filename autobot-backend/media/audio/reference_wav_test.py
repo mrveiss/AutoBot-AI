@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import shutil
 import subprocess
 import wave
@@ -236,32 +237,67 @@ def test_the_worker_template_answers_an_undecodable_reference_with_422_not_500()
         .parents[3]
         .glob("autobot-slm-backend/ansible/roles/tts-worker/templates/tts-worker.py.j2")
     )
-    body = template.read_text(encoding="utf-8").split("async def create_voice", 1)[1].split("@app.delete", 1)[0]
-    assert 'type(e).__name__ == "LibsndfileError"' in body and "HTTPException(422" in body
-    assert body.index("HTTPException(422") < body.index("HTTPException(500")  # the 4xx branch comes first
+    text = template.read_text(encoding="utf-8")
+    body = text.split("async def create_voice", 1)[1].split("@app.delete", 1)[0]
+    assert 'type(e).__name__ == "LibsndfileError"' in body and "HTTPException(" in body
+    assert body.index('"code": UNSUPPORTED_AUDIO_CODE') < body.index("HTTPException(500")  # the 4xx branch is first
+    # The worker cannot import the backend, so it holds its own copy of the code: pin the two equal (#18477).
+    assert f'\nUNSUPPORTED_AUDIO_CODE = "{UNSUPPORTED_AUDIO_CODE}"\n' in text
 
 
-@pytest.mark.asyncio
-async def test_the_tts_client_turns_a_worker_422_into_the_typed_rejection_and_other_errors_stay_errors():
+_CODED_422 = json.dumps({"detail": {"code": UNSUPPORTED_AUDIO_CODE, "message": "Format not recognised"}})
+
+
+async def _create_voice_error(status: int, body: str) -> RuntimeError:
+    """What ``TTSClient.create_voice`` raises when the worker answers *status* with *body*."""
     from contextlib import asynccontextmanager
 
-    from services.tts_client import TTSClient, TTSReferenceAudioRejected
+    from services.tts_client import TTSClient
 
-    def client_for(status):
-        resp = type("R", (), {"status": status, "text": AsyncMock(return_value="Format not recognised")})()
+    resp = type("R", (), {"status": status, "text": AsyncMock(return_value=body)})()
 
-        @asynccontextmanager
-        async def tracked_request(*a, **k):
-            yield resp
-
-        return type("H", (), {"tracked_request": staticmethod(tracked_request)})()
+    @asynccontextmanager
+    async def tracked_request(*a, **k):
+        yield resp
 
     tts = TTSClient.__new__(TTSClient)
     tts.base_url = "http://worker"
-    with patch("services.tts_client.get_http_client", return_value=client_for(422)):
-        with pytest.raises(TTSReferenceAudioRejected):
-            await tts.create_voice("n", b"x", "ref.wav")
-    with patch("services.tts_client.get_http_client", return_value=client_for(500)):
+    http = type("H", (), {"tracked_request": staticmethod(tracked_request)})()
+    with patch("services.tts_client.get_http_client", return_value=http):
         with pytest.raises(RuntimeError) as caught:
             await tts.create_voice("n", b"x", "ref.wav")
-    assert not isinstance(caught.value, TTSReferenceAudioRejected)
+    return caught.value
+
+
+@pytest.mark.asyncio
+async def test_the_tts_client_turns_a_coded_worker_422_into_the_typed_rejection():
+    from services.tts_client import TTSReferenceAudioRejected
+
+    assert isinstance(await _create_voice_error(422, _CODED_422), TTSReferenceAudioRejected)
+
+
+@pytest.mark.asyncio
+async def test_a_codeless_worker_422_keeps_the_typed_rejection_so_a_mixed_deploy_is_never_a_500():
+    """An old-template worker sends a plain-text detail; the pre-code mapping holds for any 422 without a code."""
+    from services.tts_client import TTSReferenceAudioRejected
+
+    no_code = (
+        json.dumps({"detail": "Reference audio could not be decoded: Format not recognised"}),
+        json.dumps({"detail": {"code": None, "message": "no code"}}),
+        json.dumps({"error": "no detail key"}),
+        "Format not recognised",
+        "[]",
+    )
+    for body in no_code:
+        assert isinstance(await _create_voice_error(422, body), TTSReferenceAudioRejected), body
+
+
+@pytest.mark.asyncio
+async def test_a_different_code_a_validation_422_and_a_5xx_are_not_the_typed_rejection():
+    """FastAPI's request-validation 422 (a ``detail`` list) is a malformed request; no worker sends it for audio."""
+    from services.tts_client import TTSReferenceAudioRejected
+
+    other_code = json.dumps({"detail": {"code": "voice.some_other_refusal", "message": "no"}})
+    validation = json.dumps({"detail": [{"loc": ["body", "name"], "msg": "field required", "type": "missing"}]})
+    for status, body in ((422, other_code), (422, validation), (500, _CODED_422)):
+        assert not isinstance(await _create_voice_error(status, body), TTSReferenceAudioRejected), (status, body)

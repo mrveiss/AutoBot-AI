@@ -9,6 +9,7 @@
  */
 
 import { ref, computed } from 'vue'
+import type { ApiResourceOutcome } from '@/composables/useApiResource'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useApiClient } from '@/plugins/api'
 import { usePreferences } from '@/composables/usePreferences'
@@ -66,7 +67,12 @@ const voicesEndpoint = useFetchEndpoint<VoicesRaw, VoiceProfile[]>({
   path: '/api/voice/voices',
   label: 'fetchVoices',
   pickData: (raw) => {
-    const list = Array.isArray(raw) ? (raw as unknown as VoiceProfile[]) : (raw.voices ?? null)
+    const list = Array.isArray(raw) ? (raw as unknown as VoiceProfile[]) : raw.voices
+    // A 200 without a voice list is a malformed answer, not a zero-voice
+    // deployment: fail it so the caller sees a failed outcome (#11802).
+    if (!Array.isArray(list)) {
+      throw new Error('fetchVoices returned no voices list')
+    }
     return list
   },
   onSuccess: (data) => {
@@ -100,9 +106,10 @@ const personalityEndpoint = useFetchEndpoint<PersonalityRaw, PersonalityRaw>({
 export function useVoiceProfiles() {
   const api = useApiClient()
 
-  async function fetchVoices(): Promise<void> {
+  /** Outcome distinguishes a completed fetch from a failed/aborted one (#11802). */
+  async function fetchVoices(): Promise<ApiResourceOutcome> {
     error.value = null
-    await voicesEndpoint.load()
+    return voicesEndpoint.loadOutcome()
   }
 
   function selectVoice(voiceId: string): void {
