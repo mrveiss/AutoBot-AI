@@ -51,9 +51,11 @@ def _host_port(authority: str, scheme: str) -> "tuple[str, int] | None":
 
 
 def _proto_agrees(scheme: str, forwarded_proto: str) -> bool:
-    """True when *forwarded_proto* is absent or names the same http/https family as the Origin *scheme*."""
+    """True when *forwarded_proto* is absent or its first entry names the Origin *scheme*'s http/https family."""
+    if not forwarded_proto.strip():
+        return True
     proto = forwarded_proto.split(",")[0].strip().lower()
-    return not proto or _SCHEME_FAMILY.get(proto) == _SCHEME_FAMILY[scheme]
+    return _SCHEME_FAMILY.get(proto) == _SCHEME_FAMILY[scheme]
 
 
 def _is_same_origin(origin: str, host_header: str, forwarded_proto: str = "") -> bool:

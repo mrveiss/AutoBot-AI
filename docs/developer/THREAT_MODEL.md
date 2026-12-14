@@ -149,7 +149,10 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
   `Host`, but the WS credential is never ambient, so it cannot present one. `_resolve_ws_user` takes a bearer token from the
   `Sec-WebSocket-Protocol` subprotocol or the query string, else an `Authorization` / `X-Session-ID` / dev-mode header (no
   cookie is read), and a browser WebSocket cannot set those headers. An endpoint with no auth after the origin check
-  (`startup_websocket`) calls `enforce_ws_origin(..., same_origin=False)` and stays allowlist-only.
+  calls `enforce_ws_origin(..., same_origin=False)` and stays allowlist-only: `startup_websocket`, and
+  `process_management`'s log stream (gated only by the SLM nginx `auth_request`, so a direct hit has no auth).
+  `live_events` passes `same_origin=_auth_required()`, since with auth off it admits anonymous sockets. The startup
+  socket and non-default ports (nginx's `$host` drops the port) remain refused for a same-origin UI: #23207.
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
   [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py)
   `fetch_safe_url` (:311) / `pinned_request_with_redirects` (:236). A bare `aiohttp`/`requests`

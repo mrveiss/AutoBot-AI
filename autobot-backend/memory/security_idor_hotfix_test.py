@@ -211,7 +211,7 @@ class ValidateWsOriginTests(unittest.TestCase):
             with self.subTest(origin=origin, proto=proto):
                 self._check(origin, "host", proto=proto)  # no raise
         for origin, proto in [("http://host", "https"), ("https://host", "http"), ("ws://host", "https"),
-                              ("https://host", "gopher")]:
+                              ("https://host", "gopher"), ("https://host", ", http")]:
             with self.subTest(origin=origin, proto=proto), self.assertRaises(PermissionError):
                 self._check(origin, "host", proto=proto)
 
