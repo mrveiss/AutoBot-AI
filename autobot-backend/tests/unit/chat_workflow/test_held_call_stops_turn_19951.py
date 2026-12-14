@@ -165,14 +165,15 @@ async def test_a_refused_hold_tells_the_model_it_has_no_result_and_nothing_ran(t
     assert len(turn.cards()) == 1 and filed.await_count == 0
 
 
-async def test_without_the_card_the_seam_files_exactly_one_hold(turn):
+async def test_without_the_card_the_seam_files_no_queue_row_and_states_the_call_did_not_run(turn):
     state = _input()
     ctx = graph._build_llm_iteration_context(state)
     assert ctx.approved_fingerprints == frozenset()
 
     message, filed = await arun_guard(dict(CLICK), ctx, [])
 
-    assert message is not None and filed == 1
+    assert message is not None and message.type == "error" and filed == 0
+    assert message.metadata["needs_approval"] is True
 
 
 async def test_the_card_id_follows_the_plan_and_what_was_shown():
@@ -243,12 +244,29 @@ async def test_an_in_line_approved_command_still_gets_the_next_model_iteration()
     assert items == [True]
 
 
-async def test_with_the_gate_off_a_held_call_ends_the_loop_after_one_model_call_and_one_record(monkeypatch):
-    turn = Turn(monkeypatch, gate=False, then_click=True)  # a model that would ask for the click on every call
+async def test_with_the_gate_off_a_held_call_is_still_an_in_chat_card_and_files_no_record(monkeypatch):
+    turn = Turn(monkeypatch, gate=False, then_click=True)
     with ai_line_world() as filed:
         await turn.start()
         snapshot = await turn.compiled.aget_state(turn.cfg)
 
-    assert len(turn.prompts) == 1, "the held call ended the loop; the model was not asked again"
-    assert snapshot.next == () and turn.executed == []
-    assert filed.await_count == 1, "one hold, one approval record"
+    assert len(turn.prompts) == 1, "the model was called once, for the plan that held"
+    assert snapshot.next != () and turn.executed == [], "the graph waits on the card; nothing ran"
+    assert [c["metadata"]["calls"][0]["tool"] for c in turn.cards()] == ["click"]
+    assert filed.await_count == 0, "no queue row: the in-chat card is the hold"
+
+
+async def test_with_the_gate_off_a_yes_runs_the_held_call_once_and_a_no_refuses_it(monkeypatch):
+    yes = Turn(monkeypatch, gate=False)
+    with ai_line_world():
+        await yes.start()
+        await yes.decide({"approved": True})
+    assert yes.executed == ["click"]
+
+    no = Turn(monkeypatch, gate=False)
+    with ai_line_world():
+        await no.start()
+        await no.decide({"approved": False, "reason": "not now"})
+        state = (await no.compiled.aget_state(no.cfg)).values
+    assert no.executed == [] and [r["status"] for r in state["execution_history"]] == ["refused"]
+    assert "not now" in no.prompts[1]

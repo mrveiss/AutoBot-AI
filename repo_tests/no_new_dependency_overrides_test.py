@@ -97,7 +97,6 @@ REACH = declare(
     "npm-override-manifests",
     discover=_manifests,
     what="tracked package.json manifests",
-    floor=13,  # #19676: pinned while the declaration is new; drops once it has a base to compare to
 )
 
 
