@@ -17,7 +17,6 @@ the best features from all previous implementations:
 
 import os
 import sys
-from pathlib import Path
 
 # Load environment variables from .env file BEFORE any other imports
 # This ensures AUTOBOT_SECRETS_KEY is available for SecretsService
@@ -25,7 +24,7 @@ from dotenv import load_dotenv
 
 from autobot_shared.ssot_config import PROJECT_ROOT, config
 
-_env_path = Path(__file__).parent.parent / ".env"
+_env_path = PROJECT_ROOT / ".env"  # #18101: the canonical root, not a file-depth climb
 if _env_path.exists():
     load_dotenv(_env_path)
 
