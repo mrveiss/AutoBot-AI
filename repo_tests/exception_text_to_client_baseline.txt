@@ -104,7 +104,6 @@ autobot-backend/api/voice_stream.py::_stream_chunks_pipelined::ws-send::fcd8b319
 autobot-backend/api/websockets.py::_handle_command_approval::ws-send::6738efd3
 autobot-backend/canvas/rich_payload.py::validate_and_sanitize_rich_payload::HTTPException::f198836b
 autobot-backend/chat_workflow/graph.py::_generate_response_planned::return-dict::f198836b
-autobot-backend/chat_workflow/graph.py::generate_response::return-dict::f198836b
 autobot-backend/code_analysis/auto-tools/playwright_sanitizer.py::PlaywrightSecurityFixer.fix_playwright_report::return-dict::e5072067
 autobot-backend/code_analysis/auto-tools/security_deep_sanitizer.py::DeepSecurityFixAgent.fix_file::return-dict::e5072067
 autobot-backend/code_analysis/auto-tools/security_sanitizer.py::SecurityFixAgent.fix_file::return-dict::e5072067
