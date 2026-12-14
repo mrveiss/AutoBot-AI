@@ -25,6 +25,13 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.secret_redaction import MatchPolicy, is_credential_entry
+from autobot_shared.secret_redaction_vocabulary import (
+    CREDENTIAL_SUFFIXES,
+    QUANTITY_PREFIXES,
+    QUANTITY_SUFFIXES,
+    is_quantity_field,
+)
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -200,3 +207,20 @@ def test_every_allowlisted_site_still_exists() -> None:
     for rel, (count, reason) in _VALUE_FREE.items():
         assert reason, rel
         assert _sites((root / rel).read_text(encoding="utf-8")) == count, f"{rel} no longer has {count} site(s)"
+
+
+def test_every_quantity_shaped_name_already_matches_broad() -> None:
+    """The BROAD `_VALUE_FREE` entries rest on this: `is_credential_entry` differs from `is_credential_field` only
+    for a quantity-shaped name the vocabulary misses, so under BROAD the two agree only while every quantity name
+    is itself a BROAD match. A new quantity prefix or suffix that breaks that makes those entries stale (#17336).
+    """
+    candidates = [n + q for n in CREDENTIAL_SUFFIXES for q in QUANTITY_SUFFIXES]
+    candidates += [p + n for p in QUANTITY_PREFIXES for n in CREDENTIAL_SUFFIXES]
+    quantity = [name for name in candidates if is_quantity_field(name)]
+    assert len(quantity) >= len(QUANTITY_PREFIXES) + len(QUANTITY_SUFFIXES), "the enumeration found too few names"
+    # A number under a quantity name with exempt_counts off falls through to the vocabulary alone, which is exactly
+    # what the name-only predicate answers; the value-aware form keeps this guard's own file at zero sites.
+    missed = [name for name in quantity if not is_credential_entry(name, 0, MatchPolicy.BROAD)]
+    assert (
+        not missed
+    ), f"quantity-shaped names BROAD does not match, so the BROAD _VALUE_FREE entries are stale: {missed}"
