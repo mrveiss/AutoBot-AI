@@ -149,6 +149,17 @@ _FILE_SUFFIXES = (".yml", ".yaml", ".j2", ".env")  # a template src is followed 
 _SCAN_SUFFIXES = (".yml", ".yaml", ".j2", ".env")  # the files of a role that can carry a variable reference
 _SKIPPED_DIRS = frozenset({"tests", "test"})
 _PATH_ROLE = re.compile(r"roles/([\w-]+)/")
+# ``roles/_shared/`` is a library of task files, not a role: a path into it names ONE file, which _FILE_REF follows.
+# Counting the path as a whole-role reference would pull in every shared task and flag every playbook that
+# includes any of them.
+_SHARED_TASKS = "_shared"
+# A folded / literal block under a message key is text for the operator, never a path Ansible loads: ``fail_msg: >-``
+# prose naming ``roles/backend/defaults/main.yml`` references no file.
+_MESSAGE_BLOCK = re.compile(
+    r"^([ \t]*)(?:-[ \t]+)?(?:fail_msg|success_msg|msg|description)[ \t]*:[ \t]*[>|][-+]?[ \t]*\n"
+    r"(?:\1[ \t]+.*\n?|[ \t]*\n)+",
+    re.M,
+)
 # A ``roles:`` key (a play's roles, or a role's meta ``dependencies:``) and an include_role / import_role call.
 _ROLES_KEY = re.compile(r"^([ \t]*)(?:-[ \t]+)?(?:roles|dependencies)[ \t]*:[ \t]*(.*)$")
 _ROLE_KEYED = re.compile(r"\b(?:role|name)[ \t]*:[ \t]*(.*)$")
@@ -240,7 +251,7 @@ def _role_call_args(body: str):
 
 def _role_names(body: str, roles_dir: Path) -> set[str]:
     """The roles *body* names: ``roles/<n>/`` paths, ``roles:`` blocks and static include_role / import_role names."""
-    names = set(_PATH_ROLE.findall(body))
+    names = set(_PATH_ROLE.findall(_MESSAGE_BLOCK.sub("", body))) - {_SHARED_TASKS}
     for block in _roles_blocks(body):
         names |= _roles_from_block(block)
     for args in _role_call_args(body):

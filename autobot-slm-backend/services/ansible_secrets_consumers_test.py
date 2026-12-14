@@ -309,3 +309,31 @@ def test_a_reference_resolving_outside_the_ansible_tree_is_doubt_and_so_a_consum
     (tmp_path / "outside.yml").write_text("- debug: msg=fine\n", encoding="utf-8")
     assert _consumes(module, root, "escape.yml", "- hosts: all\n  tasks:\n    - include_tasks: ../outside.yml\n")
     assert module.consumes_deploy_secrets(root, root / ".." / "outside.yml")  # the playbook itself is outside
+
+
+def test_a_role_path_in_a_message_block_is_prose_not_a_role_reference(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "roles/backend/defaults/main.yml", "k: '{{ tts_hf_token }}'\n")
+    prose = (
+        "- hosts: all\n  tasks:\n    - ansible.builtin.assert:\n        that: [x is defined]\n"
+        "        fail_msg: >-\n          x is not defined (roles/backend/defaults/main.yml has it).\n          Set it.\n"
+    )
+    assert not _consumes(module, root, "msg-prose.yml", prose)
+
+
+def test_a_role_path_outside_a_message_block_is_still_a_role_reference(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "roles/backend/defaults/main.yml", "k: '{{ tts_hf_token }}'\n")
+    path_ref = "- hosts: all\n  tasks:\n    - debug: msg=x\n      with_fileglob: 'roles/backend/defaults/*'\n"
+    assert _consumes(module, root, "path-ref.yml", path_ref)
+
+
+def test_a_shared_task_include_follows_that_one_file_not_the_whole_shared_dir(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "roles/_shared/tasks/plain.yml", "- debug: msg=ok\n")
+    _write(root, "roles/_shared/tasks/other.yml", "- debug: msg={{ tts_hf_token }}\n")
+    include = "- hosts: all\n  tasks:\n    - include_tasks: ../roles/_shared/tasks/plain.yml\n"
+    assert not _consumes(module, root, "playbooks/uses-shared.yml", include)

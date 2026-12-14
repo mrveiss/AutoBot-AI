@@ -438,13 +438,13 @@ class TestMirrorSecretToVault:
             assert await fake_vault.vault_list() == []
 
     @pytest.mark.asyncio
-    async def test_update_rotates_in_place(self, fake_vault):
+    async def test_an_existing_entry_is_never_replaced_by_the_generated_value(self, fake_vault):
         with _real_modules_swapped():
-            await ssv.mirror_secret_to_vault("hf_token", "v1")
-            await ssv.mirror_secret_to_vault("hf_token", "v2")
+            assert await ssv.mirror_secret_to_vault("hf_token", "v1") is True
+            assert await ssv.mirror_secret_to_vault("hf_token", "v2") is False  # create-only: the first value stands
             assert fake_vault.slm.names() == ["hf_token"]
-            assert await fake_vault.slm.module.get_secret(None, "hf_token") == "v2"
-            assert [e["operation"] for e in fake_vault.slm.audit] == ["set", "rotate"]
+            assert await fake_vault.slm.module.get_secret(None, "hf_token") == "v1"
+            assert [e["operation"] for e in fake_vault.slm.audit] == ["set"]
 
     @pytest.mark.asyncio
     async def test_no_op_when_the_vault_is_not_configured(self, fake_vault, monkeypatch):

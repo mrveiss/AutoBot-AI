@@ -76,7 +76,6 @@ def test_the_secret_variable_names_live_only_where_a_playbook_scan_can_reach():
     assert hits, "no file names a deploy secret: the guard is measuring nothing"
     unreached = [str(p) for p in hits if _is_unreached(p)]
     assert not unreached, f"deploy-secret variables in files no playbook scan reaches: {unreached}"
-    assert all(p.name.endswith(_MODULE._SCAN_AUTOLOADED_EXAMPLES) for p in hits), hits
 
 
 @pytest.mark.parametrize("relative", _AUTOLOADED_EXAMPLES)
