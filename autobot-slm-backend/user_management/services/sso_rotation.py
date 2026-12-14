@@ -163,13 +163,7 @@ def check_staleness(provider_id: uuid.UUID, config: dict[str, Any], fields: list
         rotated_at = config.get(_rotated_at_key(field))
         stale = _is_stale(rotated_at)
         if stale:
-            logger.warning(
-                "SSO secret stale: provider=%s field=%s last_rotated=%s max_age_days=%d",
-                provider_id,
-                field,
-                rotated_at,
-                SSO_SECRET_MAX_AGE_DAYS,
-            )
+            logger.warning("SSO secret stale: provider=%s field=%s last_rotated=%s", provider_id, field, rotated_at)
         report[field] = {
             "stale": stale,
             "last_rotated_at": rotated_at,

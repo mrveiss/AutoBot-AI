@@ -24,7 +24,7 @@ from autobot_shared.env_utils import env_float, env_int_clamped
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.git_probe import start_git
 from autobot_shared.subprocess_reap import kill_and_reap
-from services.ansible_secrets import resolve_deploy_secrets
+from services.ansible_secrets import DeploySecretUnavailable, refusal_result, resolve_deploy_secrets
 from services.ansible_utils import _find_ansible_playbook as _resolve_ansible_playbook
 from services.ansible_utils import ansible_config_env, ansible_exit_code, with_limit_proof
 from services.git_failure import GIT_FAILURE_DETAIL_CHARS, failure_detail, is_transient, redacted
@@ -1227,9 +1227,10 @@ class PlaybookExecutor:
         if not playbook_path.exists():
             raise FileNotFoundError(f"Playbook not found: {playbook_path}")
         # #22630: a refused vault read fails only a playbook that consumes the secrets, before any temp inventory.
-        secrets, refusal = await resolve_deploy_secrets(self.ansible_dir, playbook_name)
-        if refusal is not None:
-            return refusal
+        try:
+            secrets = await resolve_deploy_secrets(self.ansible_dir, playbook_name)
+        except DeploySecretUnavailable as exc:
+            return refusal_result(exc)
         # #12803: a detached payload cannot see this PrivateTmp /tmp: stage where both share (None => default).
         stage_dir = self._stage_dir_for_run(detach)
         effective_inventory, dynamic_inv_path = await self._select_inventory(inventory_path, stage_dir)

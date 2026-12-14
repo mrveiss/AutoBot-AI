@@ -378,18 +378,24 @@ def consumes_deploy_secrets(ansible_dir: Path, playbook: Path) -> bool:
     return False
 
 
-async def resolve_deploy_secrets(ansible_dir: Path, playbook_name: str) -> tuple[dict[str, str], dict | None]:
-    """The secrets to pass a playbook run, and the failure result to return instead when it must not run (#22630).
+async def resolve_deploy_secrets(ansible_dir: Path, playbook_name: str) -> dict[str, str]:
+    """The secrets to pass a playbook run; a playbook that consumes them and cannot get them raises (#22630).
 
-    ANY failure to obtain the secrets (a vault refusal or any other error) fails only a playbook that consumes
-    them (a failure result naming the key, or "deploy secrets unavailable" and the exception type; never a
-    raise, never ``{}`` for a consumer); any other playbook runs with no secret extra vars and one warning.
-    Blank secrets are never rendered onto a host.
+    ANY failure to obtain the secrets (a vault refusal or any other error) raises :class:`DeploySecretUnavailable`
+    for a playbook that consumes them, never ``{}``; the caller turns it into :func:`refusal_result`. Any other
+    playbook runs with no secret extra vars and one warning. Blank secrets are never rendered onto a host.
+    The refusal travels as an exception, not beside the secrets in a tuple, so the failure result a caller
+    returns and logs does not inherit the secrets' taint (CodeQL clear-text-logging, #22630).
     """
     try:
-        return await fetch_deploy_secrets(), None
+        return await fetch_deploy_secrets()
     except DeploySecretUnavailable as exc:
         if await asyncio.to_thread(consumes_deploy_secrets, ansible_dir, ansible_dir / playbook_name):
-            return {}, {"success": False, "output": f"Error: {exc}", "returncode": -1, "timed_out": False}
+            raise
         logger.warning("%s; %s does not consume the deploy secrets, so it runs without them", exc, playbook_name)
-        return {}, None
+        return {}
+
+
+def refusal_result(exc: DeploySecretUnavailable) -> dict:
+    """The failed playbook-run result for a refused read: names the key and the exception type, never a value."""
+    return {"success": False, "output": f"Error: {exc}", "returncode": -1, "timed_out": False}

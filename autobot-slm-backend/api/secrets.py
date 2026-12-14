@@ -423,9 +423,8 @@ async def _run_apply_secrets(
 
     executor = PlaybookExecutor()
     logger.info(
-        "Applying secret %s to roles %s on nodes %s",
+        "Applying secret %s to its dependent roles on nodes %s",
         key,
-        dependent_roles,
         target_node_ids,
     )
     result = await executor.execute_playbook(

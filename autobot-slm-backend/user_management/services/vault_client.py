@@ -185,7 +185,7 @@ async def delete_backend_copy(secret_id: uuid.UUID) -> bool:
     except VaultSecretNotFound:
         return True
     except VaultClientError as exc:
-        logger.warning("vault-client: deleting the earlier copy id=%s failed: %s", secret_id, type(exc).__name__)
+        logger.warning("vault-client: deleting the earlier main-backend copy failed: %s", type(exc).__name__)
         raise
     return True
 

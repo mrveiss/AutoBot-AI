@@ -13,6 +13,8 @@ import importlib.util
 import types
 from pathlib import Path
 
+import pytest
+
 import services
 
 _SOURCE = Path(__file__).resolve().parent / "ansible_secrets.py"
@@ -94,6 +96,13 @@ def test_doubt_is_a_consumer(monkeypatch, tmp_path):
     assert module.consumes_deploy_secrets(root, root / "via-dynamic.yml")  # templated include cannot be followed
 
 
+def _refusal(module, root, playbook):
+    """The failure result a consumer's run gets: the raise from ``resolve_deploy_secrets`` through ``refusal_result``."""
+    with pytest.raises(module.DeploySecretUnavailable) as raised:
+        asyncio.run(module.resolve_deploy_secrets(root, playbook))
+    return module.refusal_result(raised.value)
+
+
 def _refusing(module, monkeypatch):
     async def refuse():
         raise module.DeploySecretRefused("hf_token", _VaultError(f"cannot open {_VALUE}"))
@@ -105,8 +114,7 @@ def test_consumer_plus_refusal_is_a_failure_result_naming_the_key_never_the_valu
     module = _load(monkeypatch)
     root = _tree(tmp_path)
     _refusing(module, monkeypatch)
-    secrets, failure = asyncio.run(module.resolve_deploy_secrets(root, "direct.yml"))
-    assert secrets == {}
+    failure = _refusal(module, root, "direct.yml")
     assert failure["success"] is False and failure["returncode"] == -1 and failure["timed_out"] is False
     assert "'hf_token'" in failure["output"] and failure["output"].startswith("Error: ")
     assert _VALUE not in failure["output"]
@@ -117,7 +125,7 @@ def test_non_consumer_plus_refusal_runs_with_no_secrets_and_logs_the_key(monkeyp
     root = _tree(tmp_path)
     _refusing(module, monkeypatch)
     with caplog.at_level("WARNING"):
-        assert asyncio.run(module.resolve_deploy_secrets(root, "reboot.yml")) == ({}, None)
+        assert asyncio.run(module.resolve_deploy_secrets(root, "reboot.yml")) == {}
     assert "hf_token" in caplog.text and _VALUE not in caplog.text
 
 
@@ -126,7 +134,7 @@ def test_no_refusal_passes_the_secrets_through(monkeypatch, tmp_path):
         return "v" if key == "hf_token" else None
 
     module = _load(monkeypatch, retrieve)
-    assert asyncio.run(module.resolve_deploy_secrets(_tree(tmp_path), "direct.yml")) == ({"tts_hf_token": "v"}, None)
+    assert asyncio.run(module.resolve_deploy_secrets(_tree(tmp_path), "direct.yml")) == {"tts_hf_token": "v"}
 
 
 def test_a_database_error_inside_the_vault_refuses_rather_than_degrading(monkeypatch, tmp_path):
@@ -134,8 +142,7 @@ def test_a_database_error_inside_the_vault_refuses_rather_than_degrading(monkeyp
         raise _VaultError("database error while checking the entry")  # what _scoped maps SQLAlchemyError to
 
     module = _load(monkeypatch, retrieve)
-    secrets, failure = asyncio.run(module.resolve_deploy_secrets(_tree(tmp_path), "via-role.yml"))
-    assert secrets == {} and failure is not None and "database" in failure["output"]
+    assert "database" in _refusal(module, _tree(tmp_path), "via-role.yml")["output"]
 
 
 def _unavailable(module, monkeypatch, key="hf_token"):
@@ -148,8 +155,8 @@ def _unavailable(module, monkeypatch, key="hf_token"):
 def test_consumer_plus_a_non_vault_error_is_a_failure_naming_the_key_never_empty_secrets(monkeypatch, tmp_path):
     module = _load(monkeypatch)
     _unavailable(module, monkeypatch)
-    secrets, failure = asyncio.run(module.resolve_deploy_secrets(_tree(tmp_path), "direct.yml"))
-    assert secrets == {} and failure["success"] is False and failure["returncode"] == -1
+    failure = _refusal(module, _tree(tmp_path), "direct.yml")
+    assert failure["success"] is False and failure["returncode"] == -1
     assert "'hf_token'" in failure["output"] and "ConnectionError" in failure["output"]
     assert _VALUE not in failure["output"]
 
@@ -157,7 +164,7 @@ def test_consumer_plus_a_non_vault_error_is_a_failure_naming_the_key_never_empty
 def test_consumer_plus_an_error_before_any_key_says_the_secrets_are_unavailable(monkeypatch, tmp_path):
     module = _load(monkeypatch)
     _unavailable(module, monkeypatch, key=None)
-    _secrets, failure = asyncio.run(module.resolve_deploy_secrets(_tree(tmp_path), "direct.yml"))
+    failure = _refusal(module, _tree(tmp_path), "direct.yml")
     assert "deploy secrets unavailable" in failure["output"] and "ConnectionError" in failure["output"]
 
 
@@ -165,7 +172,7 @@ def test_non_consumer_plus_a_non_vault_error_runs_with_no_secrets_and_one_warnin
     module = _load(monkeypatch)
     _unavailable(module, monkeypatch)
     with caplog.at_level("WARNING"):
-        assert asyncio.run(module.resolve_deploy_secrets(_tree(tmp_path), "reboot.yml")) == ({}, None)
+        assert asyncio.run(module.resolve_deploy_secrets(_tree(tmp_path), "reboot.yml")) == {}
     assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
     assert _VALUE not in caplog.text
 

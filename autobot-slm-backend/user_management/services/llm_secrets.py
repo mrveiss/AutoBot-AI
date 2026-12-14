@@ -79,13 +79,11 @@ async def store_provider_api_key(
 
     name = _vault_name(provider_name)
     try:
-        operation = await slm_vault.set_secret(
-            db, name, api_key, secret_type=_SECRET_TYPE, actor=actor or slm_vault.SERVICE_ACTOR
-        )
+        await slm_vault.set_secret(db, name, api_key, secret_type=_SECRET_TYPE, actor=actor or slm_vault.SERVICE_ACTOR)
     except slm_vault.SlmVaultError as exc:
         logger.error("slm-vault: failed to store LLM api_key provider=%s: %s", provider_name, type(exc).__name__)
         raise
-    logger.info("slm-vault: %s LLM api_key for provider=%s", operation, provider_name)
+    logger.info("slm-vault: stored LLM api_key for provider=%s", provider_name)  # the vault audits set vs rotate
 
     sanitized = {k: v for k, v in provider_dict.items() if k not in (_SENSITIVE_FIELD, _VAULT_ID_KEY)}
     sanitized["api_key_ref"] = name

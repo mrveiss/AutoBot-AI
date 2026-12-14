@@ -633,13 +633,13 @@ async def _run_playbook(
             logger.error("Playbook file missing: %s", playbook_path)
             return
 
-        # Inject stored SLM secrets so standalone re-deploys receive the same secrets as the full wizard
-        # provisioning flow (#3519, #3778). A refused vault read fails only a consumer, naming the key (#22630).
-        from services.ansible_secrets import resolve_deploy_secrets
+        # Inject stored SLM secrets as the wizard flow does (#3519, #3778); a refused read fails only a consumer.
+        from services.ansible_secrets import DeploySecretUnavailable, refusal_result, resolve_deploy_secrets
 
-        deploy_secrets, secrets_refusal = await resolve_deploy_secrets(_ansible_dir(), playbook.playbook_file)
-        if secrets_refusal is not None:
-            _fail_execution(execution, secrets_refusal["output"], record_error=True)
+        try:
+            deploy_secrets = await resolve_deploy_secrets(_ansible_dir(), playbook.playbook_file)
+        except DeploySecretUnavailable as exc:
+            _fail_execution(execution, refusal_result(exc)["output"], record_error=True)
             return
 
         # Generate dynamic inventory from DB instead of static file (#2700)

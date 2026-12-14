@@ -116,7 +116,7 @@ class SSOSecretsManager:
         """Seal one field in the SLM vault and swap its plaintext in *sanitized* for the vault name."""
         name = _vault_name(provider_id, field)
         try:
-            operation = await slm_vault.set_secret(
+            await slm_vault.set_secret(
                 self._session,  # the request's session: every field of a save commits or rolls back together
                 name,
                 value,
@@ -128,7 +128,9 @@ class SSOSecretsManager:
         except slm_vault.SlmVaultError as exc:
             logger.error("slm-vault: failed to store SSO secret field=%s: %s", field, type(exc).__name__)
             raise
-        logger.info("slm-vault: %s SSO secret field=%s provider=%s", operation, field, provider_id)
+        logger.info(
+            "slm-vault: stored SSO secret field=%s provider=%s", field, provider_id
+        )  # the vault audits the operation
         sanitized[f"{field}_ref"] = name
         sanitized.pop(field, None)
         sanitized.pop(_vault_id_config_key(field), None)

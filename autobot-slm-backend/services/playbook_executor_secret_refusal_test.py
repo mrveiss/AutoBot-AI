@@ -45,6 +45,10 @@ def _real_playbook_executor():
 _FAILURE = {"success": False, "output": "Error: refused 'hf_token'", "returncode": -1, "timed_out": False}
 
 
+class _Refused(RuntimeError):
+    """Stands for ``DeploySecretUnavailable``, so the file does not depend on what ``ansible_secrets`` loaded as."""
+
+
 def _executor(tmp_path: Path, monkeypatch, resolved):
     (tmp_path / "p.yml").write_text("- hosts: all\n", encoding="utf-8")
     executor = playbook_executor.PlaybookExecutor(ansible_dir=tmp_path)
@@ -53,13 +57,15 @@ def _executor(tmp_path: Path, monkeypatch, resolved):
     monkeypatch.setattr(executor, "_code_source_sync_failure_result", lambda *_a: None)
     monkeypatch.setattr(executor, "_select_inventory", AsyncMock(return_value=(tmp_path / "inventory", None)))
     monkeypatch.setattr(executor, "_stage_extra_vars", lambda *_a: None)
-    monkeypatch.setattr(playbook_executor, "resolve_deploy_secrets", AsyncMock(return_value=resolved))
+    monkeypatch.setattr(playbook_executor, "DeploySecretUnavailable", _Refused)
+    monkeypatch.setattr(playbook_executor, "refusal_result", lambda _exc: _FAILURE)
+    monkeypatch.setattr(playbook_executor, "resolve_deploy_secrets", AsyncMock(**resolved))
     monkeypatch.setattr(executor, "_run_subprocess", AsyncMock(return_value={"output": "", "returncode": 0}))
     return executor
 
 
 def test_a_consumer_refusal_returns_the_failure_result_and_creates_no_inventory(tmp_path, monkeypatch):
-    executor = _executor(tmp_path, monkeypatch, ({}, _FAILURE))
+    executor = _executor(tmp_path, monkeypatch, {"side_effect": _Refused("hf_token")})
     result = asyncio.run(executor.execute_playbook(playbook_name="p.yml"))
     assert result == _FAILURE
     executor._select_inventory.assert_not_called()
@@ -67,7 +73,7 @@ def test_a_consumer_refusal_returns_the_failure_result_and_creates_no_inventory(
 
 
 def test_a_non_consumer_runs_with_no_secret_extra_vars(tmp_path, monkeypatch):
-    executor = _executor(tmp_path, monkeypatch, ({}, None))
+    executor = _executor(tmp_path, monkeypatch, {"return_value": {}})
     result = asyncio.run(executor.execute_playbook(playbook_name="p.yml"))
     assert result["success"] is True
     executor._select_inventory.assert_awaited_once()
