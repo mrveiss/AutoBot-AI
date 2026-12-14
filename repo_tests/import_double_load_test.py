@@ -53,7 +53,6 @@ REACH = declare(
     discover=_first_party_paths,
     # 3951 measured by this discovery function; pinned at 3951 - growth/2 = 3851. New in this PR, so there is no
     # base declaration to compute from: the pin can go after merge (#19676).
-    floor=3851,
     growth=200,
     what="first-party source files",
     roots=_TREES,

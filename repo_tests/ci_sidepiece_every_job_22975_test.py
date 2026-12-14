@@ -29,7 +29,6 @@ WORKFLOW_REACH = declare(
     discover=lambda root: sorted(root.glob(".github/workflows/*.yml")),
     what="workflow files checked for a self-hosted runner reached outside the trust gate",
     roots=(".github/workflows",),
-    floor=82,
     growth=10,
 )
 _RUNS_ON = "${{ fromJSON(needs.changes.outputs.runner) }}"

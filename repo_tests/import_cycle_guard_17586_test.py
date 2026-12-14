@@ -162,7 +162,6 @@ EDGES_REACH = declare(
     "import-cycle-edges",
     discover=_edges,
     what="module-level file edges",
-    floor=27500,
     growth=3000,
 )
 
