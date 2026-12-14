@@ -96,7 +96,7 @@ ALLOWLIST: dict[str, str] = {
     "autobot-backend/protocols/agent_communication.py::AgentCommunicationProtocol._heartbeat_loop::is_active::READ": _AGENT_RUNTIME,
     "autobot-backend/protocols/agent_communication.py::AgentCommunicationProtocol._process_incoming_messages::is_active::READ": _AGENT_RUNTIME,
     "autobot-backend/routers/model_management.py::list_models::is_active::READ": _CONFIG,
-    "autobot-backend/services/credential_read.py::read_imported_credential_in_session::is_active::READ": _CREDENTIAL,
+    "autobot-backend/services/credential_read.py::_imported_row::is_active::READ": _CREDENTIAL,
     "autobot-backend/services/credential_reconcile.py::_read_sqlite_state::is_active::READ": _CREDENTIAL,
     "autobot-backend/services/credential_reconcile.py::reconcile_connector_credentials::is_active::READ": _CREDENTIAL,
     "autobot-backend/services/credential_write.py::_find_by_marker::is_active::READ": _CREDENTIAL,
