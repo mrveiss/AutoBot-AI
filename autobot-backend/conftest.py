@@ -473,12 +473,9 @@ if "llm_shared" not in sys.modules:
     # #11796: same for providers/ and optimization/ — submodules not stubbed
     # or real-loaded below stay importable from disk (and importlib.reload()
     # of a real-loaded provider can re-find its spec via the parent __path__).
-    sys.modules["llm_shared.providers"].__path__ = [  # type: ignore[attr-defined]
-        str(backend_root / "llm_shared" / "providers")
-    ]
-    sys.modules["llm_shared.optimization"].__path__ = [  # type: ignore[attr-defined]
-        str(backend_root / "llm_shared" / "optimization")
-    ]
+    # #22628: adapters/ too (openai_adapter etc. need only real-loaded models); its registry stays stubbed below.
+    for _llm_disk_sub in ("providers", "optimization", "adapters"):
+        sys.modules[f"llm_shared.{_llm_disk_sub}"].__path__ = [str(backend_root / "llm_shared" / _llm_disk_sub)]
 
     # GH#8998: Register real fallback_chain and model_fallback_coordinator modules
     # so tests inside llm_shared/ can import them without the full heavy __init__.py chain.
@@ -582,6 +579,7 @@ if "llm_shared" not in sys.modules:
     # streaming.py is light (stdlib + autobot_shared.logging_manager); load it
     # first, then the provider itself.
     _real_load_and_bind("llm_shared.streaming", _llm_root / "streaming.py")
+    _real_load_and_bind("llm_shared.usage", _llm_root / "usage.py")  # #22650: ollama imports ..usage; stub if absent
     _real_load_and_bind("llm_shared.providers.ollama", _llm_root / "providers" / "ollama.py")
     _real_load_and_bind("llm_shared.optimization.profiler", _llm_root / "optimization" / "profiler.py")
     # Re-export the real classes onto the top-level stub so
