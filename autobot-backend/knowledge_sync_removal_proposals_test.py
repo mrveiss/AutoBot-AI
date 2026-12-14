@@ -47,8 +47,13 @@ def _is_pending_removal(o):
 
 
 def _is_other_pending_select(statement):
-    """Only the other-pending-proposals SELECT: one that reads the approvals context through ``->>``."""
+    """Only the other-pending-proposals SELECT: the bare ``context`` column, filtered through ``->>``.
+
+    ``find_pending_proposal`` also filters on ``->>`` but selects whole rows, so it falls through.
+    """
     if not getattr(statement, "is_select", False):
+        return False
+    if [c.key for c in statement.selected_columns] != ["context"]:
         return False
     sql = str(statement.compile())
     return "approvals.context" in sql and "->>" in sql
