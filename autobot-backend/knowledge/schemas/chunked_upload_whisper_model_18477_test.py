@@ -17,8 +17,9 @@ def _create(**extra) -> UploadCreate:
     return UploadCreate(filename="a.wav", total_size=1, target="transcript", **extra)
 
 
-def test_the_default_is_the_pinned_size():
-    assert _create().whisper_model == SPEECH_TO_TEXT_SIZE
+@pytest.mark.parametrize("given", [{}, {"whisper_model": None}, {"whisper_model": ""}, {"whisper_model": "  "}])
+def test_unset_none_or_blank_is_the_pinned_size(given):
+    assert _create(**given).whisper_model == SPEECH_TO_TEXT_SIZE
 
 
 @pytest.mark.parametrize("given", ["Base", " base ", "SMALL.EN", "turbo"])

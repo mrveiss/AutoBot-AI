@@ -20,7 +20,7 @@ class UploadCreate(BaseModel):
     title: str = Field(default="", max_length=500)
     category: str = Field(default="uploads", max_length=100)
     tags: list[Annotated[str, Field(max_length=50)]] = Field(default_factory=list, max_length=20)
-    whisper_model: str = Field(default=SPEECH_TO_TEXT_SIZE, max_length=20)
+    whisper_model: str = SPEECH_TO_TEXT_SIZE  # bounded by the validator's allowlist, not by a length or pattern
     language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$")
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
 
