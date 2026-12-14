@@ -509,4 +509,14 @@ DECLARED_SCOPES = {
         "pyproject.toml",
         "requirements",
     ),
+    "hook-dispatch-sites-23162": ("autobot-backend", "autobot_shared"),
+    "hook-subscriber-sites-23162": ("plugins",),
+    "root-constant-depth-scan": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "pipeline-scripts",
+        "scripts",
+        "tools",
+    ),
 }

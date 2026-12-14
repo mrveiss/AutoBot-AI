@@ -344,8 +344,8 @@ def test_a_climb_joined_to_a_root_level_name_is_flagged_only_when_it_lands_on_th
 def test_a_name_bound_to_the_dir_carries_its_hops() -> None:
     depths = {"_D": 1}
     for expr, hops in (("_D.parent", 2), ("_D.parents[1]", 3), ("_D", 1), ("Path(__file__).parents[1]", 2)):
-        assert _hops(ast.parse(expr, mode="eval").body, depths) == hops, expr
-    assert _hops(ast.parse("other.parent", mode="eval").body, depths) is None
+        assert _hops(parse_cache.parse(expr, mode="eval").body, depths) == hops, expr
+    assert _hops(parse_cache.parse("other.parent", mode="eval").body, depths) is None
 
 
 def test_the_top_level_set_comes_from_the_tracked_tree() -> None:

@@ -184,6 +184,7 @@ REACH_ROOTS = {
     "repo_tests/github_api_single_module_15411_test.py": ("pipeline-scripts", "scripts"),
     "repo_tests/hardcoded_colour_ratchet_17560_test.py": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "repo_tests/hardcoded_ui_literal_ratchet_12732_test.py": ("autobot-frontend/src/", "autobot-slm-frontend/src/"),
+    "repo_tests/hook_dispatch_contract_23162_test.py": ("autobot-backend", "autobot_shared", "plugins"),
     "repo_tests/hosted_model_literal_guard_15501_test.py": (
         "autobot-backend",
         "autobot-frontend",
@@ -382,13 +383,4 @@ REACH_ROOTS = {
         "tools",
     ),
     "repo_tests/one_done_path_21503_test.py": ("autobot-backend",),
-    "repo_tests/one_fact_read_authorization_18184_test.py": (
-        "autobot-backend",
-        "autobot-slm-backend",
-        "autobot_shared",
-    ),
-    "repo_tests/one_fake_async_session_18883_test.py": ("autobot-backend", "autobot-slm-backend"),
-    "repo_tests/one_fake_redis_pipeline_18991_test.py": ("autobot-backend", "autobot-slm-backend"),
-    "repo_tests/one_gateway_adapter_package_15024_test.py": ("autobot-backend/services/gateway",),
-    "repo_tests/one_hybrid_search_17599_test.py": ("autobot-backend", "autobot_shared"),
 }
