@@ -13,6 +13,7 @@ the worker moves out rather than the ceiling moving up.
 from __future__ import annotations
 
 import time
+import uuid
 
 from fastapi import HTTPException
 
@@ -129,6 +130,16 @@ async def run_code_index(task_id: str, source_id: str, root_dir: str, force: boo
         return False
 
 
+async def _run_claimed(task_id: str, key: str, source_id: str, root_dir: str, force: bool) -> bool:
+    """Run the index of a source whose graph claim ``task_id`` holds, and give the claim back when it ends."""
+    from api.codebase_analytics.index_dedup import release_run
+
+    try:
+        return await run_code_index(task_id, source_id, root_dir, force)
+    finally:
+        await release_run(key, task_id)
+
+
 def start_code_indexing(task_id: str, source_id: str, root_dir: str, force: bool) -> None:
     """Dispatch the background index, retaining the task.
 
@@ -140,30 +151,43 @@ def start_code_indexing(task_id: str, source_id: str, root_dir: str, force: bool
     Lives here rather than at the route so the caller stays one line: that module
     sits at its size ceiling and may not grow (#5060).
     """
-    fire_and_forget(
-        run_code_index(task_id, source_id, root_dir, force),
-        name=f"index_code:{task_id}",
-    )
+    from api.codebase_analytics.index_dedup import graph_key, start_keepalive
+
+    key = graph_key(source_id)
+    task = fire_and_forget(_run_claimed(task_id, key, source_id, root_dir, force), name=f"index_code:{task_id}")
+    start_keepalive(key, task_id, task)  # a build that lost its claim is cancelled, and releases it
 
 
-async def create_index_task() -> str:
+async def create_index_task(task_id: "str | None" = None) -> str:
     """Create the status row a code-graph index run reports through; returns its task id."""
-    import uuid
-
     from services.knowledge.task_status_manager import TaskStatusManager
 
-    task_id = str(uuid.uuid4())
+    task_id = task_id or str(uuid.uuid4())
     await TaskStatusManager.create_task(task_id=task_id, message="Code indexing started", total_items=0)
     return task_id
 
 
 async def queue_code_index(source_id: str, root_dir: str, force: bool = False) -> str:
-    """Create the status row and dispatch the background index of one source; returns the task id (#21010).
+    """Dispatch the background index of one source; returns the task id of the build that covers it (#21010).
 
-    The one entry the route, the post-sync trigger and the startup backfill share.
+    One graph build per source (#22435): the claim on ``graph_key(source_id)`` is taken here, so the
+    route, the post-sync trigger and the startup backfill dedup in one place. A trigger that finds a
+    build in flight starts nothing and returns that build's task id.
     """
-    task_id = await create_index_task()
-    start_code_indexing(task_id, source_id, root_dir, force)
+    from api.codebase_analytics.index_dedup import CONTENDED, claim_run, graph_key, release_run
+
+    task_id = str(uuid.uuid4())
+    if holder := await claim_run(graph_key(source_id), task_id):
+        if holder == CONTENDED:
+            raise HTTPException(status_code=409, detail="Another worker is starting this source's code-graph build")
+        logger.info("Code-graph build for %s already runs as %s: attached, nothing started", source_id, holder)
+        return holder
+    try:
+        await create_index_task(task_id)
+        start_code_indexing(task_id, source_id, root_dir, force)
+    except Exception:
+        await release_run(graph_key(source_id), task_id)
+        raise
     return task_id
 
 

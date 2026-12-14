@@ -126,7 +126,7 @@ async def _settle_contended(key: str) -> dict:
         return _already_running_body(holder)
     return {
         "task_id": None,
-        "status": "syncing",
+        "status": CONTENDED,
         "message": "Another worker is starting an indexing job for this source; it will show as running shortly.",
     }
 
@@ -193,8 +193,11 @@ async def _admit(key: str, source_id: str | None, root_path: str, requested_by: 
     """Admit one request under the lock: follow, queue or start. None = the claim was contended."""
     if holder := await running_task_for(key):
         return _already_running_body(holder)
-    if _job_is_running():
-        return await _enqueue_once(key, source_id, root_path, requested_by)
+    if _job_is_running() or _index_queue:  # FIFO: a newcomer joins behind entries a finished job has not yet started
+        body = await _enqueue_once(key, source_id, root_path, requested_by)
+        if not _job_is_running():
+            fire_and_forget(_start_next_queued_job(), name="codebase-index-promote-queued")
+        return body
     if (position := await find_queued(key, _index_queue)) is not None:
         # Queued already, possibly by another worker: the queue consumer promotes it and drops the entry as it starts.
         fire_and_forget(_start_next_queued_job(), name="codebase-index-promote-queued")

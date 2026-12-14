@@ -154,6 +154,9 @@ def started(monkeypatch):
     for beat in list(index_dedup._keepalives.values()):
         beat.cancel()
     indexing._index_queue.clear()
+    for task in _FAKE_TASKS:
+        task.cancel()
+    _FAKE_TASKS.clear()
 
 
 async def _first_run(source_id="atlas", root_path="/clone/atlas"):
@@ -338,8 +341,23 @@ async def test_redis_down_warns_once_per_call_naming_the_key(monkeypatch, caplog
     assert "source:atlas" in text and "per-process dedup only, cross-worker duplicates possible" in text
 
 
+_FAKE_TASKS: list[asyncio.Task] = []
+
+
 def _fake_task():
-    return asyncio.get_running_loop().create_task(asyncio.Event().wait())
+    task = asyncio.get_running_loop().create_task(asyncio.Event().wait())
+    _FAKE_TASKS.append(task)  # the ``started`` fixture cancels it at teardown
+    return task
+
+
+async def wait_until(condition, timeout=5.0):
+    """Wait for ``condition()`` to hold, bounded: a miss fails the test with a timeout instead of passing a sleep."""
+
+    async def _spin():
+        while not condition():
+            await asyncio.sleep(0.005)
+
+    await asyncio.wait_for(_spin(), timeout)
 
 
 @pytest.mark.asyncio
@@ -351,12 +369,9 @@ async def test_the_keepalive_refreshes_the_claim_ttl_and_stamps_a_beat_not_the_s
     started.redis.now = 4.0  # 1s left of the original 5
     job = _fake_task()
     index_dedup.start_keepalive("source:atlas", "t1", job)
-    await asyncio.sleep(0.1)
-    assert started.redis.expires[claim] == 104.0
-    assert (
-        f"{index_dedup._BEAT_PREFIX}t1" in started.redis.expires
-    )  # the sign of life; the child's task state is untouched
-    job.cancel()
+    beat = f"{index_dedup._BEAT_PREFIX}t1"
+    await wait_until(lambda: started.redis.expires.get(claim) == 104.0 and beat in started.redis.expires)
+    assert beat in started.redis.expires  # the sign of life; the child's task state is untouched
 
 
 @pytest.mark.asyncio
@@ -376,7 +391,7 @@ async def test_a_contended_set_with_no_holder_to_name_is_never_a_claim(started, 
     assert "source:atlas" not in index_dedup._running
     monkeypatch.setattr(indexing, "INDEX_CONTENDED_RETRY_S", 0)
     answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
-    assert (answer["status"], answer["task_id"]) == ("syncing", None) and not started.launched
+    assert (answer["status"], answer["task_id"]) == ("contended", None) and not started.launched
 
 
 @pytest.mark.asyncio
@@ -467,12 +482,12 @@ async def test_a_contended_claim_answers_with_the_holder_once_it_appears(started
 
 
 @pytest.mark.asyncio
-async def test_a_contended_claim_with_no_holder_answers_syncing(started, monkeypatch):
+async def test_a_contended_claim_with_no_holder_answers_contended(started, monkeypatch):
     monkeypatch.setattr(indexing, "INDEX_CONTENDED_RETRY_S", 0)
     monkeypatch.setattr(indexing, "claim_run", AsyncMock(return_value=index_dedup.CONTENDED))
     monkeypatch.setattr(indexing, "running_task_for", AsyncMock(return_value=None))
     answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
-    assert (answer["status"], answer["task_id"]) == ("syncing", None) and not started.launched
+    assert (answer["status"], answer["task_id"]) == ("contended", None) and not started.launched
 
 
 @pytest.mark.asyncio

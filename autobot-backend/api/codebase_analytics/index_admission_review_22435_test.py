@@ -5,7 +5,6 @@
 # flake8: noqa: F811 -- the imported pytest fixture is re-declared as a test parameter
 """Review follow-ups to the one-job-per-source admission (#22435): queue checks, retries, lost claims."""
 
-import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock
 
@@ -17,6 +16,7 @@ from api.codebase_analytics.index_one_job_per_source_22435_test import (  # noqa
     SHORT_TTL_S,
     _fake_task,
     started,
+    wait_until,
 )
 
 
@@ -26,7 +26,7 @@ async def test_a_job_whose_claim_went_to_another_task_is_cancelled(started, monk
     await started.redis.set(f"{index_dedup._RUN_PREFIX}source:atlas", "t-other", nx=True, ex=SHORT_TTL_S)
     job = _fake_task()
     index_dedup.start_keepalive("source:atlas", "t1", job)
-    await asyncio.sleep(0.1)
+    await wait_until(job.cancelled)
     assert job.cancelled()
 
 

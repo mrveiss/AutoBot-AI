@@ -13,7 +13,8 @@ restart retries it.
 
 Idempotent -- a source that already has a complete graph is skipped, so a restart re-runs nothing -- and it
 never deletes: the legacy unscoped rows are left for the approval-gated cleanup. Several workers share the
-per-source run claim of the index dedup, so one source is built by one worker at a time and the others move on.
+graph claim of the index dedup (the route and the post-sync trigger take it too), so one source is built by
+one worker at a time and the others move on.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from api.codebase_analytics.index_dedup import claim_run, release_run, source_key, start_keepalive
+from api.codebase_analytics.index_dedup import claim_run, graph_key, release_run, start_keepalive
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 
@@ -39,30 +40,41 @@ async def sources_missing_a_graph() -> list[Any]:
     return [s for s in await list_sources() if s.id not in graphed and s.clone_path and Path(s.clone_path).is_dir()]
 
 
-async def _index_claimed(source: Any, claim_id: str) -> bool | None:
-    """Index one source whose run claim this worker holds; None = another worker built it meanwhile."""
+async def _index_claimed(source: Any, task_id: str) -> bool | None:
+    """Index one source whose graph claim this worker holds under ``task_id``; None = not ours to report.
+
+    None covers a graph another worker built meanwhile, and a build whose claim was lost mid-run (the
+    keepalive cancelled it): that is one source's outcome, so the backfill moves on to the next. A
+    cancellation of the backfill itself still propagates.
+    """
     from api.codebase_analytics.code_graph_queries import graphed_source_ids
     from api.knowledge_code_indexing import create_index_task, run_code_index
 
     if source.id in await graphed_source_ids(complete_only=True):
         return None
-    task_id = await create_index_task()
+    await create_index_task(task_id)  # the claim names this id, so a caller that attaches can follow it
     run = asyncio.get_running_loop().create_task(run_code_index(task_id, source.id, source.clone_path, False))
-    start_keepalive(source_key(source.id, source.clone_path), claim_id, run)  # a lost claim cancels this run only
-    return await run
+    start_keepalive(graph_key(source.id), task_id, run)  # a lost claim cancels this run only
+    try:
+        return await run
+    except asyncio.CancelledError:
+        if run.cancelled() and asyncio.current_task().cancelling() == 0:
+            logger.warning("Code-graph backfill: the build of source %s lost its claim and was stopped", source.id)
+            return None
+        raise
 
 
 async def _backfill_one(source: Any) -> bool | None:
-    """Claim the source (shared across workers), index it, release the claim. None = not ours to build."""
-    key = source_key(source.id, source.clone_path)
-    claim_id = uuid.uuid4().hex
-    if await claim_run(key, claim_id):
+    """Claim the source's graph build (shared across workers and triggers), index it, release. None = not ours."""
+    key = graph_key(source.id)
+    task_id = str(uuid.uuid4())
+    if await claim_run(key, task_id):
         logger.info("Code-graph backfill: source %s is being built elsewhere, skipped", source.id)
         return None
     try:
-        return await _index_claimed(source, claim_id)
+        return await _index_claimed(source, task_id)
     finally:
-        await release_run(key, claim_id)
+        await release_run(key, task_id)
 
 
 async def backfill_code_graphs() -> int:

@@ -251,8 +251,8 @@ async def index_project(root_path: str = None, source_id: str = None) -> dict:
         status = data.get("status")
         print(f"Indexing response: status={status}, task_id={task_id}")
 
-        # Handle queued or syncing states
-        if status in ("queued", "syncing"):
+        # Handle queued, contended or syncing states
+        if status in ("queued", "contended", "syncing"):
             print(f"Job is {status}: {data.get('message')}")
             return data
 
@@ -509,6 +509,16 @@ neither, or with both, is rejected with HTTP 422).
 ```
 
 A source already in the queue gets the `queued` response again with its existing position, and no second entry (#22435).
+
+**Response** (contended -- another worker is starting a job for this source, no task id yet; re-send shortly):
+
+```json
+{
+  "task_id": null,
+  "status": "contended",
+  "message": "Another worker is starting an indexing job for this source; it will show as running shortly."
+}
+```
 
 **Response** (syncing -- source needs git clone first):
 

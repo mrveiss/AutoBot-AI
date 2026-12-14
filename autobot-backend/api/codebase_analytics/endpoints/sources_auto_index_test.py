@@ -112,20 +112,22 @@ class TestCodeGraphIndexAfterSync:
             await trigger_code_graph_index(source.id, source.clone_path)
 
     async def test_trigger_indexing_starts_it_even_when_the_scanner_queue_fails(self, tmp_path):
+        """The scanner admission failing never skips the graph build; the graph claim dedups inside the queue."""
         source = CodeSource(name="p", source_type="local", clone_path=str(tmp_path))
         admit = AsyncMock(side_effect=RuntimeError("lock"))
+        queue = AsyncMock(return_value="task-1")
         with (
             patch.object(sources_ep, "_start_or_queue_indexing", admit),
-            patch.object(sources_ep, "trigger_code_graph_index", AsyncMock()) as graph_mock,
+            patch("api.knowledge_code_indexing.queue_code_index", queue),
         ):
             resolved = await sources_ep._trigger_indexing(source)
         admit.assert_awaited_once()
-        graph_mock.assert_awaited_once_with(source.id, source.clone_path)
+        queue.assert_awaited_once_with(source.id, source.clone_path)
         assert resolved is False
 
     async def test_an_unresolved_admission_is_reported_so_the_one_shot_marker_can_clear(self, tmp_path):
         source = CodeSource(name="p", source_type="local", clone_path=str(tmp_path))
-        for status, expected in (("syncing", False), ("queued", True), ("already_running", True), ("started", True)):
+        for status, expected in (("contended", False), ("queued", True), ("already_running", True), ("started", True)):
             with (
                 patch.object(sources_ep, "_start_or_queue_indexing", AsyncMock(return_value={"status": status})),
                 patch.object(sources_ep, "trigger_code_graph_index", AsyncMock()),

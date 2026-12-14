@@ -4,12 +4,16 @@
 # Author: mrveiss
 """The startup backfill indexes only the sources that lack a code graph (#21010)."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from api.codebase_analytics import code_graph_queries as cgq
+from api.codebase_analytics import index_dedup
 from initialization import code_graph_backfill as backfill
+from testkit.fake_graph_collection import FakeGraphCollection, provenance
 
 
 def _source(source_id, clone_path):
@@ -43,12 +47,17 @@ async def test_only_a_source_with_a_checkout_and_no_graph_is_selected(registry):
 @pytest.mark.asyncio
 async def test_backfill_indexes_only_the_missing_source(registry, tmp_path):
     run = AsyncMock(return_value=True)
+    create = AsyncMock()
     with (
-        patch("api.knowledge_code_indexing.create_index_task", AsyncMock(return_value="t1")),
+        patch("api.knowledge_code_indexing.create_index_task", create),
         patch("api.knowledge_code_indexing.run_code_index", run),
     ):
         assert await backfill.backfill_code_graphs() == 1
-    run.assert_awaited_once_with("t1", "missing", str(tmp_path / "b"), False)
+    task_id, source_id, root, force = run.await_args.args
+    assert (source_id, root, force) == ("missing", str(tmp_path / "b"), False)
+    create.assert_awaited_once_with(
+        task_id
+    )  # the claim's id is the status row's id, so an attaching caller can follow it
 
 
 @pytest.mark.asyncio
@@ -89,9 +98,7 @@ async def test_start_keeps_the_task_on_app_state(registry):
 
 @pytest.mark.asyncio
 async def test_a_source_claimed_by_another_worker_is_skipped(registry):
-    from api.codebase_analytics import index_dedup
-
-    assert await index_dedup.claim_run("source:missing", "other-worker") is None
+    assert await index_dedup.claim_run(index_dedup.graph_key("missing"), "other-worker") is None
     run = AsyncMock(return_value=True)
     with (
         patch("api.knowledge_code_indexing.create_index_task", AsyncMock(return_value="t1")),
@@ -103,8 +110,6 @@ async def test_a_source_claimed_by_another_worker_is_skipped(registry):
 
 @pytest.mark.asyncio
 async def test_stop_cancels_a_running_backfill_and_waits_for_it():
-    import asyncio
-
     app = SimpleNamespace(state=SimpleNamespace(code_graph_backfill_task=asyncio.ensure_future(asyncio.sleep(60))))
     await backfill.stop_code_graph_backfill(app)
     assert app.state.code_graph_backfill_task.cancelled()
@@ -112,19 +117,66 @@ async def test_stop_cancels_a_running_backfill_and_waits_for_it():
 
 @pytest.mark.asyncio
 async def test_a_source_whose_last_build_recorded_failures_is_not_complete():
-    from api.codebase_analytics import code_graph_queries as cgq
+    records = [
+        provenance(source_id="ok"),
+        provenance(source_id="failed"),
+    ]
+    records[1][1]["last_run_failures"] = 2
+    records[0][1]["last_run_failures"] = 0
+    with patch.object(cgq, "get_existing_code_graph_collection", return_value=FakeGraphCollection(records)):
+        assert await cgq.graphed_source_ids(complete_only=True) == {"ok"}
+        assert await cgq.graphed_source_ids() == {"ok", "failed"}
 
-    collection = AsyncMock()
-    found = {
-        "metadatas": [
-            {"source_id": "ok", "last_run_failures": 0},
-            {"source_id": "empty-ok"},
-            {"source_id": "failed", "last_run_failures": 2},
-        ]
-    }
+
+@pytest.mark.asyncio
+async def test_a_build_that_lost_its_claim_does_not_abort_the_backfill(tmp_path):
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+    sources = [_source("lost", tmp_path / "a"), _source("next", tmp_path / "b")]
+    started = asyncio.Event()
+
+    async def run(_task_id, source_id, _root, _force):
+        if source_id == "lost":
+            started.set()
+            await asyncio.Event().wait()  # until the keepalive cancels it
+        return True
+
+    async def lose_claim():
+        await started.wait()
+        for task in index_dedup._local_tasks.values():
+            task.cancel()
+
     with (
-        patch.object(cgq, "get_existing_code_graph_collection", return_value=collection),
-        patch.object(cgq.asyncio, "to_thread", AsyncMock(side_effect=[collection, found, collection, found])),
+        patch("api.codebase_analytics.source_storage.list_sources", AsyncMock(return_value=sources)),
+        patch("api.codebase_analytics.code_graph_queries.graphed_source_ids", AsyncMock(return_value=set())),
+        patch("api.knowledge_code_indexing.create_index_task", AsyncMock()),
+        patch("api.knowledge_code_indexing.run_code_index", run),
     ):
-        assert await cgq.graphed_source_ids(complete_only=True) == {"ok", "empty-ok"}
-        assert await cgq.graphed_source_ids() == {"ok", "empty-ok", "failed"}
+        canceller = asyncio.ensure_future(lose_claim())
+        assert await asyncio.wait_for(backfill.backfill_code_graphs(), 5) == 1  # "next" still built
+        await canceller
+
+
+@pytest.mark.asyncio
+async def test_a_shutdown_cancellation_still_propagates_out_of_the_backfill(tmp_path):
+    (tmp_path / "a").mkdir()
+    started = asyncio.Event()
+
+    async def run(*_args):
+        started.set()
+        await asyncio.Event().wait()
+
+    with (
+        patch(
+            "api.codebase_analytics.source_storage.list_sources",
+            AsyncMock(return_value=[_source("slow", tmp_path / "a")]),
+        ),
+        patch("api.codebase_analytics.code_graph_queries.graphed_source_ids", AsyncMock(return_value=set())),
+        patch("api.knowledge_code_indexing.create_index_task", AsyncMock()),
+        patch("api.knowledge_code_indexing.run_code_index", run),
+    ):
+        task = asyncio.ensure_future(backfill.backfill_code_graphs())
+        await asyncio.wait_for(started.wait(), 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)

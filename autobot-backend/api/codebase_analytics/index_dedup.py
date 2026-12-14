@@ -13,7 +13,7 @@ mirrors it, so a single process still dedups when Redis is unreachable.
 
 A claim is only as good as the job behind it. It has a short TTL that the running job
 refreshes (``start_keepalive``), and a holder counts only while its task is live
-(``_is_live``); a claim whose job died with its worker is deleted, not obeyed.
+(``_is_live``: the local task or the Redis state); a claim whose job died with its worker is deleted, not obeyed.
 """
 
 import asyncio
@@ -76,6 +76,15 @@ def source_key(source_id: str | None, root_path: str | None) -> str:
     return f"source:{source_id}" if source_id else f"path:{root_path or PATH.PROJECT_ROOT}"
 
 
+def graph_key(source_id: str) -> str:
+    """The claim key of a source's code-graph build, distinct from the analytics ``source:`` claim (#22435).
+
+    The graph build (AST index into the code-graph collection) and the analytics scan are different jobs
+    with different task ids and status stores, so one never blocks or masquerades as the other.
+    """
+    return f"graph:{source_id}"
+
+
 def entry_key(entry: dict) -> str:
     """The source key of a queue entry."""
     return source_key(entry.get("source_id"), entry.get("root_path"))
@@ -123,8 +132,6 @@ async def _is_live(task_id: str) -> bool:
     local = _local_tasks.get(task_id)
     if local is not None:
         return not local.done()
-    if task_id in _running.values():
-        return True
     from .progress_tracker import _load_task_from_redis  # noqa: PLC0415 (progress_tracker imports this module)
 
     state = await _load_task_from_redis(task_id)

@@ -29,6 +29,7 @@ from autobot_shared.subprocess_reap import kill_and_reap
 from security.secrets_store_errors import SecretsStoreUnavailable
 
 from .. import source_service
+from ..index_dedup import CONTENDED
 from ..source_models import (
     CodeSource,
     CodeSourceCreateRequest,
@@ -199,12 +200,12 @@ async def _trigger_indexing(source: CodeSource) -> bool:
     """Queue an indexing job for the source's clone path (#1133).
 
     Runs _run_indexing_subprocess (#1180; avoids ChromaDB SIGSEGV), sets _current_indexing_task_id for /index/current.
-    Returns False when admission did not resolve (it raised, or answered "syncing": nothing started or
+    Returns False when admission did not resolve (it raised, or answered "contended": nothing started or
     queued), so a caller with a one-shot marker can clear it; ``already_running`` and ``queued`` are successes.
     """
     resolved = False
     try:
-        resolved = (await _start_or_queue_indexing(source)).get("status") != "syncing"
+        resolved = (await _start_or_queue_indexing(source)).get("status") != CONTENDED
     except Exception as exc:
         logger.warning("Could not trigger indexing for %s: %s", source.id, exc)
     await trigger_code_graph_index(source.id, source.clone_path)
