@@ -6,6 +6,13 @@ The hardened overlay mounted ``slm_jwt_secret`` and set ``SLM_JWT_SECRET_FILE`` 
 it: the operator believed a secret was applied that never was. A ``*_FILE`` variable is only a
 promise if some non-test source (``.py`` or ``.sh``) names it, so one with no reader fails here and
 names the variable and the compose file that sets it.
+
+A reader is an env ACCESS of the name (``os.getenv``, ``os.environ``, ``environ.get``), a settings-field
+alias (``alias=`` / ``validation_alias=``) or a ``read_secret_file`` call; a quoted name in a registry call
+(``_register("X_FILE", ...)``, ``env_registry*.py``) is documentation, not a reader. The guard reads
+``services.*.environment`` only: a ``*_FILE`` set under ``env_file`` or ``command`` is outside it. Besides
+the shared compose enumeration it also reads ``_EXTRA_COMPOSE`` (the smoke stack), which the other compose
+guards deliberately do not widen to.
 """
 
 from __future__ import annotations
@@ -25,7 +32,11 @@ _ROOT = repo_root()
 _FILE_VAR = re.compile(r"^[A-Z][A-Z0-9_]*_FILE$")
 _READER_PATTERNS = ("*.py", "*.sh")
 #: Set by the hardened overlay on #19368: the two that motivated the guard must stay in the population.
-_REQUIRED = {"SLM_ADMIN_PASSWORD_FILE", "SLM_JWT_SECRET_FILE"}
+_REQUIRED = {"SLM_ADMIN_PASSWORD_FILE", "SLM_JWT_SECRET_FILE", "AUTOBOT_JWT_SECRET_FILE"}
+#: Compose files outside ``COMPOSE_FILE_PATTERNS``; widening that would pull the smoke stack into the other guards.
+_EXTRA_COMPOSE = (".github/smoke/*.yml",)
+#: The registry modules list names for documentation; a quoted name there reads nothing.
+_NOT_READERS = re.compile(r"(^|/)env_registry[^/]*\.py$")
 
 
 def file_vars(compose: Mapping) -> set[str]:
@@ -39,13 +50,14 @@ def file_vars(compose: Mapping) -> set[str]:
 
 
 def readers(name: str, sources: Mapping[str, str]) -> list[str]:
-    """The paths in *sources* (path -> text) that READ *name*: a quoted literal or an env access.
+    """The paths in *sources* (path -> text) that READ *name*: an env access, a field alias, a shell expansion.
 
-    A bare mention (a comment, a docstring sentence) is not a reader.
+    A bare mention (a comment, a docstring sentence) or a registry entry is not a reader.
     """
     n = re.escape(name)
-    pattern = re.compile(rf"[\"']{n}[\"']|os\.environ\b[^\n]*(?<![A-Za-z0-9_]){n}(?![A-Za-z0-9_])|\$\{{?{n}\b")
-    return [path for path, text in sources.items() if pattern.search(text)]
+    access = r"(?:getenv\(|environ\.get\(|environ\[|alias\s*=\s*|read_secret_file\()\s*"
+    pattern = re.compile(rf"{access}[\"']{n}[\"']|os\.environ\b[^\n]*(?<![A-Za-z0-9_]){n}(?![A-Za-z0-9_])|\$\{{?{n}\b")
+    return [path for path, text in sources.items() if not _NOT_READERS.search(path) and pattern.search(text)]
 
 
 def _reader_sources() -> dict[str, str]:
@@ -66,10 +78,22 @@ def _reader_sources() -> dict[str, str]:
     return sources
 
 
+def _compose_paths() -> list[str]:
+    """The shared compose enumeration plus ``_EXTRA_COMPOSE`` files that declare ``services:``."""
+    paths = set(COMPOSE_FILES.examined(_ROOT))
+    for pattern in _EXTRA_COMPOSE:
+        try:
+            found = tracked_paths(_ROOT, pattern)
+        except EmptyEnumeration:
+            continue
+        paths.update(rel for rel in found if "services" in load_yaml_mapping(_ROOT / rel))
+    return sorted(paths)
+
+
 def _declared() -> dict[str, list[str]]:
     """``*_FILE`` variable -> the compose files that set it."""
     declared: dict[str, list[str]] = {}
-    for rel in COMPOSE_FILES.examined(_ROOT):
+    for rel in _compose_paths():
         for name in file_vars(load_yaml_mapping(_ROOT / rel)):
             declared.setdefault(name, []).append(rel)
     return declared
@@ -103,3 +127,15 @@ def test_control_a_longer_name_is_not_a_reader(text):
 def test_control_a_comment_mention_is_not_a_reader():
     assert readers("DB_PASSWORD_FILE", {"a.py": "# DB_PASSWORD_FILE is read elsewhere\nx = 1"}) == []
     assert readers("DB_PASSWORD_FILE", {"a.sh": 'cat "${DB_PASSWORD_FILE}"'}) == ["a.sh"]
+
+
+def test_control_a_registry_entry_is_not_a_reader():
+    registry = '_register("X_FILE", str, "", "doc", "slm")\nREG = {"X_FILE": 1}'
+    assert readers("X_FILE", {"autobot_shared/env_registry_npu.py": registry}) == []
+    assert readers("X_FILE", {"b.py": '_register("X_FILE", str, "", "doc", "slm")'}) == []
+
+
+def test_control_alias_and_read_secret_file_are_readers():
+    assert readers("X_FILE", {"a.py": 'f: str = Field("", validation_alias="X_FILE")'}) == ["a.py"]
+    assert readers("X_FILE", {"a.py": 'read_secret_file("X_FILE", path)'}) == ["a.py"]
+    assert readers("X_FILE", {"a.py": 'x = os.environ["X_FILE"]'}) == ["a.py"]

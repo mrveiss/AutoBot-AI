@@ -14,17 +14,16 @@ import logging
 import os
 import secrets
 import socket
-import stat
 from functools import cached_property
 from pathlib import Path
 from typing import Annotated, Optional
 
-from pydantic import ConfigDict, ValidationInfo, field_validator, model_validator
+from pydantic import ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode
 
 from autobot_shared import postgres_identity as pg
 from autobot_shared.fleet_constants import DEFAULT_HEARTBEAT_INTERVAL
-from autobot_shared.secret_file import read_secret_file
+from autobot_shared.secret_file import read_secret_file, write_private_file
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.service_registry_core import DeploymentMode, resolve_deployment_mode
 from autobot_shared.ssot_config import config as _ssot_config
@@ -299,6 +298,9 @@ class Settings(RedactedReprMixin, BaseSettings):
 
     # Authentication
     secret_key: str = os.getenv("SLM_SECRET_KEY", "")
+    # #19368: a Settings field (not os.getenv) so /etc/autobot/*.env and env_file apply; validation_alias
+    # keeps the exact name, env_prefix would give SLM_JWT_SECRET_FILE only by coincidence of the field name.
+    jwt_secret_file: str = Field(default="", validation_alias="SLM_JWT_SECRET_FILE")
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 60 * 24  # 24 hours
 
@@ -400,8 +402,7 @@ class Settings(RedactedReprMixin, BaseSettings):
             "# Only keys generated here are stored; keys from the environment or a *_FILE are never copied.\n"
             "# Do NOT commit this file. Protect it like a password.\n" + "".join(lines)
         )
-        path.write_text(content, encoding="utf-8")
-        path.chmod(stat.S_IRUSR | stat.S_IWUSR)  # 0600
+        write_private_file(path, content)  # atomic, 0600 from creation, never through a symlink
         logger.info("SLM persistent keys written to %s", path)
 
     @model_validator(mode="after")
@@ -411,9 +412,8 @@ class Settings(RedactedReprMixin, BaseSettings):
         The hardened overlay mounts the secret and clears nothing else, so the mounted file is the
         operator's explicit choice. Set but unreadable or empty raises: no fallback to a generated key.
         """
-        path = os.getenv("SLM_JWT_SECRET_FILE", "")
-        if path:
-            self.secret_key = read_secret_file("SLM_JWT_SECRET_FILE", path)
+        if self.jwt_secret_file:
+            self.secret_key = read_secret_file("SLM_JWT_SECRET_FILE", self.jwt_secret_file)
             logger.info("JWT secret taken from SLM_JWT_SECRET_FILE; tokens signed with another key stop verifying.")
         return self
 

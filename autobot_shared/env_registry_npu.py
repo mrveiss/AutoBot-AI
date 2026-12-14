@@ -82,6 +82,15 @@ _register(
     "slm",
 )
 _register(
+    "AUTOBOT_JWT_SECRET_FILE",
+    str,
+    "",
+    "Path to a file holding the backend JWT signing secret (the hardened compose overlay mounts the same "
+    "secret for the SLM's SLM_JWT_SECRET_FILE). When set it wins over AUTOBOT_JWT_SECRET; set but "
+    "unreadable or empty stops startup with an error (#19368).",
+    "backend",
+)
+_register(
     "SLM_ENCRYPTION_KEY",
     str,
     "",
