@@ -6,9 +6,10 @@
 Regression test for Issue #12404 (sibling of #12393/#12398/#12399).
 
 ``BackendEndpointScanner``, ``FrontendAPICallScanner`` and
-``APIEndpointChecker`` all fall back to ``get_project_root()`` (hardcoded
-``parents[4]``) when no ``project_root`` is supplied. In the deployed
-standalone rsync layout ``parents[4]`` resolves to ``/opt/autobot`` -- not
+``APIEndpointChecker`` all fell back to ``get_project_root()`` (then a
+hardcoded ``parents[4]``, now ``project_root()``, #18101) when no
+``project_root`` is supplied. In the deployed standalone rsync layout both
+resolve to the install root ``/opt/autobot`` -- not
 the analyzable repo -- so the fallback must instead use
 ``resolve_git_repo_root()`` (git-walk-up / deployed ``code_source`` probe,
 #10730).
