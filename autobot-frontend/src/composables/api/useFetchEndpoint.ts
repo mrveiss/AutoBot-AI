@@ -322,8 +322,8 @@ export function useFetchEndpoint<TRaw, TOut, Ctx = undefined>(
     // Capture per-call params before delegating to useApiResource.refresh().
     // Because refresh() immediately reads these inside the fetcher closure,
     // and useApiResource serialises concurrent calls (abort-prior), there is
-    // no window where a second load() can clobber the first's pending params
-    // before the fetcher reads them.
+    // no window where a second load()/loadOutcome() can clobber the first's
+    // pending params before the fetcher reads them.
     pendingExtras = queryExtras
     pendingCtx = context as Ctx
     return resource.refresh()
