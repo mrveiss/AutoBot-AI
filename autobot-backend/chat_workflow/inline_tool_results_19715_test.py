@@ -53,41 +53,44 @@ def _search_summary(query="X", output="found it"):
     return summary
 
 
-def _manager_recording_prompts(results_per_pass):
-    """A manager whose inline pass records its prompt and adds that pass's tool results."""
+def _manager_recording_prompts(planned_per_pass):
+    """A manager whose plan-only pass records its prompt and plans that pass's tool calls (nothing is dispatched)."""
     manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
     prompts = []
-    passes = iter(results_per_pass)
+    passes = iter(planned_per_pass)
 
-    async def one_pass(_http, prompt, _iteration, ctx):
+    async def one_pass(_http, prompt, _iteration, _ctx):
         prompts.append(prompt)
-        ctx.execution_history.extend(next(passes))
-        yield ("reply", True)
+        yield ("reply", next(passes), False)
 
-    manager._run_continuation_loop_iteration = one_pass
+    manager._run_llm_iteration_plan_only = one_pass
     return manager, prompts
 
 
 async def _generate(manager, state):
-    with patch("chat_workflow.session_role.CHAT_APPROVAL_GATE_ENABLED", False):
+    with patch.object(graph, "_tool_call_needs_approval", AsyncMock(return_value=False)):
         return await graph.generate_response(state, _config(manager))
 
 
 @pytest.mark.asyncio
 async def test_the_second_iterations_prompt_carries_the_first_ones_result() -> None:
-    manager, prompts = _manager_recording_prompts([[_search_summary()], []])
+    """Chat always takes the planned path (#23111): the next planning pass is prompted with the history's results."""
+    manager, prompts = _manager_recording_prompts([[], []])
     first = await _generate(manager, _state())
-    assert len(first["execution_history"]) == 1
-    await _generate(manager, _state(**first))
+    await _generate(manager, _state(**first, execution_history=[_search_summary()]))
     assert prompts[0] == "p"
     assert "found it" in prompts[1]
 
 
 @pytest.mark.asyncio
 async def test_a_pass_reports_only_its_own_calls_and_keeps_the_whole_history() -> None:
-    manager, _ = _manager_recording_prompts([[_search_summary("second")]])
+    """The planned pass returns just the calls it planned; the history stays the state's, carried into its prompt."""
+    call = {"name": "web_search", "params": {"query": "second"}}
+    manager, prompts = _manager_recording_prompts([[call]])
     result = await _generate(manager, _state(execution_history=[_search_summary("first")]))
-    assert len(result["tool_calls"]) == 1 and len(result["execution_history"]) == 2
+    assert [c["name"] for c in result["tool_calls"]] == ["web_search"] and len(result["tool_calls"]) == 1
+    assert "execution_history" not in result, "the history is the state's; this pass only plans"
+    assert "found it" in prompts[0]
 
 
 @pytest.mark.asyncio

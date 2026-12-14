@@ -400,6 +400,34 @@ def strict_git_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     return {key: value for key, value in scrubbed_git_env(env).items() if not key.startswith("GIT_")}
 
 
+def hardened_clone_args() -> list[str]:
+    """Git arguments (after ``git``) for cloning an UNTRUSTED repository (#19080).
+
+    Ends at the ``clone`` options; the caller appends ``--branch``, ``--``,
+    the URL and the destination. Submodule recursion is switched off with
+    ``--no-recurse-submodules``: ``--recurse-submodules=<x>`` takes a PATHSPEC,
+    so ``=no`` would populate a submodule at the path ``no``. Local and ``ext``
+    transports are refused, and the clone cannot run hooks or an fsmonitor.
+    One home for these flags: plugin installs and both skill importers use it.
+    """
+    return [
+        "-c",
+        "protocol.file.allow=never",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "clone",
+        "--depth=1",
+        "--no-tags",
+        "--no-recurse-submodules",
+    ]
+
+
 def git_repo_root(start: Path | str | None = None) -> Path:
     """Repository root containing *start*, asked of git with the environment scrubbed.
 
