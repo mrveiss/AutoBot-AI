@@ -165,7 +165,7 @@ def _comment(s: _Scan) -> str | None:
     A comment starts only after whitespace and outside ``${...}``; ``$#``, ``${#a[@]}``, ``${V#p}`` and ``a#b`` are not.
     """
     text, i = s.text, s.i
-    if i == 0 or not text[i - 1].isspace():
+    if i > 0 and not text[i - 1].isspace():
         return None
     if s.depth or (i >= 2 and text[i - 2] == "\\"):
         return "ambiguous #"
@@ -520,7 +520,8 @@ def test_control_arithmetic_on_one_line_and_a_herestring_are_in_the_subset():
 def test_control_a_hash_is_a_comment_only_where_a_comment_can_start():
     for prefix in ("echo $# ", 'echo "${#a[@]}" ', "echo ${V#p} ", "echo a#b "):
         assert readers("X_FILE", {"a.sh": f"{prefix}${{X_FILE}}\n"}, {}) == ["a.sh"], prefix
-    assert readers("X_FILE", {"a.sh": "echo ok  # ${X_FILE}\n"}, {}) == []
+    for line in ("echo ok  # ${X_FILE}\n", "# ${X_FILE}\n", "#!/bin/sh ${X_FILE}\n"):
+        assert readers("X_FILE", {"a.sh": line}, {}) == [], line
     assert unanalysable("X_FILE", {"a.sh": "echo ${V:-a #b} ${X_FILE}\n"}, {}) == [
         "unanalysable: ambiguous # at a.sh:1"
     ]
