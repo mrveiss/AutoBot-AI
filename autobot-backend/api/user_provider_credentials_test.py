@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 
 from api import user_provider_credentials as routes
 
@@ -153,7 +154,8 @@ async def test_a_failed_delete_leaves_the_attempt_and_records_the_failure_from_t
     async def record(operation, secret_id, request, result="success", **kwargs):
         calls.append((operation, secret_id, result))
 
-    with patch.object(routes, "audit_secret_op", record), pytest.raises(ValueError):
+    # the route's error boundary turns the commit failure into an API error; the audit trail is what is asserted
+    with patch.object(routes, "audit_secret_op", record), pytest.raises(HTTPException):
         await routes.delete_credential("openai", MagicMock(state=SimpleNamespace()), _USER, db)
     assert calls == [("DELETE", str(saved), "attempted"), ("DELETE", str(saved), "failed")]
 

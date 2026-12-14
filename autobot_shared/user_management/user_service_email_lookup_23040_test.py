@@ -8,18 +8,39 @@
 ``Straße@corp.com`` compares as ``straße@corp.com`` and the folded input ``strasse@corp.com`` never equalled it.
 """
 
+import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy import DateTime, Uuid, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from autobot_shared.user_management.base_service import TenantContext
 from autobot_shared.user_management.email_normalization import email_match_forms, normalize_email
-from autobot_shared.user_management.models.user import UserCore
 from autobot_shared.user_management.user_service import UserService
 
 
+class _Base(DeclarativeBase):
+    pass
+
+
+class _User(_Base):
+    """``UserCore`` is abstract (never mapped), so ``select`` needs a concrete model carrying the looked-up columns."""
+
+    __tablename__ = "users_23040"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    email: Mapped[str] = mapped_column()
+    username: Mapped[str] = mapped_column()
+    deleted_at: Mapped[object] = mapped_column(DateTime, nullable=True)
+
+
 class _Bound(UserService):
-    user_model = UserCore
+    user_model = _User
+
+    def _user_with_roles(self, include_deleted: bool = False):
+        """The eager role load needs the full ``User`` relationships; the predicate under test does not."""
+        query = select(_User)
+        return query if include_deleted else query.where(_User.deleted_at.is_(None))
 
 
 def _service(rows=()) -> tuple[_Bound, AsyncMock]:

@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from api import secrets as secrets_module
 from api import secrets_system_vault
+from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.ssot_config import MiscConfig
 from security import threat_intel_quota as quota
 from security.threat_intelligence import ThreatIntelligenceService, URLVoidClient, VirusTotalClient
@@ -360,7 +361,7 @@ class TestUnavailableVaultAndKeyRedaction:
         client._rate_limiter.acquire_window = AsyncMock(return_value=True)
         client._http_client = MagicMock()
         client._http_client.tracked_request = MagicMock(
-            side_effect=RuntimeError(f"cannot reach {client.BASE_URL}/{secret}/host/x/")
+            side_effect=RuntimeError(f"cannot reach {NetworkConstants.APIVOID_DOMAIN_REPUTATION_URL}/{secret}/host/x/")
         )
         result = await client.check_domain("https://x.test")
         assert result["success"] is False

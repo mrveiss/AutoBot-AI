@@ -40,11 +40,17 @@ def test_network_tool_is_not_in_the_safe_allowlist(tool):
 
 
 @pytest.mark.parametrize(
-    "cmd", ["python --version", "python -m pytest", "python3 -m json.tool", "python -c 'print(1)'"]
+    "cmd, expected",
+    [
+        ("python --version", CommandRisk.SAFE),
+        ("python -m pytest", CommandRisk.SAFE),
+        ("python -c 'print(1)'", CommandRisk.SAFE),
+        ("python3 -m json.tool", CommandRisk.MODERATE),  # ``python3`` was never allowlisted: unknown, so MODERATE
+    ],
 )
-def test_other_python_uses_keep_their_class(cmd):
+def test_other_python_uses_keep_their_class(cmd, expected):
     risk, _ = SecureCommandExecutor().assess_command_risk(cmd)
-    assert risk == CommandRisk.SAFE
+    assert risk == expected
 
 
 @pytest.mark.parametrize(

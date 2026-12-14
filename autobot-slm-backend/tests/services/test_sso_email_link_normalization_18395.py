@@ -4,9 +4,10 @@
 # Author: mrveiss
 """An SSO email links to the existing account across case and compatibility forms (#18395).
 
-Drives the real service loaded by ``test_sso_service``'s bootstrap, whose ``select``/``func`` are conftest stubs.
-No database runs: the comparison is ``lower(column) == <normalised input>``, so a recording column stands in for
-``lower(column)`` and the value it is compared with is the proof.
+Drives the real service loaded by ``test_sso_service``'s bootstrap, whose ``select`` is a conftest stub, and the
+shared ``email_matches``, whose ``sqlalchemy`` is that stub too (the SLM conftest replaces the package).
+No database runs: the comparison is ``lower(column) IN <match forms>``, so a recording ``lower()`` stands in for
+``func.lower(column)`` and the forms it is compared with are the proof.
 """
 
 import sys
@@ -16,22 +17,30 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from sqlalchemy import column
+
+from autobot_shared.user_management import email_normalization
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_sso_service import SSOService, _make_full_provider, _sso_mod  # noqa: E402
 
 
-def _user_with_real_email_column() -> SimpleNamespace:
-    """The conftest stubs the models, so give the lookup a real SQL column to build its predicate on."""
-    return SimpleNamespace(email=column("email"))
+class _LoweredColumn:
+    """Stands in for ``func.lower(column)``: ``in_(forms)`` records the forms it was compared with."""
+
+    def in_(self, forms):
+        return ("lower(email) in", set(forms))
+
+
+def _stubbed_sql():
+    """The stubbed ``sqlalchemy`` has no real ``func``: give the shared predicate a recording ``lower``."""
+    return patch.object(email_normalization, "func", SimpleNamespace(lower=lambda _c: _LoweredColumn()))
 
 
 def _compared_with(select: MagicMock) -> set[str]:
     """The strings ``lower(email)`` was compared with in the WHERE the service built (#18395, #23040)."""
-    params = select.return_value.where.call_args.args[0].compile().params
-    flat = [x for v in params.values() for x in (v if isinstance(v, (list, tuple)) else [v])]
-    return {x for x in flat if isinstance(x, str)}
+    label, forms = select.return_value.where.call_args.args[0]
+    assert label == "lower(email) in"
+    return forms
 
 
 def _service(existing) -> tuple[SSOService, AsyncMock]:
@@ -50,7 +59,8 @@ class TestEmailLinkLookupNormalises:
         select = MagicMock()
         with (
             patch.object(_sso_mod, "select", select),
-            patch.object(_sso_mod, "User", _user_with_real_email_column()),
+            patch.object(_sso_mod, "User", MagicMock()),
+            _stubbed_sql(),
         ):
             assert await service._find_user_by_email(variant) is existing
         assert "bob@corp.com" in _compared_with(select)
@@ -64,7 +74,8 @@ class TestEmailLinkLookupNormalises:
         select = MagicMock()
         with (
             patch.object(_sso_mod, "select", select),
-            patch.object(_sso_mod, "User", _user_with_real_email_column()),
+            patch.object(_sso_mod, "User", MagicMock()),
+            _stubbed_sql(),
         ):
             await service._find_user_by_email("Straße@corp.com")
         assert {"strasse@corp.com", "straße@corp.com"} <= _compared_with(select)
