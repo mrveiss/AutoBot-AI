@@ -579,6 +579,7 @@ if "llm_shared" not in sys.modules:
     # streaming.py is light (stdlib + autobot_shared.logging_manager); load it
     # first, then the provider itself.
     _real_load_and_bind("llm_shared.streaming", _llm_root / "streaming.py")
+    _real_load_and_bind("llm_shared.usage", _llm_root / "usage.py")  # #22650: ollama imports ..usage; stub if absent
     _real_load_and_bind("llm_shared.providers.ollama", _llm_root / "providers" / "ollama.py")
     _real_load_and_bind("llm_shared.optimization.profiler", _llm_root / "optimization" / "profiler.py")
     # Re-export the real classes onto the top-level stub so
