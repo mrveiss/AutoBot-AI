@@ -16,6 +16,7 @@ from typing import Any, Dict, List
 import aiohttp
 import numpy as np
 
+from autobot_shared.audio_wav import scale_wav_volume
 from autobot_shared.logging_manager import get_logger
 from memory import TaskPriority  # canonical enum (#10626)
 from memory import MemoryManager
@@ -30,8 +31,9 @@ from .types import VoiceCommand
 
 logger = get_logger(__name__)
 
-# Voice settings the TTS worker contract does not accept; only the offline engine applies them (#17783, #23136).
-_OFFLINE_ONLY_SETTINGS = frozenset({"rate", "volume"})
+# Voice settings neither the TTS worker contract nor post-processing can apply; only the offline engine does
+# (#17783, #23136). ``volume`` is not here: it is a linear gain applied to the worker's WAV.
+_OFFLINE_ONLY_SETTINGS = frozenset({"rate"})
 
 
 class VoiceProcessingSystem:
@@ -292,8 +294,9 @@ class VoiceProcessingSystem:
         The offline pyttsx3 engine is the fallback only when the TTS worker cannot be reached or fails server-side;
         a refused request (bad reference audio, 4xx) propagates instead of becoming a different voice,
         so there is one synthesis path and the second backend no longer answers first.
-        The worker contract accepts no rate or volume (#23136), so settings carrying either try the offline engine
-        first, which honours them; when it yields no audio the worker still speaks, without them, and says so.
+        ``volume`` is applied to the worker's audio as a gain. The worker cannot change speaking rate (#23136), so a
+        ``rate`` request tries the offline engine first, which honours it; when that yields no audio the worker
+        still speaks, at its own rate, and says so.
         """
         settings = voice_settings or {}
         unsupported = sorted(_OFFLINE_ONLY_SETTINGS.intersection(settings))
@@ -315,10 +318,13 @@ class VoiceProcessingSystem:
         )
 
         try:
-            return await get_tts_client().synthesize(text, voice_id=settings.get("voice_id", ""))
+            audio = await get_tts_client().synthesize(text, voice_id=settings.get("voice_id", ""))
         except (TTSWorkerUnavailable, OSError, asyncio.TimeoutError, aiohttp.ClientError) as exc:
             logger.warning("TTS worker synthesis failed: %s", exc)
             return None
+        if audio and "volume" in settings:
+            audio = await asyncio.to_thread(scale_wav_volume, audio, float(settings["volume"]))
+        return audio
 
     async def _synthesize_offline(self, text: str, settings: Dict[str, Any]) -> bytes:
         """Synthesize through the offline engine, which applies ``rate`` and ``volume`` itself."""

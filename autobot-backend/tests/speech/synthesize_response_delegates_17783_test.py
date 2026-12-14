@@ -4,12 +4,38 @@
 # Author: mrveiss
 """``VoiceProcessingSystem.synthesize_response`` goes through the canonical TTS client (#17783)."""
 
+import array
+import io
+import sys
+import wave
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from services.tts_client import TTSReferenceAudioRejected, TTSWorkerUnavailable, raise_for_worker_status
 from voice_processing.system import VoiceProcessingSystem
+
+
+def _tone(samples: list[int]) -> bytes:
+    """A 16-bit mono WAV of *samples*, as the TTS worker writes (PCM_16)."""
+    data = array.array("h", samples)
+    if sys.byteorder == "big":
+        data.byteswap()
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(24000)
+        out.writeframes(data.tobytes())
+    return buffer.getvalue()
+
+
+def _peak(wav_bytes: bytes) -> int:
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wav:
+        data = array.array("h", wav.readframes(wav.getnframes()))
+    if sys.byteorder == "big":
+        data.byteswap()
+    return max(abs(s) for s in data)
 
 
 def _system() -> tuple[VoiceProcessingSystem, MagicMock]:
@@ -42,10 +68,10 @@ async def test_contrast_an_unreachable_worker_falls_back_to_the_offline_engine()
 
 
 @pytest.mark.asyncio
-async def test_rate_and_volume_try_the_offline_engine_first_which_honours_them() -> None:
+async def test_a_rate_request_tries_the_offline_engine_first_which_honours_it() -> None:
     system, offline = _system()
     client = MagicMock()
-    client.synthesize = AsyncMock(side_effect=AssertionError("worker cannot apply rate or volume"))
+    client.synthesize = AsyncMock(side_effect=AssertionError("worker cannot change speaking rate"))
     settings = {"volume": 0.0, "rate": 100}
     with patch("services.tts_client.get_tts_client", return_value=client):
         assert await system.synthesize_response("hi", settings) == b"OFFLINE"
@@ -54,14 +80,28 @@ async def test_rate_and_volume_try_the_offline_engine_first_which_honours_them()
 
 
 @pytest.mark.asyncio
-async def test_with_no_offline_audio_the_worker_still_speaks_a_rate_or_volume_request() -> None:
+@pytest.mark.parametrize(("volume", "peak"), [(0.0, 0), (0.5, 5000), (1.0, 10000)])
+async def test_volume_is_applied_to_the_worker_audio_and_the_worker_stays_first(volume: float, peak: int) -> None:
+    system, offline = _system()
+    client = MagicMock()
+    client.synthesize = AsyncMock(return_value=_tone([10000, -10000, 2000]))
+    with patch("services.tts_client.get_tts_client", return_value=client):
+        audio = await system.synthesize_response("hi", {"volume": volume, "voice_id": "alba"})
+    assert _peak(audio) == peak  # volume 0.0 is silent, never the worker's audible default
+    client.synthesize.assert_awaited_once_with("hi", voice_id="alba")
+    offline.synthesize_speech.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_with_no_offline_audio_the_worker_still_speaks_a_rate_request_at_the_requested_volume() -> None:
     """#23136: an unavailable offline engine yields b"", and the healthy worker answers instead of silence."""
     system, offline = _system()
     offline.synthesize_speech = AsyncMock(return_value=b"")
     client = MagicMock()
-    client.synthesize = AsyncMock(return_value=b"WORKER")
+    client.synthesize = AsyncMock(return_value=_tone([10000, -10000]))
     with patch("services.tts_client.get_tts_client", return_value=client):
-        assert await system.synthesize_response("hi", {"volume": 0.5, "voice_id": "alba"}) == b"WORKER"
+        audio = await system.synthesize_response("hi", {"rate": 150, "volume": 0.0, "voice_id": "alba"})
+    assert _peak(audio) == 0
     client.synthesize.assert_awaited_once_with("hi", voice_id="alba")
     offline.synthesize_speech.assert_awaited_once()
 
@@ -78,7 +118,7 @@ async def test_with_neither_engine_available_a_rate_request_yields_no_audio_and_
 
 
 @pytest.mark.asyncio
-async def test_contrast_settings_without_rate_or_volume_still_use_the_worker() -> None:
+async def test_contrast_settings_without_rate_or_volume_return_the_worker_audio_untouched() -> None:
     system, offline = _system()
     client = MagicMock()
     client.synthesize = AsyncMock(return_value=b"WORKER")

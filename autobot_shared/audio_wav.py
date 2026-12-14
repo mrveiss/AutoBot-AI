@@ -21,7 +21,13 @@ type and its own error policy.
 
 from __future__ import annotations
 
+import array
+import io
+import sys
 import wave
+
+#: Signed 16-bit sample range; scaled samples are clamped to it rather than wrapping.
+_PCM16_MIN, _PCM16_MAX = -(2**15), 2**15 - 1
 
 
 def wav_duration_seconds(wav: wave.Wave_read) -> float:
@@ -36,3 +42,29 @@ def wav_duration_seconds(wav: wave.Wave_read) -> float:
     if frame_rate <= 0:
         return 0.0
     return wav.getnframes() / float(frame_rate)
+
+
+def scale_wav_volume(data: bytes, volume: float) -> bytes:
+    """*data* (16-bit PCM WAV) with every sample multiplied by *volume*, clamped to the 16-bit range (#17783).
+
+    ``volume`` is the linear gain the offline engine's ``volume`` property takes (0.0 silent, 1.0 unchanged), so
+    worker audio honours the same setting. Raises ``ValueError`` for any other sample width: the TTS worker
+    writes PCM_16, so another width is a contract break, not something to pass through unscaled.
+    """
+    with wave.open(io.BytesIO(data), "rb") as src:
+        params = src.getparams()
+        frames = src.readframes(src.getnframes())
+    if params.sampwidth != 2:
+        raise ValueError(f"volume scaling needs 16-bit PCM, got a {params.sampwidth * 8}-bit WAV")
+    samples = array.array("h", frames)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    for i, sample in enumerate(samples):
+        samples[i] = max(_PCM16_MIN, min(_PCM16_MAX, round(sample * volume)))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    out = io.BytesIO()
+    with wave.open(out, "wb") as dst:
+        dst.setparams(params)
+        dst.writeframes(samples.tobytes())
+    return out.getvalue()
