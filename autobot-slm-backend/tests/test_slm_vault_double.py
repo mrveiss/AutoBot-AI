@@ -117,6 +117,11 @@ def _stub_dependencies(monkeypatch, double_holder: list) -> None:
         stub.VaultClientError = type("VaultClientError", (Exception,), {})
         monkeypatch.setitem(sys.modules, "user_management.services.vault_client", stub)
         vault_client = stub
+    _complete_held_client(vault_client)
+
+
+def _complete_held_client(vault_client) -> None:
+    """Give a stubbed ``vault_client`` the names its consumers import and the one real copy-id parser."""
     if not hasattr(vault_client, "__file__"):
         _complete_client_stub(vault_client)
     if not hasattr(vault_client, "copy_id_or_none"):  # a stubbed client keeps the one real parser
@@ -221,4 +226,9 @@ def install(monkeypatch, *consumers) -> Double:
     monkeypatch.setitem(sys.modules, "services", package)
     monkeypatch.setattr(package, "slm_vault", module, raising=False)
     _bind_consumers(monkeypatch, module, consumers)
+    # A consumer loaded earlier holds the client that was live then, not necessarily the one in sys.modules now.
+    for consumer in (*(sys.modules.get(name) for name in _CONSUMERS), *consumers):
+        held = getattr(consumer, "vault_client", None)
+        if held is not None:
+            _complete_held_client(held)
     return double

@@ -190,6 +190,8 @@ for _m in [
     "models.database",
     "models.schemas",
     "models.self_model",  # #22277: Core tables; api/self_model.py and the store read it
+    # #22630: slm_vault.py imports it at module scope; real-loading ansible_secrets/playbook_executor needs it
+    "models.slm_vault_secret",
 ]:
     _stub(_m)
 
