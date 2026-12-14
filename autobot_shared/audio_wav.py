@@ -17,6 +17,9 @@ bytes would force the second to open the file twice; one taking a path would
 not serve the first at all. The shared thing is the arithmetic over an already
 open file, so that is where the seam goes — each caller keeps its own input
 type and its own error policy.
+
+``scale_wav_volume`` is the exception: it transforms rather than measures, so it takes and returns WAV bytes,
+the form the TTS worker's reply arrives in (#17783).
 """
 
 from __future__ import annotations
@@ -59,8 +62,7 @@ def scale_wav_volume(data: bytes, volume: float) -> bytes:
     samples = array.array("h", frames)
     if sys.byteorder == "big":
         samples.byteswap()
-    for i, sample in enumerate(samples):
-        samples[i] = max(_PCM16_MIN, min(_PCM16_MAX, round(sample * volume)))
+    samples = array.array("h", (max(_PCM16_MIN, min(_PCM16_MAX, round(x * volume))) for x in samples))
     if sys.byteorder == "big":
         samples.byteswap()
     out = io.BytesIO()

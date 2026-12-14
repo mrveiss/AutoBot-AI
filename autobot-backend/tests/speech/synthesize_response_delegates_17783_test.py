@@ -93,6 +93,27 @@ async def test_volume_is_applied_to_the_worker_audio_and_the_worker_stays_first(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("volume", "peak"), [(-1.0, 0), (7.0, 10000), (float("nan"), 10000), ("loud", 10000)])
+async def test_an_out_of_range_or_unparsable_volume_is_clamped_or_ignored_never_inverted(volume, peak: int) -> None:
+    system, _ = _system()
+    client = MagicMock()
+    client.synthesize = AsyncMock(return_value=_tone([10000, -10000]))
+    with patch("services.tts_client.get_tts_client", return_value=client):
+        audio = await system.synthesize_response("hi", {"volume": volume})
+    assert _peak(audio) == peak
+
+
+@pytest.mark.asyncio
+async def test_worker_audio_that_cannot_take_the_volume_falls_back_to_the_offline_engine() -> None:
+    system, offline = _system()
+    client = MagicMock()
+    client.synthesize = AsyncMock(return_value=b"not a wav")
+    with patch("services.tts_client.get_tts_client", return_value=client):
+        assert await system.synthesize_response("hi", {"volume": 0.5}) == b"OFFLINE"
+    assert offline.synthesize_speech.call_args.args[0].voice_settings == {"volume": 0.5}
+
+
+@pytest.mark.asyncio
 async def test_with_no_offline_audio_the_worker_still_speaks_a_rate_request_at_the_requested_volume() -> None:
     """#23136: an unavailable offline engine yields b"", and the healthy worker answers instead of silence."""
     system, offline = _system()

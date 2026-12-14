@@ -11,6 +11,8 @@ Extracted from voice_processing_system.py as part of Issue #381 god class refact
 """
 
 import asyncio
+import math
+import wave
 from typing import Any, Dict, List
 
 import aiohttp
@@ -34,6 +36,23 @@ logger = get_logger(__name__)
 # Voice settings neither the TTS worker contract nor post-processing can apply; only the offline engine does
 # (#17783, #23136). ``volume`` is not here: it is a linear gain applied to the worker's WAV.
 _OFFLINE_ONLY_SETTINGS = frozenset({"rate"})
+
+
+def _requested_volume(settings: Dict[str, Any]) -> float | None:
+    """The ``volume`` setting as a gain clamped to the offline engine's 0..1 range; None means leave audio as is.
+
+    An absent, unparsable or non-finite value is None (logged), so a bad setting never fails or inverts a reply.
+    """
+    if "volume" not in settings:
+        return None
+    try:
+        volume = float(settings["volume"])
+    except (TypeError, ValueError):
+        volume = math.nan
+    if not math.isfinite(volume):
+        logger.warning("Ignoring voice volume %r: not a finite number", settings["volume"])
+        return None
+    return min(1.0, max(0.0, volume))
 
 
 class VoiceProcessingSystem:
@@ -322,9 +341,15 @@ class VoiceProcessingSystem:
         except (TTSWorkerUnavailable, OSError, asyncio.TimeoutError, aiohttp.ClientError) as exc:
             logger.warning("TTS worker synthesis failed: %s", exc)
             return None
-        if audio and "volume" in settings:
-            audio = await asyncio.to_thread(scale_wav_volume, audio, float(settings["volume"]))
-        return audio
+        volume = _requested_volume(settings)
+        if not audio or volume is None or volume == 1.0:
+            return audio
+        try:
+            return await asyncio.to_thread(scale_wav_volume, audio, volume)
+        except (ValueError, wave.Error, EOFError) as exc:
+            # The offline engine applies volume itself, so unscalable worker audio falls back rather than failing.
+            logger.warning("Worker audio cannot take the volume setting, using the offline engine: %s", exc)
+            return None
 
     async def _synthesize_offline(self, text: str, settings: Dict[str, Any]) -> bytes:
         """Synthesize through the offline engine, which applies ``rate`` and ``volume`` itself."""
