@@ -12,15 +12,40 @@ fails when the file is collected in its own process. A fresh interpreter per fil
 
 from __future__ import annotations
 
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from repo_tests._paths import repo_root
 
 _SERVICES_TESTS = Path(__file__).resolve().parent
-_REPO_ROOT = _SERVICES_TESTS.parents[2]
+_REPO_ROOT = repo_root()
 _COLLECT_TIMEOUT_S = 300
+
+
+def _collect_alone(file_name: str) -> subprocess.CompletedProcess:
+    """``--collect-only`` on one file in a fresh interpreter; the caller's ``PYTEST_ADDOPTS`` must not leak in."""
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
+    return subprocess.run(  # noqa: S603 — fixed argv, no shell, local interpreter only
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            str(_SERVICES_TESTS / file_name),
+        ],
+        cwd=_REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=_COLLECT_TIMEOUT_S,
+    )
 
 
 @pytest.mark.parametrize(
@@ -34,20 +59,8 @@ _COLLECT_TIMEOUT_S = 300
 )
 def test_file_collects_in_a_fresh_process(file_name: str) -> None:
     """Collect one file alone, from the repo root, so no sibling's import order can mask a gap."""
-    result = subprocess.run(  # noqa: S603 — fixed argv, no shell, local interpreter only
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--collect-only",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            str(_SERVICES_TESTS / file_name),
-        ],
-        cwd=_REPO_ROOT,
-        capture_output=True,
-        text=True,
-        timeout=_COLLECT_TIMEOUT_S,
-    )
-    assert result.returncode == 0, f"{file_name} did not collect alone:\n{result.stdout[-4000:]}{result.stderr[-2000:]}"
+    result = _collect_alone(file_name)
+    tail = f"{result.stdout[-4000:]}{result.stderr[-2000:]}"
+    assert result.returncode == 0, f"{file_name} did not collect alone:\n{tail}"
+    collected = re.search(r"(\d+) tests? collected", result.stdout)
+    assert collected and int(collected.group(1)) >= 1, f"{file_name} collected no tests:\n{tail}"

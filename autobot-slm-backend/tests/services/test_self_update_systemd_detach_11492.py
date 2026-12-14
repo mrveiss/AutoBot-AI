@@ -47,8 +47,7 @@ import pytest
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
-# #23144: every `services.*` submodule playbook_executor.py imports, so the file loads when collected alone.
-_STUB_SUBMODULES = (
+_STUB_SUBMODULES = (  # #23144: every services.* submodule playbook_executor.py imports, so the file loads alone
     "ansible_secrets ansible_utils git_failure inventory_builder playbook_code_source_gate "
     "playbook_output_stream process_group provision_progress rollback_target unit_names"
 ).split()
@@ -63,7 +62,8 @@ def _load_executor():
         spec = importlib.util.spec_from_file_location("_pe_11492", _BACKEND_ROOT / "services" / "playbook_executor.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        mod.ansible_exit_code = lambda _o, _h, rc: rc  # these tests are about the systemd wrap, not exit proof (#19475)
+        mod.ansible_exit_code, mod.with_limit_proof = (lambda _o, _h, rc: rc), (lambda r, *_a, **_k: r)
+        mod.refusal_without_code_source, mod.deploy_ref_vars = (lambda *_a, **_k: None), AsyncMock(return_value={})
         return mod
     finally:
         for n, orig in saved.items():
