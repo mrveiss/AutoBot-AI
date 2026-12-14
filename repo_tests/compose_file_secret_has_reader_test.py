@@ -136,21 +136,51 @@ class _Line:
         elif ch == "'" and not quote:
             self._open("'", i)
         else:
-            if ch == '"':
-                self._close(i) if quote else self._open('"', i)
+            if ch == '"' and quote:
+                self._close(i)
+            elif ch == '"':
+                self._open('"', i)
             self.kept.append(ch)
 
 
-def _heredoc_start(line: _Line) -> tuple[str, bool, bool] | None:
-    """``(delimiter, tabs stripped, body literal)`` of the heredoc *line* opens, or None.
+def _mask_arith(mask: str, carried: bool) -> tuple[str, bool]:
+    """*mask* with arithmetic ``((...))`` spans blanked, and whether one is still open at the end of the line.
 
-    Found on the mask, so a ``<<`` inside a string or an arithmetic ``((1<<N))`` opens nothing; a quoted or
-    backslashed delimiter makes the body literal.
+    An unclosed ``((`` carries to the line holding its ``))``, so a multi-line shift hides its ``<<`` too.
     """
-    mask = _ARITH.sub(lambda m: "\0" * len(m[0]), "".join(line.mask))
-    opened = _HEREDOC_OPEN.search(mask)
-    word = opened and _HEREDOC_WORD.match(line.text, opened.end())
-    return (word[3], bool(opened[1]), bool(word[1] or word[2])) if word else None
+    if carried:
+        end = mask.find("))")
+        if end < 0:
+            return "\0" * len(mask), True
+        mask = "\0" * (end + 2) + mask[end + 2 :]
+    mask = _ARITH.sub(lambda m: "\0" * len(m[0]), mask)
+    start = mask.find("((")
+    if start < 0:
+        return mask, False
+    return mask[:start] + "\0" * (len(mask) - start), True
+
+
+def _heredocs(text: str, mask: str) -> list[tuple[str, bool, bool]]:
+    """``(delimiter, tabs stripped, body literal)`` for each heredoc the line opens, in order (``cat <<A <<B``).
+
+    Found on the mask, so a ``<<`` inside a string or an arithmetic shift opens nothing; a quoted or backslashed
+    delimiter makes the body literal.
+    """
+    found = []
+    for opened in _HEREDOC_OPEN.finditer(mask):
+        word = _HEREDOC_WORD.match(text, opened.end())
+        if word:
+            found.append((word[3], bool(opened[1]), bool(word[1] or word[2])))
+    return found
+
+
+def _in_heredoc(line: str, pending: list[tuple[str, bool, bool]], out: list[str]) -> None:
+    """Consume one body line of the first pending heredoc: kept when expanded, dropped when literal."""
+    delim, dash, literal = pending[0]
+    if (line.lstrip("\t") if dash else line) == delim:
+        pending.pop(0)
+    elif not literal:
+        out.append(line)
 
 
 def _without_single_quoted(text: str) -> str:
@@ -160,19 +190,18 @@ def _without_single_quoted(text: str) -> str:
     """
     out: list[str] = []
     quote = ""
-    heredoc: tuple[str, bool, bool] | None = None
+    arith = False
+    pending: list[tuple[str, bool, bool]] = []
     for line in text.split("\n"):
-        if heredoc:
-            delim, dash, literal = heredoc
-            if (line.lstrip("\t") if dash else line) == delim:
-                heredoc = None
-            elif not literal:
-                out.append(line)
+        if pending:
+            _in_heredoc(line, pending, out)
             continue
         scan = _Line(line, quote)
         quote = scan.quote
         out.append("".join(scan.kept))
-        heredoc = None if quote else _heredoc_start(scan)
+        mask, arith = _mask_arith("".join(scan.mask), arith)
+        if not quote:
+            pending = _heredocs(line, mask)
     return "\n".join(out)
 
 
@@ -380,3 +409,17 @@ def test_control_heredoc_edges_in_shell():
     assert readers("X_FILE", {"a.sh": "n=$((1<<N)); echo '${X_FILE}'\n"}) == []
     assert readers("X_FILE", {"a.sh": "n=$((1<<N))\necho ${X_FILE}\n"}) == ["a.sh"]
     assert readers("X_FILE", {"a.sh": "cat <<\\EOF\n${X_FILE}\nEOF\n"}) == []
+
+
+def test_control_arithmetic_and_multiline_quotes_in_shell():
+    assert readers("X_FILE", {"a.sh": "(( i<<2 ))\necho ${X_FILE}\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "echo 'a <<EOF\nb' ${X_FILE}\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "echo 'a <<EOF\n${X_FILE}'\n"}) == []
+
+
+def test_control_two_heredocs_on_one_line_and_a_multiline_shift():
+    assert readers("X_FILE", {"a.sh": "cat <<'A' <<B\n${X_FILE}\nA\nb\nB\n"}) == []
+    assert readers("X_FILE", {"a.sh": "cat <<A <<'B'\n${X_FILE}\nA\n${X_FILE}\nB\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "cat <<A <<'B'\nA\n${X_FILE}\nB\necho ${X_FILE}\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "n=$((1 <<\n2))\necho ${X_FILE}\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "n=$((1 <<\n2)) '${X_FILE}'\n"}) == []
