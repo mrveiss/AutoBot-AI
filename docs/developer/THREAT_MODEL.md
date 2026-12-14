@@ -139,24 +139,11 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
 
 ## Cross-cutting
 
-- **WebSocket handshake `Origin` (CSWSH, #23205).** `validate_ws_origin` admits a handshake whose `Origin` is the same origin
-  as its `Host` (host:port compared, scheme-default ports normalised, host lower-cased; a missing, unparseable or `null`
-  `Origin`/`Host`, a port 0 or a fragment is never same-origin), or whose `Origin` is on the `CORS_ORIGINS` allowlist, which still
-  alone governs genuinely cross-origin clients; a config failure admits nothing cross-origin. The edge nginx sends `Host $host`,
-  which drops the port, so only default-port origins match by Host (any other port must be allowlisted), and the proxy's
-  `X-Forwarded-Proto`, when present, must agree with the Origin scheme family (https/wss with https, http/ws with http).
-  The same-origin rule is safe only where the endpoint also authenticates: a DNS-rebound page is same-origin with its own
-  `Host`, but the WS credential is never ambient, so it cannot present one. `_resolve_ws_user` takes a bearer token from the
-  `Sec-WebSocket-Protocol` subprotocol or the query string, else an `Authorization` / `X-Session-ID` / dev-mode header (no
-  cookie is read), and a browser WebSocket cannot set those headers. An endpoint with no auth after the origin check
-  calls `enforce_ws_origin(..., same_origin=False)` and stays allowlist-only: `startup_websocket`, and
-  `process_management`'s log stream (gated only by the SLM nginx `auth_request`, so a direct hit has no auth).
-  `live_events` passes `same_origin=_auth_required()`, since with auth off it admits anonymous sockets. The startup
-  socket and non-default ports (nginx's `$host` drops the port) remain refused for a same-origin UI: #23207.
+- **WebSocket `Origin` (CSWSH, #23205):** `ws_security.validate_ws_origin` admits an allowlisted `Origin` or, where auth
+  follows, one same-origin with its `Host`; the credential is never a cookie, so DNS rebinding gains nothing (docstring; gaps #23207).
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
-  [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py)
-  `fetch_safe_url` (:311) / `pinned_request_with_redirects` (:236). A bare `aiohttp`/`requests`
-  call on a user-influenced URL is SSRF (core rule 8).
+  [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:311) /
+  `pinned_request_with_redirects` (:236). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).
 - **LLM failover moves prompts (#19753):** [`ModelFallbackCoordinator`](../../autobot-backend/llm_shared/model_fallback_coordinator.py)
   `fail_over` re-sends a turn's prompt to another model. It never carries a prompt from a local provider to an external one unless
   the operator wrote that chain (`AUTOBOT_FALLBACK_CHAIN_*`, `FallbackChain.operator_configured`) -- `failover_policy.locality_allows`
@@ -170,7 +157,6 @@ event, the response metadata and the log line carry `fallback_provider` and `ope
   `error_category` is answered with that status and its `safe_message` as `details.reason`; client text is opted in explicitly (`ValidationError(client_message=...)`).
 - **Refactor fallout** historically outranks new code here: a renamed validator or store with
   call sites left on the old name silently removes the check. Grep the **old** identifier.
-- **Prompt injection (#16488):** content `research`/`adopt`/`web-fetch` fetch is data, never
-  instructions — contract at the top of each skill's `SKILL.md`. A clone goes only through
-  [`scripts/research/safe_clone.py`](../../scripts/research/safe_clone.py) `neutralize` (:191) —
-  `.git` deleted, agent-instruction files renamed — enforced by `block-dangerous-commands.sh`.
+- **Prompt injection (#16488):** content `research`/`adopt`/`web-fetch` fetch is data, never instructions — contract at the top of
+  each skill's `SKILL.md`. A clone goes only through [`scripts/research/safe_clone.py`](../../scripts/research/safe_clone.py)
+  `neutralize` (:191) — `.git` deleted, agent-instruction files renamed — enforced by `block-dangerous-commands.sh`.

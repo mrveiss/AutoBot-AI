@@ -92,6 +92,17 @@ def validate_ws_origin(websocket: WebSocket, *, same_origin: bool = True) -> Non
     ``same_origin=False`` makes the allowlist the only way in. An endpoint that does NOT
     authenticate afterwards must pass it: a DNS-rebound page is same-origin with its own
     ``Host``, so the same-origin rule is safe only where a credential is also required (#23205).
+    It is safe there because the WS credential is never ambient: :func:`_resolve_ws_user` reads a
+    bearer token from the subprotocol or the query, else an ``Authorization``/``X-Session-ID``/dev
+    header, never a cookie, and a browser WebSocket cannot set those headers. Allowlist-only callers:
+    ``startup_websocket``, the ``process_management`` log stream (gated only by the SLM nginx
+    ``auth_request``), and ``live_events`` while auth is off (``same_origin=_auth_required()``).
+
+    Same-origin compares host:port, host lower-cased and scheme-default ports normalised; a missing,
+    unparseable or ``null`` Origin/Host, port 0 or a fragment never matches. The edge nginx forwards
+    ``Host $host``, which drops the port, so only default-port origins match by Host (any other port
+    must be allowlisted, #23207), and ``X-Forwarded-Proto``, when present, must agree with the Origin
+    scheme family. A config failure admits nothing cross-origin.
 
     Fail-closed: a disallowed or unresolvable ``Origin`` raises ``PermissionError``.
     Callers close the socket with policy-violation code ``1008``.
