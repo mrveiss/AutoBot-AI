@@ -7,7 +7,7 @@
 Assertions are about WHICH provider is chosen, never about transcript text.
 """
 
-from unittest.mock import create_autospec, patch
+from unittest.mock import AsyncMock, create_autospec, patch
 
 import pytest
 
@@ -17,7 +17,7 @@ from voice_processing.providers import (
     TranscriptionUnavailableError,
     TranscriptSegment,
 )
-from voice_processing.providers.generic_provider import GENERIC_LANGUAGES
+from voice_processing.providers.generic_provider import GENERIC_LANGUAGES, GenericProvider
 from voice_processing.providers.whisper_provider import WhisperProvider
 
 
@@ -180,16 +180,19 @@ async def test_whisper_raising_does_not_unlock_generic(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_whisper_unavailable_means_generic_is_used(monkeypatch):
+    """The REAL ``GenericProvider`` as ``registry_init`` registers it, not a stand-in (#18272)."""
     registry = _registry_with_defaults(monkeypatch, cloud_key=False)
     whisper, generic = registry.get_all_providers("en")
-    with patch("voice_processing.providers.whisper_provider.whisper_loadable", return_value=False):
+    assert isinstance(generic, GenericProvider)
+    with (
+        patch("voice_processing.providers.whisper_provider.whisper_loadable", return_value=False),
+        patch.object(GenericProvider, "is_available", return_value=True),
+        patch.object(GenericProvider, "transcribe", new=AsyncMock(return_value=[_seg("from generic")])) as run,
+    ):
         assert whisper.is_available() is False
-        generic_double = _fake("generic")
-        generic_double.is_external = True
-        generic_double.external_when_local_unavailable = True
-        registry._providers["en"] = [(whisper, 5), (generic_double, 0)]
         outcome = await registry.transcribe_with_fallback("a.wav", "en")
-    assert outcome.provider is generic_double
+    assert outcome.provider is generic
+    run.assert_awaited_once_with("a.wav", "en")
 
 
 @pytest.mark.asyncio
