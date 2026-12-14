@@ -441,9 +441,9 @@ def test_no_state_variant_resolves_to_its_base() -> None:
     )
 
 
-# #22369: the card surface has one name in the SLM. `bg-autobot-bg-card` is retired; the
-# `--color-autobot-bg-card` theme mapping stays only for the user-frontend contract (#14775) and
-# does not match, because the utility must not be preceded by `-` or a word character.
+# #22369/#22547: the card surface has one name. `bg-autobot-bg-card` is retired in both apps and the
+# `--color-autobot-bg-card` mapping is gone from both `@theme` blocks (contract parity, #14775). A
+# `--color-...` declaration still does not match: the utility must not follow `-` or a word character.
 _RETIRED_CARD_UTILITY = re.compile(r"(?<![\w-])bg-autobot-bg-card(?![\w-])")
 
 
