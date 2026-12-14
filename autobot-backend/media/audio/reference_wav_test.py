@@ -283,7 +283,6 @@ async def test_a_codeless_worker_422_keeps_the_typed_rejection_so_a_mixed_deploy
 
     no_code = (
         json.dumps({"detail": "Reference audio could not be decoded: Format not recognised"}),
-        json.dumps({"detail": [{"loc": ["body", "name"], "msg": "field required"}]}),
         json.dumps({"detail": {"code": None, "message": "no code"}}),
         json.dumps({"error": "no detail key"}),
         "Format not recognised",
@@ -294,9 +293,11 @@ async def test_a_codeless_worker_422_keeps_the_typed_rejection_so_a_mixed_deploy
 
 
 @pytest.mark.asyncio
-async def test_a_422_with_a_different_code_and_a_5xx_are_not_the_typed_rejection():
+async def test_a_different_code_a_validation_422_and_a_5xx_are_not_the_typed_rejection():
+    """FastAPI's request-validation 422 (a ``detail`` list) is a malformed request; no worker sends it for audio."""
     from services.tts_client import TTSReferenceAudioRejected
 
     other_code = json.dumps({"detail": {"code": "voice.some_other_refusal", "message": "no"}})
-    for status, body in ((422, other_code), (500, _CODED_422)):
+    validation = json.dumps({"detail": [{"loc": ["body", "name"], "msg": "field required", "type": "missing"}]})
+    for status, body in ((422, other_code), (422, validation), (500, _CODED_422)):
         assert not isinstance(await _create_voice_error(status, body), TTSReferenceAudioRejected), (status, body)
