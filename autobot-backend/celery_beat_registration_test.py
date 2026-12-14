@@ -18,8 +18,8 @@ maintenance jobs had never run on the deployment.
 
 The fix switches discovery to ``related_name=None`` (imports each package
 ``__init__`` so its re-exported task modules load) over
-``["tasks", "workers", "llc.scheduler"]`` and wires the ``llc.scheduler``
-task modules into that package's ``__init__`` (now ``llc.scheduler.celery_tasks``, #19642).
+``["tasks", "workers", "llc.scheduler.celery_tasks", ...]``; the ``llc.scheduler``
+task modules are imported by the ``llc.scheduler.celery_tasks`` module, not the package ``__init__`` (#19642).
 
 What this test does
 -------------------

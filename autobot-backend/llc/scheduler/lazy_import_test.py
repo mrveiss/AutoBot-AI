@@ -44,10 +44,10 @@ _BLOCKED_PREFIXES = ("llm_shared", "llc.kb")
 
 # The modules whose eager import Celery task registration depends on, and the
 # beat task name each one registers (celery_app.py beat_schedule). A new task
-# module must be added HERE as well as to the package __init__ -- that is the
-# point of this set: the isolation assertion below treats anything eagerly
-# imported and not listed here as a leak, so a task module cannot be added to
-# __init__ silently, and a module listed here cannot quietly stop registering.
+# module must be added HERE as well as to llc/scheduler/celery_tasks.py (#19642):
+# the registration test below asserts celery_tasks imports every module listed
+# here, so a module listed here cannot quietly stop registering, and the AST
+# completeness guard fails if a @shared_task module is missing from celery_tasks.
 _EAGER_TASK_MODULES = {
     "llc.scheduler.attachment_file_sweep": "llc.scheduler.attachment_file_sweep.run_attachment_file_sweep",
     "llc.scheduler.legacy_email_audit": "llc.scheduler.legacy_email_audit.run_legacy_email_audit",
@@ -96,7 +96,7 @@ def isolated_llc_scheduler():
 # ---------------------------------------------------------------------------
 
 
-def test_package_import_eagerly_imports_the_celery_task_modules(isolated_llc_scheduler) -> None:
+def test_celery_tasks_imports_every_shared_task_module(isolated_llc_scheduler) -> None:
     """Importing ``llc.scheduler.celery_tasks`` must import every @shared_task module.
 
     This is the assertion that makes the lazy half safe. Converting either task
