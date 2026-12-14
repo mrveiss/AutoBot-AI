@@ -177,6 +177,7 @@ class ValidateWsOriginTests(unittest.TestCase):
             ("https://localhost:8443", "localhost"),
             ("https://localhost:0", "localhost"),
             ("https://localhost", "localhost:0"),
+            ("https://localhost:0", "localhost:0"),  # port 0 never matches, even against itself
             ("https://localhost", "localhost:8443"),
             ("http://localhost", "localhost:443"),
         ]:

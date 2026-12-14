@@ -39,12 +39,14 @@ _SCHEME_FAMILY = {"http": "http", "ws": "http", "https": "https", "wss": "https"
 
 
 def _host_port(authority: str, scheme: str) -> "tuple[str, int] | None":
-    """Lower-cased host and port of *authority*; a missing port is *scheme*'s default. None if unparseable."""
+    """Lower-cased host and port of *authority*; a missing port is *scheme*'s default. None if unparseable or port 0."""
     try:
         parts = urlsplit(f"//{authority}")
         if parts.username is not None or parts.path or parts.query or parts.fragment or not parts.hostname:
             return None
         port = parts.port if parts.port is not None else _DEFAULT_PORTS[scheme]
+        if port == 0:  # no browser page is served from port 0, so it never names an origin
+            return None
         return parts.hostname, port
     except ValueError:  # bad port / malformed IPv6 literal
         return None
