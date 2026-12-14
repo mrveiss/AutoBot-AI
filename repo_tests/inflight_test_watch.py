@@ -36,8 +36,18 @@ import pytest
 DIR_ENV = "PYTEST_INFLIGHT_DIR"
 TIMEOUT_ENV = "PYTEST_TEST_TIMEOUT_S"
 _MAX_TASKS = 200
+
+
+def _env_seconds(name: str, default: float) -> float:
+    """A malformed value falls back to the default: it must never abort the shard."""
+    try:
+        return max(0.0, float(os.environ.get(name, default)))
+    except ValueError:
+        return default
+
+
 #: seconds the follow-up timer waits after the failure is raised, for a teardown that hangs as well
-FOLLOWUP_S = float(os.environ.get("PYTEST_TEST_TIMEOUT_FOLLOWUP_S", "60"))
+FOLLOWUP_S = _env_seconds("PYTEST_TEST_TIMEOUT_FOLLOWUP_S", 60.0)
 _state: dict = {"file": None, "node": "", "limit": 0.0, "previous": None, "old_timer": (0.0, 0.0)}
 
 
@@ -73,10 +83,7 @@ def pytest_runtest_logfinish(nodeid, location) -> None:
 def _limit() -> float:
     if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
         return 0.0
-    try:
-        return max(0.0, float(os.environ.get(TIMEOUT_ENV, "0")))
-    except ValueError:
-        return 0.0
+    return _env_seconds(TIMEOUT_ENV, 0.0)
 
 
 def _dump_tasks(out) -> None:

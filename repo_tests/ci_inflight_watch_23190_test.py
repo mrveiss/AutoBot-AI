@@ -75,7 +75,7 @@ def test_the_report_step_runs_after_both_pytest_steps_and_after_a_timeout():
 
 
 #: the CI step's own settings must never leak into the inner run
-_STRIPPED = ("PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER", "PYTEST_INFLIGHT_DIR", _TIMEOUT)
+_STRIPPED = ("PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER", "PYTEST_INFLIGHT_DIR", _TIMEOUT, "PYTEST_TEST_TIMEOUT_FOLLOWUP_S")
 
 
 def _run_inner(tmp_path, source: str, env_extra: dict):
@@ -141,6 +141,32 @@ def test_with_neither_setting_the_plugin_does_nothing(tmp_path):
     assert "1 passed" in done.stdout, done.stdout + done.stderr
     assert "still running" not in done.stderr
     assert _leftovers(tmp_path) == []
+
+
+_HANGING_TEARDOWN = """
+    import time, pytest
+
+    @pytest.fixture
+    def stuck_on_exit():
+        yield
+        time.sleep(60)
+
+    def test_hangs_then_its_teardown_hangs(stuck_on_exit):
+        time.sleep(60)
+"""
+
+
+def test_a_teardown_that_hangs_after_the_failure_is_interrupted_too(tmp_path):
+    env = {_TIMEOUT: "1", "PYTEST_TEST_TIMEOUT_FOLLOWUP_S": "1"}
+    done = _run_inner(tmp_path, _HANGING_TEARDOWN, env)
+    out = done.stdout + done.stderr
+    assert "1 failed, 1 error" in out, out
+    assert "test_hangs_then_its_teardown_hangs" in out, out
+
+
+def test_a_malformed_followup_does_not_abort_the_run(tmp_path):
+    done = _run_inner(tmp_path, _SLEEPY, {"PYTEST_TEST_TIMEOUT_FOLLOWUP_S": "soon"})
+    assert "1 passed" in done.stdout, done.stdout + done.stderr
 
 
 def _report(directory):
