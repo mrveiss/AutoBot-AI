@@ -5492,6 +5492,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge_base/connector_credentials/vault-import-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_connector_vault_import_api_knowledge_base_connector_credentials_vault_import_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge_base/connector_types": {
         parameters: {
             query?: never;
@@ -47488,6 +47504,17 @@ export interface components {
             /** Connector Id */
             connector_id: string;
             config: components["schemas"]["ConnectorConfigDict"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** ConnectorVaultImportResponse */
+        ConnectorVaultImportResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
         } & {
             [key: string]: unknown;
         };
@@ -92581,6 +92608,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_connector_vault_import_api_knowledge_base_connector_credentials_vault_import_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorVaultImportResponse"];
                 };
             };
         };
