@@ -108,4 +108,5 @@ async def test_a_session_with_an_authenticated_user_and_organization_runs_its_co
 
     assert result["status"] == "success", result
     assert any("ls" in w for w in shell.writes) and not manager.created, "typed into the leased shell, no new one"
-    assert leasing.taken.await_args.kwargs["owner"] == "user:p-alice"
+    executor_leases = [c.kwargs for c in leasing.taken.await_args_list if c.kwargs["holder"] == "agent:s-1"]
+    assert executor_leases and all(k["owner"] == "user:p-alice" for k in executor_leases)
