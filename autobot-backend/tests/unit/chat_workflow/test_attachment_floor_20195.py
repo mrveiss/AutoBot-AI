@@ -28,7 +28,7 @@ from autobot_shared.ai_lines import (
 )
 from chat_workflow import approval_baseline, attachment_floor
 from chat_workflow.models import LLMIterationContext
-from tests.unit.chat_workflow.test_ai_line_support import VERIFIED_COMPANY, ai_line_world, arun_guard
+from tests.unit.chat_workflow.test_ai_line_support import VERIFIED_COMPANY, ai_line_world, arun_guard, hold_kind
 
 _CALL = {"name": "crm", "params": {"action": "read"}}
 _L1 = {"crm:read": AiLine.AUTONOMOUS}
@@ -77,7 +77,7 @@ def _stamp(context=None, session="chat-1"):
 
 async def _outcome(context, **world):
     message, filed = await arun_guard(_CALL, _ctx(context), [], stored=_L1, **world)
-    return message and message.type, filed
+    return hold_kind(message), filed
 
 
 # --- the durable record ---------------------------------------------------------------------------------------
@@ -95,7 +95,7 @@ def test_a_later_turn_with_no_attachment_still_asks_once_the_chat_used_one(world
     later = _stamp({})  # the next turn carries no attachment at all
     assert later[ATTACHMENT_CHAT_KEY] is True and ATTACHMENT_TURN_KEY not in later
     assert _ctx(later).approve_every_call is True
-    assert asyncio.run(_outcome(later)) == ("approval_required", 1)
+    assert asyncio.run(_outcome(later)) == ("held", 0)
     assert _stamp({}, session="another-chat").get(ATTACHMENT_CHAT_KEY) is None  # per chat, not global
 
 
@@ -120,7 +120,7 @@ def test_deleting_the_file_through_the_real_route_path_still_asks(world):
     asyncio.run(_scenario())
     later = _stamp({})
     assert later[ATTACHMENT_CHAT_KEY] is True and _ctx(later).approve_every_call is True
-    assert asyncio.run(_outcome(later)) == ("approval_required", 1)
+    assert asyncio.run(_outcome(later)) == ("held", 0)
 
 
 def test_a_new_chat_marked_on_its_first_turn_needs_no_session_record_or_file_row(world):
@@ -247,7 +247,7 @@ def test_by_default_an_attachment_turn_and_its_later_turns_ask(world):
     for context in ({"attachments": ["f"]}, {}):
         stamped = _stamp(context)
         assert ATTACHMENT_AUTO_APPROVE_KEY not in stamped
-        assert asyncio.run(_outcome(stamped)) == ("approval_required", 1)
+        assert asyncio.run(_outcome(stamped)) == ("held", 0)
 
 
 @pytest.mark.parametrize("value", [None, "yes", 1, {"enabled": "true"}, {"on": True}, RuntimeError("slm down")])
@@ -284,14 +284,14 @@ def test_a_chat_that_never_used_an_attachment_gets_no_waiver_key_and_nothing_to_
 def test_a_stored_line_3_still_refuses_with_the_setting_on(world):
     context = {ATTACHMENT_TURN_KEY: True, ATTACHMENT_CHAT_KEY: True, ATTACHMENT_AUTO_APPROVE_KEY: True}
     message, filed = asyncio.run(arun_guard(_CALL, _ctx(context), [], stored=AiLine.NEVER))
-    assert message.type == "error" and filed == 0
+    assert hold_kind(message) == "refused" and filed == 0
 
 
 def test_something_that_asks_for_its_own_reason_still_asks_with_the_setting_on(world):
     context = {ATTACHMENT_CHAT_KEY: True, ATTACHMENT_AUTO_APPROVE_KEY: True}
     # no stored line for a mutating tool: line 2 by the normal rules, nothing to do with attachments
     message, filed = asyncio.run(arun_guard({"name": "crm", "params": {"action": "delete"}}, _ctx(context), []))
-    assert message.type == "approval_required" and filed == 1
+    assert hold_kind(message) == "held" and filed == 0
 
 
 def test_each_call_that_ran_on_the_setting_is_reported(world):
@@ -329,30 +329,25 @@ def test_a_non_admin_cannot_change_the_setting():
 # --- the plan-only path ----------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("flag", [False, True])
 @pytest.mark.parametrize(
-    "flag,context,planned",
+    "context",
     [
-        (False, {}, False),  # a turn without attachments follows the flag, exactly as before
-        (True, {}, True),
-        (False, {ATTACHMENT_TURN_KEY: True}, True),  # an attachment turn is planned whatever the flag
-        (False, {ATTACHMENT_CHAT_KEY: True}, True),  # and so is every later turn of that chat
-        (False, {ATTACHMENT_TURN_KEY: True, ATTACHMENT_AUTO_APPROVE_KEY: True}, False),  # the setting waives it
-        (True, {ATTACHMENT_TURN_KEY: True, ATTACHMENT_AUTO_APPROVE_KEY: True}, True),  # the flag still decides
+        {},
+        {ATTACHMENT_TURN_KEY: True},
+        {ATTACHMENT_CHAT_KEY: True},
+        {ATTACHMENT_TURN_KEY: True, ATTACHMENT_AUTO_APPROVE_KEY: True},
     ],
 )
-def test_generate_response_takes_the_plan_only_path_by_the_flag_or_the_attachment_floor(
-    monkeypatch, flag, context, planned
-):
+def test_generate_response_always_takes_the_plan_only_path(monkeypatch, flag, context):
+    """#23111: chat takes the plan-only path whatever the gate flag or the attachment floor say."""
     from chat_workflow import graph, session_role
 
     ctx = _ctx(context)
-    inline = AsyncMock(return_value=([], "reply", False))
     plan = AsyncMock(return_value={"planned": True})
     monkeypatch.setattr(session_role, "CHAT_APPROVAL_GATE_ENABLED", flag)
     monkeypatch.setattr(graph, "_build_llm_iteration_context", lambda _state: ctx)
-    monkeypatch.setattr(graph, "_run_llm_iteration", inline)
     monkeypatch.setattr(graph, "_generate_response_planned", plan)
     state = {"session_id": "s", "user_message": "m", "iteration_count": 0}
     result = asyncio.run(graph.generate_response(state, {"configurable": {"manager": object()}}))
-    assert plan.await_count == int(planned) and inline.await_count == int(not planned)
-    assert (result == {"planned": True}) is planned
+    assert plan.await_count == 1 and result == {"planned": True}
