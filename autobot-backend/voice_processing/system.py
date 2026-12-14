@@ -348,7 +348,7 @@ class VoiceProcessingSystem:
             return await asyncio.to_thread(scale_wav_volume, audio, volume)
         except (ValueError, wave.Error, EOFError) as exc:
             # The offline engine applies volume itself, so unscalable worker audio falls back rather than failing.
-            logger.warning("Worker audio cannot take the volume setting, using the offline engine: %s", exc)
+            logger.warning("Worker audio cannot take the volume setting: %s", exc)
             return None
 
     async def _synthesize_offline(self, text: str, settings: Dict[str, Any]) -> bytes:
