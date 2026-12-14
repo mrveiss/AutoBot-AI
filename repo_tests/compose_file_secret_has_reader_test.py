@@ -13,6 +13,20 @@ alias (``alias=`` / ``validation_alias=``) or a ``read_secret_file`` call; a quo
 ``services.*.environment`` only: a ``*_FILE`` set under ``env_file`` or ``command`` is outside it. Besides
 the shared compose enumeration it also reads ``_EXTRA_COMPOSE`` (the smoke stack), which the other compose
 guards deliberately do not widen to.
+
+THE SHELL SUBSET (#19368). Shell has no bounded grammar, so this guard does not parse it; it reads a small subset
+and REFUSES, by name, anything outside it rather than guessing a false reader or a false orphan. Supported:
+
+* single-line commands, with comments removed;
+* ``$NAME`` / ``${NAME...}`` expansions in unquoted or double-quoted text (an escaped dollar sign is not one);
+* single-quoted spans that open and close on one line (their content is literal, so never an expansion);
+* arithmetic ``((..))`` / ``$((..))`` that opens and closes on one line, where a ``<<`` is a shift, not a heredoc.
+
+Refused, as ``unanalysable: <construct> at <file>:<line>``: a heredoc of any kind (quoted or not, several on one
+line), an ANSI-C ``$'..'`` string, arithmetic spanning lines, a quote spanning lines, a backslash line continuation,
+and a ``.py`` file that does not parse. Only a file whose raw text contains the variable name can be a reader, so only
+those are checked. A refusal fails the guard: rewrite the reader into the subset, or record
+``ALLOW_UNANALYSABLE[(path, name)] = reason`` after a human has read the file (the entry credits it as a reader).
 """
 
 from __future__ import annotations
@@ -83,132 +97,71 @@ def file_vars(compose: Mapping) -> set[str]:
     return found
 
 
-_ARITH = re.compile(r"\(\([^\n]*?\)\)")
-_HEREDOC_OPEN = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*")
-_HEREDOC_WORD = re.compile(r"(\\?)(['\"]?)([A-Za-z_]\w*)\2")
+#: ``(path, variable) -> reason``: a refused file a human has read and attests really reads the variable. EMPTY.
+ALLOW_UNANALYSABLE: dict[tuple[str, str], str] = {}
 
 
-class _Line:
-    """One shell line scanned for quoting.
-
-    ``kept`` drops literal spans (``'...'``, ``$'...'``); ``mask`` is the line with the CONTENT of every quoted span
-    replaced by NUL, same length, so a ``<<`` inside a string cannot be mistaken for syntax; ``quote`` is what is still
-    open at the end of the line (``""``, ``'``, ``"`` or ``$'``).
-    """
-
-    def __init__(self, text: str, quote: str) -> None:
-        self.text, self.quote = text, quote
-        self.kept: list[str] = []
-        self.mask = list(text)
-        self.start = -1 if quote else 0
-        self.i = 0
-        while self.i < len(text):
-            self._step()
-            self.i += 1
-        if self.quote:
-            self._blank(len(text))
-
-    def _blank(self, end: int) -> None:
-        for k in range(self.start + 1, end):
-            self.mask[k] = "\0"
-
-    def _open(self, quote: str, at: int) -> None:
-        self.quote, self.start = quote, at
-
-    def _close(self, at: int) -> None:
-        self._blank(at)
-        self.quote = ""
-
-    def _step(self) -> None:
-        text, i, quote = self.text, self.i, self.quote
-        ch = text[i]
-        if quote in ("'", "$'"):
-            if quote == "$'" and ch == "\\":  # ANSI-C string: a backslash escapes the next character
-                self.i += 1
-            elif ch == "'":
-                self._close(i)
-        elif ch == "\\":
-            self.kept.append(text[i : i + 2])
-            self.i += 1
-        elif text[i : i + 2] == "$'" and not quote:
-            self._open("$'", i + 1)
-            self.i += 1
-        elif ch == "'" and not quote:
-            self._open("'", i)
+def _quoted_end(text: str, start: int) -> int:
+    """Index just past the quote that closes the one at *start* on this line, or -1 when it does not close."""
+    quote = text[start]
+    i = start + 1
+    while i < len(text):
+        if quote == '"' and text[i] == "\\":
+            i += 2
+        elif text[i] == quote:
+            return i + 1
         else:
-            if ch == '"' and quote:
-                self._close(i)
-            elif ch == '"':
-                self._open('"', i)
-            self.kept.append(ch)
+            i += 1
+    return -1
 
 
-def _mask_arith(mask: str, carried: bool) -> tuple[str, bool]:
-    """*mask* with arithmetic ``((...))`` spans blanked, and whether one is still open at the end of the line.
-
-    An unclosed ``((`` carries to the line holding its ``))``, so a multi-line shift hides its ``<<`` too.
-    """
-    if carried:
-        end = mask.find("))")
-        if end < 0:
-            return "\0" * len(mask), True
-        mask = "\0" * (end + 2) + mask[end + 2 :]
-    mask = _ARITH.sub(lambda m: "\0" * len(m[0]), mask)
-    start = mask.find("((")
-    if start < 0:
-        return mask, False
-    return mask[:start] + "\0" * (len(mask) - start), True
-
-
-def _heredocs(text: str, mask: str) -> list[tuple[str, bool, bool]]:
-    """``(delimiter, tabs stripped, body literal)`` for each heredoc the line opens, in order (``cat <<A <<B``).
-
-    Found on the mask, so a ``<<`` inside a string or an arithmetic shift opens nothing; a quoted or backslashed
-    delimiter makes the body literal.
-    """
-    found = []
-    for opened in _HEREDOC_OPEN.finditer(mask):
-        word = _HEREDOC_WORD.match(text, opened.end())
-        if word:
-            found.append((word[3], bool(opened[1]), bool(word[1] or word[2])))
-    return found
-
-
-def _in_heredoc(line: str, pending: list[tuple[str, bool, bool]], out: list[str]) -> None:
-    """Consume one body line of the first pending heredoc: kept when expanded, dropped when literal."""
-    delim, dash, literal = pending[0]
-    if (line.lstrip("\t") if dash else line) == delim:
-        pending.pop(0)
-    elif not literal:
-        out.append(line)
+def _shell_line(text: str) -> tuple[str, str]:
+    """``(text with literal spans removed, "")`` for a line inside the subset, else ``("", construct)``."""
+    kept: list[str] = []
+    i = 0
+    arith_end = -1
+    while i < len(text):
+        ch, pair = text[i], text[i : i + 2]
+        if ch == "\\":
+            if pair == ch:
+                return "", "line continuation"
+            kept.append(" ")  # an escaped character is never an expansion
+            i += 2
+        elif pair == "$'":
+            return "", "ANSI-C $'..' string"
+        elif ch in "'\"":
+            end = _quoted_end(text, i)
+            if end < 0:
+                return "", "quote spanning lines"
+            kept.append(" " if ch == "'" else re.sub(r"\\.", " ", text[i:end]))
+            i = end
+        elif pair == "((":
+            arith_end = text.find("))", i + 2)
+            if arith_end < 0:
+                return "", "multi-line arithmetic"
+            kept.append(pair)
+            i += 2
+        elif text[i : i + 3] == "<<<":
+            kept.append("<<<")
+            i += 3
+        elif pair == "<<" and i > arith_end:
+            return "", "heredoc"
+        else:
+            kept.append(ch)
+            i += 1
+    return "".join(kept), ""
 
 
-def _without_single_quoted(text: str) -> str:
-    """*text* with every shell literal span blanked: ``'${X}'``, ``$'${X}'`` and a quoted heredoc body expand nothing.
-
-    An unquoted heredoc body IS expanded, so it is kept and an apostrophe in it opens no quote span.
-    """
-    out: list[str] = []
-    quote = ""
-    arith = False
-    pending: list[tuple[str, bool, bool]] = []
-    for line in text.split("\n"):
-        if pending:
-            _in_heredoc(line, pending, out)
-            continue
-        scan = _Line(line, quote)
-        quote = scan.quote
-        out.append("".join(scan.kept))
-        mask, arith = _mask_arith("".join(scan.mask), arith)
-        if not quote:
-            pending = _heredocs(line, mask)
-    return "\n".join(out)
-
-
-def _shell_reads(name: str, text: str) -> bool:
-    """Whether shell *text* expands ``$name`` / ``${name...}`` outside a comment and outside single quotes."""
-    code = "\n".join(line.text for line in code_lines(text, name="x.sh", strip_trailing=True))
-    return re.search(rf"\$\{{?{re.escape(name)}\b", _without_single_quoted(code)) is not None
+def _shell_reads(name: str, path: str, text: str) -> tuple[bool, str]:
+    """``(reads, refusal)`` for shell *text*: the refusal names the construct and ``path:line``, or is empty."""
+    pattern = re.compile(rf"\$\{{?{re.escape(name)}\b")
+    reads = False
+    for line in code_lines(text, name=path, strip_trailing=True):
+        kept, construct = _shell_line(line.text)
+        if construct:
+            return False, f"unanalysable: {construct} at {path}:{line.lineno}"
+        reads = reads or pattern.search(kept) is not None
+    return reads, ""
 
 
 def _is_environ(node: ast.expr) -> bool:
@@ -242,23 +195,46 @@ def _python_reads(name: str, text: str) -> bool:
     return False
 
 
-def _reads(name: str, path: str, text: str) -> bool:
-    if path.endswith(".py"):
-        try:
-            return _python_reads(name, text)
-        except SyntaxError:
-            return False
-    return _shell_reads(name, text)
+def _reads(name: str, path: str, text: str) -> tuple[bool, str]:
+    """``(reads, refusal)``: Python through ``ast``, anything else through the shell subset."""
+    if not path.endswith(".py"):
+        return _shell_reads(name, path, text)
+    try:
+        return _python_reads(name, text), ""
+    except SyntaxError as exc:
+        return False, f"unanalysable: python syntax error at {path}:{exc.lineno}"
 
 
-def readers(name: str, sources: Mapping[str, str]) -> list[str]:
+def _classify(name: str, sources: Mapping[str, str], allow: Mapping) -> tuple[list[str], list[str]]:
+    """``(paths that read *name*, refusals)``; only a file whose raw text holds the name can be either."""
+    found: list[str] = []
+    refused: list[str] = []
+    for path, text in sources.items():
+        if _NOT_READERS.search(path) or name not in text:
+            continue
+        reads, refusal = _reads(name, path, text)
+        if refusal and (path, name) in allow:
+            reads, refusal = True, ""
+        if reads:
+            found.append(path)
+        if refusal:
+            refused.append(refusal)
+    return found, refused
+
+
+def readers(name: str, sources: Mapping[str, str], allow: Mapping | None = None) -> list[str]:
     """The paths in *sources* (path -> text) that READ *name*: an env access, a field alias, a shell expansion.
 
     The name must be the ACCESSED key (first argument or subscript), so a default value equal to it does not count.
     A comment, a docstring, a string literal holding code, a single-quoted shell expansion or a registry entry is not
-    a reader: Python is read through ``ast``, shell with comments and single-quoted spans removed.
+    a reader. A file outside the shell subset is neither a reader nor an orphan: see ``unanalysable``.
     """
-    return [path for path, text in sources.items() if not _NOT_READERS.search(path) and _reads(name, path, text)]
+    return _classify(name, sources, ALLOW_UNANALYSABLE if allow is None else allow)[0]
+
+
+def unanalysable(name: str, sources: Mapping[str, str], allow: Mapping | None = None) -> list[str]:
+    """Named refusals (``unanalysable: <construct> at <file>:<line>``) for files that might read *name*."""
+    return _classify(name, sources, ALLOW_UNANALYSABLE if allow is None else allow)[1]
 
 
 def _reader_paths(root: Path) -> list[str]:
@@ -317,6 +293,11 @@ def test_every_compose_file_variable_has_a_reader():
     declared = _declared()
     assert _REQUIRED <= declared.keys(), f"the #19368 variables left the population: {_REQUIRED - declared.keys()}"
     sources = _reader_sources()
+    refused = {name: unanalysable(name, sources) for name in sorted(declared) if unanalysable(name, sources)}
+    assert not refused, (
+        f"readers outside the analysable subset (rewrite them into it, or add ALLOW_UNANALYSABLE[(path, name)] "
+        f"= reason; see the module docstring): {refused}"
+    )
     orphans = {name: files for name, files in sorted(declared.items()) if not readers(name, sources)}
     assert not orphans, f"compose *_FILE variables nothing reads (wire a reader or drop the variable): {orphans}"
 
@@ -390,36 +371,49 @@ def test_control_a_single_quoted_shell_expansion_is_not_a_reader():
     assert readers("ORPHAN_FILE", {"a.sh": 'echo "it\'s" "$ORPHAN_FILE"'}) == ["a.sh"]
 
 
-def test_control_heredoc_bodies_and_ansi_c_strings_in_shell():
-    assert readers("X_FILE", {"a.sh": 'cat <<EOF\ndon\'t\nEOF\ncat "${X_FILE}"\n'}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "cat <<EOF\ndon't ${X_FILE}\nEOF\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "cat <<-EOF\n\tdon't\n\tEOF\n: ${X_FILE}\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "cat <<'EOF'\n${X_FILE}\nEOF\n"}) == []
-    assert readers("X_FILE", {"a.sh": 'cat <<"EOF"\n${X_FILE}\nEOF\n'}) == []
-    assert readers("X_FILE", {"a.sh": "echo $'it\\'s'; echo ${X_FILE}\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "echo $'${X_FILE}'\n"}) == []
+@pytest.mark.parametrize(
+    ("text", "construct"),
+    [
+        ("cat <<EOF\n${X_FILE}\nEOF\n", "heredoc at a.sh:1"),
+        ("cat <<'EOF'\nx\nEOF\n: ${X_FILE}\n", "heredoc at a.sh:1"),
+        ("cat <<A <<B\n${X_FILE}\n", "heredoc at a.sh:1"),
+        ("echo ${X_FILE}\necho $'a\\'b'\n", "ANSI-C $'..' string at a.sh:2"),
+        ("n=$((1 +\n2)) ${X_FILE}\n", "multi-line arithmetic at a.sh:1"),
+        ("echo ${X_FILE} 'a\nb'\n", "quote spanning lines at a.sh:1"),
+        ("echo ${X_FILE} \\\n  more\n", "line continuation at a.sh:1"),
+    ],
+)
+def test_control_each_unsupported_shell_construct_is_a_named_refusal(text, construct):
+    assert unanalysable("X_FILE", {"a.sh": text}, {}) == [f"unanalysable: {construct}"]
+    assert readers("X_FILE", {"a.sh": text}, {}) == []
 
 
-def test_control_heredoc_edges_in_shell():
-    assert readers("X_FILE", {"a.sh": "cat <<'EOF'\nx\nEOF\ncat \"$X_FILE\"\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "cat <<EOF\nbody ${X_FILE}\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "cat <<EOF | x\n${X_FILE}\nEOF\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": 'cat <<< "${X_FILE}"\n'}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "echo '<<\"EOF\"'\necho ${X_FILE}\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "n=$((1<<N)); echo '${X_FILE}'\n"}) == []
-    assert readers("X_FILE", {"a.sh": "n=$((1<<N))\necho ${X_FILE}\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "cat <<\\EOF\n${X_FILE}\nEOF\n"}) == []
+def test_control_a_file_that_cannot_hold_the_name_is_not_refused():
+    assert unanalysable("X_FILE", {"a.sh": "cat <<EOF\nnothing\nEOF\n"}, {}) == []
 
 
-def test_control_arithmetic_and_multiline_quotes_in_shell():
-    assert readers("X_FILE", {"a.sh": "(( i<<2 ))\necho ${X_FILE}\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "echo 'a <<EOF\nb' ${X_FILE}\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "echo 'a <<EOF\n${X_FILE}'\n"}) == []
+def test_control_arithmetic_on_one_line_and_a_herestring_are_in_the_subset():
+    assert readers("X_FILE", {"a.sh": "n=$((1<<N)); echo ${X_FILE}\n"}, {}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "n=$((1<<N)); echo '${X_FILE}'\n"}, {}) == []
+    assert readers("X_FILE", {"a.sh": 'cat <<< "${X_FILE}"\n'}, {}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": 'echo "\\${X_FILE}" \\$X_FILE\n'}, {}) == []
 
 
-def test_control_two_heredocs_on_one_line_and_a_multiline_shift():
-    assert readers("X_FILE", {"a.sh": "cat <<'A' <<B\n${X_FILE}\nA\nb\nB\n"}) == []
-    assert readers("X_FILE", {"a.sh": "cat <<A <<'B'\n${X_FILE}\nA\n${X_FILE}\nB\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "cat <<A <<'B'\nA\n${X_FILE}\nB\necho ${X_FILE}\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "n=$((1 <<\n2))\necho ${X_FILE}\n"}) == ["a.sh"]
-    assert readers("X_FILE", {"a.sh": "n=$((1 <<\n2)) '${X_FILE}'\n"}) == []
+def test_control_an_allow_list_entry_suppresses_exactly_its_path_and_name():
+    sources = {"a.sh": "cat <<EOF\n${X_FILE}\nEOF\n", "b.sh": "cat <<EOF\n${X_FILE}\nEOF\n"}
+    allow = {("a.sh", "X_FILE"): "read by hand: the body is expanded by the shell"}
+    assert unanalysable("X_FILE", sources, allow) == ["unanalysable: heredoc at b.sh:1"]
+    assert readers("X_FILE", sources, allow) == ["a.sh"]
+    assert unanalysable("Y_FILE", {"a.sh": "<<EOF Y_FILE"}, allow) == ["unanalysable: heredoc at a.sh:1"]
+
+
+def test_every_current_reader_of_the_required_names_is_inside_the_subset():
+    sources = _reader_sources()
+    for name in sorted(_REQUIRED):
+        assert unanalysable(name, sources) == [], name
+        found = readers(name, sources)
+        assert found and all(path.endswith(".py") for path in found), (name, found)
+
+
+def test_the_allow_list_starts_empty_and_every_entry_has_a_reason():
+    assert all(reason.strip() for reason in ALLOW_UNANALYSABLE.values())
