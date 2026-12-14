@@ -8,7 +8,7 @@ import { repoRoot } from "../registry.mjs";
 
 export const RULE_ID = "ds-theme-contract";
 export const ISSUE = "#14775";
-//: `block`: a component written against `bg-autobot-bg-card` or `text-autobot-error`
+//: `block`: a component written against `bg-autobot-bg-secondary` or `text-autobot-error`
 //: must mean the same in both apps. A name one app lacks renders nothing there and
 //: no build step says so.
 export const SEVERITY = "block";

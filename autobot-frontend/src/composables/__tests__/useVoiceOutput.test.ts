@@ -66,7 +66,7 @@ describe('useVoiceOutput — zero-voices UX (#9999)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     voicesRef.value = []
-    mockFetchVoices.mockResolvedValue(undefined)
+    mockFetchVoices.mockResolvedValue({ ok: true })
     _clock += 60_000 // jump past the notify cooldown
     vi.spyOn(Date, 'now').mockImplementation(() => _clock)
   })
@@ -135,10 +135,10 @@ describe('useVoiceOutput — concurrent voice checks (#11802)', () => {
     let resolveFetch: () => void = () => {}
     mockFetchVoices.mockImplementation(
       () =>
-        new Promise<void>((resolve) => {
+        new Promise<{ ok: true }>((resolve) => {
           resolveFetch = () => {
             voicesRef.value = [{ id: 'v1' }]
-            resolve()
+            resolve({ ok: true })
           }
         }),
     )
@@ -156,8 +156,12 @@ describe('useVoiceOutput — concurrent voice checks (#11802)', () => {
     expect(mockShowToast).not.toHaveBeenCalled()
   })
 
-  it('does not claim "no voices" when the fetch itself fails', async () => {
-    mockFetchVoices.mockRejectedValue(new Error('aborted'))
+  it('does not claim "no voices" when fetchVoices reports a failed outcome', async () => {
+    mockFetchVoices.mockResolvedValue({
+      ok: false,
+      aborted: false,
+      error: new Error('boom'),
+    })
 
     const { speak } = useVoiceOutput()
     await speak('hello', true)
