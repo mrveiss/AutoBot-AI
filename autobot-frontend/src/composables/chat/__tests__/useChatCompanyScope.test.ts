@@ -14,18 +14,23 @@ import en from '@/i18n/locales/en.json'
 const h = vi.hoisted(() => ({
   controller: { loadChatSessions: vi.fn(), switchToSession: vi.fn() },
   company: { selectedCompanyId: 'co-1', companies: [{ id: 'co-2', name: 'Beta' }], hasCompanies: true, fetchCompanies: vi.fn() },
+  user: { isAuthenticated: true },
   assign: vi.fn(),
   call: vi.fn(),
   orgId: 'co-1',
+  token: 'jwt' as string | null,
+  authed: true,
   showToast: vi.fn(),
 }))
 vi.mock('@/models/controllers', () => ({ useChatController: () => h.controller }))
 vi.mock('@/stores/useLlcCompanyStore', () => ({ useLlcCompanyStore: () => h.company }))
 vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => ({ showToast: h.showToast }) }))
 vi.mock('@/utils/ApiClient', () => ({ default: { assignChatCompany: h.assign, call: h.call } }))
+vi.mock('@/utils/fetchWithAuth', () => ({ getAuthToken: () => h.token }))
+vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => h.user }))
 vi.mock('@/utils/orgContext', () => ({ getSelectedCompanyId: () => h.orgId, orgScope: (id: string) => ({ headers: { 'X-Organization-Id': id } }) }))
 
-import { useChatCompanyScope, closeRestoredOtherCompanyChat } from '../useChatCompanyScope'
+import { useChatCompanyScope, closeRestoredOtherCompanyChat, useRestoredChatCloseOnce } from '../useChatCompanyScope'
 
 // The REAL chat store: the close on a company switch is asserted on its currentSessionId.
 const chat = (id: string, unassigned = false) => ({ id, title: id, messages: [], isActive: false, unassigned })
@@ -122,6 +127,39 @@ describe('initial load (#23167)', () => {
     release(payload)
     await pending
     expect(store.currentSessionId).toBe(h.orgId === 'co-2' ? 'other' : 'fresh')
+  })
+})
+
+describe('app init, no ChatInterface mounted (#23167)', () => {
+  const payload = { sessions: [{ id: 'same' }], unassigned: [] }
+  const init = () => mount({ setup() { useRestoredChatCloseOnce(); return () => null } })
+  beforeEach(() => { h.orgId = 'co-1'; h.token = 'jwt'; h.user = reactive({ isAuthenticated: true }); h.call.mockResolvedValue(payload) })
+
+  it('closes a restored other-company chat once authenticated', async () => {
+    const store = open('other', chat('other'))
+    init(); await flushPromises()
+    expect(store.currentSessionId).toBeNull()
+  })
+
+  it('waits for login: no fetch before, one close after', async () => {
+    h.user.isAuthenticated = false
+    const store = open('other', chat('other'))
+    init(); await flushPromises()
+    expect(h.call).not.toHaveBeenCalled()
+    h.user.isAuthenticated = true
+    await nextTick(); await flushPromises()
+    expect(store.currentSessionId).toBeNull()
+    expect(h.call).toHaveBeenCalledTimes(1)
+  })
+
+  it('does nothing without a token or without a company', async () => {
+    const store = open('other', chat('other'))
+    h.token = null
+    init(); await flushPromises()
+    h.token = 'jwt'; h.orgId = ''
+    init(); await flushPromises()
+    expect(h.call).not.toHaveBeenCalled()
+    expect(store.currentSessionId).toBe('other')
   })
 })
 

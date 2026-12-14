@@ -17,6 +17,8 @@ import { useLlcCompanyStore } from '@/stores/useLlcCompanyStore'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { chatRepository } from '@/models/repositories'
 import { getSelectedCompanyId } from '@/utils/orgContext'
+import { getAuthToken } from '@/utils/fetchWithAuth'
+import { useUserStore } from '@/stores/useUserStore'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -36,13 +38,13 @@ export function closeChatOutsideScope(
 /**
  * Initial load: drop a restored chat the company-scoped list does not hold. The list is fetched here with the
  * company named, so it is merged with the Unassigned chats (fetchChatList) and never an unscoped batch list.
- * No active company, no restored chat or a failed fetch closes nothing.
+ * No active company, no restored chat, no token or a failed fetch closes nothing.
  */
 export async function closeRestoredOtherCompanyChat(): Promise<void> {
   const store = useChatStore()
   const companyId = getSelectedCompanyId()
   const restored = store.currentSessionId
-  if (!restored || !companyId) return
+  if (!restored || !companyId || !getAuthToken()) return // before login there is nothing to fetch or close
   try {
     const ids = new Set((await chatRepository.getChatList(companyId)).map((s) => s.id))
     // The user may have opened another chat or switched company while the list was in flight: leave that alone.
@@ -51,6 +53,21 @@ export async function closeRestoredOtherCompanyChat(): Promise<void> {
   } catch (error) {
     logger.warn('Could not list the company chats; the restored chat stays open:', error)
   }
+}
+
+/**
+ * Run the restored-chat close once per app load, for every route (#23167): App.vue calls this, and it is mounted on
+ * routes that never mount ChatInterface (e.g. the Company OS CEO chat). It waits for authentication, so no
+ * request goes out before login.
+ */
+export function useRestoredChatCloseOnce(): void {
+  const user = useUserStore()
+  let done = false
+  watch(() => user.isAuthenticated, (ok) => {
+    if (!ok || done) return
+    done = true
+    void closeRestoredOtherCompanyChat()
+  }, { immediate: true })
 }
 
 export function useChatCompanyScope() {
