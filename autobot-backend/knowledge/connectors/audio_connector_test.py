@@ -31,6 +31,7 @@ if _BACKEND_DIR not in sys.path:
     sys.path.insert(0, _BACKEND_DIR)
 
 from knowledge.connectors.audio_connector import (
+    _PINNED_WHISPER_SIZE,
     AudioConnector,
     _is_youtube_url,
     _source_id_for,
@@ -51,7 +52,8 @@ def _make_config(sources=None, **extra):
         name="test_audio",
         config={
             "sources": sources or [],
-            "whisper_model": "tiny",
+            # The pinned size: any other selection skips the pipeline and runs CPU Whisper with it.
+            "whisper_model": _PINNED_WHISPER_SIZE,
             "language": "en",
             **extra,
         },
@@ -244,7 +246,7 @@ async def test_fetch_content_falls_back_to_cpu_whisper():
             result = await connector.fetch_content(source_id)
 
         pipeline.assert_awaited_once_with(audio_path=tmp_path, language="en", timeout=connector._npu_timeout)
-        cpu.assert_called_once_with(audio_path=tmp_path, model_name="tiny", language="en")
+        cpu.assert_called_once_with(audio_path=tmp_path, model_name=_PINNED_WHISPER_SIZE, language="en")
         assert result is not None
         assert result.content == "CPU fallback transcript"
     finally:
