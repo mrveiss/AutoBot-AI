@@ -39,9 +39,11 @@ from llm_shared.models import LLMRequest
 from llm_shared.structured_output import StructuredOutputMode
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import resolve_llm_api_key
 
 from .openai_compatible import OpenAICompatibleProvider
 from .reasoning_effort import map_effort_to_provider_params
+from .rotating_client import KeyRotatingClientMixin
 
 _OPENAI_MODELS = [
     OPENAI_GPT4O,
@@ -54,7 +56,7 @@ _OPENAI_MODELS = [
 ]
 
 
-class OpenAIProvider(OpenAICompatibleProvider):
+class OpenAIProvider(KeyRotatingClientMixin, OpenAICompatibleProvider):
     """
     OpenAI provider implementation.
 
@@ -74,6 +76,10 @@ class OpenAIProvider(OpenAICompatibleProvider):
     def _resolve_api_key(self) -> str | None:
         """Resolve API key from settings, then the vault seam (vault first; env as a logged fallback, #15276).
 
+        Resolved on every call, never memoized, so a rotation in ``/secrets`` reaches the next request
+        (the client is rebuilt by :class:`KeyRotatingClientMixin`, #22628). A caller ``base_url`` or
+        run-scoped credentials close the vault fallback: the system key never goes to their endpoint.
+
         Exactly two tiers -- no third bare-config retry. A prior revision of this
         method carried a second ``config.openai_api_key`` read behind a fresh
         ``ssot_config`` import (nested-submodel access, ``_ssot_config.llm.openai_api_key``),
@@ -83,10 +89,7 @@ class OpenAIProvider(OpenAICompatibleProvider):
         not fire; removed rather than kept as a decoration (#15276, the same class of
         find #15269 made for ``voice_processing/realtime/openai_provider.py``).
         """
-        if self._api_key:
-            return self._api_key
-        self._api_key = self._get_setting("api_key") or resolve_provider_key("OPENAI_API_KEY", config.openai_api_key)
-        return self._api_key
+        return resolve_llm_api_key(self.settings, lambda: resolve_provider_key("OPENAI_API_KEY", config.openai_api_key))
 
     def _resolve_base_url(self) -> str | None:
         """Optional base URL override (Azure/OpenAI-compatible gateways)."""
