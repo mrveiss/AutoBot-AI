@@ -67,9 +67,19 @@ class SearXNGSearchProvider(WebSearchProvider):
     def _credential(self, name: str, env_var: str, config_attr: str) -> str:
         """The caller's value, or for the system endpoint the vault's current value over it."""
         explicit = self._explicit[name]
-        if not self._system_endpoint:
+        if not self._is_system_endpoint():
             return explicit
         return resolve_vault_bound(env_var, config_attr, explicit, explicit_wins=False)
+
+    def _is_system_endpoint(self) -> bool:
+        """Flagged AND still the configured system URL (re-read each time, as the registry resolves it).
+
+        A vault refusal reads as "not the system endpoint": the vault credentials are never sent on doubt.
+        """
+        if not (self._system_endpoint and self.instance_url):
+            return False
+        system_url = resolve_vault_bound("SEARXNG_INSTANCE_URL", "searxng_instance_url", explicit_wins=False)
+        return system_url.rstrip("/") == self.instance_url
 
     @property
     def basic_auth_user(self) -> str:

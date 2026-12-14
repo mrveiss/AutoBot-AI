@@ -112,6 +112,7 @@ def test_a_vault_rotation_is_used_by_the_next_call(monkeypatch) -> None:
     from agent_loop.search.brave_provider import BraveSearchProvider
     from agent_loop.search.searxng_provider import SearXNGSearchProvider
 
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_INSTANCE_URL", "https://s.example")
     brave = BraveSearchProvider(settings={"api_key": "explicit"})
     searx = SearXNGSearchProvider(
         settings={"instance_url": "https://s.example", "token": "explicit", "system_endpoint": True}
