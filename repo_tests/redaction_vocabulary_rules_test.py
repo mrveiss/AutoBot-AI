@@ -35,6 +35,14 @@ _EXACT_ONLY_HEADERS: Dict[str, str] = {
     "x-ms-client-request-id": "an Azure request-correlation id sent with credentials, dropped as a precaution",
 }
 
+_PLANTED_COMPATIBLE_HEADERS = """
+_EXACT = ["authorization"]
+"""
+
+_PLANTED_INCOMPATIBLE_HEADERS = """
+_EXACT = ["authorization", "content-type"]
+"""
+
 _PLANTED_EXPORT_LIST = """
 __all__ = ["load_user_provider_credentials", "inject_user_credentials", "inject_runtime_credentials"]
 """
@@ -49,6 +57,26 @@ def _header_cases():
         tree = ast.parse((REPO_ROOT / rel).read_text(encoding="utf-8"))
         for header in sorted(string_collection_assigned_to(tree, name)):
             yield pytest.param(rel, header, id=f"{rel.rsplit('/', 1)[-1]}:{header}")
+
+
+def _incompatible_headers(source: str, name: str) -> list:
+    """Headers a planted list carries that neither the matcher nor ``_EXACT_ONLY_HEADERS`` accounts for."""
+    found = string_collection_assigned_to(ast.parse(source), name)
+    return sorted(h for h in found if h not in _EXACT_ONLY_HEADERS and not is_credential_field(h, MatchPolicy.BROAD))
+
+
+def test_a_list_of_credential_headers_is_compatible() -> None:
+    assert _incompatible_headers(_PLANTED_COMPATIBLE_HEADERS, "_EXACT") == []
+
+
+def test_a_list_with_a_non_credential_header_is_incompatible() -> None:
+    assert _incompatible_headers(_PLANTED_INCOMPATIBLE_HEADERS, "_EXACT") == ["content-type"]
+
+
+def test_every_exact_only_header_is_listed_by_an_exact_list() -> None:
+    """A stale exemption (a header no list carries any more) is dead weight that hides drift."""
+    discovered = {param.values[1] for param in _header_cases()}
+    assert not set(_EXACT_ONLY_HEADERS) - discovered, "stale _EXACT_ONLY_HEADERS entries: drop them"
 
 
 @pytest.mark.parametrize("rel,header", list(_header_cases()))

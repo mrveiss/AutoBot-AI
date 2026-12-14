@@ -233,7 +233,7 @@ and given a verdict; the table lives with its reasons in `_VOCABULARY_BASELINE` 
 | verdict | count | modules |
 |---|---|---|
 | (a) fork, migrated to `BROAD` | 1 | `llc/services/template.py` (secret-path warning) |
-| (a) fork, migrated to a named policy | 2 | `config/async_ops.py` (mask before the Redis cache) calls `is_credential_field(key, MatchPolicy.CONFIG_VALUE)`; `services/audit_logger.py` (drop keys from audit details) calls `MatchPolicy.AUDIT_DETAIL` (#22423 and #22385 landed). `BROAD` was rejected for both: it masks `ssl_cert_path`/`seed` in a cache that is read back as the config, and drops `auth_method`/`keyword` from audit details |
+| (a) fork, migrated to a named policy | 2 | `config/async_ops.py` (mask before the Redis cache) calls `is_credential_entry(key, value, MatchPolicy.CONFIG_VALUE)`; `services/audit_logger.py` (drop keys from audit details) calls `is_credential_entry(k, v, MatchPolicy.AUDIT_DETAIL)` (#22423 and #22385 landed). `BROAD` was rejected for both: it masks `ssl_cert_path`/`seed` in a cache that is read back as the config, and drops `auth_method`/`keyword` from audit details |
 | (b) not a credential-name list | 14 named, plus `run_credential_loader` | header deny-lists (`http_client_mcp`, `idempotency_middleware`, `ssrf_guard`: exact headers to refuse, hash or drop, where a pattern would over-strip), env-var lists (`provider_key_vault`, the subscription adapter), `field_encryption` (a closed at-rest field set), `log_forwarding` and `memory_graph/secrets` (UI schema and enum), `costs` (token counts), `search_quality`, the two code analysers, `security_risk_judge`, threat-detection `types`, and `run_credential_loader` (an `__all__` list, excluded by rule) |
 | (c) other layer's redactor | 0 | none |
 

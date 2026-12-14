@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Literal
 
 from autobot_shared.audit_actions import canonical_action
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.secret_redaction import MatchPolicy, is_credential_field
+from autobot_shared.secret_redaction import MatchPolicy, is_credential_entry
 from autobot_shared.ssot_config import config
 from constants.network_constants import NetworkConstants
 from services.audit import audit as canonical
@@ -122,7 +122,7 @@ class AuditEntry:
         """Drop sensitive keys from ``details`` (OWASP: never log secrets)."""
         if self.details:
             self.details = {
-                k: v for k, v in self.details.items() if not is_credential_field(k, MatchPolicy.AUDIT_DETAIL)
+                k: v for k, v in self.details.items() if not is_credential_entry(k, v, MatchPolicy.AUDIT_DETAIL)
             }
         return self
 

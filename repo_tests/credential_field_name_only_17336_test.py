@@ -13,7 +13,7 @@ The detector reads the syntax tree: ANY reference to `is_credential_field` -- a 
 name passed to `filter`/`partial`/`getattr`, an assignment to an alias, or an aliased import. The guard is an explicit allowlist of the value-free sites with a
 reason each, so a NEW call anywhere fails until someone has reviewed which question it is asking.
 Zero production sites exist today -- including inside `secret_redaction.py` itself, which is
-held to an allowlist of 0 like everyone else; the two below are tests of the name-only classification.
+held to an allowlist of 0 like everyone else; the three below are tests of the name-only classification.
 """
 
 from __future__ import annotations
@@ -51,8 +51,12 @@ SCAN_ROOTS = (
 #: path -> (number of sites, why a name-only classification is right there). Value-free only.
 _VALUE_FREE: dict[str, tuple[int, str]] = {
     "autobot_shared/secret_redaction_policy_17336_test.py": (
-        20,
+        22,
         "tests the name-only API itself over field names; no value exists",
+    ),
+    "repo_tests/redaction_vocabulary_rules_test.py": (
+        3,
+        "classifies HEADER NAMES of exact lists (and planted lists); a header name has no value",
     ),
     "autobot_shared/tests/test_config_repr_redaction_13325.py": (
         3,
