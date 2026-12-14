@@ -5492,6 +5492,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge_base/connector_credentials/vault-import-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_connector_vault_import_api_knowledge_base_connector_credentials_vault_import_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge_base/connector_types": {
         parameters: {
             query?: never;
@@ -20958,22 +20974,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["execute_workflow_api_workflow_execute_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workflow/workflow/{workflow_id}/pending_approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_pending_approvals_api_workflow_workflow__workflow_id__pending_approvals_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -47513,6 +47513,17 @@ export interface components {
             /** Connector Id */
             connector_id: string;
             config: components["schemas"]["ConnectorConfigDict"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** ConnectorVaultImportResponse */
+        ConnectorVaultImportResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
         } & {
             [key: string]: unknown;
         };
@@ -92606,6 +92617,25 @@ export interface operations {
             };
         };
     };
+    propose_connector_vault_import_api_knowledge_base_connector_credentials_vault_import_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorVaultImportResponse"];
+                };
+            };
+        };
+    };
     list_connector_types_api_knowledge_base_connector_types_get: {
         parameters: {
             query?: never;
@@ -121015,35 +121045,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowExecutionResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_pending_approvals_api_workflow_workflow__workflow_id__pending_approvals_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workflow_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowPendingApprovalsResponse"];
                 };
             };
             422: {

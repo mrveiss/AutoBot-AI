@@ -70,13 +70,12 @@ class _SlackHook:
     """Active hook backed by SlackNotificationIntegration."""
 
     def __init__(self, token: str, notifications_channel: str, approvals_channel: str) -> None:
-        from integrations.base import IntegrationConfig
         from integrations.slack_integration import SlackNotificationIntegration
+        from integrations.vault_bound_config import VaultBoundIntegrationConfig
 
-        config = IntegrationConfig(
-            name="agent-loop-slack",
-            provider="slack",
-            token=token,
+        # The token is re-resolved from the vault on every call, so a rotation applies at once (#22628).
+        config = VaultBoundIntegrationConfig.for_token(
+            "SLACK_BOT_TOKEN", token, name="agent-loop-slack", provider="slack"
         )
         self._integration = SlackNotificationIntegration(config)
         self._notifications_channel = notifications_channel

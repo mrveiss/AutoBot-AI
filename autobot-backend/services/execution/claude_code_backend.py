@@ -238,18 +238,16 @@ class ClaudeCodeBackend(ExecutionBackend):
         self._mcp_host, self._mcp_port = mcp_host, mcp_port
         self._mcp_token = mcp_token or config.mcp_token
         self._use_sdk = use_sdk and _SDK_AVAILABLE
-        self._api_key: Optional[str] = None
 
     # ------------------------------------------------------------------
     # Provider availability
     # ------------------------------------------------------------------
 
     def _resolve_api_key(self) -> Optional[str]:
-        if not self._api_key:
-            from services.provider_key_vault import resolve_provider_key
+        """The vault's current ``ANTHROPIC_API_KEY`` on every call, so a rotation applies at once (#22628)."""
+        from services.vault_bound_key import resolve_vault_bound
 
-            self._api_key = resolve_provider_key("ANTHROPIC_API_KEY", config.anthropic_api_key) or None
-        return self._api_key
+        return resolve_vault_bound("ANTHROPIC_API_KEY", "anthropic_api_key") or None
 
     def _feature_flag_enabled(self) -> bool:
         return os.environ.get(_ENV_FLAG, "").lower() in ("1", "true", "yes")

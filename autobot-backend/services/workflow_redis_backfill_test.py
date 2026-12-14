@@ -216,3 +216,29 @@ async def test_checkpoint_hash_under_the_prefix_is_skipped_not_fetched(
         row = result.scalar_one()
     assert row.name == "deploy the app"
     assert row.definition["goal"] == "deploy the app"
+
+
+@pytest.mark.asyncio
+async def test_a_workflow_automation_state_key_is_not_counted_as_legacy(session_factory) -> None:  # noqa: ANN001
+    """``autobot:workflow:state:{id}`` is a live workflow_automation JSON string: never counted or copied (#23002)."""
+    _require_fakeredis()
+    import services.workflow_redis_backfill as mod
+
+    server = fakeredis.FakeServer()
+    await _seed_redis_workflow(server, "wf-1", goal="deploy the app")
+    seeder = fakeredis_async.FakeRedis(server=server, decode_responses=True)
+    state_key = "autobot:workflow:state:wf-live"
+    await seeder.set(state_key, json.dumps({"workflow_id": "wf-live", "phase": "running"}))
+    await seeder.aclose()
+
+    async def _fake_client(*_args, **_kwargs):
+        return fakeredis_async.FakeRedis(server=server, decode_responses=True)
+
+    async with session_factory() as session:
+        with _inject_globals(mod.backfill, get_async_redis_client=_fake_client):
+            report = await mod.backfill(session=session, dry_run=True)
+
+    assert report.skipped_other_namespace == [state_key]
+    assert "wf-live" not in report.migrated
+    assert report.unparseable == []
+    assert report.scanned == 2
