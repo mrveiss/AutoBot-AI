@@ -13,6 +13,28 @@ from __future__ import annotations
 
 #: Speech-to-text, loaded by ``autobot-backend/media/audio/pipeline.py``.
 SPEECH_TO_TEXT_MODEL = "openai/whisper-base"
+#: The Whisper size that model is (``openai/whisper-base`` -> ``base``): the default size every caller offers (#18477).
+SPEECH_TO_TEXT_SIZE = SPEECH_TO_TEXT_MODEL.rsplit("whisper-", 1)[-1]
+#: Every model name openai-whisper's ``load_model`` resolves by name (``whisper.available_models()``). A configured
+#: size outside this set is refused: ``load_model`` would otherwise treat the string as a checkpoint path (#18477).
+WHISPER_MODEL_SIZES: frozenset[str] = frozenset(
+    {
+        "tiny.en",
+        "tiny",
+        "base.en",
+        "base",
+        "small.en",
+        "small",
+        "medium.en",
+        "medium",
+        "large-v1",
+        "large-v2",
+        "large-v3",
+        "large",
+        "large-v3-turbo",
+        "turbo",
+    }
+)
 #: Code embeddings, loaded by ``autobot-backend/code_embedding_generator.py``.
 CODE_EMBEDDING_MODEL = "microsoft/codebert-base"
 
