@@ -191,15 +191,15 @@ async def session_in_company(manager, session_id: str, scope: ActiveCompany) -> 
 async def creation_company_metadata(request: Request, client_metadata: dict | None, user: dict | None) -> dict:
     """``{"company_id": ...}`` a new session is stamped with, or ``{}`` for an Unassigned one.
 
-    A new chat belongs to the active company. A client that names one itself (the Company OS CEO chat) must name the
-    active company, or a company it may act in when it names none; any other is the canonical 403. With no active
-    company the chat is created Unassigned, not refused: a fresh install, the CLI and an API caller have no company
-    to name, and the owner decision is that an untagged chat waits in Unassigned for a person to assign it.
+    A chat belongs to a company only when the client names that company itself (the Company OS CEO chat). The
+    active company alone never tags one (#23167, owner decision: a /chat chat is personal, never a company), so a
+    chat created with no named company is Unassigned whatever header the request carries. A named company must be
+    the active company, or one the caller may act in when none is active; any other is the canonical 403.
     """
-    scope = await resolve_company_scope(request, user)
     named = parse_uuid((client_metadata or {}).get("company_id"))
     if named is None:
-        return {"company_id": scope.active} if scope.active else {}
+        return {}
+    scope = await resolve_company_scope(request, user)
     if scope.active is not None and str(named) != scope.active:
         raise fixed_refusal(403)
     if scope.active is None and not (user and await may_act_in_company(named, user)):
