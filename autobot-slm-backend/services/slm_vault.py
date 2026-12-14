@@ -109,12 +109,21 @@ def refusal_http(exc: SlmVaultError) -> HTTPException:
 
 
 EARLIER_COPY_DETAIL = "an earlier copy of the secret could not be removed; retry"
+EARLIER_COPY_UNREACHABLE_DETAIL = (
+    "the provider has a copy in the main vault that this node cannot reach without backend credentials; "
+    "configure them and retry"
+)
+
+
+class EarlierCopyUnreachable(VaultClientError):
+    """A recorded main-backend copy exists but this node holds no backend credentials to remove it."""
 
 
 def earlier_copy_refusal(exc: VaultClientError) -> HTTPException:
     """Log (type only) and return the 503 a delete raises when the main backend's earlier copy stays readable."""
     logger.error("Secret delete refused: an earlier copy could not be removed (%s)", type(exc).__name__)
-    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=EARLIER_COPY_DETAIL)
+    detail = EARLIER_COPY_UNREACHABLE_DETAIL if isinstance(exc, EarlierCopyUnreachable) else EARLIER_COPY_DETAIL
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
 
 
 def root_key_usable() -> bool:

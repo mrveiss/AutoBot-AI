@@ -160,7 +160,7 @@ class TestStoreProviderApiKey:
 
         assert slm.names() == [_NAME]
         assert "sk-abc" not in repr(slm.rows[_NAME].sealed_value) + repr(slm.rows[_NAME].wrapped_dek)
-        assert "api_key" not in result and "api_key_vault_id" not in result
+        assert "api_key" not in result and "api_key_vault_id" in result  # kept: a later delete removes that copy
         assert result["api_key_ref"] == _NAME
         assert [(e["resource"], e["actor"], e["operation"]) for e in slm.audit] == [(_NAME, "admin-1", "set")]
 
@@ -422,12 +422,13 @@ class TestMergeProviderSecret:
 
 class TestReviewEdgeCases:
     @pytest.mark.asyncio
-    async def test_a_new_key_drops_the_reference_to_the_earlier_main_vault_copy(self, slm):
-        """Kept, the old id would point a fallback read at a superseded copy."""
-        stored = {"name": "openai", "api_key_vault_id": str(uuid.uuid4()), "api_key_ref": _NAME}
+    async def test_a_new_key_keeps_the_earlier_copys_id_so_a_later_delete_removes_it(self, slm):
+        """Reads stay SLM-first, so the kept id is cleanup metadata only (#22650 review)."""
+        copy_id = str(uuid.uuid4())
+        stored = {"name": "openai", "api_key_vault_id": copy_id, "api_key_ref": _NAME}
 
         merged = await _llm_sec.merge_provider_secret("openai", {"name": "openai", "api_key": _NEW_KEY}, stored)
 
-        assert "api_key_vault_id" not in merged and "api_key" not in merged
+        assert merged["api_key_vault_id"] == copy_id and "api_key" not in merged
         assert merged["api_key_ref"] == _NAME
         assert slm.names() == [_NAME]

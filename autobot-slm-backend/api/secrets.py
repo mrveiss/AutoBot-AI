@@ -181,18 +181,10 @@ async def _store(
 
     *create_only* (a create) never replaces an entry a concurrent create wrote after the caller's check: 409.
     """
+    fields = {"category": category, "description": description, "create_only": create_only}
     try:
-        await slm_vault.set_secret(
-            db,
-            key,
-            value,
-            secret_type=SECRET_TYPE,
-            actor=actor,
-            category=category,
-            description=description,
-            create_only=create_only,
-        )
-    except slm_vault.SlmVaultEntryExists as exc:
+        await slm_vault.set_secret(db, key, value, secret_type=SECRET_TYPE, actor=actor, **fields)
+    except (slm_vault.SlmVaultEntryExists, slm_vault.SlmVaultConflict) as exc:  # a concurrent create won
         await db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Secret '{key}' already exists") from exc
     except slm_vault.SlmVaultError as exc:

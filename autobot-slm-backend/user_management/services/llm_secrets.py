@@ -174,7 +174,7 @@ async def delete_provider_legacy_copy(
     copy_id = vault_client.copy_id_or_none(provider_dict.get(_VAULT_ID_KEY), label=f"provider={provider_name}")
     if copy_id:
         if not vault_client.is_configured():  # a recorded copy that cannot be reached must not be dropped silently
-            raise vault_client.VaultClientError("the earlier backend copy cannot be removed: no backend credentials")
+            raise slm_vault.EarlierCopyUnreachable("a recorded backend copy cannot be removed: no credentials")
         legacy_removed = await vault_client.delete_backend_copy(copy_id) or legacy_removed
     if legacy_removed and not vault_row_removed:  # only an earlier copy went: the vault wrote no entry
         who = actor or slm_vault.SERVICE_ACTOR

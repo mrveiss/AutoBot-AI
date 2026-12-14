@@ -402,3 +402,18 @@ def test_a_legacy_only_key_deleted_mid_request_is_a_404_not_a_500(vault_routes, 
 
     assert [c.args for c in lookup.await_args_list][:2] == [(db, _KEY), (db, _KEY)]  # both lookups name the key
     assert gone.value.status_code == 404 and db.commits == 0
+
+
+@pytest.mark.parametrize("raised", ["SlmVaultEntryExists", "SlmVaultConflict"])
+def test_a_create_that_loses_a_concurrent_race_is_a_409_and_rolled_back(vault_routes, monkeypatch, raised):
+    from fastapi import HTTPException
+
+    race = AsyncMock(side_effect=getattr(vault_routes.module, raised)("a concurrent create won"))
+    monkeypatch.setattr(vault_routes.module, "set_secret", race)
+    db = FakeAsyncSession()
+
+    with pytest.raises(HTTPException) as refused:
+        _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="v-0123456789"), db, _ADMIN))
+
+    assert refused.value.status_code == 409 and db.commits == 0 and db.rollbacks >= 1
+    assert race.await_args.kwargs["create_only"] is True

@@ -89,7 +89,8 @@ class SSOSecretsManager:
     lives in the main SLM database: every vault read, write and delete opens its own short session there, committed
     on exit. The two databases cannot share a transaction, so a save writes the vault entries FIRST and the caller
     commits the provider row after; a provider commit that then fails leaves entries no provider references, which
-    the retry rotates in place (idempotent) and the provider delete removes.
+    the retry rotates in place (idempotent) and the provider delete removes. Likewise a failed provider save can
+    leave a ROTATED vault value without its provider update; a retry rewrites it in place.
     """
 
     def __init__(self, session: AsyncSession) -> None:

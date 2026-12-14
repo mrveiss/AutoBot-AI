@@ -59,6 +59,8 @@ def _is_read(name: str, rel: str, text: str) -> bool:
     """A real read: a word-bounded access in Python, or the variable/key used in an Ansible role or template.
 
     A comment is no read, and a YAML line that only assigns the name (``name: "10m"``) is a declaration, not a use.
+    Accepted under-detection: a ``#`` inside a string on the same line hides the rest of that line, and a
+    self-referencing ``name: "{{ name }}"`` counts as a declaration.
     """
     n = re.escape(name)
     text = re.sub(r"\{#.*?#\}", "", text, flags=re.S)  # a Jinja comment
