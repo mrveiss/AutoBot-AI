@@ -1,0 +1,37 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# The green stack run that already verified a push's tree (#22979). One lookup, used by release-eligible.yml: no CI runs
+# on a push to main, so the stack run that tested the tree is the only verification, and it is what makes the pushed
+# SHA releasable. See find_verified_run.sh.
+name: Verified tree
+description: Name the green stack run whose tree equals this push to main, or nothing (not releasable).
+
+inputs:
+  token:
+    description: The workflow GITHUB_TOKEN with actions read. No other credential.
+    required: true
+
+outputs:
+  source-run:
+    description: Id of the green ci.yml stack run that verified this tree; empty when none did (not releasable).
+    value: ${{ steps.find.outputs.source-run }}
+
+  match:
+    description: "tip (the run tested exactly this tree) or intermediate (a mid-landing commit it never tested alone)."
+    value: ${{ steps.find.outputs.match }}
+
+runs:
+  using: composite
+  steps:
+    # #22975: the self-hosted runners have no gh; a no-op on hosted
+    - uses: ./.github/actions/setup-gh
+    - id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        EVENT_NAME: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        SHA: ${{ github.sha }}
+        REPO: ${{ github.repository }}
+      run: bash "${{ github.action_path }}/find_verified_run.sh"

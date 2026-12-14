@@ -36,6 +36,7 @@ from urllib.parse import urljoin, urlparse
 import aiohttp
 import aiohttp.abc
 
+from autobot_shared.http_egress_guard import external_apis_disabled
 from autobot_shared.url_safety import resolve_safe_ip_async
 
 
@@ -54,8 +55,13 @@ async def resolve_safe_ip(host: str) -> str:
     ------
     SSRFError
         If the hostname resolves to a private, loopback, link-local,
-        multicast, reserved, or unspecified address, or if DNS fails.
+        multicast, reserved, or unspecified address, or if DNS fails; or, with
+        ``AUTOBOT_DISABLE_EXTERNAL_APIS`` on (#19822), always: this guard only ever
+        connects to a public address, so every guarded fetch is external. It runs
+        per hop (:func:`pinned_connector`), so a redirect is refused too.
     """
+    if external_apis_disabled():
+        raise SSRFError(f"Refusing outbound request to external host {host!r}: AUTOBOT_DISABLE_EXTERNAL_APIS is on.")
     try:
         return await resolve_safe_ip_async(host)
     except ValueError as exc:

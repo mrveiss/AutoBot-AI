@@ -77,17 +77,12 @@ logger = logging.getLogger(__name__)
 # the canonical git-env scrub is importable when this runs as a bare hook.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from autobot_shared.paths import project_root as repo_root  # noqa: E402, F401  # read via GUARD (live namespace)
-from tools.lint._file_size_guard import (  # noqa: E402, F401  # names read via GUARD (live namespace)
+from tools.lint._file_size_guard import (  # noqa: E402
     FileSizeGuard,
-    count_lines,
     git_tracked,
     load_growth_allowance,
     load_known_large,
-    normalise,
-    unmeasured,
 )
-from tools.lint._scan_helpers import configure_logging  # noqa: E402
 
 MAX_LINES = 600
 
@@ -143,25 +138,12 @@ GUARD = FileSizeGuard(
     tracked_name="tracked_python_files",
     summary="python-file-size ceilings: %d files scanned, %d grandfathered, all live and at size.",
 )
-_grandfathered_verdict = GUARD.grandfathered_verdict
-verdict = GUARD.verdict
-_vanished_entry_problem = GUARD.vanished_entry_problem
-_report_unmeasured = GUARD.report_unmeasured
-_scan_tracked_files = GUARD.scan_tracked_files
-audit_ceilings = GUARD.audit_ceilings
-_reach_breach_problem = GUARD.reach_breach_problem
-run_audit = GUARD.run_audit
+GUARD.export()
 
 
 def main(argv: list[str]) -> int:
     """Entry point: ``--audit-ceilings`` anywhere in *argv*, else rule on each path as given."""
-    configure_logging(logger)
-    if "--repin-ceilings" in argv:
-        return GUARD.repin_ceilings()
-    if "--audit-ceilings" in argv:
-        return run_audit()
-    findings = [GUARD.rule_on(normalise(arg), pathlib.Path(arg)) for arg in argv]
-    return GUARD.emit([message for message in findings if message is not None])
+    return GUARD.run_plain(argv)
 
 
 if __name__ == "__main__":
