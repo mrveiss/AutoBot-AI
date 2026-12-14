@@ -295,6 +295,10 @@ async def test_gate_failure_loads_nothing_then_retries_without_a_restart(store, 
     await manager.shutdown()
 
 
+async def _no_audit() -> None:
+    """The baseline claim's audit hook; this test asserts the gate, not the audit row."""
+
+
 def _ship(base, shipped):
     (base / "core-plugins.manifest.json").write_text(json.dumps(shipped), encoding="utf-8")
 
@@ -310,7 +314,7 @@ async def test_a_stray_under_the_core_root_is_not_bundled(store, audit, plugin_r
     _add_plugin(core, names, "gate_stray")
     _ship(base, ["gate_shipped"])
     await store.touch_start()
-    await store.write_baseline([], None)  # an installed base: no first-start grandfathering of the stray
+    assert await store.write_baseline([], _no_audit)  # an installed base: no first-start grandfathering
     manager = PluginManager([core], enable_gate=peg.DatabaseEnableGate(store, core_roots=[core]))
     await manager.startup()
     assert await store.enabled_names() == {"gate_shipped"}
