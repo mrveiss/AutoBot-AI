@@ -34,7 +34,12 @@ BUG_PREDICTOR_CACHE_SIZE = env_int_clamped("AUTOBOT_BUG_PREDICTOR_CACHE_SIZE", 8
 HIGH_RISK_THRESHOLD = 70
 CRITICAL_RISK_THRESHOLD = 85
 
+# Programming and contract errors (a predictor whose result lacks a field the scan reads) are bugs, not
+# per-file failures: they propagate so the scan fails loudly instead of reading as a clean [] (#22142).
+CONTRACT_ERRORS = (AttributeError, TypeError, NameError)
+
 _cache: "OrderedDict[str, Any]" = OrderedDict()
+_failed_files: Dict[str, int] = {}
 _cache_lock = threading.Lock()
 
 
@@ -71,6 +76,19 @@ def begin_scan(scan_root: Path) -> None:
     """Forget `scan_root`'s cached predictor or rejection so this scan re-validates it."""
     with _cache_lock:
         _cache.pop(_cache_key(scan_root), None)
+        _failed_files.pop(_cache_key(scan_root), None)
+
+
+def failed_file_count(scan_root: Path) -> int:
+    """Files of this scan whose bug prediction failed (I/O, parse, git), so an empty result is not read as clean."""
+    with _cache_lock:
+        return _failed_files.get(_cache_key(scan_root), 0)
+
+
+def _count_failure(scan_root: Path) -> None:
+    with _cache_lock:
+        key = _cache_key(scan_root)
+        _failed_files[key] = _failed_files.get(key, 0) + 1
 
 
 def predictor_for_root(scan_root: Path, factory: Callable[[str], Any]) -> Optional[Any]:
@@ -113,7 +131,11 @@ def run_bug_prediction(file_path: str, scan_root: Optional[Path], factory: Calla
         return []
     try:
         problem = _problem_from(predictor.analyze_file(file_path))
-    except Exception as e:
-        logger.warning("Bug prediction failed for %s under source root %s: %s", file_path, scan_root, e)
+    except CONTRACT_ERRORS:
+        logger.exception("Bug prediction contract error for %s under source root %s", file_path, scan_root)
+        raise
+    except Exception:
+        _count_failure(scan_root)
+        logger.exception("Bug prediction failed for %s under source root %s", file_path, scan_root)
         return []
     return [problem] if problem else []

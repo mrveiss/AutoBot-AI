@@ -40,6 +40,7 @@ from constants.path_constants import PATH
 from type_defs.common import Metadata
 
 from .bug_prediction_scope import begin_scan as _begin_bug_prediction_scan
+from .bug_prediction_scope import failed_file_count as _bug_prediction_failed_files
 from .chromadb_storage import _recreate_chromadb_collection  # noqa: F401
 from .chromadb_storage import (
     CHROMADB_BATCH_SIZE,
@@ -294,7 +295,9 @@ async def _scan_and_process(
         source_id=source_id,
     )
 
-    return _finish_scan(analysis_results, files_processed, files_skipped)
+    result = _finish_scan(analysis_results, files_processed, files_skipped)
+    result["stats"]["bug_prediction_failed_files"] = _bug_prediction_failed_files(root_path_obj)
+    return result
 
 
 async def scan_codebase(

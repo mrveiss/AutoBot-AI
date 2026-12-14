@@ -4,35 +4,14 @@
 # Author: mrveiss
 """Scan-time bug prediction is scoped to each source's own repository (#22133)."""
 
-import importlib.util
 import logging
-import sys
 from pathlib import Path
 
 import pytest
 
 from api.codebase_analytics import bug_prediction_scope as scope
 from autobot_shared.isolated_git import make_repo
-
-
-def _real_bug_predictor():
-    """The real `code_intelligence.bug_predictor`: the backend conftest stubs it with a MagicMock for api tests.
-
-    Same private name as `bug_predictor_source_scoping_test.py`, so one real copy serves both.
-    """
-    name = "_real_bug_predictor_12384"
-    if name not in sys.modules:
-        path = Path(__file__).resolve().parents[2] / "code_intelligence" / "bug_predictor.py"
-        spec = importlib.util.spec_from_file_location(name, path)
-        module = importlib.util.module_from_spec(spec)
-        module.__package__ = "code_intelligence"
-        sys.modules[name] = module
-        try:
-            spec.loader.exec_module(module)
-        except Exception:
-            sys.modules.pop(name, None)
-            raise
-    return sys.modules[name]
+from tests._real_bug_predictor import load_real_bug_predictor
 
 
 @pytest.fixture(autouse=True)
@@ -55,7 +34,7 @@ class _Predictor:
         self.root = root
 
     def analyze_file(self, file_path: str):
-        bug_predictor = _real_bug_predictor()
+        bug_predictor = load_real_bug_predictor()
         return bug_predictor.FileRiskAssessment(
             file_path=file_path,
             risk_score=90,
@@ -121,16 +100,41 @@ def test_a_missing_scan_root_yields_none(caplog):
     assert any("no source root" in r.getMessage() for r in caplog.records)
 
 
-def test_a_predictor_error_is_a_warning_not_a_debug_swallow(tmp_path, caplog):
+def test_a_per_file_error_is_logged_with_its_traceback_and_counted(tmp_path, caplog):
     a = _repo(tmp_path / "a")
 
     class _Raises(_Predictor):
         def analyze_file(self, file_path):
             raise ValueError("not under the project root")
 
+    class _Unreadable(_Predictor):
+        def analyze_file(self, file_path):
+            raise OSError("cannot read")
+
+    scope.begin_scan(a)
     with caplog.at_level(logging.WARNING, logger=scope.logger.name):
         assert scope.run_bug_prediction(str(tmp_path / "elsewhere.py"), a, _Raises) == []
-    assert any(r.levelno == logging.WARNING and "not under the project root" in r.getMessage() for r in caplog.records)
+        assert scope.run_bug_prediction(str(a / "m.py"), a, _Unreadable) == []
+    assert any(r.exc_info and "not under the project root" in str(r.exc_info[1]) for r in caplog.records)
+    assert scope.failed_file_count(a) == 2
+    scope.begin_scan(a)
+    assert scope.failed_file_count(a) == 0
+
+
+@pytest.mark.parametrize("error", [AttributeError("no overall_risk"), TypeError("bad compare"), NameError("x")])
+def test_a_contract_error_propagates_and_is_not_counted(tmp_path, caplog, error):
+    a = _repo(tmp_path / "a")
+
+    class _Broken(_Predictor):
+        def analyze_file(self, file_path):
+            raise error
+
+    scope.begin_scan(a)
+    with caplog.at_level(logging.ERROR, logger=scope.logger.name):
+        with pytest.raises(type(error)):
+            scope.run_bug_prediction(str(a / "m.py"), a, _Broken)
+    assert any(r.exc_info for r in caplog.records)
+    assert scope.failed_file_count(a) == 0
 
 
 def test_the_cache_is_bounded(tmp_path, monkeypatch):
