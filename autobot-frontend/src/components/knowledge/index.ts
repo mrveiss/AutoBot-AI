@@ -9,7 +9,6 @@
  */
 
 export { default as BackupManager } from './BackupManager.vue'
-export { default as BatchSelectionToolbar } from './BatchSelectionToolbar.vue'
 export { default as BulkActionsToolbar } from './BulkActionsToolbar.vue'
 export { default as CleanupStatistics } from './CleanupStatistics.vue'
 export { default as DeduplicationManager } from './DeduplicationManager.vue'

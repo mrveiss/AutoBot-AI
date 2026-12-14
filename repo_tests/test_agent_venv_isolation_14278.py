@@ -194,7 +194,11 @@ _STDLIB = frozenset(sys.stdlib_module_names)
 _TRANSITIVE = {"pydantic"}
 
 # PyPI distribution names differ from import names for a few packages.
-_IMPORT_TO_DISTRIBUTION = {"yaml": "pyyaml", "pydantic_settings": "pydantic-settings"}
+_IMPORT_TO_DISTRIBUTION = {
+    "yaml": "pyyaml",
+    "pydantic_settings": "pydantic-settings",
+    "prometheus_client": "prometheus-client",
+}
 
 
 def _needs_venv_install(name: str) -> bool:

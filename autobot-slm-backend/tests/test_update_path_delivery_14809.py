@@ -28,6 +28,8 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
+from testkit.ansible_tasks import role_tasks, templated_includes  # noqa: E402
+
 _ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 _AI_STACK = _ANSIBLE / "roles" / "ai-stack" / "tasks" / "main.yml"
 _SLM_MANAGER = _ANSIBLE / "roles" / "slm_manager" / "tasks" / "main.yml"
@@ -82,8 +84,10 @@ def test_play_three_health_check_can_fail_the_run() -> None:
 
 def test_admin_ui_systemd_tasks_escalate() -> None:
     """Same shape as #14693: root-owned writes must not depend on the caller."""
-    tasks = _load(_SLM_MANAGER)
-    admin = [t for t in tasks if isinstance(t, dict) and "slm-admin-ui" in str(t.get("name", ""))]
+    tasks = role_tasks(_SLM_MANAGER, _SLM_MANAGER.parent)
+    skipped = templated_includes(tasks)
+    assert not skipped, f"templated include targets are not followed, so tasks behind them go unchecked: {skipped}"
+    admin = [t for t in tasks if "slm-admin-ui" in str(t.get("name", ""))]
     assert admin, "no slm-admin-ui tasks found — this guard would pass vacuously"
     missing = [t.get("name") for t in admin if t.get("become") is not True]
     assert not missing, f"these tasks write systemd state without escalating: {missing}"

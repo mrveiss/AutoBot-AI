@@ -77,7 +77,7 @@ def _make_item(
 
 @pytest.fixture
 def service():
-    return BacklogService()
+    return BacklogService(activity_log=MagicMock(record=AsyncMock()))
 
 
 @pytest.fixture
@@ -179,7 +179,7 @@ class TestListBacklog:
 class TestBulkAssignSprint:
     async def test_updates_rows_and_returns_count(self, service, mock_session):
         update_result = MagicMock()
-        update_result.rowcount = 3
+        update_result.all.return_value = [(uuid.uuid4(),) for _ in range(3)]
         mock_session.execute = AsyncMock(return_value=update_result)
 
         item_ids = [str(uuid.uuid4()) for _ in range(3)]
@@ -204,7 +204,7 @@ class TestBulkAssignSprint:
 
     async def test_partial_update_when_some_ids_not_in_company(self, service, mock_session):
         update_result = MagicMock()
-        update_result.rowcount = 2  # only 2 of 3 belong to this company
+        update_result.all.return_value = [(uuid.uuid4(),) for _ in range(2)]  # only 2 of 3 belong to this company
         mock_session.execute = AsyncMock(return_value=update_result)
 
         item_ids = [str(uuid.uuid4()) for _ in range(3)]

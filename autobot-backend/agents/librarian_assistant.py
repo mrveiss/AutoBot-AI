@@ -17,10 +17,12 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List
 from urllib.parse import urlparse
 
+from agents.librarian_assistant_documents import build_document_content, build_document_metadata
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.url_safety import host_matches
 from config import config
+from knowledge.write_scope import internal_write_scope
 from knowledge_base import get_knowledge_base
 from services.llm_service import get_llm_service
 
@@ -319,29 +321,13 @@ class LibrarianAssistant:
             True if stored successfully
         """
         try:
-            document_content = (
-                f"Title: {content_data.get('title', 'Untitled')}\n"
-                f"Source: {content_data.get('url', 'Unknown')}\n"
-                f"Domain: {content_data.get('domain', 'Unknown')}\n"
-                f"Retrieved: {content_data.get('timestamp', 'Unknown')}\n\n"
-                f"{content_data.get('content', '')}"
-            )
-
-            metadata = {
-                "source": content_data.get("url", "web_research"),
-                "domain": content_data.get("domain", "unknown"),
-                "title": content_data.get("title", "Untitled"),
-                "quality_score": assessment.get("score", 0.0),
-                "recommendation": assessment.get("recommendation", "review"),
-                "key_topics": assessment.get("key_topics", []),
-                "is_trusted": content_data.get("is_trusted", False),
-                "stored_by": "librarian_assistant",
-                "timestamp": content_data.get("timestamp", datetime.now(tz=timezone.utc).isoformat()),
-            }
+            document_content = build_document_content(content_data)
+            metadata = build_document_metadata(content_data, assessment)
 
             kb = self.knowledge_base or await get_knowledge_base()
             # add_document reports failure as {"status": "error"|"partial"|"timeout"}, which is truthy
-            result = await kb.add_document(document_content, metadata)
+            with internal_write_scope():
+                result = await kb.add_document(document_content, metadata)
             if isinstance(result, dict) and result.get("status") == "success":
                 logger.info("Stored content from %s in knowledge base", content_data.get("domain"))
                 return True

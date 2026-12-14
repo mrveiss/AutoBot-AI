@@ -394,7 +394,7 @@ class TestCycleGuardOnUpdate:
         svc._lock_move_rows.assert_awaited_once_with(org.id, data.parent_org_id)
         svc._authorize_locked_move.assert_awaited_once_with(org, data.parent_org_id, actor, False)
         svc._assert_no_cycle.assert_awaited_once_with(org.id, data.parent_org_id)
-        sync.assert_awaited_once_with(svc.session, org.id, data.parent_org_id)
+        sync.assert_awaited_once_with(svc.session, org.id, data.parent_org_id, actor_user_id=actor)
         # #15907 review: the move reads the org row under a lock.
         svc._get_or_404.assert_any_await(org.id, for_update=True)
 

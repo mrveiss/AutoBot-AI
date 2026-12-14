@@ -18,7 +18,7 @@ Importing this module is what registers them, so ``env_registry`` imports it for
 its side effect. Nothing here is re-exported and nothing imports it directly.
 """
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -445,7 +445,7 @@ register_env_var(
             "Grace period between SIGTERM and SIGKILL when killing a timed-out playbook "
             "subprocess's whole process group. Long enough for ansible-playbook / a forked ssh "
             "child to unwind cleanly; short enough that a wedged process does not itself become "
-            "an unbounded second wait (services/process_group.py, #14524, #19475)."
+            "an unbounded second wait (services/process_group.py KILL_GRACE_S, #14524, #19475)."
         ),
         component="backend",
     )

@@ -23,6 +23,7 @@ import type { KnowledgeDocument, SearchResult, SearchFilters } from '@/stores/us
 import { generateCategoryId } from '@/utils/ChatIdGenerator'
 import { entryToDocument } from './knowledgeDocumentMapping'
 import { createLogger } from '@/utils/debugUtils'
+import { wordTokenList } from '@/utils/wordTokens'
 import i18n from '@/i18n'
 import { proposeSelectedDelete } from './selectedDelete'
 
@@ -490,9 +491,7 @@ export class KnowledgeController {
 
   private extractKeywords(text: string): string[] {
     // Simple keyword extraction (could be enhanced with NLP)
-    const words = text.toLowerCase()
-      .replace(/[^\w\s]/g, ' ')
-      .split(/\s+/)
+    const words = wordTokenList(text, { splitUnderscore: false })
       .filter(word => word.length > 3)
       .filter(word => !this.isStopWord(word))
 

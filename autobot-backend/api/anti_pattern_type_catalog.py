@@ -221,6 +221,15 @@ _TYPE_DETAILS: Dict[AntiPatternType, Dict[str, Any]] = {
         ["low"],
         "Don't Repeat Yourself (DRY)",
     ),
+    # DoubleLoadDetector (code_intelligence/anti_pattern_detection/detectors/double_load.py), #22946.
+    AntiPatternType.DOUBLE_LOAD: _d(
+        "Double Load",
+        "Code that can execute one module twice in a process: a retried failed import, sys.modules "
+        "deletion or reload, a module importable under two names, or an eager heavy-library import",
+        {},
+        ["low", "high"],
+        "Single import identity",
+    ),
 }
 
 # Thresholds read from the shared constant when the response is built, so they
