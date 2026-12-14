@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * orgContext — resolves the currently-selected LLC company id so it can be
- * attached as the `X-Organization-Id` header on every backend request.
+ * attached as the `X-Organization-Id` header on Company OS requests (see `isCompanySurface`).
  *
  * Org-scoped Company OS endpoints resolve tenant context from this header;
  * without it they reject with 400 "Organization context required" (#10750 A5).
@@ -62,14 +62,28 @@ export function getSelectedCompanyId(): string {
 }
 
 /**
- * Mutates the given Headers object to include `X-Organization-Id` when a
- * company is selected. No-op (header omitted) when none is selected so non-LLC
- * requests and unauthenticated flows are unaffected. Does not overwrite a
+ * The ONE rule for whether an implicit company rides a request (#23167): only the Company OS surface (`/llc/...`,
+ * which includes every company's CEO chat) carries the selected company. The personal `/chat` and every other page
+ * do not, so a personal chat is never tagged with, or refused for, the top-bar company. A caller that names a
+ * company on purpose (`orgScope`) is unaffected: that header is set by the caller, not implied.
+ */
+export function isCompanySurface(path: string = typeof window === 'undefined' ? '' : window.location.pathname): boolean {
+  return path === '/llc' || path.startsWith('/llc/')
+}
+
+/** The company an implicit header / socket scope carries: the selection on a Company OS surface, else ''. */
+export function getRequestCompanyId(): string {
+  return isCompanySurface() ? getSelectedCompanyId() : ''
+}
+
+/**
+ * Mutates the given Headers object to include `X-Organization-Id` when a company applies
+ * (see `getRequestCompanyId`). No-op (header omitted) otherwise. Does not overwrite a
  * header the caller already set.
  */
 export function applyOrgHeader(headers: Headers): void {
   if (headers.has('X-Organization-Id')) return
-  const companyId = getSelectedCompanyId()
+  const companyId = getRequestCompanyId()
   if (companyId) {
     headers.set('X-Organization-Id', companyId)
   }
@@ -92,7 +106,7 @@ export function orgScope(companyId: string): { headers: { 'X-Organization-Id': s
  * URL already names one.
  */
 export function withCompanyScope(url: string): string {
-  const companyId = getSelectedCompanyId()
+  const companyId = getRequestCompanyId()
   if (!companyId || /[?&]company_id=/.test(url)) return url
   return `${url}${url.includes('?') ? '&' : '?'}company_id=${encodeURIComponent(companyId)}`
 }

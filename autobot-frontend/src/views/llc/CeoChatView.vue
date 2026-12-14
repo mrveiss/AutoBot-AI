@@ -9,7 +9,7 @@
   chatStore.activeChatContext = { company_id } so the backend teaches + executes
   the company's LLC tools on the normal /chat streaming path, and (b) switching
   to a per-company session so each company's history is ISOLATED from /chat and
-  from other companies. The previous (/chat) session is restored on leave, and
+  from other companies. The personal /chat session is restored on leave, and
   the scope is cleared — so the general assistant is never touched.
 -->
 <template>
@@ -27,31 +27,25 @@ import { useRoute } from 'vue-router'
 import ChatInterface from '@/components/chat/ChatInterface.vue'
 import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
+import { companySessionKey, PERSONAL_SESSION_KEY, readSurfaceSession } from '@/stores/chatSurfaceSession'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('CeoChatView')
 const route = useRoute()
 const companyId = computed(() => (route.params.companyId as string) ?? '')
 
+let scoped = false
 const chatStore = useChatStore()
 const controller = useChatController()
 
-// Per-company CEO session ids for this SPA lifetime — isolates each company's
-// CEO conversation from /chat and from other companies. Not persisted across a
-// page reload (a fresh CEO session is minted next visit), which avoids
-// duplicate-by-title races while still guaranteeing isolation.
-const ceoSessions = new Map<string, string>()
-let prevSessionId: string | null = null
-let scoped = false
-
+// Each company's CEO session id is persisted under its own key (chatSurfaceSession.ts, #23167), so it survives a
+// reload and is never mixed with the personal /chat session or another company's.
 async function enterScope(id: string) {
   if (!id) return
-  // Remember the general /chat session so we can restore it on leave.
-  prevSessionId = chatStore.currentSessionId
   chatStore.setActiveChatContext({ company_id: id })
   scoped = true
   try {
-    const mapped = ceoSessions.get(id)
+    const mapped = readSurfaceSession(companySessionKey(id))
     if (mapped && chatStore.sessions.some((s) => s.id === mapped)) {
       await controller.switchToSession(mapped)
     } else {
@@ -60,35 +54,43 @@ async function enterScope(id: string) {
       // GET /api/chat/sessions on these fields so this company's CEO chat
       // does not leak into the operator's general chat list or another
       // company's.
-      const sid = await controller.createNewSession(`CEO · ${id}`, {
+      await controller.createNewSession(`CEO · ${id}`, {
         company_id: id,
         session_kind: 'agent',
       })
-      ceoSessions.set(id, sid)
     }
   } catch (err) {
     logger.error('Failed to open company CEO session', err)
   }
 }
 
-async function leaveScope() {
+// `restore` is false when moving to another company: its own session is entered next, not the personal one.
+async function leaveScope(restore = true) {
   if (!scoped) return
   scoped = false
   chatStore.setActiveChatContext({})
-  // Restore the general /chat session so CEO history never bleeds into /chat.
-  if (prevSessionId && chatStore.sessions.some((s) => s.id === prevSessionId)) {
+  // Restore the personal /chat session (its own key) so CEO history never bleeds into /chat.
+  const personal = readSurfaceSession(PERSONAL_SESSION_KEY)
+  if (restore && personal && chatStore.sessions.some((s) => s.id === personal)) {
     try {
-      await controller.switchToSession(prevSessionId)
+      await controller.switchToSession(personal)
     } catch (err) {
       logger.error('Failed to restore prior chat session', err)
     }
   }
-  prevSessionId = null
 }
+
+// Before ChatInterface renders: the open chat is this company's own (or none), never the personal one the store
+// still holds from /chat, whose requests would carry this company and be refused (#23167).
+function primeCompanySession(id: string) {
+  chatStore.currentSessionId = id ? readSurfaceSession(companySessionKey(id)) : null
+}
+primeCompanySession(companyId.value)
 
 onMounted(() => enterScope(companyId.value))
 watch(companyId, async (id) => {
-  await leaveScope()
+  await leaveScope(false)
+  primeCompanySession(id)
   await enterScope(id)
 })
 onBeforeUnmount(() => {

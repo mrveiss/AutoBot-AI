@@ -8,7 +8,10 @@ import { withCompanyScope } from '@/utils/orgContext'
 const COMPANY = '11111111-1111-4111-8111-111111111111'
 
 describe('withCompanyScope (#21997)', () => {
-  beforeEach(() => localStorage.clear())
+  beforeEach(() => {
+    localStorage.clear()
+    window.history.pushState({}, '', '/llc/dashboard') // the Company OS surface, where a company rides (#23167)
+  })
 
   it('leaves the URL alone when no company is selected', () => {
     expect(withCompanyScope('ws://h/api/ws/live')).toBe('ws://h/api/ws/live')
@@ -23,5 +26,13 @@ describe('withCompanyScope (#21997)', () => {
   it('does not overwrite a company the URL already names', () => {
     localStorage.setItem('autobot-llc-company', JSON.stringify({ selectedCompanyId: COMPANY }))
     expect(withCompanyScope('ws://h/x?company_id=other')).toBe('ws://h/x?company_id=other')
+  })
+})
+
+describe('withCompanyScope off the Company OS surface (#23167)', () => {
+  it('names no company on the personal /chat, whatever is selected', () => {
+    localStorage.setItem('autobot-llc-company', JSON.stringify({ selectedCompanyId: COMPANY }))
+    window.history.pushState({}, '', '/chat')
+    expect(withCompanyScope('ws://h/api/ws/live')).toBe('ws://h/api/ws/live')
   })
 })
