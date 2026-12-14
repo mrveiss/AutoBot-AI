@@ -30,6 +30,9 @@ from .types import VoiceCommand
 
 logger = get_logger(__name__)
 
+# Voice settings the TTS worker contract does not accept; only the offline engine applies them (#17783).
+_OFFLINE_ONLY_SETTINGS = frozenset({"rate", "volume"})
+
 
 class VoiceProcessingSystem:
     """Main voice processing system coordinator"""
@@ -289,6 +292,8 @@ class VoiceProcessingSystem:
         The offline pyttsx3 engine is the fallback only when the TTS worker cannot be reached or fails server-side;
         a refused request (bad reference audio, 4xx) propagates instead of becoming a different voice,
         so there is one synthesis path and the second backend no longer answers first.
+        The worker contract accepts no rate or volume, so settings carrying either go straight to the offline
+        engine, which honours them, rather than being silently dropped by the worker.
         """
         from services.tts_client import (  # noqa: PLC0415 -- keeps the worker client off package import
             TTSWorkerUnavailable,
@@ -296,10 +301,20 @@ class VoiceProcessingSystem:
         )
 
         settings = voice_settings or {}
+        unsupported = _OFFLINE_ONLY_SETTINGS.intersection(settings)
+        if unsupported:
+            logger.debug(
+                "Voice settings %s are not in the TTS worker contract; using the offline engine", sorted(unsupported)
+            )
+            return await self._synthesize_offline(text, settings)
         try:
             return await get_tts_client().synthesize(text, voice_id=settings.get("voice_id", ""))
         except (TTSWorkerUnavailable, OSError, asyncio.TimeoutError, aiohttp.ClientError) as exc:
             logger.warning("TTS worker synthesis failed, using the offline engine: %s", exc)
+        return await self._synthesize_offline(text, settings)
+
+    async def _synthesize_offline(self, text: str, settings: Dict[str, Any]) -> bytes:
+        """Synthesize through the offline engine, which applies ``rate`` and ``volume`` itself."""
         request = SpeechSynthesisRequest(
             text=text,
             voice_settings=settings,

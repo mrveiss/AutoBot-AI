@@ -42,6 +42,28 @@ async def test_contrast_an_unreachable_worker_falls_back_to_the_offline_engine()
 
 
 @pytest.mark.asyncio
+async def test_rate_and_volume_go_straight_to_the_offline_engine_which_honours_them() -> None:
+    system, offline = _system()
+    client = MagicMock()
+    client.synthesize = AsyncMock(side_effect=AssertionError("worker cannot apply rate or volume"))
+    settings = {"volume": 0.0, "rate": 100}
+    with patch("services.tts_client.get_tts_client", return_value=client):
+        assert await system.synthesize_response("hi", settings) == b"OFFLINE"
+    client.synthesize.assert_not_called()
+    assert offline.synthesize_speech.call_args.args[0].voice_settings == settings
+
+
+@pytest.mark.asyncio
+async def test_contrast_settings_without_rate_or_volume_still_use_the_worker() -> None:
+    system, offline = _system()
+    client = MagicMock()
+    client.synthesize = AsyncMock(return_value=b"WORKER")
+    with patch("services.tts_client.get_tts_client", return_value=client):
+        assert await system.synthesize_response("hi", {"voice_id": "alba"}) == b"WORKER"
+    offline.synthesize_speech.assert_not_called()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "error",
     [TTSReferenceAudioRejected("bad reference"), RuntimeError("TTS worker error 400: bad request"), ValueError("x")],

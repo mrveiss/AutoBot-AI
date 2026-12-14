@@ -12,7 +12,8 @@ from an SSOT module) but never assign it a value of its own: ``HIGH_RISK_INTENTS
 package), so it is guarded everywhere except its single derivation in ``voice_processing/constants.py``. Sources are parsed with ``ast``, not imported, so the guard does not execute the code it reads.
 
 What it cannot see: a constant defined under a different name, or defined inside a function or class body. It does
-see module-level control flow (if/try/with/for/while) and ends an alias's SSOT provenance when it is rebound.
+see module-level control flow (if/match/try/with/for/while) and tracks an alias's SSOT provenance path-sensitively:
+a branch join keeps only the aliases imported on every path, and a rebinding ends the provenance.
 """
 
 from __future__ import annotations
@@ -78,21 +79,6 @@ def _owned_names() -> set[str]:
 _TRY_NODES = tuple(n for n in (ast.Try, getattr(ast, "TryStar", None)) if n is not None)
 
 
-def _module_level_statements(body: list[ast.stmt]):
-    """Statements that run at import, in source order: descends into if/try/with/for/while, never def/class bodies."""
-    for node in body:
-        yield node
-        if isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, *_TRY_NODES)):
-            yield from _module_level_statements(node.body)
-            yield from _module_level_statements(getattr(node, "orelse", []))
-            for handler in getattr(node, "handlers", []):
-                yield from _module_level_statements(handler.body)
-            yield from _module_level_statements(getattr(node, "finalbody", []))
-        if isinstance(node, ast.Match):
-            for case in node.cases:
-                yield from _module_level_statements(case.body)
-
-
 def _rebound_names(node: ast.stmt) -> set[str]:
     """Names a statement binds, which ends any SSOT provenance they held."""
     if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -106,23 +92,80 @@ def _rebound_names(node: ast.stmt) -> set[str]:
     return set()
 
 
+def _simple_stmt(node: ast.stmt, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
+    """Check one non-compound statement and return the aliases still imported from the SSOT after it."""
+    bound = _rebound_names(node)
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in owned:
+        found.append(node.name)
+    elif isinstance(node, (ast.Assign, ast.AnnAssign)) and bound:
+        is_alias = isinstance(node.value, ast.Name) and node.value.id in imported
+        found.extend(sorted(n for n in bound if n in owned and not is_alias))
+    out = imported - bound
+    if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(_SSOT_MODULE_PREFIX):
+        out |= bound
+    return out
+
+
+def _walk_if(node: ast.If, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
+    """Both branches start from the incoming set; the join keeps what holds on both paths."""
+    taken = _walk(node.body, set(imported), owned, found)
+    skipped = _walk(node.orelse, set(imported), owned, found)
+    return taken & skipped
+
+
+def _walk_match(node: ast.Match, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
+    """No case may match, so the incoming set joins the intersection too (a wildcard is treated the same)."""
+    results = [_walk(case.body, set(imported), owned, found) for case in node.cases]
+    return imported.intersection(*results)
+
+
+def _walk_loop(
+    node: ast.For | ast.AsyncFor | ast.While, imported: set[str], owned: set[str], found: list[str]
+) -> set[str]:
+    """The body may run zero times: join incoming with after-body, then run orelse from that."""
+    after_body = _walk(node.body, set(imported), owned, found)
+    return _walk(node.orelse, imported & after_body, owned, found)
+
+
+def _walk_try(node: ast.Try, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
+    """Handlers start from incoming ∩ after-body; orelse continues from after-body; finalbody runs after the join."""
+    after_body = _walk(node.body, set(imported), owned, found)
+    handler_start = imported & after_body
+    results = [_walk(h.body, set(handler_start), owned, found) for h in node.handlers]
+    after_else = _walk(node.orelse, set(after_body), owned, found)
+    return _walk(node.finalbody, after_else.intersection(*results), owned, found)
+
+
+def _walk_stmt(node: ast.stmt, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
+    """Dispatch one statement; def and class bodies are never entered."""
+    if isinstance(node, ast.If):
+        return _walk_if(node, imported, owned, found)
+    if isinstance(node, ast.Match):
+        return _walk_match(node, imported, owned, found)
+    if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+        return _walk_loop(node, imported, owned, found)
+    if isinstance(node, (ast.With, ast.AsyncWith)):
+        return _walk(node.body, imported, owned, found)
+    if isinstance(node, _TRY_NODES):
+        return _walk_try(node, imported, owned, found)
+    return _simple_stmt(node, imported, owned, found)
+
+
+def _walk(body: list[ast.stmt], imported: set[str], owned: set[str], found: list[str]) -> set[str]:
+    """Walk statements in order, appending shadowing definitions to *found*; return the outgoing ``imported`` set."""
+    for node in body:
+        imported = _walk_stmt(node, imported, owned, found)
+    return imported
+
+
 def _shadowing_definitions(source: str, owned: set[str]) -> list[str]:
     """Owned names the source defines itself: an assignment whose value is not a bare name still imported from the SSOT.
 
-    Bindings are tracked in source order, so an imported alias that is rebound locally loses its SSOT provenance.
+    Alias provenance is path-sensitive (see ``_walk``): an alias imported on only one branch, or rebound locally,
+    loses its SSOT provenance at the join.
     """
     found: list[str] = []
-    imported: set[str] = set()
-    for node in _module_level_statements(ast.parse(source).body):
-        bound = _rebound_names(node)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in owned:
-            found.append(node.name)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and bound:
-            is_alias = isinstance(node.value, ast.Name) and node.value.id in imported
-            found.extend(sorted(n for n in bound if n in owned and not is_alias))
-        imported -= bound
-        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(_SSOT_MODULE_PREFIX):
-            imported |= bound
+    _walk(ast.parse(source).body, set(), owned, found)
     return found
 
 
@@ -195,3 +238,17 @@ def test_contrast_a_rebound_alias_loses_its_ssot_provenance():
     imp = "from autobot_shared.ssot_constants import NUMBER_RE as _N\n"
     assert _shadowing_definitions(imp + "_N = None\nNUMBER_RE = _N\n", owned) == ["NUMBER_RE"]
     assert _shadowing_definitions(imp + "NUMBER_RE = _N\n", owned) == []
+
+
+def test_contrast_an_ssot_import_on_only_one_branch_does_not_vouch_for_the_alias():
+    owned = {"NUMBER_RE"}
+    one_branch = (
+        "if True:\n    _N = None\nelse:\n    from autobot_shared.ssot_constants import NUMBER_RE as _N\n"
+        "NUMBER_RE = _N\n"
+    )
+    assert _shadowing_definitions(one_branch, owned) == ["NUMBER_RE"]
+    both = (
+        "if True:\n    from autobot_shared.ssot_constants import NUMBER_RE as _N\n"
+        "else:\n    from autobot_shared.ssot_constants import NUMBER_RE as _N\nNUMBER_RE = _N\n"
+    )
+    assert _shadowing_definitions(both, owned) == []

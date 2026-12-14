@@ -255,6 +255,19 @@ def raise_for_worker_status(status: int, body: str) -> None:
     raise error(f"TTS worker error {status}: {body}")
 
 
+async def _error_body(resp: aiohttp.ClientResponse) -> str:
+    """Read a worker error body without losing the status classification.
+
+    A truncated or undecodable error body (``aiohttp.ClientPayloadError``, ``UnicodeDecodeError``) must not
+    replace the status-based verdict: a 5xx stays ``TTSWorkerUnavailable`` and a 4xx stays a refused request,
+    instead of surfacing as a transport failure that the caller answers with the offline voice (#17783).
+    """
+    try:
+        return await resp.text()
+    except (aiohttp.ClientError, UnicodeDecodeError) as exc:
+        return f"<error body unreadable: {type(exc).__name__}>"
+
+
 class TTSStreamUnsupported(RuntimeError):
     """The worker does not serve ``/tts/synthesize/stream`` (#12886).
 
@@ -302,7 +315,7 @@ class TTSClient:
             "POST", f"{self.base_url}/tts/synthesize", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
         ) as resp:
             if resp.status != 200:
-                raise_for_worker_status(resp.status, await resp.text())
+                raise_for_worker_status(resp.status, await _error_body(resp))
             return await resp.read()
 
     async def synthesize_stream(self, text: str, voice_id: str = "", language: str = "") -> AsyncIterator[bytes]:
@@ -330,7 +343,7 @@ class TTSClient:
                 # Route table skew, not a synthesis failure — see #12886.
                 raise TTSStreamUnsupported(f"TTS worker error {resp.status}: worker does not serve the stream route")
             if resp.status != 200:
-                raise_for_worker_status(resp.status, await resp.text())
+                raise_for_worker_status(resp.status, await _error_body(resp))
             while True:
                 try:
                     header = await resp.content.readexactly(4)
@@ -435,7 +448,7 @@ class TTSClient:
             "POST", f"{self.base_url}/tts/clone-voice", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
         ) as resp:
             if resp.status != 200:
-                raise_for_worker_status(resp.status, await resp.text())
+                raise_for_worker_status(resp.status, await _error_body(resp))
             return await resp.read()
 
     async def list_voices(self) -> list[dict]:
@@ -468,7 +481,7 @@ class TTSClient:
             "POST", f"{self.base_url}/voices/create", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
         ) as resp:
             if resp.status != 200:
-                body = await resp.text()
+                body = await _error_body(resp)
                 if resp.status == 422:
                     raise TTSReferenceAudioRejected(f"Voice create rejected the reference audio: {body}")
                 raise RuntimeError(f"Voice create error {resp.status}: {body}")

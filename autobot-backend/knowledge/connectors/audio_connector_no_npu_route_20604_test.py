@@ -130,10 +130,22 @@ async def test_a_stock_phrase_on_silent_audio_is_rejected_before_ingestion(tmp_p
     with (
         patch("media.audio.pipeline.get_whisper_pipeline", return_value=MagicMock()),
         _pipeline_says(_PHANTOM),
-        patch(_CPU, return_value="") as cpu,
+        patch(_CPU, side_effect=AssertionError("CPU fallback after a measured rejection")),
     ):
         assert await _connector(language)._run_transcription(_wav(tmp_path / "s.wav", 0.0)) == ""
-    cpu.assert_called_once()  # a rejected pipeline transcript falls through to CPU, never to the store
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("language", ["en", None])
+async def test_a_rejected_transcript_never_reaches_cpu_whisper_even_if_it_would_hear_a_sentence(tmp_path, language):
+    """#20604: a measured rejection is final; a real sentence from CPU Whisper could not leak in."""
+    with (
+        patch("media.audio.pipeline.get_whisper_pipeline", return_value=MagicMock()),
+        _pipeline_says(_PHANTOM),
+        patch(_CPU, return_value=_TEXT) as cpu,
+    ):
+        assert await _connector(language)._run_transcription(_wav(tmp_path / "s.wav", 0.0)) == ""
+    cpu.assert_not_called()
 
 
 @pytest.mark.asyncio

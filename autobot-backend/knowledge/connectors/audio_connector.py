@@ -387,13 +387,18 @@ class AudioConnector(AbstractConnector):
         return audio_path, extra_meta
 
     async def _run_transcription(self, audio_path: str) -> str:
-        """Try the canonical pinned pipeline; fall back to CPU Whisper."""
+        """Try the canonical pinned pipeline; fall back to CPU Whisper only when it yields no verdict.
+
+        ``None`` means the pipeline was absent, failed, or had no energy reading, so CPU Whisper decides.
+        ``""`` is a verdict: the silence filter rejected the text after a real RMS measurement, and
+        re-running CPU Whisper (which has no RMS) could let a phantom sentence through (#20604).
+        """
         transcript = await _transcribe_with_pipeline(
             audio_path=audio_path,
             language=self._language,
             timeout=self._npu_timeout,
         )
-        if not transcript:
+        if transcript is None:
             logger.info(
                 "Falling back to CPU Whisper (model=%s) for %s",
                 self._whisper_model,
