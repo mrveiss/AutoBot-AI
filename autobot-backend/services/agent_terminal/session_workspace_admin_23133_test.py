@@ -6,6 +6,7 @@
 
 import asyncio
 import uuid
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -41,7 +42,7 @@ async def test_an_orgless_platform_admin_gets_the_workspace_keyed_on_their_user_
     kwargs = leasing.taken.await_args.kwargs
     assert kwargs["owner"] == f"user:{ADMIN_ID}" and kwargs["company_id"] == ADMIN_WORKSPACE_COMPANY
     expected = session_workspace_path(leasing.root, ADMIN_WORKSPACE_COMPANY, f"user:{ADMIN_ID}")
-    assert directory == expected and directory.startswith(str(leasing.root / str(ADMIN_WORKSPACE_COMPANY)))
+    assert directory == expected and Path(directory).is_relative_to(leasing.root / str(ADMIN_WORKSPACE_COMPANY))
     assert _asked_user_id(leasing) == uuid.UUID(ADMIN_ID)
 
 
@@ -110,7 +111,7 @@ async def test_the_user_terminal_of_an_orgless_admin_starts_in_the_admin_workspa
     await terminal._init_pty_process()
 
     cwd = pty_manager.create_session.call_args.kwargs["initial_cwd"]
-    assert cwd.startswith(str(leasing.root / str(ADMIN_WORKSPACE_COMPANY)))
+    assert Path(cwd).is_relative_to(leasing.root / str(ADMIN_WORKSPACE_COMPANY))
     assert leasing.taken.await_args.kwargs["owner"] == f"user:{ADMIN_ID}"
 
 

@@ -60,7 +60,7 @@ async def test_a_company_chat_leases_its_own_workspace_and_its_shell_starts_unde
     assert kwargs["owner"] == "chat:conv-1" and kwargs["company_id"] == uuid.UUID(COMPANY)
     cwd = pty_manager.create_session.call_args.kwargs["initial_cwd"]
     assert cwd == metadata[WORKSPACE_KEY]
-    assert cwd.startswith(str(leasing.root / COMPANY)) and not cwd.startswith(str(PATH.PROJECT_ROOT))
+    assert Path(cwd).is_relative_to(leasing.root / COMPANY) and not Path(cwd).is_relative_to(PATH.PROJECT_ROOT)
     leasing.db.commit.assert_awaited()
 
 
@@ -136,6 +136,20 @@ async def test_a_lease_path_that_escapes_the_root_is_refused(leasing, pty_manage
 
     assert await _setup(Chats(COMPANY), {}) is None
     assert not (tmp_path / "elsewhere").exists(), "an escaping path is refused before anything is created"
+
+
+def test_a_sibling_whose_name_extends_the_install_root_is_not_inside_it():
+    """``<install>-evil`` is not inside ``<install>``: the overlap check compares paths, never string prefixes."""
+    install = Path(str(PATH.PROJECT_ROOT)).resolve()
+    sibling = install.parent / f"{install.name}-evil"
+
+    assert session_workspace._outside_install_root(sibling) == sibling
+
+
+def test_a_path_in_a_sibling_whose_name_extends_the_root_is_refused(tmp_path):
+    """``<root>-evil/x`` is outside ``<root>``: containment is by path, never by string prefix."""
+    with pytest.raises(session_workspace.WorkspaceUnavailable):
+        session_workspace._contained(tmp_path / "ws-evil" / "x", (tmp_path / "ws").resolve())
 
 
 @pytest.mark.asyncio
@@ -362,7 +376,7 @@ async def test_a_stale_shell_is_recreated_in_the_workspace_resolved_now(leasing,
     await CommandExecutor(chat_history_manager=Chats(COMPANY))._live_pty(session)
 
     assert pty_manager.create_session.call_args.kwargs["initial_cwd"] == session.metadata[WORKSPACE_KEY]
-    assert session.metadata[WORKSPACE_KEY].startswith(str(leasing.root))
+    assert Path(session.metadata[WORKSPACE_KEY]).is_relative_to(leasing.root)
 
 
 @pytest.mark.asyncio
@@ -393,7 +407,7 @@ async def test_an_alive_shell_started_elsewhere_is_replaced_not_used(leasing, pt
     await CommandExecutor(chat_history_manager=Chats(COMPANY))._live_pty(_agent_session())
 
     pty_manager.close_session.assert_called_once_with("conv-1")
-    assert not pty_manager.create_session.call_args.kwargs["initial_cwd"].startswith(str(PATH.PROJECT_ROOT))
+    assert not Path(pty_manager.create_session.call_args.kwargs["initial_cwd"]).is_relative_to(PATH.PROJECT_ROOT)
 
 
 def test_reuse_of_an_alive_shell_requires_the_same_start_directory(pty_manager):
@@ -433,7 +447,7 @@ async def test_an_agent_terminal_with_no_chat_uses_the_owning_users_workspace(le
     assert await _setup(None, metadata, conversation=None, principal_id="p-alice", tenant_id=COMPANY) == "s-1"
 
     assert leasing.taken.await_args.kwargs["owner"] == "user:p-alice"
-    assert metadata[WORKSPACE_KEY].startswith(str(leasing.root))
+    assert Path(metadata[WORKSPACE_KEY]).is_relative_to(leasing.root)
 
 
 @pytest.mark.asyncio

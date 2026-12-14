@@ -5,6 +5,7 @@
 """The user terminal and the overseer run in the chat's or the user's own leased workspace (#23105)."""
 
 import uuid
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -43,7 +44,7 @@ async def test_the_user_terminal_of_a_chat_starts_in_the_chats_workspace(leasing
     await terminal._init_pty_process()
 
     cwd = pty_manager.create_session.call_args.kwargs["initial_cwd"]
-    assert cwd.startswith(str(leasing.root / COMPANY)) and terminal._get_session_cwd() == cwd
+    assert Path(cwd).is_relative_to(leasing.root / COMPANY) and terminal._get_session_cwd() == cwd
     assert leasing.taken.await_args.kwargs["owner"] == "chat:conv-1"
 
 
@@ -66,7 +67,7 @@ async def test_the_tools_terminal_with_no_chat_leases_the_authenticated_users_ow
     kwargs = leasing.taken.await_args.kwargs
     assert kwargs["owner"] == "user:p-alice" and kwargs["company_id"] == uuid.UUID(COMPANY)
     cwd = pty_manager.create_session.call_args.kwargs["initial_cwd"]
-    assert cwd.startswith(str(leasing.root)) and not cwd.startswith(str(PATH.PROJECT_ROOT))
+    assert Path(cwd).is_relative_to(leasing.root) and not Path(cwd).is_relative_to(PATH.PROJECT_ROOT)
 
 
 @pytest.mark.asyncio
@@ -184,7 +185,7 @@ async def test_the_overseer_without_a_pty_runs_its_subprocess_in_the_workspace_n
 
     [chunk async for chunk in executor._execute_command_streaming("touch x")]
 
-    assert seen["cwd"] and seen["cwd"].startswith(str(leasing.root / COMPANY))
+    assert seen["cwd"] and Path(seen["cwd"]).is_relative_to(leasing.root / COMPANY)
 
 
 @pytest.mark.asyncio
