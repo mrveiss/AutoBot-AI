@@ -317,7 +317,7 @@ class VoiceProcessingSystem:
         try:
             return await get_tts_client().synthesize(text, voice_id=settings.get("voice_id", ""))
         except (TTSWorkerUnavailable, OSError, asyncio.TimeoutError, aiohttp.ClientError) as exc:
-            logger.warning("TTS worker synthesis failed, using the offline engine: %s", exc)
+            logger.warning("TTS worker synthesis failed: %s", exc)
             return None
 
     async def _synthesize_offline(self, text: str, settings: Dict[str, Any]) -> bytes:
