@@ -48,16 +48,18 @@ const SESSION_GONE_STATUSES = [403, 404]
 /**
  * Open the saved CEO chat. The list on screen is not the authority (the general list excludes CEO chats and is
  * replaced on /chat), so a saved id missing from it is asked of the backend: false only when the backend says it
- * is gone or refused (403/404); any other failure throws, so a replacement is never created over a saved chat.
+ * is gone or refused (403/404; HttpError.status); any other failure throws, so a replacement is never created
+ * over a saved chat. True also when the visit ended during the lookup (`isCurrent` false): nothing is applied.
  */
-async function openSavedSession(saved: string, company: string): Promise<boolean> {
+async function openSavedSession(saved: string, company: string, isCurrent: () => boolean): Promise<boolean> {
   if (!chatStore.sessions.some((s) => s.id === saved)) {
     try {
       await chatRepository.getChatMessages(saved)
     } catch (err) {
-      if (SESSION_GONE_STATUSES.includes((err as { status?: number })?.status ?? 0)) return false
+      if (SESSION_GONE_STATUSES.includes((err as { status?: number })?.status ?? 0)) return !isCurrent()
       throw err
     }
+    if (!isCurrent()) return true
     chatStore.importSession({ id: saved, title: ceoTitle(company), messages: [], isActive: false } as ChatSession)
   }
   await controller.switchToSession(saved)
@@ -66,16 +68,26 @@ async function openSavedSession(saved: string, company: string): Promise<boolean
 
 const ceoTitle = (company: string) => i18n.global.t('llc.ceoChat.sessionTitle', { company })
 
+// Bumped by every enter and every leave: an enter whose awaits resolve after the visit ended (another company, or
+// /chat) applies nothing, or it would select its chat under the surface now shown.
+let generation = 0
+
 async function enterScope(id: string) {
   if (!id) return
+  const mine = ++generation
+  const isCurrent = () => mine === generation
   chatStore.setActiveChatContext({ company_id: id })
   scoped = true
   try {
+    // Throws on a failed storage read (unlike prime/leave, which have no way to report it): a replacement must
+    // never be created over a saved chat that merely could not be read.
     const saved = readSurfaceSession(companySessionKey(id))
-    if (saved && (await openSavedSession(saved, id))) return
+    if (saved && (await openSavedSession(saved, id, isCurrent))) return
+    if (!isCurrent()) return
     // #12685: stamp first-class tenancy scoping (company_id/session_kind) on the session, not just the display
     // title — the backend filters GET /api/chat/sessions on these fields so this company's CEO chat does not
-    // leak into the operator's general chat list or another company's.
+    // leak into the operator's general chat list or another company's. The store keeps a late result with the
+    // surface that asked (createNewSession's origin surface), so no guard is needed after this await.
     await controller.createNewSession(ceoTitle(id), { company_id: id, session_kind: 'agent' })
   } catch (err) {
     logger.error('Failed to open company CEO session', err)
@@ -84,6 +96,7 @@ async function enterScope(id: string) {
 
 // `restore` is false when moving to another company: its own session is entered next, not the personal one.
 async function leaveScope(restore = true) {
+  generation++ // ends any enter still awaiting
   if (!scoped) return
   scoped = false
   chatStore.setActiveChatContext({})

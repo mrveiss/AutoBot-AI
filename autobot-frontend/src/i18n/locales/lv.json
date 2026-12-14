@@ -3760,6 +3760,9 @@
     }
   },
   "llc": {
+    "ceoChat": {
+      "sessionTitle": "Izpilddirektora čats · {company}"
+    },
     "cost": {
       "noDatedEvents": "Izdevumi tiek uzskaitīti kā kopsummas katram aģentam, nevis kā datēti notikumi, tāpēc dienas vēstures vēl nav.",
       "stepRollup": "Kartētās darbības izmaksas",

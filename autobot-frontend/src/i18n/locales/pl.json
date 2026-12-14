@@ -3767,6 +3767,9 @@
     }
   },
   "llc": {
+    "ceoChat": {
+      "sessionTitle": "Czat z dyrektorem generalnym · {company}"
+    },
     "cost": {
       "noDatedEvents": "Wydatki są zapisywane jako sumy na agenta, a nie datowane zdarzenia, więc nie ma jeszcze historii dziennej.",
       "stepRollup": "Koszt zmapowanej operacji",
