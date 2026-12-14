@@ -37,8 +37,8 @@ from typing import Any
 from api.source_scope import require_source_id
 from autobot_shared.code_graph import ResolvedCall, compute_node_id, resolve_call
 from autobot_shared.env_utils import env_int
+from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import scrubbed_git_env
 from services.knowledge.code_call_sites import add_call_site
 from services.knowledge.code_graph_provenance import (  # noqa: F401  (re-exported: existing importers use this module)
     _PROVENANCE_RECORD_TYPE,
@@ -972,14 +972,8 @@ def _git(root_dir: str, *args: str) -> str:
     fail an index run that otherwise succeeded.
     """
     try:
-        completed = subprocess.run(  # nosec B603 B607  # fixed argv, no shell, no injection
-            ["git", "-C", root_dir, *args],
-            capture_output=True,
-            text=True,
-            timeout=_GIT_TIMEOUT_SECONDS,
-            check=False,
-            env=scrubbed_git_env(),  # #15246: an inherited GIT_DIR would override -C
-        )
+        # #16218: the canonical call -- strict env scrub (no GIT_* reaches the child) and a bounded timeout.
+        completed = run_git(["-C", root_dir, *args], timeout=_GIT_TIMEOUT_SECONDS)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.debug("code_indexer: git %s failed in %s: %s", args, root_dir, exc)
         return ""

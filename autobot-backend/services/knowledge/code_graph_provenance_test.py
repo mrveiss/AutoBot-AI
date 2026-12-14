@@ -31,6 +31,7 @@ from services.knowledge.code_indexer import (
     CodeIndexer,
     CodeIndexResult,
     GraphProvenance,
+    _git_head_commit,
     cache_version,
     grammar_versions_json,
     graph_commits_behind,
@@ -551,3 +552,25 @@ def test_the_legacy_collection_wide_record_is_never_read_as_a_sources():
     collection = _FakeCollection({"code_graph::provenance": legacy})
 
     assert asyncio.run(load_graph_provenance(collection, SOURCE)) is None
+
+
+def test_head_commit_ignores_every_git_variable_in_the_ambient_environment(git_repo, monkeypatch):
+    """#16218: the provenance git call runs through run_git's strict scrub.
+
+    ``GIT_CONFIG_*`` can make git refuse the repository (here an unsupported format version) or
+    run a configured command; the ambient four-variable scrub leaves them in place, the strict one
+    removes them, so the commit is still read.
+    """
+    repo, first_commit = git_repo
+    head = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=isolated_git_env(),
+    ).stdout.strip()
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.repositoryformatversion")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "99")
+
+    assert _git_head_commit(str(repo)) == head != first_commit
