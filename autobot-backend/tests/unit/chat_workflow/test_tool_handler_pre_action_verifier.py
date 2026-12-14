@@ -113,7 +113,9 @@ async def test_the_live_dispatch_seam_reaches_and_awaits_the_verifier() -> None:
     # The BLOCK verdict short-circuits dispatch — only the verifier's own
     # message is yielded, proving the call was reached mid-seam, not bypassed.
     assert len(messages) == 1
-    assert messages[0].type == "approval_required"
+    # #21843: a flag no yes saw is refused with the reason, not held and not an AI-line "needs approval"
+    assert messages[0].type == "error" and messages[0].metadata.get("verifier_flag_unseen") is True
+    assert messages[0].metadata.get("needs_approval") is not True
 
 
 @pytest.mark.asyncio
@@ -156,7 +158,7 @@ async def test_a_pass_verdict_lets_the_call_proceed() -> None:
 
 
 @pytest.mark.asyncio
-async def test_block_without_hard_block_holds_for_approval_with_rationale() -> None:
+async def test_block_without_hard_block_is_refused_with_the_rationale() -> None:
     with (
         patch.dict(os.environ, {}, clear=False),
         patch(
@@ -172,9 +174,10 @@ async def test_block_without_hard_block_holds_for_approval_with_rationale() -> N
         result = await _mixin()._enforce_pre_action_verifier(_call(), _ctx(), execution_results)
 
     assert result is not None
-    assert result.type == "approval_required"
+    assert result.type == "error" and result.metadata.get("verifier_flag_unseen") is True
+    assert result.metadata.get("needs_approval") is not True
     assert "path does not exist" in result.content
-    assert execution_results[-1]["status"] == "pending_approval"
+    assert execution_results[-1]["status"] == "error"
     assert execution_results[-1]["verifier_rationale"] == "path does not exist"
 
 
@@ -195,7 +198,7 @@ async def test_block_with_hard_block_stops_the_call_outright() -> None:
 
     assert result is not None
     assert result.type == "error"
-    assert result.metadata.get("verifier_hard_block") is True
+    assert result.metadata.get("verifier_hard_block") is True and result.metadata.get("needs_approval") is not True
     assert execution_results[-1]["status"] == "error"
     assert execution_results[-1]["verifier_hard_block"] is True
 
@@ -242,7 +245,8 @@ async def test_a_desktop_action_the_verifier_refuses_never_reaches_the_mcp_route
     verify_mock.assert_awaited_once()
     assert verify_mock.await_args.args[0] == tool
     mcp.assert_not_awaited()
-    assert [m.type for m in messages] == ["approval_required"]
+    assert [m.type for m in messages] == ["error"]  # #21843: refused by the verifier, not an AI-line hold
+    assert messages[0].metadata.get("verifier_flag_unseen") is True
 
 
 @pytest.mark.asyncio

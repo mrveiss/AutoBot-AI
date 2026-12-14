@@ -215,6 +215,8 @@ class TemplateMatchingEngine:
         if name in self._template_cache:
             return self._template_cache[name]
         image = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+        if image is not None and image.size == 0:  # opencv 5.1: a failed read is an empty array, not None (#22721)
+            image = None
         if image is None:
             logger.warning("Failed to read template image: %s", path)
         self._template_cache[name] = image
