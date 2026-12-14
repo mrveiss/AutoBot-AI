@@ -72,3 +72,16 @@ register_env_var(
         component="backend",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_OVERSEER_DISCONNECT_CANCEL_WAIT_S",
+        type=float,
+        default=10.0,
+        description=(
+            "Seconds an overseer socket disconnect waits for its cancelled query to stop its command (Ctrl+C or "
+            "process kill) before it releases the chat's workspace hold anyway (api/overseer_handlers.py, #23105)."
+        ),
+        component="backend",
+    )
+)

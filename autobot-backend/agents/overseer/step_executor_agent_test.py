@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Unit tests for StepExecutorAgent (#690)."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -350,6 +351,21 @@ class TestPtyExecution:
         assert return_code == "124" and "timed out" in stdout
         assert shell.writes[-1] == "\x03", "only Ctrl+C is written after the timeout"
         assert step_executor_module.simple_pty_manager.created == []
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_step_wait_sends_ctrl_c_and_reraises(self, executor, shell):
+        stream = executor._execute_command_streaming("sleep 999")
+        task = asyncio.ensure_future(self._drain(stream))
+        await asyncio.sleep(0.1)
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert shell.writes[-1] == "\x03", "the command is stopped, not left running after the cancel"
+
+    @staticmethod
+    async def _drain(stream):
+        return [chunk async for chunk in stream]
 
     @pytest.mark.asyncio
     async def test_without_a_pty_the_subprocess_fallback_runs(self, executor, monkeypatch):

@@ -29,6 +29,7 @@ from api.schemas_system import OverseerStatusResponse
 from api.ws_security import in_active_company, open_authenticated_ws, owns_chat_session
 from auth_middleware import get_current_user
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS
+from autobot_shared.env_utils import env_float
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from chat_history import ChatHistoryManager
@@ -36,6 +37,9 @@ from security.session_ownership import build_owner_metadata
 from services.agent_terminal.session_workspace import release_workspace_hold, workspace_owner
 
 logger = get_logger(__name__)
+
+#: How long a disconnect waits for a cancelled query to stop its command before releasing the workspace hold anyway.
+DISCONNECT_CANCEL_WAIT_S = env_float("AUTOBOT_OVERSEER_DISCONNECT_CANCEL_WAIT_S", 10.0)
 
 
 def _dict_to_step_result(step_data: Dict[str, Any]) -> StepRunResult:
@@ -157,13 +161,20 @@ class OverseerWebSocketHandler:
     async def disconnect(self):
         """Clean up on disconnect, cancelling any running query task."""
         logger.info("[OverseerWS] Disconnected: session=%s", self.session_id)
+        try:
+            await self._stop_current_task()
+        finally:  # a cancelled disconnect still lets go of the hold
+            # Keep overseer alive for reconnection
+            await self._release_workspace()
+
+    async def _stop_current_task(self) -> None:
+        """Cancel the running query and wait, bounded, for its cleanup (Ctrl+C / process kill) to finish."""
         task = self._current_task
         if task and not task.done():
             task.cancel()
-            # Wait for its cleanup (Ctrl+C / process kill): the hold is released only once the command has stopped.
-            await asyncio.gather(task, return_exceptions=True)
-        # Keep overseer alive for reconnection
-        await self._release_workspace()
+            _, pending = await asyncio.wait({task}, timeout=DISCONNECT_CANCEL_WAIT_S)
+            if pending:
+                logger.warning("[OverseerWS] Query of session %s did not stop in time", self.session_id)
 
     async def _release_workspace(self) -> None:
         """This socket is done with the chat's workspace; a failure is logged and never fails the disconnect."""

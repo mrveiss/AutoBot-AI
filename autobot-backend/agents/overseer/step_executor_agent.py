@@ -545,7 +545,10 @@ class StepExecutorAgent:
             yield StepChunk(task_id, 0, "error", "Failed to write command to PTY", is_final=True)
             return
         exit_code, timed_out = await pty_command.interrupting_on_cancel(
-            pty, pty_command.await_exit_code(pty, start, marker, _OVERSEER_COMMAND_TIMEOUT_S, pty_command.interrupt)
+            pty,
+            pty_command.await_exit_code(
+                pty, start, marker, _OVERSEER_COMMAND_TIMEOUT_S, lambda: pty_command.interrupt(pty)
+            ),
         )
         output = pty_command.output_since(pty, start, command, marker)
         if timed_out:
