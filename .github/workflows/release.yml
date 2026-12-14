@@ -208,6 +208,7 @@ jobs:
         id: changelog_index
         if: steps.check.outputs.release_needed == 'true'
         env:
+          VERSION: ${{ steps.check.outputs.version }}  # via env, never interpolated into the script
           CLIFF_VERSION: "2.14.2"
           CLIFF_SHA256: "24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4"  # pragma: allowlist secret
         run: |
@@ -227,7 +228,12 @@ jobs:
           # range-limited "Generate release notes" step, which still fetches remote metadata.
           # A --prepend of one section is not usable: the committed file's top block is a stale
           # [Unreleased] section that a new release section would duplicate.
-          "${CLIFF_DIR}/git-cliff" --offline --config cliff.toml --verbose --output CHANGELOG.md
+          # #22752: the tag does not exist yet (it is created after this commit), so without --tag
+          # cliff files every commit since the last release under [Unreleased]. --tag cuts the
+          # release section; finalize_changelog.py then aligns its date with changelog/${VERSION}.md
+          # and drops duplicate entries.
+          "${CLIFF_DIR}/git-cliff" --offline --config cliff.toml --tag "${VERSION}" --verbose --output CHANGELOG.md
+          python3 scripts/finalize_changelog.py --version "${VERSION}"
 
       # #18666: classify the signing key BEFORE the tag is created and pushed. Once the tag is
       # out, a signing failure strands a tagged release with no assets. A missing or empty

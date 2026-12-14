@@ -100,7 +100,7 @@ def _populate_default_providers(registry: SearchProviderRegistry) -> None:
     """Register credential-gated providers from ssot_config (#9022/#9023)."""
     # Import lazily so optional config/deps never break startup-import-smoke.
     from agent_loop.search.brave_provider import BraveSearchProvider
-    from agent_loop.search.searxng_provider import SearXNGSearchProvider
+    from agent_loop.search.searxng_provider import SYSTEM_ENDPOINT_KEY, SearXNGSearchProvider
     from autobot_shared.ssot_config import config
     from services.provider_key_vault import registration_refusal, resolve_provider_key
 
@@ -116,6 +116,7 @@ def _populate_default_providers(registry: SearchProviderRegistry) -> None:
                 SearXNGSearchProvider(
                     settings={
                         "instance_url": searxng_url,
+                        SYSTEM_ENDPOINT_KEY: True,
                         "basic_auth_user": resolve_provider_key(
                             "SEARXNG_BASIC_AUTH_USER", getattr(config, "searxng_basic_auth_user", "")
                         ),
