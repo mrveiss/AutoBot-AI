@@ -61,7 +61,7 @@ def _load_executor():
             sys.modules[n] = MagicMock()
         spec = importlib.util.spec_from_file_location("_pe_11492", _BACKEND_ROOT / "services" / "playbook_executor.py")
         mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        spec.loader.exec_module(mod)  # pins: tests cover the systemd wrap and staging, not exit proof (#19475)
         mod.ansible_exit_code, mod.with_limit_proof = (lambda _o, _h, rc: rc), (lambda r, *_a, **_k: r)
         mod.refusal_without_code_source, mod.deploy_ref_vars = (lambda *_a, **_k: None), AsyncMock(return_value={})
         return mod
@@ -585,8 +585,8 @@ def test_prune_removes_only_files_past_the_ttl(tmp_path, monkeypatch):
 
 def _stage_dir_fixture(tmp_path, monkeypatch) -> Path:
     """A real shared staging dir plus a playbook for the executor to find."""
-    ansible_dir = tmp_path / "ansible"
-    ansible_dir.mkdir()
+    ansible_dir = tmp_path / "a" / "b" / "ansible"  # no .git two levels up: _update_code_source never runs git
+    ansible_dir.mkdir(parents=True)
     (ansible_dir / "update-all-nodes.yml").write_text("- hosts: all\n", encoding="utf-8")
     shared = tmp_path / "shared"
     shared.mkdir(mode=0o700)
