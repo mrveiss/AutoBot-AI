@@ -1,7 +1,0 @@
-# The one-time addition for #23002 (owner ruling 2026-12-10, "one workflow model": /workflow-automation is the one workflow
-# API; the legacy /api/workflow routes and WorkflowStateMachine retire only after the new path is proven in main). The
-# legacy pending-approvals route lost its only caller when getPendingApprovals moved to GET
-# /workflow-automation/step_approvals (#23019); #23002 retires it once that path is proven. Nothing is deleted for being listed.
-# This list is frozen and may only shrink: it may not gain a line against the base (unconnected_code_gate_20512_test.py),
-# and a key leaves it when its baseline line does.
-route:autobot-backend/api/workflow.py:GET /workflow/{workflow_id}/pending_approvals
