@@ -550,6 +550,13 @@ def test_a_slash_star_in_a_string_or_attribute_blanks_nothing_in_the_html_and_bl
     assert "X" in text and "/* x */" not in text and len(text) == len(source), text
 
 
+def test_a_backtick_in_a_script_line_comment_hides_no_later_block_comment() -> None:
+    """#22557: a `<script>` body is JS, so `//` starts a comment there and its odd backtick opens no template."""
+    source = "<script>\n// odd ` tick\nconst k = 'X'; /* gone */\n</script><style>a { b: url(//c); } /* gone */</style>"
+    text = strip_html_and_block_comments(source)
+    assert "X" in text and "gone" not in text and len(text) == len(source), text
+
+
 def test_the_html_and_block_pass_still_lets_the_first_opener_win() -> None:
     text = strip_html_and_block_comments("/* <!-- */ live /* --> */ a<!-- gone -->b")
     assert "live" in text and "gone" not in text and text.endswith("ab"), text

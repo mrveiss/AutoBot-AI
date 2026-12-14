@@ -515,10 +515,11 @@ def _blank(text: str) -> str:
     return re.sub(r"[^\n]", " ", text)
 
 
-def _blank_code_comments(code: str) -> str:
+def _blank_code_comments(code: str, line_comments: bool) -> str:
     """The body of a ``<script>`` or ``<style>`` element with its closed `/* */` comments blanked, read by the
-    string-aware lexer, once for the body (#22557). An unclosed ``/*`` stays as text."""
-    lexed = lex_js(code, line_comments=False).pieces
+    string-aware lexer, once for the body (#22557). An unclosed ``/*`` stays as text. A script is JS, so a ``//``
+    comment is one (a backtick in it opens no template that would hide a later `/* */`); CSS has none."""
+    lexed = lex_js(code, line_comments=line_comments).pieces
     return "".join(
         _blank(piece) if kind == BLOCK_COMMENT and is_closed_block_comment(piece) else piece for kind, piece in lexed
     )
@@ -530,7 +531,8 @@ def _strip_markup_token(match: re.Match) -> str:
     if match.group("elem") is not None:
         whole, start = match.group(), match.start()
         body = slice(match.start("elem_body") - start, match.end("elem_body") - start)
-        return whole[: body.start] + _blank_code_comments(whole[body]) + whole[body.stop :]
+        is_script = match.group("elem_tag").lower() == "script"
+        return whole[: body.start] + _blank_code_comments(whole[body], is_script) + whole[body.stop :]
     if match.group("html") is not None:
         return "\n" * match.group().count("\n")
     return _blank(match.group()) if match.group("block") is not None else match.group()
