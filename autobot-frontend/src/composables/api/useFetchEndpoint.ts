@@ -169,10 +169,14 @@ export interface UseFetchEndpointReturn<TOut, Ctx = undefined> {
    *   Introduced in #5457 to eliminate module-scope `let` workarounds for
    *   request-specific state like filename hints.
    */
-  load: (
-    queryExtras?: Record<string, string>,
-    context?: Ctx,
-  ) => Promise<ApiResourceOutcome>
+  load: (queryExtras?: Record<string, string>, context?: Ctx) => Promise<void>
+  /**
+   * Same as `load()`, but resolves how THIS call ended: completed, aborted
+   * (superseded, reset or disposed) or failed. Use it when a caller must tell a
+   * failed fetch from a completed empty one (#11802); `load()` keeps its
+   * `Promise<void>` contract so existing callers are untouched.
+   */
+  loadOutcome: (queryExtras?: Record<string, string>, context?: Ctx) => Promise<ApiResourceOutcome>
   /**
    * Clear `data`, `loading`, and `error` back to their initial state.
    * Parity with the deleted `useAnalyticsFetch` (#5208/#5235).
@@ -311,7 +315,7 @@ export function useFetchEndpoint<TRaw, TOut, Ctx = undefined>(
     }
   }, { immediate: false })
 
-  const load = async (
+  const loadOutcome = async (
     queryExtras?: Record<string, string>,
     context?: Ctx,
   ): Promise<ApiResourceOutcome> => {
@@ -323,6 +327,10 @@ export function useFetchEndpoint<TRaw, TOut, Ctx = undefined>(
     pendingExtras = queryExtras
     pendingCtx = context as Ctx
     return resource.refresh()
+  }
+
+  const load = async (queryExtras?: Record<string, string>, context?: Ctx): Promise<void> => {
+    await loadOutcome(queryExtras, context)
   }
 
   const reset = (): void => {
@@ -342,5 +350,5 @@ export function useFetchEndpoint<TRaw, TOut, Ctx = undefined>(
   const loading = resource.isLoading
   const error = computed(() => resource.error.value?.message ?? '') as unknown as Ref<string>
 
-  return { data: resource.data as Ref<TOut | null>, loading, error, load, reset }
+  return { data: resource.data as Ref<TOut | null>, loading, error, load, loadOutcome, reset }
 }

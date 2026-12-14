@@ -109,7 +109,7 @@ export function useVoiceProfiles() {
   /** Outcome distinguishes a completed fetch from a failed/aborted one (#11802). */
   async function fetchVoices(): Promise<ApiResourceOutcome> {
     error.value = null
-    return voicesEndpoint.load()
+    return voicesEndpoint.loadOutcome()
   }
 
   function selectVoice(voiceId: string): void {
