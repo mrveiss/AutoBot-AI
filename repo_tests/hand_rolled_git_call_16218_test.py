@@ -1,0 +1,150 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Production code starts git through `autobot_shared.git_probe`, not a hand-rolled spawn (#16218).
+
+`run_git` / `start_git` scrub every `GIT_*` variable (an inherited `GIT_CONFIG_*` can set
+`core.sshCommand`, which git executes) and apply a default timeout. #15783 closed with nine files still
+on `subprocess.run(["git", ...])`; this guard stops a new one landing. The existing spawns are frozen
+per file in `hand_rolled_git_baseline_16218.py`, which may only shrink. Detector and its KNOWN GAPS:
+`_hand_rolled_git_detect.py`. Tests are out of scope (`check_git_write_env_scrubbed`, #15246).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from repo_tests._hand_rolled_git_detect import CANONICAL_HOME, count_git_spawns, is_skipped
+from repo_tests._paths import repo_root
+from repo_tests._ratchet_base import base_file_present, base_table, raised_entries
+from repo_tests._reach import declare
+from repo_tests.hand_rolled_git_baseline_16218 import BASELINE
+
+from autobot_shared.testfile_names import is_test_filename
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
+
+
+def _production_files(root: Path) -> list[str]:
+    try:
+        tracked = tracked_paths(root, "*.py")
+    except EmptyEnumeration:
+        return []
+    return [r for r in tracked if not is_test_filename(r, include_js=False) and not is_skipped(r)]
+
+
+def _all_python(root: Path) -> int:
+    try:
+        return len(tracked_paths(root, "*.py"))
+    except EmptyEnumeration:
+        return 0
+
+
+#: Measured 2026-12-14: 4802 production files of 9544 tracked `.py` (0.50); 0.40 leaves room for the
+#: test suite to grow faster than the source without the sweep reading as narrower.
+REACH = declare(
+    "hand-rolled-git",
+    discover=_production_files,
+    reference=_all_python,
+    min_fraction=0.40,
+    what="production python files",
+)
+
+
+def measure(root: Path) -> dict[str, int]:
+    found, read = {}, 0
+    for rel in REACH.examined(root):
+        if rel == CANONICAL_HOME:
+            read += 1
+            continue
+        try:
+            source = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        read += 1
+        count = count_git_spawns(source)
+        if count:
+            found[rel] = count
+    REACH.completed(read, root)
+    return found
+
+
+def violations(now: dict[str, int], baseline: dict[str, int]) -> list[str]:
+    """Files over their frozen count (or unlisted), and entries that no longer match."""
+    over = [
+        f"{k}: {v} spawn(s), baseline {baseline.get(k, 0)}" for k, v in sorted(now.items()) if v > baseline.get(k, 0)
+    ]
+    stale = [
+        f"{k}: baseline {b}, now {now.get(k, 0)} (lower or delete)"
+        for k, b in sorted(baseline.items())
+        if now.get(k, 0) < b
+    ]
+    return over + stale
+
+
+def test_no_new_hand_rolled_git_spawn_in_production_code() -> None:
+    found = violations(measure(repo_root()), BASELINE)
+    assert not found, (
+        "A production file spawns `git` without `autobot_shared.git_probe.run_git`/`start_git` "
+        "(no GIT_* scrub, no timeout):\n  " + "\n  ".join(found) + "\nCall `run_git`; do NOT raise the baseline."
+    )
+
+
+def test_the_baseline_was_not_raised_against_the_base() -> None:
+    this = ("repo_tests/hand_rolled_git_baseline_16218.py",)
+    if not base_file_present(repo_root(), this):
+        return  # the baseline is new at this base; nothing to compare against yet
+    raised = raised_entries(BASELINE, base_table(repo_root(), this, "BASELINE"))
+    assert not raised, f"BASELINE rose against the base (#16218); it only goes down: {raised}"
+
+
+def test_the_canonical_home_and_the_nine_files_are_not_baselined() -> None:
+    assert CANONICAL_HOME not in BASELINE
+    converted = (
+        "autobot-backend/api/analytics_precommit.py",
+        "autobot-backend/code_intelligence/code_evolution_miner.py",
+        "autobot-backend/services/knowledge/code_indexer.py",
+        "autobot-backend/services/task_workspace.py",
+        "autobot-backend/skills/promoter.py",
+        "autobot-backend/utils/branch_metrics.py",
+        "autobot-backend/api/git_mcp.py",
+        "autobot-backend/agents/kb_librarian/librarian.py",
+        "autobot-slm-backend/services/git_tracker.py",
+    )
+    assert not set(converted) & BASELINE.keys()
+
+
+_SUBPROCESS_RUN = "import subprocess\nsubprocess.run(['git', 'fetch'])\n"
+_POPEN = "import subprocess\nsubprocess.Popen(['git', 'pull'])\n"
+_CHECK_OUTPUT = "import subprocess as sp\nsp.check_output(['git', 'ls-remote', 'o'])\n"
+_FROM_IMPORT = "from subprocess import run\nrun(['git', 'push'])\n"
+_ASYNC_EXEC = "import asyncio\nasyncio.create_subprocess_exec('git', 'fetch')\n"
+_ARGS_KEYWORD = "import subprocess\nsubprocess.run(args=['git', 'status'])\n"
+_RUN_GIT = "from autobot_shared.git_probe import run_git\nrun_git(['fetch'])\n"
+_NOT_GIT = "import subprocess\nsubprocess.run(['terraform', 'init'])\n"
+_MENTION = 'import subprocess\n"""Calls subprocess.run(["git", "x"])."""\nprint("git fetch")\nsubprocess.run(["ls"])\n'
+_FOREIGN_RUN = "import requests\nrequests.run(['git', 'x'])\nclass S:\n    def run(self, a): ...\nS().run(['git'])\n"
+
+
+def test_detector_flags_each_spawn_shape() -> None:
+    for source in (_SUBPROCESS_RUN, _POPEN, _CHECK_OUTPUT, _FROM_IMPORT, _ASYNC_EXEC, _ARGS_KEYWORD):
+        assert count_git_spawns(source) == 1, source
+
+
+def test_detector_leaves_alone_what_is_not_a_hand_rolled_spawn() -> None:
+    for source in (_RUN_GIT, _NOT_GIT, _MENTION, _FOREIGN_RUN, "def (:\n"):
+        assert count_git_spawns(source) == 0, source
+
+
+def test_violations_flag_a_new_file_a_rise_and_a_stale_row() -> None:
+    assert violations({"a.py": 1}, {})  # a new offender
+    assert violations({"a.py": 2}, {"a.py": 1})  # over its count
+    assert violations({"a.py": 1}, {"a.py": 2})  # under: lower it
+    assert violations({}, {"a.py": 1})  # migrated: delete the row
+    assert not violations({"a.py": 1}, {"a.py": 1})
+    assert not violations({}, {})
+
+
+def test_skipped_directories_match_repo_relative_parts() -> None:
+    assert is_skipped("node_modules/x/a.py")
+    assert not is_skipped("tools/node_modules_link.py")
