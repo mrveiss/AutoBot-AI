@@ -55,6 +55,14 @@ describe('useChatModelSelection', () => {
     expect(overrideFields.value).toEqual({ model: 'gpt-4o', provider: 'openai' })
   })
 
+  it('pins the available provider when two providers list the same model name (#22896)', () => {
+    mockModels.value = [makeModel('shared-model', 'provider-a', false), makeModel('shared-model', 'provider-b', true)]
+    const { selectedModel, selectedProvider, overrideFields } = useChatModelSelection()
+    selectedModel.value = 'shared-model'
+    expect(selectedProvider.value).toBe('provider-b')
+    expect(overrideFields.value).toEqual({ model: 'shared-model', provider: 'provider-b' })
+  })
+
   it('sends no override for a selected model absent from live metadata', () => {
     const { selectedModel, overrideFields } = useChatModelSelection()
     selectedModel.value = 'vanished-model'

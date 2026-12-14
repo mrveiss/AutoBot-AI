@@ -79,6 +79,13 @@ function buildPickerModels(
   return [...live, { ...(known ?? placeholder), available: state === 'pending' }]
 }
 
+/** Provider for a model name: the first available entry wins, so a name listed by two
+ *  providers never pins an unavailable one; falls back to the first entry (#22896). */
+function providerFor(models: AvailableModel[], name: string): string {
+  const entries = models.filter((m) => m.name === name)
+  return (entries.find((m) => m.available) ?? entries[0])?.provider ?? ''
+}
+
 function buildOverrideFields(selected: string, provider: string, state: SelectionState): ModelOverrideFields {
   if (state !== 'available' && state !== 'pending') return {}
   return provider ? { model: selected, provider } : { model: selected }
@@ -104,9 +111,7 @@ export function useChatModelSelection() {
   const pickerModels = computed(() =>
     buildPickerModels(models.value, availableModelNames.value, selectedModel.value, state.value),
   )
-  const selectedProvider = computed<string>(
-    () => models.value.find((m) => m.name === selectedModel.value)?.provider ?? '',
-  )
+  const selectedProvider = computed<string>(() => providerFor(models.value, selectedModel.value))
   const overrideFields = computed(() =>
     buildOverrideFields(selectedModel.value, selectedProvider.value, state.value),
   )
