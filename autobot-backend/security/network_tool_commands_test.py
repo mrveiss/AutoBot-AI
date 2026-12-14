@@ -86,7 +86,7 @@ def test_a_flag_without_a_value_does_not_swallow_the_module_flag():
         "curl -s http://127.0.0.1/health",
         "curl -fsS http://[::1]:8443/healthz",
         "curl --silent --fail localhost:8001",
-        "wget -q --spider http://localhost/health",
+        "wget -q --spider --max-redirect=0 http://localhost/health",
     ],
 )
 def test_a_loopback_health_probe_keeps_its_safe_class(cmd):
@@ -109,6 +109,8 @@ def test_a_loopback_health_probe_keeps_its_safe_class(cmd):
         "wget -O /tmp/x http://localhost/",
         "nmap -sS 127.0.0.1",
         "wget -q localhost",
+        "wget -q --spider http://localhost/health",
+        "curl http://localhost/%2e%2e/health",
         "wget -S http://localhost/health",
         "curl http://localhost:8001/api/admin/restart",
         "curl http://localhost/admin/../health",

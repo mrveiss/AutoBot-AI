@@ -28,12 +28,13 @@ HTTP_SERVER_RE = re.compile(
 
 # #22845 AC3: a health probe of this host keeps its SAFE class. Only curl/wget, only a loopback URL whose path is
 # empty or ends in a health segment (a side-effecting local GET such as `/admin/restart` is not a probe), in a
-# strict character set (no `@`, `..`, query or shell metacharacters), and only read-only options qualify; anything
-# else stays in the MODERATE network-tool class. `-L` is excluded: a loopback URL may redirect off the host.
-# wget saves the body to a file unless `--spider`, so wget requires it.
+# strict character set (no `@`, `..`, `%`-led segment, query or shell metacharacters), and only read-only options
+# qualify; anything else stays in the MODERATE network-tool class. `-L` is excluded: a loopback URL may redirect
+# off the host.
+# wget saves the body to a file unless `--spider`, and follows redirects unless `--max-redirect=0`: it needs both.
 _LOOPBACK_URL_RE = re.compile(
     r"(?:https?://)?(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d{1,5})?"
-    r"(?:/|/(?:[\w%-][\w.%-]*/)*(?:health|healthz|healthcheck|ready|readyz|livez|ping|status)/?)?"
+    r"(?:/|/(?:[\w-][\w.%-]*/)*(?:health|healthz|healthcheck|ready|readyz|livez|ping|status)/?)?"
 )
 _PROBE_OPTIONS = {  # tool -> (short-flag run, long options, options it must carry)
     "curl": (
@@ -41,7 +42,11 @@ _PROBE_OPTIONS = {  # tool -> (short-flag run, long options, options it must car
         frozenset({"--silent", "--show-error", "--fail", "--head", "--insecure"}),
         frozenset(),
     ),
-    "wget": (re.compile(r"-[qS]+"), frozenset({"--quiet", "--spider", "--server-response"}), frozenset({"--spider"})),
+    "wget": (
+        re.compile(r"-[qS]+"),
+        frozenset({"--quiet", "--spider", "--server-response", "--max-redirect=0"}),
+        frozenset({"--spider", "--max-redirect=0"}),
+    ),
 }
 
 
