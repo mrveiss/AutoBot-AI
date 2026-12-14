@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import faulthandler
+import math
 import os
 import signal
 import sys
@@ -39,11 +40,12 @@ _MAX_TASKS = 200
 
 
 def _env_seconds(name: str, default: float) -> float:
-    """A malformed value falls back to the default: it must never abort the shard."""
+    """A malformed or non-finite value falls back to the default: it must never abort the shard."""
     try:
-        return max(0.0, float(os.environ.get(name, default)))
+        value = float(os.environ.get(name, default))
     except ValueError:
         return default
+    return max(0.0, value) if math.isfinite(value) else default
 
 
 #: seconds the follow-up timer waits after the failure is raised, for a teardown that hangs as well
