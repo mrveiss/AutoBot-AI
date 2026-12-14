@@ -1226,10 +1226,9 @@ class PlaybookExecutor:
         playbook_path = self.ansible_dir / playbook_name
         if not playbook_path.exists():
             raise FileNotFoundError(f"Playbook not found: {playbook_path}")
-        # #22630: a refused vault read fails only a playbook that consumes the secrets, before any temp inventory.
         try:
             secrets = await resolve_deploy_secrets(self.ansible_dir, playbook_name)
-        except DeploySecretUnavailable as exc:
+        except DeploySecretUnavailable as exc:  # #22630: a refused read fails only a consumer, before any staging
             return refusal_result(exc)
         # #12803: a detached payload cannot see this PrivateTmp /tmp: stage where both share (None => default).
         stage_dir = self._stage_dir_for_run(detach)
