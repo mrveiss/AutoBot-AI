@@ -107,12 +107,14 @@ def _files() -> list[Path]:
     return sorted(p for p in _ROOT.glob(".github/workflows/*.yml") if p.name != "ci.yml")
 
 
-# Every workflow but ci.yml (82 on disk, #22975): an empty glob would parametrise nothing and pass.
+# Every workflow but ci.yml (82 measured 2026-12-14, #22975; pinned by design, #23154): an empty glob would
+# parametrise nothing and pass.
 WORKFLOW_REACH = declare(
     "ci-trusted-sidepiece-all-workflows",
     discover=lambda root: sorted(p for p in root.glob(".github/workflows/*.yml") if p.name != "ci.yml"),
     what="workflow files (all but ci.yml) checked for the shared trust expression",
     roots=(".github/workflows",),
+    floor=77,  # 82 measured 2026-12-14 - 0 skips - growth/2; pinned by design (#23154)
     growth=10,
 )
 
@@ -286,6 +288,7 @@ SPARSE_REACH = declare(
     discover=lambda root: sorted([*root.glob(".github/workflows/*.yml"), *_action_files(root)]),
     what="workflows and composite actions checked for cone-compatible sparse checkouts",
     roots=(".github/workflows", ".github/actions"),
+    floor=94,  # 99 measured 2026-12-14 - 0 skips - growth/2; pinned by design (#23154)
     growth=10,
 )
 
@@ -344,6 +347,7 @@ SETUP_CACHE_REACH = declare(
     ],
     what="workflows and composites with a setup-node or setup-python built-in cache that a pool job can run",
     roots=(".github/workflows", ".github/actions"),
+    floor=10,  # 15 measured 2026-12-14 - 0 skips - growth/2; pinned by design (#23154)
     growth=10,
 )
 

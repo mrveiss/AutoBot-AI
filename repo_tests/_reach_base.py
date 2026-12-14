@@ -108,6 +108,24 @@ PINNED_BY_DESIGN: dict[str, str] = {
     "browser-worker-one-manifest-21852": (
         "not named in #19676; pinned because its computed floor is below zero: N=5 G=10, 5 - 10 = -5"
     ),
+    "ci-pool-setup-action-builtin-cache": (
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 15 measured 2026-12-14"
+    ),
+    "ci-sidepiece-every-job-workflows": (
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 83 measured 2026-12-14"
+    ),
+    "ci-sparse-checkout-cone-mode": (
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 99 measured 2026-12-14"
+    ),
+    "ci-trusted-sidepiece-all-workflows": (
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 82 measured 2026-12-14"
+    ),
+    "double-load-static-sources": (
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 3978 measured 2026-12-14"
+    ),
+    "import-cycle-edges": (
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 29593 measured 2026-12-14"
+    ),
 }
 
 _TREE: dict[str, Path] = {}
