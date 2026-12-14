@@ -337,3 +337,14 @@ def test_a_shared_task_include_follows_that_one_file_not_the_whole_shared_dir(mo
     _write(root, "roles/_shared/tasks/other.yml", "- debug: msg={{ tts_hf_token }}\n")
     include = "- hosts: all\n  tasks:\n    - include_tasks: ../roles/_shared/tasks/plain.yml\n"
     assert not _consumes(module, root, "playbooks/uses-shared.yml", include)
+
+
+def test_a_sibling_key_after_a_dash_form_message_block_is_still_scanned(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "roles/backend/defaults/main.yml", "k: '{{ tts_hf_token }}'\n")
+    # ``- msg: |`` ends where the same list item's next key starts, so the path on that key still counts.
+    dash = (
+        "- hosts: all\n  tasks:\n    - msg: |\n        just prose\n" "      with_fileglob: 'roles/backend/defaults/*'\n"
+    )
+    assert _consumes(module, root, "dash-msg.yml", dash)

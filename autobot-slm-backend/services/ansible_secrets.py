@@ -156,8 +156,10 @@ _SHARED_TASKS = "_shared"
 # A folded / literal block under a message key is text for the operator, never a path Ansible loads: ``fail_msg: >-``
 # prose naming ``roles/backend/defaults/main.yml`` references no file.
 _MESSAGE_BLOCK = re.compile(
-    r"^([ \t]*)(?:-[ \t]+)?(?:fail_msg|success_msg|msg|description)[ \t]*:[ \t]*[>|][-+]?[ \t]*\n"
-    r"(?:\1[ \t]+.*\n?|[ \t]*\n)+",
+    r"^([ \t]*)(-[ \t])?(?:fail_msg|success_msg|msg|description)[ \t]*:[ \t]*[>|][-+]?[ \t]*\n"
+    # A continuation sits deeper than the KEY: under ``- msg: |`` that is past the dash and its space, so a sibling
+    # key of the same list item (one column past the dash) ends the block and is still scanned.
+    r"(?:\1(?(2)[ \t]{3,}|[ \t]+).*\n?|[ \t]*\n)+",
     re.M,
 )
 # A ``roles:`` key (a play's roles, or a role's meta ``dependencies:``) and an include_role / import_role call.
