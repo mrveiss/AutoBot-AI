@@ -18,7 +18,7 @@ from llc.services.workspace_lease import SESSION_RELEASE_REASON, session_workspa
 from services.agent_terminal import session_workspace
 from services.agent_terminal.models import REFUSAL_KEY, WORKSPACE_KEY
 from services.agent_terminal.session_workspace import ADMIN_WORKSPACE_COMPANY, WorkspaceUnavailable
-from services.agent_terminal.workspace_23105_support import ALICE, COMPANY, Chats, drain_event_loop
+from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats, drain_event_loop
 
 ADMIN_ID = str(uuid.uuid4())
 

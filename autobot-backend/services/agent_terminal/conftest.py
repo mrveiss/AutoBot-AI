@@ -14,8 +14,8 @@ import pytest_asyncio
 
 from llc.services.workspace_lease import session_workspace_path
 from services.agent_terminal import session_workspace
-from services.agent_terminal.workspace_23105_support import config_for
 from services.command_line_risk import reset_shared_approval_manager
+from testkit.agent_terminal_workspace import config_for
 from user_management import platform_admin
 
 

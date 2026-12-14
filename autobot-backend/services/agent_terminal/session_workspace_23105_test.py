@@ -33,8 +33,8 @@ from services.agent_terminal.command_executor import CommandExecutor
 from services.agent_terminal.models import REFUSAL_KEY, WORKSPACE_KEY, AgentTerminalSession
 from services.agent_terminal.session_manager import SessionManager
 from services.agent_terminal.session_workspace import GENERIC_REFUSAL
-from services.agent_terminal.workspace_23105_support import ALICE, COMPANY, Chats, config_for
 from services.command_approval_manager import AgentRole
+from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats, config_for
 
 #: What the process-local maps of the workspace are keyed on for chat ``conv-1`` of the test company.
 CHAT_KEY = (uuid.UUID(COMPANY), "chat:conv-1")

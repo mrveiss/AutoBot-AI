@@ -17,7 +17,7 @@ from api.schemas_terminal import SecurityLevel
 from api.terminal_handlers import TerminalWebSocket
 from constants.path_constants import PATH
 from services.agent_terminal import session_workspace
-from services.agent_terminal.workspace_23105_support import ALICE, COMPANY, Chats
+from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats
 
 # --- the user terminal -------------------------------------------------------------------------------------------
 
