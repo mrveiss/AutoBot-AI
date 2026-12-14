@@ -112,7 +112,7 @@ def test_an_unwritable_intent_gets_no_second_record(client_and_vault, monkeypatc
     """The 'audit trail unavailable' 503 IS the intent failing: no outcome is attempted after it."""
     client, vault = client_and_vault()
     monkeypatch.setattr(secrets_module, "audit_secret_op", secrets_audit.audit_secret_op)
-    monkeypatch.setattr(secrets_audit, "_actor", AsyncMock(return_value="admin"))
+    monkeypatch.setattr(secrets_audit, "_actor", lambda _r: "admin")
     record = AsyncMock(return_value=False)
     monkeypatch.setattr(audit_store, "record_committed", record)
 
