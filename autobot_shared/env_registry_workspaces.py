@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The workspace env vars (#23105), registered apart from the large backend registry."""
+"""The workspace env vars (#23105) and the Company OS secrets master key (#23110), registered apart from the large
+backend registry."""
 
 from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
@@ -53,6 +54,20 @@ register_env_var(
         description=(
             "How long a failed workspace-lease release waits before it is retried (#23105); never longer than "
             "LLC_WORKSPACE_HEARTBEAT_SECONDS. Clamped to 1 .. 3600 seconds."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="LLC_SECRET_MASTER_KEY",
+        type=str,
+        default="",
+        description=(
+            "Master key that encrypts the Company OS secrets store (llc/services/secret.py, #23110). Secret: the "
+            "SLM role writes it once into the secrets file and never rotates it. Unset or empty: the secrets API "
+            "answers 503 with a fixed reason and stores nothing. No default."
         ),
         component="backend",
     )
