@@ -17,6 +17,7 @@ import knowledge_base
 import knowledge_sync_incremental as sync_module
 import knowledge_sync_removal_proposals as removals
 from autobot_shared.principal import require_audit_actor_id
+from knowledge.serving import is_servable
 from knowledge_sync_incremental import FileMetadata, IncrementalKnowledgeSync, SyncMetrics
 from models.approval import Approval
 from services import approval_execution
@@ -58,6 +59,7 @@ def _install_fakes(monkeypatch, session, kb, audited, events):
 
     monkeypatch.setattr(approval_execution, "_REGISTRY", {})
     monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
+    monkeypatch.setattr(approval_execution, "_DECLINED_HANDLERS", {})
     monkeypatch.setattr(ApprovalGateService, "_notify", AsyncMock())
     # Audit happens in these two modules (proposal rows, dispatcher failures); the removal rows go through
     # ``services.audit.audit.record`` below, so the removals module itself has no ``audit_log`` to patch.
@@ -76,6 +78,7 @@ def world(monkeypatch):
     kb = MagicMock()
     kb.get_fact = MagicMock(return_value={"content": "x", "metadata": {}})
     kb.delete_fact = AsyncMock(return_value={"status": "success"})
+    kb.update_fact = AsyncMock(return_value={"status": "success"})
     audited, events = [], []
     _install_fakes(monkeypatch, session, kb, audited, events)
     removals.register_sync_removal()
@@ -344,3 +347,50 @@ def test_the_model_declares_the_pending_unique_index():
 
     assert PENDING_KB_SYNC_REMOVAL_INDEX == "uq_approvals_pending_kb_sync_removal"
     assert "kb_sync_removal" in PENDING_KB_SYNC_REMOVAL_WHERE
+
+
+def _stored(world, **metadata_by_id):
+    """Make ``get_fact`` return each id's metadata; ``update_fact`` records what it was asked to write."""
+    world.kb.get_fact = MagicMock(
+        side_effect=lambda fid: {"content": "x", "metadata": dict(metadata_by_id.get(fid, {}))}
+    )
+    world.kb.update_fact = AsyncMock(return_value={"status": "success"})
+
+
+@pytest.mark.asyncio
+async def test_proposing_withholds_each_fact_and_keeps_its_other_metadata(tmp_path, world):
+    _stored(world, f1={"category": "docs"})
+    gone = tmp_path / "gone.md"
+    assert await removals.propose_removal(removals.PARTIAL_TREE, tmp_path, {gone.name: ["f1", "f2"]})
+    written = {call.args[0]: call.kwargs["metadata"] for call in world.kb.update_fact.await_args_list}
+    assert set(written) == {"f1", "f2"}
+    assert written["f1"] == {"superseded_pending": True}  # a fragment: update_fact merges it into the metadata
+    assert not is_servable({"category": "docs", **written["f1"]})
+
+
+@pytest.mark.asyncio
+async def test_a_failed_proposal_marks_nothing(tmp_path, world, monkeypatch):
+    _stored(world)
+    monkeypatch.setattr(removals, "_propose_in_session", AsyncMock(side_effect=RuntimeError("no row")))
+    assert not await removals.propose_removal(removals.PARTIAL_TREE, tmp_path, {"a.md": ["f1"]})
+    world.kb.update_fact.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_protected_fact_is_not_withheld(tmp_path, world):
+    _stored(world, f1={"pinned": True})
+    assert await removals.propose_removal(removals.PARTIAL_TREE, tmp_path, {"a.md": ["f1", "f2"]})
+    assert [call.args[0] for call in world.kb.update_fact.await_args_list] == ["f2"]
+
+
+@pytest.mark.asyncio
+async def test_rejecting_the_proposal_serves_its_facts_again(tmp_path, world):
+    _stored(world)
+    gone = tmp_path / "gone.md"
+    sync = _sync(tmp_path, world.kb)
+    sync.file_metadata[str(gone)] = _meta(gone, ["f1"])
+    await sync._remove_obsolete_knowledge([str(gone)])
+    (approval,) = _approvals(world)
+    _stored(world, f1={"superseded_pending": True})
+    await ApprovalGateService(world.session).reject(approval.id, decided_by="alice", author_type="human", comment=None)
+    world.kb.update_fact.assert_awaited_once_with("f1", metadata={"superseded_pending": False})

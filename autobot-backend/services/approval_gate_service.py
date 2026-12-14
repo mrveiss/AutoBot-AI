@@ -23,6 +23,7 @@ from autobot_shared.store_authority import system_of_record
 from autobot_shared.time_utils import now_utc
 from models.approval import Approval, ApprovalComment, ApprovalStatus, TaskApprovalLink
 from services.approval_execution import (
+    release_declined_action,
     resume_decided_approval,
     review_decision,
     run_post_approval_actions,
@@ -484,7 +485,8 @@ class ApprovalGateService:
             await self.session.rollback()
             return False
         await self.session.commit()
-        await self._notify("approval_withdrawn", await self._reload(approval_id))
+        await self._notify("approval_withdrawn", approval := await self._reload(approval_id))
+        await release_declined_action(approval, self.session)
         return True
 
     async def _expire_if_pending(self, approval_id: uuid.UUID) -> Approval | None:
@@ -497,6 +499,7 @@ class ApprovalGateService:
         await self._notify("approval_expired", approval)
         logger.info("Approval %s expired", approval_id)
         await resume_decided_approval(approval, self.session)
+        await release_declined_action(approval, self.session)
         return approval
 
     async def _reload(self, approval_id: uuid.UUID) -> Approval:
@@ -545,6 +548,7 @@ class ApprovalGateService:
         await self._notify(f"approval_{new_status.value}", approval)
         logger.info("Approval %s -> %s by %s", approval_id, new_status.value, decided_by)
         await resume_decided_approval(approval, self.session)
+        await release_declined_action(approval, self.session)
         return approval
 
     async def _notify(

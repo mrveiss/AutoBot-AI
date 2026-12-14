@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.safe_response import safe_error_reason
-from models.approval import ApprovalComment
+from models.approval import ApprovalComment, ApprovalStatus
 from services.audit_logger import audit_log
 
 if TYPE_CHECKING:
@@ -78,6 +78,14 @@ _REGISTRY: dict[str, PostApprovalAction] = {}
 #: rejected tool call must also unblock the agent loop waiting on it. The handler reads
 #: ``approval.status`` to tell which.
 _RESUME_HANDLERS: dict[str, PostApprovalAction] = {}
+
+#: action -> handler run when a gate naming that action ends WITHOUT approval (rejected, expired or withdrawn),
+#: so what the proposal held back (e.g. a fact withheld from search, #22384) is released. Registered in the same
+#: call as the executor; see ``register_post_approval_action(on_declined=...)``.
+_DECLINED_HANDLERS: dict[str, PostApprovalAction] = {}
+_DECLINED_STATUSES = frozenset(
+    {ApprovalStatus.REJECTED.value, ApprovalStatus.EXPIRED.value, ApprovalStatus.WITHDRAWN.value}
+)
 
 #: action -> the production module that PROPOSES it (#17315). Registered in
 #: the same call as the handler, so the two halves of a gate cannot drift
@@ -175,8 +183,12 @@ def register_post_approval_action(
     admin_only: bool = False,
     free_text_keys: "frozenset[str]" = frozenset(),
     review: "DecisionReview | None" = None,
+    on_declined: "PostApprovalAction | None" = None,
 ) -> None:
     """Register *handler* to run when an approved gate's context names *action*.
+
+    *on_declined* runs instead when the gate is rejected, expires or is withdrawn; see
+    :func:`release_declined_action`.
 
     *proposed_by* is the dotted path of the production module that creates
     such an approval (e.g. ``"api.admin_orphan_storage"``). It is required
@@ -203,6 +215,8 @@ def register_post_approval_action(
     _FREE_TEXT_KEYS[action] = frozenset(free_text_keys)
     if review is not None:
         _DECISION_REVIEWS[action] = review
+    if on_declined is not None:
+        _DECLINED_HANDLERS[action] = on_declined
 
 
 def register_resume_handler(source: str, handler: PostApprovalAction) -> None:
@@ -337,6 +351,23 @@ async def resume_decided_approval(approval: "Approval", session: "AsyncSession")
     except Exception as exc:
         logger.exception("Resume of approval %s (source %r) failed", approval.id, source)
         await _record_dispatch_failure(approval, session, action=f"resume:{source}", reason=safe_error_reason(exc))
+
+
+async def release_declined_action(approval: "Approval", session: "AsyncSession") -> None:
+    """Run the ``on_declined`` handler of a gate that ended rejected, expired or withdrawn (#22384).
+
+    A no-op for any other status (a revision request keeps the proposal alive) and for an action with no
+    handler. Like the post-approval dispatch it never raises: the decision is already committed.
+    """
+    action = (approval.context or {}).get("action")
+    handler = _DECLINED_HANDLERS.get(action) if isinstance(action, str) else None
+    if handler is None or approval.status not in _DECLINED_STATUSES:
+        return
+    try:
+        await handler(approval, session)
+    except Exception as exc:
+        logger.exception("Declined-action handler %r failed for approval %s", action, approval.id)
+        await _record_dispatch_failure(approval, session, action=f"declined:{action}", reason=safe_error_reason(exc))
 
 
 async def _record_dispatch_failure(approval: "Approval", session: "AsyncSession", *, action: str, reason: str) -> None:

@@ -30,6 +30,7 @@ from fastapi import HTTPException
 
 from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
+from knowledge.serving import STORE_CHROMA, clear_superseded, is_superseded, mark_superseded
 from knowledge_sync_replacement import SYNC_AUDIT_ACTOR, SYNC_SERVICE_USER, _is_protected, record_fact_removal
 from models.approval import Approval
 from services.approval_execution import register_post_approval_action, verified_decider
@@ -136,6 +137,35 @@ async def _propose_in_session(
     )
 
 
+async def _set_mark(kb: Any, fact_id: str, marking: bool) -> None:
+    """Withhold (*marking*) or serve again one fact; protected, gone and already-in-state facts are left alone."""
+    fact = await asyncio.to_thread(kb.get_fact, fact_id)
+    metadata = (fact or {}).get("metadata") or {}
+    if not fact or is_superseded(metadata) == marking or (marking and _is_protected(metadata)):
+        return
+    fragment = (mark_superseded if marking else clear_superseded)(STORE_CHROMA)
+    result = await kb.update_fact(fact_id, metadata=fragment)  # merges into the stored metadata (facts.py)
+    if isinstance(result, dict) and result.get("status") == "error":
+        logger.warning("KB sync removal: fact %s could not be %s", fact_id, "withheld" if marking else "released")
+
+
+async def _set_marks(fact_ids: Iterable[str], marking: bool) -> None:
+    """Withhold from search (#22384) or release the facts of a removal proposal; never raises."""
+    from knowledge_base import get_knowledge_base  # lazy, as in execute_sync_removal: pulls in the knowledge stack
+
+    try:
+        kb = await get_knowledge_base()
+        for fact_id in dict.fromkeys(fact_ids):
+            await _set_mark(kb, fact_id, marking)
+    except Exception:
+        logger.exception("KB sync removal: could not %s its facts", "withhold" if marking else "release")
+
+
+async def release_declined_removal(approval: Approval, session: "AsyncSession") -> None:
+    """A rejected, expired or withdrawn proposal serves its facts again (#22384)."""
+    await _set_marks((approval.context or {}).get("fact_ids") or [], False)
+
+
 async def propose_removal(kind: str, project_root: Any, entries: Dict[str, List[str]]) -> bool:
     """Propose removing *entries* (source path -> fact ids); True when a proposal is open for them.
 
@@ -150,6 +180,7 @@ async def propose_removal(kind: str, project_root: Any, entries: Dict[str, List[
         async with get_async_session_factory()() as session:
             ids = [fid for batch in entries.values() for fid in batch]
             await _propose_in_session(session, kind, str(project_root), entries, _scope(kind, project_root, ids))
+        await _set_marks(ids, True)  # only once a proposal is open; a re-run of the same batch re-marks
         return True
     except HTTPException as exc:
         logger.error("KB sync removal (%s) was not proposed: %s", kind, exc.detail)
@@ -290,5 +321,10 @@ async def execute_sync_removal(approval: Approval, session: "AsyncSession") -> N
 def register_sync_removal() -> None:
     """Idempotent. Server-only and admin-decided: this approves deleting stored knowledge."""
     register_post_approval_action(
-        ACTION, execute_sync_removal, proposed_by=PROPOSED_BY, server_only=True, admin_only=True
+        ACTION,
+        execute_sync_removal,
+        proposed_by=PROPOSED_BY,
+        server_only=True,
+        admin_only=True,
+        on_declined=release_declined_removal,
     )
