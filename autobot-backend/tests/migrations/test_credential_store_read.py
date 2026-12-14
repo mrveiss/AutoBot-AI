@@ -79,3 +79,58 @@ async def test_returns_none_on_corrupt_row(session):
     await session.flush()
     await session.commit()
     assert await read_imported_credential_in_session(session, "legacy-1", str(_OWNER), _ROOT) is None
+
+
+# ---------------------------------------------------------------------------
+# #22629 / #10337 -- the real session helper + liveness guard, no mock of ``read_imported_credential_*``
+# ---------------------------------------------------------------------------
+
+
+class _SessionContext:
+    """What ``get_async_session_factory()()`` returns: an async context yielding the test's real session."""
+
+    def __init__(self, session):
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+def _legacy_row(tmp_path, updated_at: str) -> str:
+    import sqlite3
+
+    path = str(tmp_path / "legacy.db")
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE secrets (id TEXT PRIMARY KEY, is_active INTEGER, expires_at TEXT, updated_at TEXT)")
+    conn.execute("INSERT INTO secrets VALUES ('legacy-1', 1, NULL, ?)", (updated_at,))
+    conn.commit()
+    conn.close()
+    return path
+
+
+async def _load_vault_first(monkeypatch, session, legacy_db: str):
+    from types import SimpleNamespace
+
+    from services.credential_read import load_imported_credential
+
+    monkeypatch.setattr("autobot_shared.secrets_envelope.load_root_key", lambda: _ROOT)
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _SessionContext(session))
+    monkeypatch.setattr("services.secrets_service.get_secrets_service", lambda: SimpleNamespace(db_path=legacy_db))
+    return await load_imported_credential("legacy-1", str(_OWNER))
+
+
+async def test_vault_first_serves_the_vault_copy_when_legacy_is_not_newer(session, monkeypatch, tmp_path):
+    await _seed(session, "legacy-1", b'{"token":"vault"}')
+    await session.commit()
+    out = await _load_vault_first(monkeypatch, session, _legacy_row(tmp_path, "2020-01-01T00:00:00+00:00"))
+    assert out == {"created_by": str(_OWNER), "value": '{"token":"vault"}'}
+
+
+async def test_a_newer_legacy_row_suppresses_the_stale_vault_copy(session, monkeypatch, tmp_path):
+    await _seed(session, "legacy-1", b'{"token":"stale"}')
+    await session.commit()
+    out = await _load_vault_first(monkeypatch, session, _legacy_row(tmp_path, "2999-01-01T00:00:00+00:00"))
+    assert out is None  # the caller falls back to the (authoritative) legacy row
