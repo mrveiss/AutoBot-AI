@@ -132,7 +132,7 @@ onMounted(fetchGoals)
     <transition name="fade">
       <div
         v-if="selectedGoal"
-        class="mt-6 bg-autobot-bg-card rounded-lg border border-autobot-border p-4"
+        class="mt-6 bg-autobot-bg-elevated rounded-lg border border-autobot-border p-4"
       >
         <div class="flex items-center justify-between mb-3">
           <h2 class="text-base font-semibold text-autobot-text-primary">
