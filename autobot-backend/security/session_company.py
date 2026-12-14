@@ -123,12 +123,19 @@ class OtherCompanyRefusal(HTTPException):
         super().__init__(status_code=refusal.status_code, detail=refusal.detail)
 
 
-def refuse_other_company(scope: ActiveCompany, stored_company: str | None) -> None:
+def refuse_other_company(scope: ActiveCompany, stored_company: str | None, session_id: str) -> None:
     """The one company rule behind HTTP, WebSocket and import: the canonical 403 for a chat of another company.
 
-    No active company, or an Unassigned chat, or the same company, passes.
+    No active company, or an Unassigned chat, or the same company, passes. A refusal logs why (#23167): the session id
+    prefix (never the whole id) and both company ids, so the bare 403 can be explained from the log.
     """
     if scope.active is not None and not scope.allows(stored_company):
+        logger.warning(
+            "Refused session %s...: it belongs to company %s, the requester is acting in company %s",
+            str(session_id)[:8],
+            stored_company,
+            scope.active,
+        )
         raise OtherCompanyRefusal()
 
 
@@ -136,7 +143,7 @@ async def enforce_session_company(session_id: str, request: Request, user: dict 
     """Refuse (canonical 403) a session tagged with a company other than the active one; no active company, no check."""
     scope = await resolve_company_scope(request, user)
     if scope.active is not None:
-        refuse_other_company(scope, await company_of_session(request, session_id))
+        refuse_other_company(scope, await company_of_session(request, session_id), session_id)
 
 
 async def require_session_company(conn: HTTPConnection) -> None:
@@ -169,26 +176,30 @@ async def connection_company(websocket: WebSocket, user: dict | None) -> ActiveC
 
 
 async def session_in_company(manager, session_id: str, scope: ActiveCompany) -> bool:
-    """Whether *scope* may reach *session_id*: the canonical rule as a yes/no for socket and event filters."""
+    """Whether *scope* may reach *session_id*: the canonical rule as a yes/no for socket and event filters.
+
+    Silent by design: a filter drops other companies' events all the time, so only a refused request logs (#23167).
+    """
+    if scope.active is None:
+        return True
     try:
-        refuse_other_company(scope, await manager.get_session_company(session_id) if scope.active else None)
+        return scope.allows(await manager.get_session_company(session_id))
     except HTTPException:
         return False
-    return True
 
 
 async def creation_company_metadata(request: Request, client_metadata: dict | None, user: dict | None) -> dict:
     """``{"company_id": ...}`` a new session is stamped with, or ``{}`` for an Unassigned one.
 
-    A new chat belongs to the active company. A client that names one itself (the Company OS CEO chat) must name the
-    active company, or a company it may act in when it names none; any other is the canonical 403. With no active
-    company the chat is created Unassigned, not refused: a fresh install, the CLI and an API caller have no company
-    to name, and the owner decision is that an untagged chat waits in Unassigned for a person to assign it.
+    A chat belongs to a company only when the client names that company itself (the Company OS CEO chat). The
+    active company alone never tags one (#23167, owner decision: a /chat chat is personal, never a company), so a
+    chat created with no named company is Unassigned whatever header the request carries. A named company must be
+    the active company, or one the caller may act in when none is active; any other is the canonical 403.
     """
-    scope = await resolve_company_scope(request, user)
     named = parse_uuid((client_metadata or {}).get("company_id"))
     if named is None:
-        return {"company_id": scope.active} if scope.active else {}
+        return {}
+    scope = await resolve_company_scope(request, user)
     if scope.active is not None and str(named) != scope.active:
         raise fixed_refusal(403)
     if scope.active is None and not (user and await may_act_in_company(named, user)):
