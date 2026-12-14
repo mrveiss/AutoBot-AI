@@ -71,15 +71,9 @@ def _scanned(root: Path) -> list[str]:
     return [p for p in paths if not any(part in f"/{p}" for part in _TEST_PARTS)]
 
 
-#: Measured 5197 scanned sources after merging main (2026-12-06; git ls-files over _SCAN minus _TEST_PARTS);
-#: pinned mid-window at 5197 - growth/2 = 4897 (#17356). A declaration new in this PR has no base declaration to
-#: compute a floor from, so it pins ``floor=`` until it lands (#19676).
-_SCANNED_FLOOR = 4897
-
 REACH = declare(
     "ssh-default-port-single-home-scan",
     discover=_scanned,
-    floor=_SCANNED_FLOOR,
     growth=600,
     skips=0,
     what="tracked source files scanned for a literal SSH-port fallback (#22391)",
@@ -97,7 +91,7 @@ def literal_lines(text: str, name: str = "x.py") -> list[str]:
 
 def _offenders(root: Path) -> tuple[list[str], set[str]]:
     found, deferred_hit = [], set()
-    for rel in _scanned(root):
+    for rel in REACH.examined(root):
         try:
             hits = literal_lines((root / rel).read_text(encoding="utf-8"), rel)
         except (OSError, UnicodeDecodeError):
