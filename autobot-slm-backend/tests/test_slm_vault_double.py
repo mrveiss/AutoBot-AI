@@ -145,7 +145,7 @@ def _load_module():
 def _patch_rows(monkeypatch, double: Double) -> None:
     module = double.module
 
-    async def find(_db, name):
+    async def find(_db, name, *, lock=False):  # same signature as the real _find; the double has no rows to lock
         return double.rows.get(name)
 
     async def list_(_db):
