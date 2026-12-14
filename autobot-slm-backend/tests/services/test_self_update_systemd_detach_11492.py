@@ -47,13 +47,12 @@ import pytest
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
-_STUBS = [
-    "services",
-    "services.ansible_secrets",
-    "services.inventory_builder",
-    "services.provision_progress",
-    "services.unit_names",
-]
+# #23144: every `services.*` submodule playbook_executor.py imports, so the file loads when collected alone.
+_STUB_SUBMODULES = (
+    "ansible_secrets ansible_utils git_failure inventory_builder playbook_code_source_gate "
+    "playbook_output_stream process_group provision_progress rollback_target unit_names"
+).split()
+_STUBS = ["services", *(f"services.{m}" for m in _STUB_SUBMODULES)]
 
 
 def _load_executor():
