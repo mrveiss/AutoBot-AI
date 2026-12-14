@@ -473,18 +473,9 @@ if "llm_shared" not in sys.modules:
     # #11796: same for providers/ and optimization/ — submodules not stubbed
     # or real-loaded below stay importable from disk (and importlib.reload()
     # of a real-loaded provider can re-find its spec via the parent __path__).
-    sys.modules["llm_shared.providers"].__path__ = [  # type: ignore[attr-defined]
-        str(backend_root / "llm_shared" / "providers")
-    ]
-    sys.modules["llm_shared.optimization"].__path__ = [  # type: ignore[attr-defined]
-        str(backend_root / "llm_shared" / "optimization")
-    ]
-    # #22628: adapters/ too -- the per-adapter modules (openai_adapter, groq_adapter) import only
-    # autobot_shared, services and the real-loaded llm_shared.models, so tests import them from disk;
-    # llm_shared.adapters.registry stays stubbed (it is set in sys.modules below and wins over the path).
-    sys.modules["llm_shared.adapters"].__path__ = [  # type: ignore[attr-defined]
-        str(backend_root / "llm_shared" / "adapters")
-    ]
+    # #22628: adapters/ too (openai_adapter etc. need only real-loaded models); its registry stays stubbed below.
+    for _llm_disk_sub in ("providers", "optimization", "adapters"):
+        sys.modules[f"llm_shared.{_llm_disk_sub}"].__path__ = [str(backend_root / "llm_shared" / _llm_disk_sub)]
 
     # GH#8998: Register real fallback_chain and model_fallback_coordinator modules
     # so tests inside llm_shared/ can import them without the full heavy __init__.py chain.
