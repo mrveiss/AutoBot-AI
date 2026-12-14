@@ -28,6 +28,14 @@ class ArchitecturalComponent:
     cohesion_score: float = 0.0  # Internal relationship strength
     complexity_score: int = 0
     patterns: List[str] = field(default_factory=list)  # Detected patterns
+    # Dotted module path: the key resolved import dependencies match (#17583). ``name`` stays
+    # the display name reports and caches already carry; not serialized.
+    module_path: str = ""
+
+    @property
+    def graph_key(self) -> str:
+        """The key of this component in the dependency graph."""
+        return self.module_path or self.name
 
     def to_dict(self) -> dict:
         """Serialize component to dictionary."""

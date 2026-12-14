@@ -34,6 +34,7 @@ from llc.services.agent_hire_service import (
     HirePayload,
     company_requires_hire_approval,
     insert_hired_agent,
+    record_direct_hire,
     request_hire_approval,
     schedule_hired_agent,
 )
@@ -442,7 +443,7 @@ def _validate_hire(body: AgentHireRequest) -> str:
     resolved_model = current_claude_model(body.model) or SONNET_MODEL
     if resolved_model not in _VALID_MODELS:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Unsupported model {resolved_model!r}. Supported values: {sorted(_VALID_MODELS)}",
         )
 
@@ -452,7 +453,7 @@ def _validate_hire(body: AgentHireRequest) -> str:
     resolved_adapter = body.adapter_type or "claude_code"
     if resolved_adapter not in registered_adapter_types():
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(f"Unknown adapter_type {resolved_adapter!r}. " f"Registered types: {registered_adapter_types()}"),
         )
 
@@ -464,7 +465,7 @@ def _validate_hire(body: AgentHireRequest) -> str:
     unavailable = adapter_unavailable_reason(resolved_adapter)
     if unavailable:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(f"Adapter {resolved_adapter!r} is registered but cannot run on this " f"deployment: {unavailable}"),
         )
     return resolved_model
@@ -545,8 +546,16 @@ async def _require_manager_here(session: AsyncSession, company_id: uuid.UUID, re
     except ValueError as exc:
         logger.warning("Refused hire in company %s: %s", company_id, safe_log_text(repr(exc)))
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="reports_to is not an agent of this company"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="reports_to is not an agent of this company"
         ) from exc
+
+
+async def _insert_direct_hire(
+    session: AsyncSession, company_id: uuid.UUID, hire: HirePayload, user_id: Optional[uuid.UUID]
+) -> None:
+    """Insert the hired agent and its ``agent.hired`` row in the caller's transaction (#20101)."""
+    node_id = await insert_hired_agent(session, company_id, hire)
+    await record_direct_hire(session, company_id, hire, node_id, user_id)
 
 
 @router.post(
@@ -581,7 +590,7 @@ async def hire_agent(
         response.status_code = status.HTTP_202_ACCEPTED
         return await request_hire_approval(session, svc, company_id, hire, ctx.user_id)
 
-    await insert_hired_agent(session, company_id, hire)
+    await _insert_direct_hire(session, company_id, hire, ctx.user_id)
     await session.commit()
     # #15907: a hire that opts into the heartbeat wakes without waiting for a restart.
     await schedule_hired_agent(hire)

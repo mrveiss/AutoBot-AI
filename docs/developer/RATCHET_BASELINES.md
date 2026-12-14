@@ -578,7 +578,7 @@ requires `now <= base`; it keeps no recorded number at all.
   the measured size is harmless (the base gates the file), and so is an entry whose file has reached
   600 lines or fewer (#22748: the hook passes it). A PR that shrinks a grandfathered file, to the
   limit or past it, does not edit the table.
-- **Shrinks are lowered by the bot, not by hand (#22748):** after every merge to main,
+- **Shrinks are lowered by the bot, not by hand (#22748):** once a day (a stale ceiling is harmless),
   `.github/workflows/repin-size-ceilings.yml` runs `--repin-ceilings` of each gate (Python, frontend,
   shell) and opens ONE pull request that lowers every ceiling above its file's size and drops every
   entry whose file is at or under 600. While that PR is open the bot leaves its head alone (#22203: a
@@ -710,6 +710,32 @@ widened a filter edited the same lines. The rules in `repo_tests/_filter_entries
 
 The line reader must agree with `yaml.safe_load` (aliases expanded). Controls and the planted
 pair of non-conflicting PRs are in `repo_tests/filter_equivalence_base_21205_test.py`.
+
+## Module-level import cycles (#17586)
+
+`repo_tests/import_cycle_guard_17586_test.py` (engine: `repo_tests/_import_cycles.py`) fails on any non-trivial
+strongly connected component of the module-level import graph that is not in its `BASELINE`.
+
+- **Resolver.** No second resolver: every edge comes from `ComponentDependencyAnalyzer.extract_module_dependencies`
+  (level-aware, #17583; with `known_modules` so `from pkg import sub` also yields `pkg.sub`), one statement at a time.
+- **Population.** Every `git ls-files '*.py'` file under `autobot-backend`, `autobot-slm-backend`, `autobot_shared`,
+  `tools`, `scripts`, `repo_tests` (8970 files on 2026-12-13; tests included, nothing vendored or excluded). Imports
+  resolve against each runtime's roots (backend: repo root, `autobot-backend`, `autobot_shared`, the pytest extras;
+  SLM: repo root, `autobot-slm-backend`, `autobot_shared`). The two backends share top-level names, so they are two
+  graphs, never one namespace.
+- **Counted.** Imports that run at import time (top level, `if`/`try`/`with`/class bodies). **Not counted:**
+  function-local imports and `if TYPE_CHECKING:` imports. A facade cycle (`pkg/__init__` imports a child that does
+  `from pkg import sub`) counts like any other.
+- **Baseline.** Six facade cycles, 32 modules, each carrying `#23095`: `chat_workflow` (20), `code_intelligence` (3),
+  SLM `api` (3), `redis_management`, `services/audit`, `initialization` (2 each). Keyed by the sorted member set; fails in
+  both directions (new cycle, stale entry). Delete an entry when #23095 fixes it; never add one without an issue.
+- **Reach.** Two declarations. `import-cycle-population`: at least 90% of tracked Python (`declare`, `min_fraction`,
+  `roots=` the six trees). `import-cycle-edges`: module-level file edges, an absolute `floor=` plus `growth=`
+  (`NOT_PATHS` in `_reach_policy_verdicts_mid`; measured 29502 across both graphs). A new guard pins `floor=` until it
+  lands (#19676); drop the pin then.
+- **Recorded, not asserted (2026-12-13).** Function-local and `TYPE_CHECKING` imports still close cycles that the
+  module-level graph does not have: 919 distinct file-pair edges, spread over 1089 modules (one component of 920).
+  These are the lazy-import workarounds; #23096 fixes the 15 that carry a "circular import" comment, and the figure is the place to look when asking whether the guard's scope should widen.
 
 ## Checklist for a new ratchet
 
