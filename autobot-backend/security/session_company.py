@@ -123,12 +123,19 @@ class OtherCompanyRefusal(HTTPException):
         super().__init__(status_code=refusal.status_code, detail=refusal.detail)
 
 
-def refuse_other_company(scope: ActiveCompany, stored_company: str | None) -> None:
+def refuse_other_company(scope: ActiveCompany, stored_company: str | None, session_id: str) -> None:
     """The one company rule behind HTTP, WebSocket and import: the canonical 403 for a chat of another company.
 
-    No active company, or an Unassigned chat, or the same company, passes.
+    No active company, or an Unassigned chat, or the same company, passes. A refusal logs why (#23167): the session id
+    prefix (never the whole id) and both company ids, so the bare 403 can be explained from the log.
     """
     if scope.active is not None and not scope.allows(stored_company):
+        logger.warning(
+            "Refused session %s...: it belongs to company %s, the requester is acting in company %s",
+            str(session_id)[:8],
+            stored_company,
+            scope.active,
+        )
         raise OtherCompanyRefusal()
 
 
@@ -136,7 +143,7 @@ async def enforce_session_company(session_id: str, request: Request, user: dict 
     """Refuse (canonical 403) a session tagged with a company other than the active one; no active company, no check."""
     scope = await resolve_company_scope(request, user)
     if scope.active is not None:
-        refuse_other_company(scope, await company_of_session(request, session_id))
+        refuse_other_company(scope, await company_of_session(request, session_id), session_id)
 
 
 async def require_session_company(conn: HTTPConnection) -> None:
@@ -171,7 +178,8 @@ async def connection_company(websocket: WebSocket, user: dict | None) -> ActiveC
 async def session_in_company(manager, session_id: str, scope: ActiveCompany) -> bool:
     """Whether *scope* may reach *session_id*: the canonical rule as a yes/no for socket and event filters."""
     try:
-        refuse_other_company(scope, await manager.get_session_company(session_id) if scope.active else None)
+        stored = await manager.get_session_company(session_id) if scope.active else None
+        refuse_other_company(scope, stored, session_id)
     except HTTPException:
         return False
     return True
