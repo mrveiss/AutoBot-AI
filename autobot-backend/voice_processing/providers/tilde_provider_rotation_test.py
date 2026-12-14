@@ -59,6 +59,7 @@ async def test_transcribe_resolves_the_key_off_the_event_loop(audio) -> None:
         seen.append(threading.get_ident())
         return ""
 
+    provider = _provider()  # built first: __init__ reads api_key synchronously, which is not the call under test
     with patch("services.provider_key_vault.resolve_provider_key", resolve), pytest.raises(ProviderUnavailable):
-        await _provider().transcribe(audio, "lv")
+        await provider.transcribe(audio, "lv")
     assert seen and loop_thread not in seen
