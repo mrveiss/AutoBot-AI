@@ -17,8 +17,9 @@ a branch join keeps only the aliases imported on every path that reaches it, a r
 loops are followed until their state is stable, ``break`` skips the loop's ``else``, and a handler starts from the
 state before any statement of its ``try`` body. Every store or delete of a plain name ends provenance (tuple and
 starred targets, ``+=``, ``del``, walrus, ``with ... as``); a comprehension's own targets are its own scope, but its
-walrus binds outside. A match capture binds even when its guard fails. It over-approximates (a
-``while True`` is assumed to be able to exhaust), so it can flag odd but valid code. Not followed: a walrus inside a compound statement's test, and
+walrus binds outside, as does one in a lambda/def default, decorator, annotation or class base. A match capture
+binds even when its guard fails. It over-approximates (a ``while True`` is assumed to be able to exhaust), so it
+can flag odd but valid code. Not followed: a walrus inside a compound statement's test, and
 a ``finally`` that runs on a ``break``/``continue``/``return`` leaving its ``try``.
 """
 
@@ -92,17 +93,40 @@ _NESTED_SCOPES = (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDe
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
+def _enclosing_parts(scope: ast.AST) -> list[ast.AST]:
+    """The parts of a lambda, def or class the ENCLOSING scope evaluates: decorators, defaults, annotations, bases.
+
+    PEP 695 ``type_params`` are left out: their bounds and defaults run in an annotation scope, where a walrus is a
+    SyntaxError, so they cannot bind here.
+    """
+    parts: list[ast.AST] = list(getattr(scope, "decorator_list", []))
+    if isinstance(scope, ast.ClassDef):
+        return parts + scope.bases + [k.value for k in scope.keywords]
+    args = scope.args
+    parts += args.defaults + [d for d in args.kw_defaults if d is not None]
+    if not isinstance(scope, ast.Lambda):
+        every = args.posonlyargs + args.args + args.kwonlyargs + [a for a in (args.vararg, args.kwarg) if a]
+        parts += [a.annotation for a in every if a.annotation] + ([scope.returns] if scope.returns else [])
+    return parts
+
+
+def _children(node: ast.AST) -> list[ast.AST]:
+    """A node's children in ITS scope: a nested scope contributes only its enclosing-scope parts."""
+    if isinstance(node, _NESTED_SCOPES):
+        return _enclosing_parts(node)
+    return list(ast.iter_child_nodes(node))
+
+
 def _walrus_names(tree: ast.AST) -> set[str]:
-    """Names bound by ``:=`` in *tree*; a walrus inside a comprehension binds in the enclosing scope (PEP 572)."""
-    if isinstance(tree, _NESTED_SCOPES):
-        return set()
+    """Names bound by ``:=`` in *tree*'s scope (PEP 572): a comprehension walrus leaks out, and so does one in a
+    lambda/def default, decorator, annotation or class base, which the enclosing scope evaluates."""
     names: set[str] = set()
     stack = [tree]
     while stack:
         node = stack.pop()
         if isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
             names.add(node.target.id)
-        stack.extend(c for c in ast.iter_child_nodes(node) if not isinstance(c, _NESTED_SCOPES))
+        stack.extend(_children(node))
     return names
 
 
@@ -110,7 +134,7 @@ def _stored_names(tree: ast.AST) -> set[str]:
     """Plain names *tree* stores to or deletes in ITS scope: tuple/starred targets, ``+=``, ``del``, walrus, ``with``.
 
     Lambda, def, class and comprehension bodies are separate scopes, so their targets are not bindings here;
-    only a walrus inside a comprehension leaks into the enclosing scope.
+    only a walrus leaks out of them, from a comprehension or from a nested scope's enclosing parts.
     """
     names: set[str] = set()
     stack = [tree]
@@ -119,9 +143,9 @@ def _stored_names(tree: ast.AST) -> set[str]:
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             names.add(node.id)
         for child in ast.iter_child_nodes(node):
-            if isinstance(child, _COMPREHENSIONS):
+            if isinstance(child, _COMPREHENSIONS + _NESTED_SCOPES):
                 names |= _walrus_names(child)
-            elif not isinstance(child, _NESTED_SCOPES):
+            else:
                 stack.append(child)
     return names
 
@@ -131,7 +155,7 @@ def _rebound_names(node: ast.stmt) -> set[str]:
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         return {(a.asname or a.name).split(".")[0] for a in node.names}
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-        return {node.name}
+        return {node.name} | _walrus_names(node)
     if isinstance(node, ast.AnnAssign) and node.value is None:
         return set()  # a bare annotation binds nothing
     return _stored_names(node)
@@ -218,8 +242,7 @@ class _Flow:
             isinstance(node, (ast.Assign, ast.AnnAssign)) and not _is_reexport(node, state)
         ):
             flagged = bound & self.owned
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            flagged |= _walrus_names(node) & self.owned
+        flagged |= _walrus_names(node) & self.owned  # for a def or class: only its enclosing-scope parts
         for name in sorted(flagged):
             self.found.setdefault((node.lineno, name), name)
         out = state - bound
@@ -456,3 +479,22 @@ def test_contrast_a_match_capture_binds_even_when_the_guard_fails():
     assert _shadowing_definitions(unguarded, owned) == []  # irrefutable and unguarded: the body always runs
     later = imp + "match 1:\n    case _N if False:\n        pass\n    case 2:\n        pass\nNUMBER_RE = _N\n"
     assert _shadowing_definitions(later, owned) == ["NUMBER_RE"]
+
+
+def test_contrast_a_walrus_in_a_nested_scopes_enclosing_parts_binds_in_the_module():
+    owned = {"NUMBER_RE"}
+    leaks = (
+        "f = lambda a=(NUMBER_RE := 0): a\n",
+        "def f(a=(NUMBER_RE := 0)): ...\n",
+        "@d(NUMBER_RE := 0)\ndef f(): ...\n",
+        "def f(a: (NUMBER_RE := int)): ...\n",
+        "def f() -> (NUMBER_RE := int): ...\n",
+        "class C(NUMBER_RE := object): ...\n",
+        "class C(metaclass=(NUMBER_RE := type)): ...\n",
+    )
+    for source in leaks:
+        assert _shadowing_definitions(source, owned) == ["NUMBER_RE"], source
+    assert _shadowing_definitions("def f():\n    (NUMBER_RE := 0)\n", owned) == []  # the body is its own scope
+    imp = "from autobot_shared.ssot_constants import NUMBER_RE as _N\n"
+    assert _shadowing_definitions(imp + "def f(a=(_N := 0)): ...\nNUMBER_RE = _N\n", owned) == ["NUMBER_RE"]
+    assert _shadowing_definitions(imp + "def f(a=0):\n    _N = 0\nNUMBER_RE = _N\n", owned) == []
