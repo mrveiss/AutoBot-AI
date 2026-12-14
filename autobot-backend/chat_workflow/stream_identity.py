@@ -39,8 +39,32 @@ def stream_identity_marker(chunk: Any, iteration: int, existing: list) -> Workfl
             "internal": True,
             "iteration": iteration,
             "model": meta.get("model"),  # #21881: the model that produced this chunk
+            "lightweight_mode_used": bool(meta.get("lightweight_mode_used")),  # #23204: the badge outlives a reload
         },
     )
+
+
+def stored_stream_marker(chunk: Any, iteration: int, stored: list[dict]) -> dict | None:
+    """``stream_identity_marker`` for a graph's dict-shaped message list, as the dict to store (#23204).
+
+    The graph keeps its messages as dicts and sends streaming chunks only live, so without this the marker (which the
+    streaming loop appends to ``ctx.workflow_messages``) never reaches what it stores and the reply gets a fresh id.
+    """
+    existing = [
+        WorkflowMessage(type=m["type"], content="", metadata=m.get("metadata") or {})
+        for m in stored
+        if m.get("type") == _MARKER_TYPE
+    ]
+    marker = stream_identity_marker(chunk, iteration, existing)
+    return marker.to_dict() if marker else None
+
+
+def stamp_lightweight(entry: dict | None, iter_messages: Iterable[WorkflowMessage]) -> None:
+    """Give the iteration's reply *entry* the lightweight flag its streamed chunks carried (#23204); else nothing."""
+    if entry is None or entry.get("sender") != "assistant":
+        return
+    if any((m.metadata or {}).get("lightweight_mode_used") for m in iter_messages if m.type == _MARKER_TYPE):
+        entry["metadata"] = {**(entry.get("metadata") or {}), "lightweight_mode_used": True}
 
 
 def streamed_prose_identity(iter_messages: Iterable[WorkflowMessage]) -> tuple[str | None, float | None]:

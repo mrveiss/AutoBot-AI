@@ -59,6 +59,7 @@ from chat_workflow.reflection_gate import (
 from chat_workflow.session_init_guard import missing_turn_state
 from chat_workflow.stall_escalation import add_stall_nodes, stall_mode
 from chat_workflow.state_messages import workflow_message_from_state
+from chat_workflow.stream_identity import stored_stream_marker
 from chat_workflow.tool_call_loop import (
     _LOOP_ABORT_THRESHOLD,
     _append_loop_abort_message,
@@ -467,6 +468,8 @@ async def _run_llm_iteration_plan(manager, ctx, iteration, messages, stream_cb):
             is_streaming = msg_dict.get("metadata", {}).get("streaming", False)
             if not is_streaming:
                 messages.append(msg_dict)
+            elif marker := stored_stream_marker(item, iteration, messages):  # #23204: the stored reply keeps its id
+                messages.append(marker)
 
     return messages, llm_response, tool_calls, should_stop
 

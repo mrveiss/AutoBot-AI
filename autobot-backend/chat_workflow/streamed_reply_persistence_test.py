@@ -111,7 +111,9 @@ class TestStreamingDropsEveryChunk:
             _FakeManager(), ctx, 1, [], None
         )
 
-        assert messages == []  # every chunk dropped — nothing left to persist
+        # every chunk dropped; only the empty identity marker (#23204) is kept for the stored reply
+        assert [m["type"] for m in messages] == ["segment_complete"]
+        assert not any(m.get("content") for m in messages)
         assert llm_response == REPLY  # the complete reply IS known here
         assert tool_calls == [] and should_stop is False
 
@@ -382,3 +384,41 @@ class TestFinalReplyCarriesModelAndCitations:
         persisted = await store.load_session(SESSION_ID)
         # No retrieval and no tool step fed the answer, so the one honest source is the model (#21976)
         assert [s["type"] for s in _assistant_turns(persisted)[0]["sources"]] == ["llm_training"]
+
+
+class TestPlanPathStoresReplyUnderStreamedId:
+    """#23204: the stored reply and the proof copy sent back carry the streamed message_id (no second bubble)."""
+
+    @pytest.mark.asyncio
+    async def test_streamed_id_equals_stored_id_and_proof_copy_id(self, store, monkeypatch):
+        from chat_workflow import graph as graph_mod
+        from chat_workflow.answer_sources import proof_message
+
+        monkeypatch.setattr("autobot_shared.http_client.get_http_client", lambda: object())
+        streaming_msg = StreamingMessage(type="response")
+        streamed: List[Dict[str, Any]] = []
+
+        class _FakeManager:
+            async def _run_llm_iteration_plan_only(self, _client, _prompt, _iteration, _ctx):
+                streaming_msg.stream(REPLY)
+                chunk = streaming_msg.to_workflow_message()
+                chunk.metadata["lightweight_mode_used"] = True
+                yield chunk
+                yield (REPLY, [], False)
+
+        messages, llm_response, *_ = await graph_mod._run_llm_iteration_plan(
+            _FakeManager(), _turn_ctx(), 1, [], streamed.append
+        )
+        streamed_id = streamed[0]["metadata"]["message_id"]
+        wf_messages = [
+            WorkflowMessage(type=m["type"], content=m["content"], metadata=m.get("metadata") or {}) for m in messages
+        ]
+
+        await ChatWorkflowManager._persist_workflow_messages(_manager(), SESSION_ID, wf_messages, [llm_response])
+
+        stored = _assistant_turns(await store.load_session(SESSION_ID))
+        assert [m["id"] for m in stored] == [streamed_id]  # (a) the stored id is the streamed id
+        assert stored[0]["metadata"]["lightweight_mode_used"] is True  # the badge survives a reload
+        proof = proof_message(stored[0])
+        assert proof.id == streamed_id and proof.metadata["message_id"] == streamed_id  # (b) the copy sent back
+        assert proof.metadata["lightweight_mode_used"] is True

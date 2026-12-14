@@ -45,6 +45,7 @@ from chat_workflow.step_collapse import render_history
 from chat_workflow.step_guidance import latest_step_guidance, return_code_line
 from chat_workflow.step_outcome import executed_count, not_run_note
 from chat_workflow.stream_identity import (
+    stamp_lightweight,
     stream_identity_marker,
     streamed_prose_identity,
     streamed_prose_model,
@@ -2985,6 +2986,7 @@ before summarizing.
         for entry in tool_entries:
             stamp_model(entry, model)
         stamp_usage(surviving_reply(final_entry, tool_entries), streamed_prose_usage(iter_messages))  # #21880
+        stamp_lightweight(surviving_reply(final_entry, tool_entries), iter_messages)  # #23204
         return entries, consumed, final_entry
 
     def _build_persist_batch(
