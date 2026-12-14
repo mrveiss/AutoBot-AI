@@ -1,0 +1,56 @@
+# AutoBot - AI-Powered Automation Platform
+# Copyright (c) 2025 mrveiss
+# Author: mrveiss
+#
+# Composite action: save the Docker smoke layer cache AFTER the smoke passed (#22910, #19308).
+#
+# The restore and the build live in build-smoke-images; the save was in the same action, before the smoke had run, so
+# a cache from an image that then failed its smoke could be saved. A caller now places this step after its last
+# verification step: the default `success()` condition means every earlier step passed, so an unverified image never
+# overwrites the cache. It saves only where the ref is trusted: the integration branch on a push or a schedule, or a
+# landing stack dispatched by the coordinator (`stack/*`, a branch only the repository's writers can create). A pull
+# request from a fork or a dependency bump never saves (each new key brought the eviction back, #19308 review).
+#
+# Usage (after the smoke's last verification step):
+#   - uses: ./.github/actions/save-smoke-images-cache
+#     with:
+#       cache-hit: ${{ steps.build.outputs.cache-hit }}
+#       cache-key: ${{ steps.build.outputs.cache-primary-key }}
+
+name: Save smoke images cache
+description: >
+  Save the Docker layer cache that build-smoke-images restored, once the smoke has passed, from a trusted ref only.
+
+inputs:
+  cache-hit:
+    description: 'build-smoke-images output cache-hit; an exact hit is not saved again.'
+    required: true
+  cache-key:
+    description: 'build-smoke-images output cache-primary-key.'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Decide whether this run may save the cache
+      id: trust
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        CACHE_HIT: ${{ inputs.cache-hit }}
+      run: |
+        save=false
+        if [ "${CACHE_HIT}" != "true" ]; then
+          case "${EVENT}:${REF}" in
+            push:refs/heads/main | schedule:refs/heads/main | workflow_dispatch:refs/heads/stack/*) save=true ;;
+          esac
+        fi
+        echo "save=${save}" >> "$GITHUB_OUTPUT"
+
+    - name: Save Docker layers
+      if: steps.trust.outputs.save == 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: /tmp/.buildx-cache
+        key: ${{ inputs.cache-key }}

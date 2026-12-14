@@ -14,7 +14,7 @@ Registration contract (import side effect, ordering): see ``env_registry``.
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 from autobot_shared.fleet_constants import FLEET_CODE_SOURCE_DIR
 from autobot_shared.network_constants import NetworkConstants
 
@@ -97,6 +97,14 @@ _register(
     "creates the admin with a random password and never resets an existing one. No default "
     "password. AUTOBOT_SLM_ADMIN_PASSWORD is a deprecated alias that only install.sh and "
     "the shared ansible reader honour.",
+    "slm",
+)
+_register(
+    "SLM_ADMIN_USERNAME",
+    str,
+    "admin",
+    "Username of the SLM's own admin account (slm_users) that startup creates or finds (#22425). Not "
+    "AUTOBOT_ADMIN_USERNAME, which names the backend's autobot_users admin. A reserved name is refused at creation.",
     "slm",
 )
 _register(

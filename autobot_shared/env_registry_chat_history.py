@@ -8,7 +8,7 @@ A sibling of ``env_registry_chat_attachments`` (which imports this module, becau
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -235,5 +235,19 @@ register_env_var(
             "another host than the backend (#22257)."
         ),
         component="chat",
+    )
+)
+
+# --- config registry Redis tier (#22450) ---
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONFIG_REGISTRY_REDIS_ACQUIRE_TIMEOUT_SECONDS",
+        type=float,
+        default=2.0,
+        description=(
+            "Deadline in seconds for the config registry to acquire its async Redis client. On timeout "
+            "it falls back to env/registry defaults instead of waiting out connection-pool retry delays."
+        ),
+        component="redis",
     )
 )

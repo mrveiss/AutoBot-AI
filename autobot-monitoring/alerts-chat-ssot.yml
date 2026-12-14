@@ -20,11 +20,20 @@ groups:
 
       # Ratio of stored responses to sends — should stay near 1.0 when SSOT holds.
       # A value < 1.0 indicates lost responses; > 1.0 indicates duplicate stores.
+      # The two operands differ in event_type, so the division must ignore it or no sample matches (#22998).
+      # A fully idle window (both rates zero) is not drift, so it produces no sample; the
+      # ratio resumes as soon as either rate is positive, keeping lost responses detectable.
       - record: autobot_chat_response_store_ratio
         expr: >
-          rate(autobot_chat_messages_sent_total{event_type="chat_response_stored"}[5m])
-          /
-          clamp_min(rate(autobot_chat_messages_sent_total{event_type="chat_send"}[5m]), 0.001)
+          (
+            rate(autobot_chat_messages_sent_total{event_type="chat_response_stored"}[5m])
+            / ignoring(event_type)
+            clamp_min(rate(autobot_chat_messages_sent_total{event_type="chat_send"}[5m]), 0.001)
+          )
+          and on()
+          (
+            sum(rate(autobot_chat_messages_sent_total{event_type=~"chat_send|chat_response_stored"}[5m])) > 0
+          )
 
   - name: chat_ssot_alerts
     interval: 1m

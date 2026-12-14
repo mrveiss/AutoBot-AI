@@ -52,7 +52,16 @@ permissions:
 jobs:
   visual-regression:
     name: Storybook visual regression
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     # A healthy full run completes well under 30 min. The Playwright config
     # caps itself (globalTimeout) and each story's navigation (#10038); this
     # job ceiling is the outer backstop so a hang fails fast instead of
@@ -67,7 +76,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: 'npm'
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
           cache-dependency-path: autobot-frontend/package-lock.json
 
       - name: Install dependencies
@@ -79,30 +88,22 @@ jobs:
           CYPRESS_INSTALL_BINARY: '0'
         run: npm ci
 
-      # Cache the Playwright browser binaries across runs (#10365). The cold
-      # download is slow on the serial single runner; key on the installed
-      # @playwright/test version so a bump busts the cache.
+      # #22910: ONE renderer for every runner. The tests run inside the official Playwright image, pinned to the
+      # installed @playwright/test version, on hosted runners and on the self-hosted pool alike, so a baseline rendered
+      # on one is comparable on the other (fonts and Chromium build are the image's, not the host's). That replaces the
+      # host browser install, its ~/.cache/ms-playwright cache and `install-deps` (the pool's runner user has no
+      # general sudo, only fixed apt-get lines, so a host install could not work there anyway).
       - name: Resolve Playwright version
         id: pw
         working-directory: autobot-frontend
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
-
-      - name: Install Playwright browsers (cache miss — full)
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        working-directory: autobot-frontend
-        run: npx playwright install --with-deps chromium
-
-      - name: Install Playwright OS deps (cache hit — browsers cached)
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        working-directory: autobot-frontend
-        run: npx playwright install-deps chromium
+      - name: Docker is available for the Playwright container
+        run: |
+          if ! docker info >/dev/null 2>&1; then
+            echo "::error::docker is not usable by this runner user (docker info failed); the visual tests run in the official Playwright container" >&2
+            exit 1
+          fi
 
       - name: Build Storybook (static)
         working-directory: autobot-frontend
@@ -116,25 +117,31 @@ jobs:
         # "Storybook did not become ready" failures (a race, not a real error).
         run: npx --yes http-server --version
 
-      - name: Serve static Storybook on :6006
+      - name: Pick a free port for Storybook (#22910)
+        # Two runners on one host must not both bind 6006: ask the kernel for a free port.
+        run: |
+          port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+          echo "STORYBOOK_PORT=${port}" >> "$GITHUB_ENV"
+
+      - name: Serve static Storybook on the picked port
         working-directory: autobot-frontend
         # Background the server; visual tests connect to it. Run with
         # SKIP_STORYBOOK_START=1 so playwright.visual.config.ts does NOT
         # try to spawn its own `npm run storybook -- --ci`. --no-install uses
         # the binary warmed above so the server binds immediately (#10316).
-        run: npx --no-install http-server storybook-static -p 6006 --silent &
+        run: npx --no-install http-server storybook-static -p "${STORYBOOK_PORT}" --silent &
 
       - name: Wait for Storybook to be ready
         run: |
           set -euo pipefail
           for i in $(seq 1 90); do
-            if curl -fsS http://localhost:6006/index.json >/dev/null 2>&1; then
+            if curl -fsS http://localhost:${STORYBOOK_PORT}/index.json >/dev/null 2>&1; then
               echo "Storybook ready after ${i}s"
               exit 0
             fi
             sleep 1
           done
-          echo "::error::Storybook did not become ready on :6006 within 90s" >&2
+          echo "::error::Storybook did not become ready on :${STORYBOOK_PORT} within 90s" >&2
           exit 1
 
       - name: Run visual regression tests
@@ -146,26 +153,34 @@ jobs:
           # workflow_dispatch sets this to 'true' to force --update-snapshots.
           # Use an env var so the value is never shell-interpolated directly.
           REGENERATE_BASELINES: ${{ inputs.regenerate_baselines || 'false' }}
+          PW_VERSION: ${{ steps.pw.outputs.version }}
         run: |
           set -euo pipefail
+          # #22910: the browser runs in the official Playwright image on every runner (see the note above), on the
+          # host network so it reaches the Storybook server above.
+          test_visual() {
+            docker run --rm --network host --ipc=host --user "$(id -u):$(id -g)" -v "${PWD}:/work" -w /work \
+              -e CI -e SKIP_STORYBOOK_START -e STORYBOOK_PORT -e HOME=/tmp \
+              "mcr.microsoft.com/playwright:v${PW_VERSION}-noble" npm run test:visual -- "$@"
+          }
           if [ "$REGENERATE_BASELINES" = "true" ]; then
             # Manually triggered: regenerate all baselines on the CI runner.
             # Download the uploaded artifact and commit the PNGs to fix
             # renderer-mismatch failures. See tests/visual/README.md.
             echo "::notice::Regenerating all baselines on ubuntu-latest CI runner."
-            npm run test:visual -- --update-snapshots
+            test_visual --update-snapshots
             echo "first_run=regenerated" >> "$GITHUB_OUTPUT"
           elif [ ! -d "tests/visual/__screenshots__" ]; then
             # First run: no baselines committed yet. Regenerate them.
             echo "::warning::No visual baselines committed yet — running with --update-snapshots (will not fail on diff). Commit the generated baselines to enable enforcement."
-            npm run test:visual -- --update-snapshots
+            test_visual --update-snapshots
             echo "first_run=true" >> "$GITHUB_OUTPUT"
           else
             # Baselines exist: enforce diffs for existing stories. Auto-create
             # baselines for new stories added since last committed update
             # (--update-snapshots=missing creates missing files without
             # overwriting existing ones, preserving regression detection).
-            npm run test:visual -- --update-snapshots=missing
+            test_visual --update-snapshots=missing
             echo "first_run=false" >> "$GITHUB_OUTPUT"
           fi
 

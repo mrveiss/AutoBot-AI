@@ -1551,10 +1551,6 @@
       "refresh": "تحديث",
       "yes": "نعم",
       "no": "لا"
-    },
-    "threatSettings": {
-      "saving": "جارٍ الحفظ...",
-      "saveSettings": "حفظ الإعدادات"
     }
   },
   "vision": {
@@ -2249,6 +2245,30 @@
         "by_hand": "يدوي"
       },
       "gate": {
+        "blockers": {
+          "g1_handoffs_mismatch": "عمليات التسليم غير متطابقة: يجب أن تطابق الروابط بين المسارات تمامًا",
+          "g2_step_no_metric": "الخطوة «{step_key}» ليس لها مقياس",
+          "g2_no_one_number": "لم يختر المالك رقمًا واحدًا مع قيمة أساس",
+          "g3_no_one_number": "لا يوجد رقم واحد، فلا توجد خطوة مختارة للتفصيل",
+          "g3_no_current_sub_step": "الخطوة «{step_key}» ليس لها خطوة فرعية حالية",
+          "g3_no_proposed_sub_step": "الخطوة «{step_key}» ليس لها خطوة فرعية مقترحة",
+          "g3_replaces_not_current": "الخطوة الفرعية «{sub_step}» تحل محل «{replaced}» وهي ليست حالية",
+          "g4_no_one_number": "لا يوجد رقم واحد، فلا توجد خطوة مختارة للوسم",
+          "g4_sub_step_no_label": "الخطوة الفرعية المقترحة «{sub_step}» ليس لها وسم",
+          "g4_edge_case_no_handling": "الحالة الحدّية «{edge_case}» ليس لها معالجة",
+          "g5_by_hand_not_acknowledged": "لم يقرّ المالك بالخطوات الفرعية «يدويًا»",
+          "g5_ai_sub_step_no_policy": "خطوة الذكاء الاصطناعي الفرعية «{sub_step}» غير مشمولة بسياسة موافقة workflow_gate",
+          "g6_no_preview": "لا توجد معاينة للتحويل بعد: اطلب واحدة",
+          "g6_preview_stale": "المعاينة قديمة: اطلب معاينة جديدة",
+          "g6_preview_mismatch": "المعاينة المعتمدة لم تعد تطابق هذه الشركة: اطلب معاينة جديدة واعتمدها",
+          "g6_not_a_process_node": "الخطوة الفرعية {label} «{sub_step}» ليست عقدة عملية",
+          "g6_by_hand_unplaced": "الخطوة الفرعية «يدويًا» «{sub_step}» ليست عقدة يحتفظ بها شخص ولا موثّقة",
+          "g6_by_hand_agent_executed": "يجب ألا ينفّذ وكيل الخطوة الفرعية «يدويًا» «{sub_step}»",
+          "g6_handoff_no_treatment": "التسليم «{handoff}» ليس له معالجة",
+          "g6_edge_case_no_treatment": "الحالة الحدّية «{edge_case}» ليس لها معالجة",
+          "g7_not_approved": "لم يعتمد مالك أو مسؤول هذه المعاينة",
+          "converted_not_committed": "لم يتم تثبيت التحويل"
+        },
         "missing": "لا يزال ناقصًا",
         "title": "هل أنت جاهز للإنشاء؟",
         "unknown": "فحص آخر",

@@ -17,6 +17,7 @@ import re
 
 import pytest
 from repo_tests._pr_dispatch import action_files, load, strings, workflow_files
+from repo_tests.ci_trusted_sidepiece_all_workflows_test import _RUNS_ON, _norm
 
 from tools.lint._comment_syntax import code_lines
 
@@ -42,10 +43,16 @@ def findings(text: str) -> list[str]:
     return sorted(name for name, pattern in FORBIDDEN.items() if pattern.search(code))
 
 
+#: The ONE `runs-on` trust expression (#22910) names the pull_request payload on purpose: it picks the runner for a
+#: workflow that has a pull_request trigger and falls through to the actor test for every other event. It is
+#: byte-pinned by ci_trusted_sidepiece_all_workflows_test, so exempting exactly that string exempts nothing else.
+_TRUST_EXPRESSION = _norm(_RUNS_ON)
+
+
 def _scan() -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for path in [*workflow_files(), *action_files()]:
-        hits = sorted({name for s in strings(load(path)) for name in findings(s)})
+        hits = sorted({name for s in strings(load(path)) if _norm(s) != _TRUST_EXPRESSION for name in findings(s)})
         if hits:
             found[path.parent.name + "/" + path.name] = hits
     return found
