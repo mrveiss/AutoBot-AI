@@ -46,7 +46,7 @@ _SAMPLE = [
 
 
 @pytest.mark.parametrize("name,precise,broad", _SAMPLE)
-def test_the_two_policies_keep_their_recorded_answers(name: str, precise: bool, broad: bool) -> None:
+def test_precise_and_broad_keep_their_recorded_answers(name: str, precise: bool, broad: bool) -> None:
     assert is_credential_field(name, MatchPolicy.PRECISE) is precise
     assert is_credential_field(name, MatchPolicy.BROAD) is broad
 
@@ -240,7 +240,7 @@ def test_a_name_outside_the_vocabulary_is_never_a_credential_for_any_value(polic
         "user_pins",
     ],
 )
-def test_pin_and_passcode_are_credentials_as_whole_tokens_under_both_policies(name, policy) -> None:
+def test_pin_and_passcode_are_credentials_as_whole_tokens_under_every_policy(name, policy) -> None:
     """#18194 owner decision: a PIN is a credential. Mask direction."""
     assert is_credential_entry(name, "0000", policy) is True
     assert is_credential_entry(name, 1234, policy) is True

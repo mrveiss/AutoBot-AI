@@ -41,8 +41,8 @@ written against.
 ONE CANONICAL CREDENTIAL MATCHER (#17336, #17337)
 --------------------------------------------------
 ``autobot_shared/secret_redaction.py`` is the only module that decides whether a
-*name* is a credential: one shared vocabulary, two named policies
-(``MatchPolicy.PRECISE`` / ``BROAD``). ``security/redaction.py``, ``cot_events``,
+*name* is a credential: one shared vocabulary, four named policies
+(``MatchPolicy.PRECISE`` / ``BROAD`` / ``CONFIG_VALUE`` / ``AUDIT_DETAIL``). ``security/redaction.py``, ``cot_events``,
 ``portability`` and ``config_revision_service`` left the census by deriving from
 it. Two further guards below pin that: no other module may define the matcher's
 entry points, and no module outside a shrink-only baseline may declare its own
