@@ -11,25 +11,49 @@ could see. The executor now sends Ctrl+C to the PTY on cancellation.
 """
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
 import services.simple_pty as simple_pty_module
+from services.agent_terminal import command_executor as executor_module
+from services.agent_terminal import session_workspace
 from services.agent_terminal.command_executor import CommandExecutor
 from services.agent_terminal.models import AgentTerminalSession
 from services.command_approval_manager import AgentRole
-from tests.helpers._fake_pty_shell import FakeManager, FakeShell
+from tests.helpers._fake_pty_shell import WORKSPACE, FakeManager, FakeShell
+
+#: Bounds every wait on the fake shell: a refused command must fail these tests, never hang them (#22605).
+WAIT_S = 5.0
+
+
+@pytest.fixture(autouse=True)
+def _session_in_its_workspace(monkeypatch):
+    """These tests are about cancelling, not workspaces: the session resolves to the fake shell's workspace.
+
+    A session with neither a chat nor an authenticated user and organization is refused on purpose (#22605); the
+    refusal has its own tests (command_executor_17074_test, session_workspace_23105_test).
+    """
+    monkeypatch.setattr(executor_module, "session_workspace_dir", AsyncMock(return_value=WORKSPACE))
 
 
 async def _start(monkeypatch, shell):
-    monkeypatch.setattr(simple_pty_module, "simple_pty_manager", FakeManager(shell))
+    manager = FakeManager(shell)
+    monkeypatch.setattr(simple_pty_module, "simple_pty_manager", manager)
+    monkeypatch.setattr(session_workspace, "simple_pty_manager", manager)
     session = AgentTerminalSession(
         session_id="s-1", agent_id="agent-1", agent_role=AgentRole.CHAT_AGENT, pty_session_id="pty-1"
     )
     task = asyncio.ensure_future(CommandExecutor().execute_in_pty(session, "sleep 999", timeout=30.0))
-    while not any("sleep 999" in w for w in shell.writes):
-        await asyncio.sleep(0.01)
+    await asyncio.wait_for(_typed(task, shell), WAIT_S)
     return task
+
+
+async def _typed(task, shell):
+    """Return once the command is typed; fail at once if the executor finished (refused) without typing it."""
+    while not any("sleep 999" in w for w in shell.writes):
+        assert not task.done(), f"the executor returned before typing the command: {task.result()}"
+        await asyncio.sleep(0.01)
 
 
 @pytest.mark.asyncio
@@ -50,7 +74,7 @@ async def test_a_command_that_finishes_is_not_interrupted(monkeypatch):
     shell = FakeShell(results={"sleep 999": ("done", 0)})
     task = await _start(monkeypatch, shell)
 
-    result = await task
+    result = await asyncio.wait_for(task, WAIT_S)
 
     assert result["status"] == "success"
     assert "\x03" not in shell.writes

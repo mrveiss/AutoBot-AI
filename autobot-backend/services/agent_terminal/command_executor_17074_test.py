@@ -25,6 +25,7 @@ from services.agent_terminal import session_workspace
 from services.agent_terminal.command_executor import TIMED_OUT_RETURN_CODE, TRUNCATED_NOTE, CommandExecutor
 from services.agent_terminal.models import AgentTerminalSession
 from services.agent_terminal.service import AgentTerminalService
+from services.agent_terminal.session_workspace import WorkspaceUnavailable
 from services.command_approval_manager import AgentRole
 from tests.helpers._fake_pty_shell import WORKSPACE, FakeManager, FakeShell
 
@@ -435,3 +436,20 @@ async def test_a_multi_line_stdin_detached_command_is_sliced_by_its_wrapped_echo
     assert echo_lengths == [command.count("\n") + 2] == [4]
     assert result["stdout"] == "first\nsecond"
     assert result["stdin_detached"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_refused_command_returns_an_error_promptly_and_types_nothing(monkeypatch):
+    """A session with no workspace is refused fail-closed, and the caller gets that answer, never a wait (#22605)."""
+    shell = FakeShell(results={"ls": ("a.txt", 0)})
+    monkeypatch.setattr(simple_pty_module, "simple_pty_manager", FakeManager(shell))
+    refusal = WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
+    monkeypatch.setattr(executor_module, "session_workspace_dir", AsyncMock(side_effect=refusal))
+    session = AgentTerminalSession(
+        session_id="s-1", agent_id="agent-1", agent_role=AgentRole.CHAT_AGENT, pty_session_id="pty-1"
+    )
+
+    result = await asyncio.wait_for(CommandExecutor().execute_in_pty(session, "ls", timeout=30.0), 5.0)
+
+    assert result["status"] == "error" and "no workspace" in result["stderr"]
+    assert not shell.writes, "a refused command must not reach the shell"
