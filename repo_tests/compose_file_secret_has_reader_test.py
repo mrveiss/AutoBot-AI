@@ -41,7 +41,6 @@ cover them are insurance for the day one appears, not coverage of a current depe
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import re
 from collections.abc import Mapping
@@ -49,6 +48,7 @@ from pathlib import Path
 
 import pytest
 from repo_tests._compose_files import COMPOSE_FILES, load_yaml_mapping
+from repo_tests._compose_secret_python_reader import python_reads
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
@@ -111,8 +111,6 @@ def file_vars(compose: Mapping) -> set[str]:
 #: guard refuses. It states WHETHER the file reads the variable, never "trust it"; an edited file no longer matches
 #: its ``sha`` and the entry then fails as stale. EMPTY today.
 ALLOW_UNANALYSABLE: dict[tuple[str, str], tuple[bool, str, str]] = {}
-#: A registry call (``_register("X_FILE", ...)``) documents a name; it reads nothing.
-_REGISTRATION = re.compile(r"^_?register")
 
 
 def _quoted_end(text: str, start: int) -> int:
@@ -225,70 +223,12 @@ def _shell_reads(name: str, path: str, text: str) -> tuple[bool, str]:
     return reads, ""
 
 
-def _is_environ(node: ast.expr) -> bool:
-    return (isinstance(node, ast.Name) and node.id == "environ") or (
-        isinstance(node, ast.Attribute) and node.attr == "environ"
-    )
-
-
-def _is_name(node: ast.expr | None, name: str) -> bool:
-    return isinstance(node, ast.Constant) and node.value == name
-
-
-def _callee(func: ast.expr) -> str:
-    return func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
-
-
-def _call_marks(node: ast.Call, name: str, read: set[int], ignored: set[int]) -> None:
-    """Sort a call's constants: the key of a ``getenv`` / ``environ.get`` / ``read_secret_file`` and an ``*alias=``
-    value are READS; the other arguments of those calls (defaults) and a registry call's arguments are not."""
-    func = node.func
-    called = _callee(func)
-    environ_get = called == "get" and isinstance(func, ast.Attribute) and _is_environ(func.value)
-    reading = called in ("getenv", "read_secret_file") or environ_get
-    if reading and node.args:
-        (read if _is_name(node.args[0], name) else ignored).add(id(node.args[0]))
-    quiet = node.args[1:] if reading else node.args if _REGISTRATION.match(called) else []
-    ignored.update(id(arg) for arg in quiet)
-    for kw in node.keywords:
-        if kw.arg and kw.arg.endswith("alias") and _is_name(kw.value, name):
-            read.add(id(kw.value))
-        elif reading or _REGISTRATION.match(called):
-            ignored.add(id(kw.value))
-
-
-def _recognised(tree: ast.AST, name: str) -> tuple[set[int], set[int]]:
-    """``(ids of constants that read *name*, ids that are docstrings or documentation)`` in *tree*."""
-    read: set[int] = set()
-    ignored: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            _call_marks(node, name, read, ignored)
-        elif isinstance(node, ast.Subscript) and _is_environ(node.value) and _is_name(node.slice, name):
-            read.add(id(node.slice))
-        elif isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            first = node.body[0] if node.body else None
-            if isinstance(first, ast.Expr):
-                ignored.add(id(first.value))
-    return read, ignored
-
-
-def _python_reads(name: str, path: str, text: str) -> tuple[bool, str]:
-    """``(reads, refusal)``: a constant equal to *name* that is neither a read nor documentation is a refusal."""
-    tree = ast.parse(text)
-    read, ignored = _recognised(tree, name)
-    stray = [n.lineno for n in ast.walk(tree) if _is_name(n, name) and id(n) not in read | ignored]
-    if stray:
-        return False, f"unanalysable: unrecognised use of {name} at {path}:{min(stray)}"
-    return bool(read), ""
-
-
 def _reads(name: str, path: str, text: str) -> tuple[bool, str]:
     """``(reads, refusal)``: Python through ``ast``, anything else through the shell subset."""
     if not path.endswith(".py"):
         return _shell_reads(name, path, text)
     try:
-        return _python_reads(name, path, text)
+        return python_reads(name, path, text)
     except SyntaxError as exc:
         return False, f"unanalysable: python syntax error at {path}:{exc.lineno}"
 
@@ -452,6 +392,34 @@ def test_control_alias_and_read_secret_file_are_readers():
     assert readers("X_FILE", {"a.py": 'f: str = Field("", validation_alias="X_FILE")'}) == ["a.py"]
     assert readers("X_FILE", {"a.py": 'read_secret_file("X_FILE", path)'}) == ["a.py"]
     assert readers("X_FILE", {"a.py": 'x = os.environ["X_FILE"]'}) == ["a.py"]
+    assert readers("X_FILE", {"a.py": 'f: str = Field("", alias="X_FILE")'}) == ["a.py"]
+
+
+def test_control_only_an_input_alias_is_a_reader():
+    out = 'Field("", serialization_alias="X_FILE")'
+    assert readers("X_FILE", {"a.py": out}, {}) == [] and unanalysable("X_FILE", {"a.py": out}, {}) == []
+    both = 'Field("", alias="X_FILE", validation_alias="OTHER_FILE")'
+    assert readers("X_FILE", {"a.py": both}, {}) == [] and unanalysable("X_FILE", {"a.py": both}, {}) == []
+    assert readers("OTHER_FILE", {"a.py": both}, {}) == ["a.py"]
+    assert readers("X_FILE", {"a.py": 'Field("", alias="OTHER_FILE", validation_alias="X_FILE")'}, {}) == ["a.py"]
+
+
+def test_control_the_key_is_read_by_keyword_as_by_position():
+    for call in (
+        'read_secret_file(var_name="X_FILE", path=p)',
+        'os.getenv(key="X_FILE")',
+        'os.environ.get(key="X_FILE")',
+    ):
+        assert readers("X_FILE", {"a.py": call}, {}) == ["a.py"], call
+    for call in ('read_secret_file("OTHER", path="X_FILE")', 'os.getenv("OTHER", default="X_FILE")'):
+        assert readers("X_FILE", {"a.py": call}, {}) == [] and unanalysable("X_FILE", {"a.py": call}, {}) == [], call
+    assert readers("X_FILE", {"a.py": 'os.getenv(key="OTHER", default="X_FILE")'}, {}) == []
+
+
+def test_control_an_environ_store_or_delete_is_not_a_reader():
+    for code in ('os.environ["X_FILE"] = v', 'del os.environ["X_FILE"]'):
+        assert readers("X_FILE", {"a.py": code}, {}) == [] and unanalysable("X_FILE", {"a.py": code}, {}) == [], code
+    assert readers("X_FILE", {"a.py": 'os.environ["X_FILE"] = os.environ["X_FILE"]'}, {}) == ["a.py"]
 
 
 def test_control_compose_merge_tags_load(tmp_path):
