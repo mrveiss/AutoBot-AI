@@ -58,6 +58,13 @@ def test_duplicate_bullet_in_a_section_appears_once():
     assert old.count("Regenerate api types (#22726)") == 1  # older sections untouched
 
 
+def test_cliffs_own_double_blank_before_a_heading_is_kept():
+    text = "## [0.11.0] - 2026-12-09\n\n- a (#1)\n\n- a (#1)\n\n\n### Features\n\n- b (#2)\n"
+    out = fc.finalize(text, "v0.11.0", "2026-12-05")
+    assert out.count("- a (#1)") == 1
+    assert "- a (#1)\n\n\n### Features" in out
+
+
 def test_missing_release_section_is_an_error():
     with pytest.raises(ValueError, match="--tag"):
         fc.finalize("## [Unreleased]\n\n- x\n", "v0.11.0", "2026-12-05")

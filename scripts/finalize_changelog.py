@@ -27,6 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 CHANGELOG_DIR = REPO_ROOT / "changelog"
 
+_DROPPED = None  # stands in for a duplicate bullet until _drop_duplicates removes it
 _HEADING = re.compile(r"^## \[(?P<ver>[^\]]+)\] - (?P<date>\d{4}-\d{2}-\d{2})\s*$")
 
 
@@ -60,7 +61,7 @@ def finalize(text: str, version: str, date: str, dates: dict[str, str] | None = 
     """
     bare = version.lstrip("v")
     dates = {**(dates or {}), bare: date}
-    out: list[str] = []
+    out: list[str | None] = []
     section = None
     seen: set[str] = set()
     found = False
@@ -75,12 +76,11 @@ def finalize(text: str, version: str, date: str, dates: dict[str, str] | None = 
                 line = f"## [{section}] - {dates[section]}"
         elif line.startswith("- "):
             unreleased_bullets += section == "Unreleased"
-            if line in seen:
-                continue
+            line = _DROPPED if line in seen else line
             seen.add(line)
         out.append(line)
     _require(found, unreleased_bullets, bare)
-    return _collapse_blank_runs(out)
+    return _drop_duplicates(out)
 
 
 def _require(found: bool, unreleased_bullets: int, bare: str) -> None:
@@ -91,11 +91,17 @@ def _require(found: bool, unreleased_bullets: int, bare: str) -> None:
         raise ValueError(f"{unreleased_bullets} entries left under [Unreleased] after cutting {bare}")
 
 
-def _collapse_blank_runs(lines: list[str]) -> str:
-    """Drop the blank lines a removed duplicate bullet leaves behind."""
+def _drop_duplicates(lines: list[str | None]) -> str:
+    """Remove each duplicate bullet with the blank line that separated it from the bullet above.
+
+    Only that one blank goes: git-cliff's own double blank before a ``###`` heading is kept, so a
+    release run does not reflow every older section.
+    """
     res: list[str] = []
     for line in lines:
-        if line == "" and len(res) >= 2 and res[-1] == "" and res[-2] == "":
+        if line is _DROPPED:
+            if res and res[-1] == "":
+                res.pop()
             continue
         res.append(line)
     return "\n".join(res) + "\n"
