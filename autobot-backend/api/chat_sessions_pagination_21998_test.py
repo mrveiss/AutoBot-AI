@@ -58,7 +58,7 @@ def test_valid_request_is_200(client, query):
 # --- #22100: the list route and the messages route hold ONE bound ---------------------------------------------
 
 
-def _routes(client):
+def _routes():
     return ["/api/chat/sessions", f"/api/chat/sessions/{SID}"]
 
 
@@ -110,11 +110,13 @@ def test_list_missing_partner_is_filled_for_slicing(list_client):
     assert (data["page"], data["per_page"]) == (1, 50)
 
 
-@pytest.mark.parametrize("query", ["per_page=101", "per_page=0", "page=0", "page=-1"])
+@pytest.mark.parametrize(
+    "query",
+    [f"per_page={chat_sessions_pagination.CHAT_MAX_PER_PAGE + 1}", "per_page=0", "page=0", "page=-1"],
+)
 def test_both_routes_refuse_past_the_bound_the_same_way(list_client, query):
     bound = chat_sessions_pagination.CHAT_MAX_PER_PAGE
-    query = query.replace("101", str(bound + 1))
-    responses = [list_client.get(f"{path}?{query}") for path in _routes(list_client)]
+    responses = [list_client.get(f"{path}?{query}") for path in _routes()]
 
     assert [r.status_code for r in responses] == [400, 400]
     reasons = {r.json()["detail"]["error"]["details"]["reason"] for r in responses}
