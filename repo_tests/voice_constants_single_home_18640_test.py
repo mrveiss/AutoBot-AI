@@ -15,8 +15,10 @@ What it cannot see: a constant defined under a different name, or defined inside
 see module-level control flow (if/match/try/with/for/while) and tracks an alias's SSOT provenance path-sensitively:
 a branch join keeps only the aliases imported on every path that reaches it, a rebinding ends the provenance,
 loops are followed until their state is stable, ``break`` skips the loop's ``else``, and a handler starts from the
-state before any statement of its ``try`` body. It over-approximates (a ``while True`` is assumed to be able to
-exhaust), so it can flag odd but valid code; it never accepts a placeholder on a path it can follow.
+state before any statement of its ``try`` body. Every store or delete of a plain name ends provenance (tuple and
+starred targets, ``+=``, ``del``, walrus, ``with ... as``). It over-approximates (a ``while True`` is assumed to be
+able to exhaust), so it can flag odd but valid code. Not followed: a walrus inside a compound statement's test, and
+a ``finally`` that runs on a ``break``/``continue``/``return`` leaving its ``try``.
 """
 
 from __future__ import annotations
@@ -82,17 +84,20 @@ def _owned_names() -> set[str]:
 _TRY_NODES = tuple(n for n in (ast.Try, getattr(ast, "TryStar", None)) if n is not None)
 
 
+def _stored_names(tree: ast.AST) -> set[str]:
+    """Every plain name *tree* stores to or deletes: tuple/starred targets, ``+=``, ``del``, walrus, ``with ... as``."""
+    return {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))}
+
+
 def _rebound_names(node: ast.stmt) -> set[str]:
-    """Names a statement binds, which ends any SSOT provenance they held."""
+    """Names a simple statement binds or deletes, which ends any SSOT provenance they held."""
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         return {(a.asname or a.name).split(".")[0] for a in node.names}
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return {node.name}
-    if isinstance(node, ast.Assign):
-        return {t.id for t in node.targets if isinstance(t, ast.Name)}
-    if isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name):
-        return {node.target.id}
-    return set()
+    if isinstance(node, ast.AnnAssign) and node.value is None:
+        return set()  # a bare annotation binds nothing
+    return _stored_names(node)
 
 
 def _meet(states: "list[set[str] | None]") -> "set[str] | None":
@@ -144,7 +149,8 @@ class _Flow:
         if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
             return self.loop(node, state)
         if isinstance(node, (ast.With, ast.AsyncWith)):
-            return self.walk(node.body, state)
+            bound = set().union(*(_stored_names(item.optional_vars) for item in node.items if item.optional_vars))
+            return self.walk(node.body, state - bound)
         if isinstance(node, _TRY_NODES):
             return self.try_(node, state)
         return self.simple(node, state)
@@ -164,8 +170,9 @@ class _Flow:
         flagged: set[str] = set()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             flagged = {node.name} & self.owned
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and not (
-            isinstance(node.value, ast.Name) and node.value.id in state
+        elif isinstance(node, ast.AugAssign) or (
+            isinstance(node, (ast.Assign, ast.AnnAssign))
+            and not (isinstance(node.value, ast.Name) and node.value.id in state)
         ):
             flagged = bound & self.owned
         for name in sorted(flagged):
@@ -349,3 +356,18 @@ def test_contrast_exhaustive_match_loop_carried_state_break_and_mid_try_raises()
     assert _shadowing_definitions(mid_try, owned) == ["NUMBER_RE"]  # int() raises before the re-import
     restored = imp + "try:\n    " + imp + "except ImportError:\n    raise\nNUMBER_RE = _N\n"
     assert _shadowing_definitions(restored, owned) == []
+
+
+def test_contrast_every_rebinding_form_ends_provenance_and_an_augmented_owned_name_is_flagged():
+    owned = {"NUMBER_RE"}
+    imp = "from autobot_shared.ssot_constants import NUMBER_RE as _N\n"
+    for rebind in (
+        "del _N\n",
+        "_N += 1\n",
+        "_N, _x = None, None\n",
+        "(_N := None)\n",
+        "with open('f') as _N:\n    pass\n",
+    ):
+        assert _shadowing_definitions(imp + rebind + "NUMBER_RE = _N\n", owned) == ["NUMBER_RE"], rebind
+    assert _shadowing_definitions(imp + "NUMBER_RE = _N\nNUMBER_RE += 1\n", owned) == ["NUMBER_RE"]
+    assert _shadowing_definitions("NUMBER_RE, _x = None, None\n", owned) == ["NUMBER_RE"]
