@@ -46,7 +46,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 # (#17838) with `curl -s https://pypi.org/pypi/transformers/<ver>/json |
 # jq '.info.requires_dist'`:
 #   5.2.0 .. 5.15.1  ->  tokenizers<=0.23.0,>=0.22.0
-#   5.16.0 .. 5.24.1 ->  tokenizers<0.24.0,>=0.23.1   (5.16.0 is the first)
+#   5.16.0 .. 5.27.1 ->  tokenizers<0.24.0,>=0.23.1   (5.16.0 is the first)
 # The transformers VERSION is not stored here: `_transformers_floor` reads it
 # from the guarded file. Add a row only when a newer transformers release
 # changes its `tokenizers` requirement.
@@ -55,9 +55,9 @@ _TOKENIZERS_BY_TRANSFORMERS = (
     ((5, 16, 0), "<0.24.0,>=0.23.1"),
 )
 # The highest transformers release whose `requires_dist` was checked (PyPI
-# newest 5.x at authoring: 5.24.1). A floor above it has no row, so the last
-# row must not be assumed to apply.
-_VERIFIED_THROUGH = (5, 24, 1)
+# newest 5.x, re-read 2026-12-14: 5.27.1). A floor above it has no row, so the
+# last row must not be assumed to apply.
+_VERIFIED_THROUGH = (5, 27, 1)
 
 _REQUIREMENT_FILES = (
     "autobot-infrastructure/shared/docker/ai-stack/requirements-ai.txt",
@@ -252,7 +252,8 @@ def test_the_same_floor_is_accepted_for_the_series_that_declares_it():
 
 
 def test_a_floor_above_the_verified_bound_fails_with_the_table_message():
-    above = "transformers==5.25.0\ntokenizers>=0.23.1,<0.24\n"
+    major, minor, patch = _VERIFIED_THROUGH
+    above = f"transformers=={major}.{minor}.{patch + 1}\ntokenizers>=0.23.1,<0.24\n"
 
     with pytest.raises(AssertionError, match="newer than the verified table"):
         _declared_by_transformers(above)
