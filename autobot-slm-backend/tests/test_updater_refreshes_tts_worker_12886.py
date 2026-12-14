@@ -53,6 +53,38 @@ def _iter_mappings(node):
             yield from _iter_mappings(item)
 
 
+_WORKER_TEMPLATE = "tts-worker.py.j2"
+_RENDER_MODULES = ("template", "copy")
+
+
+def _task_renders_worker_template(task: dict) -> bool:
+    """True when this task's template/copy module takes the worker template as ``src``."""
+    for module in _RENDER_MODULES:
+        for key in (module, f"ansible.builtin.{module}"):
+            args = task.get(key)
+            if isinstance(args, dict):
+                args = args.get("src")
+            if isinstance(args, str) and _WORKER_TEMPLATE in args:
+                return True
+    return False
+
+
+def _tasks_rendering_worker_template(parsed_tasks) -> list[str]:
+    """Names of tasks that render the worker template.
+
+    The subject is a task, not a byte range: a comment, ``when:`` string or
+    variable default that merely names the template is not a rendering (#16064).
+    Handles tasks nested in ``block:``/``rescue:``/``always:`` at any depth (the
+    walk visits every mapping). Does NOT follow ``include_tasks``/``import_tasks``
+    into other files; the include test above covers the sibling file.
+    """
+    return [
+        str(task.get("name", "<unnamed>"))
+        for task in _iter_mappings(parsed_tasks)
+        if _task_renders_worker_template(task)
+    ]
+
+
 def _includes_of(role: str) -> list[dict]:
     playbook = yaml.safe_load(_PLAYBOOK.read_text(encoding="utf-8"))
     found = []
@@ -103,10 +135,11 @@ def test_main_includes_code_only_rather_than_duplicating_it() -> None:
         i for i in included if isinstance(i, str)
     ], "roles/tts-worker/tasks/main.yml must include code_only.yml, not repeat its tasks"
 
-    main_text = _MAIN.read_text(encoding="utf-8")
-    assert (
-        "tts-worker.py.j2" not in main_text
-    ), "main.yml still renders tts-worker.py itself — that is a second definition"
+    offenders = _tasks_rendering_worker_template(main)
+    assert not offenders, (
+        "main.yml still renders tts-worker.py itself — that is a second definition; "
+        f"rendering task(s) found: {offenders}"
+    )
 
 
 def test_streaming_route_is_actually_in_the_template() -> None:
@@ -237,3 +270,28 @@ def test_tts_restart_does_not_fail_open() -> None:
             return
 
     raise AssertionError("no autobot-tts-worker restart task found")
+
+
+def test_worker_template_guard_flags_a_rendering_task_and_ignores_a_comment() -> None:
+    """Contrast case for #16064: the guard reads tasks, not text."""
+    rendering = yaml.safe_load(
+        "- name: Render worker\n"
+        "  ansible.builtin.template:\n"
+        "    src: tts-worker.py.j2\n"
+        "    dest: /x\n"
+        "- name: Nested\n"
+        "  block:\n"
+        "    - name: Copy it\n"
+        "      copy:\n"
+        "        src: tts-worker.py.j2\n"
+        "        dest: /y\n"
+    )
+    assert _tasks_rendering_worker_template(rendering) == ["Render worker", "Copy it"]
+
+    comment_only = yaml.safe_load(
+        "# see templates/tts-worker.py.j2:210\n"
+        "- name: Include code only\n"
+        "  ansible.builtin.include_tasks: code_only.yml\n"
+        "  when: '\"tts-worker.py.j2\" is defined'\n"
+    )
+    assert _tasks_rendering_worker_template(comment_only) == []

@@ -52,6 +52,16 @@ REACH_ROOTS = {
     ),
     "repo_tests/company_os_exception_text_21579_test.py": ("autobot-backend/llc",),
     "repo_tests/compat_module_needs_importer_18552_test.py": ("autobot-backend",),
+    "repo_tests/compose_file_secret_has_reader_test.py": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+        "docker",
+    ),
     "repo_tests/compose_nodes_one_home_19323_test.py": (
         "autobot-infrastructure",
         "autobot-slm-backend",

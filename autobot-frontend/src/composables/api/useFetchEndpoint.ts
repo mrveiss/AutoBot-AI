@@ -34,7 +34,10 @@ import { computed, type Ref } from 'vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import appConfig from '@/config/AppConfig.js'
 import { createLogger } from '@/utils/debugUtils'
-import { useApiResource } from '@/composables/useApiResource'
+import {
+  useApiResource,
+  type ApiResourceOutcome,
+} from '@/composables/useApiResource'
 import { hasSourceIdInUrl } from '@/utils/sourceIdInUrl'
 
 const logger = createLogger('useFetchEndpoint')
@@ -168,6 +171,13 @@ export interface UseFetchEndpointReturn<TOut, Ctx = undefined> {
    */
   load: (queryExtras?: Record<string, string>, context?: Ctx) => Promise<void>
   /**
+   * Same as `load()`, but resolves how THIS call ended: completed, aborted
+   * (superseded, reset or disposed) or failed. Use it when a caller must tell a
+   * failed fetch from a completed empty one (#11802); `load()` keeps its
+   * `Promise<void>` contract so existing callers are untouched.
+   */
+  loadOutcome: (queryExtras?: Record<string, string>, context?: Ctx) => Promise<ApiResourceOutcome>
+  /**
    * Clear `data`, `loading`, and `error` back to their initial state.
    * Parity with the deleted `useAnalyticsFetch` (#5208/#5235).
    */
@@ -282,11 +292,13 @@ export function useFetchEndpoint<TRaw, TOut, Ctx = undefined>(
       opts.onSuccess?.(picked, raw, ctx)
       return picked
     } catch (err: unknown) {
-      // AbortError fires on reset()/disposal/rapid reload — not a real failure
+      // AbortError fires on reset()/disposal/rapid reload — not a real failure.
+      // Re-throw so useApiResource reports it as an aborted outcome instead of
+      // a completed fetch with no data (#11802).
       if (
         (err instanceof DOMException && err.name === 'AbortError') ||
         (err as Error)?.name === 'AbortError'
-      ) return null
+      ) throw err
       const message = err instanceof Error ? err.message : String(err)
       logger.error(`Failed to load ${label}:`, err)
       opts.onError?.(message, err, ctx)
@@ -303,18 +315,22 @@ export function useFetchEndpoint<TRaw, TOut, Ctx = undefined>(
     }
   }, { immediate: false })
 
-  const load = async (
+  const loadOutcome = async (
     queryExtras?: Record<string, string>,
     context?: Ctx,
-  ): Promise<void> => {
+  ): Promise<ApiResourceOutcome> => {
     // Capture per-call params before delegating to useApiResource.refresh().
     // Because refresh() immediately reads these inside the fetcher closure,
     // and useApiResource serialises concurrent calls (abort-prior), there is
-    // no window where a second load() can clobber the first's pending params
-    // before the fetcher reads them.
+    // no window where a second load()/loadOutcome() can clobber the first's
+    // pending params before the fetcher reads them.
     pendingExtras = queryExtras
     pendingCtx = context as Ctx
-    await resource.refresh()
+    return resource.refresh()
+  }
+
+  const load = async (queryExtras?: Record<string, string>, context?: Ctx): Promise<void> => {
+    await loadOutcome(queryExtras, context)
   }
 
   const reset = (): void => {
@@ -334,5 +350,5 @@ export function useFetchEndpoint<TRaw, TOut, Ctx = undefined>(
   const loading = resource.isLoading
   const error = computed(() => resource.error.value?.message ?? '') as unknown as Ref<string>
 
-  return { data: resource.data as Ref<TOut | null>, loading, error, load, reset }
+  return { data: resource.data as Ref<TOut | null>, loading, error, load, loadOutcome, reset }
 }
