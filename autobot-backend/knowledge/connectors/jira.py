@@ -71,6 +71,7 @@ class JiraConnector(AtlassianConnector):
     # Issue #4421: needs an Atlassian API token — tier 2 (credentialed).
     tier = 2
     max_concurrency = 4
+    __plain_config_fields__ = frozenset({"project_keys"})  # a list of names, not a credential (#22629)
 
     @classmethod
     def auth_schema(cls) -> type:

@@ -194,8 +194,8 @@ async def test_the_energy_measurement_runs_off_the_loop_thread(tmp_path):
         return 0.0
 
     with (
-        patch("knowledge.connectors.audio_connector.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
-        patch("knowledge.connectors.audio_connector.peak_window_rms", _rms),
+        patch("media.audio.decode.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
+        patch("voice_processing.hallucination_filter.peak_window_rms", _rms),
     ):
         assert await _source_peak_rms(path, 30.0) == 0.0
     assert seen["t"] != threading.get_ident()
@@ -218,8 +218,8 @@ async def test_a_slow_energy_measurement_times_out_to_none(tmp_path):
         return await real_wait_for(awaitable, timeout)
 
     with (
-        patch("knowledge.connectors.audio_connector.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
-        patch("knowledge.connectors.audio_connector.peak_window_rms", _slow),
+        patch("media.audio.decode.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
+        patch("voice_processing.hallucination_filter.peak_window_rms", _slow),
         # The connector uses the asyncio module attribute: this patch is global for the test body and restored on exit.
         patch.object(asyncio, "wait_for", _spy),
     ):

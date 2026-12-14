@@ -8,7 +8,8 @@
  * KnowledgeCleanupSection - the two knowledge-cleanup proposal surfaces on the Data hygiene page (#20992).
  *
  *   1. Stored connector credentials: records holding a clear-text copy beside the secrets-store copy.
- *   2. Empty vector collections: knowledge-base collections holding zero vectors.
+ *   2. The legacy credential store: one proposal copies its credentials into the vault (#22629).
+ *   3. Empty vector collections: knowledge-base collections holding zero vectors.
  *
  * Each row only PROPOSES a removal (an approval-gate request). The decision is made in the existing
  * Approvals inbox; this section has no approve control and removes nothing itself.
@@ -68,6 +69,24 @@ async function proposeStrip(connectorId: string): Promise<void> {
     }
   } finally {
     credentialProposing.value = { ...credentialProposing.value, [connectorId]: false }
+  }
+}
+
+// -- Legacy credential store -> vault (#22629) -----------------------------
+
+const vaultImportProposing = ref(false)
+const vaultImportResult = ref<RowResult | null>(null)
+
+async function proposeVaultImport(): Promise<void> {
+  vaultImportProposing.value = true
+  try {
+    const result = await api.proposeConnectorVaultImport()
+    vaultImportResult.value = { ok: true, message: t('dataHygiene.knowledge.proposed', { id: result.approval_id }) }
+  } catch (err) {
+    logger.error('Vault import proposal failed:', err)
+    vaultImportResult.value = { ok: false, message: autobotApiErrorMessage(err, t('dataHygiene.knowledge.proposeErrorFallback')) }
+  } finally {
+    vaultImportProposing.value = false
   }
 }
 
@@ -188,6 +207,22 @@ onMounted(refresh)
           </p>
         </template>
       </BaseTable>
+    </div>
+
+    <!-- Legacy credential store -> vault -->
+    <div data-testid="knowledge-vault-import">
+      <h3 class="text-sm font-semibold text-autobot-text-primary mb-1">{{ $t('dataHygiene.knowledge.vaultImport.title') }}</h3>
+      <p class="text-xs text-autobot-text-secondary mb-3">{{ $t('dataHygiene.knowledge.vaultImport.subtitle') }}</p>
+      <BaseButton size="sm" :loading="vaultImportProposing" @click="proposeVaultImport">
+        {{ $t('dataHygiene.knowledge.vaultImport.propose') }}
+      </BaseButton>
+      <p
+        v-if="vaultImportResult"
+        class="text-xs mt-1"
+        :class="vaultImportResult.ok ? 'text-autobot-success' : 'text-autobot-error'"
+      >
+        {{ vaultImportResult.message }}
+      </p>
     </div>
 
     <!-- Empty collections -->
