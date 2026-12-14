@@ -27,7 +27,10 @@ import { useRoute } from 'vue-router'
 import ChatInterface from '@/components/chat/ChatInterface.vue'
 import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
-import { companySessionKey, PERSONAL_SESSION_KEY, readSurfaceSession } from '@/stores/chatSurfaceSession'
+import { companySessionKey, PERSONAL_SESSION_KEY, readSurfaceSession, readSurfaceSessionOrUnknown } from '@/stores/chatSurfaceSession'
+import type { ChatSession } from '@/stores/useChatStore'
+import { chatRepository } from '@/models/repositories'
+import i18n from '@/i18n'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('CeoChatView')
@@ -40,25 +43,40 @@ const controller = useChatController()
 
 // Each company's CEO session id is persisted under its own key (chatSurfaceSession.ts, #23167), so it survives a
 // reload and is never mixed with the personal /chat session or another company's.
+const SESSION_GONE_STATUSES = [403, 404]
+
+/**
+ * Open the saved CEO chat. The list on screen is not the authority (the general list excludes CEO chats and is
+ * replaced on /chat), so a saved id missing from it is asked of the backend: false only when the backend says it
+ * is gone or refused (403/404); any other failure throws, so a replacement is never created over a saved chat.
+ */
+async function openSavedSession(saved: string, company: string): Promise<boolean> {
+  if (!chatStore.sessions.some((s) => s.id === saved)) {
+    try {
+      await chatRepository.getChatMessages(saved)
+    } catch (err) {
+      if (SESSION_GONE_STATUSES.includes((err as { status?: number })?.status ?? 0)) return false
+      throw err
+    }
+    chatStore.importSession({ id: saved, title: ceoTitle(company), messages: [], isActive: false } as ChatSession)
+  }
+  await controller.switchToSession(saved)
+  return true
+}
+
+const ceoTitle = (company: string) => i18n.global.t('llc.ceoChat.sessionTitle', { company })
+
 async function enterScope(id: string) {
   if (!id) return
   chatStore.setActiveChatContext({ company_id: id })
   scoped = true
   try {
-    const mapped = readSurfaceSession(companySessionKey(id))
-    if (mapped && chatStore.sessions.some((s) => s.id === mapped)) {
-      await controller.switchToSession(mapped)
-    } else {
-      // #12685: stamp first-class tenancy scoping (company_id/session_kind) on
-      // the session, not just the display title — the backend filters
-      // GET /api/chat/sessions on these fields so this company's CEO chat
-      // does not leak into the operator's general chat list or another
-      // company's.
-      await controller.createNewSession(`CEO · ${id}`, {
-        company_id: id,
-        session_kind: 'agent',
-      })
-    }
+    const saved = readSurfaceSession(companySessionKey(id))
+    if (saved && (await openSavedSession(saved, id))) return
+    // #12685: stamp first-class tenancy scoping (company_id/session_kind) on the session, not just the display
+    // title — the backend filters GET /api/chat/sessions on these fields so this company's CEO chat does not
+    // leak into the operator's general chat list or another company's.
+    await controller.createNewSession(ceoTitle(id), { company_id: id, session_kind: 'agent' })
   } catch (err) {
     logger.error('Failed to open company CEO session', err)
   }
@@ -73,7 +91,7 @@ async function leaveScope(restore = true) {
   if (!restore) return
   // Synchronously, before /chat mounts: the company-scoped list on /llc usually lacks the personal chat, so a
   // switch that waited on the list would leave the CEO id open on /chat (#23167).
-  const personal = readSurfaceSession(PERSONAL_SESSION_KEY)
+  const personal = readSurfaceSessionOrUnknown(PERSONAL_SESSION_KEY)
   chatStore.currentSessionId = personal
   if (personal && chatStore.sessions.some((s) => s.id === personal)) {
     try {
@@ -87,7 +105,7 @@ async function leaveScope(restore = true) {
 // Before ChatInterface renders: the open chat is this company's own (or none), never the personal one the store
 // still holds from /chat, whose requests would carry this company and be refused (#23167).
 function primeCompanySession(id: string) {
-  chatStore.currentSessionId = id ? readSurfaceSession(companySessionKey(id)) : null
+  chatStore.currentSessionId = id ? readSurfaceSessionOrUnknown(companySessionKey(id)) : null
 }
 primeCompanySession(companyId.value)
 

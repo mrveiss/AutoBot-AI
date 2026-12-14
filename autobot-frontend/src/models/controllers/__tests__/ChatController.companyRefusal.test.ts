@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // #23167: a 403 on a chat the active company's list no longer holds is the company refusal. The chat is
-// closed with an i18n message and the send is not retried; a 403 on a chat the list still holds is not it.
+// closed with an i18n message, the send is not retried and it REJECTS (a failed send, never a sent-looking one); a 403 on a chat the list still holds is not it.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { ChatController } from '../ChatController'
+import { CompanyRefusalHandled } from '../companyRefusal'
 import { useChatStore } from '@/stores/useChatStore'
 import { useAppStore } from '@/stores/useAppStore'
 import { chatRepository } from '@/models/repositories'
@@ -29,18 +30,22 @@ describe('ChatController company refusal - #23167', () => {
     vi.mocked(chatRepository.getChatMessages).mockReset().mockResolvedValue([])
   })
 
-  it('closes a chat missing from the company list, says so, and does not retry', async () => {
+  it('a refused send FAILS: the chat is closed, the person is told once, the message is failed, nothing retries', async () => {
     const store = useChatStore()
     const id = store.createNewSession('Other company')
     vi.mocked(chatRepository.getChatList).mockResolvedValue([])
     const notify = vi.spyOn(useAppStore(), 'setGlobalError')
+    const failed = vi.spyOn(store, 'updateMessage')
     const controller = new ChatController()
 
-    await controller.sendMessage('hello')
+    // rejected, so the composer's catch restores the draft and attachments instead of reading a sent message
+    await expect(controller.sendMessage('hello')).rejects.toBeInstanceOf(CompanyRefusalHandled)
 
     expect(chatRepository.sendMessage).toHaveBeenCalledTimes(1)
+    expect(failed).toHaveBeenCalledWith(expect.any(String), { status: 'error' }, id)
     expect(store.currentSessionId).toBeNull()
     expect(store.sessions.some((s) => s.id === id)).toBe(false)
+    expect(notify).toHaveBeenCalledTimes(1) // the refusal message only, not a second generic one
     expect(notify).toHaveBeenCalledWith(en.chat.errors.otherCompany)
   })
 

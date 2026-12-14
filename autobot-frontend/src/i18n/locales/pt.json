@@ -3790,7 +3790,8 @@
       "tooLarge": "Os dados da empresa são grandes demais para enviar. Encurte a missão e tente novamente."
     },
     "ceoChat": {
-      "selectCompany": "Selecione uma empresa para ver os tópicos."
+      "selectCompany": "Selecione uma empresa para ver os tópicos.",
+      "sessionTitle": "Chat do CEO · {company}"
     },
     "dashboard": {
       "title": "Painel da empresa",

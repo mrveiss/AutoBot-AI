@@ -9085,7 +9085,8 @@
       "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
-      "selectCompany": "Select a company to view threads."
+      "selectCompany": "Select a company to view threads.",
+      "sessionTitle": "CEO · {company}"
     },
     "dashboard": {
       "title": "Company Dashboard",

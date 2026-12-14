@@ -24,20 +24,30 @@ export function currentSurfaceKey(path: string = typeof window === 'undefined' ?
   return match ? companySessionKey(decodeURIComponent(match[1])) : PERSONAL_SESSION_KEY
 }
 
+/** The remembered chat, or null when none is stored. A storage failure is NOT "none": it throws (see the callers). */
 export function readSurfaceSession(key: string): string | null {
-  try {
-    return localStorage.getItem(key) || null
-  } catch {
-    return null
-  }
+  return localStorage.getItem(key) || null
 }
 
-export function writeSurfaceSession(key: string, sessionId: string | null): void {
+/** True when the value is stored (or cleared); false when storage refused it, so a caller keeps its other copy. */
+export function writeSurfaceSession(key: string, sessionId: string | null): boolean {
   try {
     if (sessionId) localStorage.setItem(key, sessionId)
     else localStorage.removeItem(key)
+    return true
   } catch (error) {
     logger.warn('Could not persist the open chat:', error)
+    return false
+  }
+}
+
+/** Like readSurfaceSession for a caller that cannot act on a failure: it is logged, and the chat starts unselected. */
+export function readSurfaceSessionOrUnknown(key: string): string | null {
+  try {
+    return readSurfaceSession(key)
+  } catch (error) {
+    logger.warn('Could not read the remembered open chat; none is restored:', error)
+    return null
   }
 }
 
@@ -51,9 +61,11 @@ export function migrateLegacyCurrentSession(): void {
     const blob = raw ? JSON.parse(raw) : null
     if (!blob || !('currentSessionId' in blob)) return
     const legacy = blob.currentSessionId
-    if (typeof legacy === 'string' && legacy && readSurfaceSession(PERSONAL_SESSION_KEY) === null) {
-      writeSurfaceSession(PERSONAL_SESSION_KEY, legacy)
-    }
+    // The legacy copy is dropped only once the personal key holds the id (or already held one): a refused write
+    // (storage quota) keeps the recoverable copy for the next load.
+    const stored = typeof legacy !== 'string' || !legacy || readSurfaceSession(PERSONAL_SESSION_KEY) !== null
+      || writeSurfaceSession(PERSONAL_SESSION_KEY, legacy)
+    if (!stored) return
     delete blob.currentSessionId
     localStorage.setItem(LEGACY_STORE_KEY, JSON.stringify(blob))
   } catch (error) {
@@ -77,7 +89,7 @@ export function closeOpenChatIfCompanyTagged(
 /** The open chat to start the store with: the surface's own, after the one-time migration. */
 export function initialCurrentSessionId(): string | null {
   migrateLegacyCurrentSession()
-  return readSurfaceSession(currentSurfaceKey())
+  return readSurfaceSessionOrUnknown(currentSurfaceKey())
 }
 
 /** The shared blob persists the chat list and sidebar state; message bodies and the open chat never ride in it. */

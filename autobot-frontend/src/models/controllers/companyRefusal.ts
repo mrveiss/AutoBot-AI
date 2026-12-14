@@ -8,6 +8,17 @@
  */
 import i18n from '@/i18n'
 
+/**
+ * Thrown once a company refusal has been handled (chat closed, person told): the send FAILED, so the composer's
+ * catch restores the draft and attachments, while the controller does not report it a second time (#23167).
+ */
+export class CompanyRefusalHandled extends Error {
+  constructor() {
+    super(i18n.global.t('chat.errors.otherCompany'))
+    this.name = 'CompanyRefusalHandled'
+  }
+}
+
 interface ScopedChats {
   sessions: ReadonlyArray<{ id: string }>
 }

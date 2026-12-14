@@ -13,10 +13,11 @@ import { stripBracketTags } from '@/utils/llmProtocolTags'
 import { showAttachmentNotice } from '@/utils/attachmentNotice'
 import { keepUnansweredQuestions } from './stallQuestions'
 import { importLoadedSessions } from './loadedSessions'
+import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
 import { StreamThrottle } from './streamThrottle'
 import { mapMessageType } from './streamFormat'
-import { closeOnCompanyRefusal } from './companyRefusal'
+import { closeOnCompanyRefusal, CompanyRefusalHandled } from './companyRefusal'
 
 const logger = createLogger('ChatController')
 
@@ -177,9 +178,12 @@ export class ChatController {
         } catch (error: unknown) {
           lastError = error instanceof Error ? error : Object.assign(new Error(extractErrorMessage(error, 'Unknown error')), { cause: error }) // cause keeps a non-Error rejection's type
           logger.warn(`Message send attempt ${attempt}/${this.retryAttempts} failed:`, lastError.message)
-          // #23167: another company's chat is closed, never retried
+          // #23167: another company's chat is closed, never retried, and the send FAILS (the composer restores the draft)
           if (await closeOnCompanyRefusal(error, originSessionId, this.chatStore, () => this.loadChatSessions(true),
-            (m) => this.getAppStore()?.setGlobalError(m))) return userMessageId
+            (m) => this.getAppStore()?.setGlobalError(m))) {
+            this.chatStore.updateMessage(userMessageId, { status: 'error' }, originSessionId)
+            throw new CompanyRefusalHandled()
+          }
 
           if (attempt < this.retryAttempts) {
             // Wait before retrying
@@ -210,9 +214,8 @@ export class ChatController {
       throw lastError || new Error('Failed to send message')
 
     } catch (error: unknown) {
-      // Enhanced error handling with user-friendly messages
-      const userFriendlyMessage = this.getUserFriendlyErrorMessage(error)
-      this.getAppStore()?.setGlobalError(userFriendlyMessage)
+      // user-friendly message, except a company refusal already shown to the person was already shown to the person (closeOnCompanyRefusal)
+      if (!(error instanceof CompanyRefusalHandled)) this.getAppStore()?.setGlobalError(this.getUserFriendlyErrorMessage(error))
       throw error
     } finally {
       // #21357: typing belongs to the chat that sent; another open chat keeps its own indicator
@@ -590,10 +593,8 @@ export class ChatController {
   // the fragility that let agent conversations leak into the general list.
   async createNewSession(title?: string, metadata?: Record<string, unknown>): Promise<string> {
     // MVA-164: Client-mint UUID before any API call (server-round-trip-first pattern)
-    // Generate UUID upfront
     const sessionId = crypto.randomUUID()
-
-    // Call backend immediately with the client-minted UUID
+    const surface = currentSurfaceKey() // #23167: the chat belongs to the surface that asked, whatever page it ends on
     try {
       await chatRepository.createNewChat(title, metadata, sessionId)
       logger.debug('New chat session created on backend:', sessionId)
@@ -605,7 +606,7 @@ export class ChatController {
     }
 
     // Backend succeeded - now create the local session with the same UUID
-    const localSessionId = this.chatStore.createNewSession(title, sessionId)
+    const localSessionId = this.chatStore.createNewSession(title, sessionId, surface)
     if (localSessionId !== sessionId) {
       // This shouldn't happen since we're passing the sessionId to createNewSession
       logger.warn(`Session ID mismatch: generated ${sessionId}, store created ${localSessionId}`)

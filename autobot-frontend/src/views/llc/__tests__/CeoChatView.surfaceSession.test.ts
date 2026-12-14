@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // #23167: CeoChatView switches to the company's own persisted session in setup (before ChatInterface renders),
 // restores the personal /chat session on leave, and goes company A -> company B without passing through personal.
+import { navigateTo } from '@/test/utils/navigate'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -13,8 +14,10 @@ const h = vi.hoisted(() => ({
   route: { params: { companyId: 'c1' } as Record<string, string> },
   controller: { switchToSession: vi.fn(), createNewSession: vi.fn() },
   seenAtRender: [] as Array<string | null>,
+  getMessages: vi.fn(),
 }))
 vi.mock('vue-router', () => ({ useRoute: () => h.route }))
+vi.mock('@/models/repositories', () => ({ chatRepository: { getChatMessages: h.getMessages } }))
 vi.mock('@/models/controllers', () => ({ useChatController: () => h.controller }))
 vi.mock('@/components/chat/ChatInterface.vue', async () => {
   const { useChatStore: store } = await import('@/stores/useChatStore')
@@ -27,11 +30,12 @@ const chat = (id: string) => ({ id, title: id, messages: [], isActive: false })
 
 beforeEach(() => {
   localStorage.clear()
-  window.history.pushState({}, '', '/llc/companies/c1/ceo-chat')
+  navigateTo('/llc/companies/c1/ceo-chat')
   setActivePinia(createPinia())
   h.route = reactive({ params: { companyId: 'c1' } })
   h.seenAtRender.length = 0
   h.controller.switchToSession.mockReset().mockImplementation(async (id: string) => { useChatStore().currentSessionId = id })
+  h.getMessages.mockReset().mockResolvedValue([])
   h.controller.createNewSession.mockReset().mockImplementation(async () => 'created')
 })
 
@@ -45,10 +49,10 @@ function seed(store = useChatStore()) {
 
 describe('CeoChatView surface sessions (#23167)', () => {
   it('opens the company session before ChatInterface renders, never the personal one the store held', async () => {
-    window.history.pushState({}, '', '/chat')
+    navigateTo('/chat')
     const store = seed()
     store.currentSessionId = 'p1' // what /chat left in the store
-    window.history.pushState({}, '', '/llc/companies/c1/ceo-chat')
+    navigateTo('/llc/companies/c1/ceo-chat')
     mount(CeoChatView)
     await flushPromises()
     expect(h.seenAtRender[0]).toBe('ceo-c1')
@@ -59,7 +63,7 @@ describe('CeoChatView surface sessions (#23167)', () => {
     const store = seed()
     const wrapper = mount(CeoChatView)
     await flushPromises()
-    window.history.pushState({}, '', '/chat')
+    navigateTo('/chat')
     wrapper.unmount()
     await flushPromises()
     expect(h.controller.switchToSession).toHaveBeenLastCalledWith('p1')
@@ -74,7 +78,7 @@ describe('CeoChatView surface sessions (#23167)', () => {
     const wrapper = mount(CeoChatView)
     await flushPromises()
     h.controller.switchToSession.mockClear()
-    window.history.pushState({}, '', '/chat')
+    navigateTo('/chat')
     wrapper.unmount()
     expect(store.currentSessionId).toBe('p1') // set before any await
     await flushPromises()
@@ -87,7 +91,7 @@ describe('CeoChatView surface sessions (#23167)', () => {
     localStorage.removeItem(PERSONAL_SESSION_KEY)
     const wrapper = mount(CeoChatView)
     await flushPromises()
-    window.history.pushState({}, '', '/chat')
+    navigateTo('/chat')
     wrapper.unmount()
     expect(store.currentSessionId).toBeNull()
   })
@@ -97,12 +101,49 @@ describe('CeoChatView surface sessions (#23167)', () => {
     mount(CeoChatView)
     await flushPromises()
     h.controller.switchToSession.mockClear()
-    window.history.pushState({}, '', '/llc/companies/c2/ceo-chat')
+    navigateTo('/llc/companies/c2/ceo-chat')
     h.route.params.companyId = 'c2'
     await nextTick(); await flushPromises()
     expect(h.controller.switchToSession.mock.calls.map((c) => c[0])).toEqual(['ceo-c2'])
     expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('p1')
     expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
     expect(localStorage.getItem(companySessionKey('c2'))).toBe('ceo-c2')
+  })
+
+  describe('the saved CEO chat is not looked up in the list on screen', () => {
+    const withoutRow = () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1') // the general list excludes CEO chats
+      return store
+    }
+
+    it('opens a saved chat the list lacks when the backend still has it, creating nothing', async () => {
+      const store = withoutRow()
+      mount(CeoChatView)
+      await flushPromises()
+      expect(h.getMessages).toHaveBeenCalledWith('ceo-c1')
+      expect(store.sessions.some((c) => c.id === 'ceo-c1')).toBe(true)
+      expect(h.controller.switchToSession).toHaveBeenCalledWith('ceo-c1')
+      expect(h.controller.createNewSession).not.toHaveBeenCalled()
+      expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+    })
+
+    it.each([403, 404])('creates a replacement only when the backend confirms the saved chat is gone (%s)', async (status) => {
+      withoutRow()
+      h.getMessages.mockRejectedValue(Object.assign(new Error('gone'), { status }))
+      mount(CeoChatView)
+      await flushPromises()
+      expect(h.controller.createNewSession).toHaveBeenCalledTimes(1)
+      expect(h.controller.createNewSession.mock.calls[0][0]).toBe('CEO · c1') // i18n llc.ceoChat.sessionTitle
+    })
+
+    it('never creates a replacement over a saved chat when the lookup merely failed', async () => {
+      withoutRow()
+      h.getMessages.mockRejectedValue(new Error('network down'))
+      mount(CeoChatView)
+      await flushPromises()
+      expect(h.controller.createNewSession).not.toHaveBeenCalled()
+      expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+    })
   })
 })

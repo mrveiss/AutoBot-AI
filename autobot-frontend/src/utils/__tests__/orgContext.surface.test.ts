@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // #23167: the selected company rides a request only on the Company OS surface (/llc/..., incl. every CEO chat),
 // never on the personal /chat; both senders (fetchWithAuth, ApiClient) follow the one rule in orgContext.
+import { navigateTo } from '@/test/utils/navigate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiClient } from '@/utils/ApiClient'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { applyOrgHeader, getRequestCompanyId, isCompanySurface, orgScope } from '@/utils/orgContext'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
-const go = (path: string) => window.history.pushState({}, '', path)
+const go = (path: string) => navigateTo(path)
 
 describe('isCompanySurface', () => {
   it.each([

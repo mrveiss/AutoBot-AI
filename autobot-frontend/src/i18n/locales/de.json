@@ -4636,7 +4636,8 @@
       "tooLarge": "Die Unternehmensdaten sind zu groß zum Senden. Kürzen Sie die Mission und versuchen Sie es erneut."
     },
     "ceoChat": {
-      "selectCompany": "Wählen Sie ein Unternehmen, um Threads anzuzeigen."
+      "selectCompany": "Wählen Sie ein Unternehmen, um Threads anzuzeigen.",
+      "sessionTitle": "CEO-Chat · {company}"
     },
     "dashboard": {
       "title": "Unternehmens-Dashboard",

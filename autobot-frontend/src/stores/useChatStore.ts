@@ -143,7 +143,7 @@ export const useChatStore = defineStore('chat', () => {
   )
 
   // Actions
-  function createNewSession(title?: string, sessionId?: string): string {
+  function createNewSession(title?: string, sessionId?: string, originSurface?: string): string {
     // MVA-164: Accept optional client-minted UUID; generate only if not provided
     const finalSessionId = sessionId || generateChatId()
     const newSession: ChatSession = {
@@ -153,6 +153,15 @@ export const useChatStore = defineStore('chat', () => {
       createdAt: new Date(),
       updatedAt: new Date(),
       isActive: true
+    }
+
+    // #23167: the page moved on while the backend created it. Remember it under the surface that asked and leave
+    // the open chat of the page now shown alone (the watcher would write it into the destination's slot).
+    if (originSurface !== undefined && originSurface !== currentSurfaceKey()) {
+      newSession.isActive = false
+      sessions.value.unshift(newSession)
+      writeSurfaceSession(originSurface, finalSessionId)
+      return finalSessionId
     }
 
     // Deactivate other sessions
@@ -178,6 +187,7 @@ export const useChatStore = defineStore('chat', () => {
    * backend is unreachable, and says so rather than pretending it succeeded.
    */
   async function createServerSession(title?: string): Promise<{ id: string; authoritative: boolean }> {
+    const surface = currentSurfaceKey() // #23167: the surface that asked, whatever page the reply finds
     try {
       // ApiClient returns the parsed body directly (Promise<T>), not an
       // axios-style { data } envelope — the backend's own DataResponse wrapper
@@ -188,7 +198,7 @@ export const useChatStore = defineStore('chat', () => {
       )
       const serverId = body?.data?.session_id ?? body?.data?.id
       if (serverId) {
-        return { id: createNewSession(title, serverId), authoritative: true }
+        return { id: createNewSession(title, serverId, surface), authoritative: true }
       }
       logger.warn('Session create returned no id; falling back to a local session')
     } catch (error: unknown) {
@@ -196,7 +206,7 @@ export const useChatStore = defineStore('chat', () => {
     }
     // Local fallback: usable offline, but this session is NOT synchronized to
     // other clients until it is reconciled with the backend.
-    return { id: createNewSession(title), authoritative: false }
+    return { id: createNewSession(title, undefined, surface), authoritative: false }
   }
 
   function switchToSession(sessionId: string) {

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // #23167: the open chat is kept per surface (personal /chat, one key per company CEO chat); the old shared
 // `autobot-chat-store` value moves to the personal key once and is dropped from the shared blob.
-import { beforeEach, describe, expect, it } from 'vitest'
+import { navigateTo } from '@/test/utils/navigate'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useChatStore } from '../useChatStore'
 import {
@@ -14,9 +15,10 @@ import {
   initialCurrentSessionId,
   migrateLegacyCurrentSession,
   readSurfaceSession,
+  writeSurfaceSession,
 } from '../chatSurfaceSession'
 
-const go = (path: string) => window.history.pushState({}, '', path)
+const go = (path: string) => navigateTo(path)
 
 beforeEach(() => {
   localStorage.clear()
@@ -122,5 +124,61 @@ describe('closeOpenChatIfCompanyTagged (#23167)', () => {
     closeOpenChatIfCompanyTagged(store, listed)
     expect(store.currentSessionId).toBeNull()
     expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBeNull()
+  })
+})
+
+describe('a failed storage access is not an empty slot (#23167)', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('readSurfaceSession throws on a failed read, and returns null only for a missing key', () => {
+    expect(readSurfaceSession(PERSONAL_SESSION_KEY)).toBeNull()
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied') })
+    expect(() => readSurfaceSession(PERSONAL_SESSION_KEY)).toThrow('denied')
+  })
+
+  it('the store starts unselected (and does not throw) when the remembered chat cannot be read', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied') })
+    expect(initialCurrentSessionId()).toBeNull()
+  })
+
+  it('writeSurfaceSession reports a refused write', () => {
+    expect(writeSurfaceSession(PERSONAL_SESSION_KEY, 'x')).toBe(true)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
+    expect(writeSurfaceSession(PERSONAL_SESSION_KEY, 'y')).toBe(false)
+  })
+
+  it('keeps the legacy copy when the personal key could not be written, and moves it on the next load', () => {
+    localStorage.setItem('autobot-chat-store', JSON.stringify({ currentSessionId: 'old-chat', sidebarCollapsed: true }))
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
+    migrateLegacyCurrentSession()
+    expect(JSON.parse(localStorage.getItem('autobot-chat-store')!).currentSessionId).toBe('old-chat')
+    expect(readSurfaceSession(PERSONAL_SESSION_KEY)).toBeNull()
+    setItem.mockRestore()
+    migrateLegacyCurrentSession()
+    expect(readSurfaceSession(PERSONAL_SESSION_KEY)).toBe('old-chat')
+    expect(JSON.parse(localStorage.getItem('autobot-chat-store')!)).toEqual({ sidebarCollapsed: true })
+  })
+})
+
+describe('a session created after the page moved on stays with the surface that asked (#23167)', () => {
+  const row = (store: ReturnType<typeof useChatStore>) => store.sessions.find((x) => x.id === 'late')
+
+  it('is not selected, and is remembered under the originating surface only', () => {
+    const store = useChatStore()
+    store.currentSessionId = 'personal-1'
+    const origin = companySessionKey('c1')
+    navigateTo('/chat') // the user left the CEO chat while the backend was creating its session
+    store.createNewSession('CEO', 'late', origin)
+    expect(store.currentSessionId).toBe('personal-1')
+    expect(row(store)?.isActive).toBe(false)
+    expect(localStorage.getItem(origin)).toBe('late')
+    expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('personal-1')
+  })
+
+  it('is selected as before when the page is still the surface that asked', () => {
+    const store = useChatStore()
+    store.createNewSession('Mine', 'late', PERSONAL_SESSION_KEY)
+    expect(store.currentSessionId).toBe('late')
+    expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('late')
   })
 })
