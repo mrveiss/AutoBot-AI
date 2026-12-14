@@ -61,6 +61,19 @@ export function migrateLegacyCurrentSession(): void {
   }
 }
 
+/**
+ * A listed chat that carries a company is not a personal chat: on the personal surface the open chat is closed
+ * when the loaded /chat list says so (a migrated or restored id may be a CEO or company chat, #23167).
+ */
+export function closeOpenChatIfCompanyTagged(
+  store: { currentSessionId: string | null },
+  listed: ReadonlyArray<{ id?: string; companyId?: string; company_id?: string }>,
+): void {
+  if (currentSurfaceKey() !== PERSONAL_SESSION_KEY || !store.currentSessionId) return
+  const open = listed.find((s) => s.id === store.currentSessionId)
+  if (open && (open.companyId || open.company_id)) store.currentSessionId = null
+}
+
 /** The open chat to start the store with: the surface's own, after the one-time migration. */
 export function initialCurrentSessionId(): string | null {
   migrateLegacyCurrentSession()

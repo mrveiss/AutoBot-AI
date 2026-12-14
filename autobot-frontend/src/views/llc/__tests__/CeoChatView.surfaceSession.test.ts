@@ -68,6 +68,30 @@ describe('CeoChatView surface sessions (#23167)', () => {
     expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
   })
 
+  it('closes the CEO chat synchronously on leave even when the personal chat is missing from the company list', async () => {
+    const store = seed()
+    store.sessions = store.sessions.filter((c) => c.id !== 'p1') // the company-scoped /llc list lacks the personal chat
+    const wrapper = mount(CeoChatView)
+    await flushPromises()
+    h.controller.switchToSession.mockClear()
+    window.history.pushState({}, '', '/chat')
+    wrapper.unmount()
+    expect(store.currentSessionId).toBe('p1') // set before any await
+    await flushPromises()
+    expect(h.controller.switchToSession).not.toHaveBeenCalled()
+    expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('p1')
+  })
+
+  it('leaves no open chat when there is no personal chat at all', async () => {
+    const store = seed()
+    localStorage.removeItem(PERSONAL_SESSION_KEY)
+    const wrapper = mount(CeoChatView)
+    await flushPromises()
+    window.history.pushState({}, '', '/chat')
+    wrapper.unmount()
+    expect(store.currentSessionId).toBeNull()
+  })
+
   it('company A to company B enters B directly, without passing through the personal session', async () => {
     seed()
     mount(CeoChatView)

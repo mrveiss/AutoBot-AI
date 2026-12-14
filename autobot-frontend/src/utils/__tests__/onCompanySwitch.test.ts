@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { onCompanySwitch } from '@/utils/companyScopedSocket'
+import { noteSurfaceChange } from '@/utils/orgContext'
 import { useLlcCompanyStore } from '@/stores/useLlcCompanyStore'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
@@ -32,5 +33,31 @@ describe('onCompanySwitch (#21997)', () => {
     useLlcCompanyStore().selectedCompanyId = COMPANY
     await nextTick()
     expect(reconnect).not.toHaveBeenCalled()
+  })
+
+  it('reconnects when an SPA move crosses between the Company OS surface and /chat (#23167)', async () => {
+    window.history.pushState({}, '', '/llc/dashboard')
+    const reconnect = vi.fn()
+    onCompanySwitch(reconnect)
+    await vi.dynamicImportSettled()
+    await nextTick()
+    useLlcCompanyStore().selectedCompanyId = COMPANY
+    await nextTick()
+    reconnect.mockClear()
+
+    window.history.pushState({}, '', '/chat') // the URL carries no company on /chat now
+    noteSurfaceChange()
+    await nextTick()
+    expect(reconnect).toHaveBeenCalledTimes(1)
+
+    window.history.pushState({}, '', '/llc/goals') // and names it again on Company OS
+    noteSurfaceChange()
+    await nextTick()
+    expect(reconnect).toHaveBeenCalledTimes(2)
+
+    window.history.pushState({}, '', '/llc/org-chart') // same effective company: nothing to reopen
+    noteSurfaceChange()
+    await nextTick()
+    expect(reconnect).toHaveBeenCalledTimes(2)
   })
 })

@@ -18,6 +18,7 @@
  */
 
 import { getActivePinia } from 'pinia'
+import { ref } from 'vue'
 
 // Must match the `persist.key` in useLlcCompanyStore.ts.
 const LLC_COMPANY_STORAGE_KEY = 'autobot-llc-company'
@@ -71,8 +72,16 @@ export function isCompanySurface(path: string = typeof window === 'undefined' ? 
   return path === '/llc' || path.startsWith('/llc/')
 }
 
+// Bumped on every SPA navigation (router.afterEach), so a watcher on getRequestCompanyId re-runs when the page
+// crosses between the Company OS surface and the rest: a socket's `company_id` is fixed at connect.
+const surfaceVersion = ref(0)
+export function noteSurfaceChange(): void {
+  surfaceVersion.value++
+}
+
 /** The company an implicit header / socket scope carries: the selection on a Company OS surface, else ''. */
 export function getRequestCompanyId(): string {
+  void surfaceVersion.value // tracked, so a watcher follows the surface as well as the selection
   return isCompanySurface() ? getSelectedCompanyId() : ''
 }
 

@@ -455,6 +455,7 @@ import { useAnalyticsDebug } from '@/composables/analytics/useAnalyticsDebug'
 import { useProjectSubTabs } from '@/composables/analytics/useProjectSubTabs'
 import { createLogger } from '@/utils/debugUtils'
 import { useApiClient } from '@/plugins/api'
+import { getSelectedCompanyId, orgScope } from '@/utils/orgContext'
 // Issue #1133: Code Source Registry Components
 import CodebaseOverviewPanel from '@/components/analytics/CodebaseOverviewPanel.vue'
 import CodebaseDependenciesPanel from '@/components/analytics/CodebaseDependenciesPanel.vue'
@@ -487,9 +488,12 @@ const api = useApiClient()
 const codeSourceProjectMap = ref<Record<string, string>>({})
 
 async function loadProjectRepoMap(): Promise<void> {
+  const companyId = getSelectedCompanyId() // non-/llc page: name the company explicitly (#23167)
+  if (!companyId) return
   try {
     const items = await api.get<{ id: string; name: string; code_source_id: string | null }[]>(
       '/api/llc/projects/with-repos',
+      orgScope(companyId),
     )
     const map: Record<string, string> = {}
     for (const item of items) {

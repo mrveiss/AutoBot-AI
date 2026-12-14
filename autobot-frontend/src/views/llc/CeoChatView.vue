@@ -70,8 +70,12 @@ async function leaveScope(restore = true) {
   scoped = false
   chatStore.setActiveChatContext({})
   // Restore the personal /chat session (its own key) so CEO history never bleeds into /chat.
+  if (!restore) return
+  // Synchronously, before /chat mounts: the company-scoped list on /llc usually lacks the personal chat, so a
+  // switch that waited on the list would leave the CEO id open on /chat (#23167).
   const personal = readSurfaceSession(PERSONAL_SESSION_KEY)
-  if (restore && personal && chatStore.sessions.some((s) => s.id === personal)) {
+  chatStore.currentSessionId = personal
+  if (personal && chatStore.sessions.some((s) => s.id === personal)) {
     try {
       await controller.switchToSession(personal)
     } catch (err) {

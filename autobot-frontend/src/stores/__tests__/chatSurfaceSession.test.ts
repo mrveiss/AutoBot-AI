@@ -8,6 +8,7 @@ import { useChatStore } from '../useChatStore'
 import {
   PERSONAL_SESSION_KEY,
   chatStoreSerializer,
+  closeOpenChatIfCompanyTagged,
   companySessionKey,
   currentSurfaceKey,
   initialCurrentSessionId,
@@ -87,5 +88,39 @@ describe('the store writes the open chat under the surface it is on', () => {
     go('/llc/companies/c1/ceo-chat')
     setActivePinia(createPinia())
     expect(useChatStore().currentSessionId).toBeNull()
+  })
+})
+
+describe('closeOpenChatIfCompanyTagged (#23167)', () => {
+  const listed = [{ id: 'mine' }, { id: 'ceo', companyId: 'c1' }, { id: 'snake', company_id: 'c1' }]
+
+  it('closes a migrated/restored open chat the loaded /chat list says carries a company', () => {
+    ;['ceo', 'snake'].forEach((id) => {
+      const store = { currentSessionId: id as string | null }
+      closeOpenChatIfCompanyTagged(store, listed)
+      expect(store.currentSessionId).toBeNull()
+    })
+  })
+
+  it('keeps a personal chat, an unlisted chat and a chat on a CEO-chat surface', () => {
+    const personal = { currentSessionId: 'mine' as string | null }
+    closeOpenChatIfCompanyTagged(personal, listed)
+    expect(personal.currentSessionId).toBe('mine')
+    const unlisted = { currentSessionId: 'new' as string | null }
+    closeOpenChatIfCompanyTagged(unlisted, listed)
+    expect(unlisted.currentSessionId).toBe('new')
+    go('/llc/companies/c1/ceo-chat')
+    const ceo = { currentSessionId: 'ceo' as string | null }
+    closeOpenChatIfCompanyTagged(ceo, listed)
+    expect(ceo.currentSessionId).toBe('ceo')
+  })
+
+  it('clears the persisted personal key through the store when the migrated id is a company chat', () => {
+    localStorage.setItem('autobot-chat-store', JSON.stringify({ currentSessionId: 'ceo' }))
+    const store = useChatStore()
+    expect(store.currentSessionId).toBe('ceo')
+    closeOpenChatIfCompanyTagged(store, listed)
+    expect(store.currentSessionId).toBeNull()
+    expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBeNull()
   })
 })
