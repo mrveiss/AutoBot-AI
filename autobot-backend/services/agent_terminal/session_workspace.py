@@ -8,7 +8,9 @@ A chat bound to a Company OS company runs its commands in a directory under the 
 (``AUTOBOT_WORKSPACES_DIR``): ``<root>/<company>/<session>``. The caller must own the chat
 (``verified_conversation_owner``): a client-chosen conversation id is never enough. The session takes its OWN lease on
 that directory through ``llc.services.workspace_lease.acquire_lease`` (#16818), renews it as it is used, and releases it
-when its last user closes. A terminal opened with no chat gets the authenticated user's own workspace and lease. No
+when its last user closes. A terminal opened with no chat gets the authenticated user's own workspace and lease. A
+platform admin with no organisation (#23133) gets one keyed on their user id under a reserved directory of that same
+root, resolved from the authenticated principal only; a non-admin with no organisation gets none. No
 company, no configured root, a root or directory overlapping the installation root, or a lease that cannot be taken
 means nowhere to run: the command is refused with a reason, never started in the installation root.
 """
@@ -19,6 +21,7 @@ import weakref
 from pathlib import Path
 from typing import Any, Optional
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.env_utils import env_int_clamped
@@ -38,6 +41,7 @@ from security.named_company import parse_uuid
 from security.session_owner_errors import SessionOwnerUnreadable
 from services.simple_pty import simple_pty_manager
 from user_management.database import get_async_session_factory
+from user_management.models import User
 
 from .conversation_owner import ConversationNotOwnedError, verified_conversation_owner
 from .models import REFUSAL_KEY, WORKSPACE_KEY
@@ -46,6 +50,10 @@ logger = get_logger(__name__)
 
 #: What a client is told when a refusal is a deployment matter (no root, overlap, escape, lease); the detail is logged.
 GENERIC_REFUSAL = "the session workspace is unavailable"
+
+#: The reserved "company" an organisation-less platform admin's workspace lease is recorded under (#23133): a fixed
+#: name-based (version 5) id, so it can never equal a real company's random one, and no company can be handed it.
+ADMIN_WORKSPACE_COMPANY = uuid.uuid5(uuid.NAMESPACE_URL, "autobot:platform-admin-workspace")
 
 #: How often a worker renews the lease of a workspace one of its shells is using, so an idle or long-running shell
 #: never lets it expire (and the sweep never proposes a live directory for disposal).
@@ -251,10 +259,30 @@ async def conversation_workspace(
     return await _leased_directory(company, workspace_owner(conversation_id), holder)
 
 
+async def _is_platform_admin(principal_id: str) -> bool:
+    """Whether the user is a platform admin NOW (``users.is_platform_admin``, the source of the token's admin role)."""
+    try:
+        user_id = uuid.UUID(str(principal_id))
+        async with get_async_session_factory()() as db:
+            flag = (await db.execute(select(User.is_platform_admin).where(User.id == user_id))).scalar_one_or_none()
+    except Exception as exc:  # a malformed id or an unreadable user is no admin: fail closed
+        logger.warning("Platform admin status of %s could not be read: %s", principal_id, exc.__class__.__name__)
+        return False
+    return bool(flag)
+
+
 async def user_workspace(principal_id: Optional[str], org_id: Any, holder: str) -> str:
-    """The authenticated user's own leased workspace, for a session with no chat (ids from the principal only)."""
+    """The authenticated user's own leased workspace, for a session with no chat (ids from the principal only).
+
+    With an organisation it is under that company; a platform admin with none (#23133) gets one under the reserved
+    admin directory, keyed on their user id. Anyone else with no organisation is refused.
+    """
+    if not principal_id:
+        raise WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
     company = parse_uuid(org_id)
-    if not principal_id or company is None:
+    if company is None and await _is_platform_admin(str(principal_id)):
+        company = ADMIN_WORKSPACE_COMPANY
+    if company is None:
         raise WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
     return await _leased_directory(company, user_owner(str(principal_id)), holder)
 
