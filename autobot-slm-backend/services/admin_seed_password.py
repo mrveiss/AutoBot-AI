@@ -23,27 +23,24 @@ first start with a clear error instead of seeding a password nobody knows.
 """
 
 import os
-from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_file import SecretFileError, read_secret_file
 from autobot_shared.security.password_weakness import check_guessable
 
 logger = get_logger(__name__)  # #19288: the stdlib exception is retired; admin_password_sync does the same
 
 
-class AdminPasswordFileError(RuntimeError):
+class AdminPasswordFileError(SecretFileError):
     """SLM_ADMIN_PASSWORD_FILE is set but cannot supply a password (#19368)."""
 
 
 def _read_password_file(path: str) -> str:
-    """The password in *path*, stripped; raises naming the variable, never the value."""
+    """The password in *path*; the shared reader (#19368), its error typed for this caller."""
     try:
-        value = Path(path).read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise AdminPasswordFileError(f"SLM_ADMIN_PASSWORD_FILE ({path}) is unreadable: {exc.strerror}") from None
-    if not value:
-        raise AdminPasswordFileError(f"SLM_ADMIN_PASSWORD_FILE ({path}) is empty")
-    return value
+        return read_secret_file("SLM_ADMIN_PASSWORD_FILE", path)
+    except SecretFileError as exc:
+        raise AdminPasswordFileError(str(exc)) from None
 
 
 #: The way back when an admin was created with a password nobody was shown (#20527).

@@ -18,6 +18,7 @@ Usage:
 
 import asyncio
 import io
+import json
 import time
 import wave
 from collections.abc import AsyncIterator
@@ -255,6 +256,27 @@ def raise_for_worker_status(status: int, body: str) -> None:
     raise error(f"TTS worker error {status}: {body}")
 
 
+def _is_unsupported_audio(body: str) -> bool:
+    """Whether a worker 422 is the undecodable-reference rejection (#18477).
+
+    A 422 carrying ``UNSUPPORTED_AUDIO_CODE`` is. So is a 422 carrying no code at all: a worker still on the
+    pre-code template sends a plain-text detail, and a mixed deploy must keep its typed rejection rather than
+    turn it into a 500. A 422 with a different code is some other refusal, and so is FastAPI's request-validation
+    422 (a ``detail`` list): that is a malformed request, which no worker template sends for audio.
+    """
+    # Function-local: the media package import chain is not inert (see api/voice.py _whisper_sync).
+    from media.audio.reference_wav import UNSUPPORTED_AUDIO_CODE  # noqa: PLC0415
+
+    try:
+        detail = json.loads(body).get("detail")
+    except (ValueError, AttributeError):
+        return True  # not a JSON object: no code
+    if isinstance(detail, list):
+        return False  # FastAPI request validation: a bad request, not the reference audio
+    code = detail.get("code") if isinstance(detail, dict) else None
+    return code is None or code == UNSUPPORTED_AUDIO_CODE
+
+
 async def _error_body(resp: aiohttp.ClientResponse) -> str:
     """Read a worker error body without losing the status classification.
 
@@ -482,7 +504,7 @@ class TTSClient:
         ) as resp:
             if resp.status != 200:
                 body = await _error_body(resp)
-                if resp.status == 422:
+                if resp.status == 422 and _is_unsupported_audio(body):
                     raise TTSReferenceAudioRejected(f"Voice create rejected the reference audio: {body}")
                 raise RuntimeError(f"Voice create error {resp.status}: {body}")
             return await resp.json()
