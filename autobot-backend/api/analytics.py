@@ -90,8 +90,11 @@ ANALYTICS_REDIS_DATABASES = {
 
 
 def _handle_task_exception(result: Any, name: str) -> Any:
-    """Handle exception from asyncio task (Issue #398: extracted)."""
-    return {"error": str(result)} if isinstance(result, Exception) else result
+    """Handle exception from asyncio task (Issue #398); the cause is logged, never sent (#22947)."""
+    if not isinstance(result, Exception):
+        return result
+    logger.warning("Dashboard section %s failed", name, exc_info=result)
+    return {"error": "unavailable"}
 
 
 async def _get_realtime_metrics() -> Dict[str, Any]:
@@ -140,11 +143,10 @@ async def get_dashboard_overview(current_user: Dict = Depends(get_current_user))
         return_exceptions=True,
     )
 
-    system_health = _handle_task_exception(results[0], "system_health")
-    performance_metrics = _handle_task_exception(results[1], "performance")
-    communication_patterns = _handle_task_exception(results[2], "communication")
-    usage_statistics = _handle_task_exception(results[3], "usage")
-    trends = _handle_task_exception(results[4], "trends")
+    names = ("system_health", "performance", "communication", "usage", "trends")
+    system_health, performance_metrics, communication_patterns, usage_statistics, trends = map(
+        _handle_task_exception, results, names
+    )
 
     return AnalyticsOverview(
         timestamp=timestamp,
@@ -662,7 +664,7 @@ async def _realtime_loop_iteration(websocket: WebSocket) -> tuple[bool, bool]:
         return False, True
     except Exception as e:
         logger.error("Error in analytics WebSocket: %s", e)
-        send_ok = await _send_error_safely(websocket, e)
+        send_ok = await _send_error_safely(websocket)
         return send_ok, False
 
 
@@ -790,8 +792,9 @@ async def _check_analytics_redis_connectivity() -> Dict[str, str]:
                 connectivity[db.name] = "connected"
             else:
                 connectivity[db.name] = "failed"
-        except Exception as e:
-            connectivity[db.name] = f"error: {str(e)}"
+        except Exception:
+            logger.warning("Analytics Redis %s unreachable", db.name, exc_info=True)  # #22947: never sent
+            connectivity[db.name] = "error"
     return connectivity
 
 
@@ -890,19 +893,15 @@ def _build_health_message(alerts: list, critical_alerts: list) -> dict:
     }
 
 
-def _build_error_message(error: Exception) -> dict:
-    """Build error WebSocket message."""
-    return {
-        "type": "error",
-        "message": str(error),
-        "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-    }
+def _build_error_message() -> dict:
+    """Build error WebSocket message; the caller logs the cause, the frame never carries it (#22947)."""
+    return {"type": "error", "message": "Analytics error", "timestamp": datetime.now(tz=timezone.utc).isoformat()}
 
 
-async def _send_error_safely(websocket: WebSocket, error: Exception) -> bool:
+async def _send_error_safely(websocket: WebSocket) -> bool:
     """Send error message to WebSocket, return False if send failed (Issue #315)."""
     try:
-        await websocket.send_json(_build_error_message(error))
+        await websocket.send_json(_build_error_message())
         return True
     except Exception:
         return False
@@ -1081,7 +1080,7 @@ async def _live_analytics_loop_iteration(
         return False, last_performance_update, last_api_update, last_health_update
     except Exception as e:
         logger.error("Error in live analytics WebSocket: %s", e)
-        send_ok = await _send_error_safely(websocket, e)
+        send_ok = await _send_error_safely(websocket)
         return send_ok, last_performance_update, last_api_update, last_health_update
 
 

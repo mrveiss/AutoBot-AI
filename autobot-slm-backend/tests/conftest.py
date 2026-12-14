@@ -23,6 +23,7 @@ from testkit.module_stubs import StubSet  # noqa: E402
 # in pytest_unconfigure (`tests/` is not a package root).
 _stubs = StubSet()
 _stubs.real_load("_slm_bi_dashboard_loader", Path(__file__).parent / "_bi_dashboard_loader.py")
+_stubs.real_load("_slm_secrets_route_loader", Path(__file__).parent / "_secrets_route_loader.py")
 
 
 def pytest_unconfigure(config) -> None:  # noqa: ARG001

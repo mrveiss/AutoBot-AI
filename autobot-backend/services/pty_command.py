@@ -63,6 +63,15 @@ def typed_input(command: str, marker: str) -> str:
     return f"{command}\necho '{marker}'$?\n"
 
 
+def detach_stdin(command: str) -> str:
+    """The command run as a group whose stdin is /dev/null (#17076).
+
+    The marker line is typed ahead into the same shell, so a command reading stdin would consume it as input and
+    never report an exit code. A group, not a subshell: ``cd`` and exports still reach the session's shell.
+    """
+    return f"{{ {command}\n}} </dev/null"
+
+
 def find_exit_code(transcript: str, marker: str) -> int | None:
     """The exit code printed after *marker*, or None if it has not appeared yet."""
     match = re.search(rf"{re.escape(marker)}(\d+)", strip_ansi_codes(transcript))

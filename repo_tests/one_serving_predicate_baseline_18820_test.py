@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Co-located with ``one_serving_predicate_baseline_18820.py`` (#18820).
 
-Pre-push runs a changed module's co-located test, so any edit to the baseline runs the
-<=-main check here, where ``origin/main`` is fetched. CI's shallow shards cannot (they skip
-with that reason), so this file is what makes the check bite before a push lands.
+Pre-push runs a changed module's co-located test, so an edit to the baseline runs the
+<=-base check here before a push. CI runs it in every python shard as well: the check reads the
+ratchet base (``_ratchet_base``) ci.yml fetches there, never ``origin/main`` (#22946).
 """
 
 from __future__ import annotations

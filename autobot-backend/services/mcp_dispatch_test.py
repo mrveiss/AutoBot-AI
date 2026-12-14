@@ -119,6 +119,66 @@ async def test_dispatch_calls_bridge_endpoint() -> None:
 
 
 # ---------------------------------------------------------------------------
+# In-process bridge fallback — endpoint resolution (#18355)
+# ---------------------------------------------------------------------------
+
+
+def _bridge_session() -> MagicMock:
+    response = AsyncMock()
+    response.status = 200
+    response.json = AsyncMock(return_value={"ok": True})
+    response.__aenter__ = AsyncMock(return_value=response)
+    response.__aexit__ = AsyncMock(return_value=None)
+    session = MagicMock()
+    session.post = AsyncMock(return_value=response)
+    return session
+
+
+@pytest.mark.asyncio
+async def test_relative_bridge_endpoint_resolves_to_backend_origin() -> None:
+    """A relative registry endpoint is posted to backend_url + path under EGRESS_POLICY."""
+    from autobot_shared.http_egress_guard import EGRESS_POLICY
+    from autobot_shared.ssot_config import config
+
+    session = _bridge_session()
+    with (
+        patch("services.mcp_dispatch.get_http_client", return_value=session),
+        patch("services.mcp_isolated_runtime.get_isolated_registry") as reg,
+    ):
+        reg.return_value.get_or_create = AsyncMock(return_value=None)
+        result = await MCPDispatcher()._call_bridge("t", "database_mcp", "/api/database/mcp/database_execute", {})
+
+    assert result["success"] is True
+    assert session.post.await_args.args[0] == f"{config.backend_url.rstrip('/')}/api/database/mcp/database_execute"
+    assert session.post.await_args.kwargs["guard_egress"] is EGRESS_POLICY
+
+
+def test_absolute_bridge_endpoint_on_backend_origin_is_kept() -> None:
+    from autobot_shared.ssot_config import config
+
+    url = f"{config.backend_url.rstrip('/')}/api/x/mcp/t"
+    assert MCPDispatcher._resolve_bridge_url(url) == url
+
+
+def test_absolute_bridge_endpoint_on_foreign_origin_is_refused() -> None:
+    with pytest.raises(ValueError):
+        MCPDispatcher._resolve_bridge_url("http://evil.example/api/x/mcp/t")
+
+
+@pytest.mark.asyncio
+async def test_foreign_absolute_endpoint_fails_without_posting() -> None:
+    session = _bridge_session()
+    with (
+        patch("services.mcp_dispatch.get_http_client", return_value=session),
+        patch("services.mcp_isolated_runtime.get_isolated_registry") as reg,
+    ):
+        reg.return_value.get_or_create = AsyncMock(return_value=None)
+        result = await MCPDispatcher()._call_bridge("t", "database_mcp", "http://evil.example/x", {})
+    assert result["success"] is False
+    session.post.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
 # Dispatch — bridge error
 # ---------------------------------------------------------------------------
 

@@ -27,6 +27,7 @@ from .detectors import (
     BloaterDetector,
     CouplerDetector,
     DispensableDetector,
+    DoubleLoadDetector,
     NamingDetector,
 )
 from .models import AnalysisReport, AntiPatternResult
@@ -112,6 +113,7 @@ class AntiPatternSuiteAnalyzer(SemanticAnalysisMixin):
         self._bloater = BloaterDetector()
         self._coupler = CouplerDetector()
         self._dispensable = DispensableDetector()
+        self._double_load = DoubleLoadDetector()
         self._naming = NamingDetector(magic_number_threshold=self.MAGIC_NUMBER_THRESHOLD)
 
         # State tracking
@@ -379,18 +381,12 @@ class AntiPatternSuiteAnalyzer(SemanticAnalysisMixin):
     ) -> List[AntiPatternResult]:
         """Run file-level detections."""
         patterns: List[AntiPatternResult] = []
-
-        # Dead code + duplicate-class detection
-        patterns.extend(self._dispensable.detect_file_level(tree, file_path))
-
-        # Missing docstrings
+        patterns.extend(self._dispensable.detect_file_level(tree, file_path))  # dead code, duplicate classes
         if self.detect_naming:
             patterns.extend(self._naming.detect_missing_docstrings(tree, file_path))
             patterns.extend(self._naming.detect_magic_numbers(tree, file_path))
-
-        # Data clumps
+        patterns.extend(self._double_load.detect_file_level(tree, file_path))  # #22946
         patterns.extend(self._bloater.detect_data_clumps(tree, file_path))
-
         return patterns
 
     def _get_python_files(self, directory: str) -> List[str]:

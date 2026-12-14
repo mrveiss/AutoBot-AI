@@ -335,6 +335,13 @@ const router = createRouter({
           meta: { title: 'Disposal Policy', parent: 'settings', admin: true }
         },
         {
+          // #19802: the AutoBot config blob (GET/POST /api/settings/), one form section per section
+          path: 'admin/autobot-config',
+          name: 'settings-admin-autobot-config',
+          component: () => import('@/views/settings/admin/AutobotConfigSettings.vue'),
+          meta: { title: 'AutoBot Config', parent: 'settings', admin: true }
+        },
+        {
           // #20465: chat approval settings (relaxed categories, attachment auto-approve), admin only
           path: 'admin/chat-approval',
           name: 'settings-admin-chat-approval',

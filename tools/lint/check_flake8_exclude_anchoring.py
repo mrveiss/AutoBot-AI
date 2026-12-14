@@ -39,7 +39,6 @@ stopped matching otherwise passes having asserted nothing.
 
 from __future__ import annotations
 
-import argparse
 import functools
 import logging
 import pathlib
@@ -51,8 +50,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import _exclude_anchoring as _shared
 import _scan_helpers
-from _scan_helpers import configure_logging  # noqa: E402
-from _scan_helpers import report_audit  # noqa: E402
 from _scan_helpers import project_root as repo_root  # noqa: E402
 
 # Plain stdlib logging, deliberately (#1082). This runs as a bare script inside
@@ -186,23 +183,13 @@ audit_excludes = functools.partial(
 
 
 def main(argv: list[str]) -> int:
-    configure_logging(logger)
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--audit-excludes",
-        action="store_true",
-        help="apply the anchoring invariant to every .flake8 exclude entry",
-    )
-    args = parser.parse_args(argv)
-    if not args.audit_excludes:
-        parser.error("nothing to do — pass --audit-excludes")
-    reached, problems = audit_excludes()
-    return report_audit(
-        logger,
-        problems,
-        "\n.flake8 exclude audit FAILED over %d entries (#14419).",
-        ".flake8 exclude audit clean over %d entries (#14419).",
-        reached,
+    return _shared.audit_main(
+        argv,
+        logger=logger,
+        description=__doc__.splitlines()[0],
+        label=".flake8 exclude",
+        issue="#14419",
+        audit=audit_excludes,
     )
 
 
