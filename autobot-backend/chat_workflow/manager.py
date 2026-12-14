@@ -839,10 +839,10 @@ class ChatWorkflowManager(
         streaming_msg.set_metadata("message_type", "llm_response_chunk")
 
     def _handle_tool_call_done(self, chunk_data: Dict[str, Any], llm_response: str):
-        """Handle completion when tool call is done. Issue #620."""
+        """Handle completion when tool call is done. Issue #620. The final chunk's usage rides out (#22123)."""
         if chunk_data.get("done", False):
             self._log_stream_completion(llm_response)
-            return (None, llm_response, True, False)
+            return (usage_marker(chunk_data, ""), llm_response, True, False)
         return None
 
     def _process_chunk_with_transitions(

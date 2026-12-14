@@ -968,7 +968,9 @@ async def _persist_error_turn(manager, state: ChatState) -> None:
         # list (not "") falls through _build_persist_batch's iteration loop
         # untouched, so every wf_messages entry is appended via its unchanged
         # leftover fallback, exactly as before.
-        await manager._persist_workflow_messages(session_id, wf_messages, [])
+        # #22123: the turn's model; without it every stored entry says "unknown" (a failed turn still has one).
+        model = (state.get("llm_params") or {}).get("selected_model", "")
+        await manager._persist_workflow_messages(session_id, wf_messages, [], selected_model=model)
     except Exception as exc:  # noqa: BLE001
         logger.error("Failed to persist error turn for session %s: %s", session_id, exc, exc_info=True)
 
