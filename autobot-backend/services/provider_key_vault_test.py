@@ -161,3 +161,49 @@ async def test_a_transient_vault_failure_then_success_ends_with_the_key_loaded(m
     assert len(attempts) == 2
     assert vault._vault_state == vault.VAULT_REACHABLE
     assert vault.resolve_provider_key(name, "env-value") == "vaulted-value-1"  # pragma: allowlist secret
+
+
+class _CommitFailsSession(FakeAsyncSession):
+    async def commit(self) -> None:
+        raise OSError("commit failed")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_dependency_commit_is_labelled_register_dependency_not_open_session(monkeypatch, caplog) -> None:
+    """#21156 (b): the commit that makes the dependency edges durable belongs to the register stage."""
+
+    async def _found(_session, _name):
+        return "id-1"
+
+    async def _registered(_session, **_kw) -> None:
+        return None
+
+    async def _read(_session, _service, *, name, secret_id):  # noqa: ARG001 - external boundary stub
+        return "vaulted-value"  # pragma: allowlist secret
+
+    logged = await _unreachable_log(
+        monkeypatch,
+        caplog,
+        _CommitFailsSession,
+        _find_system_secret_id=_found,
+        _register_credential_dependency=_registered,
+        _read_one_key=_read,
+    )
+    assert "stage: register dependency" in logged and "OSError" in logged
+    assert "stage: open session" not in logged
+
+
+def test_an_evicted_key_stops_resolving_from_the_process_cache(monkeypatch) -> None:
+    """A deleted vault key is dropped from the cache, not served until restart (#22614)."""
+    from services import provider_key_vault as vault
+
+    name = next(iter(VAULT_RESOLVED_CREDENTIAL_NAMES))
+    monkeypatch.setattr(vault, "_hydrated_keys", {})
+    monkeypatch.setattr(vault, "_unreadable_keys", set())
+    monkeypatch.setattr(vault, "_vault_state", vault.VAULT_REACHABLE)
+    vault.refresh_hydrated_key(name, "vaulted-value")  # pragma: allowlist secret
+    assert vault.resolve_provider_key(name, "") == "vaulted-value"
+    vault.evict_hydrated_key(name)
+    assert name not in vault._hydrated_keys
+    assert vault.resolve_provider_key(name, "") == ""
+    vault.evict_hydrated_key(name)  # evicting an absent key is a no-op

@@ -69,7 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -191,8 +191,9 @@ jobs:
           done
 
       - name: Build images
-        # Same images and cache namespace as docker-smoke-test. This workflow never
-        # runs on a main push, so it only ever restores what docker-smoke-test saved.
+        id: build-images
+        # Same images and cache namespace as docker-smoke-test. It saves the cache too, after its smoke
+        # passed, on a landing stack (save-smoke-images-cache, #22910).
         uses: ./.github/actions/build-smoke-images
         with:
           group: smoke
@@ -267,6 +268,13 @@ jobs:
           python3 scripts/check_colocated_csp.py \
             --csp-template autobot-slm-backend/ansible/roles/slm_manager/templates/autobot-security-headers-strict.conf.j2 \
             --dist /tmp/colocated-html
+
+      # #22910: after the smoke passed (success() of every step above), from a trusted ref only.
+      - name: Save Docker layers
+        uses: ./.github/actions/save-smoke-images-cache
+        with:
+          cache-hit: ${{ steps.build-images.outputs.cache-hit }}
+          cache-key: ${{ steps.build-images.outputs.cache-primary-key }}
 
       - name: Collect logs on failure
         if: failure()

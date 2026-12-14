@@ -215,12 +215,14 @@ class AgentTerminalSession:
     async def cancel_running_task(self) -> bool:
         """Cancel the running command task if present (Issue #372)."""
         if self.has_running_task():
-            self.running_command_task.cancel()
+            task = self.running_command_task
+            task.cancel()
             try:
-                await self.running_command_task
+                await task
             except asyncio.CancelledError:
                 pass
-            self.running_command_task = None
+            if self.running_command_task is task:  # a queued command may already hold the handle (#20249)
+                self.running_command_task = None
             return True
         self.running_command_task = None
         return False

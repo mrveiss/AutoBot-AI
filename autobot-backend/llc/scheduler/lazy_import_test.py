@@ -27,9 +27,11 @@ So this module asserts both halves against each other:
 Making either half pass by weakening the other fails this module.
 """
 
+import ast
 import sys
 
 import pytest
+from repo_tests._paths import repo_root
 
 from tests.helpers._fresh_interpreter import assert_import_leaks_nothing
 
@@ -45,6 +47,7 @@ _BLOCKED_PREFIXES = ("llm_shared", "llc.kb")
 # __init__ silently, and a module listed here cannot quietly stop registering.
 _EAGER_TASK_MODULES = {
     "llc.scheduler.attachment_file_sweep": "llc.scheduler.attachment_file_sweep.run_attachment_file_sweep",
+    "llc.scheduler.legacy_email_audit": "llc.scheduler.legacy_email_audit.run_legacy_email_audit",
     "llc.scheduler.project_disposal_sweep": "llc.scheduler.project_disposal_sweep.run_disposal_sweep",
     "llc.scheduler.sprint_autoclose": "llc.scheduler.sprint_autoclose.run_daily_check",
     "llc.scheduler.stalled_run_sweep": "llc.scheduler.stalled_run_sweep.run_stalled_run_sweep",
@@ -153,6 +156,145 @@ def test_package_import_does_not_import_llm_shared_or_llc_kb() -> None:
     complete set of modules the package import reaches.
     """
     assert_import_leaks_nothing("import llc.scheduler", _BLOCKED_PREFIXES)
+
+
+def _parse_module(path):  # noqa: ANN001, ANN202
+    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def _module_file(name: str):  # noqa: ANN202
+    """The backend source file that ``import name`` runs, or ``None`` for anything not in the backend."""
+    base = repo_root() / "autobot-backend" / name.replace(".", "/")
+    for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _is_type_checking(test: ast.expr) -> bool:
+    """``TYPE_CHECKING`` or ``typing.TYPE_CHECKING``: an ``if`` on it has no runtime body."""
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _runtime_nodes(body: list):  # noqa: ANN202
+    """Every statement that runs at import: module level, ``if``/``try``/``with``/loop/``match`` arms, class bodies.
+
+    Function bodies are not entered. A ``TYPE_CHECKING`` arm is skipped; only its ``else`` runs.
+    """
+    for node in body:
+        yield node
+        if isinstance(node, ast.If):
+            inner = node.orelse if _is_type_checking(node.test) else node.body + node.orelse
+        elif isinstance(node, ast.Try):
+            inner = node.body + node.orelse + node.finalbody + [n for h in node.handlers for n in h.body]
+        elif isinstance(node, (ast.With, ast.AsyncWith, ast.ClassDef)):
+            inner = node.body
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            inner = node.body + node.orelse
+        elif isinstance(node, ast.Match):
+            inner = [n for case in node.cases for n in case.body]
+        else:
+            continue
+        yield from _runtime_nodes(inner)
+
+
+def _lazy_attrs(tree: ast.Module) -> dict[str, str]:
+    """The package's PEP 562 ``_LAZY_ATTRS`` literal (name -> submodule), ``{}`` if it has none."""
+    for node in tree.body:
+        target = (
+            node.target
+            if isinstance(node, ast.AnnAssign)
+            else (node.targets[0] if isinstance(node, ast.Assign) else None)
+        )
+        if isinstance(target, ast.Name) and target.id == "_LAZY_ATTRS" and isinstance(node.value, ast.Dict):
+            return ast.literal_eval(node.value)
+    return {}
+
+
+def _bound_names(tree: ast.Module) -> set[str]:
+    """Names a module binds at import: imports, defs, classes and plain assignments."""
+    names: set[str] = set()
+    for node in _runtime_nodes(tree.body):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update((a.asname or a.name).split(".")[0] for a in node.names)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names.update(t.id for t in targets if isinstance(t, ast.Name))
+    return names
+
+
+def _resolve_from_name(module: str, name: str) -> str | None:
+    """The backend module that ``from module import name`` loads, ``None`` when *name* is an object.
+
+    A submodule file wins; then the package's lazy ``_LAZY_ATTRS`` map (PEP 562). A name that is
+    neither, and that the package ``__init__`` does not bind, is a lost edge: fail, never drop it.
+    """
+    if _module_file(f"{module}.{name}"):
+        return f"{module}.{name}"
+    path = _module_file(module)
+    if path is None or path.name != "__init__.py":
+        return None
+    tree = _parse_module(path)
+    lazy = _lazy_attrs(tree)
+    if name in lazy:
+        return f"{module}.{lazy[name]}"
+    assert name in _bound_names(
+        tree
+    ), f"unresolved import `from {module} import {name}`: no module, lazy entry or binding"
+    return None
+
+
+def _import_edges(node: ast.AST, package: str) -> set[str]:
+    """Absolute module names one import statement loads (``from . import x`` adds ``pkg.x``, not ``pkg``)."""
+    if isinstance(node, ast.Import):
+        return {alias.name for alias in node.names}
+    parts = package.split(".")
+    base = parts[: len(parts) - (node.level - 1)] if node.level else []
+    module = ".".join(base + ([node.module] if node.module else []))
+    found = {module} if node.module else set()
+    resolved = (_resolve_from_name(module, alias.name) for alias in node.names)
+    return found | {name for name in resolved if name}
+
+
+def _reachable_modules(start: str) -> set[str]:
+    """Every backend module *start* reaches through import-time imports, read statically.
+
+    Parent-package ``__init__`` files are not followed: Python runs them for any submodule, which is
+    the eager half this test is not about. What is asked is whether ``start``'s OWN import chain
+    names the sweep or ``workspace_lease``.
+    """
+    seen: set[str] = set()
+    todo = [start]
+    while todo:
+        name = todo.pop()
+        path = _module_file(name)
+        if name in seen or path is None:
+            continue
+        seen.add(name)
+        package = name if path.name == "__init__.py" else name.rpartition(".")[0]
+        for node in _runtime_nodes(_parse_module(path).body):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                todo.extend(_import_edges(node, package))
+    return seen
+
+
+def test_run_status_does_not_import_the_stalled_run_sweep() -> None:
+    """``run_status`` never reaches the stalled-run sweep or ``workspace_lease`` (#19642).
+
+    Not a fresh-interpreter leak check, deliberately: ``llc/scheduler/__init__.py`` imports the sweep
+    eagerly because Celery autodiscovery imports only that ``__init__`` and the sweep's ``@shared_task``
+    must run there (GH#12318), so ``import llc.scheduler.run_status`` always loads it through the
+    package. Instead the import edges are read from source, nothing executed or reloaded (#22946).
+    The stall deadline it needs comes from the leaf ``llc.services.run_liveness``.
+    """
+    reached = _reachable_modules("llc.scheduler.run_status")
+    assert "llc.services.run_liveness" in reached, "the walk did not reach the leaf; the resolver is broken"
+    forbidden = {"llc.scheduler.stalled_run_sweep", "llc.services.workspace_lease"}
+    assert not reached & forbidden, f"run_status reaches {sorted(reached & forbidden)} through its imports"
 
 
 def test_package_import_does_not_import_the_scheduler_classes(isolated_llc_scheduler) -> None:
