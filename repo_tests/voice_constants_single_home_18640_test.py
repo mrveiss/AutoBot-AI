@@ -28,6 +28,9 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
+from autobot_shared.testfile_names import is_test_filename
+from tools.lint import _parse_cache as parse_cache
+
 _ROOT = repo_root()
 _OWNERS = (
     _ROOT / "autobot_shared" / "ssot_constants.py",
@@ -77,7 +80,7 @@ def _module_names(tree: ast.Module) -> set[str]:
 def _owned_names() -> set[str]:
     owned: set[str] = set()
     for path in _OWNERS:
-        owned |= _module_names(ast.parse(path.read_text(encoding="utf-8")))
+        owned |= _module_names(parse_cache.parse(path.read_text(encoding="utf-8")))
     return (owned | set(_DERIVED_HOMES)) & _VOICE_NAMES
 
 
@@ -237,7 +240,7 @@ def _shadowing_definitions(source: str, owned: set[str]) -> list[str]:
     on a later loop iteration, or lost before a statement that raised, loses its SSOT provenance at the join.
     """
     flow = _Flow(owned)
-    flow.walk(ast.parse(source).body, set())
+    flow.walk(parse_cache.parse(source).body, set())
     return list(flow.found.values())
 
 
@@ -249,7 +252,7 @@ def _voice_sources() -> list[Path]:
     files: list[Path] = []
     for root in _VOICE_ROOTS:
         files.extend(sorted(root.rglob("*.py")) if root.is_dir() else [root])
-    return [p for p in files if not p.name.endswith("_test.py") and not p.name.startswith("test_")]
+    return [p for p in files if not is_test_filename(p.name)]
 
 
 def test_no_voice_module_defines_a_constant_the_ssot_owns():
