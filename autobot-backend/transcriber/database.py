@@ -9,6 +9,7 @@ import os
 import aiosqlite
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
 
 logger = get_logger(__name__)
 
@@ -106,7 +107,7 @@ class Database:
             return  # already connected — idempotent
         self._conn = await aiosqlite.connect(self._path)
         self._conn.row_factory = aiosqlite.Row
-        await self._conn.execute("PRAGMA foreign_keys = ON")
+        await apply_sqlite_pragmas_async(self._conn)  # the one canonical pragma set (#22328)
         await self._run_migrations()
         logger.info("Transcriber DB connected: %s", self._path)
 
