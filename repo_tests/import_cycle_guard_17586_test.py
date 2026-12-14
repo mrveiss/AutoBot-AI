@@ -11,8 +11,8 @@ non-trivial strongly connected component that is not in ``BASELINE``.
 
 * **Shrink-only baseline.** Every cycle that was a real import-order hazard (env registry, celery
   pricing task, SLM drift router) was fixed structurally in #17586. The function-local and
-  ``TYPE_CHECKING`` workarounds are not module-level edges; they are fixed in #23096. What remains is six package-facade cycles (``pkg/__init__`` imports a child,
-  the child imports ``pkg``), counted like any other cycle and baselined against #23095. The baseline
+  ``TYPE_CHECKING`` workarounds are not module-level edges; they are fixed in #23096. What remains is five package-facade cycles (``pkg/__init__`` imports a child,
+  the child imports ``pkg``; the chat_workflow one is fixed by #23157), counted like any other cycle and baselined against #23095. The baseline
   fails in BOTH directions -- a new cycle, and a stale entry -- and is keyed by the sorted member set,
   so a member change fails too.
 * **Reach.** A clean result must not mean "did not look": the population, every tree and the edge
@@ -46,30 +46,6 @@ _FACADE = "package facade: __init__ imports a child that imports the package; fi
 #: Cycles that are not fixed yet: ``frozenset`` of repo-relative paths -> "reason, issue link".
 #: Shrink-only: delete an entry when its cycle is fixed (a stale entry fails), never add one without an issue.
 BASELINE: dict[frozenset[str], str] = {
-    frozenset(
-        {
-            "autobot-backend/chat_workflow/__init__.py",
-            "autobot-backend/chat_workflow/answer_sources.py",
-            "autobot-backend/chat_workflow/attachment_context.py",
-            "autobot-backend/chat_workflow/attachment_extract.py",
-            "autobot-backend/chat_workflow/attachment_guards.py",
-            "autobot-backend/chat_workflow/graph.py",
-            "autobot-backend/chat_workflow/graph_parse_feedback.py",
-            "autobot-backend/chat_workflow/graph_planner.py",
-            "autobot-backend/chat_workflow/invalid_call_abort.py",
-            "autobot-backend/chat_workflow/kb_sources.py",
-            "autobot-backend/chat_workflow/llm_failover.py",
-            "autobot-backend/chat_workflow/manager.py",
-            "autobot-backend/chat_workflow/prompt_window.py",
-            "autobot-backend/chat_workflow/reply_persistence.py",
-            "autobot-backend/chat_workflow/stall_escalation.py",
-            "autobot-backend/chat_workflow/step_evidence.py",
-            "autobot-backend/chat_workflow/tool_call_args.py",
-            "autobot-backend/chat_workflow/tool_call_loop.py",
-            "autobot-backend/chat_workflow/tool_dispatch_guards.py",
-            "autobot-backend/chat_workflow/tool_handler.py",
-        }
-    ): _FACADE,
     frozenset(
         {
             "autobot-backend/code_intelligence/__init__.py",
