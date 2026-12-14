@@ -85,22 +85,45 @@ def _top_level_classes(tree: ast.Module) -> dict:
     return {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
 
 
-def _is_shared_subclass(node: ast.ClassDef, shared_name: str) -> bool:
-    """A binder subclass that names the shared class (or its alias) as a base."""
-    text = " ".join(ast.unparse(b) for b in node.bases)
-    return shared_name in text or "shared" in text.lower()
+def _import_aliases(tree: ast.Module) -> dict:
+    """Map each local alias (``import-as`` name) to the name it was imported as."""
+    aliases = {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom):
+            aliases.update({(a.asname or a.name): a.name for a in n.names})
+    return aliases
+
+
+def _base_identifier(base: ast.expr, aliases: dict):
+    """Final identifier of a base (``Name.id`` / ``Attribute.attr``), alias resolved."""
+    if isinstance(base, ast.Name):
+        return aliases.get(base.id, base.id)
+    if isinstance(base, ast.Attribute):
+        return base.attr
+    return None
+
+
+def _is_shared_subclass(node: ast.ClassDef, shared_name: str, aliases: dict) -> bool:
+    """A binder subclass whose base's final identifier is the shared class (alias-resolved)."""
+    return any(_base_identifier(b, aliases) == shared_name for b in node.bases)
 
 
 def fork_violations(rel: pathlib.Path, source: str, shared_source: str) -> list:
-    """Return why ``source`` forks ``shared_source`` (empty when it does not)."""
+    """Return why ``source`` forks ``shared_source`` (empty when it does not).
+
+    Only top-level classes are covered: nested classes and classes defined inside
+    functions or conditionals are not compared.
+    """
     if source == shared_source:
         return [f"{rel}: byte-identical to its shared module"]
-    mine = _top_level_classes(ast.parse(source))
+    tree = ast.parse(source)
+    aliases = _import_aliases(tree)
+    mine = _top_level_classes(tree)
     theirs = _top_level_classes(ast.parse(shared_source))
     return [
         f"{rel}: redefines shared class {name} without subclassing it"
         for name, node in mine.items()
-        if name in theirs and not _is_shared_subclass(node, name)
+        if name in theirs and not _is_shared_subclass(node, name, aliases)
     ]
 
 
@@ -145,3 +168,15 @@ def test_fork_guard_flags_known_bad_copy_and_redefinition():
     assert fork_violations(rel, "class Foo:\n    y = 1\n", shared)
     ok = "from autobot_shared.user_management import x as shared_x\n\nclass Foo(shared_x.Foo):\n    y = 1\n"
     assert fork_violations(rel, ok, shared) == []
+    aliased = "from autobot_shared.user_management.x import Foo as SharedFoo\n\nclass Foo(SharedFoo):\n    y = 1\n"
+    assert fork_violations(rel, aliased, shared) == []
+
+
+def test_fork_guard_rejects_lookalike_bases():
+    """A base merely containing 'shared' or the name as a substring is not the shared class."""
+    rel = pathlib.Path("services/x.py")
+    shared = "class User:\n    pass\n"
+    other = "import autobot_shared.other\n\nclass User(autobot_shared.other.Bar):\n    pass\n"
+    assert fork_violations(rel, other, shared)
+    core = "class User(UserCore):\n    pass\n"
+    assert fork_violations(rel, core, shared)
