@@ -106,6 +106,39 @@ def test_a_full_pool_blocks_then_times_out_with_an_error(tmp_path):
     assert [r[:2] for r in _ledger(tmp_path)] == [["lease", "r1"]]  # the timed-out waiter row is gone
 
 
+def test_a_start_just_before_a_second_boundary_still_waits_the_whole_timeout(tmp_path):
+    """#23053: whole-second epochs truncated the start down and gave up up to one poll early (1.06 s of a 2 s timeout).
+
+    The fixed script passes this every time: the clock starts before the spawn. It reproduces the old early exit only
+    when the script's own start lands past the next second boundary, which a start in the last 5% of a second makes
+    likely but cannot guarantee, so it is a regression check, not a proof.
+    """
+    owner = _live_owner(tmp_path)
+    _seed(tmp_path, [f"lease r1 600 {_now()} {owner} 7/job"])
+    while not 0.95 <= time.time() % 1 < 0.99:  # the last 5% of a second: the case that truncated a whole second away
+        time.sleep(0.01)
+    started = time.monotonic()
+    blocked = _run(tmp_path, ["acquire", "500"], runner="r2", timeout_s=2)
+    assert blocked.returncode != 0
+    assert time.monotonic() - started >= 2
+
+
+def test_a_runner_name_matches_only_itself(tmp_path):
+    """#23053: `.` survives encoding; as a grep pattern `r.1` also matched `rx1` and dropped its lease."""
+    owner = _live_owner(tmp_path)
+    _seed(tmp_path, [f"lease rx1 300 {_now()} {owner} 7/job", f"lease r.1 300 {_now()} {owner} 8/job"])
+    assert _run(tmp_path, ["release"], runner="r.1").returncode == 0
+    assert [r[:2] for r in _ledger(tmp_path)] == [["lease", "rx1"]]
+
+
+def test_runner_names_equal_as_numbers_stay_different_names(tmp_path):
+    """#23053: awk compared `01` and `1` as numbers; the release of `1` must keep the lease of `01`."""
+    owner = _live_owner(tmp_path)
+    _seed(tmp_path, [f"lease 01 300 {_now()} {owner} 7/job", f"lease 1 300 {_now()} {owner} 8/job"])
+    assert _run(tmp_path, ["release"], runner="1").returncode == 0
+    assert [r[:2] for r in _ledger(tmp_path)] == [["lease", "01"]]
+
+
 def test_a_blocked_acquire_proceeds_once_room_is_released(tmp_path):
     owner = _live_owner(tmp_path)
     _seed(tmp_path, [f"lease r1 600 {_now()} {owner} 7/job"])
