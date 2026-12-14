@@ -32,7 +32,7 @@ from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
 from knowledge.serving import STORE_CHROMA, clear_superseded, is_superseded, mark_superseded
 from knowledge_sync_replacement import SYNC_AUDIT_ACTOR, SYNC_SERVICE_USER, _is_protected, record_fact_removal
-from models.approval import Approval
+from models.approval import Approval, ApprovalStatus, ApprovalType
 from services.approval_execution import register_post_approval_action, verified_decider
 from services.approval_gate_service import ApprovalGateService
 from services.kb_cleanup_proposals import (
@@ -67,6 +67,8 @@ _SERVICE_USER = SYNC_SERVICE_USER
 #: Where the sync keeps its tracked-file state, relative to the project root (see ``IncrementalKnowledgeSync``).
 _STATE_FILE = ("data", "file_metadata.json")
 _SAMPLE = 10
+#: Page size when listing the other pending proposals.
+_PAGE = 100
 
 
 def _digest(text: str) -> str:
@@ -144,7 +146,7 @@ async def _set_mark(kb: Any, fact_id: str, marking: bool) -> None:
     if not fact or is_superseded(metadata) == marking or (marking and _is_protected(metadata)):
         return
     fragment = (mark_superseded if marking else clear_superseded)(STORE_CHROMA)
-    result = await kb.update_fact(fact_id, metadata=fragment)  # merges into the stored metadata (facts.py)
+    result = await kb.update_fact(fact_id, metadata=fragment, touch=False)  # merged; no user-edit stamp
     if isinstance(result, dict) and result.get("status") == "error":
         logger.warning("KB sync removal: fact %s could not be %s", fact_id, "withheld" if marking else "released")
 
@@ -161,9 +163,37 @@ async def _set_marks(fact_ids: Iterable[str], marking: bool) -> None:
         logger.exception("KB sync removal: could not %s its facts", "withhold" if marking else "release")
 
 
+async def _held_by_other_proposals(session: "AsyncSession", excluding: uuid.UUID) -> set[str]:
+    """The fact ids of every OTHER pending removal proposal: those facts must stay withheld (#22384)."""
+    service, held, offset = ApprovalGateService(session), set(), 0
+    where = (Approval.context["action"].astext == ACTION,)
+    while page := await service.list_approvals(
+        status=ApprovalStatus.PENDING.value,
+        approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
+        extra_where=where,
+        limit=_PAGE,
+        offset=offset,
+    ):
+        held.update(fid for other in page if other.id != excluding for fid in (other.context or {}).get("fact_ids", []))
+        offset += _PAGE
+        if len(page) < _PAGE:
+            break
+    return held
+
+
+async def _release_unheld(approval: Approval, session: "AsyncSession", fact_ids: Iterable[str]) -> None:
+    """Serve *fact_ids* again, except those another pending proposal still holds; on doubt they stay withheld."""
+    try:
+        held = await _held_by_other_proposals(session, approval.id)
+    except Exception:
+        logger.exception("KB sync removal: could not list the other pending proposals, facts stay withheld")
+        return
+    await _set_marks([fid for fid in fact_ids if fid not in held], False)
+
+
 async def release_declined_removal(approval: Approval, session: "AsyncSession") -> None:
     """A rejected, expired or withdrawn proposal serves its facts again (#22384)."""
-    await _set_marks((approval.context or {}).get("fact_ids") or [], False)
+    await _release_unheld(approval, session, (approval.context or {}).get("fact_ids") or [])
 
 
 async def propose_removal(kind: str, project_root: Any, entries: Dict[str, List[str]]) -> bool:
@@ -307,6 +337,7 @@ async def execute_sync_removal(approval: Approval, session: "AsyncSession") -> N
     outcomes = [(fid, await _remove_one(kb, fid, approval, decider, owner.get(fid, ""), tracked)) for fid in fact_ids]
     kept = [f"{fid}: {why}" for fid, why in outcomes if why]
     removed = len(outcomes) - len(kept)
+    await _release_unheld(approval, session, [fid for fid, why in outcomes if why])  # kept: serve it again
     await record_cleanup_outcome(
         approval,
         session,

@@ -30,7 +30,7 @@ from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable h
 )
 from knowledge.fact_sharing import FactSharingMixin
 from knowledge.fact_stream import collect_facts, stream_facts
-from knowledge.ingest_sanitize import guard_update, sanitize_fact_content, sanitize_update_metadata
+from knowledge.ingest_sanitize import guard_update, merge_update_metadata, sanitize_fact_content
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
@@ -1084,8 +1084,12 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         await asyncio.to_thread(self.redis_client.set, "content_hash:%s" % new_hash, fact_id)
 
     @invalidates_fact_rows
-    async def update_fact(self, fact_id: str, content: str = None, metadata: Dict[str, Any] = None) -> Dict[str, Any]:
-        """Update an existing fact (Issue #398: refactored)."""
+    async def update_fact(
+        self, fact_id: str, content: str = None, metadata: Dict[str, Any] = None, *, touch: bool = True
+    ) -> Dict[str, Any]:
+        """Update an existing fact (Issue #398: refactored).
+
+        ``touch=False`` leaves ``updated_at`` alone: a machine-owned flag is not a user edit (#22384)."""
         self.ensure_initialized()
 
         try:
@@ -1111,14 +1115,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
                 from services.content_fingerprint import compute_fingerprint
 
                 current_metadata["content_fingerprint"] = compute_fingerprint(content)
-            if metadata is not None:
-                # #13708 round 4: sanitize_fact_content above ran against current_metadata
-                # (deliberately, to keep the fact's own route -- see that call's comment),
-                # never against this caller's OWN metadata, so a URL-shaped field in it
-                # (e.g. a re-fetch updating "source") would merge in unredacted otherwise.
-                metadata = sanitize_update_metadata(metadata)  # #19517: also drops caller-set ownership
-                current_metadata.update(metadata)
-            current_metadata["updated_at"] = datetime.now(tz=timezone.utc).isoformat()
+            merge_update_metadata(current_metadata, metadata, touch=touch)
             # #15663: durable row first, then projection — an update that only reached Redis is one a restart undoes.
             if not await self._durable_update_or_adopt(
                 fact_id, decoded["content"], current_metadata, hash_content=raw_new_content

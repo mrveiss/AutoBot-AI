@@ -17,8 +17,10 @@ import knowledge_base
 import knowledge_sync_incremental as sync_module
 import knowledge_sync_removal_proposals as removals
 from autobot_shared.principal import require_audit_actor_id
-from knowledge.serving import is_servable
+from knowledge.ingest_sanitize import merge_update_metadata
+from knowledge.serving import STORE_CHROMA, clear_superseded, is_servable, mark_superseded
 from knowledge_sync_incremental import FileMetadata, IncrementalKnowledgeSync, SyncMetrics
+from knowledge_sync_replacement import SYNC_INGEST_ROUTE, is_replaceable
 from models.approval import Approval
 from services import approval_execution
 from services.approval_gate_service import ApprovalGateService
@@ -61,6 +63,12 @@ def _install_fakes(monkeypatch, session, kb, audited, events):
     monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
     monkeypatch.setattr(approval_execution, "_DECLINED_HANDLERS", {})
     monkeypatch.setattr(ApprovalGateService, "_notify", AsyncMock())
+
+    async def _list_pending(self, *args, **kwargs):
+        pending = [o for o in session.added if isinstance(o, Approval) and o.status == "pending"]
+        return pending[kwargs.get("offset", 0) : kwargs.get("offset", 0) + kwargs["limit"]]
+
+    monkeypatch.setattr(ApprovalGateService, "list_approvals", _list_pending)
     # Audit happens in these two modules (proposal rows, dispatcher failures); the removal rows go through
     # ``services.audit.audit.record`` below, so the removals module itself has no ``audit_log`` to patch.
     monkeypatch.setattr(approval_execution, "audit_log", _audit)
@@ -393,4 +401,70 @@ async def test_rejecting_the_proposal_serves_its_facts_again(tmp_path, world):
     (approval,) = _approvals(world)
     _stored(world, f1={"superseded_pending": True})
     await ApprovalGateService(world.session).reject(approval.id, decided_by="alice", author_type="human", comment=None)
-    world.kb.update_fact.assert_awaited_once_with("f1", metadata={"superseded_pending": False})
+    world.kb.update_fact.assert_awaited_once_with("f1", metadata={"superseded_pending": False}, touch=False)
+
+
+@pytest.mark.asyncio
+async def test_rejecting_one_of_two_proposals_keeps_a_shared_fact_withheld(tmp_path, world):
+    marked = {"superseded_pending": True}
+    _stored(world, f1=marked, f2=marked, f3=marked)
+    assert await removals.propose_removal(removals.PARTIAL_TREE, tmp_path, {"a.md": ["f1", "f2"]})
+    assert await removals.propose_removal(removals.EXPIRED, tmp_path, {"b.md": ["f1", "f3"]})
+    first, second = _approvals(world)
+    await ApprovalGateService(world.session).reject(second.id, decided_by="a", author_type="human", comment=None)
+    # the fake session applies a claim to the newest approval, which is the one rejected here
+    assert [call.args[0] for call in world.kb.update_fact.await_args_list] == ["f3"]  # f1 is held by `first`
+    assert first.status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_a_fact_kept_after_approval_is_served_again(tmp_path, world):
+    _stored(world, f1={"superseded_pending": True, "pinned": True})
+    gone = tmp_path / "gone.md"
+    sync = _sync(tmp_path, world.kb)
+    sync.file_metadata[str(gone)] = _meta(gone, ["f1"])
+    await sync._remove_obsolete_knowledge([str(gone)])
+    (approval,) = _approvals(world)
+    world.kb.update_fact.reset_mock()
+    await _approve(world, approval)
+    world.kb.delete_fact.assert_not_awaited()  # protected: kept
+    world.kb.update_fact.assert_awaited_once_with("f1", metadata={"superseded_pending": False}, touch=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["expire", "withdraw"])
+async def test_expiry_and_withdrawal_release_the_facts(tmp_path, world, how):
+    _stored(world)
+    gone = tmp_path / "gone.md"
+    sync = _sync(tmp_path, world.kb)
+    sync.file_metadata[str(gone)] = _meta(gone, ["f1"])
+    await sync._remove_obsolete_knowledge([str(gone)])
+    (approval,) = _approvals(world)
+    _stored(world, f1={"superseded_pending": True})
+    service = ApprovalGateService(world.session)
+    if how == "expire":
+        await service._expire_if_pending(approval.id)
+    else:
+        await service.withdraw(approval.id)
+    world.kb.update_fact.assert_awaited_once_with("f1", metadata={"superseded_pending": False}, touch=False)
+
+
+@pytest.mark.asyncio
+async def test_re_proposing_an_open_batch_marks_again_without_a_second_proposal(tmp_path, world):
+    _stored(world)
+    entries = {"a.md": ["f1"]}
+    assert await removals.propose_removal(removals.PARTIAL_TREE, tmp_path, entries)
+    assert await removals.propose_removal(removals.PARTIAL_TREE, tmp_path, entries)
+    assert len(_approvals(world)) == 1
+    assert world.kb.update_fact.await_count == 2  # the mark is idempotent: it is written whenever it is absent
+
+
+def test_a_mark_and_clear_round_trip_keeps_a_sync_fact_replaceable():
+    sync_fact = {"ingest_route": SYNC_INGEST_ROUTE, "source": "a.md", "category": "docs"}
+    assert is_replaceable(sync_fact)
+    merge_update_metadata(sync_fact, mark_superseded(STORE_CHROMA), touch=False)
+    assert is_replaceable(sync_fact)  # intended: still the sync's own unmodified chunk, only withheld
+    merge_update_metadata(sync_fact, clear_superseded(STORE_CHROMA), touch=False)
+    assert is_replaceable(sync_fact) and "updated_at" not in sync_fact
+    merge_update_metadata(sync_fact, {})  # any ordinary update stamps updated_at ...
+    assert not is_replaceable(sync_fact)  # ... and protects the fact
