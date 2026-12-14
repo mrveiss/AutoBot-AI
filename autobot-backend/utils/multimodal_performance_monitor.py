@@ -13,22 +13,18 @@ Issue #473: Added Prometheus metrics integration for unified monitoring.
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import psutil
 
 from autobot_shared.logging_manager import get_logger
+from llm_shared.torch_loader import LazyAttr, cuda_available, modules_available
 from monitoring.prometheus_metrics import get_metrics_manager
 
-try:
-    import torch
-    import torch.cuda
-
-    TORCH_AVAILABLE = True
-except (ImportError, RuntimeError):
-    TORCH_AVAILABLE = False
-    torch = None
+# torch is resolved on first use, never at import time (#22946): availability is answered without importing it.
+torch = LazyAttr("torch")
+TORCH_AVAILABLE = modules_available("torch")
 
 logger = get_logger(__name__)
 
@@ -83,19 +79,48 @@ class MultiModalPerformanceMonitor:
         # Monitoring state
         self.last_optimization = 0.0
         self.metrics_history: deque = deque(maxlen=1000)
-        self.gpu_available = TORCH_AVAILABLE and torch.cuda.is_available()
+        # CUDA discovery imports torch, so it waits for the first reader of ``gpu_available`` (#22946): the
+        # module-level singleton must not pull torch in when the API modules import it.
+        self._gpu_probe_lock = threading.Lock()
+        self._gpu_available: Optional[bool] = None
+        self.device_properties: Any = None
+        self.total_gpu_memory = 0
 
-        if self.gpu_available:
-            self.device_properties = torch.cuda.get_device_properties(0)
-            self.total_gpu_memory = self.device_properties.total_memory
-            gpu_gb = self.total_gpu_memory / 1024**3
-            logger.info(
-                "GPU Performance Monitor initialized: %s (%.1fGB)",
-                self.device_properties.name,
-                gpu_gb,
-            )
-        else:
+    @property
+    def gpu_available(self) -> bool:
+        """Whether CUDA is usable; probed once, on first read."""
+        if self._gpu_available is None:
+            with self._gpu_probe_lock:  # not ``_lock``: callers read this while holding it
+                if self._gpu_available is None:
+                    self._probe_gpu()
+        return bool(self._gpu_available)
+
+    @gpu_available.setter
+    def gpu_available(self, value: bool) -> None:
+        self._gpu_available = value
+
+    def _probe_gpu(self) -> None:
+        """Discover CUDA and record the device properties; the caller holds ``_gpu_probe_lock``.
+
+        A probe that fails records "no GPU" and logs: it is not retried on every read.
+        """
+        available = False
+        try:
+            available = cuda_available()
+            if available:
+                self.device_properties = torch.cuda.get_device_properties(0)
+                self.total_gpu_memory = self.device_properties.total_memory
+                logger.info(
+                    "GPU Performance Monitor initialized: %s (%.1fGB)",
+                    self.device_properties.name,
+                    self.total_gpu_memory / 1024**3,
+                )
+        except Exception as exc:  # noqa: BLE001 - a broken CUDA probe must degrade to CPU-only monitoring
+            logger.warning("GPU probe failed, monitoring CPU only: %s", exc)
+            available = False
+        if not available:
             logger.warning("GPU not available - performance monitoring limited to CPU metrics")
+        self._gpu_available = available
 
     def _trim_memory_tracker_history(self) -> None:
         """Trim memory tracker to keep only recent history (Issue #315: extracted)."""

@@ -47,6 +47,7 @@ def _service(cls=_Bound):
     svc.get_user = AsyncMock(return_value=user)
     svc._audit_log = AsyncMock()
     svc._guard_last_admin = AsyncMock()  # the last-admin guard has its own tests (#21018)
+    svc._queue_membership_epoch_bumps = AsyncMock()  # reads the membership tables, which this harness lacks
     return svc
 
 

@@ -9,7 +9,7 @@ Issue #3828: Consolidate 6 vector search implementations under one engine.
 
 Hardware dispatch priority (when hardware_backend="auto"):
   NPU  (config.feature.npu_enabled)
-  GPU  (FAISS_GPU_AVAILABLE via gpu_vector_search)
+  GPU  (faiss_gpu_available() via gpu_vector_search)
   CPU  (ChromaDB / basic KB fallback — always available)
 
 Canonical result type: VectorSearchResult dataclass (text, score, metadata, source).
@@ -70,11 +70,11 @@ def _check_faiss_flags() -> tuple[bool, bool]:
         try:
             from utils.gpu_vector_search import (  # noqa: PLC0415
                 FAISS_AVAILABLE,
-                FAISS_GPU_AVAILABLE,
+                faiss_gpu_available,
             )
 
             _FAISS_AVAILABLE = bool(FAISS_AVAILABLE)
-            _FAISS_GPU_AVAILABLE = bool(FAISS_GPU_AVAILABLE)
+            _FAISS_GPU_AVAILABLE = bool(faiss_gpu_available())
         except Exception:
             _FAISS_AVAILABLE = False
             _FAISS_GPU_AVAILABLE = False

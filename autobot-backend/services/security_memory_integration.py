@@ -19,6 +19,7 @@ from typing import Any, FrozenSet
 
 from autobot_memory_graph import RELATION_TYPES, AutoBotMemoryGraph, canonical_relation_type
 from autobot_shared.logging_manager import get_logger
+from knowledge.where_combine import and_where
 from services.security_memory_scope import PlatformGraphAccess
 
 # Issue #380: Module-level frozenset for security-related tags
@@ -1000,13 +1001,12 @@ class SecurityMemoryIntegration(PlatformGraphAccess):
         Returns:
             ChromaDB query results
         """
-        where = {}
-        if severity:
-            where["severity"] = severity
-        if entity_type:
-            where["type"] = entity_type
+        where = and_where(
+            {"severity": severity} if severity else None,
+            {"type": entity_type} if entity_type else None,
+        )
         try:
-            return await self._findings_index.search_findings(query=query, n_results=10, where=where if where else None)
+            return await self._findings_index.search_findings(query=query, n_results=10, where=where)
         except Exception as e:
             logger.error("Failed to search findings in ChromaDB: %s", e)
             return {"ids": [], "documents": [], "metadatas": [], "distances": []}

@@ -32,6 +32,7 @@ from middleware.hooks import HookPoint
 from middleware.manager import get_extension_manager
 from prompt_manager import get_language_instruction, get_prompt, resolve_language
 
+from .interpretation_empty import log_interpretation_length, response_text, warn_if_empty
 from .interpretation_guard import INTERPRETATION_TIMEOUT_SECONDS, interpretation_never_fails_the_tool
 from .lifecycle_hooks import (  # noqa: F401 -- re-exported: manager, graph and tool_handler import these from here
     _emit_after_continuation,
@@ -836,8 +837,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
             # interpretation timed out into "length: 0"; the guard's own deadline is the only one.
             timeout=aiohttp.ClientTimeout(total=INTERPRETATION_TIMEOUT_SECONDS),
         )
-        interpretation = response_data.get("response", "")
-
+        interpretation = response_text(response_data, selected_model)
         # Issue #4259: Wire AFTER_LLM_RESPONSE hook
         if interpretation:
             interpretation = await _emit_after_llm_response(interpretation, llm_params, session_id)
@@ -869,7 +869,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
 
         http_client = get_http_client()
         think = await self._interpretation_think(selected_model, ollama_endpoint, session_id)
-        full_response = ""
+        full_response, last, thinking_chars = "", {}, 0
         try:
             async with await http_client.post(
                 ollama_generate_url(ollama_endpoint),
@@ -891,7 +891,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                         data = json.loads(line_str)
                     except json.JSONDecodeError:
                         continue
-
+                    last, thinking_chars = data, thinking_chars + len(data.get("thinking") or "")
                     chunk = data.get("response", "")
                     if chunk:
                         # Issue #4259: Wire DURING_LLM_STREAMING hook
@@ -910,7 +910,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                         break
         finally:
             # Issue #4259: Wire AFTER_LLM_RESPONSE hook after streaming completes
-            if full_response:
+            if warn_if_empty(full_response, selected_model, last, thinking_chars):
                 full_response = await _emit_after_llm_response(full_response, llm_params, session_id)
 
     @interpretation_never_fails_the_tool
@@ -1105,7 +1105,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
             if hasattr(msg, "content"):
                 interpretation += msg.content
 
-        logger.info(f"[interpret_terminal_command] Interpretation complete, " f"length: {len(interpretation)}")
+        log_interpretation_length(interpretation)
         return interpretation
 
     async def interpret_terminal_command(

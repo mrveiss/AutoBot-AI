@@ -18,7 +18,8 @@
  */
 import { defineConfig, devices } from '@playwright/test';
 
-const STORYBOOK_PORT = 6006;
+// CI picks a free port per run (STORYBOOK_PORT, #22910) so two runners on one host never collide.
+const STORYBOOK_PORT = Number(process.env.STORYBOOK_PORT ?? 6006);
 const STORYBOOK_URL = `http://localhost:${STORYBOOK_PORT}`;
 
 export default defineConfig({

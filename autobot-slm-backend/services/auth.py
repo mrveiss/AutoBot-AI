@@ -49,6 +49,7 @@ from autobot_shared.user_management.password_epoch import (
     MalformedTokenClaims,
     is_token_revoked_by_password_change,
 )
+from autobot_shared.user_management.schemas.user import refuse_reserved_username
 from config import settings
 from models.schemas import SlmAdminUserCreate, SlmAdminUserResponse, TokenResponse
 from services.api_key_audit import AUDIT_UNAVAILABLE_DETAIL, AuditUnavailable, audit_key_request
@@ -205,7 +206,8 @@ class AuthService:
         return None
 
     async def create_user(self, db: AsyncSession, user_data: SlmAdminUserCreate) -> SlmAdminUserResponse:
-        """Create a new user."""
+        """Create a new user; a reserved name raises ``ReservedUsernameError`` here, whoever the caller (#22420)."""
+        refuse_reserved_username(user_data.username)
         # Case-insensitive, like the shared service: a legacy mixed-case row must still block (#18715).
         # limit(1): two legacy variants (``mixed`` and ``Mixed``) must still yield 400, not MultipleResultsFound.
         stmt = select(User).where(func.lower(User.username) == user_data.username).limit(1)
