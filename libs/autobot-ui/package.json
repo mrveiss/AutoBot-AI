@@ -32,7 +32,7 @@
     "reka-ui": "2.11.0",
     "typescript": "~5.8.0",
     "vite": "^6.0.0",
-    "vitest": "^5.0.0",
+    "vitest": "^5.1.2",
     "vue": "^3.5.0"
   },
   "overrides": {
