@@ -71,6 +71,8 @@ python:
   - 'docker/nginx/nginx-locations.conf'
   - 'docker/nginx/nginx-slm-locations.conf'
   - '.github/workflows/co-located-smoke.yml'
+  # #19368: compose_file_secret_has_reader_test.py reads the smoke compose overlay for `*_FILE` variables.
+  - '.github/smoke/**'
   # #21798: branch_cleanup_unlanded_changes_21798_test.py reads the cleanup workflow it guards.
   - '.github/workflows/branch-cleanup.yml'
   - '.github/workflows/repin-*.yml'  # #19677 #22803 # retired #22803: '.github/workflows/repin-size-ceilings.yml'
