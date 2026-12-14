@@ -83,32 +83,74 @@ def file_vars(compose: Mapping) -> set[str]:
     return found
 
 
-_HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_]\w*)\2")
+_ARITH = re.compile(r"\(\([^\n]*?\)\)")
+_HEREDOC_OPEN = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*")
+_HEREDOC_WORD = re.compile(r"(\\?)(['\"]?)([A-Za-z_]\w*)\2")
 
 
-def _scan_line(line: str, quote: str) -> tuple[str, str]:
-    """*line* without its literal spans, and the quote still open at its end (``""``, ``'``, ``"`` or ``$'``)."""
-    out: list[str] = []
-    i = 0
-    while i < len(line):
-        ch, pair = line[i], line[i : i + 2]
+class _Line:
+    """One shell line scanned for quoting.
+
+    ``kept`` drops literal spans (``'...'``, ``$'...'``); ``mask`` is the line with the CONTENT of every quoted span
+    replaced by NUL, same length, so a ``<<`` inside a string cannot be mistaken for syntax; ``quote`` is what is still
+    open at the end of the line (``""``, ``'``, ``"`` or ``$'``).
+    """
+
+    def __init__(self, text: str, quote: str) -> None:
+        self.text, self.quote = text, quote
+        self.kept: list[str] = []
+        self.mask = list(text)
+        self.start = -1 if quote else 0
+        self.i = 0
+        while self.i < len(text):
+            self._step()
+            self.i += 1
+        if self.quote:
+            self._blank(len(text))
+
+    def _blank(self, end: int) -> None:
+        for k in range(self.start + 1, end):
+            self.mask[k] = "\0"
+
+    def _open(self, quote: str, at: int) -> None:
+        self.quote, self.start = quote, at
+
+    def _close(self, at: int) -> None:
+        self._blank(at)
+        self.quote = ""
+
+    def _step(self) -> None:
+        text, i, quote = self.text, self.i, self.quote
+        ch = text[i]
         if quote in ("'", "$'"):
             if quote == "$'" and ch == "\\":  # ANSI-C string: a backslash escapes the next character
-                i += 1
+                self.i += 1
             elif ch == "'":
-                quote = ""
+                self._close(i)
         elif ch == "\\":
-            out.append(line[i : i + 2])
-            i += 1
-        elif pair == "$'" and not quote:
-            quote, i = "$'", i + 1
+            self.kept.append(text[i : i + 2])
+            self.i += 1
+        elif text[i : i + 2] == "$'" and not quote:
+            self._open("$'", i + 1)
+            self.i += 1
         elif ch == "'" and not quote:
-            quote = "'"
+            self._open("'", i)
         else:
-            quote = ("" if quote else ch) if ch == '"' else quote
-            out.append(ch)
-        i += 1
-    return "".join(out), quote
+            if ch == '"':
+                self._close(i) if quote else self._open('"', i)
+            self.kept.append(ch)
+
+
+def _heredoc_start(line: _Line) -> tuple[str, bool, bool] | None:
+    """``(delimiter, tabs stripped, body literal)`` of the heredoc *line* opens, or None.
+
+    Found on the mask, so a ``<<`` inside a string or an arithmetic ``((1<<N))`` opens nothing; a quoted or
+    backslashed delimiter makes the body literal.
+    """
+    mask = _ARITH.sub(lambda m: "\0" * len(m[0]), "".join(line.mask))
+    opened = _HEREDOC_OPEN.search(mask)
+    word = opened and _HEREDOC_WORD.match(line.text, opened.end())
+    return (word[3], bool(opened[1]), bool(word[1] or word[2])) if word else None
 
 
 def _without_single_quoted(text: str) -> str:
@@ -118,7 +160,7 @@ def _without_single_quoted(text: str) -> str:
     """
     out: list[str] = []
     quote = ""
-    heredoc: tuple[str, bool, bool] | None = None  # delimiter, tabs stripped, body literal
+    heredoc: tuple[str, bool, bool] | None = None
     for line in text.split("\n"):
         if heredoc:
             delim, dash, literal = heredoc
@@ -127,10 +169,10 @@ def _without_single_quoted(text: str) -> str:
             elif not literal:
                 out.append(line)
             continue
-        kept, quote = _scan_line(line, quote)
-        out.append(kept)
-        found = None if quote else _HEREDOC.search(line)
-        heredoc = (found[3], bool(found[1]), bool(found[2])) if found else None
+        scan = _Line(line, quote)
+        quote = scan.quote
+        out.append("".join(scan.kept))
+        heredoc = None if quote else _heredoc_start(scan)
     return "\n".join(out)
 
 
@@ -327,3 +369,14 @@ def test_control_heredoc_bodies_and_ansi_c_strings_in_shell():
     assert readers("X_FILE", {"a.sh": 'cat <<"EOF"\n${X_FILE}\nEOF\n'}) == []
     assert readers("X_FILE", {"a.sh": "echo $'it\\'s'; echo ${X_FILE}\n"}) == ["a.sh"]
     assert readers("X_FILE", {"a.sh": "echo $'${X_FILE}'\n"}) == []
+
+
+def test_control_heredoc_edges_in_shell():
+    assert readers("X_FILE", {"a.sh": "cat <<'EOF'\nx\nEOF\ncat \"$X_FILE\"\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "cat <<EOF\nbody ${X_FILE}\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "cat <<EOF | x\n${X_FILE}\nEOF\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": 'cat <<< "${X_FILE}"\n'}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "echo '<<\"EOF\"'\necho ${X_FILE}\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "n=$((1<<N)); echo '${X_FILE}'\n"}) == []
+    assert readers("X_FILE", {"a.sh": "n=$((1<<N))\necho ${X_FILE}\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "cat <<\\EOF\n${X_FILE}\nEOF\n"}) == []
