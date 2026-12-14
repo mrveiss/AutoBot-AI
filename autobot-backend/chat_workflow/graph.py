@@ -26,13 +26,12 @@ Architecture:
 import uuid
 from typing import Any, Dict, List
 
-import aiohttp
 from langchain_core.runnables import RunnableConfig
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from chat_workflow import limits
-from chat_workflow.approval_binding import approval_card, bind_decision
+from chat_workflow.approval_binding import approval_card, bind_decision, decision_fingerprints
 from chat_workflow.attachment_context import attachment_prompt, deliver_notices, without_block
 from chat_workflow.checkpointer_connection import describe_connection, describe_error, get_checkpointer_connection
 from chat_workflow.graph_hooks import (
@@ -40,7 +39,7 @@ from chat_workflow.graph_hooks import (
     _emit_planned_agent_complete_hook,
     _emit_planned_agent_error_hooks,
 )
-from chat_workflow.graph_parse_feedback import INITIAL_PARSE_STATE, apply_parse_feedback, inline_update
+from chat_workflow.graph_parse_feedback import INITIAL_PARSE_STATE, apply_parse_feedback
 from chat_workflow.graph_planner import NO_PLAN, advance_after_tools, create_plan, with_plan_step
 from chat_workflow.graph_routes import route_after_judge  # noqa: F401  (re-exported: graph.route_after_judge)
 from chat_workflow.graph_tool_dispatch import (
@@ -67,6 +66,7 @@ from chat_workflow.tool_call_loop import (
     are_already_executed,
     planned_loop_update,
 )
+from chat_workflow.verifier_flag import needs_card
 
 try:
     from langgraph.checkpoint.redis.aio import AsyncRedisSaver
@@ -135,6 +135,7 @@ class ChatState(TypedDict, total=False):
     approval_decision: Dict[str, Any] | None
     parse_retries: int  # #21843: re-asks after an unparsed TOOL_CALL this turn
     parse_retry_pending: bool  # #21843: the last reply's TOOL_CALL did not parse; generate again
+    verifier_verdicts: Dict[str, Dict[str, Any]]  # #21843: plan-time verifier reading per call; the seam reuses it
     approval_plan_id: str  # #19951: minted per planned pass; seeds the hold's card id (not the planner's plan_id)
 
     # Output messages streamed to frontend
@@ -224,6 +225,7 @@ async def initialize_session(state: ChatState, config: RunnableConfig) -> dict:
             # #18430: a yes never outlives its turn (the checkpointer would otherwise carry it forward).
             "approval_decision": None,
             "pending_approval": None,
+            "verifier_verdicts": {},  # #21843: a reading never outlives its turn
             **NO_PLAN,  # #21023: a plan never outlives its turn
         }
     except Exception as exc:
@@ -417,70 +419,28 @@ def _build_llm_iteration_context(state: ChatState):
     )
     # #18430: a person's yes covers exactly the calls request_approval bound it to; line 3 never is.
     decision = state.get("approval_decision") or {}
-    ctx.approved_fingerprints = frozenset(decision.get("bound") or ()) if decision.get("approved") else frozenset()
+    ctx.approved_fingerprints, ctx.flag_seen_fingerprints = decision_fingerprints(decision)  # #21843
+    ctx.verifier_verdicts = dict(state.get("verifier_verdicts") or {})
     ctx.consecutive_invalid_tool_calls = state.get("consecutive_invalid_tool_calls", 0)  # #20848
     return ctx
 
 
-async def _run_llm_iteration(manager, ctx, iteration, messages, stream_cb):
-    """Helper for generate_response. Ref: #1088.
-
-    Drives one pass through manager._run_continuation_loop_iteration, streaming
-    non-terminal messages to the frontend and accumulating persisted ones.
-    Returns (messages, llm_response, should_continue) on success.
-    Raises aiohttp.ClientError on LLM transport failure.
-    """
-
-    from autobot_shared.http_client import get_http_client
-
-    http_client = get_http_client()
-    llm_response = None
-    should_continue = False
-
-    async for item in manager._run_continuation_loop_iteration(
-        http_client,
-        await attachment_prompt(manager, ctx),  # #20195: file text re-resolved per call, never checkpointed
-        iteration,
-        ctx,
-    ):
-        if isinstance(item, tuple) and len(item) == 2:
-            llm_response, should_continue = item
-        else:
-            msg_dict = item.to_dict() if hasattr(item, "to_dict") else item
-            if stream_cb:
-                stream_cb(msg_dict)
-            is_streaming = msg_dict.get("metadata", {}).get("streaming", False)
-            if not is_streaming:
-                messages.append(msg_dict)
-
-    return messages, llm_response, should_continue
-
-
 # ---------------------------------------------------------------------------
-# GH#11202: flag-gated plan-only path (AUTOBOT_CHAT_APPROVAL_GATE).
-#
-# When the flag is ON, generate_response must NOT dispatch tool calls inline —
-# it only calls the LLM and parses its response, deferring dispatch to the
-# graph's execute_tools node so the pending-approval interrupt can pause
-# BEFORE any side effect. When the flag is OFF (default), none of this code
-# runs and generate_response behaves exactly as before (see _run_llm_iteration
-# above, unchanged).
+# GH#11202, #23111: the plan-only path. Chat always takes it: generate_response never dispatches tool calls
+# inline, it only calls the LLM and parses its response, deferring dispatch to the graph's execute_tools node so
+# the pending-approval interrupt can pause BEFORE any side effect (see ``_run_llm_iteration_plan``).
 # ---------------------------------------------------------------------------
 
 
 async def _tool_call_needs_approval(tool_call: Dict[str, Any], ctx) -> bool:
-    """Whether a planned tool call must wait for a person (GH#11202, #18430).
+    """Whether a planned tool call must wait for a person (GH#11202, #18430, #21843).
 
-    Not a policy of its own: it asks the AI-line point's resolver (stored line, approval baseline and
-    the work item's declared categories), so the plan-time interrupt and the dispatch seam agree.
-    """
-    from services.ai_line_enforcement import call_needs_approval
-
-    return await call_needs_approval(tool_call, ctx)
+    The AI line's resolver and the verifier's plan-time flag (its reading is kept on ``ctx`` for the seam)."""
+    return await needs_card(tool_call, ctx)
 
 
 async def _run_llm_iteration_plan(manager, ctx, iteration, messages, stream_cb):
-    """Plan-only variant of _run_llm_iteration (GH#11202).
+    """One plan-only LLM iteration (GH#11202).
 
     Parses the LLM's tool calls WITHOUT dispatching them — dispatch is
     deferred to the graph's execute_tools node. Returns
@@ -552,11 +512,10 @@ async def _generate_response_planned(
 
     await _emit_planned_agent_complete_hook(session_id, iteration, llm_response or "")
 
-    # Issue #13295 (review B3): append unconditionally — iteration_count below
-    # increments every pass regardless of whether llm_response was falsy, so a
-    # skipped append here would desync all_responses[idx] from iteration=idx+1
+    # Issue #13295 (review B3): append unconditionally — iteration_count below increments every pass regardless of
+    # whether llm_response was falsy, so a skipped append here would desync all_responses[idx] from iteration=idx+1
     # and misfile every later iteration's tool output under the wrong prose.
-    # _build_final_response_entry already no-ops on empty content.
+    # (_build_final_response_entry already no-ops on empty content.)
     all_responses = list(state.get("all_llm_responses", []))
     all_responses.append(llm_response or "")
 
@@ -588,6 +547,7 @@ async def _generate_response_planned(
             "approval_decision": None,
             "pending_approval": None,
             "approval_plan_id": uuid.uuid4().hex,
+            "verifier_verdicts": ctx.verifier_verdicts,  # #21843: one reading per call, planned and dispatched
         },
         stream_cb,
     )
@@ -615,7 +575,7 @@ async def generate_response(state: ChatState, config: RunnableConfig) -> dict:
     if state.get("error"):
         return {}
 
-    from chat_workflow.cot_events import emit_step_complete, emit_step_start
+    from chat_workflow.cot_events import emit_step_start
 
     manager = config["configurable"]["manager"]
     stream_cb = config["configurable"].get("stream_callback")
@@ -623,7 +583,6 @@ async def generate_response(state: ChatState, config: RunnableConfig) -> dict:
     iteration = state.get("iteration_count", 0) + 1
     ctx = _build_llm_iteration_context(state)
     _carry_tool_results_into_prompt(manager, ctx, state)
-    results_before = len(ctx.execution_history)
     session_id = state.get("session_id")
 
     # Issue #3232: emit step-level CoT event so frontend can track LLM reasoning.
@@ -637,59 +596,10 @@ async def generate_response(state: ChatState, config: RunnableConfig) -> dict:
 
     await _emit_agent_execute_hook(session_id, iteration)  # Issue #3278
 
-    # GH#11202 flag-gated plan-only path; #20195: attachment turns (and that chat's later turns) take it whatever
-    # the flag, so a person can answer each call. Otherwise OFF falls through to the unchanged inline path.
-    from chat_workflow.session_role import CHAT_APPROVAL_GATE_ENABLED
-
-    if CHAT_APPROVAL_GATE_ENABLED or ctx.approve_every_call:
-        return await _generate_response_planned(
-            state, manager, ctx, iteration, messages, stream_cb, step_name, _cot_start
-        )
-
-    try:
-        messages, llm_response, should_continue = await _run_llm_iteration(manager, ctx, iteration, messages, stream_cb)
-    except aiohttp.ClientError as exc:
-        logger.error("LLM call failed: %s", exc)
-        error_msg = {"type": "error", "content": "LLM error: Request failed"}
-        messages.append(error_msg)
-        if stream_cb:
-            stream_cb(error_msg)
-        emit_step_complete(
-            step_name,
-            _cot_start,
-            output_summary="LLM error: Request failed",
-            session_id=session_id,
-        )
-        await _emit_planned_agent_error_hooks(session_id, iteration, exc)  # Issue #3278
-        return {"error": str(exc), "workflow_messages": messages}
-
-    await _emit_planned_agent_complete_hook(session_id, iteration, llm_response or "")  # Issue #3278
-
-    # Issue #13295 (review B3): append unconditionally — see the matching
-    # comment in _generate_response_planned for why a skipped append here
-    # would desync all_responses[idx] from iteration=idx+1.
-    all_responses = list(state.get("all_llm_responses", []))
-    all_responses.append(llm_response or "")
-    # #19715: only this pass's results are this pass's calls; the whole list stays in execution_history.
-    parsed_tool_calls = list(ctx.execution_history[results_before:])
-
-    # Issue #3232: emit plan event when the response contains a planning block.
-    if parsed_tool_calls:
-        from chat_workflow.cot_events import emit_plan
-
-        emit_plan(parsed_tool_calls, session_id=session_id)
-
-    emit_step_complete(
-        step_name,
-        _cot_start,
-        output_summary=(
-            f"{len(parsed_tool_calls)} tool call(s) queued" if parsed_tool_calls else "LLM response complete"
-        ),
-        session_id=session_id,
-    )
-
-    update = inline_update(ctx, llm_response, should_continue, iteration, all_responses, parsed_tool_calls, messages)
-    return apply_parse_feedback(state, update, stream_cb)  # #21843
+    # GH#11202, #19957, #21843: chat ALWAYS takes the plan-only path, whatever the gate flag says. Every call the AI
+    # line holds is a card the person answers in chat (interrupt, bind_decision, approved_fingerprints), so no hold
+    # rests on a queue row that resumes nothing (#23111). The gate flag keeps only its category overlay (session_role).
+    return await _generate_response_planned(state, manager, ctx, iteration, messages, stream_cb, step_name, _cot_start)
 
 
 async def reflect_on_response(state: ChatState, config: RunnableConfig) -> dict:
