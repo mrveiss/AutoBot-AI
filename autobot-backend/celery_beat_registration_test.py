@@ -18,8 +18,8 @@ maintenance jobs had never run on the deployment.
 
 The fix switches discovery to ``related_name=None`` (imports each package
 ``__init__`` so its re-exported task modules load) over
-``["tasks", "workers", "llc.scheduler"]`` and wires the two ``llc.scheduler``
-task modules into that package's ``__init__``.
+``["tasks", "workers", "llc.scheduler"]`` and wires the ``llc.scheduler``
+task modules into that package's ``__init__`` (now ``llc.scheduler.celery_tasks``, #19642).
 
 What this test does
 -------------------
@@ -50,7 +50,7 @@ _CELERY_APP_SRC = (_BACKEND_DIR / "celery_app.py").read_text(encoding="utf-8")
 # Registration surface celery_app.py loads at worker/beat startup: the packages
 # passed to autodiscover_tasks(..., related_name=None) plus the one task module
 # that lives outside them (services/, GH#6480).
-_REGISTRATION_IMPORTS = ["tasks", "workers", "llc.scheduler", "services.pricing_refresh"]
+_REGISTRATION_IMPORTS = ["tasks", "workers", "llc.scheduler.celery_tasks", "services.pricing_refresh"]
 
 # GH#12318: the exact names that were silently dropped as unregistered — an
 # explicit floor so the guard is meaningful even if the beat_schedule parse

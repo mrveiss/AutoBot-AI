@@ -4,7 +4,7 @@
 # Author: mrveiss
 """The workspace env vars (#23105), registered apart from the large backend registry."""
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(

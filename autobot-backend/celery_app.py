@@ -168,14 +168,16 @@ celery_app.conf.update(
 # reconcile, snapshot cleanup, LLC sprint auto-close, audit daemons) to workers
 # that never registered them ("Received unregistered task of type ...") and the
 # jobs never ran. related_name=None imports each PACKAGE __init__ instead, which
-# re-exports its task modules (tasks/__init__.py, workers/__init__.py,
-# llc/scheduler/__init__.py), so their @celery_app.task / @shared_task
-# decorators all run at worker/beat startup.
+# re-exports its task modules (tasks/__init__.py, workers/__init__.py), so their @celery_app.task / @shared_task
+# decorators all run at worker/beat startup. llc.scheduler is listed as llc.scheduler.celery_tasks
+# (#19642): its package __init__ no longer imports the celery task modules, so that one module does.
 # GH#6480: services.pricing_refresh lives outside those packages, so it is listed by module: workers
 # register pricing.refresh_daily and pricing.refresh_if_empty and connect the worker_ready handler that
 # queues the latter on startup (#16231, #16250). Listed here, not imported here, because that module
 # imports ``celery_app`` from this one (#17586).
-celery_app.autodiscover_tasks(["tasks", "workers", "llc.scheduler", "services.pricing_refresh"], related_name=None)
+celery_app.autodiscover_tasks(
+    ["tasks", "workers", "llc.scheduler.celery_tasks", "services.pricing_refresh"], related_name=None
+)
 from llc.storage_root import LLC_ATTACHMENT_SWEEP_INTERVAL_SECONDS  # noqa: E402
 from llm_shared.pricing.redis_store import REFRESH_INTERVAL_HOURS as _PRICING_REFRESH_INTERVAL_HOURS  # noqa: E402
 from services.trigger_secrets import TRIGGER_SECRET_AUDIT_SCHEDULE  # noqa: E402
