@@ -175,10 +175,8 @@ class OverseerWebSocketHandler:
             _, pending = await asyncio.wait({task}, timeout=DISCONNECT_CANCEL_WAIT_S)
             if pending:
                 logger.warning("[OverseerWS] Query of session %s did not stop in time", self.session_id)
-            elif not task.cancelled() and task.exception() is not None:
-                logger.warning(
-                    "[OverseerWS] Query of session %s failed while stopping: %s", self.session_id, task.exception()
-                )
+            elif not task.cancelled() and (error := task.exception()) is not None:
+                logger.warning("[OverseerWS] Query of session %s failed while stopping: %s", self.session_id, error)
 
     async def _release_workspace(self) -> None:
         """This socket is done with the chat's workspace; a failure is logged and never fails the disconnect."""
