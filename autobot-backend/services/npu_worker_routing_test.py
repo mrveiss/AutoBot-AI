@@ -153,15 +153,16 @@ async def test_inference_out_of_time_raises_without_a_call():
 
 
 @pytest.mark.asyncio
-async def test_transcription_moves_to_the_next_worker_when_one_fails():
+async def test_transcription_is_delegated_to_the_canonical_pipeline_not_a_worker():
+    """#20604: no NPU worker serves a transcription route, so none is tried."""
     client = NPUClient()
-    transcribe = AsyncMock(side_effect=[None, "words"])
+    transcribe = AsyncMock(return_value="words")
     with (
-        patch.object(client, "_worker_urls", AsyncMock(return_value=["http://a:1", "http://b:1"])),
-        patch.object(client, "_transcribe_on_worker", transcribe),
+        patch.object(client, "_worker_urls", AsyncMock(side_effect=AssertionError("no worker attempt"))),
+        patch("media.audio.pipeline.transcribe_file", transcribe),
     ):
-        assert await client.transcribe_audio("/a.wav") == "words"
-    assert [call.args[0] for call in transcribe.await_args_list] == ["http://a:1", "http://b:1"]
+        assert await client.transcribe_audio("/a.wav", language="en", timeout=5.0) == "words"
+    transcribe.assert_awaited_once_with("/a.wav", language="en", timeout=5.0)
 
 
 @pytest.mark.asyncio
