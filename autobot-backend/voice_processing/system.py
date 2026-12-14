@@ -47,7 +47,7 @@ def _requested_volume(settings: Dict[str, Any]) -> float | None:
         return None
     try:
         volume = float(settings["volume"])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         volume = math.nan
     if not math.isfinite(volume):
         logger.warning("Ignoring voice volume %r: not a finite number", settings["volume"])

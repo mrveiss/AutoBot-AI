@@ -13,7 +13,10 @@ package), so it is guarded everywhere except its single derivation in ``voice_pr
 
 What it cannot see: a constant defined under a different name, or defined inside a function or class body. It does
 see module-level control flow (if/match/try/with/for/while) and tracks an alias's SSOT provenance path-sensitively:
-a branch join keeps only the aliases imported on every path, and a rebinding ends the provenance.
+a branch join keeps only the aliases imported on every path that reaches it, a rebinding ends the provenance,
+loops are followed until their state is stable, ``break`` skips the loop's ``else``, and a handler starts from the
+state before any statement of its ``try`` body. It over-approximates (a ``while True`` is assumed to be able to
+exhaust), so it can flag odd but valid code; it never accepts a placeholder on a path it can follow.
 """
 
 from __future__ import annotations
@@ -92,101 +95,137 @@ def _rebound_names(node: ast.stmt) -> set[str]:
     return set()
 
 
-def _simple_stmt(node: ast.stmt, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
-    """Check one non-compound statement and return the aliases still imported from the SSOT after it."""
-    bound = _rebound_names(node)
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in owned:
-        found.append(node.name)
-    elif isinstance(node, (ast.Assign, ast.AnnAssign)) and bound:
-        is_alias = isinstance(node.value, ast.Name) and node.value.id in imported
-        found.extend(sorted(n for n in bound if n in owned and not is_alias))
-    out = imported - bound
-    if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(_SSOT_MODULE_PREFIX):
-        out |= bound
-    return out
+def _meet(states: "list[set[str] | None]") -> "set[str] | None":
+    """Aliases still SSOT-imported on every path that reaches the join; None when no path reaches it."""
+    live = [state for state in states if state is not None]
+    return set.intersection(*live) if live else None
 
 
-_EXITS = (ast.Raise, ast.Return, ast.Continue, ast.Break)
+def _irrefutable(pattern: ast.pattern) -> bool:
+    """A bare capture or wildcard (``case _`` / ``case x``), or an or-pattern holding one, always matches."""
+    if isinstance(pattern, ast.MatchOr):
+        return any(_irrefutable(p) for p in pattern.patterns)
+    return isinstance(pattern, ast.MatchAs) and pattern.pattern is None
 
 
-def _falls_through(body: list[ast.stmt]) -> bool:
-    """False when the block ends in raise/return/continue/break, so its state never reaches the join."""
-    return not (body and isinstance(body[-1], _EXITS))
+def _pattern_names(pattern: ast.pattern) -> set[str]:
+    """Names a match pattern binds, which end any SSOT provenance they held."""
+    names = {getattr(n, "name", None) for n in ast.walk(pattern) if isinstance(n, (ast.MatchAs, ast.MatchStar))}
+    names |= {n.rest for n in ast.walk(pattern) if isinstance(n, ast.MatchMapping)}
+    return {name for name in names if name}
 
 
-def _join(paths: list[tuple[list[ast.stmt], set[str]]], fallback: set[str]) -> set[str]:
-    """Intersect the outgoing sets of the paths that fall through; *fallback* when none does."""
-    reaching = [state for block, state in paths if _falls_through(block)]
-    return set.intersection(*reaching) if reaching else fallback
+class _Flow:
+    """Module-level alias provenance: a state is the set of names still bound to an SSOT import, or None where
+    control cannot reach (after raise/return/break/continue). Every statement in a try body is a possible raise
+    point, loops iterate until their head state is stable, and ``break`` exits skip the loop's ``else``."""
 
+    def __init__(self, owned: set[str]) -> None:
+        self.owned = owned
+        self.found: dict[tuple[int, str], str] = {}
+        self.raise_frames: list[list[set[str]]] = []
+        self.loop_frames: list[tuple[list[set[str]], list[set[str]]]] = []
 
-def _walk_if(node: ast.If, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
-    """Both branches start from the incoming set; the join keeps what holds on every path that falls through."""
-    taken = _walk(node.body, set(imported), owned, found)
-    skipped = _walk(node.orelse, set(imported), owned, found)
-    return _join([(node.body, taken), (node.orelse, skipped)], taken & skipped)
+    def walk(self, body: list[ast.stmt], state: "set[str] | None") -> "set[str] | None":
+        for node in body:
+            if state is None:
+                return None
+            for frame in self.raise_frames:
+                frame.append(set(state))
+            state = self.stmt(node, state)
+        return state
 
+    def stmt(self, node: ast.stmt, state: set[str]) -> "set[str] | None":
+        """Dispatch one statement; def and class bodies are never entered."""
+        if isinstance(node, ast.If):
+            return _meet([self.walk(node.body, set(state)), self.walk(node.orelse, set(state))])
+        if isinstance(node, ast.Match):
+            return self.match(node, state)
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            return self.loop(node, state)
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            return self.walk(node.body, state)
+        if isinstance(node, _TRY_NODES):
+            return self.try_(node, state)
+        return self.simple(node, state)
 
-def _walk_match(node: ast.Match, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
-    """No case may match, so the incoming set joins the intersection too (a wildcard is treated the same)."""
-    paths = [(case.body, _walk(case.body, set(imported), owned, found)) for case in node.cases]
-    return _join([([], set(imported)), *paths], set(imported))
+    def jump(self, node: ast.stmt, state: set[str]) -> None:
+        """raise/return/break/continue: record a loop exit or re-entry, and make what follows unreachable."""
+        if isinstance(node, (ast.Break, ast.Continue)) and self.loop_frames:
+            breaks, continues = self.loop_frames[-1]
+            (breaks if isinstance(node, ast.Break) else continues).append(set(state))
 
+    def simple(self, node: ast.stmt, state: set[str]) -> "set[str] | None":
+        """Check one non-compound statement and return the aliases still imported from the SSOT after it."""
+        if isinstance(node, (ast.Raise, ast.Return, ast.Break, ast.Continue)):
+            self.jump(node, state)
+            return None
+        bound = _rebound_names(node)
+        flagged: set[str] = set()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            flagged = {node.name} & self.owned
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and not (
+            isinstance(node.value, ast.Name) and node.value.id in state
+        ):
+            flagged = bound & self.owned
+        for name in sorted(flagged):
+            self.found.setdefault((node.lineno, name), name)
+        out = state - bound
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(_SSOT_MODULE_PREFIX):
+            out |= bound
+        return out
 
-def _walk_loop(
-    node: ast.For | ast.AsyncFor | ast.While, imported: set[str], owned: set[str], found: list[str]
-) -> set[str]:
-    """The body may run zero times: join incoming with after-body, then run orelse from that."""
-    after_body = _walk(node.body, set(imported), owned, found)
-    return _walk(node.orelse, imported & after_body, owned, found)
+    def match(self, node: ast.Match, state: set[str]) -> "set[str] | None":
+        """The no-match path joins too, unless an unguarded case is irrefutable."""
+        results = [self.walk(case.body, state - _pattern_names(case.pattern)) for case in node.cases]
+        if any(case.guard is None and _irrefutable(case.pattern) for case in node.cases):
+            return _meet(results)
+        return _meet([set(state), *results])
 
+    def loop(self, node: ast.For | ast.AsyncFor | ast.While, state: set[str]) -> "set[str] | None":
+        """Iterate the body until the head state is stable; ``else`` runs on exhaustion, never after a break."""
+        is_for = isinstance(node, (ast.For, ast.AsyncFor))
+        targets = {n.id for n in ast.walk(node.target) if isinstance(n, ast.Name)} if is_for else set()
+        head = set(state)
+        while True:
+            breaks: list[set[str]] = []
+            continues: list[set[str]] = []
+            self.loop_frames.append((breaks, continues))
+            end = self.walk(node.body, head - targets)
+            self.loop_frames.pop()
+            settled = _meet([head, end, *continues])
+            if settled == head:
+                break
+            head = settled
+        return _meet([self.walk(node.orelse, set(head)), *breaks])
 
-def _walk_try(node: ast.Try, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
-    """Handlers start from incoming ∩ after-body; orelse continues from after-body.
-
-    ``finalbody`` also runs when the body raises part-way, so it is checked from the state every path shares
-    (incoming included); the state after the statement is the normal-path join, which skips handlers that re-raise.
-    """
-    after_body = _walk(node.body, set(imported), owned, found)
-    handler_start = imported & after_body
-    handlers = [(h.body, _walk(h.body, set(handler_start), owned, found)) for h in node.handlers]
-    after_else = _walk(node.orelse, set(after_body), owned, found)
-    normal = _join([(node.orelse or node.body, after_else), *handlers], after_else)
-    _walk(node.finalbody, handler_start.intersection(after_else, *(state for _, state in handlers)), owned, found)
-    return _walk(node.finalbody, normal, owned, [])
-
-
-def _walk_stmt(node: ast.stmt, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
-    """Dispatch one statement; def and class bodies are never entered."""
-    if isinstance(node, ast.If):
-        return _walk_if(node, imported, owned, found)
-    if isinstance(node, ast.Match):
-        return _walk_match(node, imported, owned, found)
-    if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
-        return _walk_loop(node, imported, owned, found)
-    if isinstance(node, (ast.With, ast.AsyncWith)):
-        return _walk(node.body, imported, owned, found)
-    if isinstance(node, _TRY_NODES):
-        return _walk_try(node, imported, owned, found)
-    return _simple_stmt(node, imported, owned, found)
-
-
-def _walk(body: list[ast.stmt], imported: set[str], owned: set[str], found: list[str]) -> set[str]:
-    """Walk statements in order, appending shadowing definitions to *found*; return the outgoing ``imported`` set."""
-    for node in body:
-        imported = _walk_stmt(node, imported, owned, found)
-    return imported
+    def try_(self, node: ast.Try, state: set[str]) -> "set[str] | None":
+        """Handlers start from the state before ANY body statement; ``finally`` from every path's state."""
+        raised: list[set[str]] = []
+        self.raise_frames.append(raised)
+        after_body = self.walk(node.body, set(state))
+        self.raise_frames.pop()
+        handler_start = _meet(raised) or set()
+        escaped: list[set[str]] = []
+        self.raise_frames.append(escaped)
+        handlers = [self.walk(h.body, handler_start - {h.name or ""}) for h in node.handlers]
+        normal = _meet([self.walk(node.orelse, after_body), *handlers])
+        self.raise_frames.pop()
+        if not node.finalbody:
+            return normal
+        self.walk(node.finalbody, _meet([normal, handler_start, *escaped]))
+        return self.walk(node.finalbody, normal)
 
 
 def _shadowing_definitions(source: str, owned: set[str]) -> list[str]:
     """Owned names the source defines itself: an assignment whose value is not a bare name still imported from the SSOT.
 
-    Alias provenance is path-sensitive (see ``_walk``): an alias imported on only one branch, or rebound locally,
-    loses its SSOT provenance at the join.
+    Alias provenance is path-sensitive (see ``_Flow``): an alias imported on only one path, rebound locally, lost
+    on a later loop iteration, or lost before a statement that raised, loses its SSOT provenance at the join.
     """
-    found: list[str] = []
-    _walk(ast.parse(source).body, set(), owned, found)
-    return found
+    flow = _Flow(owned)
+    flow.walk(ast.parse(source).body, set())
+    return list(flow.found.values())
 
 
 def _exempt_names(path: Path) -> set[str]:
@@ -289,3 +328,24 @@ def test_contrast_loops_and_try_paths_keep_provenance_only_where_every_path_impo
     assert _shadowing_definitions(after_finally, owned) == []  # only the normal path continues past the try
     branch_exit = "if False:\n    raise SystemExit\nelse:\n    " + imp + "NUMBER_RE = _N\n"
     assert _shadowing_definitions(branch_exit, owned) == []
+
+
+def test_contrast_exhaustive_match_loop_carried_state_break_and_mid_try_raises():
+    owned = {"NUMBER_RE"}
+    imp = "from autobot_shared.ssot_constants import NUMBER_RE as _N\n"
+    exhaustive = "match 1:\n    case _:\n        " + imp + "NUMBER_RE = _N\n"
+    assert _shadowing_definitions(exhaustive, owned) == []  # the wildcard always matches: no no-match path
+    guarded = "match 1:\n    case _ if False:\n        " + imp + "NUMBER_RE = _N\n"
+    assert _shadowing_definitions(guarded, owned) == ["NUMBER_RE"]
+    carried = imp + "for _ in range(2):\n    NUMBER_RE = _N\n    _N = None\n"
+    assert _shadowing_definitions(carried, owned) == ["NUMBER_RE"]  # the second iteration assigns None
+    kept = imp + "for _ in range(2):\n    NUMBER_RE = _N\n"
+    assert _shadowing_definitions(kept, owned) == []
+    broken = imp + "for _ in [1]:\n    _N = None\n    break\nelse:\n    " + imp + "NUMBER_RE = _N\n"
+    assert _shadowing_definitions(broken, owned) == ["NUMBER_RE"]  # break skips the re-import in else
+    exhausted = imp + "for _ in [1]:\n    _N = None\nelse:\n    " + imp + "NUMBER_RE = _N\n"
+    assert _shadowing_definitions(exhausted, owned) == []
+    mid_try = imp + "try:\n    _N = None\n    int('bad')\n    " + imp + "except ValueError:\n    pass\nNUMBER_RE = _N\n"
+    assert _shadowing_definitions(mid_try, owned) == ["NUMBER_RE"]  # int() raises before the re-import
+    restored = imp + "try:\n    " + imp + "except ImportError:\n    raise\nNUMBER_RE = _N\n"
+    assert _shadowing_definitions(restored, owned) == []

@@ -93,7 +93,9 @@ async def test_volume_is_applied_to_the_worker_audio_and_the_worker_stays_first(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("volume", "peak"), [(-1.0, 0), (7.0, 10000), (float("nan"), 10000), ("loud", 10000)])
+@pytest.mark.parametrize(
+    ("volume", "peak"), [(-1.0, 0), (7.0, 10000), (float("nan"), 10000), ("loud", 10000), (10**400, 10000)]
+)
 async def test_an_out_of_range_or_unparsable_volume_is_clamped_or_ignored_never_inverted(volume, peak: int) -> None:
     system, _ = _system()
     client = MagicMock()
