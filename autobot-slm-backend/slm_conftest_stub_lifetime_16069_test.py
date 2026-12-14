@@ -221,10 +221,12 @@ class TestRegistration:
         # The registry is what the manager withdraws; a key installed without
         # being recorded is invisible to it, which is how `services` survived
         # the first version of this fix (it is built by hand, not via `_stub`).
+        # #23141: the install sites moved to testkit/slm_conftest_stubs.py; the conftest still holds the loader.
         source = (Path(__file__).parent / "conftest.py").read_text(encoding="utf-8")
+        source += (Path(__file__).parent / "testkit" / "slm_conftest_stubs.py").read_text(encoding="utf-8")
         installs = source.count("sys.modules[name] = mod") + source.count('sys.modules["services"] = _services_pkg')
         installs += source.count('sys.modules.setdefault("api"')
-        records = source.count("_LIFETIME.install(")
+        records = source.count("_LIFETIME.install(") + source.count("lifetime.install(")
 
         assert installs == 0, "a stub put in sys.modules by hand cannot be withdrawn: use _LIFETIME.install"
         assert records >= 3, "the conftest's three install sites (api, services, _stub) go through the manager"
