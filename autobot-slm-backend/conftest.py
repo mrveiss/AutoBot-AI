@@ -553,6 +553,10 @@ except Exception:  # noqa: BLE001 — any import failure means "genuinely absent
     _pm_mod.__all__ = []  # type: ignore[attr-defined]
     sys.modules.setdefault("python_multipart", _pm_mod)
 # ── user_management ───────────────────────────────────────────────────────────
+# #22630: real packages over their dirs, not MagicMocks (pytest reads `pytest_plugins` off them).
+for _m in ("user_management", "user_management.services"):
+    _LIFETIME.install(_m, sys.modules.get(_m) or types.ModuleType(_m))
+    sys.modules[_m].__path__ = [str(_SLM_ROOT.joinpath(*_m.split(".")))]
 for _m in [
     "user_management",
     "user_management.database",
@@ -576,11 +580,7 @@ for _m in [
     "user_management.services.user_service",
 ]:
     _stub(_m)
-# #22630: the stubbed parents carry a real __path__ (as `services` does), so a submodule nobody stubbed
-# (sso_secret_names) imports from disk. vault_client stays stubbed: the real one loads aiohttp and the SSOT config.
-for _m in ("user_management", "user_management.services"):
-    sys.modules[_m].__path__ = [str(_SLM_ROOT.joinpath(*_m.split(".")))]
-_vc = types.ModuleType("user_management.services.vault_client")
+_vc = types.ModuleType("user_management.services.vault_client")  # real one loads aiohttp + SSOT config (#22630)
 _vc.VaultClientError = type("VaultClientError", (Exception,), {})
 _LIFETIME.install(_vc.__name__, _vc)
 
