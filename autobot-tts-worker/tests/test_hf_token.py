@@ -12,16 +12,16 @@ state the worker reads (``HF_TOKEN``, ``TTS_MODEL_ID``) is set on the loaded nam
 import logging
 from unittest.mock import MagicMock, patch
 
-from testkit.tts_worker_template import load_template
+from testkit.tts_worker_template import load_tts_worker_template
 
 
 def _is_gated_model(model_id: str) -> bool:
-    return load_template({"_is_gated_model"})["_is_gated_model"](model_id)
+    return load_tts_worker_template({"_is_gated_model"})["_is_gated_model"](model_id)
 
 
 def _configure_hf_token(hf_token: str | None, model_id: str) -> dict:
     """Run the worker's ``_configure_hf_token`` with that token and model; returns its namespace."""
-    worker = load_template({"_configure_hf_token"})
+    worker = load_tts_worker_template({"_configure_hf_token"})
     worker.update(HF_TOKEN=hf_token, TTS_MODEL_ID=model_id)
     worker["_configure_hf_token"]()
     return worker

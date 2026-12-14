@@ -32,9 +32,8 @@ def render_template(transform: Callable[[str], str] | None = None) -> str:
     source = _TEMPLATE.read_text(encoding="utf-8")
     if transform is not None:
         source = transform(source)
-    env = jinja2.Environment(
-        undefined=jinja2.StrictUndefined, keep_trailing_newline=True
-    )  # nosec B701 -- renders Python source, not HTML; escaping would corrupt it
+    # Renders Python source, not HTML: autoescaping would corrupt it.
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)  # nosec B701
     return env.from_string(source).render(**defaults)
 
 
@@ -81,7 +80,7 @@ def _closure(tree: ast.Module, wanted: set[str], provided: set[str]) -> list[ast
     return sorted(chosen.values(), key=lambda n: n.lineno)
 
 
-def load_template(
+def load_tts_worker_template(
     names: set[str] | list[str], *, provide: dict[str, Any] | None = None, transform: Callable[[str], str] | None = None
 ) -> dict[str, Any]:
     """Execute the template's definitions of *names*; returns the namespace they were defined in.
@@ -93,7 +92,7 @@ def load_template(
     tree = ast.parse(render_template(transform))
     body = [n for n in _closure(tree, set(names), set(provided)) if not (_bound_names(n) & set(provided))]
     namespace: dict[str, Any] = {"__name__": "tts_worker_template", **provided}
-    exec(
-        compile(ast.Module(body=body, type_ignores=[]), str(_TEMPLATE), "exec"), namespace
-    )  # nosec B102 -- runs our own repo template, never untrusted input
+    code = compile(ast.Module(body=body, type_ignores=[]), str(_TEMPLATE), "exec")
+    # Runs our own repo template, never untrusted input.
+    exec(code, namespace)  # nosec B102
     return namespace

@@ -12,7 +12,7 @@ function reads.
 
 from typing import Optional
 
-from testkit.tts_worker_template import load_template
+from testkit.tts_worker_template import load_tts_worker_template
 
 
 def _compute_degraded_state(
@@ -21,7 +21,7 @@ def _compute_degraded_state(
     hf_auth_error: Optional[str] = None,
     voice_cloning_loaded: bool = True,
 ) -> tuple[bool, Optional[str]]:
-    worker = load_template({"_compute_degraded_state"})
+    worker = load_tts_worker_template({"_compute_degraded_state"})
     worker.update(
         TTS_MODEL_ID=tts_model_id,
         _hf_auth_ok=hf_auth_ok,
