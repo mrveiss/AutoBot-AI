@@ -2,6 +2,9 @@
 -c ../constraints/shared.txt  # every constrained package below is listed bare and takes its version from here (#21471)
 llama-index-core
 llama-index-llms-ollama
+llama-index-llms-openai
+llama-index-llms-anthropic
+llama-index-embeddings-openai
 llama-index-embeddings-ollama
 llama-index-vector-stores-chroma
 # llama-index-vector-stores-redis removed (#9825): no py3.14-compatible release

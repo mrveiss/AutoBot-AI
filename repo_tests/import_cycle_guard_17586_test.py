@@ -11,8 +11,9 @@ non-trivial strongly connected component that is not in ``BASELINE``.
 
 * **Shrink-only baseline.** Every cycle that was a real import-order hazard (env registry, celery
   pricing task, SLM drift router) was fixed structurally in #17586. The function-local and
-  ``TYPE_CHECKING`` workarounds are not module-level edges; they are fixed in #23096. What remains is five package-facade cycles (``pkg/__init__`` imports a child,
-  the child imports ``pkg``; the chat_workflow one is fixed by #23157), counted like any other cycle and baselined against #23095. The baseline
+  ``TYPE_CHECKING`` workarounds are not module-level edges; they are fixed in #23096. No package-facade
+  cycle (``pkg/__init__`` imports a child, the child imports ``pkg``) remains: #22670 and #23157 fixed
+  the last six, so ``BASELINE`` is empty and any new cycle fails. The baseline
   fails in BOTH directions -- a new cycle, and a stale entry -- and is keyed by the sorted member set,
   so a member change fails too.
 * **Reach.** A clean result must not mean "did not look": the population, every tree and the edge
@@ -41,43 +42,9 @@ from repo_tests._reach import declare
 
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
-_FACADE = "package facade: __init__ imports a child that imports the package; fix in #23095"
-
 #: Cycles that are not fixed yet: ``frozenset`` of repo-relative paths -> "reason, issue link".
 #: Shrink-only: delete an entry when its cycle is fixed (a stale entry fails), never add one without an issue.
-BASELINE: dict[frozenset[str], str] = {
-    frozenset(
-        {
-            "autobot-backend/code_intelligence/__init__.py",
-            "autobot-backend/code_intelligence/pattern_analysis/__init__.py",
-            "autobot-backend/code_intelligence/pattern_analysis/analyzer.py",
-        }
-    ): _FACADE,
-    frozenset(
-        {
-            "autobot-slm-backend/api/__init__.py",
-            "autobot-slm-backend/api/code_rollback.py",
-        }
-    ): _FACADE,
-    frozenset(
-        {
-            "autobot-backend/initialization/__init__.py",
-            "autobot-backend/initialization/lifespan.py",
-        }
-    ): _FACADE,
-    frozenset(
-        {
-            "autobot-backend/services/audit/__init__.py",
-            "autobot-backend/services/audit/audit.py",
-        }
-    ): _FACADE,
-    frozenset(
-        {
-            "autobot_shared/redis_management/__init__.py",
-            "autobot_shared/redis_management/connection_manager.py",
-        }
-    ): _FACADE,
-}
+BASELINE: dict[frozenset[str], str] = {}
 
 
 def _tracked_python(root: Path) -> list[str]:
@@ -132,13 +99,12 @@ def _edges(root: Path) -> list[tuple[str, str, str]]:
 
 
 #: Parsed import edges, not paths. Measured 2026-12-13: 29502 across both runtimes (an edge reached through both
-#: counts once per runtime). Pinned mid-window: floor 27500 + growth 3000 brackets the 29502 live count, since
-#: ordinary work adds edges. A collapsed sweep (parser or resolver) falls below the floor and fails.
+#: counts once per runtime). The floor is computed from the base commit (#19676); growth 3000 brackets ordinary
+#: work adding edges. A collapsed sweep (parser or resolver) falls below the base-derived floor and fails.
 EDGES_REACH = declare(
     "import-cycle-edges",
     discover=_edges,
     what="module-level file edges",
-    floor=27500,
     growth=3000,
 )
 
