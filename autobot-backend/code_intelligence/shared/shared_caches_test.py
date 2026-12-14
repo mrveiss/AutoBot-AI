@@ -287,54 +287,48 @@ class TestIntegration:
         (tmp_path / "module3.py").write_text("x = 1\n")
         return tmp_path
 
-    @pytest.mark.asyncio
-    async def test_analyze_files_with_both_caches(self, analyzer_root):
-        """Test using both caches together like an analyzer would."""
-        tmp_path = analyzer_root
+    @staticmethod
+    def _cache_counts():
+        """Current (file misses, file hits, AST misses, AST hits)."""
+        file_stats = get_file_cache_stats()
+        ast_stats = get_ast_cache_stats()
+        return (
+            file_stats["misses"],
+            file_stats["hits"],
+            ast_stats["misses"],
+            ast_stats["hits"],
+        )
 
-        # Get initial stats for relative comparison
-        initial_file_stats = get_file_cache_stats()
-        initial_ast_stats = get_ast_cache_stats()
-        initial_file_misses = initial_file_stats["misses"]
-        initial_file_hits = initial_file_stats["hits"]
-        initial_ast_misses = initial_ast_stats["misses"]
-        initial_ast_hits = initial_ast_stats["hits"]
-
-        # Simulate analyzer workflow
-        python_files = await get_python_files(tmp_path)
-        assert len(python_files) == 3
-
-        # Parse each file
+    @staticmethod
+    def _parse_files(python_files):
+        """Parse each file like an analyzer: one node-count result per parsed file."""
         results = []
         for file_path in python_files:
             tree = get_ast_safe(str(file_path))
             if tree:
-                results.append(
-                    {
-                        "file": str(file_path),
-                        "nodes": len(list(ast.walk(tree))),
-                    }
-                )
+                results.append({"file": str(file_path), "nodes": len(list(ast.walk(tree)))})
+        return results
 
-        assert len(results) == 3
+    @pytest.mark.asyncio
+    async def test_analyze_files_with_both_caches(self, analyzer_root):
+        """Test using both caches together like an analyzer would."""
+        file_misses, file_hits, ast_misses, ast_hits = self._cache_counts()
 
-        # Check both caches have stats (use relative comparisons)
-        file_stats = get_file_cache_stats()
-        ast_stats = get_ast_cache_stats()
+        python_files = await get_python_files(analyzer_root)
+        assert len(python_files) == 3
+        assert len(self._parse_files(python_files)) == 3
 
-        assert file_stats["misses"] == initial_file_misses + 1  # One file list miss
-        assert ast_stats["misses"] == initial_ast_misses + 3  # Three AST misses
+        # First pass fills the caches (relative comparisons)
+        new_file_misses, _, new_ast_misses, _ = self._cache_counts()
+        assert new_file_misses == file_misses + 1  # One file list miss
+        assert new_ast_misses == ast_misses + 3  # Three AST misses
 
         # Second pass should use cache
-        python_files2 = await get_python_files(tmp_path)
-        for file_path in python_files2:
-            get_ast_safe(str(file_path))
+        self._parse_files(await get_python_files(analyzer_root))
 
-        file_stats2 = get_file_cache_stats()
-        ast_stats2 = get_ast_cache_stats()
-
-        assert file_stats2["hits"] == initial_file_hits + 1  # One file list hit
-        assert ast_stats2["hits"] == initial_ast_hits + 3  # Three AST hits
+        _, new_file_hits, _, new_ast_hits = self._cache_counts()
+        assert new_file_hits == file_hits + 1  # One file list hit
+        assert new_ast_hits == ast_hits + 3  # Three AST hits
 
 
 def test_nothing_is_cached_for_a_file_that_fails_containment(tmp_path):

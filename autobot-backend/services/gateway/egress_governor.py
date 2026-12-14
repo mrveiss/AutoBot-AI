@@ -49,7 +49,7 @@ it:
   address — is reduced before it reaches :meth:`EgressGovernor.evaluate`
   (``whatsapp_integration._mask_phone``,
   ``notification_service._send_webhook``'s ``urlparse(url).hostname``,
-  ``notification_service._mask_email``,
+  ``egress_governor.mask_email``,
   ``integration_communication.send_webhook_message``'s
   ``urlparse(webhook_url).hostname`` for Teams). Recording it whole would
   hand PII or a credential to anyone who can read the audit trail or the
@@ -82,6 +82,7 @@ it:
 from __future__ import annotations
 
 import os
+from email.utils import getaddresses
 from typing import Awaitable, Callable, Dict
 
 from autobot_shared.env_utils import truthy
@@ -93,6 +94,36 @@ logger = get_logger(__name__)
 
 #: Operation name every egress decision is recorded under.
 EGRESS_AUDIT_OPERATION = "gateway.egress"
+
+#: Platform names for the email seams (#21867); one definition for each producer.
+EGRESS_PLATFORM_MICROSOFT365 = "microsoft365"
+EGRESS_PLATFORM_GMAIL = "gmail"
+
+#: ``error`` value of :meth:`EgressGovernor.denial_payload`; callers map it to their own refusal.
+EGRESS_DENIED_ERROR = "egress_denied"
+
+
+def mask_email(email: str) -> str:
+    """Mask a recipient address for the egress audit record and log line.
+
+    An email address is directly usable outside this system on its own — more
+    identifying than the phone number the WhatsApp seam already masks via
+    ``whatsapp_integration._mask_phone`` (channel-identity rule, #14540). The
+    local part is redacted; the domain is kept, since "which mailbox" plus "which
+    domain" is enough for an operator to locate the blocked send without a
+    plaintext address sitting in every audit row (#14573).
+
+    ``"Name <a@b>"`` display forms and comma-separated lists are parsed first; a list
+    masks its first address and appends ``+N`` for the N others.
+    """
+    # strict=False keeps the lenient pre-3.13.x parse (e.g. "@example.com" still yields an address) on the
+    # pinned 3.14 interpreter, so the masked output does not depend on the strict-parsing patch level.
+    addresses = [addr for _, addr in getaddresses([email or ""], strict=False) if "@" in addr]
+    if not addresses:
+        return "<none>"
+    local, _, domain = addresses[0].rpartition("@")
+    masked = f"{local[0]}***@{domain}" if local else f"***@{domain}"
+    return f"{masked}+{len(addresses) - 1}" if len(addresses) > 1 else masked
 
 
 def _resolve_require_approval() -> bool:
@@ -217,7 +248,7 @@ class EgressGovernor:
     @staticmethod
     def denial_payload(verdict: EgressVerdict) -> dict[str, object]:
         """The one response body for a denied transport send; ``safe_reason``, never ``reason``."""
-        return {"ok": False, "error": "egress_denied", "reason": verdict.safe_reason}
+        return {"ok": False, "error": EGRESS_DENIED_ERROR, "reason": verdict.safe_reason}
 
 
 # Shared singleton, matching ingest_governor: holds only the per-platform

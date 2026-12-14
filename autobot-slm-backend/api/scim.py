@@ -32,7 +32,9 @@ from autobot_shared.security.constant_time import secure_compare
 from autobot_shared.user_management import last_platform_admin as last_admin
 from autobot_shared.user_management.last_platform_admin import LastPlatformAdminError
 from autobot_shared.user_management.revocation_outcome import (
+    MEMBERSHIP_INCOMPLETE_MESSAGE,
     REVOCATION_INCOMPLETE_MESSAGE,
+    MembershipInvalidationIncompleteError,
     RevocationIncompleteError,
     commit_reporting_revocation,
 )
@@ -119,9 +121,11 @@ async def _commit_scim(db: AsyncSession) -> None:
     try:
         await commit_reporting_revocation(db)
     except RevocationIncompleteError as exc:
+        membership_only = isinstance(exc, MembershipInvalidationIncompleteError)
+        message = MEMBERSHIP_INCOMPLETE_MESSAGE if membership_only else REVOCATION_INCOMPLETE_MESSAGE
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=scim_error(REVOCATION_INCOMPLETE_MESSAGE, None, 503),
+            detail=scim_error(message, None, 503),
         ) from exc
 
 
@@ -361,7 +365,8 @@ async def _apply_active_flag(user: User, active: bool, user_svc: UserService) ->
     if not active:
         # Also for an inactive user: a repeat of a request whose marker write failed must queue it again (#20443).
         await user_svc.deactivate_user(user.id)  # the last-admin guard already ran, see _refuse_before_changes
-    elif active and not user.is_active:
+    else:
+        # Also for an active user: a repeat of a reactivation whose epoch bump failed must queue it again (#20443).
         await user_svc.activate_user(user.id)
 
 

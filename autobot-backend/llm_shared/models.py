@@ -20,6 +20,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from constants.model_constants import ModelConfig, ModelConstants
 from constants.network_constants import NetworkConstants
 
+from .admission import AdmissionPriority
 from .types import LLMType, ProviderType
 
 
@@ -177,6 +178,9 @@ class LLMRequest:
     # None keeps the bare-JSON behaviour (`json_object` where a provider has
     # it); a schema here is propagated by every provider that accepts one.
     json_schema: Dict[str, Any] | None = None
+    # #21917: admission class. Callers that set nothing stay INTERACTIVE, which is
+    # exactly today's behaviour; background jobs set AdmissionPriority.BACKGROUND.
+    priority: AdmissionPriority = AdmissionPriority.INTERACTIVE
 
 
 __all__ = [
