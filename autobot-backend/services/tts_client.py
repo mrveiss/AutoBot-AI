@@ -18,6 +18,7 @@ Usage:
 
 import asyncio
 import io
+import json
 import time
 import wave
 from collections.abc import AsyncIterator
@@ -255,6 +256,18 @@ def raise_for_worker_status(status: int, body: str) -> None:
     raise error(f"TTS worker error {status}: {body}")
 
 
+def _is_unsupported_audio(body: str) -> bool:
+    """Whether a worker 422 carries the stable undecodable-reference code, not some other 422 (#18477)."""
+    # Function-local: the media package import chain is not inert (see api/voice.py _whisper_sync).
+    from media.audio.reference_wav import UNSUPPORTED_AUDIO_CODE  # noqa: PLC0415
+
+    try:
+        detail = json.loads(body).get("detail")
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(detail, dict) and detail.get("code") == UNSUPPORTED_AUDIO_CODE
+
+
 async def _error_body(resp: aiohttp.ClientResponse) -> str:
     """Read a worker error body without losing the status classification.
 
@@ -482,7 +495,7 @@ class TTSClient:
         ) as resp:
             if resp.status != 200:
                 body = await _error_body(resp)
-                if resp.status == 422:
+                if resp.status == 422 and _is_unsupported_audio(body):
                     raise TTSReferenceAudioRejected(f"Voice create rejected the reference audio: {body}")
                 raise RuntimeError(f"Voice create error {resp.status}: {body}")
             return await resp.json()
