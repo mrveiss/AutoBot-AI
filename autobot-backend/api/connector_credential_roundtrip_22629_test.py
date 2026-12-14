@@ -148,6 +148,7 @@ def test_the_git_connectors_declare_token_as_their_legacy_alias(connector_type):
 
 #: Reads each connector must be seen making: if the scanner stops reaching them, the guard is blind.
 _MUST_SEE = {
+    "audio": {"sources", "whisper_model"},  # loaded by the registry, never by test order (#22629)
     "jira": {"project_keys", "password"},
     "confluence": {"space_keys", "password"},
     "external_adapter": {"source_config", "state_key"},
