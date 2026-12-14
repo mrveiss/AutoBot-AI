@@ -2,64 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Registry for AUTOBOT_* env vars: type-safe access; ``check_env_var_registry`` requires each one. Closes GH#7081.
 
-New vars go in an ``env_registry_<component>.py`` sibling imported below (#14236, #18391); this file is at its limit."""
+New vars go in an ``env_registry_<component>.py`` sibling imported above (#14236, #18391); this file is at its limit."""
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
 from typing import Any
 
 from autobot_shared import deployment_profile as _profile  # #19315: env/mode defaults live there
-
-
-@dataclass(frozen=True)
-class EnvVarSpec:
-    """Specification for a single AUTOBOT_* environment variable."""
-
-    name: str  # e.g. "AUTOBOT_REDIS_HOST"
-    type: type  # int, float, str, bool
-    default: Any  # default value when not set
-    description: str  # human-readable description
-    component: str  # "redis", "auth", "otel", etc.
-    range: tuple | None = None  # (min, max) for numeric vars
-    deprecated_since: str | None = None
-    replaces: list = field(default_factory=list)
-
-
-REGISTRY: dict[str, EnvVarSpec] = {}
-
-
-def register_env_var(spec: EnvVarSpec) -> None:
-    """Add a spec to the global registry."""
-    REGISTRY[spec.name] = spec
-
-
-def env(name: str, default: Any = None) -> Any:
-    """Type-safe env var accessor; KeyError if *name* is unregistered (intentional); enforces ``range``."""
-    spec = REGISTRY.get(name)
-    if spec is None:
-        raise KeyError(f"Unregistered env var: {name}. " f"Add it to autobot_shared/env_registry.py before use.")
-    raw, fallback = os.getenv(name), spec.default if default is None else default
-    if raw is None:
-        return fallback
-    try:
-        value = raw.lower() in ("1", "true", "yes", "on") if spec.type is bool else spec.type(raw)
-    except (ValueError, TypeError):
-        return fallback
-    from autobot_shared.env_utils import within_range  # lazy: import block untouched (#20722)
-
-    return value if within_range(name, value, spec.range) else fallback
-
-
-from autobot_shared import env_registry_agent_runtime  # noqa: E402,F401
-from autobot_shared import env_registry_ai_stack  # noqa: E402,F401
-from autobot_shared import env_registry_backend  # noqa: E402,F401
-from autobot_shared import env_registry_backend_services  # noqa: E402,F401
-from autobot_shared import env_registry_host_binding  # noqa: E402,F401
-from autobot_shared import env_registry_knowledge  # noqa: E402,F401
-from autobot_shared import env_registry_llm_fallback  # noqa: E402,F401
-from autobot_shared import (  # noqa: E402,F401
+from autobot_shared import env_registry_agent_runtime  # noqa: F401
+from autobot_shared import env_registry_ai_stack  # noqa: F401
+from autobot_shared import env_registry_backend  # noqa: F401
+from autobot_shared import env_registry_backend_services  # noqa: F401
+from autobot_shared import env_registry_host_binding  # noqa: F401
+from autobot_shared import env_registry_knowledge  # noqa: F401
+from autobot_shared import env_registry_llm_fallback  # noqa: F401
+from autobot_shared import (  # noqa: F401
     env_registry_admin_files,
     env_registry_agent_tools,
     env_registry_ai,
@@ -82,6 +40,7 @@ from autobot_shared import (  # noqa: E402,F401
     env_registry_postgres,
     env_registry_rag,
     env_registry_rate_limit,
+    env_registry_restart,
     env_registry_security,
     env_registry_self_model,
     env_registry_slm,
@@ -96,6 +55,25 @@ from autobot_shared import (  # noqa: E402,F401
     env_registry_voice,
     env_registry_worker_loop,
 )
+from autobot_shared.env_registry_core import REGISTRY, EnvVarSpec, register_env_var
+
+
+def env(name: str, default: Any = None) -> Any:
+    """Type-safe env var accessor; KeyError if *name* is unregistered (intentional); enforces ``range``."""
+    spec = REGISTRY.get(name)
+    if spec is None:
+        raise KeyError(f"Unregistered env var: {name}. " f"Add it to autobot_shared/env_registry.py before use.")
+    raw, fallback = os.getenv(name), spec.default if default is None else default
+    if raw is None:
+        return fallback
+    try:
+        value = raw.lower() in ("1", "true", "yes", "on") if spec.type is bool else spec.type(raw)
+    except (ValueError, TypeError):
+        return fallback
+    from autobot_shared.env_utils import within_range  # lazy: import block untouched (#20722)
+
+    return value if within_range(name, value, spec.range) else fallback
+
 
 # --- events (#14817, #14818) -------------------------------------------------
 register_env_var(
@@ -437,8 +415,7 @@ register_env_var(
     )
 )
 
-# --- tls, network: env_registry_tls.py (#18765; one line to make room for the mesh sibling import) ---
-# --- voice / speech-to-text: env_registry_voice.py (#22280) ---
+# --- tls, network: env_registry_tls.py (#18765); voice / speech-to-text: env_registry_voice.py (#22280) ---
 
 # --- provider OAuth / device-code flow (#14223) ------------------------------
 

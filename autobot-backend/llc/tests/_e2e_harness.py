@@ -40,6 +40,7 @@ Responsibilities:
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from typing import List
 
 import sqlalchemy as sa
@@ -73,12 +74,12 @@ def _uuid_sqlite(type_, compiler, **kw):  # noqa: ANN001, ANN202
 # LLC models touched by the loop (work item, budget, heartbeat run, review
 # gate, goal/work-product/relation/comment that work_item relationships need).
 import llc.models.company  # noqa: E402,F401
-import llc.models.goal  # noqa: E402,F401  (work_item FK target)
 from llc.models.activity import LLCActivityLog  # noqa: E402
 from llc.models.budget import LLCAgentBudget  # noqa: E402
 from llc.models.company_ceo import LLCCompanyCEO  # noqa: E402
 from llc.models.company_os_cost import CompanyOsCostEvent  # noqa: E402
 from llc.models.contact import LLCContact  # noqa: E402
+from llc.models.enums import MembershipRole  # noqa: E402
 from llc.models.goal import LLCGoal  # noqa: E402
 from llc.models.heartbeat_run import LLCHeartbeatRun  # noqa: E402
 from llc.models.label import LLCLabel, LLCWorkItemLabel  # noqa: E402
@@ -194,9 +195,7 @@ def _clientside_timestamps(table) -> None:  # noqa: ANN001
     mapping.
     """
 
-    def _now() -> "datetime":  # noqa: F821
-        from datetime import datetime, timezone
-
+    def _now() -> datetime:
         return datetime.now(timezone.utc)
 
     for name in ("created_at", "updated_at", "occurred_at"):  # occurred_at: the append-only activity log (#20101)
@@ -280,3 +279,28 @@ async def seed_project(session, company_id) -> str:  # noqa: ANN001
     session.add(LLCProject(id=project_id, company_id=uuid.UUID(str(company_id)), name="Project"))
     await session.flush()
     return str(project_id)
+
+
+async def grant_admin(session_factory, company_id: uuid.UUID, user_id: uuid.UUID) -> None:  # noqa: ANN001
+    """Make *user_id* an admin member of *company_id* (idempotent).
+
+    The one home of the helper eight role/tool/process test files each copied (#22157).
+    """
+    async with session_factory() as session:
+        existing = await session.execute(
+            sa.select(LLCCompanyMembership.id).where(
+                LLCCompanyMembership.company_id == company_id,
+                LLCCompanyMembership.user_id == user_id,
+            )
+        )
+        if existing.scalar_one_or_none() is not None:
+            return
+        session.add(
+            LLCCompanyMembership(
+                id=uuid.uuid4(),
+                company_id=company_id,
+                user_id=user_id,
+                role=MembershipRole.ADMIN.value,
+            )
+        )
+        await session.commit()

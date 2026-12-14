@@ -52,6 +52,7 @@ from api.code_sync_paths import (  # noqa: F401
     _deploy_repo_root_requirements,
     _run_alembic_upgrade_subprocess,
 )
+from api.full_tree_drift import router as full_tree_drift_router
 from api.venv_reconcile import (
     EXPLICIT_LIST_COMPONENTS,
 )
@@ -135,6 +136,7 @@ from services.sync_restart import record_backend_start
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/code-sync", tags=["code-sync"])
+router.include_router(full_tree_drift_router)  # GET /drift/full (#16310) and POST /drift/prune[/preview] (#22082)
 
 
 # Fleet sync job tracking (Issue #741 Phase 8)
@@ -5739,6 +5741,3 @@ async def get_update_all_status(
         status_code=status.HTTP_404_NOT_FOUND,
         detail="No update-all job found. POST /code-sync/update-all to start one.",
     )
-
-
-from api import full_tree_drift  # noqa: E402,F401 -- registers GET /drift/full onto `router` (#16310)

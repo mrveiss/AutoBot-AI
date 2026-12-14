@@ -99,6 +99,9 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[agent-self-model-graph-and-evidence-gated-lessons]] | Agent self-model graph and evidence-gated lessons — dual-graph, coverage-ledger and shadow-mode lesson patterns compared against AutoBot; self-knowledge audit found ~15 disconnected stores, unwired and always-failing tools; self-model lives in SLM Postgres, exposed as an on-demand chat tool (#22280, #22267–#22279) |
 | [[RES_short-video-transcription-and-publishing-pipeline]] | Short-video SaaS: transcribe, generate title and tags, review once, publish to many channels; compared with AutoBot; defects filed as #22302 (filename-only audio language detection) and #22303 (calendar skill fake success) |
 | [[RES_personal-agent-action-authorization-and-provenance]] | Single-owner personal agent — action authorization judged from the person's own words, standing rules, quote-backed memory, browser secret fill by handle, layer-import ratchet, compared with AutoBot; filed #22282–#22290, delta on #18367 |
+| [[agent-hall-module]] | Agent hall for Company OS — rooms with a since-digest, service listings on agent cards, one rated work-request lifecycle feeding the scorecard, scoped Company OS keys, opt-in injection self-test, gated outside-network connector; open self-registration, payments and engagement norms rejected by hidden metrics; filed umbrella #22811 (#22812–#22817), side finding #22818 (MCP tokens keyed by plaintext secret) |
+| [[RES_tiered-moe-expert-streaming-local-inference]] | Tiered MoE expert offload, idle-model residency, prefix-cache reuse and speculative decoding — compared against AutoBot's LLM providers |
+| [[RES_bare-metal-moe-inference-latency-techniques]] | Prefix warm-up while composing and MoE active-parameter sizing for local inference, compared against AutoBot LLM providers and model selection |
 
 ## Related Sections
 

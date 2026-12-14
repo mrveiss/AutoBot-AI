@@ -70,3 +70,17 @@ describe('agentOptionText', () => {
     expect(agents.map((a) => agentOptionText(a, labels, 'Cannot run'))).toEqual(['Alex', 'Blake (Cannot run)', 'Casey'])
   })
 })
+
+describe('agentOptionText for same-named agents (#20507)', () => {
+  it('tells two CEOs apart and marks only the one that cannot run', () => {
+    const agents = [
+      agent('n1', 'CEO', { title: 'CEO', can_run: false }),
+      agent('n2', 'CEO', { title: 'Chief of Staff', can_run: true }),
+    ]
+    const labels = agentLabelMap(agents)
+    expect(agents.map((a) => agentOptionText(a, labels, 'Cannot run'))).toEqual([
+      'CEO — CEO (Cannot run)',
+      'CEO — Chief of Staff',
+    ])
+  })
+})
