@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """AUTOBOT_* variables for the AI Stack client timeouts (#22141)."""
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
