@@ -30,7 +30,7 @@ export type ScanStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipp
 export interface ScanDefinition {
   id: string
   label: string
-  run: () => Promise<void>
+  run: () => Promise<unknown>
   skip?: () => boolean
 }
 

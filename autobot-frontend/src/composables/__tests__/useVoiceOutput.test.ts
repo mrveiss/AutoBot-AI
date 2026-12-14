@@ -169,7 +169,6 @@ describe('useVoiceOutput — concurrent voice checks (#11802)', () => {
     expect(mockShowToast).not.toHaveBeenCalled()
   })
 })
-})
 
 
 // #12502: when the TTS WebSocket is unavailable, speakStreaming() falls back to

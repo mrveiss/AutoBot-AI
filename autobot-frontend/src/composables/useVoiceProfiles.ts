@@ -67,7 +67,12 @@ const voicesEndpoint = useFetchEndpoint<VoicesRaw, VoiceProfile[]>({
   path: '/api/voice/voices',
   label: 'fetchVoices',
   pickData: (raw) => {
-    const list = Array.isArray(raw) ? (raw as unknown as VoiceProfile[]) : (raw.voices ?? null)
+    const list = Array.isArray(raw) ? (raw as unknown as VoiceProfile[]) : raw.voices
+    // A 200 without a voice list is a malformed answer, not a zero-voice
+    // deployment: fail it so the caller sees a failed outcome (#11802).
+    if (!Array.isArray(list)) {
+      throw new Error('fetchVoices returned no voices list')
+    }
     return list
   },
   onSuccess: (data) => {

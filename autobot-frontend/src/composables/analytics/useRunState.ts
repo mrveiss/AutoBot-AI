@@ -145,7 +145,9 @@ export function useRunState(withSourceId: (url: string) => string, currentSource
     { withSourceId },
   )
 
-  const loadRunState = () => endpoint.load(undefined, currentSource())
+  const loadRunState = async (): Promise<void> => {
+    await endpoint.load(undefined, currentSource())
+  }
   watch(currentSource, () => {
     run.value = null
     readFailed.value = false

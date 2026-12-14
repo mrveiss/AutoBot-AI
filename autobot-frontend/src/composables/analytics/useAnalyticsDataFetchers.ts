@@ -547,7 +547,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
 
   const runScans = async (
     useFullScans: boolean,
-    extraScans: Array<{ id: string; label: string; run: () => Promise<void> }>,
+    extraScans: Array<{ id: string; label: string; run: () => Promise<unknown> }>,
     failLogPrefix: string,
   ) => {
     try {
@@ -571,11 +571,11 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   }
 
   const loadCachedAnalyticsData = (
-    extraScans: Array<{ id: string; label: string; run: () => Promise<void> }>,
+    extraScans: Array<{ id: string; label: string; run: () => Promise<unknown> }>,
   ) => runScans(false, extraScans, 'Failed to load cached analytics data:')
 
   const runAllAnalysisScans = (
-    extraScans: Array<{ id: string; label: string; run: () => Promise<void> }>,
+    extraScans: Array<{ id: string; label: string; run: () => Promise<unknown> }>,
   ) => runScans(true, extraScans, 'Failed to load codebase analytics data:')
 
   // --- Navigation helpers ---

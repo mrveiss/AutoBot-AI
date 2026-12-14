@@ -50,6 +50,7 @@ vi.mock('@/utils/debugUtils', () => ({
 }))
 
 import { useVoiceOutput } from '../useVoiceOutput'
+import { useVoiceProfiles } from '../useVoiceProfiles'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 
 const mockFetch = fetchWithAuth as unknown as ReturnType<typeof vi.fn>
@@ -61,6 +62,8 @@ describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     _clock += 60_000
+    // voices is a module-level singleton shared by every test in this file.
+    useVoiceProfiles().voices.value = []
     vi.spyOn(Date, 'now').mockImplementation(() => _clock)
   })
 
@@ -86,8 +89,10 @@ describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
       Object.assign(new Error('aborted'), { name: 'AbortError' }),
     )
 
+    const outcome = await useVoiceProfiles().fetchVoices()
     await useVoiceOutput().speak('hello', true)
 
+    expect(outcome).toMatchObject({ ok: false, aborted: true })
     expect(mockShowToast).not.toHaveBeenCalled()
   })
 
@@ -105,5 +110,54 @@ describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
       expect.stringContaining('Text-to-speech is not available'),
       'warning',
     )
+  })
+
+  it('stays quiet and reports a failed outcome when a 200 lacks a voices list', async () => {
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
+
+    const outcome = await useVoiceProfiles().fetchVoices()
+    await useVoiceOutput().speak('hello', true)
+
+    expect(outcome).toMatchObject({ ok: false, aborted: false })
+    expect(mockShowToast).not.toHaveBeenCalled()
+  })
+
+  it('stays quiet when the voice check is superseded by a newer fetch', async () => {
+    mockFetch.mockImplementationOnce(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () =>
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+          )
+        }),
+    )
+    mockFetch.mockImplementation(async (url: string) =>
+      url.endsWith('/api/voice/voices')
+        ? { ok: true, status: 200, json: async () => ({ voices: [{ id: 'v1' }] }) }
+        : { ok: false, status: 500 },
+    )
+
+    const speaking = useVoiceOutput().speak('hello', true)
+    await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1))
+    const newer = await useVoiceProfiles().fetchVoices()
+    await speaking
+
+    expect(newer).toEqual({ ok: true })
+    expect(mockShowToast).not.toHaveBeenCalled()
+  })
+
+  it('stays quiet after a failure, then a successful retry with voices', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 503 })
+    await useVoiceOutput().speak('first', true)
+
+    mockFetch.mockImplementation(async (url: string) =>
+      url.endsWith('/api/voice/voices')
+        ? { ok: true, status: 200, json: async () => ({ voices: [{ id: 'v1' }] }) }
+        : { ok: false, status: 500 },
+    )
+    await useVoiceOutput().speak('second', true)
+
+    expect(useVoiceProfiles().voices.value).toHaveLength(1)
+    expect(mockShowToast).not.toHaveBeenCalled()
   })
 })

@@ -48,7 +48,7 @@ export interface UseDashboardLoadersDeps {
   /** Helper that appends ?source_id= to a URL. */
   withSourceId: (url: string) => string
   /** Additional refresh callbacks to run during refreshAllMetrics. */
-  additionalRefreshCallbacks: () => Promise<void>[]
+  additionalRefreshCallbacks: () => Promise<unknown>[]
 }
 
 export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
