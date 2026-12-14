@@ -42,11 +42,19 @@ class IntegrationConfig(BaseModel):
     provider: str = Field(..., description="Provider identifier")
     enabled: bool = Field(True, description="Whether integration is active")
     base_url: str | None = Field(None, description="Base URL for the service")
-    api_key: str | None = Field(None, description="API key (stored encrypted)")
-    api_secret: str | None = Field(None, description="API secret (stored encrypted)")
-    token: str | None = Field(None, description="Auth token (stored encrypted)")
+    api_key: str | None = Field(
+        None, description="API key (plaintext per-call value; this model neither encrypts nor stores it)"
+    )
+    api_secret: str | None = Field(
+        None, description="API secret (plaintext per-call value; this model neither encrypts nor stores it)"
+    )
+    token: str | None = Field(
+        None, description="Auth token (plaintext per-call value; this model neither encrypts nor stores it)"
+    )
     username: str | None = Field(None, description="Username for basic auth")
-    password: str | None = Field(None, description="Password (stored encrypted)")
+    password: str | None = Field(
+        None, description="Password (plaintext per-call value; this model neither encrypts nor stores it)"
+    )
     extra: Dict[str, Any] = Field(default_factory=dict, description="Provider-specific config")
 
 
