@@ -135,3 +135,15 @@ async def test_validate_git_url_scp_public(monkeypatch):
 
     monkeypatch.setattr(_us, "resolve_safe_ip_async", _good_resolve)
     await _validate_git_url("git@github.com:user/repo.git")  # must not raise
+
+
+def test_external_importer_clone_args_are_hardened():
+    """#19080: the shared hardened clone args, no submodule recursion."""
+    from skills.external_importer import _clone_args
+
+    args = _clone_args("main", "https://example.invalid/r.git", "/d")
+    assert "--no-recurse-submodules" in args
+    assert not [a for a in args if a.startswith("--recurse-submodules")]
+    for cfg in ("protocol.file.allow=never", "protocol.ext.allow=never", "submodule.recurse=false"):
+        assert args[args.index(cfg) - 1] == "-c"
+    assert args[-5:] == ["--branch", "main", "--", "https://example.invalid/r.git", "/d"]
