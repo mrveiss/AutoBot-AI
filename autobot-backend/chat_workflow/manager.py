@@ -3245,7 +3245,8 @@ before summarizing.
         Returns:
             Dictionary with LLM parameters. Issue #620.
         """
-        self._register_user_message_in_history(session, message)
+        self._register_user_message_in_history(session, message)  # before the first await: concurrent turns (#22450)
+        lightweight_mode = await decide_lightweight_mode([{"role": "user", "content": message}])  # MVA-1992, GH#9050
 
         use_knowledge = context.get("use_knowledge", True) if context else True
         # Issue #1325: Extract language from context for system prompt
@@ -3264,8 +3265,6 @@ before summarizing.
             # later messages in this conversation inherit the choice.
             if context.get("model"):
                 session.metadata["model_override"] = str(context["model"])
-
-        lightweight_mode = decide_lightweight_mode([{"role": "user", "content": message}])  # MVA-1992, GH#9050
 
         llm_params = await self._prepare_llm_request_params(
             session, message, use_knowledge=use_knowledge, language=language, lightweight_mode=lightweight_mode

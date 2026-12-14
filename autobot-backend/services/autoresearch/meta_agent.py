@@ -36,6 +36,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.testfile_names import is_test_filename
+from llm_shared.response_failure import response_failed
 
 from .config import AutoResearchConfig
 
@@ -222,6 +223,8 @@ class MetaAgent:
             max_tokens=4000,
             model=self.config.meta_agent_llm_model,
         )
+        if response_failed(response, what="MetaAgent"):
+            raise RuntimeError("MetaAgent: LLM call returned an error response")
         return response.content.strip()
 
     @staticmethod

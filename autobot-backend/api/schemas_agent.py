@@ -1006,7 +1006,7 @@ class DevelopmentAnalysisData(AgentTaskData):
     """data payload for POST /agent/development/analyze."""
 
     analysis_type: str
-    target_path: str
+    target_path: str | None = None
     include_performance: bool
     include_optimization: bool
     result: DevelopmentAnalysisResult | None = None

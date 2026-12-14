@@ -13,13 +13,14 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from llc.models.enums import MembershipRole
 from llc.models.goal import GoalLevel, LLCGoal
-from llc.models.membership import LLCCompanyMembership
 from llc.models.role_assignment import LLCRoleAssignment
-from llc.services.authz import NotAuthorisedError, require_company_admin
+from llc.services.authz import NotAuthorisedError, membership_role, require_company_admin
 from llc.services.goal import GoalService
 
 from .errors import CompanyOsConflict, CompanyOsNotFound
+from .plan_map import trim_policies_to_sub_steps
 from .plan_types import (
     CompanyWorkflowPlan,
     Direction,
@@ -43,12 +44,8 @@ def find_step(plan: CompanyWorkflowPlan, step_key: str) -> Step:
 async def _holds_lane_role(
     session: AsyncSession, company_id: uuid.UUID, user_id: uuid.UUID, role_id: uuid.UUID
 ) -> bool:
-    member = await session.execute(
-        select(LLCCompanyMembership.id).where(
-            LLCCompanyMembership.company_id == company_id, LLCCompanyMembership.user_id == user_id
-        )
-    )
-    if member.scalar_one_or_none() is None:
+    role = await membership_role(session, company_id, user_id, for_update=False)
+    if role is None or role == MembershipRole.GUEST.value:  # guests read only (#19995)
         return False
     held = await session.execute(
         select(LLCRoleAssignment.id).where(
@@ -117,6 +114,21 @@ async def _goal_for(
     return goal.id
 
 
+def _drop_moved_breakdown(plan: CompanyWorkflowPlan, new_step_key: str) -> None:
+    """Moving the One Number takes the old step's sub-steps with it, and what pointed at them (#19995)."""
+    if plan.one_number is None or plan.one_number.step_key == new_step_key:
+        return
+    old = plan.one_number.step_key
+    plan.sub_steps = [s for s in plan.sub_steps if s.step_key != old]
+    kept = {s.key for s in plan.sub_steps}
+    plan.edge_cases = [
+        c.model_copy(update={"sub_step_key": None}) if c.sub_step_key and c.sub_step_key not in kept else c
+        for c in plan.edge_cases
+    ]
+    trim_policies_to_sub_steps(plan)
+    # The By Hand acknowledgement covers the breakdown it was given for; save_plan(clears_approval=True) clears it.
+
+
 async def set_one_number(
     session: AsyncSession,
     company_id: uuid.UUID,
@@ -136,6 +148,7 @@ async def set_one_number(
     """The owner's explicit pick; ``target_value`` stays ``None`` unless given (FR-3.2)."""
     find_step(plan, step_key)
     linked = await _goal_for(session, company_id, plan, title, goal_id)
+    _drop_moved_breakdown(plan, step_key)
     plan.one_number = OneNumber(
         title=title,
         step_key=step_key,
