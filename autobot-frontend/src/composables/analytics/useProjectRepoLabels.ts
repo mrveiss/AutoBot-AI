@@ -1,0 +1,49 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+
+/**
+ * The Company OS project label of each code source (GH#11129), for the codebase analytics page.
+ *
+ * `/api/llc/projects/with-repos` needs org context, and this page is not a Company OS surface, so it carries no
+ * implicit company header (#23167): the selected company is named explicitly, and nothing is requested without one.
+ */
+import { computed, ref, type Ref } from 'vue'
+import { useApiClient } from '@/plugins/api'
+import { getSelectedCompanyId, orgScope } from '@/utils/orgContext'
+import { createLogger } from '@/utils/debugUtils'
+
+const logger = createLogger('useProjectRepoLabels')
+
+interface ProjectWithRepo {
+  id: string
+  name: string
+  code_source_id: string | null
+}
+
+export function useProjectRepoLabels(selectedSource: Ref<{ id: string } | null | undefined>) {
+  const api = useApiClient()
+  const codeSourceProjectMap = ref<Record<string, string>>({})
+
+  async function loadProjectRepoMap(): Promise<void> {
+    const companyId = getSelectedCompanyId()
+    if (!companyId) return
+    try {
+      const items = await api.get<ProjectWithRepo[]>('/api/llc/projects/with-repos', orgScope(companyId))
+      const map: Record<string, string> = {}
+      for (const item of items) {
+        if (item.code_source_id) map[item.code_source_id] = item.name
+      }
+      codeSourceProjectMap.value = map
+    } catch (err) {
+      logger.warn('Failed to load project repo map', err)
+    }
+  }
+
+  const selectedSourceProject = computed(() =>
+    selectedSource.value ? (codeSourceProjectMap.value[selectedSource.value.id] ?? null) : null,
+  )
+
+  return { codeSourceProjectMap, selectedSourceProject, loadProjectRepoMap }
+}
