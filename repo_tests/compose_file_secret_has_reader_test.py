@@ -33,7 +33,9 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = repo_root()
 _FILE_VAR = re.compile(r"^[A-Z][A-Z0-9_]*_FILE$")
-_READER_PATTERNS = ("*.py", "*.sh")
+#: Suffixes, not globs: a literal ``"*.sh"`` here would be read by ``glob_declared_reads_15900_test`` as a root-relative
+#: declaration; the per-root patterns are built below and the filter covers them by ``<root>/**/*.sh`` (#19368).
+_READER_SUFFIXES = (".py", ".sh")
 #: Service code, where a ``*_FILE`` variable a container is given gets read. A reader outside these is not
 #: credited, so narrowing can only add orphans, never hide one.
 _READER_ROOTS = (
@@ -64,51 +66,91 @@ def file_vars(compose: Mapping) -> set[str]:
     return found
 
 
-def _docstring_lines(tree: ast.AST) -> set[int]:
-    """1-based line numbers covered by a module, class or function docstring in *tree*."""
-    lines: set[int] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+def _without_single_quoted(text: str) -> str:
+    """*text* with every shell single-quoted span blanked: ``'${X}'`` is literal text, never an expansion."""
+    out: list[str] = []
+    quote = ""
+    escaped = False
+    for ch in text:
+        if quote == "'":
+            if ch == "'":
+                quote = ""
+            elif ch == "\n":
+                out.append(ch)
             continue
-        first = node.body[0] if node.body else None
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
-            lines.update(range(first.lineno, (first.end_lineno or first.lineno) + 1))
-    return lines
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif quote == '"':
+            quote = "" if ch == '"' else quote
+        elif ch in "'\"":
+            quote = ch
+            if ch == "'":
+                continue
+        out.append(ch)
+    return "".join(out)
 
 
-def _code_text(path: str, text: str) -> str:
-    """*text* without comments (whole-line and trailing) and, for ``.py``, without docstrings.
+def _shell_reads(name: str, text: str) -> bool:
+    """Whether shell *text* expands ``$name`` / ``${name...}`` outside a comment and outside single quotes."""
+    code = "\n".join(line.text for line in code_lines(text, name="x.sh", strip_trailing=True))
+    return re.search(rf"\$\{{?{re.escape(name)}\b", _without_single_quoted(code)) is not None
 
-    Reuses ``tools.lint._comment_syntax.code_lines`` (#17941) for the comments; docstrings are found with ``ast``.
-    """
+
+def _is_environ(node: ast.expr) -> bool:
+    return (isinstance(node, ast.Name) and node.id == "environ") or (
+        isinstance(node, ast.Attribute) and node.attr == "environ"
+    )
+
+
+def _is_name(node: ast.expr | None, name: str) -> bool:
+    return isinstance(node, ast.Constant) and node.value == name
+
+
+def _call_reads(node: ast.Call, name: str) -> bool:
+    """A ``getenv`` / ``environ.get`` / ``read_secret_file`` call whose FIRST argument is *name*, or an ``*alias=`` keyword."""
+    func = node.func
+    called = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+    environ_get = called == "get" and isinstance(func, ast.Attribute) and _is_environ(func.value)
+    if (called in ("getenv", "read_secret_file") or environ_get) and node.args and _is_name(node.args[0], name):
+        return True
+    return any(kw.arg and kw.arg.endswith("alias") and _is_name(kw.value, name) for kw in node.keywords)
+
+
+def _python_reads(name: str, text: str) -> bool:
+    """Whether Python *text* really reads *name*: an access in the syntax tree, never a string, comment or docstring."""
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _call_reads(node, name):
+            return True
+        if isinstance(node, ast.Subscript) and _is_environ(node.value) and _is_name(node.slice, name):
+            return True
+    return False
+
+
+def _reads(name: str, path: str, text: str) -> bool:
     if path.endswith(".py"):
         try:
-            doc = _docstring_lines(ast.parse(text))
+            return _python_reads(name, text)
         except SyntaxError:
-            doc = set()
-        text = "\n".join("" if n in doc else line for n, line in enumerate(text.splitlines(), 1))
-    return "\n".join(line.text for line in code_lines(text, name=path, strip_trailing=True))
+            return False
+    return _shell_reads(name, text)
 
 
 def readers(name: str, sources: Mapping[str, str]) -> list[str]:
     """The paths in *sources* (path -> text) that READ *name*: an env access, a field alias, a shell expansion.
 
     The name must be the ACCESSED key (first argument or subscript), so a default value equal to it does not count.
-    A comment, a docstring or a registry entry is not a reader.
+    A comment, a docstring, a string literal holding code, a single-quoted shell expansion or a registry entry is not
+    a reader: Python is read through ``ast``, shell with comments and single-quoted spans removed.
     """
-    n = re.escape(name)
-    access = r"(?:getenv\(|environ\.get\(|environ\[|alias\s*=\s*|read_secret_file\()\s*"
-    pattern = re.compile(rf"{access}[\"']{n}[\"']|\$\{{?{n}\b")
-    return [
-        path
-        for path, text in sources.items()
-        if not _NOT_READERS.search(path) and pattern.search(_code_text(path, text))
-    ]
+    return [path for path, text in sources.items() if not _NOT_READERS.search(path) and _reads(name, path, text)]
 
 
 def _reader_paths(root: Path) -> list[str]:
     """Non-test ``.py``/``.sh`` files under ``_READER_ROOTS``; ``[]`` on an empty tree, so the floor fires."""
-    patterns = [f"{top}/{pattern}" for top in _READER_ROOTS for pattern in _READER_PATTERNS]
+    patterns = [f"{top}/*{suffix}" for top in _READER_ROOTS for suffix in _READER_SUFFIXES]
     try:
         paths = tracked_paths(root, *patterns)
     except EmptyEnumeration:
@@ -223,3 +265,14 @@ def test_control_a_commented_access_is_not_a_reader():
     assert readers("ORPHAN_FILE", {"a.py": 'x = 1  # os.getenv("ORPHAN_FILE")'}) == []
     assert readers("ORPHAN_FILE", {"a.py": '"""Reads os.getenv("ORPHAN_FILE")."""\nx = 1'}) == []
     assert readers("ORPHAN_FILE", {"a.py": 'x = os.getenv("ORPHAN_FILE")  # real'}) == ["a.py"]
+
+
+def test_control_a_string_literal_holding_a_read_is_not_a_reader():
+    assert readers("ORPHAN_FILE", {"a.py": "message = 'os.getenv(\"ORPHAN_FILE\")'"}) == []
+    assert readers("ORPHAN_FILE", {"a.py": 'x = os.getenv("ORPHAN_FILE")'}) == ["a.py"]
+
+
+def test_control_a_single_quoted_shell_expansion_is_not_a_reader():
+    assert readers("ORPHAN_FILE", {"a.sh": "echo '${ORPHAN_FILE}'"}) == []
+    assert readers("ORPHAN_FILE", {"a.sh": 'echo "${ORPHAN_FILE}"'}) == ["a.sh"]
+    assert readers("ORPHAN_FILE", {"a.sh": 'echo "it\'s" "$ORPHAN_FILE"'}) == ["a.sh"]

@@ -73,6 +73,12 @@ python:
   - '.github/workflows/co-located-smoke.yml'
   # #19368: compose_file_secret_has_reader_test.py reads the smoke compose overlay for `*_FILE` variables.
   - '.github/smoke/**'
+  # #19368: the same guard reads every service-root shell script for a `*_FILE` expansion (git `*` crosses `/`).
+  # CI cost: a change to any `.sh` under these four roots now runs the python suite (autobot-infrastructure holds ~140).
+  - 'autobot-backend/**/*.sh'
+  - 'autobot-infrastructure/**/*.sh'
+  - 'autobot-slm-backend/**/*.sh'
+  - 'docker/**/*.sh'
   # #21798: branch_cleanup_unlanded_changes_21798_test.py reads the cleanup workflow it guards.
   - '.github/workflows/branch-cleanup.yml'
   - '.github/workflows/repin-*.yml'  # #19677 #22803 # retired #22803: '.github/workflows/repin-size-ceilings.yml'
