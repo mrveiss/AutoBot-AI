@@ -1057,7 +1057,7 @@ class SearchRequest(BaseModel):
     category: str | None = Field(default=None, max_length=100)
     tags: List[str] | None = Field(
         default=None,
-        max_items=10,
+        max_length=10,
         description="Filter results by tags (facts must have ALL specified tags)",
     )
     tags_match_any: bool = Field(
@@ -1116,12 +1116,12 @@ class SearchRequest(BaseModel):
     )
     exclude_terms: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="Exclude results containing these terms",
     )
     require_terms: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="Only include results containing ALL of these terms",
     )
     # Documentation / relation expansion (from former SearchRequest / SearchRequest)
@@ -1173,7 +1173,7 @@ class SearchRequest(BaseModel):
     )
     exclude_sources: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="Exclude results from these source identifiers",
     )
     verified_only: bool = Field(
@@ -1376,7 +1376,7 @@ class AddTextRequest(BaseModel):
     )
     shared_with: List[str] | None = Field(
         default=None,
-        max_items=50,
+        max_length=50,
         description="List of user IDs to share with",
     )
     # Issue #685: Hierarchical access fields
@@ -1391,7 +1391,7 @@ class AddTextRequest(BaseModel):
     )
     group_ids: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="List of group/team IDs for group-level knowledge",
     )
 
@@ -1475,8 +1475,8 @@ class AddTagsRequest(BaseModel):
 
     tags: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=20,
+        min_length=1,
+        max_length=20,
         description="List of tags to add (max 20 per request)",
     )
 
@@ -1500,8 +1500,8 @@ class RemoveTagsRequest(BaseModel):
 
     tags: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=20,
+        min_length=1,
+        max_length=20,
         description="List of tags to remove",
     )
 
@@ -1523,14 +1523,14 @@ class BulkTagRequest(BaseModel):
 
     fact_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=100,
+        min_length=1,
+        max_length=100,
         description="List of fact IDs to tag",
     )
     tags: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=20,
+        min_length=1,
+        max_length=20,
         description="List of tags to apply",
     )
     operation: str = Field(
@@ -1580,8 +1580,8 @@ class SearchByTagsRequest(BaseModel):
 
     tags: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=10,
+        min_length=1,
+        max_length=10,
         description="Tags to search for",
     )
     match_all: bool = Field(
@@ -1635,8 +1635,8 @@ class MergeTagsRequest(BaseModel):
 
     source_tags: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=20,
+        min_length=1,
+        max_length=20,
         description="Tags to merge (these will be removed)",
     )
     target_tag: str = Field(
@@ -2252,8 +2252,8 @@ class CollectionFactsRequest(BaseModel):
 
     fact_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=500,
+        min_length=1,
+        max_length=500,
         description="List of fact IDs to add/remove",
     )
 
@@ -2561,13 +2561,13 @@ class CreateMetadataTemplateRequest(BaseModel):
     )
     fields: List[MetadataFieldDefinition] = Field(
         ...,
-        min_items=1,
-        max_items=20,
+        min_length=1,
+        max_length=20,
         description="List of field definitions",
     )
     applicable_categories: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="Categories this template applies to",
     )
 
@@ -2599,12 +2599,12 @@ class UpdateMetadataTemplateRequest(BaseModel):
     )
     fields: List[MetadataFieldDefinition] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="New field definitions (replaces all existing)",
     )
     applicable_categories: List[str] | None = Field(
         default=None,
-        max_items=20,
+        max_length=20,
         description="New applicable categories",
     )
 
@@ -2713,8 +2713,8 @@ class ExportFormat(str, Enum):
 class ExportFilters(BaseModel):
     """Filters for export operations"""
 
-    categories: List[str] | None = Field(default=None, max_items=20)
-    tags: List[str] | None = Field(default=None, max_items=20)
+    categories: List[str] | None = Field(default=None, max_length=20)
+    tags: List[str] | None = Field(default=None, max_length=20)
     date_from: str | None = Field(
         default=None,
         description="ISO date string (YYYY-MM-DD)",
@@ -2723,7 +2723,7 @@ class ExportFilters(BaseModel):
         default=None,
         description="ISO date string (YYYY-MM-DD)",
     )
-    fact_ids: List[str] | None = Field(default=None, max_items=1000)
+    fact_ids: List[str] | None = Field(default=None, max_length=1000)
 
     @field_validator("date_from", "date_to")
     @classmethod
@@ -2821,8 +2821,8 @@ class BulkDeleteRequest(BaseModel):
 
     fact_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=500,
+        min_length=1,
+        max_length=500,
         description="List of fact IDs to delete",
     )
     confirm: bool = Field(
@@ -2850,8 +2850,8 @@ class BulkCategoryUpdateRequest(BaseModel):
 
     fact_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=500,
+        min_length=1,
+        max_length=500,
     )
     new_category: str = Field(
         ...,
@@ -3017,8 +3017,8 @@ class ShareFactRequest(BaseModel):
 
     user_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=50,
+        min_length=1,
+        max_length=50,
         description="List of user IDs to share with",
     )
 
@@ -3039,8 +3039,8 @@ class UnshareFactRequest(BaseModel):
 
     user_ids: List[str] = Field(
         ...,
-        min_items=1,
-        max_items=50,
+        min_length=1,
+        max_length=50,
         description="List of user IDs to remove from sharing",
     )
 

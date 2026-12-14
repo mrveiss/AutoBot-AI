@@ -256,6 +256,15 @@ class ActiveWorkflow:
             raise StepNotAwaitingApproval(f"Step {step_id} is {current.status.value}, not waiting for approval")
         return current
 
+    @property
+    def current_step_number(self) -> int:
+        """The 1-based step the workflow is on, never past ``len(steps)`` (#22457, #23002).
+
+        The executor moves the index past the last step when the workflow ends, so a finished
+        three-step workflow is step 3 of 3, not 4; an empty one is 0 of 0, and nothing is below 0.
+        """
+        return max(0, min(self.current_step_index + 1, len(self.steps)))
+
     def _serialize_notification_config(self) -> Metadata | None:
         """Serialize notification_config to a plain dict for API responses."""
         if self.notification_config is None:
@@ -271,7 +280,7 @@ class ActiveWorkflow:
             "name": self.name,
             "description": self.description,
             "session_id": self.session_id,
-            "current_step": self.current_step_index + 1,
+            "current_step": self.current_step_number,
             "total_steps": len(self.steps),
             "is_paused": self.is_paused,
             "is_cancelled": self.is_cancelled,

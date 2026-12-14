@@ -11,6 +11,7 @@ asserted for real, and the gate itself (#19240) is asserted, so a dispatch besid
 
 from datetime import datetime, timezone
 from decimal import Decimal
+from urllib.parse import urlencode
 
 import pytest
 
@@ -67,7 +68,15 @@ def _exhaust(api, agent_id: str) -> None:
 def _refusal_rows(scenario, node_id: str) -> list[dict]:  # noqa: ANN001
     """Activity rows of the budget refusal for this agent's node, written after the budget was exhausted."""
     api, since = scenario.api, datetime.fromisoformat(scenario.ids["t_budget"])
-    body = api.call("GET", api.company("/activity?page=1&page_size=200"))
+    query = urlencode(
+        {
+            "entity_type": "agent",
+            "entity_id": node_id,
+            "action": ActivityEventType.BUDGET_DISPATCH_REFUSED.value,
+            "from_date": since.isoformat(),
+        }
+    )
+    body = api.call("GET", api.company(f"/activity?{query}&page_size=200"))  # filtered, so page size is moot
     return [
         r
         for r in body["items"]

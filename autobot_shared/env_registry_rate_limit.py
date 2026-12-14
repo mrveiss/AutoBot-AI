@@ -10,7 +10,7 @@ entries. Registration contract (import side effect, ordering): see
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -38,6 +38,33 @@ register_env_var(
             "refused without scanning, so a flood of distinct keys during a Redis outage cannot "
             "cost a table scan per request. A key expiring after a sweep frees its slot only at the "
             "next sweep, up to one interval later."
+        ),
+        component="rate_limit",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VIRUSTOTAL_DAILY_QUOTA",
+        type=int,
+        default=500,
+        description=(
+            "VirusTotal public-API requests allowed per UTC day (#22614). Once spent, the "
+            "threat-intel client returns a quota-exhausted result without calling out and the "
+            "status endpoint reports it. Raise it for a premium key."
+        ),
+        component="rate_limit",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VIRUSTOTAL_MONTHLY_QUOTA",
+        type=int,
+        default=15500,
+        description=(
+            "VirusTotal public-API requests allowed per UTC month (#22614). Same exhaustion "
+            "behaviour as the daily quota. Raise it for a premium key."
         ),
         component="rate_limit",
     )

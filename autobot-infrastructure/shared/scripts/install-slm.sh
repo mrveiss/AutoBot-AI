@@ -357,7 +357,7 @@ setup_code() {
         fi
     else
         log "Syncing from dev machine ($DEV_HOST)..."
-        rsync -avz --chmod=o-w --delete \
+        rsync -avz --chmod=o-w --delete --exclude=.env --exclude=.publish.lock \
             --exclude 'node_modules/' \
             --exclude 'venv/' \
             --exclude '__pycache__/' \
