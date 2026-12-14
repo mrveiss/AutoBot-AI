@@ -50,6 +50,13 @@ async def arun_guard(tool_call, ctx, results, verified_company=True, **world):
     return message, filed.await_count
 
 
+def hold_kind(message):
+    """``"held"`` (needs a person's yes), ``"refused"`` (no yes lifts it) or ``None`` (the call runs) (#23111)."""
+    if message is None:
+        return None
+    return "held" if message.metadata.get("needs_approval") is True else "refused"
+
+
 def run_guard(tool_call, ctx, results, **world):
     """Synchronous form of :func:`arun_guard` for tests that own no event loop."""
     return asyncio.run(arun_guard(tool_call, ctx, results, **world))
