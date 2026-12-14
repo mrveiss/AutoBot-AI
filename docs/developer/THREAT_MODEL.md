@@ -122,15 +122,6 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
   admin's set (#19125, owner decision 2026-10-21: "Super admin is the highest form of admin") —
   grant or change it in `ROLE_PERMISSIONS`, not in the gate. `desktop_ws_role_gate_17054_test.py` asserts
   both the table's answer and the socket's. SLM console route (#22144): [`VNC_MCP_ARCHITECTURE.md`](VNC_MCP_ARCHITECTURE.md).
-- **WebSocket `Origin` (CSWSH, #23205).** `validate_ws_origin` admits a handshake whose `Origin` is the same origin
-  as its `Host` (host:port compared, scheme-default ports normalised, host lower-cased; a missing, unparseable or `null`
-  `Origin`/`Host` is never same-origin), or whose `Origin` is on the `CORS_ORIGINS` allowlist, which still alone governs
-  genuinely cross-origin clients; a config failure admits nothing cross-origin. The edge nginx sends `Host $host`, which
-  drops the port, so only default-port origins match by Host; any other port must be allowlisted. DNS rebinding does not
-  defeat the same-origin rule: the WS credential is never ambient. `_resolve_ws_user` takes a bearer token from the
-  `Sec-WebSocket-Protocol` subprotocol or the query string, else an `Authorization` / `X-Session-ID` / dev-mode header (no
-  cookie is read), and a rebound page is a different origin from the real app, so it cannot read the token and a
-  browser WebSocket cannot set those headers.
 
 ## 6. Memory graph / Graph-RAG ownership
 
@@ -148,6 +139,17 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
 
 ## Cross-cutting
 
+- **WebSocket handshake `Origin` (CSWSH, #23205).** `validate_ws_origin` admits a handshake whose `Origin` is the same origin
+  as its `Host` (host:port compared, scheme-default ports normalised, host lower-cased; a missing, unparseable or `null`
+  `Origin`/`Host`, a port 0 or a fragment is never same-origin), or whose `Origin` is on the `CORS_ORIGINS` allowlist, which still
+  alone governs genuinely cross-origin clients; a config failure admits nothing cross-origin. The edge nginx sends `Host $host`,
+  which drops the port, so only default-port origins match by Host (any other port must be allowlisted), and the proxy's
+  `X-Forwarded-Proto`, when present, must agree with the Origin scheme family (https/wss with https, http/ws with http).
+  The same-origin rule is safe only where the endpoint also authenticates: a DNS-rebound page is same-origin with its own
+  `Host`, but the WS credential is never ambient, so it cannot present one. `_resolve_ws_user` takes a bearer token from the
+  `Sec-WebSocket-Protocol` subprotocol or the query string, else an `Authorization` / `X-Session-ID` / dev-mode header (no
+  cookie is read), and a browser WebSocket cannot set those headers. An endpoint with no auth after the origin check
+  (`startup_websocket`) calls `enforce_ws_origin(..., same_origin=False)` and stays allowlist-only.
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
   [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py)
   `fetch_safe_url` (:311) / `pinned_request_with_redirects` (:236). A bare `aiohttp`/`requests`

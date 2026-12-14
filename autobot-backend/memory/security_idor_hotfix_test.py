@@ -140,16 +140,18 @@ class ValidateWsOriginTests(unittest.TestCase):
             gcm.return_value.get_cors_origins.return_value = ["https://app.internal"]
             _validate_ws_origin(ws)  # no raise
 
-    def _check(self, origin, host, allowed=()):
+    def _check(self, origin, host, allowed=(), proto=None, **kwargs):
         """Run the real validator; the allowlist is *allowed* (empty by default)."""
         from api.task_workspace_ws import _validate_ws_origin
 
         headers = {"origin": origin}
         if host is not None:
             headers["host"] = host
+        if proto is not None:
+            headers["x-forwarded-proto"] = proto
         with patch("config.manager.get_config_manager") as gcm:
             gcm.return_value.get_cors_origins.return_value = list(allowed)
-            _validate_ws_origin(self._ws(headers))
+            _validate_ws_origin(self._ws(headers), **kwargs)
 
     def test_same_origin_passes_with_empty_allowlist(self):
         """#23205: the page's own origin is not cross-site, so it needs no allowlist entry."""
@@ -173,6 +175,8 @@ class ValidateWsOriginTests(unittest.TestCase):
     def test_port_mismatch_rejected(self):
         for origin, host in [
             ("https://localhost:8443", "localhost"),
+            ("https://localhost:0", "localhost"),
+            ("https://localhost", "localhost:0"),
             ("https://localhost", "localhost:8443"),
             ("http://localhost", "localhost:443"),
         ]:
@@ -193,6 +197,28 @@ class ValidateWsOriginTests(unittest.TestCase):
 
     def test_allowlist_still_admits_listed_cross_origin(self):
         self._check("https://app.internal", "localhost", allowed=["https://app.internal"])  # no raise
+
+    def test_same_origin_false_is_allowlist_only(self):
+        """The contrast to the default: an unauthenticated endpoint opts out of the same-origin rule."""
+        self._check("https://localhost", "localhost")  # default: admitted
+        with self.assertRaises(PermissionError):
+            self._check("https://localhost", "localhost", same_origin=False)
+        self._check("https://localhost", "localhost", allowed=["https://localhost"], same_origin=False)  # no raise
+
+    def test_forwarded_proto_must_agree_with_origin_scheme(self):
+        for origin, proto in [("https://host", "https"), ("http://host", "http"), ("wss://host", "https"),
+                              ("https://host", "HTTPS, http")]:
+            with self.subTest(origin=origin, proto=proto):
+                self._check(origin, "host", proto=proto)  # no raise
+        for origin, proto in [("http://host", "https"), ("https://host", "http"), ("ws://host", "https"),
+                              ("https://host", "gopher")]:
+            with self.subTest(origin=origin, proto=proto), self.assertRaises(PermissionError):
+                self._check(origin, "host", proto=proto)
+
+    def test_host_fragment_and_origin_trailing_dot_rejected(self):
+        for origin, host in [("https://localhost", "localhost#x"), ("https://localhost.", "localhost")]:
+            with self.subTest(origin=origin, host=host), self.assertRaises(PermissionError):
+                self._check(origin, host)
 
     def test_config_failure_is_fail_closed_for_cross_origin_only(self):
         from api.task_workspace_ws import _validate_ws_origin

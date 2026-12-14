@@ -35,25 +35,34 @@ logger = logging.getLogger(__name__)
 
 
 _DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
+_SCHEME_FAMILY = {"http": "http", "ws": "http", "https": "https", "wss": "https"}
 
 
 def _host_port(authority: str, scheme: str) -> "tuple[str, int] | None":
     """Lower-cased host and port of *authority*; a missing port is *scheme*'s default. None if unparseable."""
     try:
         parts = urlsplit(f"//{authority}")
-        if parts.username is not None or parts.path or parts.query or not parts.hostname:
+        if parts.username is not None or parts.path or parts.query or parts.fragment or not parts.hostname:
             return None
-        return parts.hostname, parts.port or _DEFAULT_PORTS[scheme]
+        port = parts.port if parts.port is not None else _DEFAULT_PORTS[scheme]
+        return parts.hostname, port
     except ValueError:  # bad port / malformed IPv6 literal
         return None
 
 
-def _is_same_origin(origin: str, host_header: str) -> bool:
+def _proto_agrees(scheme: str, forwarded_proto: str) -> bool:
+    """True when *forwarded_proto* is absent or names the same http/https family as the Origin *scheme*."""
+    proto = forwarded_proto.split(",")[0].strip().lower()
+    return not proto or _SCHEME_FAMILY.get(proto) == _SCHEME_FAMILY[scheme]
+
+
+def _is_same_origin(origin: str, host_header: str, forwarded_proto: str = "") -> bool:
     """True when *origin*'s host:port equals the handshake ``Host`` (scheme-default ports normalised).
 
     The edge proxy forwards ``Host $host``, which carries no port, so a non-default-port
-    origin never matches and falls back to the allowlist. Unparseable, ``null`` or
-    host-less values are never same-origin.
+    origin never matches and falls back to the allowlist. Because the port is gone, the
+    proxy's ``X-Forwarded-Proto`` (when present) must agree with the Origin's scheme family.
+    Unparseable, ``null`` or host-less values are never same-origin.
     """
     if not host_header or not host_header.strip():
         return False
@@ -63,11 +72,13 @@ def _is_same_origin(origin: str, host_header: str) -> bool:
         return False
     if parts.scheme not in _DEFAULT_PORTS or parts.path or parts.query or parts.fragment:
         return False
+    if not _proto_agrees(parts.scheme, forwarded_proto):
+        return False
     origin_hp = _host_port(parts.netloc, parts.scheme)
     return origin_hp is not None and origin_hp == _host_port(host_header.strip(), parts.scheme)
 
 
-def validate_ws_origin(websocket: WebSocket) -> None:
+def validate_ws_origin(websocket: WebSocket, *, same_origin: bool = True) -> None:
     """Reject cross-origin (CSWSH) WebSocket handshakes — ``Origin`` check only.
 
     When an ``Origin`` header is present (browser client) it MUST be the same origin as the
@@ -76,13 +87,18 @@ def validate_ws_origin(websocket: WebSocket) -> None:
     through here. Authentication/authorisation is decided separately by each endpoint's own
     auth logic — this only closes the cross-origin hijacking vector.
 
+    ``same_origin=False`` makes the allowlist the only way in. An endpoint that does NOT
+    authenticate afterwards must pass it: a DNS-rebound page is same-origin with its own
+    ``Host``, so the same-origin rule is safe only where a credential is also required (#23205).
+
     Fail-closed: a disallowed or unresolvable ``Origin`` raises ``PermissionError``.
     Callers close the socket with policy-violation code ``1008``.
     """
     origin = websocket.headers.get("origin", "")
     if not origin:
         return  # non-browser client (no Origin) — not subject to CSWSH
-    if _is_same_origin(origin, websocket.headers.get("host", "")):
+    headers = websocket.headers
+    if same_origin and _is_same_origin(origin, headers.get("host", ""), headers.get("x-forwarded-proto", "")):
         return  # the page's own origin: not cross-site (#23205)
     try:
         from config.manager import get_config_manager  # noqa: PLC0415
@@ -94,7 +110,7 @@ def validate_ws_origin(websocket: WebSocket) -> None:
         raise PermissionError(f"Cross-origin WebSocket handshake rejected: {origin}")
 
 
-async def enforce_ws_origin(websocket: WebSocket) -> bool:
+async def enforce_ws_origin(websocket: WebSocket, *, same_origin: bool = True) -> bool:
     """Validate the Origin and, on rejection, close the socket with ``1008``.
 
     Convenience wrapper for the common pattern: call before ``accept_websocket(websocket)``
@@ -104,7 +120,7 @@ async def enforce_ws_origin(websocket: WebSocket) -> bool:
     after having closed the socket for a cross-origin violation.
     """
     try:
-        validate_ws_origin(websocket)
+        validate_ws_origin(websocket, same_origin=same_origin)
         return True
     except PermissionError as exc:
         logger.warning("Rejected WebSocket handshake: %s", exc)
@@ -126,8 +142,8 @@ async def _resolve_ws_user(websocket: WebSocket) -> "dict | None":
     ``Authorization`` header, an ``X-Session-ID`` session header or a dev-mode
     header (not the internal-service key, which is not a user: #16333);
     ``get_user_from_request`` already resolves those for HTTP requests, and
-    a WebSocket exposes the same ``headers``/``cookies`` interface
-    (``authenticate_ws_admin`` relies on the same fact). Trying each in turn
+    a WebSocket exposes the same ``headers`` interface
+    (``authenticate_ws_admin`` relies on the same fact; no cookie is read). Trying each in turn
     is a union of the accepted checks -- more ways to prove identity, not a
     looser standard for any one of them (#11016 documents the identical
     query-only lockout for the admin workspace shell).
@@ -173,12 +189,12 @@ async def enforce_ws_authentication(websocket: WebSocket) -> "dict | None":
 
 
 async def authenticate_ws_admin(websocket: WebSocket) -> bool:
-    """Fail-closed auth+authz for admin WS endpoints: a valid human user (JWT/session/
-    cookie) AND admin role — matching the REST ``Depends(check_admin_permission)``.
+    """Fail-closed auth+authz for admin WS endpoints: a valid human user (JWT, session
+    or dev header) AND admin role — matching the REST ``Depends(check_admin_permission)``.
     The internal service key is not an admin (#16333).
 
-    A WebSocket exposes the same ``headers``/``cookies`` interface as a Request,
-    so the standard auth middleware resolves the caller. Any error → deny.
+    A WebSocket exposes the same ``headers`` interface as a Request (headers, subprotocol
+    and query only; no cookie is read), so the standard auth middleware resolves the caller. Any error → deny.
 
     Originally added inline to ``api/task_workspace_ws.py`` (#11051); extracted
     here so every admin WS endpoint reuses one audited implementation (#12178).
