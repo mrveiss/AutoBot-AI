@@ -92,7 +92,8 @@ def rotating_anthropic_llm_class() -> type:
     """``llama_index.llms.anthropic.Anthropic`` whose clients follow the vault key.
 
     The Anthropic integration reaches its clients directly, so the key is checked where it builds the
-    request kwargs, which every chat and completion call (sync, async and streaming) passes through.
+    request kwargs, which every chat and completion call (sync, async and streaming) passes through,
+    and before each structured-output call and each tokenizer, which use the clients without it.
     Cloud-hosted (Bedrock, Vertex) clients carry no API key and are left alone.
     """
     import anthropic
@@ -109,6 +110,27 @@ def rotating_anthropic_llm_class() -> type:
         def _get_all_kwargs(self, **kwargs: Any) -> Dict[str, Any]:
             self._follow_key()
             return super()._get_all_kwargs(**kwargs)
+
+        def structured_predict(self, *args: Any, **kwargs: Any) -> Any:
+            self._follow_key()
+            return super().structured_predict(*args, **kwargs)
+
+        async def astructured_predict(self, *args: Any, **kwargs: Any) -> Any:
+            self._follow_key()
+            return await super().astructured_predict(*args, **kwargs)
+
+        def stream_structured_predict(self, *args: Any, **kwargs: Any) -> Any:
+            self._follow_key()
+            return super().stream_structured_predict(*args, **kwargs)
+
+        async def astream_structured_predict(self, *args: Any, **kwargs: Any) -> Any:
+            self._follow_key()
+            return await super().astream_structured_predict(*args, **kwargs)
+
+        @property
+        def tokenizer(self) -> Any:
+            self._follow_key()
+            return super().tokenizer
 
     return RotatingAnthropic
 

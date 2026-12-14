@@ -85,3 +85,25 @@ def test_unsupported_providers_are_refused():
         KnowledgeBaseCore._configure_llm_provider(None, "nope", "m", "e", 5.0, None)
     with pytest.raises(ValueError):
         KnowledgeBaseCore._configure_embedding_provider(None, "nope", "m", "e", None)
+
+
+def test_current_key_reads_the_vault_first_and_follows_its_rotation(monkeypatch):
+    """The real wiring, not a stub: the vault's key wins over the SSOT value, and a rotation is seen next call."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setattr(vault_mod, "_vault_state", vault_mod.VAULT_REACHABLE)  # an absent name is really absent
+    monkeypatch.setattr(rlm, "_config_key", lambda attr: "sk-ssot")
+    monkeypatch.delenv(rlm.OPENAI_KEY_ENV, raising=False)
+    monkeypatch.setitem(vault_mod._hydrated_keys, rlm.OPENAI_KEY_ENV, OLD)
+    assert rlm.current_key(rlm.OPENAI_KEY_ENV, "openai_api_key") == OLD
+    monkeypatch.setitem(vault_mod._hydrated_keys, rlm.OPENAI_KEY_ENV, NEW)
+    assert rlm.current_key(rlm.OPENAI_KEY_ENV, "openai_api_key") == NEW
+    monkeypatch.delitem(vault_mod._hydrated_keys, rlm.OPENAI_KEY_ENV)
+    assert rlm.current_key(rlm.OPENAI_KEY_ENV, "openai_api_key") == "sk-ssot"
+
+
+def test_anthropic_tokenizer_follows_a_rotation(vault):
+    llm = rlm.new_anthropic_llm("claude-haiku-5-5", 5.0)
+    assert llm.tokenizer._client.api_key == OLD
+    vault["v"] = NEW
+    assert llm.tokenizer._client.api_key == NEW
