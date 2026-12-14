@@ -7,6 +7,8 @@ A sibling of ``env_registry_knowledge.py``, which has no room left under the 600
 
 from __future__ import annotations
 
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
+
 #: The ONE default for ``AUTOBOT_MESH_REEMBED_INTERVAL_S`` (#21102): seconds between drain passes.
 REEMBED_INTERVAL_DEFAULT_S = 30
 
@@ -18,14 +20,10 @@ def reembed_lease_ttl_default_ms(interval_s: int) -> int:
     """The ONE rule for the unset lease TTL (#21102): ``REEMBED_LEASE_INTERVALS`` drain intervals, in ms.
 
     The registry entry below and ``reembed_consumer.LEASE_TTL_MS`` both call it, so a changed interval
-    moves the consumer's effective default and the registry default cannot name a different one. Defined
-    above the registry import (as ``env_registry_tls`` does) so the consumer can import it while
-    ``env_registry`` is still loading this module and the registry stays importable on a bare interpreter.
+    moves the consumer's effective default and the registry default cannot name a different one.
     """
     return interval_s * REEMBED_LEASE_INTERVALS * 1000
 
-
-from autobot_shared.env_registry import EnvVarSpec, register_env_var  # noqa: E402 -- constants first, see above
 
 register_env_var(
     EnvVarSpec(
