@@ -41,9 +41,11 @@ from llm_shared.models import LLMRequest, LLMResponse, ToolCall
 from llm_shared.structured_output import StructuredOutputMode, response_format_for_mode
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import resolve_llm_api_key
 
 from ..base_provider import BaseProvider
 from .message_formatting import openai_function_tool_schemas
+from .rotating_client import acquire_client, release_client, retire_client
 
 logger = get_logger(__name__)
 
@@ -78,16 +80,15 @@ class MistralProvider(BaseProvider):
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
-        self._api_key: str | None = None
+        self._client_key: str | None = None
         self._base_url: str | None = None
         self._client = None
 
     def _resolve_api_key(self) -> str | None:
-        """Resolve API key from settings or environment."""
-        if self._api_key:
-            return self._api_key
-        self._api_key = self._get_setting("api_key") or resolve_provider_key("MISTRAL_API_KEY", config.mistral_api_key)
-        return self._api_key
+        """Explicit ``api_key`` first, else the vault resolved on every call so a rotation applies (#22628)."""
+        return resolve_llm_api_key(
+            self.settings, lambda: resolve_provider_key("MISTRAL_API_KEY", config.mistral_api_key)
+        )
 
     def _resolve_base_url(self) -> str:
         """Resolve base URL, defaulting to the public Mistral endpoint."""
@@ -98,19 +99,21 @@ class MistralProvider(BaseProvider):
 
     def _ensure_client(self):
         """Lazily initialize the async OpenAI client aimed at Mistral."""
-        if self._client is not None:
+        api_key = self._resolve_api_key()
+        if self._client is not None and self._client_key in (None, api_key):  # a rotated key rebuilds it (#22628)
             return self._client
         try:
             from openai import AsyncOpenAI
         except ImportError as exc:
             raise ImportError("openai package not installed. Run: pip install openai") from exc
-        api_key = self._resolve_api_key()
         if not api_key:
             raise ValueError(
                 "Mistral API key not configured. Set MISTRAL_API_KEY or provide api_key in provider settings."
             )
-        self._client = AsyncOpenAI(api_key=api_key, base_url=self._resolve_base_url())
-        return self._client
+        new_client = AsyncOpenAI(api_key=api_key, base_url=self._resolve_base_url())  # built first (see anthropic)
+        old_client, self._client, self._client_key = self._client, new_client, api_key
+        retire_client(self, old_client)
+        return new_client
 
     def _build_params(self, request: LLMRequest, model: str, *, stream: bool) -> Dict[str, Any]:
         """Assemble the kwargs sent to the OpenAI-compatible chat endpoint."""
@@ -155,8 +158,9 @@ class MistralProvider(BaseProvider):
         self._total_requests += 1
         start = time.time()
         model = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             params = self._build_params(request, model, stream=False)
             response = await client.chat.completions.create(**params)
             return self._build_response(request, response, params, start)
@@ -171,6 +175,8 @@ class MistralProvider(BaseProvider):
                 request_id=request.request_id,
                 error=str(exc),
             )
+        finally:
+            release_client(self, client)
 
     def _build_response(self, request: LLMRequest, response, params: Dict[str, Any], start: float) -> LLMResponse:
         """Map a successful API response onto the shared LLMResponse."""
@@ -201,8 +207,9 @@ class MistralProvider(BaseProvider):
         """Stream a chat completion from Mistral, yielding text chunks."""
         self._total_requests += 1
         model = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             params = self._build_params(request, model, stream=True)
             stream = await client.chat.completions.create(**params)
             async for chunk in stream:
@@ -213,24 +220,32 @@ class MistralProvider(BaseProvider):
             self._total_errors += 1
             logger.error("Mistral stream_completion error: %s", exc)
             raise
+        finally:
+            release_client(self, client)  # after the last chunk, on failure, and when the consumer cancels
 
     async def is_available(self) -> bool:
         """Return True if the API key is set and the models endpoint responds."""
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             await client.models.list()
             return True
         except Exception:
             return False
+        finally:
+            release_client(self, client)
 
     async def list_models(self) -> List[str]:
         """Return available Mistral models, falling back to the static list."""
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             model_list = await client.models.list()
             return [m.id for m in model_list.data]
         except Exception:
             return list(MISTRAL_MODELS)
+        finally:
+            release_client(self, client)
 
 
 __all__ = ["MistralProvider", "MISTRAL_MODELS", "MISTRAL_API_BASE_URL"]
