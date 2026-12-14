@@ -1605,6 +1605,10 @@ class CodeSyncStatusResponse(BaseModel):
 
     latest_version: str | None = None
     local_version: str | None = None
+    # #23171: release of the code source tree (None = no release tag at its HEAD) and that
+    # release's changelog section; both None when unreleased, never a placeholder.
+    release_version: str | None = None
+    release_notes: str | None = None
     last_fetch: datetime | None = None
     has_update: bool = False
     outdated_nodes: int = 0

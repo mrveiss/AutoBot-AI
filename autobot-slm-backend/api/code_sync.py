@@ -67,6 +67,7 @@ from autobot_shared.cron_expression import INVALID_CRON_ERROR_CODE, validate_cro
 from autobot_shared.db_url import assemble_postgres_url
 from autobot_shared.env_utils import env_float, env_int, env_int_clamped
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
+from autobot_shared.release_info import read_release
 from autobot_shared.secret_redaction import redact_mapping
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port
@@ -826,9 +827,13 @@ async def get_sync_status(
     # #12776: the self-update restarts this backend, so the log has the verdict; #19770: liveness reads it.
     verdict = _read_last_self_update_verdict(run_alive=deploy_activity.in_progress)
 
+    release, release_notes = await read_release(_get_code_source_root())  # #23171
+
     return CodeSyncStatusResponse(
         latest_version=latest_version,
         local_version=local_version,
+        release_version=release.version,
+        release_notes=release_notes,
         last_fetch=tracker.last_fetch,
         has_update=has_update,
         outdated_nodes=outdated_nodes,

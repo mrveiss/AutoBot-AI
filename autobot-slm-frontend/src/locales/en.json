@@ -2251,6 +2251,10 @@
     "totalCompared": "{count} compared",
     "totalDrift": "{count} drifted"
   },
+  "releaseNotesPanel": {
+    "title": "Release notes",
+    "titleWithVersion": "Release notes for {version}"
+  },
   "replicationView": {
     "actions": "Actions",
     "active": "Active",

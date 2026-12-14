@@ -38,6 +38,7 @@ import ScheduleModal from '@/components/ScheduleModal.vue'
 import CodeSourceModal from '@/components/CodeSourceModal.vue'
 import FullTreeDriftPanel from '@/components/FullTreeDriftPanel.vue' // #16310
 import CodeRollbackPanel from '@/components/CodeRollbackPanel.vue' // #20214
+import ReleaseNotesPanel from '@/components/ReleaseNotesPanel.vue' // #23171
 import UpdateProgressPanel from '@/components/UpdateProgressPanel.vue' // #20254
 import { useCodeSource } from '@/composables/useCodeSource'
 
@@ -885,6 +886,11 @@ onUnmounted(() => {
         </button>
       </div>
     </div>
+
+    <ReleaseNotesPanel
+      :release-version="codeSync.status.value?.release_version"
+      :release-notes="codeSync.status.value?.release_notes"
+    />
 
     <!-- PRIMARY CTA: One-click update everything (#9971) -->
     <div class="card p-5 mb-6">

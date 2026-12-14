@@ -40,6 +40,8 @@ const SLM_ROLE_NAMES = ['slm-backend', 'slm-frontend', 'slm-database', 'slm-moni
 export interface CodeSyncStatus {
   latest_version: string | null
   local_version: string | null
+  release_version?: string | null // #23171: release tag at the code source HEAD; null = unreleased
+  release_notes?: string | null // #23171: that release's changelog section
   last_fetch: string | null
   has_update: boolean
   outdated_nodes: number
