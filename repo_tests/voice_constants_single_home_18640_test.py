@@ -100,6 +100,13 @@ def _rebound_names(node: ast.stmt) -> set[str]:
     return _stored_names(node)
 
 
+def _is_reexport(node: ast.Assign | ast.AnnAssign, state: set[str]) -> bool:
+    """Plain-name targets bound to a bare alias still imported from the SSOT; an unpack (``A, b = _N``) is not."""
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    plain = all(isinstance(t, ast.Name) for t in targets)
+    return plain and isinstance(node.value, ast.Name) and node.value.id in state
+
+
 def _meet(states: "list[set[str] | None]") -> "set[str] | None":
     """Aliases still SSOT-imported on every path that reaches the join; None when no path reaches it."""
     live = [state for state in states if state is not None]
@@ -171,8 +178,7 @@ class _Flow:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             flagged = {node.name} & self.owned
         elif isinstance(node, ast.AugAssign) or (
-            isinstance(node, (ast.Assign, ast.AnnAssign))
-            and not (isinstance(node.value, ast.Name) and node.value.id in state)
+            isinstance(node, (ast.Assign, ast.AnnAssign)) and not _is_reexport(node, state)
         ):
             flagged = bound & self.owned
         for name in sorted(flagged):
@@ -371,3 +377,4 @@ def test_contrast_every_rebinding_form_ends_provenance_and_an_augmented_owned_na
         assert _shadowing_definitions(imp + rebind + "NUMBER_RE = _N\n", owned) == ["NUMBER_RE"], rebind
     assert _shadowing_definitions(imp + "NUMBER_RE = _N\nNUMBER_RE += 1\n", owned) == ["NUMBER_RE"]
     assert _shadowing_definitions("NUMBER_RE, _x = None, None\n", owned) == ["NUMBER_RE"]
+    assert _shadowing_definitions(imp + "NUMBER_RE, _x = _N\n", owned) == ["NUMBER_RE"]  # an unpack, not a re-export
