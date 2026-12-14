@@ -17,7 +17,7 @@ import pytest
 from autobot_shared.tool_catalogue import approval_category_for
 from chat_workflow.models import build_governed_identity
 from chat_workflow.tool_handler import ToolHandlerMixin
-from tests.unit.chat_workflow.test_ai_line_support import VERIFIED_COMPANY, ai_line_world, run_guard
+from tests.unit.chat_workflow.test_ai_line_support import VERIFIED_COMPANY, ai_line_world, hold_kind, run_guard
 
 
 def _mixin() -> ToolHandlerMixin:
@@ -92,9 +92,9 @@ def test_work_item_approval_holds_declared_category():
         slm_relaxed=["pushing commits"],
     )
     assert msg is not None
-    assert msg.type == "approval_required" and filed == 1
+    assert hold_kind(msg) == "held" and filed == 0
     assert msg.metadata["category"] == "pushing commits"
-    assert results[0]["status"] == "pending_approval"
+    assert results[0]["status"] == "error"
     assert results[0]["work_item_id"] == "wi-1"
 
 
@@ -140,5 +140,5 @@ async def test_dispatch_holds_approval_gated_tool():
         ):
             messages.append(item)
     assert len(messages) == 1
-    assert messages[0].type == "approval_required"
-    assert results[0]["status"] == "pending_approval"
+    assert hold_kind(messages[0]) == "held"
+    assert results[0]["status"] == "error"
