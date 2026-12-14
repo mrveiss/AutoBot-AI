@@ -49,8 +49,6 @@ from knowledge.connectors.models import (
     SourceInfo,
 )
 from knowledge.connectors.registry import ConnectorRegistry
-from media.audio.decode import decode_audio_bytes_async
-from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 
 logger = get_logger(__name__)
 
@@ -84,6 +82,10 @@ def _source_id_for(path_or_url: str) -> str:
 
 async def _measure_source_peak_rms(audio_path: str) -> float:
     """Read, decode and measure the file; every blocking step runs off the event loop (#20604)."""
+    # Imported here for the same reason as in _reject_hallucinated_transcript: the media.audio and voice_processing
+    # package __init__s pull the decode and speech stacks, which a connector-type listing must never load (#17138).
+    from media.audio.decode import decode_audio_bytes_async
+    from voice_processing.hallucination_filter import peak_window_rms
 
     def _read() -> bytes:
         with open(audio_path, "rb") as fh:
@@ -185,6 +187,10 @@ def _reject_hallucinated_transcript(result: dict, language: str | None, rms: flo
     Ingesting a phantom sentence puts text in the knowledge base that no source
     ever contained, so the same filter applies here as on the live voice route.
     """
+    # Imported here, not at module level: the registry loads this module for every connector-type listing, and
+    # voice_processing's package __init__ pulls the speech stack, which must never break that listing (#17138).
+    from voice_processing.hallucination_filter import is_silence_hallucination
+
     text = result.get("text", "")
     detected = result.get("language") or language
     if is_silence_hallucination(text, detected, rms=rms, no_speech_prob=_mean_no_speech_prob(result)):

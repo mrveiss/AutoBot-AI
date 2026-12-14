@@ -98,6 +98,8 @@ class ExternalConnectorAdapter(AbstractConnector):
     Persists STATE messages to Redis for incremental sync resumption.
     """
 
+    __plain_config_fields__ = frozenset({"state_key"})  # a Redis key name, not a credential (#22629)
+
     connector_type = "external_adapter"
     tier = 2  # Requires credentials in source_config
 

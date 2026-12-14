@@ -46,6 +46,7 @@ logger = get_logger(__name__)
 # module with no connector dependency of its own -- because Python always
 # runs a package's __init__ before any of its submodules.
 _LAZY_MODULES: Dict[str, str] = {
+    "audio": "knowledge.connectors.audio_connector",  # registered only on import before (#22629)
     "database": "knowledge.connectors.database",
     "external_adapter": "knowledge.connectors.external_adapter",
     "file_server": "knowledge.connectors.file_server",
