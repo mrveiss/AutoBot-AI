@@ -21,35 +21,13 @@ Issue: #221
 """
 
 import ast
-import os
-import sys
 from unittest.mock import MagicMock
 
 import pytest
 
-# Add project root to path
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
-
-# Import using sys.path manipulation since directory has dashes
-import importlib.util
-
-# #12436: tools/code-analysis-suite/src/anti_pattern_detector.py was deleted
-# during the Phase 1/2 repo restructuring (#781, #926); the directory-level
-# analyzer (whole-codebase class index: `.classes`/`.modules`, cycle
-# detection) now lives at autobot-backend/code_analysis/src/anti_pattern_detector.py
-# — same lineage/Issue #221, confirmed production-canonical for cross-file
-# rules (see code_intelligence/anti_pattern_detector.py facade docstring,
-# GH#6757).
-spec = importlib.util.spec_from_file_location(
-    "anti_pattern_detector",
-    os.path.join(
-        os.path.dirname(__file__),
-        "../code_analysis/src/anti_pattern_detector.py",
-    ),
-)
-anti_pattern_module = importlib.util.module_from_spec(spec)
-sys.modules["anti_pattern_detector"] = anti_pattern_module
-spec.loader.exec_module(anti_pattern_module)
+# One module identity: the canonical detector is imported by its package name (the pytest pythonpath carries
+# autobot-backend), never loaded again from its file path under an alias (#22946).
+from code_analysis.src import anti_pattern_detector as anti_pattern_module
 
 AntiPatternDetector = anti_pattern_module.AntiPatternDetector
 AntiPatternInstance = anti_pattern_module.AntiPatternInstance
