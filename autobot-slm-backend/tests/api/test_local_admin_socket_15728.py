@@ -57,7 +57,7 @@ def _load_local_admin_socket():
     Tests below patch it with ``patch.object`` on the loaded module, never by
     the dotted string ``"services.local_admin_socket.X"``: that resolves via
     ``getattr(services, "local_admin_socket")``, and the ``services`` package
-    here (a stub or a hollow package, depending on which conftest ran) never
+    here (a hollow package, whichever conftest built it) never
     gains that attribute from a by-path load -- the #18234 AttributeError.
     Why the dotted patch passed in CI is undetermined; the likely cause is an
     earlier test in the same process importing ``main.py``, which binds
