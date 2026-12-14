@@ -21,7 +21,8 @@ Supported source types
 
 Configuration keys (all under ConnectorConfig.config):
   sources (list[str]):        File paths or URLs to ingest.
-  whisper_model (str):        Whisper model size. Default "base".
+  whisper_model (str):        Whisper model size. Default "base". Only the size the pinned pipeline
+                              loads uses it; any other size runs on CPU Whisper with that model.
   language (str|None):        ISO-639-1 hint, e.g. "en".  None = auto-detect.
   npu_timeout (float):        Seconds to wait for pipeline transcription (key name kept
                               for existing configs). Default 120.
@@ -38,6 +39,7 @@ from typing import List
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector
 from knowledge.connectors.models import (
@@ -105,6 +107,10 @@ async def _source_peak_rms(audio_path: str, timeout: float) -> float | None:
     except (asyncio.TimeoutError, OSError, ValueError) as exc:
         logger.warning("Could not measure source audio energy for %s: %s", audio_path, exc or type(exc).__name__)
         return None
+
+
+#: The Whisper size the pinned pipeline loads, derived from the SSOT model id (``openai/whisper-base`` -> ``base``).
+_PINNED_WHISPER_SIZE = SPEECH_TO_TEXT_MODEL.rsplit("whisper-", 1)[-1]
 
 
 async def _transcribe_with_pipeline(
@@ -389,15 +395,26 @@ class AudioConnector(AbstractConnector):
     async def _run_transcription(self, audio_path: str) -> str:
         """Try the canonical pinned pipeline; fall back to CPU Whisper only when it yields no verdict.
 
+        The pipeline loads one pinned model, so it is used only when ``whisper_model`` is that size; any other
+        selection goes straight to CPU Whisper with the selected model.
+
         ``None`` means the pipeline was absent, failed, or had no energy reading, so CPU Whisper decides.
         ``""`` is a verdict: the silence filter rejected the text after a real RMS measurement, and
         re-running CPU Whisper (which has no RMS) could let a phantom sentence through (#20604).
         """
-        transcript = await _transcribe_with_pipeline(
-            audio_path=audio_path,
-            language=self._language,
-            timeout=self._npu_timeout,
-        )
+        transcript: str | None = None
+        if self._whisper_model == _PINNED_WHISPER_SIZE:
+            transcript = await _transcribe_with_pipeline(
+                audio_path=audio_path,
+                language=self._language,
+                timeout=self._npu_timeout,
+            )
+        else:
+            logger.info(
+                "Selected whisper_model=%s is not the pinned pipeline size (%s); using CPU Whisper",
+                self._whisper_model,
+                _PINNED_WHISPER_SIZE,
+            )
         if transcript is None:
             logger.info(
                 "Falling back to CPU Whisper (model=%s) for %s",

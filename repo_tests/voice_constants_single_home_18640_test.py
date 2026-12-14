@@ -16,8 +16,9 @@ see module-level control flow (if/match/try/with/for/while) and tracks an alias'
 a branch join keeps only the aliases imported on every path that reaches it, a rebinding ends the provenance,
 loops are followed until their state is stable, ``break`` skips the loop's ``else``, and a handler starts from the
 state before any statement of its ``try`` body. Every store or delete of a plain name ends provenance (tuple and
-starred targets, ``+=``, ``del``, walrus, ``with ... as``). It over-approximates (a ``while True`` is assumed to be
-able to exhaust), so it can flag odd but valid code. Not followed: a walrus inside a compound statement's test, and
+starred targets, ``+=``, ``del``, walrus, ``with ... as``); a comprehension's own targets are its own scope, but its
+walrus binds outside. A match capture binds even when its guard fails. It over-approximates (a
+``while True`` is assumed to be able to exhaust), so it can flag odd but valid code. Not followed: a walrus inside a compound statement's test, and
 a ``finally`` that runs on a ``break``/``continue``/``return`` leaving its ``try``.
 """
 
@@ -87,9 +88,42 @@ def _owned_names() -> set[str]:
 _TRY_NODES = tuple(n for n in (ast.Try, getattr(ast, "TryStar", None)) if n is not None)
 
 
+_NESTED_SCOPES = (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+def _walrus_names(tree: ast.AST) -> set[str]:
+    """Names bound by ``:=`` in *tree*; a walrus inside a comprehension binds in the enclosing scope (PEP 572)."""
+    if isinstance(tree, _NESTED_SCOPES):
+        return set()
+    names: set[str] = set()
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+        stack.extend(c for c in ast.iter_child_nodes(node) if not isinstance(c, _NESTED_SCOPES))
+    return names
+
+
 def _stored_names(tree: ast.AST) -> set[str]:
-    """Every plain name *tree* stores to or deletes: tuple/starred targets, ``+=``, ``del``, walrus, ``with ... as``."""
-    return {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))}
+    """Plain names *tree* stores to or deletes in ITS scope: tuple/starred targets, ``+=``, ``del``, walrus, ``with``.
+
+    Lambda, def, class and comprehension bodies are separate scopes, so their targets are not bindings here;
+    only a walrus inside a comprehension leaks into the enclosing scope.
+    """
+    names: set[str] = set()
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            names.add(node.id)
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, _COMPREHENSIONS):
+                names |= _walrus_names(child)
+            elif not isinstance(child, _NESTED_SCOPES):
+                stack.append(child)
+    return names
 
 
 def _rebound_names(node: ast.stmt) -> set[str]:
@@ -184,6 +218,8 @@ class _Flow:
             isinstance(node, (ast.Assign, ast.AnnAssign)) and not _is_reexport(node, state)
         ):
             flagged = bound & self.owned
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            flagged |= _walrus_names(node) & self.owned
         for name in sorted(flagged):
             self.found.setdefault((node.lineno, name), name)
         out = state - bound
@@ -192,11 +228,19 @@ class _Flow:
         return out
 
     def match(self, node: ast.Match, state: set[str]) -> "set[str] | None":
-        """The no-match path joins too, unless an unguarded case is irrefutable."""
-        results = [self.walk(case.body, state - _pattern_names(case.pattern)) for case in node.cases]
-        if any(case.guard is None and _irrefutable(case.pattern) for case in node.cases):
-            return _meet(results)
-        return _meet([set(state), *results])
+        """A capture binds even when the guard (or a later sub-pattern) fails, so every path drops the captures.
+
+        ``fail`` is the state flowing to the next case and to the no-match exit; an unguarded irrefutable case ends it.
+        """
+        exits: list["set[str] | None"] = []
+        fail: "set[str] | None" = set(state)
+        for case in node.cases:
+            if fail is None:
+                break
+            matched = fail - _pattern_names(case.pattern)
+            exits.append(self.walk(case.body, set(matched)))
+            fail = None if case.guard is None and _irrefutable(case.pattern) else matched
+        return _meet([*exits, fail])
 
     def loop(self, node: ast.For | ast.AsyncFor | ast.While, state: set[str]) -> "set[str] | None":
         """Iterate the body until the head state is stable; ``else`` runs on exhaustion, never after a break."""
@@ -381,3 +425,34 @@ def test_contrast_every_rebinding_form_ends_provenance_and_an_augmented_owned_na
     assert _shadowing_definitions(imp + "NUMBER_RE = _N\nNUMBER_RE += 1\n", owned) == ["NUMBER_RE"]
     assert _shadowing_definitions("NUMBER_RE, _x = None, None\n", owned) == ["NUMBER_RE"]
     assert _shadowing_definitions(imp + "NUMBER_RE, _x = _N\n", owned) == ["NUMBER_RE"]  # an unpack, not a re-export
+
+
+def test_contrast_comprehension_targets_are_not_module_bindings_but_a_comprehension_walrus_is():
+    owned = {"NUMBER_RE"}
+    imp = "from autobot_shared.ssot_constants import NUMBER_RE as _N\n"
+    local = imp + "values = [_N for _N in range(2)]\nNUMBER_RE = _N\n"
+    assert _shadowing_definitions(local, owned) == []
+    assert _shadowing_definitions(imp + "_N = None\nvalues = [_N for _N in range(2)]\nNUMBER_RE = _N\n", owned) == [
+        "NUMBER_RE"
+    ]
+    assert _shadowing_definitions(imp + "[(_N := 0) for x in y]\nNUMBER_RE = _N\n", owned) == ["NUMBER_RE"]
+
+
+def test_contrast_a_module_scope_walrus_on_an_owned_name_is_a_definition():
+    owned = {"NUMBER_RE"}
+    assert _shadowing_definitions("(NUMBER_RE := None)\n", owned) == ["NUMBER_RE"]
+    assert _shadowing_definitions("(OTHER := None)\n", owned) == []
+    assert _shadowing_definitions("[(NUMBER_RE := 0) for x in y]\n", owned) == ["NUMBER_RE"]
+    assert _shadowing_definitions("f = lambda: (NUMBER_RE := 0)\n", owned) == []
+
+
+def test_contrast_a_match_capture_binds_even_when_the_guard_fails():
+    owned = {"NUMBER_RE"}
+    imp = "from autobot_shared.ssot_constants import NUMBER_RE as _N\n"
+    body = "        " + imp
+    guarded = imp + "match 1:\n    case _N if False:\n" + body + "NUMBER_RE = _N\n"
+    assert _shadowing_definitions(guarded, owned) == ["NUMBER_RE"]
+    unguarded = imp + "match 1:\n    case _N:\n" + body + "NUMBER_RE = _N\n"
+    assert _shadowing_definitions(unguarded, owned) == []  # irrefutable and unguarded: the body always runs
+    later = imp + "match 1:\n    case _N if False:\n        pass\n    case 2:\n        pass\nNUMBER_RE = _N\n"
+    assert _shadowing_definitions(later, owned) == ["NUMBER_RE"]

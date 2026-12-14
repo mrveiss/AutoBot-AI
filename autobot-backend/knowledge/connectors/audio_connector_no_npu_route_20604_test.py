@@ -228,3 +228,28 @@ async def test_a_slow_energy_measurement_times_out_to_none(tmp_path):
         finally:
             release.set()
     assert timeouts == [0.05]
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_non_pinned_whisper_model_skips_the_pipeline_and_runs_cpu_with_it():
+    """The pipeline loads one pinned model, so selecting another size must reach CPU Whisper with that model."""
+    connector = _connector()
+    connector._whisper_model = "small"
+    with (
+        patch("knowledge.connectors.audio_connector._transcribe_with_pipeline", AsyncMock()) as pipeline,
+        patch(_CPU, return_value="cpu small") as cpu,
+    ):
+        assert await connector._run_transcription("/tmp/a.wav") == "cpu small"
+    pipeline.assert_not_called()
+    cpu.assert_called_once_with(audio_path="/tmp/a.wav", model_name="small", language="en")
+
+
+@pytest.mark.asyncio
+async def test_the_pinned_whisper_size_uses_the_pipeline():
+    connector = _connector()
+    with (
+        patch("knowledge.connectors.audio_connector._transcribe_with_pipeline", AsyncMock(return_value="p")) as pipe,
+        patch(_CPU, side_effect=AssertionError("CPU fallback for the pinned size")),
+    ):
+        assert await connector._run_transcription("/tmp/a.wav") == "p"
+    pipe.assert_called_once()
