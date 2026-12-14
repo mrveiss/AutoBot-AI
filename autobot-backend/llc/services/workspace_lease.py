@@ -210,17 +210,22 @@ async def acquire_session_workspace(
 
 
 async def release_holder(
-    session: AsyncSession, owner: str, holder: str, reason: str, now: Optional[datetime] = None
+    session: AsyncSession,
+    owner: str,
+    holder: str,
+    reason: str,
+    now: Optional[datetime] = None,
+    company_id: Optional[UUID] = None,
 ) -> list[LLCWorkspaceLease]:
     """*holder* has let go of *owner*'s workspace; the lease is released only when no holder, on any worker, is left.
 
-    Under the row lock, so two closes cannot each see the other still holding it and both keep the lease.
+    Under the row lock, so two closes cannot each see the other still holding it and both keep the lease. With
+    *company_id* only that company's lease of the owner is touched (one owner can hold one per company, #23133).
     """
-    result = await session.execute(
-        select(LLCWorkspaceLease)
-        .where(LLCWorkspaceLease.owner == owner, LLCWorkspaceLease.released_at.is_(None))
-        .with_for_update()
-    )
+    query = select(LLCWorkspaceLease).where(LLCWorkspaceLease.owner == owner, LLCWorkspaceLease.released_at.is_(None))
+    if company_id is not None:
+        query = query.where(LLCWorkspaceLease.company_id == company_id)
+    result = await session.execute(query.with_for_update())
     released = []
     for lease in result.scalars().all():
         lease.holders = [h for h in (lease.holders or []) if h != holder]

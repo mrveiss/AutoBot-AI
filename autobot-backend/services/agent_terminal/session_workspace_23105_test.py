@@ -35,6 +35,9 @@ from services.agent_terminal.session_workspace import GENERIC_REFUSAL
 from services.agent_terminal.workspace_23105_support import ALICE, COMPANY, Chats, config_for
 from services.command_approval_manager import AgentRole
 
+#: What the process-local maps of the workspace are keyed on for chat ``conv-1`` of the test company.
+CHAT_KEY = (uuid.UUID(COMPANY), "chat:conv-1")
+
 
 async def _setup(chats, metadata, owner=ALICE, conversation="conv-1", principal_id=None, tenant_id=None):
     return await SessionManager(chat_history_manager=chats)._setup_pty_for_session(
@@ -246,11 +249,11 @@ async def test_a_live_shell_keeps_its_lease_alive_between_commands_and_the_beat_
     await asyncio.sleep(0.1)
 
     assert leasing.taken.await_count > taken_at_start, "the lease is renewed with no command running"
-    beat = session_workspace._heartbeats["chat:conv-1"]
+    beat = session_workspace._heartbeats[CHAT_KEY]
     await session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1")
     await asyncio.sleep(0)
     assert beat.cancelled() or beat.done()
-    assert "chat:conv-1" not in session_workspace._heartbeats
+    assert CHAT_KEY not in session_workspace._heartbeats
 
 
 @pytest.mark.asyncio
@@ -270,7 +273,7 @@ async def test_a_database_error_in_one_beat_does_not_end_the_heartbeat(leasing, 
     await asyncio.sleep(0.15)
 
     assert calls["n"] >= 2, "the beat after the failed one still renews"
-    assert not session_workspace._heartbeats["chat:conv-1"].done()
+    assert not session_workspace._heartbeats[CHAT_KEY].done()
 
 
 @pytest.mark.asyncio
@@ -282,12 +285,12 @@ async def test_a_database_error_releasing_a_ghost_holder_does_not_end_the_heartb
 
     async def drops_a_holder(*args, **kwargs):
         calls["n"] += 1
-        holders = session_workspace._holders["chat:conv-1"]
+        holders = session_workspace._holders[CHAT_KEY]
         holders.discard(args[3])  # released mid-beat ...
         holders.add(f"shell:{calls['n']}")  # ... while another shell keeps the workspace in use
         return await real_take(*args, **kwargs)
 
-    async def failing_release(owner, holder):
+    async def failing_release(key, holder):
         raise OperationalError("UPDATE", {}, Exception("connection lost"))
 
     monkeypatch.setattr(session_workspace, "_take_lease", drops_a_holder)
@@ -295,19 +298,19 @@ async def test_a_database_error_releasing_a_ghost_holder_does_not_end_the_heartb
     await asyncio.sleep(0.15)
 
     assert calls["n"] >= 2, "the beat after the failed ghost release still runs"
-    assert not session_workspace._heartbeats["chat:conv-1"].done()
+    assert not session_workspace._heartbeats[CHAT_KEY].done()
 
 
 @pytest.mark.asyncio
 async def test_a_finished_heartbeat_is_restarted_by_the_next_shell(leasing):
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
-    dead = session_workspace._heartbeats["chat:conv-1"]
+    dead = session_workspace._heartbeats[CHAT_KEY]
     dead.cancel()
     await asyncio.gather(dead, return_exceptions=True)
 
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "shell:s-2")
 
-    assert session_workspace._heartbeats["chat:conv-1"] is not dead
+    assert session_workspace._heartbeats[CHAT_KEY] is not dead
 
 
 @pytest.mark.asyncio
@@ -317,7 +320,7 @@ async def test_a_lease_released_mid_beat_does_not_keep_a_ghost_holder(leasing, m
     real_take = session_workspace._take_lease
 
     async def released_meanwhile(*args, **kwargs):
-        session_workspace._holders["chat:conv-1"].discard("agent:s-1")
+        session_workspace._holders[CHAT_KEY].discard("agent:s-1")
         return await real_take(*args, **kwargs)
 
     monkeypatch.setattr(session_workspace, "_take_lease", released_meanwhile)
@@ -446,13 +449,13 @@ async def test_an_agent_terminal_with_no_chat_and_no_authenticated_user_runs_not
 async def test_a_hold_closed_on_another_worker_is_dropped_by_the_beat_not_renewed_again(leasing, monkeypatch):
     monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
-    beat = session_workspace._heartbeats["chat:conv-1"]
+    beat = session_workspace._heartbeats[CHAT_KEY]
     leasing.taken.side_effect = WorkspaceHolderReleased("closed elsewhere")
 
     await asyncio.wait_for(beat, 5)  # the beat ends with its last holder
 
-    assert "chat:conv-1" not in session_workspace._holders
-    assert "chat:conv-1" not in session_workspace._heartbeats
+    assert CHAT_KEY not in session_workspace._holders
+    assert CHAT_KEY not in session_workspace._heartbeats
     assert leasing.taken.await_args.kwargs["renew_only"] is True, "a beat renews, it never re-takes the hold"
 
 
@@ -479,7 +482,7 @@ async def test_a_directory_that_cannot_be_prepared_keeps_a_hold_that_was_already
         await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
 
     leasing.released.assert_not_awaited()
-    assert "agent:s-1" in session_workspace._holders["chat:conv-1"]
+    assert "agent:s-1" in session_workspace._holders[CHAT_KEY]
 
 
 @pytest.mark.asyncio
@@ -496,11 +499,11 @@ async def test_a_failed_database_release_is_retried_until_it_lands(leasing, monk
     leasing.released.side_effect = down_once
 
     await session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1")
-    assert session_workspace._pending_release == {"chat:conv-1": {"agent:s-1"}}
-    await asyncio.wait_for(session_workspace._retries["chat:conv-1"], 5)  # the retry ends when the release lands
+    assert session_workspace._pending_release == {CHAT_KEY: {"agent:s-1"}}
+    await asyncio.wait_for(session_workspace._retries[CHAT_KEY], 5)  # the retry ends when the release lands
 
     assert attempts == [("chat:conv-1", "agent:s-1")] * 2
-    assert "chat:conv-1" not in session_workspace._pending_release
+    assert CHAT_KEY not in session_workspace._pending_release
 
 
 @pytest.mark.asyncio
@@ -513,16 +516,16 @@ async def test_a_holder_taken_again_while_its_release_is_pending_is_not_released
     await session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1")
 
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
-    await asyncio.wait_for(session_workspace._retries["chat:conv-1"], 5)
+    await asyncio.wait_for(session_workspace._retries[CHAT_KEY], 5)
 
     assert leasing.released.await_count == 1, "the retry saw the holder active and let it be"
-    assert "agent:s-1" in session_workspace._holders["chat:conv-1"]
+    assert "agent:s-1" in session_workspace._holders[CHAT_KEY]
 
 
 @pytest.mark.asyncio
 async def test_shutdown_cancels_every_heartbeat_and_retry(leasing):
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
-    beat = session_workspace._heartbeats["chat:conv-1"]
+    beat = session_workspace._heartbeats[CHAT_KEY]
 
     await session_workspace.cancel_background_tasks()
 
@@ -533,13 +536,13 @@ async def test_shutdown_cancels_every_heartbeat_and_retry(leasing):
 async def test_a_superseded_heartbeat_ends_instead_of_beating_untracked(leasing, monkeypatch):
     monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
-    old = session_workspace._heartbeats["chat:conv-1"]
-    session_workspace._heartbeats["chat:conv-1"] = asyncio.create_task(asyncio.sleep(3600))  # the tracked one
+    old = session_workspace._heartbeats[CHAT_KEY]
+    session_workspace._heartbeats[CHAT_KEY] = asyncio.create_task(asyncio.sleep(3600))  # the tracked one
 
     await asyncio.wait_for(old, 5)
 
     assert old.done() and not old.cancelled()
-    session_workspace._heartbeats["chat:conv-1"].cancel()
+    session_workspace._heartbeats[CHAT_KEY].cancel()
 
 
 @pytest.mark.asyncio

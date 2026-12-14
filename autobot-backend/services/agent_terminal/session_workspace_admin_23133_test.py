@@ -4,6 +4,7 @@
 # Author: mrveiss
 """A platform admin with no organisation gets a workspace keyed on their user id, never a refusal (#23133)."""
 
+import asyncio
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
@@ -130,3 +131,55 @@ async def test_the_user_terminal_of_an_orgless_non_admin_has_no_shell(leasing, p
     await terminal._init_pty_process()
 
     pty_manager.create_session.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_principal_id_is_refused_without_a_database_query(leasing):
+    _users(leasing, True)
+
+    with pytest.raises(WorkspaceUnavailable):
+        await session_workspace.user_workspace("not-a-uuid", None, "h-1")
+
+    leasing.db.execute.assert_not_awaited()
+    leasing.taken.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_principal_with_no_user_row_is_refused(leasing):
+    _users(leasing, None)
+
+    with pytest.raises(WorkspaceUnavailable):
+        await session_workspace.user_workspace(ADMIN_ID, None, "h-1")
+
+    leasing.taken.assert_not_awaited()
+
+
+def _renewals(leasing):
+    return {
+        (call.kwargs["company_id"], call.kwargs["holder"])
+        for call in leasing.taken.await_args_list
+        if call.kwargs["renew_only"]
+    }
+
+
+@pytest.mark.asyncio
+async def test_one_users_admin_and_company_leases_are_each_renewed_and_released_apart(leasing, monkeypatch):
+    monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
+    _users(leasing, True)
+    company = uuid.UUID(COMPANY)
+    admin_key, org_key = (ADMIN_WORKSPACE_COMPANY, f"user:{ADMIN_ID}"), (company, f"user:{ADMIN_ID}")
+    await session_workspace.user_workspace(ADMIN_ID, None, "h-admin")
+    await session_workspace.user_workspace(ADMIN_ID, COMPANY, "h-org")
+    leasing.taken.reset_mock()
+
+    await asyncio.sleep(0.1)
+
+    assert _renewals(leasing) == {(ADMIN_WORKSPACE_COMPANY, "h-admin"), (company, "h-org")}
+    await session_workspace.release_workspace_hold(f"user:{ADMIN_ID}", "h-admin")
+    assert leasing.released.await_args.kwargs["company_id"] == ADMIN_WORKSPACE_COMPANY
+    assert admin_key not in session_workspace._heartbeats and not session_workspace._heartbeats[org_key].done()
+    leasing.taken.reset_mock()
+
+    await asyncio.sleep(0.1)
+
+    assert _renewals(leasing) == {(company, "h-org")}

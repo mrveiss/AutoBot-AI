@@ -21,7 +21,6 @@ import weakref
 from pathlib import Path
 from typing import Any, Optional
 
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.env_utils import env_int_clamped
@@ -41,7 +40,7 @@ from security.named_company import parse_uuid
 from security.session_owner_errors import SessionOwnerUnreadable
 from services.simple_pty import simple_pty_manager
 from user_management.database import get_async_session_factory
-from user_management.models import User
+from user_management.platform_admin import is_platform_admin
 
 from .conversation_owner import ConversationNotOwnedError, verified_conversation_owner
 from .models import REFUSAL_KEY, WORKSPACE_KEY
@@ -64,29 +63,33 @@ HEARTBEAT_INTERVAL_S = env_int_clamped(
 #: How long a failed database release waits before it is tried again; never longer than the heartbeat interval.
 RELEASE_RETRY_INTERVAL_S = env_int_clamped("LLC_WORKSPACE_RELEASE_RETRY_SECONDS", 60, 1, 3600)
 
-#: owner -> the surfaces on THIS worker using that owner's workspace: it drives the heartbeat. Whether the lease is
-#: released is decided by the holders recorded on the lease itself, which every worker shares.
-_holders: dict[str, set[str]] = {}
-_heartbeats: dict[str, "asyncio.Task[None]"] = {}
+#: What every process-local map below is keyed on: ``(company, owner)``. One owner (``user:<id>``) can hold leases under
+#: two companies (an organisation-less admin's reserved one, then a real one), and each lease needs its own beat.
+WorkspaceKey = tuple[Optional[uuid.UUID], str]
 
-#: owner -> holders this worker let go of whose database release failed: retried until it lands, never renewed. A
+#: key -> the surfaces on THIS worker using that workspace: it drives the heartbeat. Whether the lease is
+#: released is decided by the holders recorded on the lease itself, which every worker shares.
+_holders: dict[WorkspaceKey, set[str]] = {}
+_heartbeats: dict[WorkspaceKey, "asyncio.Task[None]"] = {}
+
+#: key -> holders this worker let go of whose database release failed: retried until it lands, never renewed. A
 #: holder left on the lease would keep the slot occupied after the last live holder closed.
-_pending_release: dict[str, set[str]] = {}
-_retries: dict[str, "asyncio.Task[None]"] = {}
-#: owner -> the lock that orders a take against a release (and a retried release) of that owner's holders: a holder
+_pending_release: dict[WorkspaceKey, set[str]] = {}
+_retries: dict[WorkspaceKey, "asyncio.Task[None]"] = {}
+#: key -> the lock that orders a take against a release (and a retried release) of that workspace's holders: a holder
 #: re-taken while its release is in flight must not be released from under the shell that just took it.
-_owner_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
+_owner_locks: "weakref.WeakValueDictionary[WorkspaceKey, asyncio.Lock]" = weakref.WeakValueDictionary()
 
 
 class WorkspaceUnavailable(Exception):
     """The session has no workspace to run commands in; ``str(exc)`` is the reason a client may be told."""
 
 
-def _owner_lock(owner: str) -> asyncio.Lock:
-    """The lock for *owner*'s holders; it lives only while something holds or awaits it."""
-    lock = _owner_locks.get(owner)
+def _owner_lock(key: WorkspaceKey) -> asyncio.Lock:
+    """The lock for *key*'s holders; it lives only while something holds or awaits it."""
+    lock = _owner_locks.get(key)
     if lock is None:
-        lock = _owner_locks[owner] = asyncio.Lock()
+        lock = _owner_locks[key] = asyncio.Lock()
     return lock
 
 
@@ -194,59 +197,61 @@ async def _take_lease(company: uuid.UUID, owner: str, root: Path, holder: str, r
     raise _unavailable(f"the session workspace of {owner} could not be leased")
 
 
-def _forget_holder(owner: str, holder: str) -> None:
-    """Drop a holder this worker no longer has; the owner's beat ends with its last holder."""
-    users = _holders.get(owner)
+def _forget_holder(key: WorkspaceKey, holder: str) -> None:
+    """Drop a holder this worker no longer has; the workspace's beat ends with its last holder."""
+    users = _holders.get(key)
     if users is None:
         return
     users.discard(holder)
     if not users:
-        _holders.pop(owner, None)
-        _heartbeats.pop(owner, None)  # the beat is the caller, or ends with its loop: never cancel it from here
+        _holders.pop(key, None)
+        _heartbeats.pop(key, None)  # the beat is the caller, or ends with its loop: never cancel it from here
 
 
-async def _renew_holder(owner: str, company: uuid.UUID, root: Path, holder: str) -> None:
+async def _renew_holder(key: WorkspaceKey, root: Path, holder: str) -> None:
     """Renew the lease for one holder; one closed on another worker is forgotten here instead of re-recorded."""
+    company, owner = key
     try:
-        async with _owner_lock(owner):
+        async with _owner_lock(key):
             await _take_lease(company, owner, root, holder, renew_only=True)
-            if holder not in _holders.get(owner, ()):
-                await _release_in_db(owner, holder)  # released mid-beat: undo the holder the renewal re-added
+            if holder not in _holders.get(key, ()):
+                await _release_in_db(key, holder)  # released mid-beat: undo the holder the renewal re-added
     except WorkspaceHolderReleased:
         logger.info("Workspace holder %s of %s was closed on another worker; no longer renewing it", holder, owner)
-        _forget_holder(owner, holder)
+        _forget_holder(key, holder)
     except Exception:  # a DB or other fault must not end the beat: the next one retries
         logger.exception("Could not renew or settle the workspace lease of %s; the next beat retries", owner)
 
 
-async def _beat(owner: str, company: uuid.UUID, root: Path) -> None:
-    """Renew *owner*'s lease on a timer for as long as a shell of this worker uses the workspace."""
-    while _holders.get(owner) and _heartbeats.get(owner) is asyncio.current_task():  # a superseded beat ends
+async def _beat(key: WorkspaceKey, root: Path) -> None:
+    """Renew the lease of *key*'s company and owner on a timer for as long as a shell of this worker uses it."""
+    while _holders.get(key) and _heartbeats.get(key) is asyncio.current_task():  # a superseded beat ends
         await asyncio.sleep(HEARTBEAT_INTERVAL_S)
-        for holder in list(_holders.get(owner, ())):
-            await _renew_holder(owner, company, root, holder)
+        for holder in list(_holders.get(key, ())):
+            await _renew_holder(key, root, holder)
 
 
-async def _prepared_directory(company: uuid.UUID, owner: str, root: Path, holder: str) -> str:
+async def _prepared_directory(key: WorkspaceKey, root: Path, holder: str) -> str:
     """The leased directory, prepared; a failed preparation lets go of a hold only this call took."""
-    lease = await _take_lease(company, owner, root, holder)
+    lease = await _take_lease(key[0], key[1], root, holder)
     try:
         return _session_directory(lease.path, root)
     except WorkspaceUnavailable:
-        if holder not in _holders.get(owner, ()):  # a hold already live (a renewal) is kept
-            await _release_or_retain(owner, holder)
+        if holder not in _holders.get(key, ()):  # a hold already live (a renewal) is kept
+            await _release_or_retain(key, holder)
         raise
 
 
 async def _leased_directory(company: uuid.UUID, owner: str, holder: str) -> str:
     root = _workspaces_root()
-    async with _owner_lock(owner):
-        directory = await _prepared_directory(company, owner, root, holder)
-        _holders.setdefault(owner, set()).add(holder)
-        _pending_release.get(owner, set()).discard(holder)  # taken again: active, no longer a release to retry
-    beat = _heartbeats.get(owner)
+    key: WorkspaceKey = (company, owner)
+    async with _owner_lock(key):
+        directory = await _prepared_directory(key, root, holder)
+        _holders.setdefault(key, set()).add(holder)
+        _pending_release.get(key, set()).discard(holder)  # taken again: active, no longer a release to retry
+    beat = _heartbeats.get(key)
     if beat is None or beat.done():
-        _heartbeats[owner] = asyncio.create_task(_beat(owner, company, root))
+        _heartbeats[key] = asyncio.create_task(_beat(key, root))
     return directory
 
 
@@ -259,28 +264,27 @@ async def conversation_workspace(
     return await _leased_directory(company, workspace_owner(conversation_id), holder)
 
 
-async def _is_platform_admin(principal_id: str) -> bool:
-    """Whether the user is a platform admin NOW (``users.is_platform_admin``, the source of the token's admin role)."""
+async def _is_admin(principal_id: str) -> bool:
+    """Whether the principal is a platform admin NOW (the shared live check); anything unreadable is no admin."""
     try:
-        user_id = uuid.UUID(str(principal_id))
         async with get_async_session_factory()() as db:
-            flag = (await db.execute(select(User.is_platform_admin).where(User.id == user_id))).scalar_one_or_none()
-    except Exception as exc:  # a malformed id or an unreadable user is no admin: fail closed
-        logger.warning("Platform admin status of %s could not be read: %s", principal_id, exc.__class__.__name__)
+            return await is_platform_admin(db, principal_id)
+    except Exception as exc:  # fail closed: an unreadable user is refused, never trusted
+        logger.warning("Platform admin status could not be read: %s", exc.__class__.__name__)
         return False
-    return bool(flag)
 
 
 async def user_workspace(principal_id: Optional[str], org_id: Any, holder: str) -> str:
     """The authenticated user's own leased workspace, for a session with no chat (ids from the principal only).
 
     With an organisation it is under that company; a platform admin with none (#23133) gets one under the reserved
-    admin directory, keyed on their user id. Anyone else with no organisation is refused.
+    admin directory, keyed on their user id. Anyone else with no organisation is refused. An admin who later joins an
+    organisation gets the company workspace; their organisation-less admin directory is not migrated.
     """
     if not principal_id:
         raise WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
     company = parse_uuid(org_id)
-    if company is None and await _is_platform_admin(str(principal_id)):
+    if company is None and await _is_admin(str(principal_id)):
         company = ADMIN_WORKSPACE_COMPANY
     if company is None:
         raise WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
@@ -333,58 +337,68 @@ async def shell_for_chat(
 async def release_workspace_hold(owner: str, holder: str) -> None:
     """*holder* is done with *owner*'s workspace. The lease is released only when no holder on any worker is left.
 
-    A database release that fails is kept and retried (``_pending_release``), so the close itself never fails.
+    The workspace is the one(s) of *owner* this worker recorded *holder* on; with none recorded (a take that failed,
+    or one made on another worker) the holder is let go of on every lease of *owner*. A database release that fails
+    is kept and retried (``_pending_release``), so the close itself never fails.
     """
-    async with _owner_lock(owner):
-        users = _holders.get(owner, set())
+    keys = [key for key, users in _holders.items() if key[1] == owner and holder in users]
+    for key in keys or [(None, owner)]:
+        await _release_hold(key, holder)
+
+
+async def _release_hold(key: WorkspaceKey, holder: str) -> None:
+    """Let go of *holder*'s hold on one workspace; its beat ends with its last holder."""
+    async with _owner_lock(key):
+        users = _holders.get(key, set())
         users.discard(holder)
         if not users:
-            _holders.pop(owner, None)
-            beat = _heartbeats.pop(owner, None)
+            _holders.pop(key, None)
+            beat = _heartbeats.pop(key, None)
             if beat:
                 beat.cancel()
-        await _release_or_retain(owner, holder)
+        await _release_or_retain(key, holder)
 
 
-async def _release_in_db(owner: str, holder: str) -> None:
+async def _release_in_db(key: WorkspaceKey, holder: str) -> None:
+    company, owner = key
     async with get_async_session_factory()() as db:
-        await release_holder(db, owner, holder, SESSION_RELEASE_REASON)
+        await release_holder(db, owner, holder, SESSION_RELEASE_REASON, company_id=company)
         await db.commit()
 
 
-async def _release_or_retain(owner: str, holder: str) -> None:
+async def _release_or_retain(key: WorkspaceKey, holder: str) -> None:
     """Release *holder* in the database; on a fault keep it pending and retry, never leave it on the lease."""
     try:
-        await _release_in_db(owner, holder)
+        await _release_in_db(key, holder)
     except Exception:
-        logger.exception("Could not release %s of the workspace %s; retrying until it lands", holder, owner)
-        _pending_release.setdefault(owner, set()).add(holder)
-        retry = _retries.get(owner)
+        logger.exception("Could not release %s of the workspace %s; retrying until it lands", holder, key[1])
+        _pending_release.setdefault(key, set()).add(holder)
+        retry = _retries.get(key)
         if retry is None or retry.done():
-            _retries[owner] = asyncio.create_task(_retry_pending(owner))
+            _retries[key] = asyncio.create_task(_retry_pending(key))
 
 
-async def _retry_pending(owner: str) -> None:
-    """Retry the failed database releases of *owner* on the heartbeat interval until none is left."""
-    while _pending_release.get(owner):
+async def _retry_pending(key: WorkspaceKey) -> None:
+    """Retry the failed database releases of *key* on the heartbeat interval until none is left."""
+    while _pending_release.get(key):
         await asyncio.sleep(min(RELEASE_RETRY_INTERVAL_S, HEARTBEAT_INTERVAL_S))
-        for holder in list(_pending_release.get(owner, ())):
-            await _retry_one(owner, holder)
-        if not _pending_release.get(owner):
-            _pending_release.pop(owner, None)
+        for holder in list(_pending_release.get(key, ())):
+            await _retry_one(key, holder)
+        if not _pending_release.get(key):
+            _pending_release.pop(key, None)
 
 
-async def _retry_one(owner: str, holder: str) -> None:
-    """One retry of a failed release, ordered against a take of the same holder by the owner's lock."""
-    async with _owner_lock(owner):
-        if holder in _holders.get(owner, ()):  # taken again meanwhile: it is active, not pending
-            _pending_release.get(owner, set()).discard(holder)
+async def _retry_one(key: WorkspaceKey, holder: str) -> None:
+    """One retry of a failed release, ordered against a take of the same holder by the workspace's lock."""
+    async with _owner_lock(key):
+        if holder in _holders.get(key, ()):  # taken again meanwhile: it is active, not pending
+            _pending_release.get(key, set()).discard(holder)
             return
         try:
-            await _release_in_db(owner, holder)
-            _pending_release.get(owner, set()).discard(holder)
+            await _release_in_db(key, holder)
+            _pending_release.get(key, set()).discard(holder)
         except Exception:
-            logger.exception("Could not release %s of the workspace %s; the next retry follows", holder, owner)
+            logger.exception("Could not release %s of the workspace %s; the next retry follows", holder, key[1])
 
 
 async def cancel_background_tasks() -> None:
