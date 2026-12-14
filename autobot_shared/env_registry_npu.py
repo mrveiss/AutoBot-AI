@@ -14,7 +14,7 @@ Registration contract (import side effect, ordering): see ``env_registry``.
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 from autobot_shared.fleet_constants import FLEET_CODE_SOURCE_DIR
 from autobot_shared.network_constants import NetworkConstants
 

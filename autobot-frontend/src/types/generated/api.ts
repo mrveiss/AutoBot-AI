@@ -56642,6 +56642,12 @@ export interface components {
             message: string;
             /** Step */
             step?: string | null;
+            /** Code */
+            code?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
         } & {
             [key: string]: unknown;
         };
