@@ -68,7 +68,6 @@ class ScanRun:
 _scan_run: "ContextVar[Optional[ScanRun]]" = ContextVar("bug_prediction_scan_run", default=None)
 # Contract errors that reach no scan run (a call outside a scan, or one that lost the context) land here, loudly.
 _unscoped_run = ScanRun()
-_unscoped_warned = False
 _cache_lock = threading.Lock()
 
 
@@ -124,16 +123,13 @@ def end_scan(run: ScanRun) -> None:
 def record_contract_error() -> int:
     """Count a contract error against the current scan run and return its running count.
 
-    With no scan run in this context, the error is counted in a process-wide fallback and a WARNING names it once,
+    With no scan run in this context, the error is counted in a process-wide fallback and a WARNING names it each time,
     so bug prediction moved onto a context-dropping executor cannot read as clean.
     """
-    global _unscoped_warned
     run = _scan_run.get()
     if run is not None:
         return run.count_contract_error()
-    if not _unscoped_warned:
-        _unscoped_warned = True
-        logger.warning("Bug prediction contract error outside any scan run: counted in the process-wide fallback")
+    logger.warning("Bug prediction contract error outside any scan run: counted in the process-wide fallback")
     return _unscoped_run.count_contract_error()
 
 

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """A scan whose bug prediction breaks keeps the file's analysis and says so in its stats (#22142)."""
 
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -88,5 +89,10 @@ def test_a_contract_error_outside_any_scan_run_is_counted_not_dropped(caplog):
     scope._scan_run.set(None)
     before = scope._unscoped_run.contract_errors
 
-    assert scope.record_contract_error() == before + 1
-    assert scope._unscoped_run.contract_errors == before + 1
+    with caplog.at_level(logging.WARNING, logger=scope.logger.name):
+        assert scope.record_contract_error() == before + 1
+        assert scope.record_contract_error() == before + 2
+
+    warned = [r for r in caplog.records if r.levelno == logging.WARNING and "outside any scan run" in r.getMessage()]
+    assert len(warned) == 2, "every unscoped hit warns, not only the first"
+    assert scope._unscoped_run.contract_errors == before + 2
