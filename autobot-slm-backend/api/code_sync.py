@@ -827,7 +827,7 @@ async def get_sync_status(
     # #12776: the self-update restarts this backend, so the log has the verdict; #19770: liveness reads it.
     verdict = _read_last_self_update_verdict(run_alive=deploy_activity.in_progress)
 
-    release, release_notes = await read_release(_get_code_source_root())  # #23171
+    release, release_notes = await read_release(Path(tracker.repo_path))  # #23171: the repo local_version came from
 
     return CodeSyncStatusResponse(
         latest_version=latest_version,

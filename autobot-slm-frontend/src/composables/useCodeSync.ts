@@ -20,6 +20,7 @@
  * true 404. `slmApiClient`'s convenience methods THROW on non-2xx, which would
  * collapse that distinction, so those two pollers (and any specific-status
  * handling) use `rawRequest` to inspect `response.status` directly.
+import type { UpdateInfo } from '@/types/slm'
  */
 
 import { ref, computed, readonly, toRef } from 'vue'
@@ -37,13 +38,8 @@ import type { components } from '@/types/generated/api'
 // backend SLM_ROLES set used for self-identification.
 const SLM_ROLE_NAMES = ['slm-backend', 'slm-frontend', 'slm-database', 'slm-monitoring']
 
-export interface CodeSyncStatus {
-  latest_version: string | null
-  local_version: string | null
-  release_version?: string | null // #23171: release tag at the code source HEAD; null = unreleased
-  release_notes?: string | null // #23171: that release's changelog section
+export interface CodeSyncStatus extends UpdateInfo {
   last_fetch: string | null
-  has_update: boolean
   outdated_nodes: number
   total_nodes: number
 }
