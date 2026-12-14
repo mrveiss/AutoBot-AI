@@ -16,6 +16,7 @@ from llc.services.workspace_lease import session_workspace_path
 from services.agent_terminal import session_workspace
 from services.agent_terminal.workspace_23105_support import config_for
 from services.command_line_risk import reset_shared_approval_manager
+from user_management import platform_admin
 
 
 @pytest.fixture(autouse=True)
@@ -67,6 +68,7 @@ def leasing(monkeypatch, tmp_path):
         yield db
 
     monkeypatch.setattr(session_workspace, "get_async_session_factory", lambda: _db)
+    monkeypatch.setattr(platform_admin, "get_async_session_factory", lambda: _db)  # the live admin read (#23133)
     taken = AsyncMock(
         side_effect=lambda _db, company_id, owner, root, holder, renew_only=False: SimpleNamespace(
             path=session_workspace_path(root, company_id, owner)

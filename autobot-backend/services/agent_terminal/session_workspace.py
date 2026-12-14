@@ -63,7 +63,8 @@ HEARTBEAT_INTERVAL_S = env_int_clamped(
 #: How long a failed database release waits before it is tried again; never longer than the heartbeat interval.
 RELEASE_RETRY_INTERVAL_S = env_int_clamped("LLC_WORKSPACE_RELEASE_RETRY_SECONDS", 60, 1, 3600)
 
-#: What every process-local map below is keyed on: ``(company, owner)``. One owner (``user:<id>``) can hold leases under
+#: What every process-local map below is keyed on: ``(company, owner)`` (the company is ``None`` only in an unscoped
+#: database release, which touches no map). One owner (``user:<id>``) can hold leases under
 #: two companies (an organisation-less admin's reserved one, then a real one), and each lease needs its own beat.
 WorkspaceKey = tuple[Optional[uuid.UUID], str]
 
@@ -264,16 +265,6 @@ async def conversation_workspace(
     return await _leased_directory(company, workspace_owner(conversation_id), holder)
 
 
-async def _live_admin_flag(principal_id: str) -> bool:
-    """Whether the principal is a platform admin NOW (the shared live check); anything unreadable is no admin."""
-    try:
-        async with get_async_session_factory()() as db:
-            return await is_platform_admin(db, principal_id)
-    except Exception as exc:  # fail closed: an unreadable user is refused, never trusted
-        logger.warning("Platform admin status could not be read: %s", exc.__class__.__name__)
-        return False
-
-
 async def user_workspace(principal_id: Optional[str], org_id: Any, holder: str) -> str:
     """The authenticated user's own leased workspace, for a session with no chat (ids from the principal only).
 
@@ -284,7 +275,7 @@ async def user_workspace(principal_id: Optional[str], org_id: Any, holder: str) 
     if not principal_id:
         raise WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
     company = parse_uuid(org_id)
-    if company is None and await _live_admin_flag(str(principal_id)):
+    if company is None and await is_platform_admin(None, principal_id):
         company = ADMIN_WORKSPACE_COMPANY
     if company is None:
         raise WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
@@ -337,13 +328,28 @@ async def shell_for_chat(
 async def release_workspace_hold(owner: str, holder: str) -> None:
     """*holder* is done with *owner*'s workspace. The lease is released only when no holder on any worker is left.
 
-    The workspace is the one(s) of *owner* this worker recorded *holder* on; with none recorded (a take that failed,
-    or one made on another worker) the holder is let go of on every lease of *owner*. A database release that fails
-    is kept and retried (``_pending_release``), so the close itself never fails.
+    The workspace is the one(s) of *owner* this worker recorded *holder* on. A take of that owner still in flight is
+    waited out first (it holds the workspace's lock), so a release never runs under a take that is yet to record its
+    holder. With none recorded (the hold is on another worker) the holder is let go of on every lease of *owner*; the
+    database row lock orders that against the other worker, and a failure there is logged (the lease expires).
+    A release that fails on a recorded workspace is kept and retried (``_pending_release``).
     """
+    for key in [key for key in list(_owner_locks) if key[1] == owner]:
+        async with _owner_lock(key):  # an in-flight take of this owner finishes and records its holder first
+            pass
     keys = [key for key, users in _holders.items() if key[1] == owner and holder in users]
-    for key in keys or [(None, owner)]:
+    if not keys:
+        await _release_unrecorded(owner, holder)
+    for key in keys:
         await _release_hold(key, holder)
+
+
+async def _release_unrecorded(owner: str, holder: str) -> None:
+    """Let go of *holder* on every lease of *owner*, for a hold this worker never recorded; never fails the close."""
+    try:
+        await _release_in_db((None, owner), holder)
+    except Exception:
+        logger.exception("Could not release %s of the workspace %s; its lease expires if unused", holder, owner)
 
 
 async def _release_hold(key: WorkspaceKey, holder: str) -> None:

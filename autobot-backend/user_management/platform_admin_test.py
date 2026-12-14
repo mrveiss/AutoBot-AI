@@ -5,10 +5,12 @@
 """The shared live platform-admin read (#23133)."""
 
 import uuid
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from user_management import platform_admin
 from user_management.platform_admin import is_platform_admin
 
 
@@ -44,3 +46,29 @@ async def test_a_malformed_id_is_not_an_admin_and_costs_no_query(bad):
 
     assert await is_platform_admin(session, bad) is False
     session.execute.assert_not_awaited()
+
+
+def _factory(session=None, error=None):
+    @asynccontextmanager
+    async def _open():
+        if error is not None:
+            raise error
+        yield session
+
+    return lambda: _open
+
+
+@pytest.mark.asyncio
+async def test_without_a_session_it_opens_its_own_and_reads_the_flag(monkeypatch):
+    session = _session(True)
+    monkeypatch.setattr(platform_admin, "get_async_session_factory", _factory(session))
+
+    assert await is_platform_admin(None, str(uuid.uuid4())) is True
+    session.execute.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_without_a_session_an_unreadable_status_is_no_admin(monkeypatch):
+    monkeypatch.setattr(platform_admin, "get_async_session_factory", _factory(error=ConnectionError("db down")))
+
+    assert await is_platform_admin(None, str(uuid.uuid4())) is False

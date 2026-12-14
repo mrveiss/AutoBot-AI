@@ -7,7 +7,7 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -237,3 +237,21 @@ async def test_a_lease_that_merely_expired_unreclaimed_is_renewed_in_place_not_r
     assert expired.holders == ["agent:s-1"]
     acquire.assert_not_awaited()
     assert db.added == []
+
+
+@pytest.mark.asyncio
+async def test_releasing_for_one_company_never_touches_the_same_owners_lease_in_another():
+    """One owner (``user:<id>``) holds a lease per company (#23133): the release names the company it is for."""
+    other = uuid.uuid4()
+    db = MagicMock()
+    db.execute = AsyncMock(return_value=MagicMock(scalars=lambda: MagicMock(all=lambda: [])))
+
+    await svc.release_holder(db, "user:u", "h-1", svc.SESSION_RELEASE_REASON, now=NOW, company_id=other)
+    scoped = db.execute.await_args.args[0].compile()
+    await svc.release_holder(db, "user:u", "h-1", svc.SESSION_RELEASE_REASON, now=NOW)
+    unscoped = db.execute.await_args.args[0].compile()
+
+    assert "company_id" in str(scoped.params.keys()) and other in scoped.params.values()
+    assert COMPANY not in scoped.params.values()
+    assert "llc_workspace_leases.company_id =" in str(scoped)
+    assert "llc_workspace_leases.company_id =" not in str(unscoped)

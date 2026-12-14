@@ -12,11 +12,11 @@ import pytest
 
 from api.schemas_terminal import SecurityLevel
 from api.terminal_handlers import TerminalWebSocket
-from llc.services.workspace_lease import session_workspace_path
+from llc.services.workspace_lease import SESSION_RELEASE_REASON, session_workspace_path
 from services.agent_terminal import session_workspace
 from services.agent_terminal.models import REFUSAL_KEY, WORKSPACE_KEY
 from services.agent_terminal.session_workspace import ADMIN_WORKSPACE_COMPANY, WorkspaceUnavailable
-from services.agent_terminal.workspace_23105_support import COMPANY
+from services.agent_terminal.workspace_23105_support import ALICE, COMPANY, Chats
 
 ADMIN_ID = str(uuid.uuid4())
 
@@ -183,3 +183,50 @@ async def test_one_users_admin_and_company_leases_are_each_renewed_and_released_
     await asyncio.sleep(0.1)
 
     assert _renewals(leasing) == {(company, "h-org")}
+
+
+@pytest.mark.asyncio
+async def test_a_hold_this_worker_never_recorded_is_released_on_every_lease_of_the_owner(leasing):
+    await session_workspace.release_workspace_hold("chat:elsewhere", "agent:s-9")
+
+    assert leasing.released.await_args.args[1:] == ("chat:elsewhere", "agent:s-9", SESSION_RELEASE_REASON)
+    assert leasing.released.await_args.kwargs == {"company_id": None}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_unrecorded_release_never_fails_the_close_and_keeps_no_retry_state(leasing):
+    leasing.released.side_effect = RuntimeError("database is down")
+
+    await session_workspace.release_workspace_hold("chat:elsewhere", "agent:s-9")
+
+    assert not session_workspace._pending_release and not session_workspace._retries
+
+
+@pytest.mark.asyncio
+async def test_a_release_racing_an_in_flight_take_of_the_same_holder_waits_for_it_and_lets_it_go(leasing, monkeypatch):
+    company, order = uuid.UUID(COMPANY), []
+    real_take, gate, entered = session_workspace._take_lease, asyncio.Event(), asyncio.Event()
+
+    async def slow_take(*args, **kwargs):
+        lease = await real_take(*args, **kwargs)  # the database lease is taken ...
+        order.append("taken")
+        entered.set()
+        await gate.wait()  # ... but the holder is not yet recorded
+        return lease
+
+    async def released(*args, **kwargs):
+        order.append("released")
+
+    monkeypatch.setattr(session_workspace, "_take_lease", slow_take)
+    leasing.released.side_effect = released
+    take = asyncio.create_task(session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1"))
+    await entered.wait()
+    release = asyncio.create_task(session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1"))
+    await asyncio.sleep(0.05)
+
+    assert not release.done() and order == ["taken"], "the release waits for the take: it is not run under it"
+    gate.set()
+    await asyncio.gather(take, release)
+
+    assert order == ["taken", "released"] and leasing.released.await_args.kwargs == {"company_id": company}
+    assert not session_workspace._holders and not session_workspace._heartbeats

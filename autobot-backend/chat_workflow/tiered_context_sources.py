@@ -154,7 +154,10 @@ async def _query_goal_ancestry(work_item_id: str, company_id: str | None) -> lis
     """Resolve work item -> goal_id -> ancestry chain, scoped to *company_id*.
 
     Split out to keep the LLC imports lazy (the stack is optional at import
-    time) and both functions inside the 30-line limit.
+    time) and both functions inside the 30-line limit. ``user_management``
+    (``database`` and ``platform_admin``, which imports it) stays lazy for the
+    same reason: ``database`` pulls in ``config_manager`` and the DB pool settings,
+    and no other import in this module loads them at import time.
     """
     if not _is_uuid(work_item_id):
         # A malformed id is a client-shaped problem, not a system failure —
