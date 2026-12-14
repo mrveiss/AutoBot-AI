@@ -15,12 +15,15 @@ const h = vi.hoisted(() => ({
   controller: { loadChatSessions: vi.fn(), switchToSession: vi.fn() },
   company: { selectedCompanyId: 'co-1', companies: [{ id: 'co-2', name: 'Beta' }], hasCompanies: true, fetchCompanies: vi.fn() },
   assign: vi.fn(),
+  call: vi.fn(),
+  orgId: 'co-1',
   showToast: vi.fn(),
 }))
 vi.mock('@/models/controllers', () => ({ useChatController: () => h.controller }))
 vi.mock('@/stores/useLlcCompanyStore', () => ({ useLlcCompanyStore: () => h.company }))
 vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => ({ showToast: h.showToast }) }))
-vi.mock('@/utils/ApiClient', () => ({ default: { assignChatCompany: h.assign } }))
+vi.mock('@/utils/ApiClient', () => ({ default: { assignChatCompany: h.assign, call: h.call } }))
+vi.mock('@/utils/orgContext', () => ({ getSelectedCompanyId: () => h.orgId, orgScope: (id: string) => ({ headers: { 'X-Organization-Id': id } }) }))
 
 import { useChatCompanyScope, closeRestoredOtherCompanyChat } from '../useChatCompanyScope'
 
@@ -79,24 +82,32 @@ describe('company switch', () => {
 })
 
 describe('initial load (#23167)', () => {
-  const listed = [{ id: 'same' }, { id: 'unassigned' }]
+  // The real fetchChatList + withUnassigned: with an active company the backend lists Unassigned chats apart.
+  const payload = { sessions: [{ id: 'same' }], unassigned: [{ id: 'unassigned' }] }
+  beforeEach(() => { h.orgId = 'co-1'; h.call.mockResolvedValue(payload) })
 
-  it('closes a restored chat that the company-scoped list does not hold', () => {
+  it('closes a restored chat that the company-scoped list does not hold', async () => {
     const store = open('other', chat('other'))
-    closeRestoredOtherCompanyChat(listed)
+    await closeRestoredOtherCompanyChat()
+    expect(h.call).toHaveBeenCalledWith('get', '/api/chat/sessions', { headers: { 'X-Organization-Id': 'co-1' } })
     expect(store.currentSessionId).toBeNull()
   })
 
-  it.each(['same', 'unassigned'])('keeps a restored chat the list holds (%s)', (id) => {
+  it.each(['same', 'unassigned'])('keeps a restored chat the merged list holds (%s)', async (id) => {
     const store = open(id, chat(id))
-    closeRestoredOtherCompanyChat(listed)
+    await closeRestoredOtherCompanyChat()
     expect(store.currentSessionId).toBe(id)
   })
 
-  it('does nothing when no chat was restored', () => {
-    const store = useChatStore()
-    closeRestoredOtherCompanyChat(listed)
-    expect(store.currentSessionId).toBeNull()
+  it('closes nothing without an active company, a restored chat, or a list', async () => {
+    h.orgId = ''
+    const store = open('other', chat('other'))
+    await closeRestoredOtherCompanyChat()
+    expect(h.call).not.toHaveBeenCalled()
+    expect(store.currentSessionId).toBe('other')
+    h.orgId = 'co-1'; h.call.mockRejectedValue(new Error('down'))
+    await closeRestoredOtherCompanyChat()
+    expect(store.currentSessionId).toBe('other')
   })
 })
 

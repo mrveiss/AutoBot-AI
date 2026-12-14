@@ -1080,7 +1080,7 @@ const initializeChatInterface = async () => {
         const intentionalEmpty = Boolean(data.chat_sessions.intentional_empty)
         // Backend JSON boundary: raw session objects match ChatSession at runtime
         store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty)
-        closeRestoredOtherCompanyChat(sessions as Array<{ id: string }>) // #23167: a restored chat of another company
+        void closeRestoredOtherCompanyChat() // #23167: a restored chat of another company
       } else if (data.chat_sessions?.error) {
         // Handled below by the fallback loadChatSessions() retry — debug only.
         logger.debug('Chat sessions unavailable from backend:', data.chat_sessions.error)

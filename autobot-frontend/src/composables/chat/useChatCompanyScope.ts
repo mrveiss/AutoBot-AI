@@ -15,6 +15,8 @@ import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
 import { useLlcCompanyStore } from '@/stores/useLlcCompanyStore'
 import { useNotificationBus } from '@/composables/useNotificationBus'
+import { chatRepository } from '@/models/repositories'
+import { getSelectedCompanyId } from '@/utils/orgContext'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -31,11 +33,21 @@ export function closeChatOutsideScope(
   if (store.currentSessionId && !isShown(store.currentSessionId)) store.currentSessionId = null
 }
 
-/** Initial load: drop a restored chat the backend's company-scoped list does not hold. */
-export function closeRestoredOtherCompanyChat(listed: ReadonlyArray<{ id: string }>): void {
+/**
+ * Initial load: drop a restored chat the company-scoped list does not hold. The list is fetched here with the
+ * company named, so it is merged with the Unassigned chats (fetchChatList) and never an unscoped batch list.
+ * No active company, no restored chat or a failed fetch closes nothing.
+ */
+export async function closeRestoredOtherCompanyChat(): Promise<void> {
   const store = useChatStore()
-  const ids = new Set(listed.map((s) => s.id))
-  closeChatOutsideScope(store, (id) => ids.has(id))
+  const companyId = getSelectedCompanyId()
+  if (!store.currentSessionId || !companyId) return
+  try {
+    const ids = new Set((await chatRepository.getChatList(companyId)).map((s) => s.id))
+    closeChatOutsideScope(store, (id) => ids.has(id))
+  } catch (error) {
+    logger.warn('Could not list the company chats; the restored chat stays open:', error)
+  }
 }
 
 export function useChatCompanyScope() {
