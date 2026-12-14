@@ -51,16 +51,23 @@ def _dependants():
             yield route.path, route.dependant
 
 
+def _params(dependant, kind: str):
+    """``kind`` params of a dependant and every sub-dependency: the credential-ref header lives in one (#22637)."""
+    yield from getattr(dependant, kind)
+    for sub in dependant.dependencies:
+        yield from _params(sub, kind)
+
+
 @pytest.mark.parametrize("path,dependant", list(_dependants()))
 def test_no_credential_in_query_string(path, dependant):
-    query_names = {p.name for p in dependant.query_params}
+    query_names = {p.name for p in _params(dependant, "query_params")}
     assert not (query_names & CREDENTIAL_NAMES), path
 
 
 def test_credentials_are_header_parameters():
     header_aliases = set()
     for _path, dependant in _dependants():
-        header_aliases.update(p.alias for p in dependant.header_params)
+        header_aliases.update(p.alias for p in _params(dependant, "header_params"))
     expected = {
         HEADER_PAT,
         HEADER_API_KEY,
