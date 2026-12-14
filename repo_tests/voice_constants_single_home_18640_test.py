@@ -106,17 +106,31 @@ def _simple_stmt(node: ast.stmt, imported: set[str], owned: set[str], found: lis
     return out
 
 
+_EXITS = (ast.Raise, ast.Return, ast.Continue, ast.Break)
+
+
+def _falls_through(body: list[ast.stmt]) -> bool:
+    """False when the block ends in raise/return/continue/break, so its state never reaches the join."""
+    return not (body and isinstance(body[-1], _EXITS))
+
+
+def _join(paths: list[tuple[list[ast.stmt], set[str]]], fallback: set[str]) -> set[str]:
+    """Intersect the outgoing sets of the paths that fall through; *fallback* when none does."""
+    reaching = [state for block, state in paths if _falls_through(block)]
+    return set.intersection(*reaching) if reaching else fallback
+
+
 def _walk_if(node: ast.If, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
-    """Both branches start from the incoming set; the join keeps what holds on both paths."""
+    """Both branches start from the incoming set; the join keeps what holds on every path that falls through."""
     taken = _walk(node.body, set(imported), owned, found)
     skipped = _walk(node.orelse, set(imported), owned, found)
-    return taken & skipped
+    return _join([(node.body, taken), (node.orelse, skipped)], taken & skipped)
 
 
 def _walk_match(node: ast.Match, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
     """No case may match, so the incoming set joins the intersection too (a wildcard is treated the same)."""
-    results = [_walk(case.body, set(imported), owned, found) for case in node.cases]
-    return imported.intersection(*results)
+    paths = [(case.body, _walk(case.body, set(imported), owned, found)) for case in node.cases]
+    return _join([([], set(imported)), *paths], set(imported))
 
 
 def _walk_loop(
@@ -128,12 +142,18 @@ def _walk_loop(
 
 
 def _walk_try(node: ast.Try, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
-    """Handlers start from incoming ∩ after-body; orelse continues from after-body; finalbody runs after the join."""
+    """Handlers start from incoming ∩ after-body; orelse continues from after-body.
+
+    ``finalbody`` also runs when the body raises part-way, so it is checked from the state every path shares
+    (incoming included); the state after the statement is the normal-path join, which skips handlers that re-raise.
+    """
     after_body = _walk(node.body, set(imported), owned, found)
     handler_start = imported & after_body
-    results = [_walk(h.body, set(handler_start), owned, found) for h in node.handlers]
+    handlers = [(h.body, _walk(h.body, set(handler_start), owned, found)) for h in node.handlers]
     after_else = _walk(node.orelse, set(after_body), owned, found)
-    return _walk(node.finalbody, after_else.intersection(*results), owned, found)
+    normal = _join([(node.orelse or node.body, after_else), *handlers], after_else)
+    _walk(node.finalbody, handler_start.intersection(after_else, *(state for _, state in handlers)), owned, found)
+    return _walk(node.finalbody, normal, owned, [])
 
 
 def _walk_stmt(node: ast.stmt, imported: set[str], owned: set[str], found: list[str]) -> set[str]:
@@ -252,3 +272,20 @@ def test_contrast_an_ssot_import_on_only_one_branch_does_not_vouch_for_the_alias
         "else:\n    from autobot_shared.ssot_constants import NUMBER_RE as _N\nNUMBER_RE = _N\n"
     )
     assert _shadowing_definitions(both, owned) == []
+
+
+def test_contrast_loops_and_try_paths_keep_provenance_only_where_every_path_imports():
+    owned = {"NUMBER_RE"}
+    imp = "from autobot_shared.ssot_constants import NUMBER_RE as _N\n"
+    loop = "for _ in []:\n    " + imp + "NUMBER_RE = _N\n"
+    assert _shadowing_definitions(loop, owned) == ["NUMBER_RE"]  # zero iterations: _N is never imported
+    swallowed = "try:\n    " + imp + "except ImportError:\n    _N = None\nNUMBER_RE = _N\n"
+    assert _shadowing_definitions(swallowed, owned) == ["NUMBER_RE"]
+    reraised = "try:\n    " + imp + "except ImportError:\n    raise\nNUMBER_RE = _N\n"
+    assert _shadowing_definitions(reraised, owned) == []  # the handler never reaches the join
+    finally_src = "try:\n    " + imp + "finally:\n    NUMBER_RE = _N\n"
+    assert _shadowing_definitions(finally_src, owned) == ["NUMBER_RE"]  # finally also runs when the import raised
+    after_finally = "try:\n    " + imp + "finally:\n    pass\nNUMBER_RE = _N\n"
+    assert _shadowing_definitions(after_finally, owned) == []  # only the normal path continues past the try
+    branch_exit = "if False:\n    raise SystemExit\nelse:\n    " + imp + "NUMBER_RE = _N\n"
+    assert _shadowing_definitions(branch_exit, owned) == []
