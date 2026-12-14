@@ -39,7 +39,6 @@ export const SURFACE_COLORS: readonly ClassPair[] = [
   { name: 'bg-secondary', cls: 'bg-autobot-bg-secondary' },
   { name: 'bg-tertiary', cls: 'bg-autobot-bg-tertiary' },
   { name: 'bg-elevated', cls: 'bg-autobot-bg-elevated' },
-  { name: 'bg-card', cls: 'bg-autobot-bg-card' },
   { name: 'bg-input', cls: 'bg-autobot-bg-input' },
 ] as const
 
