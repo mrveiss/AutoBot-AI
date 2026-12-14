@@ -22,6 +22,8 @@ _WAIT_MIN = 60
 _LANGUAGES = 3
 #: CI_MEM_LEASE_MAX_AGE_S default: the longest heavy job's timeout (frontend-guards, 60 work + 60 wait minutes)
 _MAX_AGE_S = 7200
+#: the default before #23053, kept only as the contrast that 7200 had to replace
+_RETIRED_MAX_AGE_S = 4200
 _HEAVY = [
     ("ci.yml", "python-shard", "CI_MEM_LEASE_SHARD_MB", "5120", 35),
     ("_python-frontend-guards.yml", "frontend-guards", "CI_MEM_LEASE_SHARD_MB", "5120", 60),
@@ -79,6 +81,25 @@ def test_no_lease_is_age_reaped_while_its_job_can_still_run():
     would reap a running job's lease (the per-step bounds do not bound their sum)."""
     longest_s = max(_job(workflow, name)[1]["timeout-minutes"] * 60 for workflow, name, *_ in _HEAVY)
     assert _MAX_AGE_S >= longest_s
+    assert _RETIRED_MAX_AGE_S < longest_s  # contrast: the 4200 default this replaced would reap frontend-guards
+
+
+def _lease_acquirers():
+    """Every (workflow, job) whose steps run ``mem_lease.sh acquire``, read from the workflow files themselves."""
+    found = set()
+    for path in sorted(_WF.glob("*.yml")):
+        jobs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+        for name, job in jobs.items():
+            if any("mem_lease.sh acquire" in str(s.get("run", "")) for s in (job or {}).get("steps") or []):
+                found.add((path.name, name))
+    return found
+
+
+def test_every_lease_acquirer_is_a_listed_heavy_job():
+    """A job that leases but is missing from _HEAVY escapes the max-age and budget checks above (#23053).
+
+    Equality with the non-empty _HEAVY set is the floor: a scan that read nothing fails it, as does a new acquirer."""
+    assert _lease_acquirers() == {(workflow, name) for workflow, name, *_ in _HEAVY}
 
 
 def test_codeql_legs_run_one_at_a_time():
