@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 _REPO_ROOT = _BACKEND_ROOT.parent
 _SECRET = "mounted-secret-value-for-test"  # pragma: allowlist secret
@@ -104,3 +106,32 @@ def test_keys_file_is_private_and_not_a_symlink_target(tmp_path):
     keys = tmp_path / "data" / ".slm_keys"
     assert keys.stat().st_mode & 0o777 == 0o600
     assert not list((tmp_path / "data").glob(".slm_keys.*.tmp"))
+
+
+_KEYS_BODY = "SLM_SECRET_KEY=a-secret\nSLM_ENCRYPTION_KEY=an-enc-key\n"  # pragma: allowlist secret
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores mode 000, so the file would stay readable")
+def test_unreadable_keys_file_stops_startup_and_is_left_untouched(tmp_path):
+    keys = tmp_path / "data" / ".slm_keys"
+    keys.parent.mkdir()
+    keys.write_text(_KEYS_BODY, encoding="utf-8")
+    keys.chmod(0)
+    try:
+        proc = _run_config(tmp_path, {})
+    finally:
+        keys.chmod(0o600)
+    assert proc.returncode != 0
+    assert str(keys) in proc.stderr
+    assert "an-enc-key" not in proc.stderr
+    assert keys.read_text(encoding="utf-8") == _KEYS_BODY
+
+
+def test_corrupt_keys_file_stops_startup_and_is_left_untouched(tmp_path):
+    keys = tmp_path / "data" / ".slm_keys"
+    keys.parent.mkdir()
+    keys.write_bytes(b"SLM_SECRET_KEY=x\n\xff\xfe not a key line\n")
+    before = keys.read_bytes()
+    proc = _run_config(tmp_path, {})
+    assert proc.returncode != 0
+    assert keys.read_bytes() == before

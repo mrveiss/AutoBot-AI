@@ -30,6 +30,7 @@ from services.slm_client import DEFAULT_SLM_URL, _get_slm_signing_secret, _mint_
 _WS_PATH = "/api/ws/events"
 _IDLE_SECONDS = 3.0
 _BAD_TOKEN_CLOSE = 4001
+_ABNORMAL_CLOSE = 1006  # no close frame arrived: never a pass
 
 
 def _digest(value: str) -> str:
@@ -46,16 +47,20 @@ def _fail(message: str) -> None:
 
 
 async def _close_code(token: str) -> int | None:
-    """The close code the SLM answers *token* with, or None when the socket stays open."""
+    """The close code the SLM answers *token* with, or None only when the socket stays open.
+
+    Open means idle for ``_IDLE_SECONDS`` or a message arrived; a close without a close frame is 1006.
+    """
     url = rest_url(DEFAULT_SLM_URL, _WS_PATH).replace("http", "ws", 1)
     async with connect_no_redirect(url, subprotocols=["bearer", token], open_timeout=30) as ws:
         try:
             await asyncio.wait_for(ws.recv(), _IDLE_SECONDS)
+            return None  # a message arrived: the SLM accepted the token
         except asyncio.TimeoutError:
             return None
         except ConnectionClosed as exc:
-            return exc.rcvd.code if exc.rcvd else None
-    return None
+            return exc.rcvd.code if exc.rcvd else _ABNORMAL_CLOSE
+    return _ABNORMAL_CLOSE
 
 
 def _check_file_beats_env() -> str:

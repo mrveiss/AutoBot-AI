@@ -17,6 +17,7 @@ guards deliberately do not widen to.
 
 from __future__ import annotations
 
+import ast
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -26,6 +27,7 @@ from repo_tests._compose_files import COMPOSE_FILES, load_yaml_mapping
 from repo_tests._paths import repo_root
 
 from autobot_shared.testfile_names import is_test_filename
+from tools.lint._comment_syntax import code_lines
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = repo_root()
@@ -49,15 +51,46 @@ def file_vars(compose: Mapping) -> set[str]:
     return found
 
 
+def _docstring_lines(tree: ast.AST) -> set[int]:
+    """1-based line numbers covered by a module, class or function docstring in *tree*."""
+    lines: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        first = node.body[0] if node.body else None
+        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+            lines.update(range(first.lineno, (first.end_lineno or first.lineno) + 1))
+    return lines
+
+
+def _code_text(path: str, text: str) -> str:
+    """*text* without comments (whole-line and trailing) and, for ``.py``, without docstrings.
+
+    Reuses ``tools.lint._comment_syntax.code_lines`` (#17941) for the comments; docstrings are found with ``ast``.
+    """
+    if path.endswith(".py"):
+        try:
+            doc = _docstring_lines(ast.parse(text))
+        except SyntaxError:
+            doc = set()
+        text = "\n".join("" if n in doc else line for n, line in enumerate(text.splitlines(), 1))
+    return "\n".join(line.text for line in code_lines(text, name=path, strip_trailing=True))
+
+
 def readers(name: str, sources: Mapping[str, str]) -> list[str]:
     """The paths in *sources* (path -> text) that READ *name*: an env access, a field alias, a shell expansion.
 
-    A bare mention (a comment, a docstring sentence) or a registry entry is not a reader.
+    The name must be the ACCESSED key (first argument or subscript), so a default value equal to it does not count.
+    A comment, a docstring or a registry entry is not a reader.
     """
     n = re.escape(name)
     access = r"(?:getenv\(|environ\.get\(|environ\[|alias\s*=\s*|read_secret_file\()\s*"
-    pattern = re.compile(rf"{access}[\"']{n}[\"']|os\.environ\b[^\n]*(?<![A-Za-z0-9_]){n}(?![A-Za-z0-9_])|\$\{{?{n}\b")
-    return [path for path, text in sources.items() if not _NOT_READERS.search(path) and pattern.search(text)]
+    pattern = re.compile(rf"{access}[\"']{n}[\"']|\$\{{?{n}\b")
+    return [
+        path
+        for path, text in sources.items()
+        if not _NOT_READERS.search(path) and pattern.search(_code_text(path, text))
+    ]
 
 
 def _reader_sources() -> dict[str, str]:
@@ -148,3 +181,18 @@ def test_control_compose_merge_tags_load(tmp_path):
         encoding="utf-8",
     )
     assert file_vars(load_yaml_mapping(override)) == {"X_FILE"}
+
+
+def test_control_a_default_equal_to_the_name_is_not_a_reader():
+    assert readers("ORPHAN_FILE", {"a.py": 'os.environ.get("OTHER", "ORPHAN_FILE")'}) == []
+    assert readers("ORPHAN_FILE", {"a.py": 'os.getenv("OTHER", "ORPHAN_FILE")'}) == []
+    assert readers("ORPHAN_FILE", {"a.py": 'os.environ.get("ORPHAN_FILE", "")'}) == ["a.py"]
+
+
+def test_control_a_commented_access_is_not_a_reader():
+    assert readers("ORPHAN_FILE", {"a.sh": '# cat "${ORPHAN_FILE}"\nx=1'}) == []
+    assert readers("ORPHAN_FILE", {"a.sh": "x=1  # ${ORPHAN_FILE}"}) == []
+    assert readers("ORPHAN_FILE", {"a.py": '# os.getenv("ORPHAN_FILE")\nx = 1'}) == []
+    assert readers("ORPHAN_FILE", {"a.py": 'x = 1  # os.getenv("ORPHAN_FILE")'}) == []
+    assert readers("ORPHAN_FILE", {"a.py": '"""Reads os.getenv("ORPHAN_FILE")."""\nx = 1'}) == []
+    assert readers("ORPHAN_FILE", {"a.py": 'x = os.getenv("ORPHAN_FILE")  # real'}) == ["a.py"]
