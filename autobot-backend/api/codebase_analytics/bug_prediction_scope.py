@@ -21,7 +21,7 @@ one root share an entry.
 
 import threading
 from collections import OrderedDict
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -50,6 +50,7 @@ class ScanRun:
     failed_files: int = 0
     contract_errors: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _token: "Optional[Token]" = field(default=None, repr=False)
 
     def count_failed_file(self) -> None:
         with self._lock:
@@ -63,7 +64,11 @@ class ScanRun:
 
 
 # The scan run of the current task: per-file analysis runs in tasks and `to_thread` calls that inherit it.
+# It is only inherited by `asyncio.to_thread` and tasks: `run_in_executor` and `submit` do not copy the context.
 _scan_run: "ContextVar[Optional[ScanRun]]" = ContextVar("bug_prediction_scan_run", default=None)
+# Contract errors that reach no scan run (a call outside a scan, or one that lost the context) land here, loudly.
+_unscoped_run = ScanRun()
+_unscoped_warned = False
 _cache_lock = threading.Lock()
 
 
@@ -100,18 +105,36 @@ def begin_scan(scan_root: Path) -> ScanRun:
     """Start a scan run: forget `scan_root`'s cached predictor or rejection so this scan re-validates it.
 
     Returns this run's own failure counts, which the calling task and everything it spawns report into.
+    The caller ends it with `end_scan` (try/finally), so a stale run never outlives its scan.
     """
     with _cache_lock:
         _cache.pop(_cache_key(scan_root), None)
     run = ScanRun()
-    _scan_run.set(run)
+    run._token = _scan_run.set(run)
     return run
 
 
-def record_contract_error() -> Optional[int]:
-    """Count a contract error against the current scan run; its running count, None outside a scan run."""
+def end_scan(run: ScanRun) -> None:
+    """Leave `run`'s scope: the current-run variable returns to what it was before `begin_scan`."""
+    token, run._token = run._token, None
+    if token is not None:
+        _scan_run.reset(token)
+
+
+def record_contract_error() -> int:
+    """Count a contract error against the current scan run and return its running count.
+
+    With no scan run in this context, the error is counted in a process-wide fallback and a WARNING names it once,
+    so bug prediction moved onto a context-dropping executor cannot read as clean.
+    """
+    global _unscoped_warned
     run = _scan_run.get()
-    return run.count_contract_error() if run is not None else None
+    if run is not None:
+        return run.count_contract_error()
+    if not _unscoped_warned:
+        _unscoped_warned = True
+        logger.warning("Bug prediction contract error outside any scan run: counted in the process-wide fallback")
+    return _unscoped_run.count_contract_error()
 
 
 def predictor_for_root(scan_root: Path, factory: Callable[[str], Any]) -> Optional[Any]:

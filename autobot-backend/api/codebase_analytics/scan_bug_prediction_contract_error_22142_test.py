@@ -8,7 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from api.codebase_analytics import analyzers, scanner
+from api.codebase_analytics import analyzers
+from api.codebase_analytics import bug_prediction_scope as scope
+from api.codebase_analytics import scanner
 from autobot_shared.isolated_git import make_repo
 
 SOURCE = "class Greeter:\n    pass\n\n\ndef greet():\n    return 1\n"
@@ -65,3 +67,26 @@ async def test_a_later_scan_of_the_same_root_starts_from_zero(repo, broken_predi
     assert first["stats"]["bug_prediction_contract_errors"] >= 1
     assert second["stats"]["bug_prediction_contract_errors"] == 0
     assert first["stats"]["warnings"] and not second["stats"]["warnings"]
+
+
+@pytest.mark.asyncio
+async def test_the_scan_run_does_not_outlive_its_scan(repo, broken_prediction, monkeypatch):
+    assert scope._scan_run.get() is None
+    await _scan(repo)
+    assert scope._scan_run.get() is None, "back to the default after a scan that finished"
+
+    async def _fails(*args, **kwargs):
+        raise RuntimeError("scan failed")
+
+    monkeypatch.setattr(scanner, "_scan_files", _fails)
+    with pytest.raises(RuntimeError):
+        await scanner._scan_and_process(repo, {}, None, None, None, None)
+    assert scope._scan_run.get() is None, "and after one that raised"
+
+
+def test_a_contract_error_outside_any_scan_run_is_counted_not_dropped(caplog):
+    scope._scan_run.set(None)
+    before = scope._unscoped_run.contract_errors
+
+    assert scope.record_contract_error() == before + 1
+    assert scope._unscoped_run.contract_errors == before + 1

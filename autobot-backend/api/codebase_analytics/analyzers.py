@@ -1006,7 +1006,7 @@ def _run_bug_prediction(file_path: str, scan_root: Path | None) -> List[Dict]:
         return run_bug_prediction(file_path, scan_root, BugPredictor)
     except CONTRACT_ERRORS:
         # A bug in bug prediction, not in this file: keep the file's other results and report it in the scan stats.
-        if record_contract_error() in (None, 1):
+        if record_contract_error() == 1:
             logger.exception("Bug prediction is broken (contract error), first seen on %s", file_path)
         return []
 
@@ -1566,6 +1566,7 @@ async def _run_analysis_phases(
         logger.debug("Race condition detection skipped for %s: %s", file_path, e)
 
     # Phase 5: Code intelligence analyzers (#711: thread pool, keeps the loop free)
+    # to_thread copies the context, which carries the scan run (bug_prediction_scope._scan_run): keep it that way
     problems.extend(await asyncio.to_thread(_run_code_intelligence_analyzers, file_path, scan_root))
 
     # Phase 6: Count line types (Issue #368)
