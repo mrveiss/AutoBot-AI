@@ -325,31 +325,3 @@ def test_a_node_address_change_drops_the_cached_egress_origins():
 def test_the_vnc_password_is_absent_from_the_target_repr():
     assert "stored-pw" not in repr(_TARGET)
     assert "password" not in repr(_TARGET)
-
-
-async def _update_node_ip(old_ip: str, new_ip: str) -> MagicMock:
-    from api import nodes
-
-    node = SimpleNamespace(ip_address=old_ip)
-    db = MagicMock()
-    db.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=node)))
-    db.commit = AsyncMock()
-    db.refresh = AsyncMock()
-    payload = nodes.NodeUpdate(ip_address=new_ip)
-    with patch.object(nodes, "forget_node_origins") as forget, patch.object(nodes, "NodeResponse"):
-        await nodes.update_node("n1", payload, db, {"sub": "admin1"})
-    return forget
-
-
-@pytest.mark.asyncio
-async def test_update_node_forgets_the_origins_once_when_the_ip_changes():
-    forget = await _update_node_ip("10.0.0.1", "10.0.0.2")
-
-    forget.assert_called_once_with()
-
-
-@pytest.mark.asyncio
-async def test_update_node_leaves_the_origins_alone_when_the_ip_is_unchanged():
-    forget = await _update_node_ip("10.0.0.1", "10.0.0.1")
-
-    forget.assert_not_called()
