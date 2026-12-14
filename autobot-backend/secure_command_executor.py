@@ -37,6 +37,7 @@ from security.command_patterns import (
 from security.command_segments import command_segments, unparsed_segment_reasons
 from security.container_cli_check import container_cli_findings, piped_shell_findings
 from security.docker_exec_check import split_or_fallback
+from security.network_tool_commands import is_local_health_probe
 from security.script_file_check import script_file_findings
 from services.tool_output_filter import get_tool_output_filter
 from utils.command_utils import execute_shell_command
@@ -135,6 +136,8 @@ def _check_argument_aware_risk(command: str) -> Tuple["CommandRisk", List[str]] 
         return (CommandRisk.FORBIDDEN, container_findings)
     if script_findings := script_file_findings(tokens):  # an interpreter running an uninspected file (#22929, #23123)
         return (CommandRisk.HIGH, script_findings)
+    if is_local_health_probe(tokens):  # #22845: a loopback probe keeps SAFE; other network tools are MODERATE
+        return (CommandRisk.SAFE, ["Local health probe (loopback URL, read-only options)"])
 
     # 2. `find` SUID / setgid recon.
     if tokens[0] == "find":
