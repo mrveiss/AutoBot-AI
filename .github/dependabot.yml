@@ -743,15 +743,13 @@ updates:
         # #18151 and #18153 proposed >=2.1.1. Lift alongside #17847.
         versions: [">=2.0"]
       - dependency-name: "tokenizers"
-        # #14431: exclude >=0.23.1 — transformers 5.14.1 AND 5.15.0 both declare
-        # tokenizers<=0.23.0, so 0.23.1 is the FIRST unsatisfiable version, not
-        # 0.24.0. The requirements files' <0.24 is a looser safety bound; keying
-        # the exclusion to it (as this entry first did) still let dependabot
-        # propose 0.23.1 — which is exactly what #14441 and #14442 carry.
-        # scripts/tokenizers_transformers_range_test.py pins the real cap at
-        # (0, 23, 0). Raise this only alongside a transformers bump that raises
-        # _TRANSFORMERS_CAP there.
-        versions: [">=0.23.1"]
+        # #17838: every transformers the manifest resolves to (>=5.26.0, #23127)
+        # declares tokenizers<0.24.0,>=0.23.1, so 0.24.0 is the first unsatisfiable
+        # version. The old >=0.23.1 exclusion (#14431) matched transformers <=5.15.1's
+        # <=0.23.0 cap; against today's >=0.23.1 floor it froze the block
+        # (pip_ignore_scope_test). scripts/tokenizers_transformers_range_test.py
+        # holds the per-version table; raise this with a transformers bump past it.
+        versions: [">=0.24"]
       - dependency-name: "torch"
         update-types: ["version-update:semver-major"]
       - dependency-name: "numpy"
@@ -833,15 +831,13 @@ updates:
         # #18151 and #18153 proposed >=2.1.1. Lift alongside #17847.
         versions: [">=2.0"]
       - dependency-name: "tokenizers"
-        # #14431: exclude >=0.23.1 — transformers 5.14.1 AND 5.15.0 both declare
-        # tokenizers<=0.23.0, so 0.23.1 is the FIRST unsatisfiable version, not
-        # 0.24.0. The requirements files' <0.24 is a looser safety bound; keying
-        # the exclusion to it (as this entry first did) still let dependabot
-        # propose 0.23.1 — which is exactly what #14441 and #14442 carry.
-        # scripts/tokenizers_transformers_range_test.py pins the real cap at
-        # (0, 23, 0). Raise this only alongside a transformers bump that raises
-        # _TRANSFORMERS_CAP there.
-        versions: [">=0.23.1"]
+        # #17838: every transformers the manifest resolves to (>=5.26.0, #23127)
+        # declares tokenizers<0.24.0,>=0.23.1, so 0.24.0 is the first unsatisfiable
+        # version. The old >=0.23.1 exclusion (#14431) matched transformers <=5.15.1's
+        # <=0.23.0 cap; against today's >=0.23.1 floor it froze the block
+        # (pip_ignore_scope_test). scripts/tokenizers_transformers_range_test.py
+        # holds the per-version table; raise this with a transformers bump past it.
+        versions: [">=0.24"]
       - dependency-name: "numpy"
         update-types: ["version-update:semver-major"]
       - dependency-name: "pydantic"
@@ -1032,13 +1028,11 @@ updates:
         versions: [">5.16.1"]
       - dependency-name: "tokenizers"
         # #10331, and the SAME value the ai-stack and npu-worker-docker blocks
-        # carry: transformers caps tokenizers at <=0.23.0, so anything from
-        # 0.23.1 up is unresolvable against it. This block only became able to
-        # propose that bump when the directory was added above, which is why
-        # the manifest's own `<0.24` cap was added in the same change — a
-        # grouped all-dependencies bump ignores `update-types`, so the range is
-        # what holds (#14431).
-        versions: [">=0.23.1"]
+        # carry: transformers==5.16.1 declares tokenizers<0.24.0,>=0.23.1 (#17838),
+        # so anything from 0.24.0 up is unresolvable against it. A grouped
+        # all-dependencies bump ignores `update-types`, so the range is what holds
+        # (#14431).
+        versions: [">=0.24"]
       - dependency-name: "torch"
         update-types: ["version-update:semver-major"]
       - dependency-name: "numpy"
