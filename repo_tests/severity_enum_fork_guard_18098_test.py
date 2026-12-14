@@ -95,7 +95,9 @@ NAMED_NON_FORKS = {
     "autobot-backend/utils/system_validator.py::ValidationSeverity": "has a `success` rung",
     "autobot_shared/code_review_enums.py::ReviewSeverity": "has a `suggestion` rung",
     "autobot_shared/code_review_enums.py::CheckSeverity": "review-check scale, not the canonical ladder",
-    "autobot-backend/api/schemas_code.py::DiagnosticSeverity": "LSP numeric-style scale (error/warning/information/hint)",
+    "autobot-backend/api/schemas_code.py::DiagnosticSeverity": (
+        "LSP numeric-style scale (error/warning/information/hint)"
+    ),
     "autobot-backend/code_intelligence/merge_conflict_resolver.py::ConflictSeverity": "merge difficulty scale",
 }
 
@@ -561,14 +563,18 @@ def _severity_named(tree: ast.Module) -> list[str]:
     return [node.name for node in _enum_nodes(tree) if node.name.endswith("Severity")]
 
 
-def _slm_severity_enums() -> set[str]:
+@functools.lru_cache(maxsize=1)
+def _slm_severity_enums() -> frozenset[str]:
+    """Read once per session, like `_scan`: five tests consult it."""
     root = repo_root()
     found: set[str] = set()
     for rel in tracked_paths(root, "*.py"):
-        if rel.startswith("autobot-slm-backend/") and "Severity" in (root / rel).read_text(encoding="utf-8"):
-            tree = parse_cache.parse((root / rel).read_text(encoding="utf-8"))
-            found.update(f"{rel}::{name}" for name in _severity_named(tree))
-    return found
+        if not rel.startswith("autobot-slm-backend/"):
+            continue
+        text = (root / rel).read_text(encoding="utf-8")
+        if "Severity" in text:
+            found.update(f"{rel}::{name}" for name in _severity_named(parse_cache.parse(text)))
+    return frozenset(found)
 
 
 def test_no_new_severity_named_enum_exists_outside_the_allow_list() -> None:
