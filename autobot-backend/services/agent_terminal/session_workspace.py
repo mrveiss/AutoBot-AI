@@ -264,7 +264,7 @@ async def conversation_workspace(
     return await _leased_directory(company, workspace_owner(conversation_id), holder)
 
 
-async def _is_admin(principal_id: str) -> bool:
+async def _live_admin_flag(principal_id: str) -> bool:
     """Whether the principal is a platform admin NOW (the shared live check); anything unreadable is no admin."""
     try:
         async with get_async_session_factory()() as db:
@@ -284,7 +284,7 @@ async def user_workspace(principal_id: Optional[str], org_id: Any, holder: str) 
     if not principal_id:
         raise WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
     company = parse_uuid(org_id)
-    if company is None and await _is_admin(str(principal_id)):
+    if company is None and await _live_admin_flag(str(principal_id)):
         company = ADMIN_WORKSPACE_COMPANY
     if company is None:
         raise WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
