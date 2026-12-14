@@ -70,7 +70,7 @@ REPO_ROOT = repo_root()
 # became one) and #17337 (the three private key-name vocabularies derived from it).
 # The count may fall, never grow.
 _CENSUS: Set[str] = {
-    "autobot_shared/secret_redaction.py",  # THE canonical module: CREDENTIAL_SUFFIXES + 2 MatchPolicy
+    "autobot_shared/secret_redaction.py",  # THE canonical module: CREDENTIAL_SUFFIXES + 4 MatchPolicy
     "autobot-backend/a2a/pii_pipeline.py",  # PIIType x14 + policy table, regex detectors
     "autobot-backend/llm_shared/credential_redaction.py",  # API_KEY_PATTERNS (SENSITIVE_KEYS derived)
 }

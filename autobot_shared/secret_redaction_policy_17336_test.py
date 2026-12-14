@@ -317,11 +317,15 @@ _RETIRED_CREDENTIAL_SUFFIXES = (
     "salt dsn signature pem cert seed"
 ).split()
 _LOCATIONS = ("_path", "_file", "_dir", "_id")
-_NOUNS = "secret|secrets|key|keys|token|tokens|password|passwords|passwd|pass|passphrase|credential|credentials|salt|dsn|signature|pem|cert|seed"
+_NOUNS = (
+    "secret|secrets|key|keys|token|tokens|password|passwords|passwd|pass|passphrase|credential|credentials"
+    "|salt|dsn|signature|pem|cert|seed"
+)
 # The closed shape of "a count or limit of a credential noun", written without
 # importing is_quantity_field so it is an independent oracle for it.
 _QUANTITY_SHAPE = re.compile(
-    r"(?:(?:max|min|num|total|input|output|prompt|completion|cached)_(?:[a-z0-9_]*_)?(?:secrets|keys|tokens|passwords|credentials))"
+    r"(?:(?:max|min|num|total|input|output|prompt|completion|cached)_"
+    r"(?:[a-z0-9_]*_)?(?:secrets|keys|tokens|passwords|credentials))"
     rf"|(?:[a-z0-9_]*?(?:^|_)(?:{_NOUNS})_(?:count|limit|len|length|size))"
 )
 
@@ -408,8 +412,9 @@ def test_a_bool_under_a_credential_noun_is_masked_at_every_caller_of_the_canonic
     # The bool/None round-trip rule belongs to the template export (llc portability_export_names),
     # not to the canonical module: nothing here changes for any caller (#17336, #17337 AC2).
     for policy in MatchPolicy:
-        assert is_credential_entry("verify_cert", True, policy) is True
-        assert is_credential_entry("verify_cert", True, policy, exempt_counts=True) is True
+        # ``token`` is in every policy's vocabulary (``cert`` is not in CONFIG_VALUE, as the retired list lacked it).
+        assert is_credential_entry("verify_token", True, policy) is True
+        assert is_credential_entry("verify_token", True, policy, exempt_counts=True) is True
     assert redact_value("verify_cert", True) == "**********"
     assert redact_mapping({"verify_cert": True}) == {"verify_cert": "***"}
 
