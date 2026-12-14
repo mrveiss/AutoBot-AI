@@ -50,8 +50,26 @@ _BARE_SCRIPT = (
 #: path -> why a depth-based resolver may remain. Every value must be non-empty.
 EXEMPT: dict[str, str] = {
     "tools/lint/check_extension_import_boundaries.py": _BARE_SCRIPT,
-    "autobot-backend/api/codebase_analytics/endpoints/shared.py": "deferred, not exempt in principle: owned by queued branch issue-18067-duplicate-tooling (#18101); also carries the #10730 deployed-layout probe",
 }
+
+#: The six names the #18101 census found for the one concept. A function under one of them may not
+#: climb from `__file__` or walk for `.git` in ANY shape, not only the single-return form above.
+ROOT_NAMES = frozenset(
+    {"repo_root", "_repo_root", "project_root", "resolve_project_root", "get_project_root", "_get_project_root"}
+)
+
+#: The canonical home of the resolvers: `resolve_project_root` and `project_root` ARE the one resolver,
+#: so the name-keyed scan does not apply to this file. Exempt by path, and only because of what it is.
+_CANONICAL_HOME = "autobot_shared/paths.py"
+
+#: (path, function name) -> why that one definition may still resolve for itself. Keyed per definition so
+#: another root-named function in the same file is still caught. Shrink-only: see `_EXEMPT_CEILING`.
+NAMED_EXEMPT: dict[tuple[str, str], str] = {
+    ("tools/lint/check_extension_import_boundaries.py", "_repo_root"): _BARE_SCRIPT,
+}
+
+#: Frozen total of both ledgers. Lower it when an entry goes; never raise it.
+_EXEMPT_CEILING = 2
 
 
 def _mentions_file(node: ast.AST) -> bool:
@@ -93,6 +111,70 @@ def depth_resolvers(source: str) -> list[str]:
             if _mentions_file(body[0].value) and _ends_in_a_climb(body[0].value):
                 found.append(fn.name)
     return found
+
+
+_CANONICAL_CALLS = frozenset({"git_repo_root", "project_root", "resolve_project_root"})
+
+
+def _calls_canonical(fn: ast.AST) -> bool:
+    """True when the function asks `autobot_shared.paths`; any climb in it is only an argument."""
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Call):
+            name = n.func.id if isinstance(n.func, ast.Name) else getattr(n.func, "attr", "")
+            if name in _CANONICAL_CALLS:
+                return True
+    return False
+
+
+def _climbs_or_walks(fn: ast.AST) -> bool:
+    """True when the function body climbs from `__file__`, uses `dirname`, or probes `.git`."""
+    if _calls_canonical(fn):
+        return False
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Constant) and n.value == ".git":
+            return True
+        if isinstance(n, ast.Attribute) and n.attr == "dirname":
+            return True
+        if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Attribute) and n.value.attr == "parents":
+            return _mentions_file(n)
+        if isinstance(n, ast.Attribute) and n.attr == "parent" and _mentions_file(n):
+            return True
+    return False
+
+
+def named_resolvers(source: str) -> list[str]:
+    """Root-named functions that resolve a root themselves instead of delegating."""
+    return [
+        fn.name
+        for fn in ast.walk(parse_cache.parse(source))
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name in ROOT_NAMES and _climbs_or_walks(fn)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("label", "source", "expected"),
+    [
+        (
+            "known-bad: named, depth",
+            "def _repo_root():\n    return Path(__file__).resolve().parents[4]\n",
+            ["_repo_root"],
+        ),
+        (
+            "known-bad: named, marker walk",
+            "def repo_root(p):\n    return [q for q in p.parents if (q / '.git').exists()][0]\n",
+            ["repo_root"],
+        ),
+        (
+            "known-bad: named, dirname",
+            "def project_root():\n    return os.path.dirname(os.path.dirname(__file__))\n",
+            ["project_root"],
+        ),
+        ("named, delegating", "def project_root():\n    return git_repo_root(Path(__file__).resolve().parent)\n", []),
+        ("unnamed climb is the other detector's", "def anything():\n    return Path(__file__).parents[1]\n", []),
+    ],
+)
+def test_the_name_keyed_detector_has_a_known_bad_control(label: str, source: str, expected: list[str]) -> None:
+    assert named_resolvers(source) == expected, label
 
 
 @pytest.mark.parametrize(
@@ -154,6 +236,35 @@ def test_no_new_depth_based_root_resolver() -> None:
     )
 
 
+@functools.lru_cache(maxsize=1)
+def _detected_named() -> frozenset[tuple[str, str]]:
+    found = set()
+    for rel in REACH.examined(repo_root()):
+        if rel == _CANONICAL_HOME:
+            continue
+        found.update((rel, name) for name in named_resolvers((repo_root() / rel).read_text(encoding="utf-8")))
+    return frozenset(found)
+
+
+def test_no_new_root_named_function_resolves_its_own_root() -> None:
+    new = sorted(_detected_named() - set(NAMED_EXEMPT))
+    assert not new, f"#18101: {new} hand-roll a root under a census name; delegate to `autobot_shared.paths`."
+
+
+def test_every_named_exemption_still_matches_and_the_ledger_only_shrinks() -> None:
+    stale = sorted(set(NAMED_EXEMPT) - _detected_named())
+    assert not stale, f"#18101: named exemptions that no longer match; delete them: {stale}"
+    assert all(reason.strip() for reason in NAMED_EXEMPT.values()), "an exemption without a reason"
+    assert len(EXEMPT) + len(NAMED_EXEMPT) <= _EXEMPT_CEILING, "the exemption ledgers may only shrink"
+
+
+def test_the_canonical_definitions_are_not_flagged() -> None:
+    source = (repo_root() / _CANONICAL_HOME).read_text(encoding="utf-8")
+    defined = {n.name for n in ast.walk(parse_cache.parse(source)) if isinstance(n, ast.FunctionDef)}
+    assert {"resolve_project_root", "project_root"} <= defined, "the canonical home lost a canonical name"
+    assert named_resolvers(source) == [], "the canonical resolvers must not be flagged as hand-rolled"
+
+
 def test_every_exemption_still_matches_and_says_why() -> None:
     stale = sorted(set(EXEMPT) - set(_detected()))
     assert not stale, f"#18101: exemptions that no longer match a depth resolver; delete them: {stale}"
@@ -166,6 +277,7 @@ _CONVERTED = {
     "autobot-backend/workers/audit_tasks.py": lambda f: f.resolve().parent.parent.parent,
     "autobot-backend/api/codebase_analytics/frontend_call_scanner_comments_test.py": lambda f: f.resolve().parents[3],
     "repo_tests/secret_access_check_is_wired_16982_test.py": lambda f: f.resolve().parents[1],
+    "autobot-backend/api/codebase_analytics/endpoints/shared.py": lambda f: f.resolve().parents[4],
 }
 
 
