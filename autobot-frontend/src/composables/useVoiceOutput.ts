@@ -13,6 +13,7 @@ import { ref } from 'vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
+import type { ApiResourceOutcome } from '@/composables/useApiResource'
 import { usePreferences } from '@/composables/usePreferences'
 import { useToast } from '@autobot/ui'
 import { getBackendWsUrl, getApiBase } from '@/config/ssot-config'
@@ -275,7 +276,7 @@ const _NO_VOICES_NOTIFY_COOLDOWN = 30_000
 // #11802: shared in-flight voice-list fetch. useApiResource aborts the prior
 // request on every new load(), so concurrent voice checks must await ONE
 // fetch instead of racing and cancelling each other.
-let _voicesFetchInFlight: Promise<void> | null = null
+let _voicesFetchInFlight: Promise<ApiResourceOutcome> | null = null
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type VoiceMessage = Record<string, any>
@@ -332,12 +333,11 @@ async function _hasVoicesAvailable(): Promise<boolean> {
         _voicesFetchInFlight = null
       })
     }
-    try {
-      await _voicesFetchInFlight
-    } catch (e) {
-      // An aborted/failed fetch is NOT evidence of a zero-voice deployment,
+    const outcome = await _voicesFetchInFlight
+    if (!outcome.ok) {
+      // A failed or aborted fetch is NOT evidence of a zero-voice deployment,
       // so stay quiet and let the next call re-check (#11802).
-      logger.warn('fetchVoices failed during TTS voice check:', e)
+      logger.warn('fetchVoices did not complete during TTS voice check:', outcome)
       return voices.value.length > 0
     }
   }
