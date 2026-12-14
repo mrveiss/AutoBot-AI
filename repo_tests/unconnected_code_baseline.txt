@@ -66,7 +66,6 @@ module:autobot-backend/services/notification_suppression.py	#10603
 module:autobot-backend/services/npu_pipeline/dispatcher.py	#10603
 module:autobot-backend/services/npu_pipeline/npu_client.py	#10603
 module:autobot-backend/services/slack_approval_integration.py	#10603
-module:autobot-backend/services/sqlite_secrets_importer.py	#10603
 module:autobot-backend/services/task_decomposition_service.py	#10603
 module:autobot-backend/services/terminal_history_service.py	#10603
 module:autobot-backend/services/url_validator.py	#10603

@@ -15,13 +15,14 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from redis.exceptions import WatchError
 
 from api._connector_keys import _REDIS_KEY_PREFIX, is_config_key
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.secret_redaction import MatchPolicy, is_credential_field
 from autobot_shared.security.constant_time import secure_compare
 from knowledge.connectors.credential_store import get_credential_store
 from knowledge.connectors.registry import ConnectorRegistry
@@ -67,45 +68,28 @@ def sensitive_fields_for(connector_type: str) -> frozenset[str] | None:
     return frozenset(getattr(auth_cls, "__sensitive_fields__", None) or ())
 
 
-#: Credential field names a connector record may hold beyond its auth schema's sensitive set: legacy aliases (a
-#: GitLab/Gitea record written with ``token`` while the schema's field is ``key``), and the names an unschema'd or
-#: nested config (``external_adapter.source_config``) uses. Default-deny when a config is served (#22629).
-LEGACY_CREDENTIAL_NAMES: frozenset[str] = frozenset(
-    {
-        "token",
-        "key",
-        "api_key",
-        "apikey",
-        "password",
-        "secret",
-        "client_secret",
-        "access_token",
-        "refresh_token",
-        "private_token",
-        "connection_string",
-        "api_token",
-        "secret_key",
-        "authorization",
-        "bearer_token",
-        "passwd",
-        "private_key",
-        "client_key",
-    }
-)
+def credential_matcher_for(connector_type: str) -> Callable[[Any], bool]:
+    """A predicate: does a config key of *connector_type* name a credential? (#22629)
 
-
-def credential_names_for(connector_type: str) -> frozenset[str]:
-    """Lowercased field names that may hold a credential for *connector_type*: its schema's plus the legacy names.
-
-    Match a record key with :func:`is_credential_name`; the comparison is case-insensitive.
+    Case-insensitive. True for a name in the auth schema's ``__sensitive_fields__`` or the class's
+    ``__legacy_credential_fields__`` (aliases old records still hold a credential under), whatever the vocabulary
+    says; or for a name the shared ``MatchPolicy.BROAD`` vocabulary catches (``autobot_shared.secret_redaction``)
+    that the class does not list in its ``__plain_config_fields__``. A nested or unschema'd config
+    (``external_adapter.source_config``) is caught by the vocabulary, not by a private list.
     """
     schema = sensitive_fields_for(connector_type) or frozenset()
-    return frozenset(name.lower() for name in schema) | LEGACY_CREDENTIAL_NAMES
+    klass = ConnectorRegistry.get_registered_class(connector_type)
+    plain = frozenset(name.lower() for name in getattr(klass, "__plain_config_fields__", ()))
+    legacy = frozenset(name.lower() for name in getattr(klass, "__legacy_credential_fields__", ()))
+    sensitive = frozenset(name.lower() for name in schema) | legacy
 
+    def matches(key: Any) -> bool:
+        if not isinstance(key, str):
+            return False
+        lowered = key.lower()
+        return lowered in sensitive or (lowered not in plain and is_credential_field(key, MatchPolicy.BROAD))
 
-def is_credential_name(key: Any, names: frozenset[str]) -> bool:
-    """True when *key* names a credential in *names* (from :func:`credential_names_for`), ignoring case."""
-    return isinstance(key, str) and key.lower() in names
+    return matches
 
 
 def held_fields(record: dict[str, Any], sensitive: frozenset[str]) -> tuple[str, ...]:

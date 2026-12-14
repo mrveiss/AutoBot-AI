@@ -119,6 +119,7 @@ class GitLabConnector(AbstractConnector):
     Supports incremental sync via ``updated_at`` comparison cached in Redis.
     """
 
+    __legacy_credential_fields__ = frozenset({"token"})  # old records: `token`, not `key` (#22629)
     connector_type = "gitlab"
     tier = 1
     max_concurrency = 4
@@ -473,11 +474,10 @@ class GiteaConnector(AbstractConnector):
     ``gitea:{connector_id}:repo:{owner}:{repo}:{kind}:{number}``.
     """
 
+    __legacy_credential_fields__ = frozenset({"token"})  # old records: `token`, not `key` (#22629)
     connector_type = "gitea"
     tier = 1
-    # Issue #12659: shares GitLabConnector's "connector:gitlab:ts:" Redis
-    # namespace (pre-existing behavior, preserved — not derived from
-    # connector_type since that would change the key prefix to "gitea").
+    # Issue #12659: shares GitLabConnector's "connector:gitlab:ts:" Redis namespace (preserved, not derived).
     _ts_redis_prefix = _REDIS_TS_PREFIX
     max_concurrency = 4
 

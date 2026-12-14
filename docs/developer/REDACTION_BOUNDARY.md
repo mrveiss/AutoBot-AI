@@ -141,6 +141,7 @@ Recorded at `#17336` / `#17337` so that no site silently changed policy.
 | `cot_events._is_sensitive` | own 13-fragment substring | `BROAD` |
 | `portability._scrub_adapter_config` | own 12-name exact match | `PRECISE` (`exempt_counts`; `False`/`None`/`True` kept except `True` under the 12 names) |
 | `config_revision_service._is_secret_key` | own 5-fragment substring | `BROAD` |
+| `connector_credential_scan.credential_matcher_for` (connector config filter, #22629) | own 18-name exact list | `BROAD`, minus the connector class's declared `__plain_config_fields__`; plus its auth schema's `__sensitive_fields__` |
 
 Every migration only **widened** the masked set. Measured per caller over
 `autobot_shared/redaction_corpus_17336.txt` (3,403 names) against a frozen copy of

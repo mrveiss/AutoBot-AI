@@ -21,6 +21,10 @@ logger = logging.getLogger(__name__)
 
 _MARKER = "imported_from_sqlite"
 
+# The local imports below are deliberate, not cycles: ``prometheus_metrics`` is import weight (``prometheus_client``
+# and the metric registry); ``user_management.database`` pulls the DB engine config and is resolved at call time,
+# which is also where tests patch it.
+
 #: The envelope-store name prefix reserved for connector credentials (#17850); the one definition. Only this
 #: module's writer creates or rotates such names -- user-facing create/rename refuse it (``services.secret_names``).
 CONNECTOR_NAME_PREFIX = "connector:"
@@ -183,6 +187,7 @@ def _root_key_or_none():
 def _record_vault_failure(operation: str, exc: BaseException) -> None:
     """Count one failed vault write (class only, never identifiers or text) so desync is observable (#10337)."""
     try:
+        # local import: prometheus_client stays off this module's import path (minimal migration-gate env)
         from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
 
         get_metrics_manager().record_error("secrets_vault", f"connector_credential_{operation}", type(exc).__name__)
@@ -195,7 +200,7 @@ async def _delete_vault_copy(sqlite_id: str, owner_id: str) -> None:
     root_key = _root_key_or_none()
     if root_key is None:
         return
-    from user_management.database import get_async_session_factory
+    from user_management.database import get_async_session_factory  # local import: engine setup, see below
 
     async with get_async_session_factory()() as session:
         await delete_in_session(session, sqlite_id, owner_id, root_key)
@@ -203,25 +208,25 @@ async def _delete_vault_copy(sqlite_id: str, owner_id: str) -> None:
 
 
 async def mirror_credential_to_vault(sqlite_id: str, owner_id: str, value: str, *, name=None, secret_type=None) -> None:
-    """Upsert a credential's envelope vault copy; the canonical SQLite write is never broken by a failure.
+    """Upsert a credential's envelope vault copy. Never raises: the canonical SQLite write is already committed.
 
-    A failed mirror would leave a STALE vault copy that the vault-first read could serve, so the stale copy is
-    deleted and reads fall back to the legacy store (#10337). Raises only when that delete also fails.
+    A failed mirror is counted and logged (exception class only). It may leave an older vault copy behind, which is
+    never deleted here (no agent deletes a credential on its own, #17038): the read path compares the legacy
+    ``updated_at`` with the vault stamp and serves the legacy row when it is newer (``credential_read``, #10337).
     """
     try:
         root_key = _root_key_or_none()
         if root_key is None:
             return
-        from user_management.database import get_async_session_factory
+        from user_management.database import get_async_session_factory  # local import: engine setup, see below
 
         async with get_async_session_factory()() as session:
             await mirror_in_session(session, sqlite_id, owner_id, value, root_key, name=name, secret_type=secret_type)
             await session.commit()
-    except Exception as exc:
+    except Exception as exc:  # best-effort by contract: the legacy write is committed and stays authoritative
         # Class only: the exception text can echo the value being written.
         logger.warning("Envelope mirror failed for one credential: %s", type(exc).__name__)
         _record_vault_failure("mirror", exc)
-        await _delete_vault_copy(sqlite_id, owner_id)  # raises if the stale copy cannot be removed either
 
 
 async def delete_credential_from_vault(sqlite_id: str, owner_id: str) -> None:

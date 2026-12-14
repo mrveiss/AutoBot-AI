@@ -628,7 +628,7 @@ async def update_connector(connector_id: str, request: UpdateConnectorRequest):
         raise HTTPException(status_code=404, detail=ERR_CONNECTOR_NOT_FOUND)
 
     # ADR-007 / #22629: credential fields go to the credential store (rotate, or create), never into Redis.
-    await apply_credential_update(cfg, request)
+    await apply_credential_update(cfg, request, _validate_instance_hosts)  # host check BEFORE the store write
 
     _apply_updates(cfg, request)
     await _save_connector(cfg)
