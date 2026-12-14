@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import urlencode, urlparse
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.paths import hardened_clone_args, scrubbed_git_env
 from skills.manifest_parser import parse_manifest
 from skills.models import SkillActivationLevel, SkillPackage, SkillState
 
@@ -137,6 +137,11 @@ async def _git_available() -> bool:
         return False
 
 
+def _clone_args(ref: str, url: str, dest: str) -> list[str]:
+    """Hardened ``git`` args (after ``git``) for cloning an external skill repo (#19080)."""
+    return [*hardened_clone_args(), "--branch", ref, "--", url, dest]
+
+
 async def _run_git(*args: str, cwd: str | None = None) -> None:
     """Run a git command; raise RuntimeError on non-zero exit."""
     proc = await asyncio.create_subprocess_exec(
@@ -239,7 +244,7 @@ class ExternalSkillImporter:
             logger.info("Cloning %s (ref=%s) -> %s", url, ref, clone_dir)
             # SSRF mitigated: url validated by _validate_git_url() enforcing
             # https/ssh scheme and blocking private IP ranges
-            await _run_git("clone", "--depth=1", "--branch", ref, url, clone_dir)
+            await _run_git(*_clone_args(ref, url, clone_dir))
 
         skill_md_paths = _walk_skill_mds(clone_dir)
         logger.info("Found %d SKILL.md file(s) in %s", len(skill_md_paths), clone_dir)
