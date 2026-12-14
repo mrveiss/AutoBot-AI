@@ -149,6 +149,7 @@ REACH_ROOTS = {
         "autobot_shared",
         "scripts",
     ),
+    "repo_tests/exception_text_to_client_ratchet_test.py": ("autobot-backend",),
     "repo_tests/extraction_registry_17995_test.py": (
         "autobot-backend",
         "autobot-slm-backend",

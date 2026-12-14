@@ -1,0 +1,224 @@
+# Exception-text-to-client baseline (#17601): sites where `except ... as e` text reaches a client-visible sink.
+#
+# SHRINK ONLY. Never add a line: fix the site (fixed text to the client, the exception to the log) instead.
+# When a site is fixed, delete its line -- the guard fails until you do. Keys are
+# `path::function::sink::hash-of-the-carrying-sub-expressions`; scope and blind spots are in
+# repo_tests/exception_text_sinks.py. Measured on origin/main; 187 sites in 108 files at freeze.
+#
+# Second derivation, at freeze (2026-12-08). The detector's population was cross-checked by a line scanner that
+# shares nothing with it: in each tracked non-test autobot-backend .py file, every `except ... as NAME:` block is
+# found by indentation; a line inside it counts when it holds a sink token (HTTPException(, a *Response( class,
+# .send_json(/.send_text(/.send_bytes(, WebSocketException(, .close(..reason, `return {`/`return dict(`) AND, on that
+# line or the next three, an exception-text pattern (str(NAME), repr(NAME), {NAME}, NAME.args/.message/.msg/.reason/
+# .strerror/.detail, .format(..NAME), a bare NAME as a value, % NAME, + NAME). Result: 202 lines in 115 files,
+# against the detector's 187 sites in 108 files. 102 files are in both. The 19 files in only one set were each read:
+#
+# Only the line scanner (13 files); none is a site the detector should have found:
+#   api/analytics.py, api/diagnostics.py, api/knowledge_chroma.py, api/knowledge_site_map.py, api/mcp_registry.py,
+#   api/onboarding.py, api/skills_hub.py, api/chat.py (line 2598) -- the sink is fed safe_http_detail(e, "<fixed
+#     text>"), a sanitising helper; a call result is assumed clean (declared blind spot).
+#   api/chat.py (lines 1133, 1282) -- user_facing_detail(exc) returns str(exc) for validation errors on purpose; the
+#     helper receives the exception, which the detector does not follow (declared blind spot, same as above).
+#   api/a2a.py -- the sink carries exc.level.value, a trust-level enum, not the exception's text.
+#   api/auth.py -- the sink is a fixed string; `exc` is on the next line, in a logger call (the window spills).
+#   api/codebase_analytics/endpoints/duplicates.py -- JSONResponse(response_for(exc)): a helper that builds a payload
+#     from typed fields of the exception (elapsed or deadline seconds), never its text.
+#   api/vnc_proxy.py -- websocket.close(reason=_close_reason(exc)): a helper that echoes the HTTPException's own
+#     server-authored detail, not an internal exception's text.
+#   llc/api/work_items.py -- `exc` appears only in isinstance(exc, AttachmentTooLarge); the detail is a fixed string.
+#
+# Only the detector (6 files); each is a real site the scanner's four-line window or token list cannot reach:
+#   orchestration/dag_executor.py (return {.. "stderr": str(exc) ..}), prompt_manager.py ("error": str(e)),
+#   security/input_validator.py (warnings: [f"..{str(e)}"]), services/failure_pattern_detector.py ("error": str(exc))
+#     -- the carrying value sits more than three lines below `return {`.
+#   api/personality.py -- the text goes through `detail = str(exc)` and is raised as `detail=detail`.
+#   api/voice_stream.py -- a module wrapper `_send_json(ws, {"message": f"..{e}"})`; the scanner needs `.send_json(`.
+autobot-backend/agents/agent_orchestration/agent_execution.py::AgentExecutor._execute_single_agent::return-dict::20fa61c1
+autobot-backend/agents/base_modality_agent.py::BaseModalityAgent.process_query::return-dict::760f6653
+autobot-backend/agents/knowledge_retrieval_agent.py::KnowledgeRetrievalAgent.quick_fact_lookup::return-dict::760f6653
+autobot-backend/agents/machine_aware_system_knowledge_manager.py::MachineAwareSystemKnowledgeManager.get_man_page_summary::return-dict::1911db8d
+autobot-backend/agents/system_command_agent.py::SystemCommandAgent._extract_and_validate_command::return-dict::8b16f87b
+autobot-backend/agents/system_command_agent.py::SystemCommandAgent._llm_security_validate_command::return-dict::65cf34f9
+autobot-backend/agents/system_command_agent.py::SystemCommandAgent.process_command_request::return-dict::f198836b
+autobot-backend/api/agent_org.py::update_agent_org::HTTPException::b7f90d4c
+autobot-backend/api/agent_org.py::update_agent_org::HTTPException::b7f90d4c#2
+autobot-backend/api/agent_org.py::upsert_agent_org::HTTPException::f198836b
+autobot-backend/api/agent_org.py::upsert_agent_org::HTTPException::f198836b#2
+autobot-backend/api/analytics_bug_prediction_scope.py::validate_include_pattern::HTTPException::f198836b
+autobot-backend/api/batch_jobs.py::create_batch_schedule::HTTPException::9826d692
+autobot-backend/api/batch_jobs.py::update_batch_schedule::HTTPException::9826d692
+autobot-backend/api/chat_embed.py::embed_message::JSONResponse::d393e469
+autobot-backend/api/chat_knowledge.py::compile_chat_to_knowledge::HTTPException::760f6653
+autobot-backend/api/config_revisions.py::rollback_to_revision::HTTPException::f198836b
+autobot-backend/api/coordination.py::get_claims::HTTPException::f198836b
+autobot-backend/api/coordination_issue_claims.py::_run::HTTPException::f198836b
+autobot-backend/api/embeddings.py::start_embedding_switch::HTTPException::f198836b
+autobot-backend/api/files.py::validate_and_resolve_path::HTTPException::f198836b
+autobot-backend/api/infrastructure.py::get_infrastructure_hosts::HTTPException::f198836b
+autobot-backend/api/internal_slm_credential_proposals.py::report_credential_outcome::HTTPException::2ef0235c
+autobot-backend/api/knowledge_chunked_upload.py::cancel_upload::HTTPException::f198836b
+autobot-backend/api/knowledge_chunked_upload.py::complete_upload::HTTPException::f198836b
+autobot-backend/api/knowledge_connector_oauth.py::start_oauth::HTTPException::f198836b
+autobot-backend/api/knowledge_connector_oauth.py::start_oauth::HTTPException::f198836b#2
+autobot-backend/api/knowledge_extract.py::extract_url_endpoint::HTTPException::f198836b
+autobot-backend/api/knowledge_extract.py::extract_url_endpoint::HTTPException::f198836b#2
+autobot-backend/api/knowledge_mcp.py::mcp_extract_structured_data::return-dict::f198836b
+autobot-backend/api/knowledge_mcp.py::mcp_extract_structured_data::return-dict::f198836b#2
+autobot-backend/api/knowledge_web_profile.py::require_profile_or_501::HTTPException::f198836b
+# by design: the user pastes this catalogue URL, so its JSON/schema parse message is the answer they need
+autobot-backend/api/marketplace_sources.py::_parse_catalog::HTTPException::22b8ec03
+# by design: the user pastes this catalogue URL, so its JSON/schema parse message is the answer they need
+autobot-backend/api/marketplace_sources.py::_parse_catalog::HTTPException::d7fc3bcb
+autobot-backend/api/mcp_external_servers.py::create_external_server::HTTPException::f198836b
+autobot-backend/api/mcp_external_servers.py::update_external_server::HTTPException::f198836b
+autobot-backend/api/memory.py::create_entity::HTTPException::e28c5f59
+autobot-backend/api/openai_compat.py::_select_provider_or_503::HTTPException::f198836b
+autobot-backend/api/personality.py::delete_profile::HTTPException::b7f90d4c
+autobot-backend/api/provider_auth.py::_persist::HTTPException::f198836b
+autobot-backend/api/provider_auth.py::_pinned_connector::HTTPException::f198836b
+autobot-backend/api/provider_auth.py::_resolve_client::HTTPException::9205ea50
+autobot-backend/api/provider_auth.py::_resolve_client::HTTPException::f198836b
+autobot-backend/api/provider_auth.py::_resolve_client::HTTPException::f198836b#2
+autobot-backend/api/provider_auth.py::_validate_outbound_url::HTTPException::f198836b
+autobot-backend/api/realtime_session.py::create_realtime_session::HTTPException::f198836b
+autobot-backend/api/realtime_session.py::ingest_response_done::return-dict::f198836b
+autobot-backend/api/realtime_session.py::set_provider::HTTPException::f198836b
+autobot-backend/api/redis_service.py::get_redis_status::HTTPException::760f6653
+autobot-backend/api/sandbox_files.py::_validate_path::HTTPException::f198836b
+autobot-backend/api/skills.py::enable_skill_bundle::HTTPException::f198836b
+autobot-backend/api/task_workspace_ws.py::create_workspace::HTTPException::f198836b
+autobot-backend/api/task_workspace_ws.py::destroy_workspace::HTTPException::f198836b
+autobot-backend/api/task_workspace_ws.py::exec_command::HTTPException::f198836b
+autobot-backend/api/task_workspace_ws.py::restore_workspace::HTTPException::f198836b
+autobot-backend/api/task_workspace_ws.py::snapshot_workspace::HTTPException::f198836b
+autobot-backend/api/transcripts.py::_run_analysis_session::ws-send::d393e469
+autobot-backend/api/transcripts.py::analyze_transcript_ws::ws-send::760f6653
+autobot-backend/api/triggers.py::create_trigger::HTTPException::f198836b
+autobot-backend/api/user_management/password_change.py::change_password::HTTPException::f198836b
+autobot-backend/api/user_management/users.py::deactivate_user::HTTPException::f198836b
+autobot-backend/api/user_management/users.py::delete_user::HTTPException::f198836b
+autobot-backend/api/vnc_host_actions.py::run_on_host::return-dict::f198836b
+autobot-backend/api/vnc_host_target.py::_checked_host::HTTPException::f198836b
+autobot-backend/api/voice.py::voice_transcribe_api::HTTPException::f198836b
+autobot-backend/api/voice_stream.py::_stream_chunks_pipelined::ws-send::fcd8b319
+autobot-backend/api/websockets.py::_handle_command_approval::ws-send::6738efd3
+autobot-backend/canvas/rich_payload.py::validate_and_sanitize_rich_payload::HTTPException::f198836b
+autobot-backend/chat_workflow/graph.py::_generate_response_planned::return-dict::f198836b
+autobot-backend/chat_workflow/graph.py::generate_response::return-dict::f198836b
+autobot-backend/code_analysis/auto-tools/playwright_sanitizer.py::PlaywrightSecurityFixer.fix_playwright_report::return-dict::e5072067
+autobot-backend/code_analysis/auto-tools/security_deep_sanitizer.py::DeepSecurityFixAgent.fix_file::return-dict::e5072067
+autobot-backend/code_analysis/auto-tools/security_sanitizer.py::SecurityFixAgent.fix_file::return-dict::e5072067
+autobot-backend/integrations/base.py::BaseIntegration._make_request::return-dict::f198836b
+autobot-backend/integrations/cloud_integration.py::AWSIntegration._make_aws_request::return-dict::f198836b
+autobot-backend/integrations/cloud_integration.py::_bearer_json_request::return-dict::f198836b
+autobot-backend/integrations/communication_integration.py::DiscordIntegration._make_discord_request::return-dict::f198836b
+autobot-backend/integrations/communication_integration.py::SlackIntegration._make_slack_request::return-dict::f198836b
+autobot-backend/integrations/communication_integration.py::SlackIntegration._make_slack_request::return-dict::f198836b#2
+autobot-backend/integrations/communication_integration.py::SlackIntegration._upload_file::return-dict::f198836b
+autobot-backend/integrations/communication_integration.py::TeamsIntegration._make_teams_request::return-dict::f198836b
+autobot-backend/integrations/communication_integration.py::TeamsIntegration._post_webhook::return-dict::f198836b
+autobot-backend/integrations/microsoft365_integration.py::Microsoft365Integration._make_graph_request::return-dict::f198836b
+autobot-backend/integrations/microsoft365_integration.py::Microsoft365Integration.execute_action::return-dict::f198836b
+autobot-backend/integrations/notion_integration.py::NotionIntegration._notion_request::return-dict::f198836b
+autobot-backend/integrations/project_management_integration.py::AsanaIntegration._asana_request::return-dict::f198836b
+autobot-backend/integrations/project_management_integration.py::JiraIntegration._jira_request::return-dict::f198836b
+autobot-backend/integrations/project_management_integration.py::TrelloIntegration._trello_request::return-dict::f198836b
+autobot-backend/integrations/slack_integration.py::SlackNotificationIntegration.check_approval_response::return-dict::f198836b
+autobot-backend/integrations/slack_integration.py::SlackNotificationIntegration.post_agent_status::return-dict::f198836b
+autobot-backend/integrations/slack_integration.py::SlackNotificationIntegration.post_task_completion::return-dict::f198836b
+autobot-backend/integrations/slack_integration.py::SlackNotificationIntegration.reply_in_thread::return-dict::f198836b
+autobot-backend/integrations/slack_integration.py::SlackNotificationIntegration.request_approval::return-dict::f198836b
+autobot-backend/integrations/whatsapp_integration.py::WhatsAppIntegration.mark_message_read::return-dict::f198836b
+autobot-backend/integrations/whatsapp_integration.py::WhatsAppIntegration.send_media_message::return-dict::f198836b
+autobot-backend/integrations/whatsapp_integration.py::WhatsAppIntegration.send_template_message::return-dict::f198836b
+autobot-backend/integrations/whatsapp_integration.py::WhatsAppIntegration.send_text_message::return-dict::f198836b
+autobot-backend/integrations/whatsapp_integration.py::WhatsAppIntegration.set_opt_in_status::return-dict::f198836b
+autobot-backend/knowledge/adapters/okf_adapter.py::OKFAdapter.export_to_okf::return-dict::df128ed5
+autobot-backend/knowledge/bulk.py::BulkOperationsMixin.import_facts::return-dict::7d09a2f1
+autobot-backend/knowledge/bulk.py::BulkOperationsMixin.restore_backup::return-dict::207b16d4
+autobot-backend/knowledge/connectors/atlassian_base.py::AtlassianConnector._request::return-dict::f198836b
+autobot-backend/knowledge/connectors/gdrive.py::GoogleDriveConnector._drive_request::return-dict::f198836b
+autobot-backend/knowledge/connectors/gdrive.py::GoogleDriveConnector._drive_request::return-dict::f198836b#2
+autobot-backend/knowledge/connectors/gitlab.py::GitLabConnector._gl_get::return-dict::f198836b
+autobot-backend/knowledge/connectors/gitlab.py::GiteaConnector._gitea_get::return-dict::f198836b
+autobot-backend/knowledge/connectors/notion.py::NotionConnector._notion_request::return-dict::f198836b
+autobot-backend/knowledge/connectors/onedrive.py::OneDriveConnector._graph_request::return-dict::f198836b
+autobot-backend/knowledge/connectors/onedrive.py::OneDriveConnector._graph_request::return-dict::f198836b#2
+autobot-backend/knowledge/connectors/slack.py::SlackConnector._slack_post::return-dict::f198836b
+autobot-backend/knowledge/metadata.py::MetadataMixin._validate_field_definitions::return-dict::a3534277
+autobot-backend/knowledge/stats.py::StatsMixin.get_data_quality_metrics::return-dict::760f6653
+autobot-backend/mcp_server/code_graph_tools.py::CodeGraphToolsMixin._code_similar::return-dict::d393e469
+autobot-backend/orchestration/dag_executor.py::_execute_on_node::return-dict::f198836b
+autobot-backend/orchestration/orchestrator_legacy_api.py::_DeprecatedRequestMixin.process_user_request::return-dict::760f6653
+autobot-backend/orchestration/workflow_executor.py::LegacyWorkflowExecutor.execute_coordinated_workflow::return-dict::760f6653
+autobot-backend/orchestration/workflow_executor.py::LegacyWorkflowExecutor.request_plan_approval::return-dict::0cf7275c
+autobot-backend/orchestrator.py::Orchestrator.run_workflow::return-dict::760f6653
+autobot-backend/plugin_install.py::_read_manifest::HTTPException::38b6d43b
+autobot-backend/plugin_install.py::_read_manifest::HTTPException::e655f400
+autobot-backend/plugin_install.py::install_from_zip::HTTPException::6e51c06e
+autobot-backend/plugin_manager.py::approve_plugin_capabilities::HTTPException::df251880
+autobot-backend/plugin_manager.py::update_plugin_config::HTTPException::f198836b
+autobot-backend/prompt_manager.py::PromptManager._scan_for_injection::return-dict::760f6653
+autobot-backend/security/domain_security.py::DomainSecurityManager._validate_network_access::return-dict::484531c6
+autobot-backend/security/input_validator.py::WebResearchInputValidator.sanitize_web_content::return-dict::5ba93aef
+autobot-backend/security/input_validator.py::WebResearchInputValidator.validate_research_query::return-dict::45262b74
+autobot-backend/security/input_validator.py::WebResearchInputValidator.validate_url::return-dict::45262b74
+autobot-backend/services/agents/subagent_manager.py::SubagentManager.get_parent_task_status::return-dict::760f6653
+autobot-backend/services/ai_stack_client.py::AIStackClient.health_check::return-dict::8e432695
+autobot-backend/services/docker_task_workspace.py::TaskWorkspaceManager._exec_sync::return-dict::f198836b
+autobot-backend/services/failure_pattern_detector.py::FailurePatternDetector.get_pattern_statistics::return-dict::f198836b
+autobot-backend/services/kb_wipe_request.py::request_vector_flush::return-dict::bc0affb8
+autobot-backend/services/knowledge/code_indexer.py::extract_javascript::return-dict::f198836b
+autobot-backend/services/knowledge/code_indexer.py::extract_python::return-dict::f198836b
+autobot-backend/services/knowledge_sync_service.py::KnowledgeSyncService.get_performance_metrics::return-dict::760f6653
+autobot-backend/services/knowledge_sync_service.py::KnowledgeSyncService.get_sync_status::return-dict::760f6653
+autobot-backend/services/knowledge_sync_service.py::KnowledgeSyncService.manual_sync::return-dict::760f6653
+autobot-backend/services/mcp_bridge_workers/worker_entrypoint.py::_handle_request::return-dict::f198836b
+autobot-backend/services/mcp_bridge_workers/worker_entrypoint.py::_handle_request::return-dict::fac43763
+autobot-backend/services/mcp_dispatch.py::MCPDispatcher._call_bridge::return-dict::2ca12850
+autobot-backend/services/mcp_dispatch.py::MCPDispatcher._call_bridge::return-dict::2ca12850#2
+autobot-backend/services/mcp_isolated_runtime.py::IsolatedBridgeClient.call_tool::return-dict::f198836b
+autobot-backend/services/nl_database_service.py::NLDatabaseService.train_on_external_db::return-dict::f198836b
+autobot-backend/services/saved_reports_service.py::_fetch_agents_section::return-dict::f198836b
+autobot-backend/services/saved_reports_service.py::_fetch_cost_section::return-dict::f198836b
+autobot-backend/services/skill_management/skill_feedback.py::SkillFeedbackAnalyzer.get_refinement_suggestions::return-dict::760f6653
+autobot-backend/services/skill_management/skill_health_scheduler.py::SkillHealthScheduler.get_health_status::return-dict::760f6653
+autobot-backend/services/workflow_automation/routes.py::control_workflow::HTTPException::760f6653
+autobot-backend/skills/builtin/autonomous_skill_development.py::_run_development_pipeline::return-dict::f198836b
+autobot-backend/skills/builtin/community_growth.py::CommunityGrowthSkill._fill_template::return-dict::0190cde3
+autobot-backend/skills/builtin/community_growth.py::CommunityGrowthSkill._reddit_post::return-dict::f198836b
+autobot-backend/skills/builtin/community_growth.py::CommunityGrowthSkill._reddit_reply::return-dict::f198836b
+autobot-backend/system_integration.py::SystemIntegration.terminate_process::return-dict::edf37dae
+autobot-backend/system_integration.py::SystemIntegration.web_fetch::return-dict::87b221df
+autobot-backend/tasks/batch_job_tasks.py::run_batch_job::return-dict::f198836b
+autobot-backend/tasks/knowledge_tasks.py::cleanup_generated_files::return-dict::760f6653
+autobot-backend/tasks/knowledge_tasks.py::cleanup_orphan_documents::return-dict::760f6653
+autobot-backend/tasks/knowledge_tasks.py::prune_sync_queue_done::return-dict::760f6653
+autobot-backend/tasks/man_page_indexing.py::run_man_page_indexing::return-dict::f198836b
+autobot-backend/tasks/memory_tasks.py::update_graph_task::return-dict::f198836b
+autobot-backend/theme_install.py::_read_manifest::HTTPException::94ef6933
+autobot-backend/tools/code_interpreter.py::execute_code::return-dict::e62a6a2c
+autobot-backend/tools/kb_read_tools.py::KnowledgeReadToolsMixin.get_fact::return-dict::0fd48c11
+autobot-backend/tools/kb_read_tools.py::KnowledgeReadToolsMixin.search_knowledge_base::return-dict::eee34b07
+autobot-backend/tools/kb_write_tools.py::KnowledgeWriteToolsMixin.add_file_to_knowledge_base::return-dict::e096a172
+autobot-backend/tools/kb_write_tools.py::KnowledgeWriteToolsMixin.store_fact::return-dict::e2d09efe
+autobot-backend/tools/self_model_tools.py::SelfModelToolsMixin.query_self_model::return-dict::966c0427
+autobot-backend/tools/tool_registry.py::ToolRegistry.content_reach::return-dict::23bc3d28
+autobot-backend/tools/tool_registry.py::ToolRegistry.content_reach::return-dict::2e5c885a
+autobot-backend/tools/tool_registry.py::ToolRegistry.crawl_site::return-dict::23bc3d28
+autobot-backend/tools/tool_registry.py::ToolRegistry.extract_structured_data::return-dict::23bc3d28
+autobot-backend/tools/tool_registry.py::ToolRegistry.map_site::return-dict::23bc3d28
+autobot-backend/tools/tool_registry.py::ToolRegistry.scrape_url::return-dict::23bc3d28
+autobot-backend/transcriber/routes/providers.py::set_provider::HTTPException::f198836b
+autobot-backend/transcriber/routes/transcripts.py::merge_speakers::HTTPException::760f6653
+autobot-backend/transcriber/routes/transcripts.py::merge_speakers::HTTPException::760f6653#2
+autobot-backend/utils/command_utils.py::execute_shell_command::return-dict::3b09cd40
+autobot-backend/utils/gpu_optimization/optimization_strategies.py::enable_mixed_precision::return-dict::91c0fa09
+autobot-backend/utils/gpu_optimization/optimization_strategies.py::optimize_batch_processing::return-dict::9f2c8919
+autobot-backend/utils/gpu_optimization/optimization_strategies.py::optimize_memory_allocation::return-dict::c65a6a29
+autobot-backend/utils/gpu_optimization/optimization_strategies.py::optimize_model_compilation::return-dict::eb8103c0
+autobot-backend/utils/gpu_optimization/optimization_strategies.py::optimize_tensor_cores::return-dict::64f48f4e
+autobot-backend/voice_interface.py::VoiceInterface._listen_vosk::return-dict::9a4741d9
+autobot-backend/voice_interface.py::VoiceInterface._speak_coqui_tts::return-dict::3fcf2b2d
+autobot-backend/voice_interface.py::VoiceInterface._speak_gtts::return-dict::dce781ec
+autobot-backend/voice_interface.py::VoiceInterface.speak_text::return-dict::bb592556
