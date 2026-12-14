@@ -227,7 +227,7 @@ async def test_a_release_racing_an_in_flight_take_of_the_same_holder_waits_for_i
     monkeypatch.setattr(session_workspace, "_take_lease", slow_take)
     leasing.released.side_effect = released
     take = asyncio.create_task(session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1"))
-    await entered.wait()
+    await eventually(entered.is_set, watch=take)  # a task that fails first reports why, not a hang
     release = asyncio.create_task(session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1"))
     await drain_event_loop()
 
@@ -252,7 +252,7 @@ async def test_a_take_on_another_company_waits_for_a_release_of_the_same_owner_i
 
     leasing.released.side_effect = slow_release
     release = asyncio.create_task(session_workspace.release_workspace_hold(owner, "h-org"))
-    await started.wait()
+    await eventually(started.is_set, watch=release)  # a task that fails first reports why, not a hang
     take = asyncio.create_task(session_workspace.user_workspace(ADMIN_ID, None, "h-admin"))  # the other company
     await drain_event_loop()
 
@@ -280,7 +280,7 @@ async def test_the_unscoped_retry_waits_for_a_take_in_flight_then_skips_the_hold
     _users(leasing, True)
     session_workspace._pending_unscoped[owner] = {"h-1"}  # a failed unscoped release is queued for this holder
     take = asyncio.create_task(session_workspace.user_workspace(ADMIN_ID, None, "h-1"))  # key B, in flight
-    await entered.wait()
+    await eventually(entered.is_set, watch=take)  # a task that fails first reports why, not a hang
     retry = asyncio.create_task(session_workspace._retry_unscoped(owner))
     await drain_event_loop()
 
