@@ -176,13 +176,16 @@ async def connection_company(websocket: WebSocket, user: dict | None) -> ActiveC
 
 
 async def session_in_company(manager, session_id: str, scope: ActiveCompany) -> bool:
-    """Whether *scope* may reach *session_id*: the canonical rule as a yes/no for socket and event filters."""
+    """Whether *scope* may reach *session_id*: the canonical rule as a yes/no for socket and event filters.
+
+    Silent by design: a filter drops other companies' events all the time, so only a refused request logs (#23167).
+    """
+    if scope.active is None:
+        return True
     try:
-        stored = await manager.get_session_company(session_id) if scope.active else None
-        refuse_other_company(scope, stored, session_id)
+        return scope.allows(await manager.get_session_company(session_id))
     except HTTPException:
         return False
-    return True
 
 
 async def creation_company_metadata(request: Request, client_metadata: dict | None, user: dict | None) -> dict:
