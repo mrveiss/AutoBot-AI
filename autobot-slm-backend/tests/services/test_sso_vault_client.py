@@ -500,6 +500,20 @@ class TestRotateValue:
                 session, provider_id=uuid.uuid4(), field="client_secret", new_value="x"
             )
 
+    @pytest.mark.asyncio
+    async def test_rotate_value_refuses_an_unknown_field_before_any_vault_write(self, monkeypatch):
+        """``client_secert`` names no provider secret: no entry may be created and no rotation reported."""
+        slm = _install_vault(monkeypatch)
+        monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
+        session = _make_session_with_provider(_mock_provider(uuid.uuid4(), {}))
+
+        with pytest.raises(_sso_rotation_mod.SSORotationError, match="not an SSO secret field"):
+            await _sso_rotation_mod.rotate_value(
+                session, provider_id=uuid.uuid4(), field="client_secert", new_value="x"
+            )
+
+        assert slm.names() == [] and slm.audit == []
+
 
 # ---------------------------------------------------------------------------
 # Module-level constant env override (SSO_SECRET_MAX_AGE_DAYS)

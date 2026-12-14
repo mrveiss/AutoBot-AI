@@ -271,16 +271,17 @@ class TestSsoSaveVaultRefusal:
         monkeypatch.setattr(module, "SSOService", MagicMock(return_value=service))
         request, provider_id = MagicMock(name="request"), uuid.uuid4()
         call = (
-            module.create_provider(request, None, {}, MagicMock())
+            module.create_provider(request, None, {"user_id": "admin-7"}, MagicMock())
             if operation == "create_provider"
-            else module.update_provider(provider_id, request, None, {}, MagicMock())
+            else module.update_provider(provider_id, request, None, {"user_id": "admin-7"}, MagicMock())
         )
 
         with pytest.raises(module.HTTPException) as caught:
             await call
 
         expected = (request,) if operation == "create_provider" else (provider_id, request)
-        getattr(service, operation).assert_awaited_once_with(*expected)  # the route forwards exactly what it was sent
+        # the route forwards exactly what it was sent, and the signed-in administrator as the audited actor
+        getattr(service, operation).assert_awaited_once_with(*expected, actor="admin-7")
         assert caught.value.status_code == 503
         assert caught.value.detail == vault.ROOT_KEY_UNUSABLE_DETAIL and "root key" in caught.value.detail
 
@@ -299,7 +300,7 @@ class TestSsoSaveVaultRefusal:
 
         provider_id = uuid.uuid4()
         with pytest.raises(module.HTTPException) as caught:
-            await module.delete_provider(provider_id, {}, {}, MagicMock())
+            await module.delete_provider(provider_id, {}, {"username": "admin-7"}, MagicMock())
 
-        service.delete_provider.assert_awaited_once_with(provider_id)
+        service.delete_provider.assert_awaited_once_with(provider_id, actor="admin-7")
         assert caught.value.status_code == 503

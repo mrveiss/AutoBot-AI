@@ -52,6 +52,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sso-providers", tags=["sso-providers"])
 
 
+def _actor_id(current_user: dict) -> str | None:
+    """The signed-in administrator's identity for the vault's audit trail; ``None`` when the token names none."""
+    actor = current_user.get("user_id") or current_user.get("username")
+    return str(actor) if actor else None
+
+
 def _derive_health_status(
     success_count: int,
     failure_count: int,
@@ -107,7 +113,7 @@ async def create_provider(
     sso_service = SSOService(db, context)
 
     try:
-        provider = await sso_service.create_provider(provider_data)
+        provider = await sso_service.create_provider(provider_data, actor=_actor_id(current_user))
         return SSOProviderResponse.model_validate(provider)
     except slm_vault.SlmVaultError as e:
         raise slm_vault.refusal_http(e) from e
@@ -205,7 +211,7 @@ async def update_provider(
     sso_service = SSOService(db, context)
 
     try:
-        provider = await sso_service.update_provider(provider_id, updates)
+        provider = await sso_service.update_provider(provider_id, updates, actor=_actor_id(current_user))
         return SSOProviderResponse.model_validate(provider)
     except SSOProviderNotFoundError as e:
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
@@ -229,7 +235,7 @@ async def delete_provider(
     sso_service = SSOService(db, context)
 
     try:
-        await sso_service.delete_provider(provider_id)
+        await sso_service.delete_provider(provider_id, actor=_actor_id(current_user))
     except SSOProviderNotFoundError as e:
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
     except slm_vault.SlmVaultError as e:
@@ -289,14 +295,14 @@ async def rotate_secret_kek(
     from user_management.services.sso_rotation import SSORotationError, rotate_kek
 
     logger.info("KEK rotation requested: provider=%s field=%s", provider_id, body.field)
-    actor_id = current_user.get("user_id") or current_user.get("username")
+    actor_id = _actor_id(current_user)
     try:
         result = await rotate_kek(
             db,
             provider_id=provider_id,
             field=body.field,
             new_root_key_b64=body.new_root_key,
-            actor_id=str(actor_id) if actor_id else None,
+            actor_id=actor_id,
         )
         await db.commit()
     except SSORotationError as exc:
@@ -328,14 +334,14 @@ async def rotate_secret_value(
     from user_management.services.sso_rotation import SSORotationError, rotate_value
 
     logger.info("Value rotation requested: provider=%s field=%s", provider_id, body.field)
-    actor_id = current_user.get("user_id") or current_user.get("username")
+    actor_id = _actor_id(current_user)
     try:
         result = await rotate_value(
             db,
             provider_id=provider_id,
             field=body.field,
             new_value=body.new_value,
-            actor_id=str(actor_id) if actor_id else None,
+            actor_id=actor_id,
         )
         await db.commit()
     except SSORotationError as exc:

@@ -42,7 +42,7 @@ from autobot_shared.time_utils import utc_timestamp
 from services import slm_vault
 from user_management.models.sso import SSOProvider
 from user_management.services import vault_client
-from user_management.services.sso_secret_names import SSO_SECRET_TYPE, sso_vault_name
+from user_management.services.sso_secret_names import SENSITIVE_FIELDS, SSO_SECRET_TYPE, sso_vault_name
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +133,12 @@ async def _write_audit(
         )
     except Exception as exc:
         logger.warning("SSO rotation audit write failed: %s", type(exc).__name__)
+
+
+def _require_secret_field(field: str) -> None:
+    """``SSORotationError`` unless *field* is one an SSO provider keeps a secret in (never creates an orphan entry)."""
+    if field not in SENSITIVE_FIELDS:
+        raise SSORotationError(f"{field!r} is not an SSO secret field")
 
 
 async def _load_provider(session: AsyncSession, provider_id: uuid.UUID) -> Any:
@@ -246,6 +252,7 @@ async def rotate_value(
     actor; the rotation is timestamped in the provider config. Consumers resolve on use, so the new
     value is served at once.
     """
+    _require_secret_field(field)
     await _load_provider(session, provider_id)
 
     name = sso_vault_name(provider_id, field)

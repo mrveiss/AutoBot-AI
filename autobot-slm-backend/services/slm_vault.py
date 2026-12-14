@@ -73,6 +73,8 @@ AUDIT_RESOURCE_TYPE = "slm_secret"
 #: ``rollback_audit.OUTCOMES`` has no neutral outcome, so an intent row says ``success`` although the caller's
 #: commit may still fail; ``phase`` is what tells a reader it is intent (the finished row is a tracked follow-up).
 PHASE_INTENT = "intent"
+#: The width of ``slm_vault_secrets.name`` (``models/slm_vault_secret.py``); a longer name cannot be stored.
+NAME_MAX_LENGTH = 255
 OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE, OP_REWRAP = "set", "rotate", "delete", "migrate", "rewrap"
 
 
@@ -200,6 +202,17 @@ async def _scoped(db: AsyncSession | None) -> AsyncIterator[AsyncSession]:
     except SQLAlchemyError as exc:
         logger.error("the SLM vault database operation failed (%s)", type(exc).__name__)
         raise SlmVaultError("the SLM vault database operation failed") from exc
+
+
+@asynccontextmanager
+async def transaction() -> AsyncIterator[AsyncSession]:
+    """One session on the SLM database for several vault writes: pass it as ``db`` and they commit together.
+
+    Commits when the block ends; a failure inside it (a later write, an audit that cannot be stored) rolls back
+    every write made in it, so a multi-field change is applied whole or not at all.
+    """
+    async with _scoped(None) as session:
+        yield session
 
 
 async def _find(db: AsyncSession, name: str, *, lock: bool = False) -> SlmVaultSecret | None:

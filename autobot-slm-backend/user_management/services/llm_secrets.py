@@ -78,6 +78,10 @@ async def store_provider_api_key(
         return provider_dict
 
     name = _vault_name(provider_name)
+    if len(name) > slm_vault.NAME_MAX_LENGTH:  # the entry could not be stored: refuse before any write, and say why
+        raise ProviderNameTooLong(
+            f"provider name is too long: its vault entry name exceeds {slm_vault.NAME_MAX_LENGTH} characters"
+        )
     try:
         await slm_vault.set_secret(db, name, api_key, secret_type=_SECRET_TYPE, actor=actor or slm_vault.SERVICE_ACTOR)
     except slm_vault.SlmVaultError as exc:
@@ -94,16 +98,25 @@ async def store_provider_api_key(
 async def retrieve_provider_api_key(provider_name: str, provider_dict: dict[str, Any]) -> str:
     """Return plaintext api_key for a provider, resolved on every call.
 
-    Primary: the SLM vault, so a rotation is served at once with no restart.
-    Fallback, until the key is re-entered or migrated: the earlier main-backend vault copy, then the
-    inline-encrypted value. Returns ``""`` when no key is stored.
+    Primary: the SLM vault entry the provider's stored ``api_key_ref`` names (never one found by the provider's
+    name, which the generic Secrets API lets another row share), so a rotation is served at once with no restart.
+    Fallback, until the key is re-entered or migrated, or with no reference: the earlier main-backend vault copy,
+    then the inline-encrypted value. Returns ``""`` when no key is stored.
     """
-    name = _vault_name(provider_name)
-    if await slm_vault.readable_or_refuse(None, name):  # raises when an entry exists the key cannot open
-        value = await slm_vault.get_secret(None, name)
+    ref = _valid_ref(provider_dict)
+    if ref and await slm_vault.readable_or_refuse(None, ref):  # raises when an entry exists the key cannot open
+        value = await _llm_vault_value(ref)
         if value is not None:
             return value
     return await _legacy_retrieve(provider_name, provider_dict)
+
+
+async def _llm_vault_value(ref: str) -> str | None:
+    """The value of the entry *ref* names, only when that entry is an LLM credential; else None."""
+    entry = await slm_vault.get_entry(None, ref)
+    if entry is None or entry.secret_type != _SECRET_TYPE:
+        return None
+    return await slm_vault.get_secret(None, ref)
 
 
 async def _legacy_retrieve(provider_name: str, provider_dict: dict[str, Any]) -> str:
@@ -216,6 +229,10 @@ _DISPLAY_MASK = re.compile(r"^(\*{4}|.{4}\.\.\..{4})$")
 # redacted value must not save it as the key either.
 # The legacy spellings stay refused too: a client loaded before #19337 may still hold one.
 _REDACTED_VALUES = frozenset({REDACTED_PLACEHOLDER, LOG_MASK, *LEGACY_PLACEHOLDERS})
+
+
+class ProviderNameTooLong(ValueError):
+    """A provider name whose vault entry name would not fit the vault's name column (a client error, not an outage)."""
 
 
 class MaskedKeySubmitted(ValueError):

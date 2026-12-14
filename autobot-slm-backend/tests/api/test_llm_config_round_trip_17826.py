@@ -257,6 +257,19 @@ def test_a_display_mask_put_back_is_refused_and_nothing_is_written(client_for, s
     assert slm.names() == [] and slm.audit == []
 
 
+def test_a_provider_name_too_long_for_the_vault_is_a_422_and_nothing_is_written(client_for, slm):
+    """235 characters make a 256-character vault name; the column holds 255, so no retry could ever succeed."""
+    db = _Db({"llm_providers": json.dumps([{"name": "p" * 235, "enabled": True}])})
+    client = client_for(db)
+    body = client.get(_PATH).json()["config"]
+    body["providers"][0]["api_key"] = "sk-long-name-0001"  # pragma: allowlist secret
+
+    put = client.put(_PATH, json=body)
+
+    assert put.status_code == 422, put.text
+    assert slm.names() == [] and slm.audit == []
+
+
 def _saved() -> _Db:
     return _Db({"llm_providers": json.dumps([{"name": "openai", "enabled": True}])})
 

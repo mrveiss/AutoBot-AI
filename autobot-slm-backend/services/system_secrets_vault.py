@@ -101,7 +101,11 @@ async def _find_vault_entries_by_name(name: str) -> list[dict]:
     entry is ours, so callers that write must check the type (#14759).
     """
 
-    entries = await vault_client.vault_list()
+    try:
+        entries = await vault_client.vault_list()
+    except vault_client.VaultSecretNotFound as exc:
+        # a 404 on the COLLECTION is not "no such secret": it never established whether a copy exists
+        raise vault_client.VaultClientError("the vault listing was not found") from exc
     return [e for e in entries if e.get("name") == name]
 
 

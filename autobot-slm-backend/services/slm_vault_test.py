@@ -226,3 +226,42 @@ def test_the_vault_error_is_a_vault_client_error_so_existing_503_handlers_catch_
     from user_management.services.vault_client import VaultClientError
 
     assert issubclass(vault.module.SlmVaultError, VaultClientError)
+
+
+def test_a_transaction_whose_second_write_cannot_be_audited_rolls_back_the_first(vault):
+    async def two_writes():
+        async with vault.module.transaction() as db:
+            await vault.module.set_secret(db, "one", FIRST, secret_type=_TYPE_SSO, actor="admin-1")
+            vault.audit_fails = True  # the second field's intent entry cannot be stored
+            await vault.module.set_secret(db, "two", SECOND, secret_type=_TYPE_SSO, actor="admin-1")
+
+    with pytest.raises(vault.module.SlmVaultError):
+        _run(two_writes())
+    assert vault.names() == []
+
+
+def test_a_transaction_whose_second_delete_cannot_be_audited_keeps_the_first_entry(vault):
+    for name, value in (("one", FIRST), ("two", SECOND)):
+        _run(vault.module.set_secret(None, name, value, secret_type=_TYPE_SSO, actor="admin-1"))
+
+    async def two_deletes():
+        async with vault.module.transaction() as db:
+            await vault.module.delete_secret(db, "one", actor="admin-2")
+            vault.audit_fails = True
+            await vault.module.delete_secret(db, "two", actor="admin-2")
+
+    with pytest.raises(vault.module.SlmVaultError):
+        _run(two_deletes())
+    vault.audit_fails = False
+    assert vault.names() == ["one", "two"]
+
+
+def test_a_completed_transaction_keeps_every_write(vault):
+    async def two_writes():
+        async with vault.module.transaction() as db:
+            await vault.module.set_secret(db, "one", FIRST, secret_type=_TYPE_SSO, actor="admin-1")
+            await vault.module.set_secret(db, "two", SECOND, secret_type=_TYPE_SSO, actor="admin-1")
+
+    _run(two_writes())
+    assert vault.names() == ["one", "two"]
+    assert len(vault.audit) == 2

@@ -5,8 +5,8 @@
 """The operator's prefix-caching and speculation settings as ``vllm.LLM(...)`` keyword arguments (#22809).
 
 Both settings were stored and echoed by the optimization API and read by no engine call (#18301, #14214). This is
-the one place that turns them into engine arguments; a provider config entry of the same name wins over the SSOT
-value, as the other engine arguments do.
+the one place that turns them into engine arguments. Precedence: a provider config entry of the same name, then the
+operator's saved ``optimization.local`` settings (what the optimization API stores), then the SSOT value.
 """
 
 from __future__ import annotations
@@ -27,10 +27,27 @@ def _flag(value: Any) -> bool:
     return value if isinstance(value, bool) else truthy(None if value is None else str(value))
 
 
+def _saved_local() -> Dict[str, Any]:
+    """The optimization API's saved ``optimization.local`` settings (empty when none were saved)."""
+    saved = config.get("optimization", {}) or {}
+    local = saved.get("local", {}) if isinstance(saved, dict) else {}
+    return local if isinstance(local, dict) else {}
+
+
+def _setting(provider_config: Dict[str, Any], name: str, fallback: Any) -> Any:
+    """*name* from the provider entry, else the saved optimization settings, else *fallback*."""
+    if name in provider_config:
+        return provider_config[name]
+    return _saved_local().get(name, fallback)
+
+
 def prefix_caching_enabled(provider_config: Dict[str, Any]) -> bool:
-    """``enable_prefix_caching``: the provider config entry, else ``AUTOBOT_VLLM_PREFIX_CACHING`` (default on)."""
+    """``enable_prefix_caching``: provider entry, else the saved ``vllm_prefix_caching``, else the env value (on)."""
     if "enable_prefix_caching" in provider_config:
         return _flag(provider_config["enable_prefix_caching"])
+    saved = _saved_local().get("vllm_prefix_caching")
+    if saved is not None:
+        return _flag(saved)
     return _flag(blank_to_none(config.misc.vllm_prefix_caching) or True)
 
 
@@ -53,14 +70,14 @@ def speculative_config(provider_config: Dict[str, Any]) -> Dict[str, Any] | None
     Enabled with neither, there is nothing to draft with: None, so the engine runs plain.
     """
     misc = config.misc
-    if not _flag(provider_config.get("speculation_enabled", misc.speculation_enabled)):
+    if not _flag(_setting(provider_config, "speculation_enabled", misc.speculation_enabled)):
         return None
-    tokens = provider_config.get("speculation_num_tokens") or misc.speculation_num_tokens
+    tokens = _setting(provider_config, "speculation_num_tokens", None) or misc.speculation_num_tokens
     num_tokens = _num_tokens(tokens)
-    draft = blank_to_none(provider_config.get("speculation_draft_model", misc.speculation_draft_model))
+    draft = blank_to_none(_setting(provider_config, "speculation_draft_model", misc.speculation_draft_model))
     if draft:
         return {"model": draft, "num_speculative_tokens": num_tokens}
-    if _flag(provider_config.get("speculation_use_ngram", misc.speculation_use_ngram)):
+    if _flag(_setting(provider_config, "speculation_use_ngram", misc.speculation_use_ngram)):
         return {"method": "ngram", "num_speculative_tokens": num_tokens}
     return None
 

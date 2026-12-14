@@ -33,6 +33,7 @@ from services.playbook_executor import get_playbook_executor
 from services.slm_vault import SlmVaultError
 from user_management.services.llm_secrets import (
     MaskedKeySubmitted,
+    ProviderNameTooLong,
     delete_provider_legacy_copy,
     delete_provider_vault_row,
     has_stored_key,
@@ -211,7 +212,7 @@ async def _merge_providers(
             await merge_provider_secret(p.name, p.model_dump(), stored.get(p.name), actor=actor, db=db)
             for p in providers
         ]
-    except MaskedKeySubmitted as exc:
+    except (MaskedKeySubmitted, ProviderNameTooLong) as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except VaultClientError as exc:
         logger.error("LLM config save: secrets vault unavailable: %s", type(exc).__name__)

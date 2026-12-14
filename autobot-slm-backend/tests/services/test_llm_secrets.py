@@ -184,6 +184,19 @@ class TestStoreProviderApiKey:
         assert slm.names() == []
 
     @pytest.mark.asyncio
+    async def test_a_name_too_long_for_the_vault_is_refused_before_any_write(self, slm):
+        name = "p" * 235  # its vault entry name is 256 characters, one past the column
+        with pytest.raises(_llm_sec.ProviderNameTooLong):
+            await _llm_sec.store_provider_api_key(name, _provider(name, api_key="sk-x"))
+        assert slm.names() == [] and slm.audit == []
+
+    @pytest.mark.asyncio
+    async def test_the_longest_name_that_fits_is_stored(self, slm):
+        name = "p" * 234  # 255 characters: the column's width
+        stored = await _llm_sec.store_provider_api_key(name, _provider(name, api_key="sk-x"))
+        assert slm.names() == [stored["api_key_ref"]]
+
+    @pytest.mark.asyncio
     async def test_vault_error_propagates(self, slm):
         slm.audit_fails = True
         with pytest.raises(slm.module.SlmVaultError):
@@ -201,8 +214,29 @@ class TestRetrieveProviderApiKey:
         await _store(slm, _NAME, "from-slm-vault")
         monkeypatch.setattr(uvc, "is_configured", lambda: True)
         monkeypatch.setattr(uvc, "vault_read", AsyncMock(return_value="stale-main-vault-copy"))
-        d = {"name": "openai", "api_key_vault_id": str(uuid.uuid4()), "api_key": "ENC[stale-inline]"}
+        d = {
+            "name": "openai",
+            "api_key_ref": _NAME,
+            "api_key_vault_id": str(uuid.uuid4()),
+            "api_key": "ENC[stale-inline]",  # pragma: allowlist secret
+        }
         assert await _llm_sec.retrieve_provider_api_key("openai", d) == "from-slm-vault"
+
+    @pytest.mark.asyncio
+    async def test_a_row_the_provider_does_not_reference_is_never_read_by_name(self, slm, uvc, monkeypatch):
+        """The generic Secrets API accepts the canonical name: a keyless provider must not resolve to that row."""
+        await _store(slm, _NAME, "unrelated-row")
+        monkeypatch.setattr(uvc, "is_configured", lambda: False)
+        assert await _llm_sec.retrieve_provider_api_key("openai", {"name": "openai"}) == ""
+        inline = {"name": "openai", "api_key": "ENC[inline]"}  # pragma: allowlist secret
+        assert await _llm_sec.retrieve_provider_api_key("openai", inline) == "inline"
+
+    @pytest.mark.asyncio
+    async def test_a_referenced_row_that_is_not_an_llm_credential_is_not_read(self, slm, uvc, monkeypatch):
+        await slm.module.set_secret(None, _NAME, "a-system-value", secret_type="other-type")  # pragma: allowlist secret
+        monkeypatch.setattr(uvc, "is_configured", lambda: False)
+        d = {"name": "openai", "api_key_ref": _NAME}
+        assert await _llm_sec.retrieve_provider_api_key("openai", d) == ""
 
     @pytest.mark.asyncio
     async def test_falls_back_to_the_earlier_main_vault_copy_until_migrated(self, slm, uvc, monkeypatch):
@@ -222,7 +256,7 @@ class TestRetrieveProviderApiKey:
         await _store(slm, _NAME, "current-in-vault")
         monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
         monkeypatch.setattr(uvc, "is_configured", lambda: False)
-        d = {"name": "openai", "api_key": "ENC[superseded-inline]"}  # pragma: allowlist secret
+        d = {"name": "openai", "api_key_ref": _NAME, "api_key": "ENC[superseded-inline]"}  # pragma: allowlist secret
         with pytest.raises(slm.module.SlmVaultUnavailable):
             await _llm_sec.retrieve_provider_api_key("openai", d)
 

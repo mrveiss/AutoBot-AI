@@ -14,7 +14,7 @@ import pytest
 from llm_shared.providers import vllm_engine_args as mod
 
 
-def _misc(**kw):
+def _misc(saved=None, **kw):
     base = {
         "vllm_prefix_caching": "true",
         "speculation_enabled": False,
@@ -22,7 +22,9 @@ def _misc(**kw):
         "speculation_num_tokens": "",
         "speculation_use_ngram": "",
     }
-    return SimpleNamespace(misc=SimpleNamespace(**{**base, **kw}))
+    stored = {"local": saved} if saved is not None else {}
+    saved_get = lambda key, default=None: stored if key == "optimization" else default  # noqa: E731
+    return SimpleNamespace(misc=SimpleNamespace(**{**base, **kw}), get=saved_get)
 
 
 @pytest.mark.parametrize("raw,expected", [("true", True), ("false", False), ("0", False), ("on", True)])
@@ -67,3 +69,19 @@ def test_provider_passes_args_to_llm(monkeypatch):
     for value in (True, False):
         vllm_mod.VLLMProvider({"model": "m", "enable_prefix_caching": value})._create_vllm_instance()
         assert seen["enable_prefix_caching"] is value
+
+
+def test_saved_optimization_settings_reach_the_engine_arguments():
+    """The API stores ``optimization.local``; a saved ngram + token count and prefix-caching off take effect."""
+    saved = {"speculation_enabled": True, "speculation_use_ngram": True, "speculation_num_tokens": 3}
+    with patch.object(mod, "config", _misc(saved={**saved, "vllm_prefix_caching": False})):
+        args = mod.optimization_engine_args({})
+    ngram = {"method": "ngram", "num_speculative_tokens": 3}
+    assert args == {"enable_prefix_caching": False, "speculative_config": ngram}
+
+
+def test_provider_entry_beats_saved_optimization_settings():
+    with patch.object(mod, "config", _misc(saved={"vllm_prefix_caching": False, "speculation_enabled": True})):
+        assert mod.optimization_engine_args({"enable_prefix_caching": True, "speculation_enabled": False}) == {
+            "enable_prefix_caching": True
+        }

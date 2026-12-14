@@ -46,7 +46,11 @@ _AUTOLOADED_EXAMPLES = ("playbooks/group_vars/all.yml", "inventory/host_vars/n1.
 
 def _is_unreached(path: Path) -> bool:
     """Whether Ansible can load *path* (relative to the tree) with no reference the scan would follow."""
-    return path.parts[0] in _UNREACHED or path.name in _UNREACHED_FILES or bool(_AUTOLOADED_DIRS & set(path.parts))
+    if path.parts[0] in _UNREACHED or path.name in _UNREACHED_FILES or bool(_AUTOLOADED_DIRS & set(path.parts)):
+        return True
+    if path.parts[0] == "roles":  # a role file the scan's role walk skips (an unsupported suffix) is never read
+        return not _MODULE.role_file_scannable(path)
+    return not path.name.endswith(_MODULE._FILE_SUFFIXES)  # a file reached by reference must be a followed kind
 
 
 @pytest.mark.parametrize("playbook", _NON_CONSUMERS + _CONSUMERS)
@@ -85,4 +89,14 @@ def test_a_playbook_local_group_or_host_vars_file_is_one_the_scan_cannot_reach(r
 
 @pytest.mark.parametrize("relative", ("roles/tts-worker/templates/tts.env.j2", "playbooks/deploy-backend-env.yml"))
 def test_a_file_a_playbook_reaches_by_reference_is_not_flagged_unreached(relative):
+    assert not _is_unreached(Path(relative))
+
+
+@pytest.mark.parametrize("relative", ("roles/new-worker/tasks/main.json", "roles/new-worker/files/notes.txt"))
+def test_a_role_file_of_a_kind_the_scan_does_not_read_is_flagged_unreached(relative):
+    assert _is_unreached(Path(relative))
+
+
+@pytest.mark.parametrize("relative", ("roles/new-worker/tasks/main", "roles/new-worker/defaults/main.yml"))
+def test_a_role_entry_file_the_scan_reads_is_not_flagged_unreached(relative):
     assert not _is_unreached(Path(relative))

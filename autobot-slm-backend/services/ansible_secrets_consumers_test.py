@@ -348,3 +348,70 @@ def test_a_sibling_key_after_a_dash_form_message_block_is_still_scanned(monkeypa
         "- hosts: all\n  tasks:\n    - msg: |\n        just prose\n" "      with_fileglob: 'roles/backend/defaults/*'\n"
     )
     assert _consumes(module, root, "dash-msg.yml", dash)
+
+
+_SECRET_VARS = "k: '{{ tts_hf_token }}'\n"
+
+
+@pytest.mark.parametrize(
+    "vars_files",
+    (
+        "  vars_files:\n    - secret-vars.yml\n",
+        "  vars_files:\n    - secret-vars.yml  # the secret\n",
+        "  vars_files:\n    - 'secret-vars.yml'\n",
+        "  vars_files: [secret-vars.yml]\n",
+        "  vars_files: [other.yml, 'secret-vars.yml']  # inline\n",
+    ),
+)
+def test_every_supported_vars_files_list_form_is_followed(monkeypatch, tmp_path, vars_files):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "secret-vars.yml", _SECRET_VARS)
+    _write(root, "other.yml", "k: v\n")
+    assert _consumes(module, root, "vf.yml", "- hosts: all\n" + vars_files + "  tasks: []\n")
+
+
+@pytest.mark.parametrize("vars_files", ("  vars_files: secret-vars.yml\n", "  vars_files:\n    - [a.yml, b.yml]\n"))
+def test_a_vars_files_form_naming_no_single_file_is_doubt_and_so_a_consumer(monkeypatch, tmp_path, vars_files):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    assert _consumes(module, root, "vf.yml", "- hosts: all\n" + vars_files + "  tasks: []\n")
+
+
+def test_a_clean_vars_files_entry_is_not_a_consumer(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "clean-vars.yml", "k: v\n")
+    assert not _consumes(module, root, "vf.yml", "- hosts: all\n  vars_files: [clean-vars.yml]\n  tasks: []\n")
+
+
+def test_a_role_entry_file_without_an_extension_is_scanned(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "roles/worker/tasks/main", "- debug: msg={{ tts_hf_token }}\n")
+    assert _consumes(module, root, "static.yml", "- hosts: all\n  roles:\n    - worker\n")
+
+
+def test_a_templated_include_role_reaches_an_extensionless_tasks_file(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "roles/worker/tasks/remove", "- debug: msg={{ tts_hf_token }}\n")
+    assert module.consumes_deploy_secrets(root, root / "dynamic-role.yml")
+
+
+def test_a_leading_unknown_template_directory_is_doubt_not_a_deleted_prefix(monkeypatch, tmp_path):
+    """``{{ selected_dir }}/render.yml`` must not resolve to a clean ``render.yml`` beside the playbook."""
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "render.yml", "- debug: msg=clean\n")
+    play = "- hosts: all\n  tasks:\n    - include_tasks: '{{ selected_dir }}/render.yml'\n"
+    assert _consumes(module, root, "sel.yml", play)
+
+
+def test_a_leading_playbook_dir_is_still_resolved_to_the_tree(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "render.yml", "- debug: msg=clean\n")
+    assert not _consumes(
+        module, root, "pd.yml", "- hosts: all\n  tasks:\n    - include_tasks: '{{ playbook_dir }}/render.yml'\n"
+    )

@@ -200,7 +200,7 @@ class TestMigrateSystemSecretsToVault:
         result = env.mig.migrate(env.db_url, approval_id=APPROVAL)
 
         assert result["copied"] == ELIGIBLE[1:] and result["skipped"] == [ELIGIBLE[0]]
-        _assert_claimed_and_reported(env, f"copied {len(ELIGIBLE) - 1}, skipped 0")
+        _assert_claimed_and_reported(env, f"copied {len(ELIGIBLE) - 1}, skipped 1")
 
     def test_the_legacy_rows_are_kept(self, migration_env):
         env = migration_env

@@ -12,6 +12,8 @@ reader yet is listed in UNREAD with its reason; the list only shrinks.
 
 from __future__ import annotations
 
+import ast
+import functools
 import re
 
 from repo_tests._paths import repo_root
@@ -57,14 +59,49 @@ def _declared() -> set[str]:
     return names
 
 
+def _const_name(node: ast.AST) -> str | None:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _node_reads(node: ast.AST) -> set[str]:
+    """The setting names one AST node reads: ``misc.<n>``, ``x["<n>"]``, ``x.get("<n>")``, ``getattr(x, "<n>")``."""
+    if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+        owner = node.value.attr if isinstance(node.value, ast.Attribute) else getattr(node.value, "id", None)
+        return {node.attr} if owner == "misc" else set()
+    if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+        return {n for n in [_const_name(node.slice)] if n}
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+        return {n for n in [_const_name(node.args[0]) if node.args else None] if n}
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
+        return {n for n in map(_const_name, node.args) if n}
+    return set()
+
+
+@functools.lru_cache(maxsize=None)
+def _python_reads(text: str) -> frozenset[str] | None:
+    """Every setting name the Python *text* reads in executable code, or None when it does not parse.
+
+    Parsed, not matched: an assignment target (``config.misc.x = 1``) and a string that merely contains the text of a
+    read are no reads, and a comment is not code. Only the names are kept, so the parse itself is not retained.
+    """
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    return frozenset(name for node in ast.walk(tree) for name in _node_reads(node))
+
+
 def _is_read(name: str, rel: str, text: str) -> bool:
-    """A real read: a word-bounded access in Python, or the variable/key used in an Ansible role or template.
+    """A real read: a load access in Python, or the variable/key used in an Ansible role or template.
 
     A comment is no read, and a YAML line that only assigns the name (``name: "10m"``) is a declaration, not a use.
-    Comments go through the shared quote-aware stripper (#17941), so a ``#`` inside a string is data. Accepted
-    under-detection: a self-referencing ``name: "{{ name }}"`` counts as a declaration.
+    YAML comments go through the shared quote-aware stripper (#17941), so a ``#`` inside a string is data. A Python
+    file that does not parse falls back to the word-bounded match on its stripped text. Accepted under-detection:
+    a self-referencing ``name: "{{ name }}"`` counts as a declaration.
     """
     n = re.escape(name)
+    if rel.endswith(".py") and (reads := _python_reads(text)) is not None:
+        return name in reads
     text = code_text(text, name=rel, strip_trailing=True)
     if rel.endswith(".py"):
         access = rf'\bmisc\.{n}\b|\[["\']{n}["\']\]|\.get\(\s*["\']{n}["\']|getattr\([^)]*["\']{n}["\']'
@@ -99,6 +136,15 @@ def test_matcher_ignores_a_comment_and_a_declaration_but_keeps_an_executable_rea
     assert not _is_read("llm_keep_alive", "r.j2", "{# {{ llm_keep_alive }} #}")
     assert _is_read("llm_keep_alive", "r.yml", 'OLLAMA_KEEP_ALIVE: "{{ llm_keep_alive }}"  # applied')
     assert _is_read("llm_keep_alive", "r.yml", "when: llm_keep_alive is defined")
+
+
+def test_matcher_counts_a_load_only_never_a_write_or_a_string_that_mentions_one():
+    assert not _is_read("vllm_prefix_caching", "a.py", "config.misc.vllm_prefix_caching = True")
+    assert not _is_read("vllm_prefix_caching", "a.py", 'text = "config.misc.vllm_prefix_caching"')
+    assert not _is_read("llm_x", "a.py", 'row["llm_x"] = 1')
+    assert not _is_read("llm_x", "a.py", '"""docs: row.get("llm_x")"""')
+    assert _is_read("vllm_prefix_caching", "a.py", "flag = bool(config.misc.vllm_prefix_caching)")
+    assert _is_read("llm_x", "a.py", 'v = row["llm_x"]') and _is_read("llm_x", "a.py", 'getattr(cfg, "llm_x", 1)')
 
 
 def test_declared_set_is_not_empty():

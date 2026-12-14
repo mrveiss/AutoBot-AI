@@ -33,7 +33,7 @@ class SlmVaultSecret(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     secret_id = Column(String(36), unique=True, nullable=False)  # the AAD binding of both envelope layers
-    name = Column(String(255), unique=True, nullable=False, index=True)
+    name = Column(String(255), unique=True, nullable=False, index=True)  # = services.slm_vault.NAME_MAX_LENGTH
     secret_type = Column(String(32), nullable=False)
     category = Column(String(32), nullable=False, default="system")
     description = Column(String(255), nullable=True)

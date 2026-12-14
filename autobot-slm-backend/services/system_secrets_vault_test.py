@@ -495,3 +495,30 @@ class TestMainVaultFallbackLookup:
                 fake_vault.entries[uuid.uuid4()] = {"id": bad, "name": "hf_token", "type": "system-secret"}
                 assert await ssv.retrieve_secret(async_session, "hf_token") is None
                 await ssv.delete_vault_copy("hf_token")
+
+    @pytest.mark.asyncio
+    async def test_a_404_on_the_listing_is_a_failed_lookup_never_a_miss(self, async_session, fake_vault, monkeypatch):
+        """The collection 404 never established whether a copy exists: the read and the delete both refuse."""
+        with _real_modules_swapped():
+
+            async def no_collection():
+                raise _real_vc.VaultSecretNotFound("secret not found at the listing")
+
+            monkeypatch.setattr(_real_vc, "vault_list", no_collection)
+            with pytest.raises(fake_vault.slm.module.SlmVaultError):
+                await ssv.retrieve_secret(async_session, "hf_token")
+            with pytest.raises(_real_vc.VaultClientError):
+                await ssv.delete_vault_copy("hf_token")
+
+    @pytest.mark.asyncio
+    async def test_an_empty_listing_and_an_item_404_stay_misses(self, async_session, fake_vault, monkeypatch):
+        with _real_modules_swapped():
+            assert await ssv.retrieve_secret(async_session, "hf_token") is None  # an empty listing
+
+            await fake_vault.vault_create("hf_token", "system-secret", "gone-between-list-and-read")
+
+            async def vanished(secret_id):
+                raise _real_vc.VaultSecretNotFound(str(secret_id))
+
+            monkeypatch.setattr(_real_vc, "vault_read", vanished)
+            assert await ssv.retrieve_secret(async_session, "hf_token") is None  # the item 404

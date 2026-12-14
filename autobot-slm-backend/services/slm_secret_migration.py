@@ -104,6 +104,7 @@ async def apply_migration(
         return {"copied": [], "skipped": unique}
     await claim_at_queue(SLM_SECRET_MIGRATE.name, approval_id, _subject(unique))
     subject = {"node_id": batch_id(unique)}  # the outcome names the approved batch, not just what was pending
-    copied, skipped = await _apply_claimed(db, pending, approval_id, actor, subject)
+    copied, _ = await _apply_claimed(db, pending, approval_id, actor, subject)
+    skipped = sorted(set(unique) - set(copied))  # every approved key not copied now, whether skipped before or during
     await report(SLM_SECRET_MIGRATE.name, approval_id, subject, True, f"copied {len(copied)}, skipped {len(skipped)}")
-    return {"copied": copied, "skipped": sorted(set(unique) - set(copied))}
+    return {"copied": copied, "skipped": skipped}

@@ -143,11 +143,16 @@ _FILE_REF = re.compile(
 _INLINE_ARG = re.compile(r"""\b(?:src|file)=(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"']+))""")
 _LOOKUP = re.compile(r"""\b(?:lookup|query|q)\(\s*['"](?:ansible\.builtin\.)?template['"]\s*,""")
 _QUOTED = re.compile(r"""(?:"([^"\n]*)"|'([^'\n]*)')""")
-_VARS_FILES_ITEM = re.compile(r"""^\s*-\s*["']?([^\s"'#]+\.ya?ml)["']?\s*$""", re.M)
+_VARS_FILES_KEY = re.compile(r"^([ \t]*)(?:-[ \t]+)?vars_files[ \t]*:[ \t]*(.*)$")
 _SUFFIX_ONLY = frozenset({"src", "file"})  # these keys are also used for non-file values
 _FILE_SUFFIXES = (".yml", ".yaml", ".j2", ".env")  # a template src is followed whatever its suffix is named
 _SCAN_SUFFIXES = (".yml", ".yaml", ".j2", ".env")  # the files of a role that can carry a variable reference
 _SKIPPED_DIRS = frozenset({"tests", "test"})
+# Ansible loads these role files by their bare name too (``tasks/main`` beside ``tasks/main.yml``).
+_ROLE_ENTRY_DIRS = frozenset({"tasks", "handlers", "vars", "defaults", "meta"})
+# The only leading template variables with a known place in the tree (the playbook's / the role's directory); any
+# other leading expression names a directory the scan cannot know.
+_KNOWN_DIR_VARS = re.compile(r"^\{\{[ \t]*(?:playbook_dir|role_path)[ \t]*\}\}/?")
 _PATH_ROLE = re.compile(r"roles/([\w-]+)/")
 # ``roles/_shared/`` is a library of task files, not a role: a path into it names ONE file, which _FILE_REF follows.
 # Counting the path as a whole-role reference would pull in every shared task and flag every playbook that
@@ -265,13 +270,18 @@ def _role_names(body: str, roles_dir: Path) -> set[str]:
     return {n for n in names if (roles_dir / n).is_dir()}
 
 
+def role_file_scannable(path: Path) -> bool:
+    """Whether the scan reads *path*, a file of a role: yaml / j2 / env, or an extensionless entry (``tasks/main``)."""
+    return path.name.endswith(_SCAN_SUFFIXES) or (path.name == path.stem and path.parent.name in _ROLE_ENTRY_DIRS)
+
+
 def _role_files(role_dir: Path) -> list[Path]:
-    """The scannable files of a whole role: yaml / j2 / env, without tests dirs and READMEs."""
+    """The scannable files of a whole role (see :func:`role_file_scannable`), without tests dirs and READMEs."""
     return [
         f
         for f in sorted(role_dir.rglob("*"))
         if f.is_file()
-        and f.name.endswith(_SCAN_SUFFIXES)
+        and role_file_scannable(f)
         and not f.name.upper().startswith("README")
         and not _SKIPPED_DIRS & set(f.relative_to(role_dir).parts[:-1])
     ]
@@ -285,14 +295,15 @@ def _dynamic_role_files(body: str, roles_dir: Path) -> list[Path]:
             continue
         stem = re.sub(r"\.ya?ml$", "", args.get("tasks_from") or "main")
         stem = "*" if _templated(stem) else stem
-        for tasks_file in sorted(roles_dir.glob(f"*/tasks/{stem}.y*ml")):
+        found = {f for pattern in (stem, f"{stem}.y*ml") for f in roles_dir.glob(f"*/tasks/{pattern}") if f.is_file()}
+        for tasks_file in sorted(found):
             files += _role_files(tasks_file.parents[1])
     return files
 
 
 def _resolve_ref(ref: str, path: Path, ansible_dir: Path) -> Path:
     """The file *ref* names, relative to the referencing file, its parents, or the ansible tree."""
-    ref = re.sub(r"^\{\{[^}]*\}\}/?", "", ref.strip())  # a leading {{ playbook_dir }}/ is the tree itself
+    ref = _KNOWN_DIR_VARS.sub("", ref.strip())  # a leading {{ playbook_dir }}/ is the tree itself; another one raises
     if re.search(r"[{$]", ref):
         raise _Unresolved(ref)
     bases = [p for p in (path.parent, *path.parents) if p == ansible_dir or ansible_dir in p.parents]
@@ -350,6 +361,36 @@ def _inline_refs(body: str) -> list[str]:
     return refs
 
 
+def _vars_file_item(raw: str) -> str:
+    """One ``vars_files`` entry as a path; a nested first-found list (or an empty entry) names no single file."""
+    value = _clean(raw)
+    if not value or value.startswith(("[", "{")):
+        raise _Unresolved(raw)
+    return value
+
+
+def _vars_files(body: str) -> list[str]:
+    """Every ``vars_files`` path: a block list (with trailing comments / quotes) or an inline ``[a, b]`` list."""
+    lines, paths = body.splitlines(), []
+    for i, line in enumerate(lines):
+        key = _VARS_FILES_KEY.match(line)
+        if not key:
+            continue
+        inline = re.sub(r"[ \t]+#.*$", "", key.group(2)).strip()
+        if inline:
+            if not (inline.startswith("[") and inline.endswith("]")):
+                raise _Unresolved(inline)
+            paths += [_vars_file_item(item) for item in inline[1:-1].split(",") if item.strip()]
+            continue
+        for nxt in lines[i + 1 :]:
+            if nxt.strip() and not _in_list(nxt, len(key.group(1))):
+                break
+            item = _BARE_ITEM.match(nxt)
+            if item:
+                paths.append(_vars_file_item(item.group(1)))
+    return paths
+
+
 def _referenced_files(text: str, path: Path, ansible_dir: Path) -> list[Path]:
     """Every file *text* (the content of *path*) pulls in; raises _Unresolved on a reference it cannot follow."""
     body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
@@ -361,7 +402,7 @@ def _referenced_files(text: str, path: Path, ansible_dir: Path) -> list[Path]:
         if key not in _SUFFIX_ONLY or value.endswith(_FILE_SUFFIXES):
             found.append(_resolve_ref(value, path, ansible_dir))
     found += [_resolve_ref(v, path, ansible_dir) for v in _inline_refs(body)]
-    return found + [_resolve_ref(v, path, ansible_dir) for v in _VARS_FILES_ITEM.findall(body)]
+    return found + [_resolve_ref(v, path, ansible_dir) for v in _vars_files(body)]
 
 
 def consumes_deploy_secrets(ansible_dir: Path, playbook: Path) -> bool:

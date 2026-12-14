@@ -34,14 +34,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from services import slm_vault
 from user_management.services import vault_client
+from user_management.services.sso_secret_names import SENSITIVE_FIELDS
 from user_management.services.sso_secret_names import SSO_SECRET_TYPE as _SECRET_TYPE
 from user_management.services.sso_secret_names import sso_vault_name as _vault_name
 
 logger = logging.getLogger(__name__)
-
-
-# Sensitive fields extracted from provider config before persistence.
-SENSITIVE_FIELDS: list[str] = ["client_secret", "bind_password"]
 
 
 def _vault_id_config_key(field: str) -> str:
@@ -86,11 +83,12 @@ class SSOSecretsManager:
     """Manage SSO provider secrets in the SLM's own vault.
 
     Constructed with the request's ``AsyncSession`` (the users database). The primary store is the SLM vault, which
-    lives in the main SLM database: every vault read, write and delete opens its own short session there, committed
-    on exit. The two databases cannot share a transaction, so a save writes the vault entries FIRST and the caller
-    commits the provider row after; a provider commit that then fails leaves entries no provider references, which
-    the retry rotates in place (idempotent) and the provider delete removes. Likewise a failed provider save can
-    leave a ROTATED vault value without its provider update; a retry rewrites it in place.
+    lives in the main SLM database: a vault read opens its own short session there, and the writes (or deletes) of
+    one save run in ONE transaction (``slm_vault.transaction``), committed together or not at all. The two
+    databases cannot share a transaction, so a save writes the vault entries FIRST and the caller commits the
+    provider row after; a provider commit that then fails leaves entries no provider references, which the retry
+    rotates in place (idempotent) and the provider delete removes. Likewise a failed provider save can leave a
+    ROTATED vault value without its provider update; a retry rewrites it in place.
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -105,22 +103,29 @@ class SSOSecretsManager:
 
         The sanitized config gains ``{field}_ref`` (the vault name) in place of the plaintext value, and
         loses any ``{field}_vault_id`` an earlier version stored. Idempotent: an existing entry of that
-        name is rotated in place.
+        name is rotated in place. Every value is checked before the first write and all fields are written in ONE
+        vault transaction, so a field that fails leaves no earlier field of the same save replaced.
         """
         sanitized = config.copy()
-        for field in SENSITIVE_FIELDS:
-            if config.get(field):
-                await self._store_field(provider_id, field, config[field], actor, sanitized)
+        fields = [(field, config[field]) for field in SENSITIVE_FIELDS if config.get(field)]
+        for field, value in fields:
+            if not isinstance(value, str):
+                raise ValueError(f"SSO secret field {field} must be a string")
+        if not fields:
+            return sanitized
+        async with slm_vault.transaction() as vault_db:
+            for field, value in fields:
+                await self._store_field(vault_db, provider_id, field, value, actor, sanitized)
         return sanitized
 
     async def _store_field(
-        self, provider_id: uuid.UUID, field: str, value: str, actor: str | None, sanitized: dict
+        self, vault_db: AsyncSession, provider_id: uuid.UUID, field: str, value: str, actor: str | None, sanitized: dict
     ) -> None:
-        """Seal one field in the SLM vault and swap its plaintext in *sanitized* for the vault name."""
+        """Seal one field in the SLM vault (in *vault_db*) and swap its plaintext in *sanitized* for the vault name."""
         name = _vault_name(provider_id, field)
         try:
             await slm_vault.set_secret(
-                None,  # the vault's own session: the request's one is the users database, with no vault table
+                vault_db,  # the vault's transaction: the request's own session is the users database
                 name,
                 value,
                 secret_type=_SECRET_TYPE,
@@ -176,12 +181,17 @@ class SSOSecretsManager:
         return None
 
     async def _delete_slm_entries(self, provider_id: uuid.UUID, actor: str | None) -> set[str]:
-        """Remove the provider's entries from the SLM vault (each audited); the fields that had one."""
+        """Remove the provider's entries from the SLM vault (each audited), in ONE transaction; the fields that had one.
+
+        An audit that cannot be stored for the second field rolls back the first field's removal too, so a provider
+        the caller then keeps never loses just one of its credentials.
+        """
         removed: set[str] = set()
-        for field in SENSITIVE_FIELDS:  # a delete needs no key, so an unusable root key must not leave an entry
-            name = _vault_name(provider_id, field)
-            if await slm_vault.delete_secret(None, name, actor=actor or slm_vault.SERVICE_ACTOR):
-                removed.add(field)
+        async with slm_vault.transaction() as vault_db:
+            for field in SENSITIVE_FIELDS:  # a delete needs no key, so an unusable root key must not leave an entry
+                name = _vault_name(provider_id, field)
+                if await slm_vault.delete_secret(vault_db, name, actor=actor or slm_vault.SERVICE_ACTOR):
+                    removed.add(field)
         return removed
 
     async def delete_secrets(self, provider_id: uuid.UUID, *, actor: str | None = None) -> None:
@@ -204,8 +214,8 @@ class SSOSecretsManager:
             return removed
         for field in SENSITIVE_FIELDS:
             vault_id = await self._resolve_vault_id(provider_id, field)
-            if vault_id is None:
-                vault_id = await self._find_vault_id_by_name(provider_id, field)
+            if vault_id is None:  # strict: a listing that failed must refuse the delete, not read as "no copy"
+                vault_id = await self._find_vault_id_by_name(provider_id, field, strict=True)
             if vault_id is not None and await vault_client.delete_backend_copy(vault_id):
                 removed.add(field)
                 logger.info("unified-vault: deleted SSO secret field=%s provider=%s", field, provider_id)
@@ -250,17 +260,25 @@ class SSOSecretsManager:
             )
         return None
 
-    async def _find_vault_id_by_name(self, provider_id: uuid.UUID, field: str) -> uuid.UUID | None:
-        """Scan vault listing to find a secret by canonical name (slow path)."""
+    async def _find_vault_id_by_name(
+        self, provider_id: uuid.UUID, field: str, *, strict: bool = False
+    ) -> uuid.UUID | None:
+        """Scan vault listing to find a secret by canonical name (slow path).
+
+        A listing that cannot be read is a miss for a read. With *strict* (a delete) it raises
+        ``VaultClientError`` instead: "no copy" must mean the listing was read and held none.
+        """
 
         target = _vault_name(provider_id, field)
         try:
             entries = await vault_client.vault_list()
-            for entry in entries:
-                if entry.get("name") == target:
-                    return uuid.UUID(entry["id"])
         except vault_client.VaultClientError:
-            pass
+            if strict:
+                raise
+            return None
+        for entry in entries:
+            if entry.get("name") == target:
+                return uuid.UUID(entry["id"])
         return None
 
     async def _delete_legacy(self, provider_id: uuid.UUID) -> set[str]:

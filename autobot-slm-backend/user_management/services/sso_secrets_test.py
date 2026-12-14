@@ -320,19 +320,13 @@ class TestSSOSecretsManagerIntegration:
         """Test that delete_secrets removes all associated secrets."""
         manager = SSOSecretsManager(async_session)
 
-        # Store secrets
         await manager.store_secrets(provider_id, oauth_config)
         await async_session.commit()
-
-        # Verify secret exists
         assert slm.names() == [f"sso:provider:{provider_id}:client_secret"]
 
-        # Delete all secrets for provider
         await manager.delete_secrets(provider_id)
         await async_session.commit()
-
-        # Verify secret deleted, with its audit entry
-        assert slm.names() == []
+        assert slm.names() == []  # with its audit entry
         assert [e["operation"] for e in slm.audit] == ["set", "delete"]
 
     @pytest.mark.asyncio
@@ -583,3 +577,22 @@ class TestSSOSecretsManagerEdgeCases:
         decrypted = await manager.retrieve_secret(provider_id, "client_secret")
         assert decrypted == long_secret
         assert len(decrypted) == 2048
+
+
+@pytest.mark.asyncio
+async def test_a_non_string_field_writes_no_field(async_session, provider_id, slm):
+    both = {"client_secret": "g-1", "bind_password": [1]}  # pragma: allowlist secret
+    with pytest.raises(ValueError):
+        await SSOSecretsManager(async_session).store_secrets(provider_id, both)
+    assert slm.names() == [] and slm.audit == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_listing_refuses_a_delete(async_session, provider_id, slm, monkeypatch):
+    manager = SSOSecretsManager(async_session)
+    await manager.store_secrets(provider_id, {"client_secret": "g-1"}, actor="a-9")
+    monkeypatch.setattr(_real_vc, "is_configured", lambda: True)
+    monkeypatch.setattr(_real_vc, "vault_list", AsyncMock(side_effect=_real_vc.VaultClientError("500")))
+    with pytest.raises(_real_vc.VaultClientError):
+        await manager.delete_secrets(provider_id)
+    assert slm.names() == [f"sso:provider:{provider_id}:client_secret"] and slm.audit[0]["actor"] == "a-9"

@@ -10,16 +10,19 @@ import pytest
 
 import services.budget_policy as bp_mod
 import services.chat_budget_gate as gate
+import services.llm_cost_tracker as tracker_mod
 from api import usage, usage_principal
 from api.schemas_analytics import UsageRecordEndpointRequest
-from autobot_shared.time_utils import now_utc
+from autobot_shared.time_utils import parse_utc_iso
 from services.chat_budget_gate_entries_test import ORG, USER, _tracker, redis  # noqa: F401 -- fixture
 
 OTHER_ORG, OTHER_ID = "org-b", "22222222-2222-4222-8222-222222222222"
+FIXED_STAMP = "2026-03-04T05:06:07+00:00"  # the record's own time: every key below reads this, never the clock
 ADMIN = {"user_id": USER, "username": USER, "org_id": ORG, "role": "admin"}
 
 
 async def _record(redis, monkeypatch, user, named):  # noqa: F811
+    monkeypatch.setattr(tracker_mod, "utc_timestamp", lambda: FIXED_STAMP)
     monkeypatch.setattr(usage, "get_cost_tracker", lambda: _tracker(redis))
     monkeypatch.setattr(usage, "named_user_principal", named)
     body = UsageRecordEndpointRequest(
@@ -37,18 +40,19 @@ async def test_an_admin_recording_for_a_user_of_another_organisation_charges_tha
 
     cost = result["cost_usd"]
     assert cost > 0
-    assert float(await redis.get(bp_mod.hourly_spend_key(gate.TENANT_SPEND_NS, OTHER_ORG))) == cost
-    day = now_utc().strftime("%Y-%m-%d")
+    when = parse_utc_iso(FIXED_STAMP)
+    assert float(await redis.get(bp_mod.hourly_spend_key(gate.TENANT_SPEND_NS, OTHER_ORG, when))) == cost
+    day = when.strftime("%Y-%m-%d")
     assert float(await redis.get(f"{gate.TENANT_SPEND_NS}:{OTHER_ORG}:daily:{day}")) == cost
-    assert await redis.get(bp_mod.hourly_spend_key(gate.TENANT_SPEND_NS, ORG)) is None
+    assert await redis.get(bp_mod.hourly_spend_key(gate.TENANT_SPEND_NS, ORG, when)) is None
     assert await redis.get(f"{gate.TENANT_SPEND_NS}:{ORG}:daily:{day}") is None
-    assert float(await redis.get(bp_mod.hourly_spend_key(gate.USER_SPEND_NS, OTHER_ID))) == cost
+    assert float(await redis.get(bp_mod.hourly_spend_key(gate.USER_SPEND_NS, OTHER_ID, when))) == cost
 
 
 @pytest.mark.asyncio
 async def test_a_named_user_with_no_organisation_charges_no_organisation(redis, monkeypatch):  # noqa: F811
     await _record(redis, monkeypatch, ADMIN, AsyncMock(return_value=(OTHER_ID, "")))
-    assert await redis.get(bp_mod.hourly_spend_key(gate.TENANT_SPEND_NS, ORG)) is None
+    assert await redis.get(bp_mod.hourly_spend_key(gate.TENANT_SPEND_NS, ORG, parse_utc_iso(FIXED_STAMP))) is None
 
 
 @pytest.mark.asyncio
