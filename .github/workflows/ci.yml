@@ -34,22 +34,26 @@
 name: AutoBot CI/CD Pipeline
 
 on:
-  push:
-    branches: [ main ]
+  # No `push` trigger (owner rule 2026-12-09): CI runs ONLY on the landing stack, dispatched by the coordinator. A push
+  # to main, a main->branch sync and a release start none; release eligibility is read from the stack run that
+  # verified the pushed tree (release-eligible.yml, .github/actions/verified-tree).
   merge_group:
     # #14054: every required context reports inside a merge queue. Inert until the
     # `merge_queue` ruleset rule is enabled -- this event does not exist before then.
   workflow_dispatch:
     # The ONLY way a pull request gets CI: the PR coordinator dispatches this for a `land-next` pull request
-    # (#20825). The three inputs are REQUIRED: a hand dispatch must name the pull request, its head and its
-    # merge base, and `pr-context` checks all three live.
+    # (#20825). `head_sha` and `base_sha` are REQUIRED: a hand dispatch must name its head and its merge base,
+    # and `pr-context` checks both live. `pr_number` is optional ONLY for a STACK run (#22843): the coordinator
+    # merges up to four green pull requests onto `stack/<ts>` and dispatches this file once on that tip with
+    # `pr_number` empty and `base_sha` = the main commit the stack was cut from. `pr-context` accepts an empty
+    # `pr_number` only on a `stack/*` ref and fails closed on any other dispatch.
     # A STACKED pull request (base is another feature branch) is dispatched like any other (#14747).
     # No `paths:` filter exists, deliberately (#13388, #14353): which gates have work is decided by
     # `changes` below, never by an event filter.
     inputs:
       pr_number:
-        description: Pull request this run is for
-        required: true
+        description: Pull request this run is for; empty ONLY for a stack run on a stack/* ref (#22843)
+        required: false
         type: string
       head_sha:
         description: Head commit the coordinator read; the run cancels itself when the branch tip differs
@@ -59,17 +63,27 @@ on:
         description: Merge base of the head with the PR's base branch; change detection and ratchets diff from it
         required: true
         type: string
+      # #22975: "trusted" for the self-hosted pool means code WE worked on. The coordinator sets it to `true` only when
+      # every pull request in this run is ours (a stack's whole PR list); empty or `false` is hosted (fail closed).
+      ours:
+        description: "true = every PR in this run is by the repository owner; anything else keeps the run hosted"
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
-run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
+# #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup
+# matches.
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || (startsWith(github.ref, 'refs/heads/stack/') && format('stack {0} @ {1}', github.ref_name, inputs.head_sha)) || github.workflow }}"
 concurrency:
-  # #19283 review: a push keys on its own commit, so no later merge can cancel it. With one
-  # group per ref, GitHub's `queue: single` cancelled a PENDING push run when the next merge
-  # queued -- and the ratchets' base for a push is the commit before it, so a raise in the
-  # cancelled merge was accepted for good by the next one. A pull request keys on its NUMBER (#20825):
+  # A pull request keys on its NUMBER (#20825):
   # a renamed head or a fork mirror stays one group, and a new head of the same pull request
-  # cancels the superseded run. Merge groups keep the per-ref group.
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.sha || github.ref) }}
-  # #13432: cancel superseded PR runs, but let a push to a base branch finish (each merge gets a verdict).
+  # cancels the superseded run. Merge groups keep the per-ref group. A stack run (#22843) has no pull request
+  # number: it falls to `github.ref`, one group per `stack/<ts>` branch, and `cancel-in-progress` below is false.
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
+  # #13432: cancel superseded PR runs; a stack run is never cancelled (each landing gets a verdict).
   # #18558: this is the ONE concurrency block.
   cancel-in-progress: ${{ inputs.pr_number != '' }}
 
@@ -83,16 +97,31 @@ jobs:
     # promotion) is safe: `admitted` is read LIVE, every gate fails closed, so no required context can
     # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
-    runs-on: ubuntu-latest
+    # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job has no `needs`, so it cannot
+    # read the route step's verdict; it admits only a dispatch the coordinator marked `ours` on a stack, and refuses
+    # every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. The route step below re-checks
+    # a pull request's live author, so this pre-filter is never looser than it.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      (github.event_name == 'workflow_dispatch' && inputs.ours == 'true' &&
+      startsWith(github.ref, 'refs/heads/stack/')) &&
+      !startsWith(github.ref, 'refs/heads/ci/pr-') &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
       actions: write        # pr-context cancels a stale dispatch
       pull-requests: read
     outputs:
-      # The facts of the pull request, looked up live by `pr-context` (empty on push / merge_group / manual runs).
+      # The facts of the pull request, looked up live by `pr-context` (empty on merge_group / stack / manual runs).
       is_pr: ${{ steps.pr.outputs.is-pr }}
+      # #22843: a stack run (coordinator dispatch on stack/* with no pull request). is_pr stays false;
+      # this flag lets the gates that scope by "a change under review" (security, CodeQL, pre-commit range) treat its
+      # diff the same way.
+      is_stack: ${{ steps.pr.outputs.is-stack }}
       pr_number: ${{ steps.pr.outputs.number }}
+      # #16320: the python-suite shard queue lane (pull request number mod 4); expressions have no `%`.
+      pr_lane: ${{ steps.lane.outputs.lane }}
       head_sha: ${{ steps.pr.outputs.head-sha }}
       base_sha: ${{ steps.pr.outputs.base-sha }}
       base_ref: ${{ steps.pr.outputs.base-ref }}
@@ -104,7 +133,24 @@ jobs:
       # head, or a fork head the coordinator mirrored to `ci/pr-<N>` after a per-commit owner approval AND whose
       # commit is the pull request's live head (pr-context validated `github.sha` against it). `pr-context`
       # already refuses any other fork head; every such job repeats the check, so one missed step is not a hole.
+      # #22843: a stack run is trusted by `is-pr != 'true'`: pr-context only lets a `stack/*` ref through, and
+      # that branch is created by the coordinator from pull requests it already signed.
       trusted: ${{ steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true' || (github.ref == format('refs/heads/ci/pr-{0}', steps.pr.outputs.number) && github.sha == steps.pr.outputs.head-sha) }}
+      # runner (#22910, #22975): ONE routing decision for every job of the run, made by the `route` step.
+      # A trusted run puts its jobs on the self-hosted `autobot-heavy` pool (the runners serialise them, which the
+      # owner accepted), and nothing else does; python-shard and provision-packages route per entry instead
+      # (#23081, below). `runner` is the JSON `runs-on` value (a direct job reads
+      # `fromJSON(needs.changes.outputs.runner)`, a reusable workflow gets it as its `runner` input);
+      # The same decision as a boolean is each routed job's `matrix.pool` (#23081); no job reads a run-wide boolean, so
+      # none is published (filter_keys_are_unique_18208_test rejects an unread output).
+      runner: ${{ steps.route.outputs.runner }}
+      # #23074: the summary gates (a gate-verdict job) run on `autobot-light`, the SAME routing decision, so a
+      # gate never queues behind a sibling stack's shards on the heavy pool. Hosted exactly when `runner` is.
+      gate_runner: ${{ steps.route.outputs.gate_runner }}
+      # #23081: per-shard {shard, runner, pool}, attached to python-shard's matrix through `include`.
+      shard_routes: ${{ steps.route.outputs.shard_routes }}
+      # #23081: one {runner, pool} per runner kind in shard_routes, provision-packages' matrix.
+      provision_routes: ${{ steps.route.outputs.provision_routes }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
@@ -123,22 +169,31 @@ jobs:
       run_code_quality: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.cq.outputs.backend == 'true' }}
       run_startup_smoke: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.startup_smoke == 'true' }}
       run_unit_tests: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
-      # A push to main builds the images unconditionally (as docker-smoke-test.yml did); a
-      # pull request builds them only when an image input changed.
+      # #23060: a stack run (its tree is what lands on main) builds the images unconditionally, as a push to main
+      # did (and docker-smoke-test.yml before it); a pull request builds them only when an image input changed.
       run_docker_smoke: >-
         ${{ github.event_name == 'merge_group'
-            || (github.event_name == 'push' && github.ref_name == 'main')
+            || steps.pr.outputs.is-stack == 'true'
             || steps.gp.outputs.self == 'true'
             || steps.dk.outputs.docker == 'true' }}
       run_api_wiring: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.wiring == 'true' }}
       # `!= 'false'`, not `== 'true'`: an empty output still RUNS the check (#13862).
-      run_migrations: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.migrations != 'false' }}
+      # #22820: a pull request runs the ~19 min matrix only when `gate-paths.yml` `migrations` matched; a stack run
+      # (#23060) and a merge group run it unconditionally (as run_docker_smoke does). Schedule: scheduled-migration.
+      run_migrations: >-
+        ${{ github.event_name == 'merge_group'
+            || steps.pr.outputs.is-stack == 'true'
+            || steps.gp.outputs.self == 'true'
+            || steps.gp.outputs.migrations != 'false' }}
+      # #22820: the pure alembic/schema tests of the matrix. The app-importing ones run on `run_migrations`.
+      # A merge_group has no PR-sized diff to narrow by, so it runs both groups.
+      run_migrations_pure: ${{ steps.pr.outputs.is-pr != 'true' || steps.gp.outputs.self == 'true' || steps.gp.outputs.migrations_pure != 'false' }}
       run_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.types != 'false' }}
       run_slm_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.slm_types != 'false' }}
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
       run_precommit_sweep: ${{ steps.docs.outputs.precommit_sweep == 'true' }}
       run_security: >-
-        ${{ (github.event_name == 'push' && github.ref_name == 'main')
+        ${{ steps.pr.outputs.is-stack == 'true'
             || (steps.pr.outputs.is-pr == 'true'
                 && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true')) }}
       run_deps_scan: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' }}
@@ -169,6 +224,69 @@ jobs:
           pr-number: ${{ inputs.pr_number }}
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
+
+      # The one routing decision (#22975). `HEAVY` is the trust gate: the repository variable `HEAVY_RUNNER == 'on'` is
+      # the off switch (unset keeps the whole run hosted, so an absent pool cannot queue a run forever); only a
+      # dispatch (only the owner and the coordinator can dispatch) whose head is trusted -- a same-repository head --
+      # and which is "ours" qualifies: a pull request whose LIVE author is the repository owner, or a stack the
+      # coordinator marked `ours` (`inputs.ours`, set only when every PR in it is ours). An external author, a
+      # merge_group or any unknown is hosted. This workflow has no `pull_request` / `pull_request_target` trigger,
+      # so fork code never reaches the host. `is-pr != 'true'` admits an EMPTY output only because `pr-context` has
+      # no `if:` and fails the job on any error (a skipped or failed lookup can never reach here as empty).
+      - name: Route the run to the self-hosted pool or to hosted runners
+        id: route
+        env:
+          HEAVY: >-
+            ${{ vars.HEAVY_RUNNER == 'on' &&
+            github.event_name == 'workflow_dispatch' &&
+            (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') &&
+            ((steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.author == github.repository_owner) ||
+            (steps.pr.outputs.is-stack == 'true' && inputs.ours == 'true')) }}
+          # #23081: shards 1..HEAVY_RUNNER_CAPACITY of a trusted run use the pool, the rest overflow to hosted
+          # runners in parallel. Unset or non-numeric = every shard on the pool. SHARD_COUNT is held equal to
+          # python-shard's `shard:` list (the shard count) by ci_shard_overflow_23081_test.py.
+          POOL_SHARDS: ${{ vars.HEAVY_RUNNER_CAPACITY }}
+          SHARD_COUNT: '8'
+        run: |
+          pool="${POOL_SHARDS}"
+          case "${pool}" in ''|*[!0-9]*) pool="${SHARD_COUNT}" ;; esac
+          pooled_route="\"runner\":[\"self-hosted\",\"autobot-heavy\"],\"pool\":true"
+          hosted_route="\"runner\":\"ubuntu-latest\",\"pool\":false"
+          routes=""
+          pooled=""
+          hosted=""
+          for shard in $(seq 1 "${SHARD_COUNT}"); do
+            if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
+              route="${pooled_route}"
+              pooled="{${pooled_route}}"
+            else
+              route="${hosted_route}"
+              hosted="{${hosted_route}}"
+            fi
+            routes="${routes:+${routes},}{\"shard\":${shard},${route}}"
+          done
+          echo "shard_routes=[${routes}]" >> "$GITHUB_OUTPUT"
+          # One provision-packages per runner kind the shards use: the pool one warms the host venv cache, the
+          # hosted one fetches the .debs a hosted shard installs offline (#18102).
+          provision="${pooled}${pooled:+${hosted:+,}}${hosted}"
+          echo "provision_routes=[${provision}]" >> "$GITHUB_OUTPUT"
+          if [ "${HEAVY}" = "true" ]; then
+            echo 'runner=["self-hosted","autobot-heavy"]' >> "$GITHUB_OUTPUT"
+            echo 'gate_runner=["self-hosted","autobot-light"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
+            echo 'gate_runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
+          fi
+
+      # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
+      - name: Pick the python-suite shard lane
+        id: lane
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          lane=0
+          case "${PR_NUMBER}" in ''|*[!0-9]*) ;; *) lane=$(( 10#${PR_NUMBER} % 4 )) ;; esac
+          echo "lane=${lane}" >> "$GITHUB_OUTPUT"
 
       # #21490 / #21519: decide from facts of the PULL REQUEST (its author, its head and base) as `pr-context`
       # read them -- never `github.actor`, which is the coordinator's token owner on a dispatch. Labels are
@@ -223,7 +341,7 @@ jobs:
       # One dorny step per filter file, each with a distinct id. `base` is the dispatched run's merge base
       # (`inputs.base_sha`, validated by pr-context above) or the merge group's base on EVERY step:
       # dorny/paths-filter errors on a merge_group event unless it is given, and a failed `changes` job fails
-      # every gate closed (#14054). It is empty on push, so push behaviour is unchanged.
+      # every gate closed (#14054). There is no push run (#23060).
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: gp
         with:
@@ -268,17 +386,15 @@ jobs:
           filters: .github/filters/docs-only-paths.yml
 
       # The languages CodeQL analyses. A pull request analyses the languages whose filter
-      # matched (all three when ci.yml itself changed); a push to release/main analyses all
-      # three, unfiltered, because a pull request's results are compared with the analysis of
-      # its base branch and a base scan must never be skipped by a path filter. Any other
-      # event analyses nothing. A step that yields no answer falls through to ALL three on a
-      # pull request, never to none.
+      # matched (all three when ci.yml itself changed), and so does a stack run. Any other
+      # event analyses nothing: a push to main starts no CI (owner rule 2026-12-09). A step that
+      # yields no answer falls through to ALL three on a pull request, never to none.
       - name: Select the CodeQL languages
         id: langs
         env:
-          IS_PR: ${{ steps.pr.outputs.is-pr }}
+          # #22843: a stack run narrows CodeQL to the languages its diff touches, as a pull request does
+          IS_PR: ${{ steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true' }}
           EVENT: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
           SELF: ${{ steps.gp.outputs.self }}
           PY: ${{ steps.gp.outputs.codeql_python }}
           JS: ${{ steps.gp.outputs.codeql_javascript_typescript }}
@@ -298,9 +414,6 @@ jobs:
                 langs="[$(IFS=,; echo "${picked[*]:-}")]"
               fi
               ;;
-            *:push)
-              if [ "${REF_NAME}" = "release" ] || [ "${REF_NAME}" = "main" ]; then langs="${all}"; else langs='[]'; fi
-              ;;
             *)
               langs='[]'
               ;;
@@ -313,14 +426,14 @@ jobs:
       # `paths-ignore` rule needs dorny's `every` quantifier, which applies to a whole step.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: sat_paths
-        if: ${{ steps.pr.outputs.is-pr == 'true' }}
+        if: ${{ steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true' }}
         with:
           base: ${{ inputs.base_sha }}
           filters: .github/filters/satellite-paths.yml
 
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: sat_ignore
-        if: ${{ steps.pr.outputs.is-pr == 'true' }}
+        if: ${{ steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true' }}
         with:
           base: ${{ inputs.base_sha }}
           predicate-quantifier: every
@@ -342,6 +455,7 @@ jobs:
         with:
           python-version-file: '.python-version'
 
+      # Placed after the interpreter step so every repo Python run follows the floor (#20903, #22924).
       - name: Report the guard subjects a scoped run would skip
         id: guard_subjects
         continue-on-error: true
@@ -363,7 +477,9 @@ jobs:
           path: ${{ runner.temp }}/guard-subjects-plan.json
           if-no-files-found: ignore
 
-  # #20825: the path-filtered advisory workflows have no `pull_request` trigger any more. `changes` evaluated their
+  # #20825: the path-filtered advisory workflows have no `pull_request` trigger any more, and none has a `push` trigger
+  # either (owner rule 2026-12-09: CI runs only on the landing stack). A stack run dispatches them too, with the stack's
+  # own base: that is how every check that used to run after a merge to main runs before it. `changes` evaluated their
   # path sets (.github/filters/satellite-paths*.yml) against this run's merge base; this job dispatches each one
   # that matched, with the same three pins. A dispatch by GITHUB_TOKEN is allowed because `workflow_dispatch` is
   # the one event it may start. A held (dependabot / release promotion) or draft pull request starts none.
@@ -373,8 +489,8 @@ jobs:
     # Staged behind the short check like every job that starts from detection (#20552): a pull request that fails it
     # starts no satellite run.
     needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.is_pr == 'true' && needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.satellites != '[]' }}
-    runs-on: ubuntu-latest
+    if: ${{ (needs.changes.outputs.is_pr == 'true' || needs.changes.outputs.is_stack == 'true') && needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.satellites != '[]' }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -382,8 +498,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/ci
+          sparse-checkout: ".github/actions/setup-gh\nscripts/ci\nscripts/lib"
           persist-credentials: false
+      - uses: ./.github/actions/setup-gh   # #22975: no gh on the self-hosted runners
       - name: Dispatch the satellites whose paths changed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -391,8 +508,10 @@ jobs:
           PR_NUMBER: ${{ needs.changes.outputs.pr_number }}
           HEAD_SHA: ${{ needs.changes.outputs.head_sha }}
           BASE_SHA: ${{ needs.changes.outputs.base_sha }}
-          BASE_REF: ${{ needs.changes.outputs.base_ref }}
+          # A stack run has no pull request: it is cut from main, and the satellites key on the stack tip's SHA.
+          BASE_REF: ${{ needs.changes.outputs.base_ref || 'main' }}
           HEAD_REF: ${{ needs.changes.outputs.head_ref }}
+          IS_STACK: ${{ needs.changes.outputs.is_stack }}
         run: scripts/ci/dispatch_satellites.sh
 
   # Short check (#20552): the fast guards, seconds to minutes, before anything expensive starts.
@@ -404,7 +523,8 @@ jobs:
   short-check:
     name: short-check
     needs: changes
-    runs-on: ubuntu-latest
+    # #22912: the self-hosted host on a trusted run (the same gate output as the shards); it uses no secret.
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7
@@ -421,12 +541,20 @@ jobs:
         head-sha: ${{ needs.changes.outputs.head_sha }}
     - name: Ratchet base (#19283)
       env:
-        EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+        EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || '' }}
       run: |
         if [ -n "${EVENT_BASE//0/}" ]; then
           git fetch --no-tags --depth=1 origin "$EVENT_BASE"
           echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
         fi
+    # #22912: the host's toolcache interpreter is shared by every job there, so pip never installs into it: a
+    # per-job venv under $RUNNER_TEMP (wiped by the runner) instead, filled through the host's pip download cache.
+    - name: Per-job venv and the host pip cache (self-hosted)
+      if: runner.environment == 'self-hosted'
+      run: |
+        python -m venv "$RUNNER_TEMP/short-check-venv"
+        echo "$RUNNER_TEMP/short-check-venv/bin" >> "$GITHUB_PATH"
+        bash scripts/ci/host_venv_cache.sh pip-cache
     - name: Install what the guards import
       run: |
         grep -E '^pytest(-asyncio|-xdist)?(==|$)' requirements-ci-test.txt > "$RUNNER_TEMP/short-check.txt"
@@ -444,10 +572,19 @@ jobs:
   # #18102: fetch the CI system packages ONCE per run, not once per shard (a slow mirror reddened random shards).
   # This job runs the setup action UNCHANGED, not a second copy of its apt retry logic, and warms the venv cache.
   provision-packages:
-    name: provision-packages
+    name: provision-packages${{ matrix.pool && ' (pool)' || '' }}
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true' }}
-    runs-on: ubuntu-latest
+    # #22912 / #23081: one entry per runner kind the shards route to. On the self-hosted host it builds the host
+    # venv cache once before the pool shards start; the apt archive steps are skipped there (it carries the tools)
+    # and the setup action skips apt and the actions/cache round-trip. On a hosted runner it fetches the .debs the
+    # hosted shards -- every shard of an untrusted run, the overflow shards of a trusted one -- install offline.
+    strategy:
+      # A hosted entry's failure must not cancel the pool entry: the gate would read a real red as cancelled.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.provision_routes) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v7
@@ -463,19 +600,34 @@ jobs:
     # `ci-apt-archives-Linux--<run>` and debs from any runner image were restored alike.
     - name: "Runner image for the apt cache key (#19308)"
       id: image
+      if: runner.environment != 'self-hosted'
       shell: bash
-      run: echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+      run: |
+        echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+        # #22924: the package list is the `apt-get install` lines of the suite's install step (names and flags). Only a
+        # change to those lines mints a new archive key; any other edit to the action leaves the entry as it is.
+        suite=.github/actions/setup-python-suite/action.yml
+        pkgs=$(grep -ohE 'apt-get install -y[^\\]*' "$suite" | LC_ALL=C sort | sha256sum | cut -c1-16)
+        test -n "$pkgs"
+        echo "key=ci-apt-archives-${RUNNER_OS}-${ImageOS}-${ImageVersion}-${pkgs}" >> "$GITHUB_OUTPUT"
 
+    # #22924: the key is the image plus a hash of the suite's `apt-get install` lines (the package list), so a
+    # second run with the same image and package set is an EXACT hit: nothing is saved (the
+    # save below is skipped on a hit) and the install downloads zero .debs. The old per-run key re-uploaded
+    # the archive every run. A miss still restores the newest archive of this image, then any image.
     - name: "Restore the apt archive cache (#18102)"
+      id: apt-restore
+      if: runner.environment != 'self-hosted'
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
-        key: ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.image.outputs.key }}
         restore-keys: |
           ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-
           ci-apt-archives-${{ runner.os }}-
 
     - name: "Seed apt's archive directory from the cache (#18102)"
+      if: runner.environment != 'self-hosted'
       shell: bash
       run: |
         set -euo pipefail
@@ -489,9 +641,11 @@ jobs:
         fi
 
     - uses: ./.github/actions/setup-python-suite
+      with:
+        trusted: ${{ matrix.pool }}
 
-    - name: "Stage the apt archive for the cache, complete or partial (#18102)"
-      if: always()
+    - name: "Stage the apt archive for the cache (#18102)"
+      if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
       shell: bash
       run: |
         set -euo pipefail
@@ -502,14 +656,17 @@ jobs:
         sudo chown -R "$(id -u):$(id -g)" "$dst"
         echo "staged $(find "$dst" -maxdepth 1 -name '*.deb' | wc -l) .deb(s), $(du -sb "$dst" | cut -f1) bytes"
 
+    # Saved only on success and only on a miss: the key is content-addressed, so a partial archive saved under
+    # it would be an exact hit forever after (#22924).
     - name: "Save the apt archive cache (#18102)"
-      if: always()
+      if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
-        key: ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.image.outputs.key }}
 
     - name: "Collect the downloaded .debs for the shards (#18102)"
+      if: runner.environment != 'self-hosted'
       shell: bash
       run: |
         set -euo pipefail
@@ -524,6 +681,7 @@ jobs:
         echo "collected $(find "$dest" -maxdepth 1 -name '*.deb' | wc -l) .deb(s)"
 
     - uses: actions/upload-artifact@v7.0.2
+      if: runner.environment != 'self-hosted'
       with:
         name: ci-apt-debs
         path: ${{ runner.temp }}/apt-debs
@@ -536,7 +694,10 @@ jobs:
     if: >-
       ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true'
       && needs.changes.outputs.frontend_only != 'true' }}
-    runs-on: ubuntu-latest
+    # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.runner`), else
+    # GitHub-hosted. #23081: per shard -- the route step puts shards beyond HEAVY_RUNNER_CAPACITY on hosted
+    # runners so a stack's shards run in parallel instead of serialising on the pool.
+    runs-on: ${{ matrix.runner }}
     # #16320: first in, first out across PRs.
     #
     # Every push used to start all of its shards at once, and GitHub interleaved
@@ -550,6 +711,9 @@ jobs:
     #
     # - The shard number is in the key. One shared key would make a PR's own
     #   shards wait on each other.
+    # - Owner decision 2026-12-06: up to 4 PR lanes, FIFO within a lane. A pull
+    #   request's key carries `needs.changes.outputs.pr_lane` (PR number mod 4),
+    #   so up to four PR runs hold the same shard at once instead of one.
     # - Pushes and merge groups key on the ref as well, so a post-merge
     #   verification never queues behind PR work.
     # - `queue: max` can't be combined with cancel-in-progress, and doesn't need
@@ -559,14 +723,13 @@ jobs:
     #   line and isn't waiting for a runner. Watchdogs must not read it as an
     #   outage (#16309).
     concurrency:
-      group: ${{ inputs.pr_number != '' && format('python-suite-shard-{0}', matrix.shard) || format('python-suite-shard-{0}-{1}', matrix.shard, github.ref) }}
+      group: ${{ inputs.pr_number != '' && format('python-suite-shard-{0}-lane-{1}', matrix.shard, needs.changes.outputs.pr_lane) || format('python-suite-shard-{0}-{1}', matrix.shard, github.ref) }}
       queue: max
       cancel-in-progress: false
-    # An eighth of a ~51-minute run, with generous headroom: observed runner
-    # variance on this suite is roughly 2x for identical work (12m18s and
-    # 1h24m have both been recorded), and a shard whose durations have drifted
-    # can run long without being broken.
-    timeout-minutes: 60
+    # The slowest shard of the 2026-12-09 runs took 21.3 minutes (ci-audit); 35 is 1.5x the slowest observed (31.95 min floor) with headroom for the roughly 2x
+    # runner variance on identical work without letting a hung shard hold a pooled runner for an hour.
+    timeout-minutes: 95
+    # #22975: the old 35 min work bound plus the 60 min the memory lease may wait (CI_MEM_LEASE_TIMEOUT_S); each step after the lease carries the old bound itself.
     # #16516: a hung test used this job's whole hour and printed nothing: `-q`
     # prints bare dots, so the log could not say which test was stuck. Both
     # pytest invocations below pass `-o faulthandler_timeout` from this ONE
@@ -590,6 +753,23 @@ jobs:
     # repo_tests/ci_faulthandler_timeout_16516_test.py pins the wiring.
     env:
       PYTEST_FAULTHANDLER_TIMEOUT_S: 600
+      # #22975: the kernel memcg-OOM-killed single xdist workers at 3.2-3.5 GB RSS inside the runner service's 6 GiB cap:
+      # stack run 48444116929 with `-n auto` (12 workers, 3552720 kB peak) and run 48464315449 with 2 workers (3060612 kB,
+      # sidepiece-1 04:21:59Z). Budget 6144 MB cap - 1536 MB reserve = 4608 MB; one worker can need 3.5 GB, so the pool runs
+      # 4608 / 3584 = 1 worker (owner 2026-12-10). Lower it to 2304 (2 workers) only once #23021 removes the memory hog.
+      # Hosted runners have no cap this tight and keep `-n auto`.
+      PYTEST_WORKER_MB: 3584
+      CI_MEMORY_RESERVE_MB: 1536
+      # #22975: host-wide memory admission (scripts/ci/mem_lease.sh). Every pooled runner service has the whole CI slice as its
+      # MemoryMax, so concurrent heavy jobs each assumed all of it and oversubscribed the slice (6 OOM kills on 2026-12-11).
+      # A shard leases CI_MEM_LEASE_SHARD_MB of the CI_MEM_POOL_MB slice before the heavy work and drops it in the last step;
+      # cgroup_memory_budget.sh then sizes the xdist workers from the lease (5120 - 1536 reserve = 1 worker of 3584).
+      # Each setting is a repository variable of the same name when set. The job timeout bounds the wait for a lease.
+      CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
+      CI_MEM_LEASE_SHARD_MB: ${{ vars.CI_MEM_LEASE_SHARD_MB || '5120' }}
+      CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
+      CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
+      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
 
     strategy:
       # Never cancel sibling shards. Cancelling them would hide every failure
@@ -608,6 +788,7 @@ jobs:
         # repo_tests/ci_shard_count_message_test.py holds the aggregate's
         # message to it.
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        include: ${{ fromJSON(needs.changes.outputs.shard_routes) }}
 
     # #10691: the suite has always run with no Redis, so every test needing
     # real atomic ops (rather than a `fakeredis` stub) was a standing failure
@@ -627,7 +808,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
         ports:
-          - 6379:6379
+          # #22910: several runners share one self-hosted host, so a fixed host port would collide between
+          # concurrent shards. A bare container port gets an ephemeral host port, read back by the step
+          # "Point the suite at the service container's Redis port". GitHub-hosted keeps 6379:6379.
+          - ${{ matrix.pool && '6379' || '6379:6379' }}
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
@@ -642,17 +826,21 @@ jobs:
       with:
         fetch-depth: 2
 
-    # #19283 review: the base a ratchet compares with. A merge group names its own base; a push
-    # to main compares with the commit main pointed at before, always an ancestor, so a raise a
-    # cancelled PR run missed turns main red on the push that lands it. A pull_request's
-    # `before` is the previous PR head (orphaned by a rebase), so it is not passed; HEAD^1 of
-    # the merge ref is the base there. The named commit is fetched here.
+    - name: Lease memory on the shared host (#22975)
+      id: mem-lease
+      if: ${{ runner.environment == 'self-hosted' }}
+      run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_SHARD_MB"
+
+    # #19283 review: the base a ratchet compares with. A merge group names its own base; a stack run and a
+    # pull request dispatch name the merge base `pr-context` validated, so a raise a pull request's own run missed
+    # turns the stack red before it lands. The named commit is fetched here.
     #
     # #19466: a PR into `release` is judged only on commits not already on main (owner ruling
     # 2026-10-24), so its base is the merge base with main, not the release tip. HEAD^1 there is
     # the weeks-old release tip, and every ceiling main raised on its own gated PRs read as a raise.
     # The action yields nothing for any other event or base; the step below fetches the base.
     - uses: ./.github/actions/release-promotion-base
+      timeout-minutes: 35
       id: release-base
       with:
         is-pr: ${{ needs.changes.outputs.is_pr }}
@@ -660,8 +848,9 @@ jobs:
         head-sha: ${{ needs.changes.outputs.head_sha }}
 
     - name: Ratchet base (#19283)
+      timeout-minutes: 35
       env:
-        EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+        EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || '' }}
       run: |
         if [ -n "${EVENT_BASE//0/}" ]; then
           git fetch --no-tags --depth=1 origin "$EVENT_BASE"
@@ -673,17 +862,56 @@ jobs:
     # `continue-on-error` keeps the suite alive if the artifact is missing: the action
     # falls back to fetching, which is exactly its behaviour for coverage.yml.
     - uses: actions/download-artifact@v8
+      timeout-minutes: 35
+      # #22912: the self-hosted host carries the tools; a shard there never waits on or downloads the .debs.
+      if: runner.environment != 'self-hosted'
       continue-on-error: true
       with:
         name: ci-apt-debs
         path: ${{ runner.temp }}/apt-debs
 
+    - uses: ./.github/actions/restore-test-durations  # #22743: a miss falls back to the mean duration
+      timeout-minutes: 35
+    # #22975: tests in the suite shell out to `node` (preflight_frontend_gates_15933_test via
+    # scripts/check-frontend-deps-current.sh, issue_triage_labels_test, frontend_deps_current_22135_test,
+    # test_openapi_pattern_anchors). Hosted images ship it, the self-hosted pool does not; pin it from .nvmrc on both.
+    # No `cache:` -- the pool must not upload the setup-action cache.
+    - uses: actions/setup-node@v7
+      timeout-minutes: 35
+      with:
+        node-version-file: .nvmrc
+
+    # #22910: on a self-hosted runner the service's host port is ephemeral. AUTOBOT_REDIS_PORT is the SSOT
+    # override (config.yaml's `redis.port` and `ssot.port.redis` both yield to it); the host stays localhost.
+    - name: Point the suite at the service container's Redis port (self-hosted)
+      timeout-minutes: 35
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      env:
+        REDIS_HOST_PORT: ${{ job.services.redis.ports['6379'] }}
+      run: |
+        test -n "$REDIS_HOST_PORT" || { echo "::error::no host port was mapped for the redis service"; exit 1; }
+        echo "AUTOBOT_REDIS_PORT=${REDIS_HOST_PORT}" >> "$GITHUB_ENV"
     - uses: ./.github/actions/setup-python-suite
+      timeout-minutes: 35
+      with:
+        trusted: ${{ matrix.pool }}  # #23081: a hosted overflow shard never publishes the host cache
       # #16394: named so the SLM venv's own path (the `slm-venv` output) is
       # reachable from later steps in this job -- the composite action
       # deliberately does not activate it onto $GITHUB_PATH, unlike the
       # backend venv, so it must be reached explicitly by this output.
       id: setup-python-suite
+
+    # Startup check: the endpoint the suite resolves (the repo's own resolver) must carry the exported port.
+    - name: Verify the suite resolves the exported Redis port (self-hosted)
+      timeout-minutes: 35
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      env:
+        REDIS_HOST_PORT: ${{ job.services.redis.ports['6379'] }}
+      run: |
+        python3 -c "import os,sys; from autobot_shared.redis_management.endpoint import resolve_redis_endpoint as r; e=r(); print('resolved redis endpoint:', e.host, e.port); sys.exit(0 if str(e.port)==os.environ['REDIS_HOST_PORT'] else 1)" \
+          || { echo "::error::the suite does not resolve the exported AUTOBOT_REDIS_PORT"; exit 1; }
 
     # #16264: requirements-ci.txt drifted below two declared floors
     # (websockets, langchain-community) with nothing here noticing --
@@ -709,6 +937,7 @@ jobs:
     # than silencing it. The SLM venv gets its own scoped check below, judged
     # against its own install.
     - name: Fail on a declared dependency floor the CI install does not meet (#16264)
+      timeout-minutes: 35
       if: matrix.shard == 1
       run: >-
         python pipeline-scripts/check_dependency_floors.py --strict
@@ -722,6 +951,7 @@ jobs:
     # KNOWN_CROSS_VENV_EXEMPTIONS entry removed in this same change
     # unnecessary rather than just quieter.
     - name: Fail on a declared dependency floor the SLM CI install does not meet (#16394)
+      timeout-minutes: 35
       if: matrix.shard == 1
       run: >-
         ${{ steps.setup-python-suite.outputs.slm-venv }}/bin/python pipeline-scripts/check_dependency_floors.py --strict
@@ -746,6 +976,7 @@ jobs:
     # number: which shard they land in is a function of .test_durations and
     # moves silently.
     - name: Resolve the Prometheus version from the monitoring role (#18556)
+      timeout-minutes: 35
       id: promver
       run: |
         set -euo pipefail
@@ -753,15 +984,30 @@ jobs:
         test -n "$V"
         echo "version=$V" >> "$GITHUB_OUTPUT"
 
+    # #22924: a self-hosted runner keeps the binary in a per-version host directory on PATH (no download after the
+    # first job there); the Actions cache runs only on GitHub-hosted runners.
+    - name: Host promtool directory (self-hosted)
+      timeout-minutes: 35
+      id: promtool-host
+      if: runner.environment == 'self-hosted'
+      env:
+        PROM_VERSION: ${{ steps.promver.outputs.version }}
+      run: bash "$GITHUB_WORKSPACE/scripts/ci/host_venv_cache.sh" tool-dir promtool "$PROM_VERSION"
+
     - name: Cache promtool
+      timeout-minutes: 35
       id: promtool-cache
+      if: runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: /usr/local/bin/promtool
         key: promtool-${{ runner.os }}-${{ steps.promver.outputs.version }}
 
     - name: Install promtool (Prometheus rule validation, #13927)
-      if: steps.promtool-cache.outputs.cache-hit != 'true'
+      timeout-minutes: 35
+      if: steps.promtool-cache.outputs.cache-hit != 'true' && steps.promtool-host.outputs.hit != 'true'
+      env:
+        PROMTOOL_HOST_DIR: ${{ steps.promtool-host.outputs.dir }}
       run: |
         set -euo pipefail
         PROM_VERSION="${{ steps.promver.outputs.version }}"
@@ -774,9 +1020,15 @@ jobs:
           -o "/tmp/${TARBALL}.tar.gz" \
           "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/${TARBALL}.tar.gz"  # noqa: pinned upstream release URL (#14053); the version is PROM_VERSION above
         tar xzf "/tmp/${TARBALL}.tar.gz" -C /tmp
-        sudo install -m 0755 "/tmp/${TARBALL}/promtool" /usr/local/bin/promtool
+        if [ -n "$PROMTOOL_HOST_DIR" ]; then
+          install -m 0755 "/tmp/${TARBALL}/promtool" "$PROMTOOL_HOST_DIR/promtool.$$"
+          mv -f "$PROMTOOL_HOST_DIR/promtool.$$" "$PROMTOOL_HOST_DIR/promtool"
+        else
+          sudo install -m 0755 "/tmp/${TARBALL}/promtool" /usr/local/bin/promtool
+        fi
 
     - name: Require promtool in the rule tests (#13927)
+      timeout-minutes: 35
       # Explicit, rather than keying on the generic CI var: repo_tests also runs
       # in coverage.yml and test-durations.yml, which are equally "CI" and never
       # promised the binary. Keying on CI made those emit a fixture error
@@ -787,14 +1039,14 @@ jobs:
         promtool --version
 
     - name: Enforce reach-floor staleness on merge trains and on main (#19282, #22110, #22147)
+      timeout-minutes: 35
       # A floor the tree outgrew is stale, not lost. It fails where it is fixed -- the merge train,
       # which re-pins with scripts/repin_reach_floors.py -- and only warns on other PRs, whose
       # authors did not grow the tree. A real reach loss fails everywhere (repo_tests/_reach.py).
-      # #22110: main's own run (a push to main, or a merge group) enforces it too, so the merge that
-      # drove a floor into its bottom band is the one that goes red, never an unrelated later PR;
+      # #22110: a landing stack (and a merge group) enforces it too -- a push to main starts no CI -- so the merge that
+      # drove a floor into its bottom band is the one whose stack goes red, never an unrelated later PR;
       # repin-reach-floors.yml then opens the one PR that re-pins it.
-      # #22147: the rule lives in pipeline-scripts/reach_audit_scope.py, which the pre-board lane
-      # (dispatch-preboard-guards.yml) calls too, so the lane judges a head exactly as this run does.
+      # #22147: the rule lives in pipeline-scripts/reach_audit_scope.py.
       run: python3 pipeline-scripts/reach_audit_scope.py
 
     # Static checks (black / isort / flake8 / bandit) deliberately live in
@@ -819,14 +1071,25 @@ jobs:
     # enormous job and one short one, capping the speed-up at roughly 1x. Shards
     # that each run an equal share of BOTH keeps every shard the same shape and
     # keeps the #13084 interpreter separation intact inside each shard.
+    - name: Size the xdist workers to the runner's memory limit (#22975)
+      timeout-minutes: 35
+      id: budget
+      if: ${{ runner.environment == 'self-hosted' }}
+      env:
+        CI_WORKER_MB: ${{ env.PYTEST_WORKER_MB }}
+      run: bash scripts/ci/cgroup_memory_budget.sh
+
     - name: Run unit tests — backend, shared, tts-worker, repo_tests
+      timeout-minutes: 35
+      env:
+        XDIST_WORKERS: ${{ steps.budget.outputs.workers }}
       run: |
         echo "Running unit tests for autobot-backend / autobot_shared / autobot-tts-worker / repo_tests..."
         # Run all unit tests excluding slow/integration/distributed/performance
         # markers. Those markers are NOT a way to retire a test: marker-tests.yml
         # runs exactly the excluded set on a schedule (#13286).
         #
-        # -n auto --dist loadscope is UNCHANGED from the pre-sharding job and
+        # --dist loadscope is UNCHANGED from the pre-sharding job (the worker count is the pool's memory budget, #22975) and
         # must stay that way. --dist worksteal was measured on the same machine:
         # faster (12m36s vs 14m53s) but 352 failures against 246, because
         # loadscope is what keeps same-module tests on one worker so
@@ -889,26 +1152,41 @@ jobs:
         # deselects the marker-carrying tests already covered elsewhere, so nothing
         # here runs twice within the PR gate.
         # #21359: `-rs` prints one `SKIPPED [n] file:line: reason` line per distinct skip in the shard's
-        # final summary. The pre-board guard lane accepts a skip only when it is on its reviewed allowlist,
-        # and no log of this step named a reason before, so that list could not be reviewed against the suite.
+        # final summary, so a skip's reason is in the log.
+        # #22975: stack run 48444116929 shards 3 and 6 printed `[gw1] node down: Not properly terminated`, then
+        # `replacing crashed worker gw1`, then nothing for 20+ min until the job timeout. No faulthandler dump came
+        # (it is per test, so no test was running past the limit): the loadscope scheduler stalled after the restart.
+        # A crashed worker is already a failure; 0 restarts ends the session at once so the summary names the test
+        # that killed it instead of the job waiting out the timeout.
+        # #23050: pytest's output is kept in a log so a crashed worker is named (pytest_crash_gate.sh); exit 5 from a
+        # worker killed during collection otherwise reads as an empty shard.
+        pytest_log="$RUNNER_TEMP/pytest-backend.log"
+        set +e
         python -m pytest \
           autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins \
-          -n auto --dist loadscope \
+          -n "${XDIST_WORKERS:-auto}" --dist loadscope \
           -p repo_tests.stable_shard \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \
           --shard-durations .test_durations \
           -m "not integration and not slow and not distributed and not performance" \
           --tb=short \
           -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" \
+          --max-worker-restart=0 \
           --durations=25 \
           --durations-min=10.0 \
-          -q -rs
+          -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/python-suite-evidence/junit.xml" \
+          -q -rs 2>&1 | tee "$pytest_log"
+        status=${PIPESTATUS[0]}
+        set -e
+        bash scripts/ci/pytest_crash_gate.sh "$status" "$pytest_log"
 
     - name: Run unit tests — slm-backend
+      timeout-minutes: 35
       # Runs even when the invocation above failed: it is a separate interpreter
       # testing a separate tree (#13300).
       if: ${{ !cancelled() }}
       env:
+        XDIST_WORKERS: ${{ steps.budget.outputs.workers }}
         # #16394: SLM's tests now run under the SLM venv's OWN interpreter
         # (built from autobot-slm-backend/requirements.txt, not the shared
         # requirements-ci.txt the backend venv above installs), instead of the
@@ -934,30 +1212,30 @@ jobs:
         # group 1 took 497 while groups 8-12 took none, and `bash -e` failed the
         # step on runs with zero test failures.
         #
-        # #14111 is the repair that note asked for. Measured against the real
-        # .test_durations_slm under the new assignment: 106 modules across all
-        # twelve shards, none empty, 1.22x spread by test count.
-        #
         # The tolerance is kept anyway, deliberately. It costs nothing, and the
         # condition it guards is a property of the *module set*, not of the
         # algorithm: a target that genuinely has fewer modules than shards still
         # empties one, and that must stay announced rather than red. The empty
         # shard is printed, and 5 remains the only tolerated code.
+        pytest_log="$RUNNER_TEMP/pytest-slm.log"
         set +e
         "$SLM_PYTHON" -m pytest \
           autobot-slm-backend \
-          -n auto --dist loadscope \
+          -n "${XDIST_WORKERS:-auto}" --dist loadscope \
           -p repo_tests.stable_shard \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \
           --shard-durations .test_durations_slm \
           -m "not integration and not slow and not distributed and not performance" \
           --tb=short \
           -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" \
+          --max-worker-restart=0 \
           --durations=25 \
           --durations-min=10.0 \
-          -q
-        status=$?
+          -q 2>&1 | tee "$pytest_log"
+        status=${PIPESTATUS[0]}
         set -e
+        # #23050: a crashed worker fails the step by name; exit 5 stays tolerated below (--empty-ok).
+        bash scripts/ci/pytest_crash_gate.sh "$status" "$pytest_log" --empty-ok || status=$?
         if [ "$status" -eq 5 ]; then
           echo "::notice::autobot-slm-backend shard ${{ matrix.shard }}/${{ strategy.job-total }} collected no tests (pytest exit 5) — empty split group, see #13637"
           exit 0
@@ -967,6 +1245,7 @@ jobs:
     # #19647: autobot-backend/conftest.py leaves a hollow chromadb stub in sys.modules, so in a shared
     # session a test of the real library skips itself and reads as green. Its own session, and a skip fails.
     - name: Run the real-ChromaDB tests in their own session
+      timeout-minutes: 35
       if: matrix.shard == 1
       run: |
         out=$(python -m pytest repo_tests/backup_embeddings_on_real_chroma_19647_test.py \
@@ -976,6 +1255,46 @@ jobs:
           echo "::error::a real-ChromaDB test was skipped"
           exit 1
         fi
+
+    # #22910: the guard tests that read git history skip themselves in the shards' two-commit checkout (the
+    # allowlist names them `covered-by-dedicated-step`, pipeline-scripts/suite_skip_allowlist.py). The pre-board
+    # lane ran them with full history; this step does, and a skip here fails like the ChromaDB step's.
+    - name: Run the git-history guards with full history
+      timeout-minutes: 35
+      if: matrix.shard == 1
+      run: |
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          git fetch --no-tags --unshallow origin '+refs/heads/main:refs/remotes/origin/main'
+        else
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+        fi
+        out=$(python -m pytest scripts/lint_conventions_test.py repo_tests/python_filter_covers_its_guards_test.py -q -rs) || { echo "$out"; exit 1; }
+        echo "$out"
+        if grep -q SKIPPED <<< "$out"; then
+          echo "::error::a git-history guard was skipped"
+          exit 1
+        fi
+
+    # #22910: what the pre-board lane proved beyond "pytest exited 0": the executed floor, a test from every
+    # recorded file, and no skip off the reviewed allowlist. Each shard records its junit and floor; the
+    # `python-suite` job below judges the union, because a shard holds only its slice of the roots.
+    - name: Record this shard's evidence
+      timeout-minutes: 35
+      run: |
+        python3 pipeline-scripts/suite_evidence.py meta --shard "$SHARD" --splits "$SPLITS" \
+          --out "$RUNNER_TEMP/python-suite-evidence/shard-meta.json"
+      env:
+        SHARD: ${{ matrix.shard }}
+        SPLITS: ${{ strategy.job-total }}
+
+    - name: Upload this shard's evidence
+      timeout-minutes: 35
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: python-suite-evidence-${{ matrix.shard }}
+        path: ${{ runner.temp }}/python-suite-evidence
+        retention-days: 1
+        if-no-files-found: error
 
     # RETIRED (#15051). This step named `infrastructure/shared/tests/integration`,
     # a path #734 moved to `autobot-infrastructure/shared/tests/integration`
@@ -1002,16 +1321,23 @@ jobs:
     # marker-tests.yml, selected deliberately, not swept in by a directory
     # check regaining its footing.
 
+    # #22975: drop the memory lease whatever the outcome; a crashed job's is also reclaimed by the runner's next acquire.
+    - name: Release the memory lease (#22975)
+      if: ${{ always() && runner.environment == 'self-hosted' }}
+      run: bash scripts/ci/mem_lease.sh release
+
   # #22584: a frontend-only pull request runs only the frontend-subject Python guards, in place of the shards.
   run-python-frontend-guards:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.frontend_only == 'true' }}
     uses: ./.github/workflows/_python-frontend-guards.yml
-    with: {base_sha: "${{ needs.changes.outputs.base_sha }}"}
+    with:
+      base_sha: "${{ needs.changes.outputs.base_sha }}"
+      runner: ${{ needs.changes.outputs.runner }}
     permissions: {contents: read}
 
-  # Gate: publishes the REQUIRED `python-suite` context (#10691). Its job id is kept so `deployment-check`
-  # and `notify`, which gate on `needs.python-suite.result`, need no change.
+  # Gate: publishes the REQUIRED `python-suite` context (#10691). Its job id is kept so `deployment-check`,
+  # which gates on `needs.python-suite.result`, needs no change.
   #
   # `if: always()`, never `!cancelled()` and never a filter condition: a gate that can be SKIPPED re-publishes
   # `skipped` on the context, which is the defect #18208 retires (and #18106: a re-run of a draft-era run
@@ -1026,12 +1352,17 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          # Cone mode (the default): directories only; it always materialises every root file, so `.python-version` (setup-python) is still there (#22975).
+          sparse-checkout: |
+            .github/actions
+            scripts/lib
+            scripts/ci
+            pipeline-scripts
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1039,32 +1370,58 @@ jobs:
           results: >-
             ${{ needs.changes.result }} ${{ needs.short-check.result }} ${{ needs.provision-packages.result }}
             ${{ needs.python-shard.result }} ${{ needs.run-python-frontend-guards.result }}
+      # #22910: the executed floor, a test from every recorded file and the skip allowlist, judged over the UNION of
+      # the shards (each runs only its slice). `continue-on-error` keeps the gate publishing a verdict; the verdict
+      # below reads this step's outcome, so a red here is a red gate.
+      - name: Download the shards' evidence
+        if: ${{ needs.python-shard.result == 'success' }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: python-suite-evidence-*
+          path: ${{ runner.temp }}/python-suite-evidence
+      - uses: actions/setup-python@v7
+        if: ${{ needs.python-shard.result == 'success' }}
+        with:
+          python-version-file: '.python-version'
+      - name: Judge the shards' evidence (floor, every recorded file, skip allowlist)
+        id: evidence
+        if: ${{ needs.python-shard.result == 'success' }}
+        continue-on-error: true
+        run: |
+          python3 pipeline-scripts/suite_evidence.py check --shards "$RUNNER_TEMP/python-suite-evidence" \
+            --markdown "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/gate-verdict
         with:
           context: python-suite
           changes-result: ${{ needs.changes.result }}
           applies: ${{ needs.changes.outputs.run_python_suite }}
           # #22584: shards and frontend guards are exclusive (their `if`s): either one's success is the verdict.
-          work-ok: ${{ needs.python-shard.result == 'success' || needs.run-python-frontend-guards.result == 'success' }}
+          # #22910: a shard success counts only with its evidence judged green.
+          work-ok: ${{ (needs.python-shard.result == 'success' && steps.evidence.outcome == 'success') || needs.run-python-frontend-guards.result == 'success' }}
           work-detail: >-
             short-check=${{ needs.short-check.result }} python-shard=${{ needs.python-shard.result }}
-            frontend-guards=${{ needs.run-python-frontend-guards.result }}
+            frontend-guards=${{ needs.run-python-frontend-guards.result }} evidence=${{ steps.evidence.outcome }}
             ${{ needs.python-shard.result == 'success' && 'All 8 python-suite shards passed.' || '' }}
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
           held: ${{ needs.changes.outputs.held }}
 
-  # #22114: the specs that import what a pull request changed, run first. The full frontend suites type-check, lint and run
-  # the integration suite before their unit tests, so a spec that cannot load (a `vi.mock` factory missing an export the changed
-  # code now imports) used to turn the pull request red only at the end of that job. This job starts as soon as `changes`
-  # and `short-check` (#20552: a job that starts from detection waits for it) are done, installs only the app a changed file belongs to (both for a shared-kit change), and runs `vitest related` on the files
-  # the pull request changed. It is an early signal, not a gate: no required context depends on it, and the full suites are unchanged.
+  # #22114: the specs that import what a pull request changed, run first. The full frontend suites type-check, lint and
+  # run
+  # the integration suite before their unit tests, so a spec that cannot load (a `vi.mock` factory missing an export the
+  # changed
+  # code now imports) used to turn the pull request red only at the end of that job. This job starts as soon as
+  # `changes`
+  # and `short-check` (#20552: a job that starts from detection waits for it) are done, installs only the app a changed
+  # file belongs to (both for a shared-kit change), and runs `vitest related` on the files
+  # the pull request changed. It is an early signal, not a gate: no required context depends on it, and the full suites
+  # are unchanged.
   frontend-related-specs:
     name: frontend-related-specs
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.is_pr == 'true' && needs.changes.outputs.ready == 'true' && needs.changes.outputs.held != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1075,17 +1432,23 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-gh   # #22975: no gh on the self-hosted runners
 
-      # The pull request's own file list (what the pull request changes, not a two-dot diff of two tips); removed files are dropped.
-      # Each app's files go to `$RUNNER_TEMP/related/<app>.txt`, one per line: the app's own files relative to the app, then the
-      # shared kit's files (libs/autobot-ui) as absolute paths. Both apps pin `@autobot/ui` to the in-tree kit by file path
-      # (libs/autobot-ui/vite-resolve.ts, used by both vite configs), so `vitest related` finds the specs that import a kit file;
+      # The pull request's own file list (what the pull request changes, not a two-dot diff of two tips); removed files
+      # are dropped.
+      # Each app's files go to `$RUNNER_TEMP/related/<app>.txt`, one per line: the app's own files relative to the app,
+      # then the
+      # shared kit's files (libs/autobot-ui) as absolute paths. Both apps pin `@autobot/ui` to the in-tree kit by file
+      # path
+      # (libs/autobot-ui/vite-resolve.ts, used by both vite configs), so `vitest related` finds the specs that import a
+      # kit file;
       # a kit change therefore selects the consumer specs of BOTH apps.
       - name: Changed frontend files
         id: files
         run: |
           mkdir -p "$RUNNER_TEMP/related"
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          retry_gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
             --jq '.[] | select(.status != "removed") | .filename' > "$RUNNER_TEMP/related/all.txt"
           sed -n "s|^\(libs/autobot-ui/.*\)|${GITHUB_WORKSPACE}/\1|p" "$RUNNER_TEMP/related/all.txt" > "$RUNNER_TEMP/related/kit.txt"
           echo "libs/autobot-ui: $(wc -l < "$RUNNER_TEMP/related/kit.txt") changed file(s)"
@@ -1103,7 +1466,8 @@ jobs:
           fi
           echo "apps=${apps# }" >> "$GITHUB_OUTPUT"
 
-      # The one frontend setup (.github/actions/setup-frontend, #22114): Node from .nvmrc, the npm cache, `npm ci` per app.
+      # The one frontend setup (.github/actions/setup-frontend, #22114): Node from .nvmrc, the npm cache, `npm ci` per
+      # app.
       - name: Set up the frontend toolchain
         if: steps.files.outputs.apps != ''
         uses: ./.github/actions/setup-frontend
@@ -1114,7 +1478,8 @@ jobs:
             autobot-slm-frontend/package-lock.json
 
       # Per app: `vitest related --run` on just the changed files. A file no spec
-      # imports selects no spec (`--passWithNoTests`). Every app runs even after one fails, so the run lists every red spec.
+      # imports selects no spec (`--passWithNoTests`). Every app runs even after one fails, so the run lists every red
+      # spec.
       - name: Run the related specs
         if: steps.files.outputs.apps != ''
         env:
@@ -1135,7 +1500,7 @@ jobs:
   frontend-tests:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_frontend_tests == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     steps:
     - uses: actions/checkout@v7
 
@@ -1198,6 +1563,7 @@ jobs:
       contents: read
       security-events: read
     with:
+      runner: ${{ needs.changes.outputs.runner }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
       head_sha: ${{ needs.changes.outputs.head_sha }}
 
@@ -1210,12 +1576,12 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1237,6 +1603,8 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_startup_smoke == 'true' }}
     uses: ./.github/workflows/_gate-startup-import-smoke.yml
+    with:
+      runner: ${{ needs.changes.outputs.runner }}
     permissions:
       contents: read
 
@@ -1249,12 +1617,12 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1276,6 +1644,8 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_unit_tests == 'true' }}
     uses: ./.github/workflows/_gate-frontend-test.yml
+    with:
+      runner: ${{ needs.changes.outputs.runner }}
     permissions:
       contents: read
 
@@ -1289,12 +1659,12 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1329,12 +1699,12 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1356,6 +1726,8 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_api_wiring == 'true' }}
     uses: ./.github/workflows/_gate-api-wiring.yml
+    with:
+      runner: ${{ needs.changes.outputs.runner }}
     permissions:
       contents: read
 
@@ -1368,12 +1740,12 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1395,6 +1767,8 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_migrations == 'true' }}
     uses: ./.github/workflows/_gate-migration.yml
+    with:
+      pure: ${{ needs.changes.outputs.run_migrations_pure == 'true' }}
     permissions:
       contents: read
       packages: read
@@ -1408,12 +1782,12 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1438,6 +1812,7 @@ jobs:
     permissions:
       contents: read
     with:
+      runner: ${{ needs.changes.outputs.runner }}
       run_types: ${{ needs.changes.outputs.run_types }}
       run_slm_types: ${{ needs.changes.outputs.run_slm_types }}
 
@@ -1449,6 +1824,7 @@ jobs:
     with:
       pr_number: ${{ needs.changes.outputs.pr_number }}
       same_repo: ${{ needs.changes.outputs.same_repo }}
+      runner: ${{ needs.changes.outputs.runner }}
     secrets:
       AUTOBOT_PUSH_TOKEN: ${{ secrets.AUTOBOT_PUSH_TOKEN }}
     permissions:
@@ -1468,12 +1844,12 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1500,8 +1876,11 @@ jobs:
     permissions:
       contents: read
     with:
+      runner: ${{ needs.changes.outputs.runner }}
       sweep: ${{ needs.changes.outputs.run_precommit_sweep }}
-      is_pr: ${{ needs.changes.outputs.is_pr }}
+      # #22843: a stack run scopes the pre-commit sweep to base_sha..HEAD like a pull request, never --all-files (30+
+      # min)
+      is_pr: ${{ format('{0}', needs.changes.outputs.is_pr == 'true' || needs.changes.outputs.is_stack == 'true') }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
 
   # Gate: publishes the REQUIRED `verify-precommit-config` context. It always applies: nothing about a diff
@@ -1514,12 +1893,12 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1547,6 +1926,7 @@ jobs:
       contents: read
       security-events: write
     with:
+      runner: ${{ needs.changes.outputs.runner }}
       deps: ${{ needs.changes.outputs.run_deps_scan }}
       static_analysis: ${{ needs.changes.outputs.run_static_analysis }}
       draft: ${{ needs.changes.outputs.draft }}
@@ -1561,12 +1941,14 @@ jobs:
     with:
       languages: ${{ needs.changes.outputs.codeql_languages }}
       draft: ${{ needs.changes.outputs.draft }}
+      runner: ${{ needs.changes.outputs.runner }}
 
   run-ai-security-review:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_ai_review == 'true' }}
     uses: ./.github/workflows/_gate-ai-security-review.yml
     with:
+      runner: ${{ needs.changes.outputs.runner }}
       pr_number: ${{ needs.changes.outputs.pr_number }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
       head_sha: ${{ needs.changes.outputs.head_sha }}
@@ -1583,6 +1965,7 @@ jobs:
     permissions:
       contents: read
     with:
+      runner: ${{ needs.changes.outputs.runner }}
       browser_worker: ${{ needs.changes.outputs.npm_browser_worker }}
       mcp: ${{ needs.changes.outputs.npm_mcp }}
       sdk_ts: ${{ needs.changes.outputs.npm_sdk_ts }}
@@ -1596,6 +1979,7 @@ jobs:
     permissions:
       contents: read
     with:
+      runner: ${{ needs.changes.outputs.runner }}
       slm_frontend: ${{ needs.changes.outputs.run_slm_frontend }}
       draft: ${{ needs.changes.outputs.draft }}
       is_pr: ${{ needs.changes.outputs.is_pr }}
@@ -1604,10 +1988,12 @@ jobs:
       head_sha: ${{ needs.changes.outputs.head_sha }}
 
   deployment-check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     needs: [changes, short-check, python-suite, frontend-tests]
+    # The ref test that limited this to a push to main or release is gone with the push trigger (that run never
+    # exists now); it runs after the suites on every run that has them.
     if: |
-      (github.ref == 'refs/heads/release' || github.ref == 'refs/heads/main') &&
+      needs.changes.outputs.ready == 'true' &&
       (needs.python-suite.result == 'success' || needs.python-suite.result == 'skipped') &&
       (needs.frontend-tests.result == 'success' || needs.frontend-tests.result == 'skipped')
 
@@ -1617,17 +2003,10 @@ jobs:
     # #13162: the step was named "Set up Python 3.12" while pinning 3.14. The
     # name carries no version at all rather than a second copy to drift.
     # #13842: `python-version-file` reads the SSOT instead of restating it.
-    - name: Set up Python
-      uses: actions/setup-python@v7
+    - name: Set up the Python suite environment (cached virtualenv, #22924)
+      uses: ./.github/actions/setup-python-suite
       with:
-        python-version-file: '.python-version'
-        cache: 'pip'
-        cache-dependency-path: |
-          requirements*.txt
-          autobot-backend/requirements*.txt
-
-    - name: Install CI requirements
-      uses: ./.github/actions/install-ci-requirements
+        system-packages: 'false'
 
     - name: Create necessary directories and config files
       run: |
@@ -1695,41 +2074,3 @@ jobs:
       if: always()
       run: |
         rm -rf .venv || true
-
-  notify:
-    runs-on: ubuntu-latest
-    needs: [changes, python-suite, frontend-tests, deployment-check]
-    if: ${{ always() && needs.changes.outputs.ready == 'true' }}
-
-    steps:
-    - name: Notify results
-      run: |
-        echo "🎯 CI/CD Pipeline Results:"
-        echo "=========================="
-
-        if [ "${{ needs.python-suite.result }}" == "success" ]; then
-          echo "✅ Security tests: PASSED"
-        else
-          echo "❌ Security tests: FAILED"
-        fi
-
-        if [ "${{ needs.frontend-tests.result }}" == "success" ]; then
-          echo "✅ Frontend tests: PASSED"
-        else
-          echo "❌ Frontend tests: FAILED"
-        fi
-
-        if [ "${{ needs.deployment-check.result }}" == "success" ]; then
-          echo "✅ Deployment check: PASSED"
-        else
-          echo "❌ Deployment check: FAILED"
-        fi
-
-        echo ""
-        if [ "${{ needs.python-suite.result }}" == "success" ] &&
-           [ "${{ needs.frontend-tests.result }}" == "success" ] &&
-           [ "${{ needs.deployment-check.result }}" == "success" ]; then
-          echo "🎉 All checks passed! AutoBot is ready for deployment."
-        else
-          echo "⚠️ Some checks failed. Review the logs above."
-        fi

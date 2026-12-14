@@ -213,3 +213,13 @@ def test_a_command_that_ran_and_failed_keeps_its_exit_code_and_counts_21959():
     ran = {"status": "error", "stdout": "", "stderr": "", "return_code": 2}
     formatted = TerminalTool._format_command_failure(ran, "false")
     assert formatted["return_code"] == 2 and did_execute(formatted)
+
+
+@pytest.mark.asyncio
+async def test_an_approved_command_consumes_its_yes_exactly_once_22283():
+    """The command path is unchanged by the per-call grant: one yes, one consumption, the marker still set."""
+    ctx = _resumed_ctx({**TOUCH, "needs_approval": True})
+    call = dict(TOUCH)
+    await arun_guard(call, ctx, [])
+    assert call[COMMAND_APPROVED_KEY] is True
+    assert ctx.approved_fingerprints == frozenset()

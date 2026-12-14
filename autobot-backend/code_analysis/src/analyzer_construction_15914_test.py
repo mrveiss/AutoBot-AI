@@ -117,7 +117,7 @@ def test_the_dashboard_builds_its_two_collaborators() -> None:
     `ArchitecturalPatternAnalyzer`, so their failure propagated to whatever
     built the dashboard rather than staying local to the analysis that used
     them. Three entry points construct the dashboard unconditionally:
-    `scripts/analyze_code_quality.py`, `scripts/generate_patches.py`, and the
+    `code_analysis/scripts/analyze_code_quality.py`, `code_analysis/scripts/generate_patches.py`, and the
     module's own `main`.
     """
     dashboard = _load("code_quality_dashboard").CodeQualityDashboard()

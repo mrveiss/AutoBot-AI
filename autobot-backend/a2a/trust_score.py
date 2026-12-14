@@ -222,9 +222,6 @@ def _default_trust_audit_db() -> Path:
     return config.data_path / "a2a_trust_audit.db"
 
 
-_SQLITE_DB_DEFAULT = _default_trust_audit_db()
-
-
 # ---------------------------------------------------------------------------
 # TrustScoreManager
 # ---------------------------------------------------------------------------
@@ -247,7 +244,7 @@ class TrustScoreManager:
     """
 
     def __init__(self, sqlite_path: Optional[Path] = None) -> None:
-        self._sqlite_path = sqlite_path or _SQLITE_DB_DEFAULT
+        self._sqlite_path = sqlite_path or _default_trust_audit_db()
         self._ensure_schema()
 
     # ------------------------------------------------------------------

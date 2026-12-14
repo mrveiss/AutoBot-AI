@@ -11,15 +11,33 @@ actionlint:
   - '.github/actions/release-promotion-base/**'
   - 'repo_tests/release_promotion_base_wiring_21713_test.py'
   - 'scripts/**'
+  - '**/*.sh'  # #22195: the pipefail guard reads every tracked shell script (the extensionless ones below)
+  - 'tools/git-hooks/**'
+  - 'autobot-infrastructure/shared/scripts/hooks/**'
+  - 'docker/apt/**'
+  - 'autobot'
+  - 'autobot-infrastructure/shared/scripts/setup/system/**'
+  - '**/*.sh.j2'
   - 'repo_tests/test_pr_issue_validation_14241.py'
   - '.github/filters/**'  # #20825
   - 'repo_tests/_pr_dispatch.py'  # #20825: the dispatch guards
   - 'repo_tests/pr_workflows_are_dispatch_only_test.py'
   - 'repo_tests/pr_event_fields_are_gone_test.py'
   - 'repo_tests/pr_dispatch_contract_test.py'
+  - 'repo_tests/no_ci_on_push_to_main_test.py'  # no check listens to a push to main
   - 'repo_tests/comment_line_number_citations_test.py'  # #20825
   - 'repo_tests/python_version_declaration_drift_test.py'  # #20825
   - 'repo_tests/workflow_rc_capture_test.py'  # #20825
+  - 'repo_tests/durations_cache_save_and_restore_test.py'  # #22743
+  - '.github/actions/**'  # #22828: the gh-retry guard reads every composite action
+  - 'repo_tests/gh_calls_go_through_retry_test.py'  # #22828
+  - 'repo_tests/python_gh_calls_go_through_retry_test.py'  # #22830: the Python sibling of the guard above
+  - 'repo_tests/ci_shared_suite_venv_is_never_mutated_test.py'  # #22943
+  - 'repo_tests/ci_venv_cache_trust_boundary_test.py'  # #22944
+  - 'repo_tests/ci_download_caches_22924_test.py'  # #22948: the download-cache guard runs from here
+  - 'repo_tests/ci_sidepiece_every_job_22975_test.py'  # #22975: the sidepiece-trust guard runs from here
+  - 'repo_tests/ci_trusted_sidepiece_all_workflows_test.py'  # #22975: the trusted-sidepiece guard runs from here
+  - 'scripts/lib/gh_retry.py'  # #22830: the helper that guard holds the workflow-run scripts to
 ansible-file-references:
   - '**/ansible/**/*.yml'
   - '**/ansible/**/*.yaml'
@@ -83,6 +101,7 @@ co-located-smoke:
   - 'autobot-frontend/src/assets/**'
   - '.github/workflows/co-located-smoke.yml'
   - '.github/actions/build-smoke-images/**'
+  - '.github/smoke/**'  # #23036: compose override and probe helper the job uses
   - '.github/actions/free-disk-space/**'
   - '.github/actions/install-ci-requirements/**'
   - 'scripts/check_colocated_csp.py'
@@ -118,6 +137,33 @@ constraint-drift:
   - 'scripts/check_constraint_drift.py'
   - 'scripts/check_websockets_cap.py'
   - '.github/workflows/constraint-drift.yml'
+coverage:
+  # #22910: the nightly-only workflow lost its push trigger; a stack that touches what it measures (`--cov=`) or the
+  # trees whose tests it runs (the roots of its two pytest invocations) runs the threshold (`fail_under` in
+  # .coveragerc) and the upload.
+  - 'autobot-backend/**'
+  - 'autobot_shared/**'
+  - 'autobot-slm-backend/**'
+  - 'autobot-tts-worker/**'
+  - 'libs/**'
+  - 'plugins/core-plugins/**'
+  - 'repo_tests/**'
+  - 'tools/**'
+  - 'scripts/**'
+  - 'pipeline-scripts/**'
+  - '.claude/skills/claims-audit/**'
+  - 'autobot-infrastructure/shared/scripts/hooks/**'
+  - 'autobot-infrastructure/shared/scripts/monitoring/**'
+  - 'autobot-infrastructure/shared/tests/**'
+  - '.coveragerc'
+  - 'pytest.ini'
+  - 'requirements*.txt'
+  - 'constraints/**'
+  - '.test_durations'
+  - '.test_durations_slm'
+  - '.github/workflows/coverage.yml'
+  - '.github/actions/setup-python-suite/**'
+  - '.github/actions/restore-test-durations/**'
 docs-liquid-tags:
   - 'docs/**/*.md'
   - 'docs/_config.yml'
@@ -164,6 +210,18 @@ frontend-codegen-drift:
   - 'autobot-backend/services/workflow_automation/models.py'
   - 'autobot-frontend/src/types/_generated/**'
   - 'autobot-infrastructure/shared/scripts/gen_frontend_types.py'
+  # #22841: the constant mirrors, as in the workflow's own push.paths (#22750)
+  - 'autobot-infrastructure/shared/scripts/gen_frontend_constants.py'
+  - 'autobot-slm-frontend/src/types/_generated/**'
+  - 'libs/autobot-ui/src/utils/sshPort.ts'
+  - 'autobot_shared/ssot_config.py'
+  - 'autobot_shared/category_defaults.py'
+  - 'autobot_shared/tool_catalogue.py'
+  - 'autobot_shared/ssot_ssh.py'
+  - 'autobot_shared/ssot_tls.py'
+  - 'autobot-backend/api/schemas_users_dashboard_layouts.py'
+  - 'autobot-backend/llc/models/budget.py'
+  - 'autobot-backend/services/permission_matcher.py'
   - '.github/workflows/frontend-codegen-drift.yml'
   - 'requirements-ci/framework.txt'
   - 'constraints/shared.txt'
@@ -184,6 +242,9 @@ import-hermeticity-sweep:
   - 'repo_tests/_import_hermeticity_scope.py'
   - 'repo_tests/import_hermeticity_known_offenders.py'
   - 'repo_tests/import_hermeticity_test.py'
+  - 'repo_tests/import_double_load_test.py'
+  - 'repo_tests/import_double_load_sweep.py'
+  - 'repo_tests/_import_once_hook.py'
   - '.github/workflows/import-hermeticity-sweep.yml'
 llm-optimization-real-torch:
   - 'autobot-backend/llm_shared/**'
@@ -249,6 +310,17 @@ llm-optimization-real-torch:
   - '.github/workflows/llm-optimization-real-torch.yml'
 marker-tests:
   - '.github/workflows/marker-tests.yml'
+  - '.github/actions/setup-python-suite/ci-config.yaml'  # #22841
+mcp-dxt-pack:
+  - 'autobot-infrastructure/shared/mcp/tools/context7/package.json'  # #22747
+  - 'autobot-infrastructure/shared/mcp/tools/context7/bun.lock'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/tsconfig.json'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/pack-dxt.sh'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/install-bun.sh'  # #22907
+  - 'autobot-infrastructure/shared/mcp/tools/context7/Dockerfile'  # #22907
+  - 'autobot-infrastructure/shared/mcp/tools/context7/dxt/**'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/src/**'
+  - '.github/workflows/mcp-dxt-pack.yml'
 phase_validation:
   - 'autobot-backend/**/*.py'
   - 'autobot-slm-backend/**/*.py'
@@ -261,6 +333,9 @@ phase_validation:
   - 'tools/lint/**'
   - '.github/workflows/phase_validation.yml'
   - '.github/actions/setup-python-suite/ci-config.yaml'
+ratchet-base-guard:
+  # #22910: a whole-tree invariant is never path-filtered; every stack gets the tree-wide audit.
+  - '**'
 slm-migration-gate:
   - 'autobot-slm-backend/migrations/**'
   - 'autobot-slm-backend/models/database.py'
@@ -280,6 +355,7 @@ ssot-coverage:
   - '**/*.yaml'
   - 'pipeline-scripts/detect-hardcoded-values.sh'
   - 'scripts/lib/hardcoded-value-rules.sh'
+  - 'scripts/lib/hardcoded-value-prune.sh'  # #18054: the baseline prune split out of hardcoded-value-rules.sh
   - 'pipeline-scripts/hardcoded_values_baseline.txt'
   - '.github/workflows/ssot-coverage.yml'
 stylelint-tokens:

@@ -76,15 +76,19 @@ def _plant(root: Path, name: str, text: str) -> None:
             id="schedule-among-other-events",
         ),
         pytest.param("on: schedule\njobs: {}\n", False, id="string-form-has-no-cron"),
-        pytest.param("on: [push, schedule]\njobs: {}\n", False, id="list-form-has-no-cron"),
-        pytest.param("on: push\njobs: {}\n", False, id="string-form-other-event"),
+        pytest.param("on: [schedule]\njobs: {}\n", False, id="list-form-schedule-has-no-cron"),
+        pytest.param("on: [push, schedule]\njobs: {}\n", True, id="list-form-push-is-watched"),
+        pytest.param("on: push\njobs: {}\n", True, id="string-form-push-is-watched"),
+        pytest.param("on:\n  issues:\n    types: [opened]\n", True, id="issues-event-is-watched"),
+        pytest.param("on: pull_request\njobs: {}\n", False, id="pr-only-is-judged-on-the-pr"),
+        pytest.param("on:\n  pull_request:\n  workflow_call:\n", False, id="pr-and-reusable-only"),
         pytest.param("on:\n  schedule: []\n", False, id="empty-schedule-list"),
-        pytest.param("on:\n  schedule:\n    # - cron: '0 1 * * *'\n  push:\n", False, id="cron-commented-out"),
+        pytest.param("on:\n  schedule:\n    # - cron: '0 1 * * *'\n  pull_request:\n", False, id="cron-commented-out"),
         pytest.param("on:\n  workflow_call:\n", False, id="reusable-workflow"),
         pytest.param("jobs: {}\n", False, id="no-trigger-at-all"),
     ],
 )
-def test_a_workflow_is_scheduled_only_when_its_on_map_carries_a_cron(tmp_path: Path, text: str, expected: bool) -> None:
+def test_a_workflow_is_watched_when_it_declares_a_non_pr_event(tmp_path: Path, text: str, expected: bool) -> None:
     _plant(tmp_path, "w.yml", text)
     found, problems = mod.scan_workflows(tmp_path)
     assert (len(found) == 1) is expected
@@ -95,7 +99,7 @@ def test_discovery_reads_both_extensions_names_the_workflow_and_falls_back_to_th
     cron = "on:\n  schedule:\n    - cron: '0 1 * * *'\n"
     _plant(tmp_path, "b.yaml", cron)
     _plant(tmp_path, "a.yml", f"name: Alpha job\n{cron}")
-    _plant(tmp_path, "c.yml", "on: push\n")
+    _plant(tmp_path, "c.yml", "on: pull_request\n")
     assert mod.scheduled_workflows(tmp_path) == [
         mod.ScheduledWorkflowFile("a.yml", "Alpha job"),
         mod.ScheduledWorkflowFile("b.yaml", "b"),
@@ -504,9 +508,9 @@ def test_dry_run_reads_everything_and_writes_nothing() -> None:
         assert api.writes() == []
 
 
-def test_the_run_listing_asks_only_for_completed_scheduled_runs() -> None:
+def test_a_schedule_only_workflow_asks_for_one_listing_of_completed_scheduled_runs() -> None:
     api = FakeApi({"nightly.yml": []})
     do_sweep(api)
     listing = [path for method, path, _ in api.calls if "/runs?" in path]
     assert len(listing) == 1
-    assert "event=schedule" in listing[0] and "status=completed" in listing[0]
+    assert "event=schedule" in listing[0] and "status=completed" in listing[0] and "per_page=5" in listing[0]

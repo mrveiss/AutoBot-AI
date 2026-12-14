@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Tests for Operation Timeout Integration - Issue #712."""
 
-import asyncio
+import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -258,7 +258,7 @@ class TestLongRunningOperationDecorator:
         async def test_func():
             return "done"
 
-        assert asyncio.iscoroutinefunction(test_func)
+        assert inspect.iscoroutinefunction(test_func)
 
     def test_decorator_with_priority(self):
         @long_running_operation(
@@ -269,7 +269,7 @@ class TestLongRunningOperationDecorator:
         async def priority_func():
             return "indexed"
 
-        assert asyncio.iscoroutinefunction(priority_func)
+        assert inspect.iscoroutinefunction(priority_func)
 
 
 class TestTerminalStatuses:

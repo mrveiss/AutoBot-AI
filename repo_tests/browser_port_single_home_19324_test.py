@@ -94,7 +94,10 @@ _PINNED: dict[str, tuple[str, ...]] = {
     "autobot_shared/env_registry_backend_services.py": (
         r'name="AUTOBOT_BROWSER_SERVICE_PORT",\n\s+type=int,\n\s+default=(\d+),',
     ),
-    "autobot-frontend/src/config/ssot-config.ts": (r"^export const PORT_DEFAULTS = \{[^}]*?\n  browser: (\d+),",),
+    # #22750: ssot-config.ts's PORT_DEFAULTS spreads this generated table
+    "autobot-frontend/src/types/_generated/ssotConstants.ts": (
+        r"^export const SSOT_PORT_DEFAULTS = \{[^}]*?\n  browser: (\d+),",
+    ),
     "autobot-frontend/vite.config.js": (r"VITE_BROWSER_PORT \|\| '(\d+)'",),
     "autobot-browser-worker/playwright-server.js": (r"process\.env\.PLAYWRIGHT_PORT \|\| '(\d+)'",),
     "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/src/constants/network.ts": (

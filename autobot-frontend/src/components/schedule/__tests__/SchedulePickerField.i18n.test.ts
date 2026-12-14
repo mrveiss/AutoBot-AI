@@ -1,6 +1,6 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-// #18432: every key the shared picker can ask for exists in ALL 11 locales, and
+// #18432: every key the shared picker can ask for exists in English and so renders in ALL 11 locales, and
 // every summary shape renders as prose (a missing key would render as its name).
 
 import { describe, it, expect, beforeAll, vi } from 'vitest'
@@ -36,14 +36,19 @@ describe('SchedulePickerField i18n (#18432)', () => {
     await flushPromises()
   })
 
-  it('ships the schedule namespace in all 11 locales with identical keys', () => {
+  // Contract (#22746): a locale stores only what differs from English (fallbackLocale 'en'), so a
+  // key may be absent from a non-English file but never absent from the English + locale catalogue,
+  // and a locale never carries a key English lacks. Absent keys render through the tests below.
+  it('ships the schedule namespace in all 11 locales; omitted keys fall back to English', () => {
     expect(Object.keys(locales).sort()).toHaveLength(11)
     const flat = (o: unknown, p = ''): string[] =>
       typeof o === 'object' && o ? Object.entries(o).flatMap(([k, v]) => flat(v, p ? `${p}.${k}` : k)) : [p]
     const en = flat((locales.en as Record<string, unknown>).schedule).sort()
     expect(en.length).toBeGreaterThan(70)
     for (const [code, messages] of Object.entries(locales)) {
-      expect(flat((messages as Record<string, unknown>).schedule).sort(), code).toEqual(en)
+      const own = flat((messages as Record<string, unknown>).schedule)
+      expect(own.filter((k) => !en.includes(k)), code).toEqual([])
+      expect([...new Set([...en, ...own])].sort(), code).toEqual(en)
     }
   })
 

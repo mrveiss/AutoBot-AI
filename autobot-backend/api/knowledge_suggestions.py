@@ -17,10 +17,12 @@ Endpoints:
 - POST /suggestions/all - Suggest both tags and categories
 - POST /suggestions/context - Suggest KB documents relevant to conversation context
 - POST /facts/{fact_id}/auto-apply - Auto-apply suggestions to fact
+- GET /documents/{document_id}/similar - Documents similar to a stored document (#18751)
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from api.knowledge_similar_source import authorize_similar_source
 from api.schemas_knowledge import (
     AutoApplySuggestionsRequest,
     ContextSuggestionsRequest,
@@ -33,11 +35,13 @@ from api.schemas_knowledge import (
     SuggestCategoriesRequest,
     SuggestTagsRequest,
 )
+from api.schemas_knowledge_suggestions import KnowledgeSimilarDocumentsResponse
 from auth_middleware import get_current_user
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from knowledge import get_knowledge_base
-from knowledge.search_filters import caller_reader, scoped_reader
+from knowledge.search_filters import caller_reader, filter_for_caller, scoped_reader
 
 logger = get_logger(__name__)
 
@@ -45,6 +49,13 @@ logger = get_logger(__name__)
 # (including auto-apply, a write) with no auth dependency anywhere in the
 # file. Router-level login gate, matching agent_org.py's convention.
 router = APIRouter(tags=["knowledge-suggestions"], dependencies=[Depends(get_current_user)])
+
+# #18751: the similar-documents route's default and ceiling for ``limit`` (the client asks for 5).
+_SIMILAR_MAX_LIMIT = env_int_clamped("AUTOBOT_KB_SIMILAR_MAX_LIMIT", 50, 1, 500)
+_SIMILAR_DEFAULT_LIMIT = env_int_clamped("AUTOBOT_KB_SIMILAR_DEFAULT_LIMIT", 5, 1, _SIMILAR_MAX_LIMIT)
+# Hits fetched per result wanted, capped: the document's own chunks and hits the caller cannot read are dropped after.
+_SIMILAR_OVERFETCH_FACTOR = env_int_clamped("AUTOBOT_KB_SIMILAR_OVERFETCH_FACTOR", 4, 1, 20)
+_SIMILAR_MAX_FETCH = env_int_clamped("AUTOBOT_KB_SIMILAR_MAX_FETCH", 200, 2, 1000)
 
 
 @router.post("/suggestions/tags", response_model=KnowledgeSuggestionsTagsResponse)
@@ -324,6 +335,49 @@ async def suggest_by_context(request: ContextSuggestionsRequest, current_user: d
     except Exception as e:
         logger.error("Context suggestion failed: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+def _similar_fetch_size(limit: int) -> int:
+    """How many hits to ask for so *limit* survive the self and read filters, capped (#18751)."""
+    return min(max(limit * _SIMILAR_OVERFETCH_FACTOR, limit + 1), _SIMILAR_MAX_FETCH)
+
+
+def _is_other_document(result: dict, document_id: str) -> bool:
+    """False for the document itself (any of its chunks), so it is never its own neighbour (#18751)."""
+    metadata = result.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    own_ids = (
+        metadata.get("document_id"),  # ingested chunks: fact id "<doc>:chunk:<n>", metadata document_id "<doc>"
+        metadata.get("fact_id"),
+        result.get("fact_id"),
+        result.get("node_id"),
+        result.get("id"),
+    )
+    return document_id not in own_ids
+
+
+@router.get("/documents/{document_id}/similar", response_model=KnowledgeSimilarDocumentsResponse)
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="get_similar_documents",
+    error_code_prefix="KNOWLEDGE_SUGGESTIONS",
+)
+async def get_similar_documents(
+    document_id: str,
+    limit: int = Query(_SIMILAR_DEFAULT_LIMIT, ge=1, le=_SIMILAR_MAX_LIMIT),
+    current_user: dict = Depends(get_current_user),
+):
+    """Documents most similar to a stored document, by vector search on its embedded content (#18751).
+
+    404 for an unknown document or one the caller may not read (identical, so ids cannot be probed);
+    results are filtered to what the caller may read and never include the document itself.
+    """
+    kb = await get_knowledge_base()
+    fact = await authorize_similar_source(kb, document_id, current_user)
+    hits = await kb.search(query=fact.get("content", ""), top_k=_similar_fetch_size(limit), mode="vector")
+    hits = await filter_for_caller(hits, kb, current_user)
+    results = [hit for hit in hits if _is_other_document(hit, document_id)][:limit]
+    return {"success": True, "results": results}
 
 
 def _validate_fact_id(fact_id: str) -> None:

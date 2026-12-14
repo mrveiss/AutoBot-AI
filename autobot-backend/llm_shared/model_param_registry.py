@@ -28,12 +28,21 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import (
+    OPENAI_O1,
+    OPENAI_O1_MINI,
+    OPENAI_O1_PREVIEW,
+    OPENAI_O3,
+    OPENAI_O3_MINI,
+    OPENAI_O4_MINI,
+)
 
 # Canonical architecture-family enum (#10892 — single source of truth).
 from .types import ArchitectureFamily
@@ -120,9 +129,15 @@ _PATTERN_MAP: list[tuple[str, str]] = [
     ("moe", ArchitectureFamily.MOE),
 ]
 
-# OpenAI reasoning models reject the ``temperature`` parameter with HTTP 400.
-# These canonical display_names must never receive the temperature fallback.
-_NO_TEMPERATURE_MODELS: frozenset[str] = frozenset({"o1", "o1-mini", "o3", "o3-mini", "o4-mini"})
+# OpenAI reasoning models (#22263): the one capability table. They reject the
+# ``temperature`` parameter and ``max_tokens`` (they need ``max_completion_tokens``)
+# with HTTP 400. Canonical display_names; read it only via ``is_reasoning_model``.
+# Prefixed names (e.g. ``openai/o3`` via OpenRouter) are intentionally unmatched:
+# those providers do not use the OpenAI parameter hook.
+_REASONING_MODELS: frozenset[str] = frozenset(
+    {OPENAI_O1, OPENAI_O1_MINI, OPENAI_O1_PREVIEW, OPENAI_O3, OPENAI_O3_MINI, OPENAI_O4_MINI}
+)
+_SNAPSHOT_SUFFIX = re.compile(r"-\d{4}-\d{2}-\d{2}$")
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -190,6 +205,16 @@ def resolve_model_name(model: str) -> str:
     return aliases.get(model, model)
 
 
+def is_reasoning_model(model: str) -> bool:
+    """True for OpenAI o-series reasoning models (alias and dated snapshot aware).
+
+    The single capability predicate (#22263): a reasoning model takes
+    ``max_completion_tokens`` instead of ``max_tokens`` and rejects ``temperature``.
+    """
+    canonical = resolve_model_name(model or "")
+    return canonical in _REASONING_MODELS or _SNAPSHOT_SUFFIX.sub("", canonical) in _REASONING_MODELS
+
+
 def get_model_kwargs(
     model: str,
     provider: str | None = None,
@@ -226,7 +251,7 @@ def get_model_kwargs(
     if provider:
         merged.update(api_kwargs.get(provider) or {})
     # Reasoning models reject the temperature parameter — strip it after merge.
-    if canonical in _NO_TEMPERATURE_MODELS:
+    if is_reasoning_model(canonical):
         merged.pop("temperature", None)
     return merged
 

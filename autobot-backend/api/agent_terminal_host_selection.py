@@ -40,6 +40,7 @@ from api.user_management.human_decider import require_interactive_human
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 
 logger = get_logger(__name__)
 
@@ -165,7 +166,7 @@ async def submit_host_selection(
     host_id: str = None,
     host_name: str = None,
     host: str = None,
-    ssh_port: int = 22,
+    ssh_port: int = DEFAULT_SSH_PORT,
     username: str = "root",
     remember_choice: bool = False,
 ):

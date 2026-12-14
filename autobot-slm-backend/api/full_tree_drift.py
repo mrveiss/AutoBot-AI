@@ -11,22 +11,25 @@ replacement -- the existing endpoint and its response shape are untouched, so
 the SLM frontend's ``fetchDrift()`` (``useCodeSync.ts``) keeps working exactly
 as before. See ``services/full_tree_drift.py`` for the verdict model.
 
-Registers its route onto the SAME ``APIRouter`` ``api.code_sync`` already
-builds and ``main.py`` already mounts (imported at the bottom of that module,
-after ``router`` exists) rather than adding a second ``app.include_router()``
-call -- ``main.py`` is at its own grandfathered line-count ceiling (#16310).
+Builds its own ``APIRouter``, which ``api.code_sync`` nests into the router
+``main.py`` already mounts (``router.include_router`` at the bottom of that
+module) rather than adding a second ``app.include_router()`` call --
+``main.py`` is at its own grandfathered line-count ceiling (#16310). This
+module imports nothing from ``api.code_sync``, so the nesting is not a cycle (#17586).
 """
 
 from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from api.code_sync import router
+from api.drift_prune import router as drift_prune_router
 from services.auth import get_current_user
 from services.full_tree_drift import ComponentDrift, compute_all_components_drift
+
+router = APIRouter()
 
 
 class FileVerdictModel(BaseModel):
@@ -99,7 +102,5 @@ async def get_full_tree_drift(
         errors=[f"{component.component}: {component.error}" for component in components if component.error],
     )
 
-
-from api.drift_prune import router as drift_prune_router  # noqa: E402
 
 router.include_router(drift_prune_router)  # POST /drift/prune[/preview] under /code-sync (#22082)

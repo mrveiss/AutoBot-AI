@@ -23,6 +23,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from testkit.file_backed_config import FileBackedConfigManager
+
 
 class TestAnalyticsCodeThreadSafety:
     """Test thread-safe global state for analytics_code (Issue #481)"""
@@ -191,6 +193,108 @@ class TestConfigServiceFileLocking:
             data = yaml.safe_load(f)
             assert "test_key" in data
             assert "iteration" in data
+
+
+@pytest.fixture
+def file_backed_config(monkeypatch, tmp_path):
+    """ConfigService pointed at a temp config.yaml (patched on the consumer, see #13083/#13084)."""
+    import services.config_service as config_service_module
+    from services.config_service import ConfigService
+
+    manager = FileBackedConfigManager(tmp_path / "config.yaml")
+    monkeypatch.setattr(config_service_module, "config_manager", manager)
+    ConfigService.clear_cache()
+    yield ConfigService, manager
+    ConfigService.clear_cache()
+
+
+class TestConfigWriteIsAtomic18482:
+    """#18482: the live config is never truncated before the new content is complete."""
+
+    def test_a_concurrent_reader_never_parses_empty_or_partial_yaml(self, file_backed_config):
+        import yaml
+
+        config_service, manager = file_backed_config
+        config_service._save_config_to_file({"section": {f"k{i}": "v" * 50 for i in range(400)}, "gen": 0})
+        stop = threading.Event()
+        bad = []
+
+        def reader():
+            while not stop.is_set():
+                try:
+                    data = yaml.safe_load(manager.base_config_file.read_text(encoding="utf-8"))
+                    if not isinstance(data, dict) or len(data["section"]) != 400:
+                        bad.append(data)
+                except Exception as exc:  # a half-written file fails to parse
+                    bad.append(exc)
+
+        thread = threading.Thread(target=reader)
+        thread.start()
+        try:
+            for gen in range(150):
+                config_service._save_config_to_file(
+                    {"section": {f"k{i}": f"{gen}" * 50 for i in range(400)}, "gen": gen}
+                )
+        finally:
+            stop.set()
+            thread.join()
+        assert not bad, f"a reader saw {len(bad)} empty or partial config reads, first: {bad[0]!r}"
+
+    def test_a_failed_write_leaves_the_live_config_untouched(self, file_backed_config, monkeypatch):
+        config_service, manager = file_backed_config
+        config_service._save_config_to_file({"keep": "me"})
+
+        def boom(*_a, **_k):
+            raise OSError("disk full")
+
+        monkeypatch.setattr("os.replace", boom)
+        with pytest.raises(OSError):
+            config_service._save_config_to_file({"keep": "overwritten"})
+        assert manager.to_dict() == {"keep": "me"}
+
+
+class TestStaleSettingsWriteChangesNothing18493:
+    """#18493: a write carrying a stale version is refused and the file is not touched."""
+
+    def test_a_stale_full_config_write_raises_and_writes_nothing(self, file_backed_config):
+        from autobot_shared.settings_version import StaleSettingsVersion, compute_settings_version
+
+        config_service, manager = file_backed_config
+        config_service.save_full_config({"ui": {"theme": "light"}})
+        seen = compute_settings_version(config_service.get_full_config())
+
+        config_service.save_full_config({"ui": {"theme": "dark"}}, expected_version=seen)  # the first admin wins
+        after_first = manager.base_config_file.read_text(encoding="utf-8")
+
+        with pytest.raises(StaleSettingsVersion):  # the second admin still holds the old version
+            config_service.save_full_config({"ui": {"theme": "blue"}}, expected_version=seen)
+        assert manager.base_config_file.read_text(encoding="utf-8") == after_first
+
+    def test_concurrent_writers_with_one_version_exactly_one_wins(self, file_backed_config):
+        from autobot_shared.settings_version import StaleSettingsVersion, compute_settings_version
+
+        config_service, manager = file_backed_config
+        config_service.save_full_config({"ui": {"theme": "light"}})
+        seen = compute_settings_version(config_service.get_full_config())
+        outcomes = []
+
+        def write(i):
+            try:
+                config_service.save_full_config({"ui": {"theme": f"t{i}"}}, expected_version=seen)
+                outcomes.append("saved")
+            except StaleSettingsVersion:
+                outcomes.append("stale")
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            for f in [executor.submit(write, i) for i in range(8)]:
+                f.result()
+        assert sorted(outcomes) == ["saved"] + ["stale"] * 7
+
+    def test_a_write_without_a_version_stays_unconditional(self, file_backed_config):
+        config_service, manager = file_backed_config
+        config_service.save_full_config({"a": 1})
+        config_service.save_full_config({"a": 2})
+        assert manager.to_dict() == {"a": 2}
 
 
 class TestExistingLockVerification:

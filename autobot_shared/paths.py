@@ -195,6 +195,18 @@ def _root_or(resolve: Callable[[], Path], fallback_root: Path | None) -> Path:
         return fallback_root
 
 
+def backend_templates_dir(fallback_root: Path | None = None) -> Path:
+    """Where the backend's tracked template files live: ``<root>/autobot-backend/resources/templates`` (#18290).
+
+    Derived from :func:`project_root` so a checkout and an install both resolve it, not by counting
+    ``parent`` hops from a caller's file. *fallback_root* names the root for an import-time caller
+    that must not raise when none is determinable.
+    """
+    # The component directory is named inline, not as a module constant: a constant naming a tree makes every guard
+    # that merely imports this module read as touching the backend (guard_subjects follows module constants, #22805).
+    return _root_or(project_root, fallback_root) / "autobot-backend" / "resources" / "templates"
+
+
 def install_base_dir(when_undeterminable: str | None = None) -> Path:
     """This process's install base: ``AUTOBOT_BASE_DIR``, else :func:`project_root` (#18094).
 
@@ -216,11 +228,6 @@ def install_base_dir(when_undeterminable: str | None = None) -> Path:
         if when_undeterminable is None:
             raise
         return Path(when_undeterminable)
-
-
-def chromadb_data_dir() -> Path:
-    """The local ChromaDB store, ``<project root>/data/chromadb``: the one spelling of that directory (#18143)."""
-    return project_root() / "data" / "chromadb"
 
 
 def resolve_project_root(start: Path) -> Path:
@@ -391,6 +398,34 @@ def strict_git_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     SSH agent auth is unaffected -- ``SSH_AUTH_SOCK`` is not a ``GIT_`` name.
     """
     return {key: value for key, value in scrubbed_git_env(env).items() if not key.startswith("GIT_")}
+
+
+def hardened_clone_args() -> list[str]:
+    """Git arguments (after ``git``) for cloning an UNTRUSTED repository (#19080).
+
+    Ends at the ``clone`` options; the caller appends ``--branch``, ``--``,
+    the URL and the destination. Submodule recursion is switched off with
+    ``--no-recurse-submodules``: ``--recurse-submodules=<x>`` takes a PATHSPEC,
+    so ``=no`` would populate a submodule at the path ``no``. Local and ``ext``
+    transports are refused, and the clone cannot run hooks or an fsmonitor.
+    One home for these flags: plugin installs and both skill importers use it.
+    """
+    return [
+        "-c",
+        "protocol.file.allow=never",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "clone",
+        "--depth=1",
+        "--no-tags",
+        "--no-recurse-submodules",
+    ]
 
 
 def git_repo_root(start: Path | str | None = None) -> Path:

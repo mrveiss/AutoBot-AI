@@ -23,12 +23,10 @@ from api.schemas_workflows import (
     WorkflowExecutionRequest,
     WorkflowExecutionResponse,
     WorkflowListResponse,
-    WorkflowPendingApprovalsResponse,
     WorkflowStatusResponse,
 )
 from api.workflow_complex import _execute_complex_workflow
 from api.workflow_librarian_step import _handle_librarian_step
-from api.workflow_state import get_workflow_state_machine
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -305,26 +303,15 @@ def _convert_preview_to_steps(workflow_preview: list) -> list:
 active_workflows: Dict[str, Metadata] = {}
 pending_approvals: Dict[str, asyncio.Future] = {}
 
+
+def _approval_key(workflow_id: str, step_id: str) -> str:
+    """The one spelling of a pending-approval key; cancel matches these exactly ("wf-1" must not hit "wf-10")."""
+    return f"{workflow_id}_{step_id}"
+
+
 # Locks for thread-safe access to workflow state
 _workflows_lock = asyncio.Lock()
 _approvals_lock = asyncio.Lock()
-
-
-def _workflow_state_to_summary(state) -> Dict:
-    """Convert a WorkflowState to the API summary format (#1380)."""
-    meta = state.metadata or {}
-    total = len(state.steps_completed) + len(state.steps_remaining)
-    return {
-        "workflow_id": state.workflow_id,
-        "user_message": state.goal,
-        "classification": meta.get("classification", "unknown"),
-        "total_steps": total,
-        "current_step": state.current_step,
-        "status": state.current_step,
-        "created_at": state.created_at,
-        "estimated_duration": meta.get("estimated_duration", "unknown"),
-        "agents_involved": meta.get("agents_involved", []),
-    }
 
 
 def _legacy_workflow_to_summary(workflow_id: str, workflow_data: Dict) -> Dict:
@@ -351,30 +338,12 @@ def _legacy_workflow_to_summary(workflow_id: str, workflow_data: Dict) -> Dict:
 async def list_active_workflows(admin_check: bool = Depends(check_admin_permission)):
     """List all active workflows with their current status.
 
-    Queries Redis-persisted workflows first, then merges legacy
-    in-memory workflows.  Redis takes precedence (#1380).
+    The in-memory workflows /execute runs. The Redis state machine this also read (#1380) had no
+    production writer and was retired with it (#23002); workflow_automation is the one state model.
 
     Issue #744: Requires admin authentication."""
-    summaries_by_id: Dict[str, Dict] = {}
-
-    # 1. Try Redis-persisted workflows (takes precedence)
-    try:
-        sm = get_workflow_state_machine()
-        for state in await sm.list_active():
-            summaries_by_id[state.workflow_id] = _workflow_state_to_summary(state)
-    except Exception:
-        logger.warning(
-            "Redis workflow query failed, using in-memory only",
-            exc_info=True,
-        )
-
-    # 2. Merge legacy in-memory workflows (Redis wins on conflict)
     async with _workflows_lock:
-        for wf_id, wf_data in active_workflows.items():
-            if wf_id not in summaries_by_id:
-                summaries_by_id[wf_id] = _legacy_workflow_to_summary(wf_id, wf_data)
-
-    workflows_list = list(summaries_by_id.values())
+        workflows_list = [_legacy_workflow_to_summary(wf_id, wf) for wf_id, wf in active_workflows.items()]
     return {
         "success": True,
         "active_workflows": len(workflows_list),
@@ -497,10 +466,7 @@ async def approve_workflow_step(
         if workflow_id not in active_workflows:
             raise HTTPException(status_code=404, detail=ERR_WORKFLOW_NOT_FOUND)
 
-    approval_key = f"{workflow_id}_{approval.step_id}"
-
-    # Resolve the pending future (Issue #1088: extracted helper)
-    await _resolve_approval_future(approval_key, approval)
+    await _resolve_approval_future(_approval_key(workflow_id, approval.step_id), approval)
 
     # Update step status and record metrics (Issue #1088: extracted helper)
     await _update_step_status_and_metrics(workflow_id, approval)
@@ -594,7 +560,7 @@ async def _wait_for_step_approval(workflow_id: str, workflow: dict, step: dict) 
     """
     from utils.async_cancellation import execute_with_cancellation
 
-    approval_key = f"{workflow_id}_{step['step_id']}"
+    approval_key = _approval_key(workflow_id, step["step_id"])
     approval_future = asyncio.Future()
 
     async with _approvals_lock:
@@ -930,14 +896,11 @@ async def cancel_workflow(workflow_id: str, admin_check: bool = Depends(check_ad
         workflow["status"] = "cancelled"
         workflow["cancelled_at"] = datetime.now(tz=timezone.utc).isoformat()
         user_message = workflow.get("user_message", "")
+        keys = {_approval_key(workflow_id, step["step_id"]) for step in workflow.get("steps", [])}
 
-    # Cancel any pending approvals (thread-safe)
     async with _approvals_lock:
-        for key in list(pending_approvals.keys()):
-            if key.startswith(workflow_id):
-                future = pending_approvals.pop(key)
-                if not future.done():
-                    future.cancel()
+        for key in keys & pending_approvals.keys():
+            pending_approvals.pop(key).cancel()  # a no-op on a done future
 
     await publish_event(
         f"workflow:{workflow_id}",
@@ -947,41 +910,3 @@ async def cancel_workflow(workflow_id: str, admin_check: bool = Depends(check_ad
     )
 
     return {"success": True, "message": "Workflow cancelled successfully"}
-
-
-@router.get(
-    "/workflow/{workflow_id}/pending_approvals",
-    response_model=WorkflowPendingApprovalsResponse,
-)
-@with_error_handling(
-    category=ErrorCategory.SERVER_ERROR,
-    operation="get_pending_approvals",
-    error_code_prefix="WORKFLOW",
-)
-async def get_pending_approvals(workflow_id: str, admin_check: bool = Depends(check_admin_permission)):
-    """Get pending approval requests for a workflow.
-
-    Issue #744: Requires admin authentication."""
-    if workflow_id not in active_workflows:
-        raise HTTPException(status_code=404, detail=ERR_WORKFLOW_NOT_FOUND)
-
-    workflow = active_workflows[workflow_id]
-    pending_steps = []
-
-    for step in workflow.get("steps", []):
-        if step["status"] == "waiting_approval":
-            pending_steps.append(
-                {
-                    "step_id": step["step_id"],
-                    "description": step["description"],
-                    "agent_type": step["agent_type"],
-                    "action": step["action"],
-                    "context": step.get("context", {}),
-                }
-            )
-
-    return {
-        "success": True,
-        "workflow_id": workflow_id,
-        "pending_approvals": pending_steps,
-    }

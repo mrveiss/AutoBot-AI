@@ -13,18 +13,21 @@ SSOT Migration (Issue #602):
 UPDATED: Now uses config_manager for consistent model selection
 """
 
-import fcntl
-from typing import Dict
+import copy
+from typing import Dict, Optional
 
 import yaml
 
+from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.settings_version import compute_settings_version, ensure_version_matches
 
 # SSOT Migration (Issue #602): Import SSOT config as primary source
 from autobot_shared.ssot_config import get_config as get_ssot_config
 
 # Legacy import for backward compatibility - these now read from SSOT
 from constants.network_constants import NetworkConstants
+from services.config_save_normalize import normalize_logging_for_save
 from services.config_write_lock import CONFIG_WRITE_LOCK, locked_config_write
 from type_defs.common import Metadata
 
@@ -117,7 +120,6 @@ class ConfigService:
             "chat_history_file": get("backend.chat_history_file", "data/chat_history.json"),
             "knowledge_base_db": get("backend.knowledge_base_db", "data/knowledge_base.db"),
             "reliability_stats_file": get("backend.reliability_stats_file", "data/reliability_stats.json"),
-            "audit_log_file": get("backend.audit_log_file", "data/audit.log"),
             "cors_origins": get("backend.cors_origins", []),
             "timeout": get("backend.timeout", 60),
             "max_retries": get("backend.max_retries", 3),
@@ -479,57 +481,39 @@ class ConfigService:
         config_data["backend"] = {**backend, "server_host": stored} if stored is not None else backend
 
     @staticmethod
+    def _ensure_current_version(expected_version: Optional[str], read_current) -> None:
+        """Refuse a write whose ``If-Match`` token is not the config's current version (#18493).
+
+        Called under the write lock, so no other writer in this process interleaves. The config is
+        re-read from disk first: another worker's save changed the file, not this process's cache.
+        """
+        if expected_version is None:
+            return
+        config_manager.reload()
+        ConfigService.clear_cache()
+        ensure_version_matches(expected_version, compute_settings_version(read_current()))
+
+    @staticmethod
     @locked_config_write
-    def save_full_config(config_data: Metadata) -> Dict[str, str]:
-        """Save complete application configuration to config.yaml and reload"""
+    def save_full_config(config_data: Metadata, expected_version: Optional[str] = None) -> Dict[str, str]:
+        """Save complete application configuration to config.yaml and reload.
+
+        ``expected_version`` is the ``If-Match`` token of the config the caller read; a stale one
+        raises ``StaleSettingsVersion`` and writes nothing (#18493).
+        """
         try:
-            # Create a copy of the config data to avoid modifying the original
-            filtered_config = config_data.copy()
-
-            # Remove prompts section - prompts are managed separately
-            # in prompts/ directory
-            if "prompts" in filtered_config:
-                logger.info("Removing prompts section from config - " "prompts are managed in prompts/ directory")
-                del filtered_config["prompts"]
-
-            ConfigService._keep_persisted_bind_host(filtered_config)
-
-            # Issue #594: Normalize logging field names from frontend to config format
-            if "logging" in filtered_config:
-                logging_cfg = filtered_config["logging"]
-                normalized_logging = {}
-                # Map frontend field names to config.yaml field names
-                field_mapping = {"level": "log_level", "file": "log_to_file"}
-                passthrough = {
-                    "console",
-                    "max_file_size",
-                    "log_requests",
-                    "log_sql",
-                    "log_file_path",
-                }
-                for key, value in logging_cfg.items():
-                    if key == "log_levels":
-                        continue  # Drop - generated at runtime
-                    elif key in field_mapping:
-                        normalized_logging[field_mapping[key]] = value
-                    elif key in passthrough or key not in field_mapping:
-                        normalized_logging[key] = value
-                filtered_config["logging"] = normalized_logging
-
-            # Save filtered configuration to config.yaml
-            ConfigService._save_config_to_file(filtered_config)
-
-            # Reload the global config manager to pick up changes
-            config_manager.reload()
-
-            # Clear cache to force fresh load on next access
+            with exclusive_file_lock(config_manager.base_config_file):
+                ConfigService._ensure_current_version(expected_version, ConfigService.get_full_config)
+                # Copy so the caller's dict is untouched; prompts are managed in prompts/, not here
+                filtered_config = {k: v for k, v in config_data.items() if k != "prompts"}
+                ConfigService._keep_persisted_bind_host(filtered_config)
+                if "logging" in filtered_config:  # Issue #594: frontend field names -> config format
+                    filtered_config["logging"] = normalize_logging_for_save(filtered_config["logging"])
+                ConfigService._save_config_to_file(filtered_config)
+            config_manager.reload()  # pick up the saved file
             ConfigService.clear_cache()
-
             logger.info("Full configuration saved and reloaded successfully (prompts excluded)")
-            return {
-                "status": "success",
-                "message": "Configuration saved and reloaded successfully",
-            }
+            return {"status": "success", "message": "Configuration saved and reloaded successfully"}
         except Exception as e:
             logger.error("Error saving full config: %s", str(e))
             raise
@@ -545,39 +529,29 @@ class ConfigService:
 
     @staticmethod
     @locked_config_write
-    def update_backend_settings(backend_settings: Metadata) -> Dict[str, str]:
-        """Update backend-specific settings in config.yaml"""
+    def update_backend_settings(backend_settings: Metadata, expected_version: Optional[str] = None) -> Dict[str, str]:
+        """Update backend-specific settings in config.yaml (stale ``expected_version`` writes nothing, #18493)"""
         try:
-            # Load current config
-            current_config = config_manager.to_dict()
-
-            # Update backend settings
-            current_config["backend"] = backend_settings
-
-            # Save updated config (the save path strips the prompts section)
-            ConfigService._save_config_to_file(current_config)
-
-            # Reload the global config manager
+            with exclusive_file_lock(config_manager.base_config_file):
+                ConfigService._ensure_current_version(expected_version, ConfigService.get_backend_settings)
+                current_config = config_manager.to_dict()
+                current_config["backend"] = backend_settings
+                ConfigService._save_config_to_file(current_config)  # the save path strips the prompts section
             config_manager.reload()
-
-            # Clear cache to force fresh load on next access
-            ConfigService.clear_cache()
-
+            ConfigService.clear_cache()  # force fresh load on next access
             logger.info("Updated backend settings in config.yaml")
-            return {
-                "status": "success",
-                "message": "Backend settings updated successfully",
-            }
+            return {"status": "success", "message": "Backend settings updated successfully"}
         except Exception as e:
             logger.error("Error updating backend settings: %s", str(e))
             raise
 
     @staticmethod
     def _save_config_to_file(config: Metadata) -> None:
-        """Save configuration to config.yaml file (thread-safe with file locking)"""
-        # SAFETY NET: Always filter out prompts before saving (prompts are managed separately)
-        import copy
+        """Save configuration to config.yaml: temp file, fsync, atomic replace, under the sidecar lock (#18482).
 
+        A reader in another process sees the old file or the new one, never a truncated one.
+        """
+        # SAFETY NET: Always filter out prompts before saving (prompts are managed separately)
         filtered_config = copy.deepcopy(config)
         if "prompts" in filtered_config:
             logger.info(
@@ -585,16 +559,7 @@ class ConfigService:
             )
             del filtered_config["prompts"]
 
-        # Use the same dynamic path resolution as the config manager
-        config_file_path = config_manager.base_config_file
-        config_file_path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Issue #481: Use thread lock + file lock for safe concurrent writes
-        with ConfigService._config_write_lock:
-            with open(config_file_path, "w", encoding="utf-8") as f:
-                fcntl.flock(f, fcntl.LOCK_EX)
-                try:
-                    yaml.dump(filtered_config, f, default_flow_style=False)
-                    f.flush()
-                finally:
-                    fcntl.flock(f, fcntl.LOCK_UN)
+        config_file_path = config_manager.base_config_file  # same dynamic path resolution as the config manager
+        # Issue #481: thread lock for in-process writers; the sidecar file lock for other processes
+        with ConfigService._config_write_lock, exclusive_file_lock(config_file_path):
+            write_atomically(config_file_path, yaml.dump(filtered_config, default_flow_style=False))

@@ -52,7 +52,8 @@ def _phase_0c_range_body() -> str:
     """The diff_range computation, lifted from the hook so the test runs the real thing."""
     text = _HOOK.read_text(encoding="utf-8")
     start = text.index("# Phase 0c (#5142)")
-    end = text.index('changed=$(git diff --name-only "$diff_range"', start)
+    # The changeset assignment, whatever git options precede `diff` (#19312 added -c core.quotepath=false).
+    end = text.index("changed=$(git ", start)
     return text[start:end]
 
 

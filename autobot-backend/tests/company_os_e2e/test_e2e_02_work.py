@@ -12,11 +12,10 @@ pytestmark = pytest.mark.e2e
 
 
 def _project(api, goal_id: str) -> str:
-    body = {"company_id": api.company_id}
-    portfolio = api.call("POST", api.company("/portfolios"), json={**body, "name": "Launch"})
-    program = api.call("POST", f"/portfolios/{portfolio['id']}/programs", json={**body, "name": "Launch program"})
+    portfolio = api.call("POST", api.company("/portfolios"), json={"name": "Launch"})
+    program = api.call("POST", f"/portfolios/{portfolio['id']}/programs", json={"name": "Launch program"})
     project = api.call(
-        "POST", f"/programs/{program['id']}/projects", json={**body, "name": "First release", "goal_id": goal_id}
+        "POST", f"/programs/{program['id']}/projects", json={"name": "First release", "goal_id": goal_id}
     )
     return project["id"]
 

@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Tuple
 
 from autobot_shared import env_utils
+from autobot_shared.ssot_ssh import effective_ssh_port
 from models.database import BackupStatus
 
 if TYPE_CHECKING:
@@ -129,7 +130,9 @@ async def _make_staging_dir(service: "BackupService", node: "Node") -> str:
     """A fresh ``mktemp -d`` directory (0700, the ssh user's) on the node: unpredictable, never pre-existing."""
     template = shlex.quote(f"{STAGING_PREFIX}XXXXXX")
     command = f"umask 077 && mktemp -d -p {shlex.quote(STAGING_DIR)} {template}"
-    cmd = service._build_ssh_command(node.ip_address, node.ssh_user or "autobot", node.ssh_port or 22, command)
+    cmd = service._build_ssh_command(
+        node.ip_address, node.ssh_user or "autobot", effective_ssh_port(node.ssh_port), command
+    )
     ok, out = await service._run_command(cmd, timeout=REMOVE_TIMEOUT_S)
     path = out.strip()
     if not ok or "\n" in path or not path.startswith(STAGING_DIR.rstrip("/") + "/"):
@@ -141,7 +144,10 @@ async def _remove_staged(service: "BackupService", node: "Node", staging_dir: st
     """Best-effort removal of the whole staging directory (a copy of the store must not linger)."""
     try:
         cmd = service._build_ssh_command(
-            node.ip_address, node.ssh_user or "autobot", node.ssh_port or 22, f"rm -rf -- {shlex.quote(staging_dir)}"
+            node.ip_address,
+            node.ssh_user or "autobot",
+            effective_ssh_port(node.ssh_port),
+            f"rm -rf -- {shlex.quote(staging_dir)}",
         )
         await service._run_command(cmd, timeout=REMOVE_TIMEOUT_S)
     except Exception as exc:
@@ -151,7 +157,9 @@ async def _remove_staged(service: "BackupService", node: "Node", staging_dir: st
 async def _remote_sha256(service: "BackupService", node: "Node", path: str) -> str | None:
     """sha256 of the staged snapshot as the node sees it."""
     command = f"sha256sum -- {shlex.quote(path)} | cut -d' ' -f1"
-    cmd = service._build_ssh_command(node.ip_address, node.ssh_user or "autobot", node.ssh_port or 22, command)
+    cmd = service._build_ssh_command(
+        node.ip_address, node.ssh_user or "autobot", effective_ssh_port(node.ssh_port), command
+    )
     ok, out = await service._run_command(cmd, timeout=CHECKSUM_TIMEOUT_S)
     digest = out.strip() if ok else ""
     return digest or None
@@ -179,7 +187,7 @@ def valid_service_user(name: str) -> bool:
 
 async def _fetch_verified(service: "BackupService", node: "Node", backup_id: str, remote: str) -> Tuple[Path, str]:
     """Copy the staged snapshot to SLM storage; return (path, sha256), raising on any mismatch."""
-    host, user, port = node.ip_address, node.ssh_user or "autobot", node.ssh_port or 22
+    host, user, port = node.ip_address, node.ssh_user or "autobot", effective_ssh_port(node.ssh_port)
     remote_sum = await _remote_sha256(service, node, remote)
     ok, path, _ = await _private_copy(service)._copy_backup_to_storage(
         host, user, port, remote, backup_id, suffix=STORED_SUFFIX
@@ -201,7 +209,7 @@ async def _snapshot(service: "BackupService", node: "Node", remote: str) -> None
     """Run the online-backup snapshot on the node, raising when it fails."""
     user = node.ssh_user or "autobot"
     cmd = service._build_ssh_command(
-        node.ip_address, user, node.ssh_port or 22, snapshot_command(user, remote_store_path(), remote)
+        node.ip_address, user, effective_ssh_port(node.ssh_port), snapshot_command(user, remote_store_path(), remote)
     )
     ok, out = await service._run_command(cmd, timeout=SNAPSHOT_TIMEOUT_S)
     if not ok:

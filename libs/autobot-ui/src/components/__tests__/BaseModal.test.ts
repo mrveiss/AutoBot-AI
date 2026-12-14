@@ -71,6 +71,13 @@ describe('BaseModal', () => {
     })
   })
 
+  describe('sheet', () => {
+    it('adds the bottom-sheet overlay modifier only when sheet is set', () => {
+      expect(mountModal().find('.aui-dialog-overlay-sheet').exists()).toBe(false)
+      expect(mountModal({ sheet: true }).find('.aui-dialog-overlay-sheet').exists()).toBe(true)
+    })
+  })
+
   describe('role', () => {
     it('is a dialog by default', async () => {
       // fails if the default of the `role` prop changes

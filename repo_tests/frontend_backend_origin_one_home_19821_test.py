@@ -6,9 +6,9 @@
 
 The root and frontend env templates used to disagree (http/8001 against https/8443),
 and call sites across the GUI read or rebuilt the backend origin themselves. The value
-lives in ``ssot-config.ts`` ``PORT_DEFAULTS`` (held to ``autobot_shared/ssot_config.py``
-by ``ssot-parity.spec.ts``), and the origin is decided by ``getBackendUrl()`` /
-``getBackendWsUrl()``. The templates must state the value, and nothing under
+lives in ``PORT_DEFAULTS`` (``ssot-config.ts`` spreads the generated ``SSOT_PORT_DEFAULTS``,
+held to ``autobot_shared/ssot_config.py`` by ``ssot-parity.spec.ts``), and the origin is decided by
+``getBackendUrl()`` / ``getBackendWsUrl()``. The templates must state the value, and nothing under
 ``autobot-frontend/src`` except ``ssot-config.ts`` may read the variables, fall back to a
 literal, or build an absolute ``host:port`` backend origin.
 """
@@ -26,6 +26,7 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = repo_root()
 _SSOT = "autobot-frontend/src/config/ssot-config.ts"
+_SSOT_PORTS = "autobot-frontend/src/types/_generated/ssotConstants.ts"  # #22750: PORT_DEFAULTS spreads it
 _TEMPLATES = (".env.example", "autobot-frontend/.env.example")
 _SRC = "autobot-frontend/src"
 _TEST_FILE = re.compile(r"(\.spec\.|\.test\.|/__tests__/|/test/)")
@@ -42,8 +43,9 @@ def _template_value(rel: str, name: str) -> str:
 
 
 def _ssot_backend_port() -> str:
-    match = re.search(r"^export const PORT_DEFAULTS = \{\s*\n\s*backend: (\d+),", _read(_SSOT), re.MULTILINE)
-    assert match, f"PORT_DEFAULTS.backend not found in {_SSOT}"
+    pattern = r"^export const SSOT_PORT_DEFAULTS = \{\s*\n\s*backend: (\d+),"
+    match = re.search(pattern, _read(_SSOT_PORTS), re.MULTILINE)
+    assert match, f"SSOT_PORT_DEFAULTS.backend not found in {_SSOT_PORTS}"
     return match.group(1)
 
 

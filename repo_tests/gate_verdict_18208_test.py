@@ -16,6 +16,7 @@ import re
 
 import pytest
 import yaml
+from ci_run_supersession import WORKFLOW_SUFFIXES
 from repo_tests._gate_verdict_driver import BASE, SCRIPT
 from repo_tests._gate_verdict_driver import run_verdict as _run
 from repo_tests._gate_verdict_driver import run_verdict_env
@@ -92,8 +93,41 @@ def test_an_unadmitted_pull_request_fails_whatever_the_other_inputs_say():
         assert rc == 1 and "not admitted to a CI slot" in out, (changes, applies, work_ok, draft, held, out)
 
 
+_VERDICT_GATES = {
+    "code-quality",
+    "python-suite",
+    "startup-import-smoke",
+    "unit-tests",
+    "smoke-test",
+    "api-wiring",
+    "migration-matrix",
+    "verify-generated-types",
+    "verify-precommit-config",
+}
+
+
+def test_no_gate_passes_a_tier_or_a_carried_run_to_the_verdict():
+    """Owner rule 2026-12-09: no pre-flight tier, and no CI on a push to main, so nothing is excused or carried."""
+    jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+    seen = set()
+    for name, job in jobs.items():
+        for step in job.get("steps", []):
+            if str(step.get("uses", "")).endswith("actions/gate-verdict"):
+                assert not {"preflight", "carried-run"} & set(step["with"]), name
+                seen.add(name)
+    assert seen == _VERDICT_GATES
+
+
+def test_the_verdict_script_reads_no_tier_and_no_carried_run():
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert "PREFLIGHT" not in text and "CARRIED" not in text
+
+
 def test_the_verdict_has_no_no_op_success_path():
-    """The old `noop` input made an un-admitted PR green on its first routine label, and masked a red on an admitted one."""
+    """The old `noop` input made an un-admitted PR green on its first routine label.
+
+    It also masked a red on an admitted one.
+    """
     assert "NOOP" not in SCRIPT.read_text(encoding="utf-8").upper().replace("NO-OP SUCCESS", "")
     rc, out = _run(GATE_NOOP="true", GATE_ADMITTED="false", GATE_WORK_OK="false")
     assert rc == 1 and "no-op" not in out, "a stale GATE_NOOP must not pass anything"
@@ -116,7 +150,7 @@ def test_draft_only_matters_on_pull_request():
 def test_a_skipped_or_failed_suite_that_applies_is_not_evidence(detail):
     """#18106: a draft-era replay once left python-suite `skipped` with zero shards run."""
     rc, out = _run(GATE_WORK_OK="false", GATE_WORK_DETAIL=detail)
-    assert rc == 1 and "did not pass" in out
+    assert rc == 1 and "upstream failed" in out
 
 
 def test_an_unset_admitted_is_not_admitted():
@@ -136,12 +170,27 @@ def test_a_missing_input_is_an_error_not_a_pass(missing):
 
 # --- ci.yml wiring of the gates (review of #19621) ---------------------------------------------
 _WORKFLOWS = repo_root() / ".github" / "workflows"
-_WORKFLOW_SUFFIXES = {".yml", ".yaml"}
 
 
 def _ci_job(name):
     jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
     return jobs[name]
+
+
+def test_the_failure_names_the_root_failing_jobs_only():
+    """#22910: a job cancelled or skipped because another failed is a consequence, so it is not named."""
+    detail = "short-check=success python-shard=failure run-x=skipped frontend-guards=cancelled evidence=failure"
+    rc, out = _run(GATE_WORK_OK="false", GATE_WORK_DETAIL=detail)
+    line = next(line for line in out.splitlines() if "upstream failed" in line)
+    assert rc == 1 and line.endswith("upstream failed: python-shard=failure evidence=failure"), line
+    assert "skipped" not in line and "cancelled" not in line and "short-check" not in line
+
+
+@pytest.mark.parametrize("detail", ["run-x=skipped run-y=cancelled", "", "short-check=success"])
+def test_with_no_root_failure_on_record_the_gate_still_fails_and_prints_the_whole_detail(detail):
+    rc, out = _run(GATE_WORK_OK="false", GATE_WORK_DETAIL=detail)
+    line = next(line for line in out.splitlines() if "upstream failed" in line)
+    assert rc == 1 and "no job reported a failure" in line and (detail or "no result recorded") in line
 
 
 def _step_with(job, action):
@@ -171,7 +220,7 @@ def test_types_gate_applies_and_fails_on_either_types_job():
 
 
 def _workflow_files(directory):
-    return [p for p in sorted(directory.iterdir()) if p.suffix in _WORKFLOW_SUFFIXES]
+    return [p for p in sorted(directory.iterdir()) if p.suffix in WORKFLOW_SUFFIXES]
 
 
 def _inherits(text):

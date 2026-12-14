@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # ONE home for the frontend toolchain setup (#22114): the Node major from the repo-root .nvmrc (#19328), the npm cache,
-# and the dependency install of each named package. Used by ci.yml (frontend-tests, frontend-related-specs) and
-# dispatch-preboard-guards.yml (own-specs); it used to be written inline in each. The caller checks the repository out first.
+# and the dependency install of each named package. Used by ci.yml (frontend-tests, frontend-related-specs); it
+# used to be written inline in each. The caller checks the repository out first.
 name: Set up the frontend toolchain
-description: setup-node on .nvmrc with the npm cache, then install each package's dependencies
+description: >-
+  setup-node on .nvmrc with the npm cache, install each package's dependencies,
+  and build autobot-slm-frontend's generated locales
 
 inputs:
   cache-dependency-path:
@@ -14,18 +16,22 @@ inputs:
   package-dirs:
     description: Whitespace-separated package directories to install in; empty installs nothing
     default: ''
-  allow-install-fallback:
-    description: "'true' runs `npm install` in a package that commits no package-lock.json; otherwise every install is `npm ci`"
-    default: 'false'
 
 runs:
   using: composite
   steps:
+    # #22924: a self-hosted runner downloads into the host's own npm cache (npm_config_cache), shared by every job
+    # there, so setup-node's Actions cache (an empty `cache` input turns it off) runs only on GitHub-hosted runners.
+    - name: Host npm cache (self-hosted)
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/ci/host_venv_cache.sh" npm-cache
+
     - name: Setup Node.js
       uses: actions/setup-node@v7
       with:
         node-version-file: .nvmrc
-        cache: 'npm'
+        cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
         cache-dependency-path: ${{ inputs.cache-dependency-path }}
 
     - name: Install frontend dependencies
@@ -36,7 +42,6 @@ runs:
         # CDN 504 must never red out a required check. Local dev `npm ci` is unaffected and still gets it.
         CYPRESS_INSTALL_BINARY: '0'
         PACKAGE_DIRS: ${{ inputs.package-dirs }}
-        ALLOW_FALLBACK: ${{ inputs.allow-install-fallback }}
       run: |
         # A package whose install fails does not stop the others: every failure is named, then the step fails (#21509).
         failed=""
@@ -44,7 +49,7 @@ runs:
           echo "::group::install $dir"
           (
             cd "$dir" || exit 1
-            if [ "$ALLOW_FALLBACK" = "true" ] && [ ! -f package-lock.json ]; then npm install || exit 1; else npm ci || exit 1; fi
+            npm ci || exit 1
           ) < /dev/null || { echo "::error::installing the dependencies of $dir failed"; failed="$failed $dir"; }
           echo "::endgroup::"
         done
@@ -52,3 +57,17 @@ runs:
           echo "::error::dependency install failed in:$failed"
           exit 1
         fi
+
+    # #22744: the SLM console's ten non-English locales are untracked build output, and `npx vitest` run directly
+    # (ci.yml related-specs) bypasses the npm pre-hooks that build them. The
+    # generator needs the Python in .python-version (autobot_shared.locale_tree), so it is set up here, once.
+    - name: Set up Python for the SLM locale generator
+      if: contains(inputs.package-dirs, 'autobot-slm-frontend')
+      uses: actions/setup-python@v7
+      with:
+        python-version-file: .python-version
+
+    - name: Generate the SLM locales
+      if: contains(inputs.package-dirs, 'autobot-slm-frontend')
+      shell: bash
+      run: npm run gen:locales --prefix autobot-slm-frontend

@@ -171,12 +171,11 @@ async function createProgram(): Promise<void> {
   creating.value = true
   createError.value = ''
   try {
-    // ProgramCreate: company_id (required) + name + optional description; the
+    // ProgramCreate: name + optional description; the
     // server derives the true tenant from the parent portfolio (#10261).
     const created = await api.post<ProgramResponse>(
       `/api/llc/portfolios/${portfolioId.value}/programs`,
       {
-        company_id: companyId.value,
         name,
         description: form.value.description.trim() || undefined,
       },

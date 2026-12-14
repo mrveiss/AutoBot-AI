@@ -15,6 +15,7 @@ import warnings
 
 import pytest
 
+from autobot_shared.plugin_sdk.plugin_manager import PluginManager
 from plugin_sdk.base import (
     BasePlugin,
     PluginLoadError,
@@ -24,7 +25,6 @@ from plugin_sdk.base import (
     RequiredEnvVar,
 )
 from plugin_sdk.hooks import HOOK_REGISTRY, Hook, HookRegistry, HookSignature, validate_hook_names
-from plugin_sdk.plugin_manager import PluginManager
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers

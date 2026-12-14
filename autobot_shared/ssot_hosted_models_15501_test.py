@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 import autobot_shared.ssot_hosted_models as hm
+from autobot_shared.ssot_claude_models import CLAUDE_BEDROCK_IDS, CLAUDE_HAIKU, CLAUDE_SONNET
 
 
 def test_every_provider_has_every_tier():
@@ -27,7 +28,7 @@ def test_every_provider_has_every_tier():
 def test_the_stale_defaults_are_gone():
     """Owner 2026-10-23: mirror the direct providers."""
     assert hm.hosted_default_model("openrouter") == "openai/gpt-4o-mini"
-    assert hm.hosted_default_model("bedrock") == hm.BEDROCK_CLAUDE_SONNET4
+    assert hm.hosted_default_model("bedrock") == CLAUDE_BEDROCK_IDS[CLAUDE_SONNET]
     flat = {m for models in hm.HOSTED_PROVIDER_DEFAULT_MODELS.values() for m in models.values()}
     assert not flat & {"gpt-3.5-turbo", "claude-3-5-sonnet"}
 
@@ -54,10 +55,10 @@ def test_an_unknown_provider_or_tier_raises():
         hm.hosted_default_model("openai", "huge")
 
 
-def test_bedrock_resolves_its_default_to_a_model_id():
-    from llm_shared.providers.bedrock import BEDROCK_MODELS
-
-    assert BEDROCK_MODELS[hm.BEDROCK_CLAUDE_SONNET4] == hm.BEDROCK_CLAUDE_SONNET4_ID
+def test_bedrock_defaults_are_real_ids_from_the_one_map():
+    """#22896: a real model ID per tier, from CLAUDE_BEDROCK_IDS, never a short alias."""
+    assert hm.hosted_default_model("bedrock") == CLAUDE_BEDROCK_IDS[CLAUDE_SONNET]
+    assert hm.hosted_default_model("bedrock", "light") == CLAUDE_BEDROCK_IDS[CLAUDE_HAIKU]
 
 
 def test_a_value_in_the_project_env_file_applies_without_load_dotenv(monkeypatch, tmp_path):

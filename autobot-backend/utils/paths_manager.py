@@ -179,26 +179,6 @@ class PathsManager:
             raise
 
     @staticmethod
-    def get_audit_log_path() -> Path:
-        """Get audit log path from backend configuration"""
-        try:
-            # Try to get from backend config first
-            backend_config = config_manager.get("backend", {})
-            audit_log_file = backend_config.get("audit_log_file")
-
-            if audit_log_file:
-                return Path(require_path_string(audit_log_file, context="backend.audit_log_file"))
-
-            # Fall back to paths configuration
-            return PathsManager.get_log_path("audit")
-        except Exception as e:
-            logger.error("Error getting audit log path: %s", str(e))
-            # #14113: absolute, not CWD-relative. This branch fires when config
-            # lookup itself failed, which is exactly when a silently CWD-relative
-            # audit log is least acceptable.
-            return ssot_config.path.logs_path / "audit.log"
-
-    @staticmethod
     def get_chat_data_dir() -> Path:
         """Get chat data directory from backend configuration"""
         try:

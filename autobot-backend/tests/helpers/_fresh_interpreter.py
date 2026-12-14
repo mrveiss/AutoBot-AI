@@ -31,12 +31,25 @@ _LEAK_SNIPPET = (
 )
 
 
+def interpreter_loader_env() -> dict[str, str]:
+    """The variables that let ``sys.executable`` find ITS OWN shared libpython (#22948).
+
+    A toolchain-provisioned interpreter (``actions/setup-python``) is linked with a RUNPATH to the
+    hosted runner's tool cache, which does not exist on a self-hosted host, so ``setup-python``
+    exports ``LD_LIBRARY_PATH`` instead. A child started with a scrubbed environment loses it and
+    the dynamic loader falls back to the system ``libpython`` of a different patch version: the
+    child runs, then segfaults (exit -11). A scrubbed child must keep this one variable.
+    """
+    value = os.environ.get("LD_LIBRARY_PATH")
+    return {"LD_LIBRARY_PATH": value} if value else {}
+
+
 def run_fresh(script: str, *, timeout: int = 120, inherit_env: bool = True) -> subprocess.CompletedProcess:
     """Run ``script`` via ``python -c`` in a new interpreter (no network, bounded).
 
-    ``inherit_env=False`` runs with ``PYTHONPATH`` as the only variable.
+    ``inherit_env=False`` runs with ``PYTHONPATH`` (plus the interpreter's loader path) as the only variables.
     """
-    env = dict(os.environ) if inherit_env else {}
+    env = dict(os.environ) if inherit_env else interpreter_loader_env()
     env["PYTHONPATH"] = f"{_REPO_ROOT}{os.pathsep}{_BACKEND_DIR}"
     return subprocess.run(
         [sys.executable, "-c", script],

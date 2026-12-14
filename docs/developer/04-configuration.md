@@ -41,7 +41,6 @@ backend:
   messages_dir: "data/messages"             # Message files directory
   knowledge_base_db: "data/knowledge_base.db"  # Knowledge base SQLite
   reliability_stats_file: "data/reliability_stats.json"  # Performance stats
-  audit_log_file: "data/audit.log"         # Security audit log
 
   # Request Handling Settings
   timeout: 60                               # Request timeout (seconds)
@@ -131,7 +130,6 @@ memory:
 security:
   enable_encryption: false                 # Enable data encryption
   session_timeout_minutes: 30             # User session timeout
-  audit_log_file: "data/audit.log"       # Audit log file path
 ```
 
 ### Logging Configuration
@@ -416,7 +414,6 @@ memory:
 
 security:
   enable_encryption: true
-  audit_log_file: "/var/log/autobot/audit.log"
 
 logging:
   log_level: "warning"

@@ -15,12 +15,12 @@ license = { text = "Apache-2.0" }
 # floor for the same package -- never below it -- and scripts/check_constraint_drift.py fails one that
 # drops below. No upper caps: an installer must stay free to take newer compatible releases.
 dependencies = [
-    "httpx>=0.28.1",
-    "pydantic>=2.14.3",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=9.2.0", "pytest-asyncio>=1.4.1"]
+dev = ["pytest>=9.2.0", "pytest-asyncio>=1.5.0"]
 
 [tool.setuptools.packages.find]
 where = ["."]

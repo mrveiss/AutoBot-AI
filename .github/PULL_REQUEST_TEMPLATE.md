@@ -21,8 +21,9 @@
 
 
 ## Issue Link
-<!-- Closes #N or related #N. One issue per closing keyword: `Closes #A, #B` closes only #A (#19521). -->
-Closes #
+<!-- Refs #N: link an issue with acceptance criteria with `Refs`, never Closes/Fixes/Resolves.
+     Closing is a separate step after each AC is ticked with evidence (docs/developer/OWNER_RULES.md row 35). -->
+Refs #
 
 ## Changelog fragment
 <!-- Carried here from the duplicate template removed in #14156. The release

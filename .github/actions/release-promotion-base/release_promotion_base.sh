@@ -12,6 +12,9 @@
 # FETCH ("true" fetches the merge base when the clone lacks it), GITHUB_OUTPUT.
 set -euo pipefail
 
+# shellcheck source=scripts/lib/retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/lib/retry.sh"   # retry_gh: one GitHub 502 must not fail the run (#22828)
+
 if [ "${IS_PR}" != "true" ] || [ "${BASE_REF}" != "${RELEASE_BRANCH}" ]; then
   echo "not a pull request into ${RELEASE_BRANCH}: the gates judge the PR's own range as before"
   {
@@ -22,7 +25,7 @@ if [ "${IS_PR}" != "true" ] || [ "${BASE_REF}" != "${RELEASE_BRANCH}" ]; then
 fi
 
 # Fail closed: a compare that cannot be read must never become "nothing new to judge".
-if ! compared="$(gh api "repos/${REPO}/compare/${INTEGRATION_BRANCH}...${HEAD_SHA}" \
+if ! compared="$(retry_gh api "repos/${REPO}/compare/${INTEGRATION_BRANCH}...${HEAD_SHA}" \
   --jq '[.merge_base_commit.sha, .ahead_by] | map(tostring) | join(" ")')"; then
   echo "::error::could not compare ${INTEGRATION_BRANCH}...${HEAD_SHA}; refusing to judge this release PR without its base (#19466)"
   exit 1

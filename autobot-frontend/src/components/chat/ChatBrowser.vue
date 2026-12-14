@@ -278,7 +278,7 @@ onUnmounted(async () => {
 <style scoped>
 @reference "../../assets/tailwind.css";
 .chat-browser-container {
-  @apply flex flex-col h-full bg-autobot-bg-card border border-autobot-border overflow-hidden rounded-lg;
+  @apply flex flex-col h-full bg-autobot-bg-elevated border border-autobot-border overflow-hidden rounded-lg;
 }
 
 .browser-header {

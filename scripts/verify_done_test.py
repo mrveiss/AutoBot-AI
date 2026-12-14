@@ -137,7 +137,6 @@ def add_worktree(repo: Path, name: str, commits: list[tuple[str, str]]) -> Path:
     return wt
 
 
-@pytest.mark.skipif(not SCRIPT.exists(), reason="verify-done.sh not present")
 class TestNeverDeletesUnlandedWork:
     def test_unresolvable_base_fails_and_names_nothing_landed(self, repo: Path) -> None:
         """Trigger (a): a typo'd base made EVERY worktree look landed."""
@@ -335,7 +334,6 @@ class TestNeverDeletesUnlandedWork:
         assert res.returncode == 0
 
 
-@pytest.mark.skipif(not SCRIPT.exists(), reason="verify-done.sh not present")
 class TestDeletePath:
     """The delete instruction itself — previously unreachable by any test.
 
@@ -486,7 +484,6 @@ class TestDeletePath:
         assert (wt / "unlanded.txt").exists()
 
 
-@pytest.mark.skipif(not SCRIPT.exists(), reason="verify-done.sh not present")
 class TestFailsRatherThanGuesses:
     def test_exit_code_is_nonzero_when_anything_is_unverifiable(self, repo: Path) -> None:
         res = run(repo, "--base", "definitely-not-a-ref")
@@ -497,7 +494,6 @@ class TestFailsRatherThanGuesses:
         assert res.returncode == 0, res.stdout
 
 
-@pytest.mark.skipif(not SCRIPT.exists(), reason="verify-done.sh not present")
 class TestReportsWhatGitCannotSee:
     """Round 7: `git status` is SPECIFIED to ignore assume-unchanged /
     skip-worktree entries, and `git worktree remove` uses the same blind check.
@@ -531,7 +527,6 @@ class TestReportsWhatGitCannotSee:
         assert "operator decision" in res.stdout
 
 
-@pytest.mark.skipif(not SCRIPT.exists(), reason="verify-done.sh not present")
 def test_outside_a_work_tree_is_fatal_not_audited(tmp_path: Path) -> None:
     """#17410: `cd "$(git_repo_root)" || exit 2` never fired outside a repo.
 

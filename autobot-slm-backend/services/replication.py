@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, effective_ssh_port
 from config import settings
 from models.database import Node, Replication, ReplicationStatus
 from services.ansible_utils import run_single_host_playbook
@@ -97,7 +98,7 @@ class ReplicationService:
             sync_info = await self._get_replication_info(
                 target_node.ip_address,
                 target_node.ssh_user or "autobot",
-                target_node.ssh_port or 22,
+                effective_ssh_port(target_node.ssh_port),
                 redis_password,
             )
 
@@ -172,7 +173,7 @@ class ReplicationService:
         success = await self._run_ansible_replication(
             target_node.ip_address,
             target_node.ssh_user or "autobot",
-            target_node.ssh_port or 22,
+            effective_ssh_port(target_node.ssh_port),
             source_node.ip_address,
             redis_password,
         )
@@ -185,7 +186,7 @@ class ReplicationService:
         sync_success = await self._wait_for_sync(
             target_node.ip_address,
             target_node.ssh_user or "autobot",
-            target_node.ssh_port or 22,
+            effective_ssh_port(target_node.ssh_port),
             redis_password,
         )
 
@@ -225,7 +226,7 @@ class ReplicationService:
         source_ip: str,
         target_ip: str,
         ssh_user: str = "autobot",
-        ssh_port: int = 22,
+        ssh_port: int = DEFAULT_SSH_PORT,
         redis_password: str = "",
     ) -> Dict:
         """Verify data sync between source and target using keyspace analysis.
@@ -303,7 +304,7 @@ class ReplicationService:
             success = await self._run_ansible_promotion(
                 target_node.ip_address,
                 target_node.ssh_user or "autobot",
-                target_node.ssh_port or 22,
+                effective_ssh_port(target_node.ssh_port),
             )
 
             if not success:
@@ -369,7 +370,7 @@ class ReplicationService:
             repl_info = await self._get_replication_info(
                 target_node.ip_address,
                 target_node.ssh_user or "autobot",
-                target_node.ssh_port or 22,
+                effective_ssh_port(target_node.ssh_port),
                 redis_password,
             )
 

@@ -1,0 +1,10 @@
+Third-party source, vendored unmodified except two files, per the repo's no-hardcode and no-committed-secret rules:
+- api.ts: base URL read from env (CONTEXT7_API_BASE_URL).
+- encryption.ts: key read from env with no default, supplied via the secrets manager.
+
+Files: api.ts, encryption.ts, types.ts, utils.ts
+Origin: the upstream project's repository (see "repository" in ../../package.json), commit
+29628d68e64d0146687f7ea92df4879a4fb3e581, the commit the former git submodule pinned.
+Copyright (c) 2021 Upstash, Inc.
+License: MIT, full text in ../../LICENSE. The copyright notice and permission notice
+apply to these files.

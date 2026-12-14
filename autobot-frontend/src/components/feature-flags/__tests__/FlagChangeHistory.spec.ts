@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import FlagChangeHistory from '../FlagChangeHistory.vue'
 import { renderComponent } from '@/test/utils/test-utils'
-import type { EnforcementMode } from '@/utils/FeatureFlagsApiClient'
+import type { EnforcementMode } from '@/types/featureFlags'
 
 interface HistoryEntry {
   timestamp: string

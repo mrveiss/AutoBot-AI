@@ -393,6 +393,53 @@ async def test_summarize_endpoint_uses_the_shared_summariser():
     assert resp.data["summary_token_count"] == 321  # the provider usage, not an estimate
 
 
+async def _post_summarize(gateway, model="llama3.2:3b"):
+    """Drive the /chat/summarize handler with only the LLM gateway (the provider seam) mocked (#19290)."""
+    from api import chat as chat_api
+
+    history = MagicMock()
+    history.get_messages = AsyncMock(return_value=[{"message_id": "a", "role": "user", "content": "hi"}])
+    body = SimpleNamespace(session_id="s", message_ids=["a"], target_length=None)
+    cfg = MagicMock()
+    cfg.get_selected_model.return_value = model
+    with (
+        patch("services.llm_service.get_llm_service", return_value=gateway),
+        patch.object(chat_api, "validate_chat_ownership", AsyncMock()),
+        patch.object(chat_api, "get_chat_history_manager", return_value=history),
+        patch.object(chat_api, "provide_config_manager", return_value=cfg),
+    ):
+        fn = getattr(chat_api.summarize_conversation, "__wrapped__", chat_api.summarize_conversation)
+        return await fn(body, MagicMock(), {"user_id": "u"})
+
+
+@pytest.mark.asyncio
+async def test_summarize_endpoint_works_on_a_local_only_configuration():
+    """AC3 (#19290): a local model name reaches the provider seam as-is; the real summariser answers 200."""
+    gateway = MagicMock()
+    gateway.chat = AsyncMock(return_value=SimpleNamespace(content="LOCAL-SUMMARY", error=None, usage=None))
+    resp = await _post_summarize(gateway, "llama3.2:3b")
+    assert resp.data["summary"] == "LOCAL-SUMMARY"
+    assert gateway.chat.await_count == 1
+    kwargs = gateway.chat.await_args.kwargs
+    assert kwargs["model_name"] == "llama3.2:3b"  # the configured local model, no hosted default
+    assert "provider_name" not in kwargs  # no vendor pinned by the summariser
+
+
+@pytest.mark.asyncio
+async def test_summarize_endpoint_answers_500_when_the_local_provider_fails():
+    """Contrast: a provider that raises (or reports an error) maps to HTTP 500 (api/chat.py except-branch)."""
+    from fastapi import HTTPException
+
+    raising = MagicMock()
+    raising.chat = AsyncMock(side_effect=RuntimeError("local provider down"))
+    erroring = MagicMock()
+    erroring.chat = AsyncMock(return_value=SimpleNamespace(content="", error="no provider", usage=None))
+    for gateway in (raising, erroring):
+        with pytest.raises(HTTPException) as exc:
+            await _post_summarize(gateway)
+        assert exc.value.status_code == 500
+
+
 def _is_folded_once(stub):
     return sum(c["n"] for c in stub.calls) // 2
 

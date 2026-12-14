@@ -90,3 +90,29 @@ async def test_a_user_with_no_company_gets_line_two_for_a_voice_tool_call():
         )
     transport.assert_not_awaited()
     assert "requires approval" in held.content and "verified company or user" in forged.content
+
+
+@pytest.mark.asyncio
+async def test_a_voice_hold_files_no_queue_card_and_states_the_call_did_not_run():
+    """#23111: a voice session cannot answer an approval card, so a held call is a stated not-run result."""
+    from services.realtime_mcp_bridge import VOICE_NOT_RUN_NEEDS_APPROVAL
+
+    filed = AsyncMock(return_value=type("A", (), {"id": uuid.uuid4()})())
+    bridge = _bridge()
+    transport = AsyncMock(return_value="sent")
+    a, b, _, d, e = _world({"crm:send": AiLine.DRAFT_THEN_SEND})
+    with (
+        a,
+        b,
+        patch.object(enforcement, "_file_hold", filed),
+        d,
+        e,
+        patch.object(RealtimeMCPBridge, "_call_inprocess", transport),
+    ):
+        held = await bridge.call_tool("crm", {"action": "send"}, user_id="u", company_id=COMPANY)
+
+    filed.assert_not_awaited()
+    transport.assert_not_awaited()
+    assert (
+        held.is_error is True and "requires approval" in held.content and VOICE_NOT_RUN_NEEDS_APPROVAL in held.content
+    )

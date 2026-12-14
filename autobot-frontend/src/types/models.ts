@@ -45,7 +45,6 @@ export interface BackendSettings {
   chat_history_file: string
   knowledge_base_db: string
   reliability_stats_file: string
-  audit_log_file: string
   cors_origins: string[]
   timeout: number
   max_retries: number

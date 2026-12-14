@@ -54,7 +54,6 @@ HISTORICAL_SETTINGS = {
     "backend.reload",
     "backend.log_level",
     "security.enable_auth",
-    "security.audit_log_file",
     "security.allowed_users",
     "security.roles",
     "diagnostics.enabled",

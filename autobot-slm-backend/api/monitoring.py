@@ -26,6 +26,7 @@ from typing_extensions import Annotated
 from api.nodes_execution import _is_local_ip, _require_online_node, _run_command, _run_via_ssh
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.secret_redaction import redact_text
+from autobot_shared.ssot_ssh import effective_ssh_port
 from config import settings
 from models.database import (
     Deployment,
@@ -923,7 +924,7 @@ async def _tail_app_log_file(node: Node, filename: str) -> List[str]:
         exit_code, stdout, stderr = await _run_command(tokens, _APP_LOG_TAIL_TIMEOUT_SEC)
     else:
         ssh_user = node.ssh_user or "autobot"
-        ssh_port = int(node.ssh_port or 22)
+        ssh_port = effective_ssh_port(node.ssh_port)
         exit_code, stdout, stderr = await _run_via_ssh(
             node.ip_address, ssh_user, ssh_port, tokens, _APP_LOG_TAIL_TIMEOUT_SEC
         )

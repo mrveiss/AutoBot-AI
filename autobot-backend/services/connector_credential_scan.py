@@ -15,13 +15,14 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from redis.exceptions import WatchError
 
 from api._connector_keys import _REDIS_KEY_PREFIX, is_config_key
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.secret_redaction import MatchPolicy, is_credential_field
 from autobot_shared.security.constant_time import secure_compare
 from knowledge.connectors.credential_store import get_credential_store
 from knowledge.connectors.registry import ConnectorRegistry
@@ -65,6 +66,30 @@ def sensitive_fields_for(connector_type: str) -> frozenset[str] | None:
         return None
     auth_cls = klass.auth_schema()
     return frozenset(getattr(auth_cls, "__sensitive_fields__", None) or ())
+
+
+def credential_matcher_for(connector_type: str) -> Callable[[Any], bool]:
+    """A predicate: does a config key of *connector_type* name a credential? (#22629)
+
+    Case-insensitive. True for a name in the auth schema's ``__sensitive_fields__`` or the class's
+    ``__legacy_credential_fields__`` (aliases old records still hold a credential under), whatever the vocabulary
+    says; or for a name the shared ``MatchPolicy.BROAD`` vocabulary catches (``autobot_shared.secret_redaction``)
+    that the class does not list in its ``__plain_config_fields__``. A nested or unschema'd config
+    (``external_adapter.source_config``) is caught by the vocabulary, not by a private list.
+    """
+    schema = sensitive_fields_for(connector_type) or frozenset()
+    klass = ConnectorRegistry.get_registered_class(connector_type)
+    plain = frozenset(name.lower() for name in getattr(klass, "__plain_config_fields__", ()))
+    legacy = frozenset(name.lower() for name in getattr(klass, "__legacy_credential_fields__", ()))
+    sensitive = frozenset(name.lower() for name in schema) | legacy
+
+    def matches(key: Any) -> bool:
+        if not isinstance(key, str):
+            return False
+        lowered = key.lower()
+        return lowered in sensitive or (lowered not in plain and is_credential_field(key, MatchPolicy.BROAD))
+
+    return matches
 
 
 def held_fields(record: dict[str, Any], sensitive: frozenset[str]) -> tuple[str, ...]:

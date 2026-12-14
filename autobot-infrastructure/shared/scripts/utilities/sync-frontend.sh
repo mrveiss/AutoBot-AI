@@ -18,6 +18,13 @@ source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
     return 1 2>/dev/null || exit 1
 }
 
+# #22744: the dev server's predev generates the untracked locales from inputs outside src/.
+# shellcheck source=scripts/lib/slm_locale_inputs.sh
+source "${PROJECT_ROOT}/scripts/lib/slm_locale_inputs.sh" || {
+    echo "FATAL: ${PROJECT_ROOT}/scripts/lib/slm_locale_inputs.sh could not be sourced (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
+
 # Configuration - Using SSOT env vars with fallbacks
 REMOTE_HOST="${AUTOBOT_FRONTEND_HOST:-localhost}"
 REMOTE_USER="${AUTOBOT_SSH_USER:-autobot}"
@@ -106,6 +113,27 @@ case "$SYNC_TARGET" in
         fi
         ;;
 esac
+
+# The package's own scripts/ (gen-locales.sh, the declaration) and package.json (the prebuild/predev hooks) sit beside
+# src/, so the remote needs them before it can generate the untracked locales.
+REMOTE_PKG="${REMOTE_DEST%/src}"
+rsync -avz --chmod=o-w --delete --exclude=.env -e "ssh -i $SSH_KEY" \
+    "$LOCAL_SRC/../scripts/" "$REMOTE_USER@$REMOTE_HOST:$REMOTE_PKG/scripts/"
+rsync -avz --chmod=o-w -e "ssh -i $SSH_KEY" \
+    "$LOCAL_SRC/../package.json" "$REMOTE_USER@$REMOTE_HOST:$REMOTE_PKG/package.json"
+
+# The generator and its translation source sit beside the package, not inside src/.
+if ! slm_locale_inputs_rsync "$PROJECT_ROOT" "$REMOTE_USER@$REMOTE_HOST:${REMOTE_DEST%/autobot-slm-frontend/src}/" \
+    "ssh -i $SSH_KEY" > /dev/null; then
+    log_error "Locale generator inputs sync failed"
+    exit 1
+fi
+
+log_info "Generating the untracked locales on the remote..."
+if ! ssh -i "$SSH_KEY" "$REMOTE_USER@$REMOTE_HOST" "cd $REMOTE_PKG && sh scripts/gen-locales.sh"; then
+    log_error "Locale generation failed on the remote"
+    exit 1
+fi
 
 log_info "Sync completed successfully! ✓"
 

@@ -64,7 +64,6 @@ class SlackIntegration(BaseIntegration):
         super().__init__(config)
         self.base_url = config.base_url or "https://slack.com/api"
         self._rate_limiter = _SLACK_RATE_LIMITER
-        self._token_key = config.token or "unauthenticated"
 
     async def test_connection(self) -> IntegrationHealth:
         """Test Slack connection by calling auth.test endpoint."""
@@ -73,8 +72,7 @@ class SlackIntegration(BaseIntegration):
             return self._create_health_response(IntegrationStatus.ERROR, 0, "Bot token not configured")
 
         url = f"{self.base_url}/auth.test"
-        headers = {"Authorization": f"Bearer {self.config.token}"}
-        result = await self._make_slack_request("POST", url, headers=headers)
+        result = await self._make_slack_request("POST", url)
 
         latency = (time.monotonic() - start_time) * 1000
         if result.get("ok"):
@@ -131,28 +129,25 @@ class SlackIntegration(BaseIntegration):
     async def _send_message(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Send message to Slack channel."""
         url = f"{self.base_url}/chat.postMessage"
-        headers = {"Authorization": f"Bearer {self.config.token}"}
         payload = {
             "channel": params["channel"],
             "text": params["text"],
         }
-        return await self._make_slack_request("POST", url, headers, payload)
+        return await self._make_slack_request("POST", url, data=payload)
 
     async def _list_channels(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """List all public channels."""
         url = f"{self.base_url}/conversations.list"
-        headers = {"Authorization": f"Bearer {self.config.token}"}
-        return await self._make_slack_request("GET", url, headers)
+        return await self._make_slack_request("GET", url)
 
     async def _get_channel_history(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Get message history from channel."""
         url = f"{self.base_url}/conversations.history"
-        headers = {"Authorization": f"Bearer {self.config.token}"}
         query_params = {
             "channel": params["channel"],
             "limit": params.get("limit", 100),
         }
-        return await self._make_slack_request("GET", url, headers, query_params)
+        return await self._make_slack_request("GET", url, data=query_params)
 
     async def _upload_file(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Upload file to Slack channel."""
@@ -243,11 +238,16 @@ class SlackIntegration(BaseIntegration):
         (Retry-After header) the limiter is updated and the request is
         retried once after the prescribed wait.  Never raises; returns
         ``{"ok": False, "error": "<reason>"}`` on failure.
+
+        One token per request (vault rotation): auth header and rate-limit bucket (#22628).
         """
+        token = self.config.token
+        token_key = token or "unauthenticated"
+        headers = {**(headers or {}), "Authorization": f"Bearer {token}"}
         # Acquire rate-limit slot via the shared Redis-backed limiter (Issue #6311).
         # Falls back to allow-all when Redis is unavailable.
         allowed = await _shared_rate_limiter.acquire(
-            self._token_key,
+            token_key,
             requests_per_minute=SLACK_REQUESTS_PER_MINUTE,
             requests_per_hour=SLACK_REQUESTS_PER_HOUR,
         )
@@ -264,7 +264,7 @@ class SlackIntegration(BaseIntegration):
                 result = await resp.json()
                 self._check_slack_response(url, resp.status, result)
                 if resp.status == 429:
-                    self._rate_limiter.apply_response_headers(self._token_key, dict(resp.headers))
+                    self._rate_limiter.apply_response_headers(token_key, dict(resp.headers))
                 return result
         except asyncio.TimeoutError:
             self.logger.warning("Slack request to %s timed out", url)

@@ -40,7 +40,7 @@ defineProps<{ loading?: boolean }>()
 }
 
 .overlay-indicator {
-  @apply absolute top-4 right-4 flex items-center gap-2 bg-autobot-bg-card px-3 py-1.5 rounded-full shadow-sm;
+  @apply absolute top-4 right-4 flex items-center gap-2 bg-autobot-bg-elevated px-3 py-1.5 rounded-full shadow-sm;
   opacity: 0.9;
 }
 

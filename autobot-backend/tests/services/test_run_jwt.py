@@ -113,6 +113,14 @@ class TestMintRunJwt:
         assert "jti" in claims
         assert "exp" in claims
 
+    def test_carries_no_user_claim(self, _no_audit):
+        """#20443: a run JWT is bound to the run and agent, never to a user, so a user's standing cannot void it."""
+        from autobot_shared.auth.jwt_core import decode_jwt
+
+        token = mint_run_jwt(_RUN_ID, _TASK_ID, _AGENT_ID, _TENANT_ID, _SCOPE)
+        claims = decode_jwt(token, _SECRET, audience="autobot:run-validator")
+        assert not {"sub", "user_id", "username"} & set(claims)
+
     def test_raises_on_unknown_scope(self, _no_audit):
         with pytest.raises(ValueError, match="Unknown scopes"):
             mint_run_jwt(_RUN_ID, _TASK_ID, _AGENT_ID, _TENANT_ID, ["mcp:knowledge", "bad:scope"])

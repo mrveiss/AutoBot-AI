@@ -1,7 +1,7 @@
 <!-- Issue #1359: i18n string extraction -->
 <script setup lang="ts">
 import { formatLocalTime, formatISOString } from '@/utils/formatHelpers'
-import { BaseButton } from '@autobot/ui'
+import { BaseButton, useToast } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -14,7 +14,6 @@ import { BaseButton } from '@autobot/ui'
 
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useToast } from '@/composables/useToast'
 import { useBrowserAutomation } from '@/composables/useBrowserAutomation'
 import { createLogger } from '@/utils/debugUtils'
 import Icon from '@/components/ui/Icon.vue'

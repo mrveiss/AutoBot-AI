@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import retain_until_done
+from autobot_shared.ssot_ssh import effective_ssh_port
 from autobot_shared.time_utils import utc_timestamp
 from config import settings
 from models.database import BlueGreenDeployment, BlueGreenStatus, Node, NodeStatus
@@ -323,7 +324,7 @@ class BlueGreenService:
                 success = await self._stop_service_via_ssh(
                     node.ip_address,
                     node.ssh_user or "autobot",
-                    node.ssh_port or 22,
+                    effective_ssh_port(node.ssh_port),
                     service,
                 )
                 if success:
@@ -333,7 +334,7 @@ class BlueGreenService:
         success = await self._execute_purge_playbook(
             node.ip_address,
             node.ssh_user or "autobot",
-            node.ssh_port or 22,
+            effective_ssh_port(node.ssh_port),
             roles,
         )
 
@@ -1076,7 +1077,7 @@ class BlueGreenService:
                 playbook_path,
                 node.ip_address,
                 node.ssh_user or "autobot",
-                node.ssh_port or 22,
+                effective_ssh_port(node.ssh_port),
                 extra_vars=(f"target_roles={shlex.quote(roles_str)}", f"target_host={node.ip_address}"),
                 timeout=600.0,
             )
@@ -1102,7 +1103,7 @@ class BlueGreenService:
                 await self._stop_service_via_ssh(
                     node.ip_address,
                     node.ssh_user or "autobot",
-                    node.ssh_port or 22,
+                    effective_ssh_port(node.ssh_port),
                     service,
                 )
 

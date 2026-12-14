@@ -41,6 +41,11 @@ const i18n = createI18n<[MessageSchema], string>({
   legacy: false,
   locale: localStorage.getItem('autobot-language') || detectBrowserLocale(),
   fallbackLocale: 'en',
+  // A non-English locale omits every string it does not translate (#22746), so falling back to
+  // English is the designed path, not a fault: warning on it would log once per such key. A key
+  // absent from en.json too is caught at build time by scripts/check-i18n-keys.mjs.
+  missingWarn: false,
+  fallbackWarn: false,
   // Start with no messages — the active locale and the 'en' fallback are
   // loaded (and awaited) by initI18n() before the app mounts (#12342).
   messages: {},

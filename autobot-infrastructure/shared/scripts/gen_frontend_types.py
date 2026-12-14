@@ -78,6 +78,9 @@ def _is_optional(annotation: object) -> bool:
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 OUTPUT_PATH = REPO_ROOT / "autobot-frontend" / "src" / "types" / "_generated" / "workflow.ts"
+# #22750: the constant mirrors are rendered from the checkout this script lives in, fixed at import.
+_CONSTANTS_SCRIPT = Path(__file__).resolve().parent / "gen_frontend_constants.py"
+_CONSTANTS_ROOT = REPO_ROOT
 
 
 # ---------------------------------------------------------------------------
@@ -479,6 +482,16 @@ def generate() -> str:
     return "\n".join(parts)
 
 
+def _constant_outputs() -> Dict[Path, str]:
+    """The files ``gen_frontend_constants.py`` emits (#22750), keyed by absolute path."""
+    module = _load_module_from_path(_CONSTANTS_SCRIPT, "gen_frontend_constants")
+    return {_CONSTANTS_ROOT / rel: text for rel, text in module.render_outputs(_CONSTANTS_ROOT).items()}
+
+
+def _drifted(outputs: Dict[Path, str]) -> List[Path]:
+    return [p for p, text in outputs.items() if (p.read_text(encoding="utf-8") if p.exists() else "") != text]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -488,23 +501,25 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    rendered = generate()
+    outputs = {OUTPUT_PATH: generate(), **_constant_outputs()}
 
     if args.check:
-        existing = OUTPUT_PATH.read_text(encoding="utf-8") if OUTPUT_PATH.exists() else ""
-        if rendered != existing:
+        stale = _drifted(outputs)
+        for path in stale:
             print(
-                f"DRIFT: {OUTPUT_PATH.relative_to(REPO_ROOT)} is out of date.\n"
+                f"DRIFT: {path.relative_to(REPO_ROOT)} is out of date.\n"
                 f"Run: python3 {Path(__file__).relative_to(REPO_ROOT)}",
                 file=sys.stderr,
             )
+        if stale:
             return 1
-        print("OK — generated TS matches committed file.")
+        print("OK — generated TS matches committed files.")
         return 0
 
-    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT_PATH.write_text(rendered, encoding="utf-8")
-    print(f"Wrote {OUTPUT_PATH.relative_to(REPO_ROOT)}")
+    for path, text in outputs.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        print(f"Wrote {path.relative_to(REPO_ROOT)}")
     return 0
 
 

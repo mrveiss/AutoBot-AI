@@ -250,7 +250,6 @@ def _get_simple_configs() -> Dict[str, Any]:
             "allowed_commands": [],
             "blocked_commands": ["rm -rf", "format", "delete"],
             "secrets_key": None,
-            "audit_log_file": "data/audit.log",
         },
         "ui": {
             "theme": "light",

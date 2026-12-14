@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.ssot_ssh import effective_ssh_port
 from models.database import Backup, BackupServiceType, BackupStatus, Node, Replication, ReplicationStatus
 from models.schemas import (
     ActionResponse,
@@ -419,7 +420,7 @@ async def _run_replication_verify(source_node, target_node) -> dict:
         source_node.ip_address,
         target_node.ip_address,
         source_node.ssh_user or "autobot",
-        source_node.ssh_port or 22,
+        effective_ssh_port(source_node.ssh_port),
         redis_password,
     )
 

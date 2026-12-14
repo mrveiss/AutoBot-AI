@@ -60,3 +60,52 @@ def test_both_hosts_pass_the_shared_dirs_resolvers_and_trust() -> None:
         passed = [getattr(arg.func, "id", "") for arg in call.args if isinstance(arg, ast.Call)]
         # The startup host also passes the enable gate (#17421); the shared three come first.
         assert passed[:3] == ["plugin_search_dirs", "plugin_credential_resolvers", "trusted_plugin_roots"], rel
+
+
+def test_core_names_come_from_the_shipped_manifest_and_fail_closed(tmp_path) -> None:
+    """#21962: a stray directory is not shipped core; a missing manifest names nothing."""
+    core = tmp_path / "plugins" / "core-plugins"
+    (core / "shipped").mkdir(parents=True)
+    (core / "stray").mkdir()
+    assert plugin_paths.shipped_core_names(core) == frozenset()
+    assert not plugin_paths.is_shipped_core(core / "shipped", plugin_paths.shipped_names_by_root([core]))
+    (tmp_path / "plugins" / plugin_paths.CORE_MANIFEST_NAME).write_text('["shipped"]', encoding="utf-8")
+    shipped = plugin_paths.shipped_names_by_root([core])
+    assert plugin_paths.is_shipped_core(core / "shipped", shipped)
+    assert not plugin_paths.is_shipped_core(core / "stray", shipped)
+    assert not plugin_paths.is_shipped_core(tmp_path / "elsewhere", shipped)
+
+
+def test_a_missing_manifest_warns_once_per_root_per_read(tmp_path, caplog) -> None:
+    """#21962: one warning per root however many plugins are checked, and the list is read once."""
+    core = tmp_path / "plugins" / "core-plugins"
+    core.mkdir(parents=True)
+    with caplog.at_level("WARNING", logger=plugin_paths.logger.name):
+        shipped = plugin_paths.shipped_names_by_root([core, core])
+        assert not any(plugin_paths.is_shipped_core(core / f"p{i}", shipped) for i in range(3))
+    assert len([r for r in caplog.records if "manifest" in r.getMessage()]) == 1
+
+
+def test_an_unreadable_checkout_core_dir_fails_closed(monkeypatch, caplog) -> None:
+    """#21962: an OSError listing the checkout core directory yields an empty set and a warning."""
+    root = plugin_paths.trusted_plugin_roots()[1]
+
+    def refuse(self):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    with caplog.at_level("WARNING", logger=plugin_paths.logger.name):
+        assert plugin_paths.shipped_core_names(root) == frozenset()
+    assert any("unreadable" in r.getMessage() for r in caplog.records)
+
+
+def test_the_checkout_core_root_is_its_own_list() -> None:
+    names = plugin_paths.shipped_core_names(plugin_paths.trusted_plugin_roots()[1])
+    assert _NAME in names
+
+
+def test_the_plugins_sync_writes_the_manifest_the_loader_reads() -> None:
+    sync = _BACKEND.parent / "autobot-slm-backend/ansible/roles/backend/tasks/plugins_sync.yml"
+    text = sync.read_text(encoding="utf-8")
+    assert f"/plugins/{plugin_paths.CORE_MANIFEST_NAME}" in text
+    assert "code_source_dir }}/plugins/core-plugins" in text, "the list is generated from the repo, not the target"

@@ -116,6 +116,10 @@ class Git:
         count = self.out("rev-list", "--count", f"origin/{branch}..origin/{base}")
         return int(count) if count and count.isdigit() else None
 
+    def contains(self, ancestor: str, tip: str) -> bool:
+        """Whether ``ancestor`` is in ``tip``'s history; an unknown commit answers False (#23045)."""
+        return self.out("merge-base", "--is-ancestor", ancestor, tip) is not None
+
     def checkout(self, branch: str) -> bool:
         return self._run(["checkout", "--quiet", "-B", WORK_BRANCH, f"origin/{branch}"])[0] == 0
 
@@ -191,6 +195,19 @@ class SyncApi:
     def open_pulls(self) -> List[Dict[str, Any]]:
         return self.paginate(f"/repos/{self.repo}/pulls?state=open&sort=created&direction=asc")
 
+    def ci_runs(self, head_sha: str) -> List[Dict[str, Any]]:
+        """ci.yml runs at exactly this head SHA (a run at an older head says nothing about this one)."""
+        workflow = f"/repos/{self.repo}/actions/workflows/{core.CI_WORKFLOW_FILE}"
+        path = f"{workflow}/runs?head_sha={head_sha}&per_page={PAGE_SIZE}"
+        body = self._expect((200,), "GET", path)
+        return body.get("workflow_runs", []) if isinstance(body, dict) else []
+
+    def stack_runs(self) -> List[Dict[str, Any]]:
+        """The newest dispatched ci.yml runs; the core keeps those on ``stack/*`` branches (#23045)."""
+        workflow = f"/repos/{self.repo}/actions/workflows/{core.CI_WORKFLOW_FILE}"
+        body = self._expect((200,), "GET", f"{workflow}/runs?event=workflow_dispatch&per_page={PAGE_SIZE}")
+        return body.get("workflow_runs", []) if isinstance(body, dict) else []
+
     def _expect(self, ok: Sequence[int], method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
         status, body = self.call(method, path, payload)
         if status not in ok:
@@ -209,7 +226,7 @@ class SyncApi:
     def upsert_comment(self, pr: int, marker: str, body: str) -> None:
         try:
             self._upsert(self.api.api_root, self.repo, pr, self.api.token, marker, body)
-        except (urllib.error.URLError, OSError, ValueError, KeyError) as exc:
+        except (urllib.error.URLError, OSError, ValueError, KeyError, load_upsert().UpsertApiError) as exc:
             raise SyncApiError(f"cannot upsert the sync comment on #{pr}: {exc}") from exc
 
     def add_label(self, pr: int, name: str) -> None:
@@ -231,6 +248,7 @@ class Syncer:
 
     def __init__(self, git: Git, gh: SyncApi, base: str = "main", dry_run: bool = False) -> None:
         self.git, self.gh, self.base, self.dry_run = git, gh, base, dry_run
+        self._stack_runs: Optional[List[Dict[str, Any]]] = None  # listed once per sync run, on first need
 
     def flag(self, target: core.SyncTarget, outcome: str, body: str) -> None:
         """One label and one marker-deduped comment; a PR-less branch is reported only."""
@@ -278,7 +296,19 @@ class Syncer:
         if behind == 0:
             self.clear(target)
             return core.CURRENT, "already up to date", local
+        held = self.held_by_ci(target.head_sha) if target.pr and target.head_sha else ""
+        if held:
+            return core.CI_HELD, f"{behind} behind, not synced: {held}", local
         return None, f"{behind} behind", local
+
+    def held_by_ci(self, head: str) -> str:
+        """A running or green ci.yml run at the head (#22884), else one in a stack that contains it (#23045)."""
+        held = core.ci_hold_reason(self.gh.ci_runs(head))
+        if held:
+            return held
+        if self._stack_runs is None:
+            self._stack_runs = self.gh.stack_runs()
+        return core.stack_hold_reason(self._stack_runs, lambda tip: self.git.contains(head, tip))
 
     def merge(self, target: core.SyncTarget, local: str) -> Tuple[str, str]:
         if not self.git.checkout(target.branch):
@@ -324,7 +354,7 @@ def _emit(text: str) -> None:
 
 def render_summary(results: Dict[str, List[str]], dry_run: bool) -> str:
     order = (core.SYNCED, core.CURRENT, core.CONFLICT, core.WORKFLOW, core.HEAD_MOVED, core.FORK)
-    order += (core.OTHER_BASE, core.NO_SLOT, core.NO_OPEN_PR, core.POLICY, core.UNREACHABLE, core.ERROR)
+    order += (core.OTHER_BASE, core.NO_SLOT, core.CI_HELD, core.NO_OPEN_PR, core.POLICY, core.UNREACHABLE, core.ERROR)
     lines = ["## Branch sync with main (#19548)", ""]
     if dry_run:
         lines += ["**Dry run: nothing was pushed, labelled or commented.**", ""]

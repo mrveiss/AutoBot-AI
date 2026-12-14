@@ -120,7 +120,7 @@ def files_mod():
 @pytest.mark.parametrize("root_path", ["/", "//", ""])
 def test_root_paths_resolve_to_sandbox_root(files_mod, root_path):
     """ "/" is how the UI addresses the root — it must not 400."""
-    assert files_mod.validate_and_resolve_path(root_path) == files_mod.SANDBOXED_ROOT
+    assert files_mod.validate_and_resolve_path(root_path) == files_mod.sandbox_root()
 
 
 @pytest.mark.parametrize(
@@ -138,4 +138,4 @@ def test_traversal_still_rejected(files_mod, evil):
 
 def test_normal_relative_path_still_resolves_under_root(files_mod):
     resolved = files_mod.validate_and_resolve_path("subdir/file.txt")
-    assert str(resolved).startswith(str(files_mod.SANDBOXED_ROOT))
+    assert str(resolved).startswith(str(files_mod.sandbox_root()))

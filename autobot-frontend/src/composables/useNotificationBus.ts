@@ -74,11 +74,11 @@
  */
 
 import { ref, type Ref } from 'vue'
-import { useToast, type ToastType } from '@/composables/useToast'
+import { useToast, type ToastType } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
 
-export type { ToastType } from '@/composables/useToast'
+export type { ToastType } from '@autobot/ui'
 
 const logger = createLogger('useNotificationBus')
 

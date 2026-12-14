@@ -58,6 +58,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import MissingDep as _MissingDep
 from autobot_shared.ssot_claude_models import CLAUDE_SONNET
 from autobot_shared.ssot_config import config
+from autobot_shared.subprocess_reap import kill_and_reap
 from services.execution.base_backend import (
     BackendType,
     ExecutionBackend,
@@ -237,18 +238,16 @@ class ClaudeCodeBackend(ExecutionBackend):
         self._mcp_host, self._mcp_port = mcp_host, mcp_port
         self._mcp_token = mcp_token or config.mcp_token
         self._use_sdk = use_sdk and _SDK_AVAILABLE
-        self._api_key: Optional[str] = None
 
     # ------------------------------------------------------------------
     # Provider availability
     # ------------------------------------------------------------------
 
     def _resolve_api_key(self) -> Optional[str]:
-        if not self._api_key:
-            from services.provider_key_vault import resolve_provider_key
+        """The vault's current ``ANTHROPIC_API_KEY`` on every call, so a rotation applies at once (#22628)."""
+        from services.vault_bound_key import resolve_vault_bound
 
-            self._api_key = resolve_provider_key("ANTHROPIC_API_KEY", config.anthropic_api_key) or None
-        return self._api_key
+        return resolve_vault_bound("ANTHROPIC_API_KEY", "anthropic_api_key") or None
 
     def _feature_flag_enabled(self) -> bool:
         return os.environ.get(_ENV_FLAG, "").lower() in ("1", "true", "yes")
@@ -382,6 +381,16 @@ class ClaudeCodeBackend(ExecutionBackend):
         cmd.append(task.code)  # prompt is the task code/description (positional only)
         return cmd
 
+    def _build_cli_env(self, task: ExecutionTask) -> dict[str, str]:
+        """Build the CLI environment: allowlisted task vars over the trusted parent env, credential pinned last."""
+        # Security: task-supplied env_vars are semi-untrusted. Start from the
+        # trusted parent env, then contribute ONLY allowlisted AUTOBOT_* task
+        # vars (hijack/credential vars rejected). Pin the credential last so it
+        # always wins over anything a task could set.
+        env = safe_task_env(os.environ, task.env_vars)
+        env["ANTHROPIC_API_KEY"] = self._resolve_api_key() or ""
+        return env
+
     async def _run_cli_with_config(
         self,
         task: ExecutionTask,
@@ -390,13 +399,7 @@ class ClaudeCodeBackend(ExecutionBackend):
     ) -> tuple[str, str, bool]:
         """Spawn and stream from the Claude CLI subprocess."""
         cmd = self._build_cli_command(task, cli, mcp_cfg_path)
-
-        # Security: task-supplied env_vars are semi-untrusted. Start from the
-        # trusted parent env, then contribute ONLY allowlisted AUTOBOT_* task
-        # vars (hijack/credential vars rejected). Pin the credential last so it
-        # always wins over anything a task could set.
-        env = safe_task_env(os.environ, task.env_vars)
-        env["ANTHROPIC_API_KEY"] = self._resolve_api_key() or ""
+        env = self._build_cli_env(task)
 
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -404,6 +407,7 @@ class ClaudeCodeBackend(ExecutionBackend):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
+                start_new_session=True,  # its own group, so a timeout kill reaches the CLI's tool children
             )
         except FileNotFoundError as exc:
             return "", f"Failed to start claude CLI: {exc}", False
@@ -419,7 +423,7 @@ class ClaudeCodeBackend(ExecutionBackend):
                 timeout=float(timeout),
             )
         except asyncio.TimeoutError:
-            proc.kill()
+            await kill_and_reap(proc, process_group=True, bounded=True)
             ok = False
             stderr_chunks.append(f"Timed out after {timeout}s")
         except Exception as exc:

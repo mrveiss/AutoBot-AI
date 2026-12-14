@@ -380,10 +380,10 @@ section_b:
         # writes <config_dir>/settings.json (config/sync_ops.py:77-92).
         # Round-trip through an isolated config_dir instead of an arbitrary
         # backup file path.
-        tmp_dir = tempfile.mkdtemp()
-        settings_file = os.path.join(tmp_dir, "settings.json")
-
-        try:
+        # TemporaryDirectory also removes the ``settings.json.lock`` sidecar that
+        # the config write pass leaves beside the file (#18482).
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            settings_file = os.path.join(tmp_dir, "settings.json")
             config_manager = ConfigManager(config_dir=tmp_dir)
 
             # Set some sensitive configuration
@@ -404,11 +404,6 @@ section_b:
             # Verify sensitive data was preserved
             assert backup_config_manager.get("sensitive.api_key") == "very_secret_key"
             assert backup_config_manager.get("sensitive.database_password") == "super_secret_db_pass"
-
-        finally:
-            if os.path.exists(settings_file):
-                os.unlink(settings_file)
-            os.rmdir(tmp_dir)
 
 
 class TestSecretsHandlingInConfig:

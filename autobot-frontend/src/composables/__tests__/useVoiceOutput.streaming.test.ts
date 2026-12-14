@@ -18,7 +18,8 @@ import { ref } from 'vue'
 
 const mockShowToast = vi.fn()
 
-vi.mock('@/composables/useToast', () => ({
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
   useToast: () => ({
     showToast: mockShowToast,
     toasts: { value: [] },
@@ -30,7 +31,7 @@ vi.mock('@/composables/useToast', () => ({
 vi.mock('@/composables/useVoiceProfiles', () => ({
   useVoiceProfiles: () => ({
     voices: ref([{ id: 'v1' }]),
-    fetchVoices: vi.fn(),
+    fetchVoices: vi.fn().mockResolvedValue({ ok: true }),
     effectiveVoiceId: ref('v1'),
   }),
 }))

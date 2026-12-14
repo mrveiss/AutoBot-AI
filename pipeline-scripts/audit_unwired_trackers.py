@@ -49,6 +49,7 @@ from audit_issue_lookup import (  # noqa: E402
     TrackerLookupError,
     already_filed,
     ambiguous_stem_keys,
+    create_issue_once,
     existing_audit_issue_keys,
     fetch_closed_tracker_set,
 )
@@ -493,9 +494,6 @@ P2 — closure-verification process gap, blocks credibility of "closed" tracker 
 def _issue_create_cmd(finding: Finding) -> list[str]:
     body = _issue_body_evidence(finding) + _issue_body_decision(finding)
     return [
-        "gh",
-        "issue",
-        "create",
         "--title",
         _issue_title(finding),
         "--label",
@@ -507,14 +505,11 @@ def _issue_create_cmd(finding: Finding) -> list[str]:
 
 def file_discovery_issue(finding: Finding) -> Optional[int]:
     try:
-        result = subprocess.run(_issue_create_cmd(finding), capture_output=True, text=True, timeout=60, check=True)
+        return create_issue_once(_issue_create_cmd(finding), _issue_title(finding))
     except subprocess.SubprocessError as e:
         # flood_exempt: one line per failed finding (up to --max-issues per run); the flood guard would drop the 6th+.
         logger.warning("failed to file issue for %s: %s", finding.file, e, extra={"flood_exempt": True})
         return None
-    # gh issue create prints the URL; extract the trailing issue number
-    m = re.search(r"/issues/(\d+)", result.stdout)
-    return int(m.group(1)) if m else None
 
 
 def _build_parser() -> argparse.ArgumentParser:

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_nested
 from services import config_rollback
 from services.config_revision_service import ConfigRevisionService
 from services.config_rollback import UnsupportedRollbackTarget, apply_snapshot, keep_live_secrets
@@ -203,3 +203,22 @@ async def test_row_before_after_come_from_the_locked_live_read(live):
     await svc.rollback_to_revision(uuid.uuid4(), "tester")
     assert created[0]["before_config"]["llm"]["model"] == "new"
     assert created[0]["after_config"]["llm"]["model"] == "old"
+
+
+_LIVE_SCRUBBABLE = {
+    "db_url": "postgres://svc:hunter2@db.internal:5432/app",  # pragma: allowlist secret
+    "note": "connect with admin:s3cr3tpw@host.internal for the job",  # pragma: allowlist secret
+}
+
+
+def test_keep_live_secrets_round_trips_scrubbed_reads_losslessly_18207():
+    shown = redact_nested(_LIVE_SCRUBBABLE)
+    assert shown != _LIVE_SCRUBBABLE  # the GET really scrubbed both strings
+    assert keep_live_secrets(shown, _LIVE_SCRUBBABLE) == _LIVE_SCRUBBABLE
+
+
+def test_keep_live_secrets_persists_a_real_url_edit_18207():
+    edited = dict(redact_nested(_LIVE_SCRUBBABLE), db_url="postgres://other.internal:5432/app")
+    restored = keep_live_secrets(edited, _LIVE_SCRUBBABLE)
+    assert restored["db_url"] == "postgres://other.internal:5432/app"
+    assert restored["note"] == _LIVE_SCRUBBABLE["note"]

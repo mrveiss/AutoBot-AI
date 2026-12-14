@@ -32,6 +32,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client as get_redis_manager
+from autobot_shared.runtime_data_paths import runtime_data_dir
 from autobot_shared.ssot_config import config
 from config import config_manager
 from constants.threshold_constants import TimingConstants
@@ -44,10 +45,8 @@ from conversation_file_schema_version import query_schema_version
 from conversation_file_upload_info import UploadInfo
 from utils.chat_utils import validate_chat_session_id
 
-# Module-level project root constant (Issue #380 - avoid repeated Path computation)
-# Use .parent (autobot-backend/) so paths work in both Docker (/app/autobot-backend/)
-# and bare-metal deployments.  .parent.parent was wrong in Docker — resolved to /app
-# instead of /app/autobot-backend/, causing schema/data lookups to miss. (#1861)
+# Module-level project root constant (Issue #380). Use .parent (autobot-backend/) so paths work in both Docker
+# (/app/autobot-backend/) and bare-metal; .parent.parent resolved to /app in Docker and missed lookups. (#1861)
 _PROJECT_ROOT = Path(__file__).parent
 
 logger = get_logger(__name__)
@@ -77,8 +76,9 @@ class ConversationFileManager(ConversationFileRouteApi):
     @staticmethod
     def _get_default_paths() -> tuple:
         """Get default storage directory and database path from environment or defaults."""
-        storage = Path(getattr(config, "storage_dir", None) or str(_PROJECT_ROOT / "data" / "conversation_files"))
-        db = Path(config.data_db or str(_PROJECT_ROOT / "data" / "conversation_files.db"))
+        data = runtime_data_dir(_PROJECT_ROOT / "data")
+        storage = Path(getattr(config, "storage_dir", None) or str(data / "conversation_files"))
+        db = Path(config.data_db or str(data / "conversation_files.db"))
         return storage, db
 
     def _init_redis_config(self, redis_host: str | None, redis_port: int | None) -> None:

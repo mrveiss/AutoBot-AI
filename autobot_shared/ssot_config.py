@@ -56,9 +56,9 @@ from autobot_shared.log_dir import LOGS_DIR_DEFAULT, resolve_logs_dir
 from autobot_shared.paths import install_base_dir, project_root
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.ssot_chat_graph_settings import ChatGraphSettings
-from autobot_shared.ssot_codebase_index import CodebaseIndexSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
+from autobot_shared.ssot_misc_settings import MiscSplitSettings
 from autobot_shared.ssot_reachable_host import HostOrDefault
 from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansible role mirrors
     NOVNC_PATH_DEFAULT,
@@ -70,7 +70,6 @@ from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansib
 )
 from autobot_shared.ssot_ssh import SSHIdentitySettings
 from autobot_shared.ssot_tls import TLSConfig, TLSMode
-from autobot_shared.ssot_tracing_settings import TracingSettings
 
 _Env = Annotated[str, BeforeValidator(_profile.env_field), Field(validation_alias=AliasChoices(*_profile.ENV_NAMES))]
 # Determine project root for .env file location.
@@ -80,13 +79,6 @@ _Env = Annotated[str, BeforeValidator(_profile.env_field), Field(validation_alia
 # Keeping one implementation is the point: the same defect was fixed in
 # isolation twice (#4945, #13092) and both times failed to propagate.
 PROJECT_ROOT = project_root()
-
-
-def default_audit_log_file() -> str:
-    """The ONE definition of the audit-log default (#14070): was ALSO spelled out
-    as ``security_layer._AUDIT_LOG_FILE_DEFAULT``, kept in step by an equality
-    test -- agreement today, not derivation. A function, so it stays lazy."""
-    return str(resolve_logs_dir() / "audit.log")  # #20894
 
 
 # Default model constants - single source of truth for fallback values (#2553)
@@ -1356,7 +1348,7 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
         return Path(self.management_ssh_key_path)
 
 
-class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
+class MiscConfig(RedactedSettings, MiscSplitSettings):
     """Miscellaneous/unmapped environment variables.
 
     This class collects all env vars not yet migrated to structured config sections.
@@ -1383,8 +1375,6 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     api_key: str = Field(default="", alias="API_KEY")
     # #11681: restore pre-#7437 default (1000) — 0 silently disabled the AST cache
     ast_cache_max_size: int = Field(default=1000, alias="AST_CACHE_MAX_SIZE")
-    # #14050 lazy, not a live-install literal frozen at import; #14070 via the module global.
-    audit_log_file: str = Field(default_factory=lambda: default_audit_log_file(), alias="AUTOBOT_AUDIT_LOG_FILE")
     # #11834: restore pre-#7437 autoresearch defaults — ""/0 defaults made
     # AutoResearchConfig() crash on int("")/float("") and silently zeroed
     # timeouts/thresholds (same class as #11681).
@@ -2016,11 +2006,11 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     transformers_offline: bool = Field(default=False, alias="TRANSFORMERS_OFFLINE")
     travis: str = Field(default="", alias="TRAVIS")
     urlvoid_api_key: str = Field(default="", alias="URLVOID_API_KEY")
-    urlvoid_rate_limit: int = Field(default=0, alias="URLVOID_RATE_LIMIT")
+    urlvoid_rate_limit: int = Field(default=10, alias="URLVOID_RATE_LIMIT")
     user: str = Field(default="", alias="USER")
     username: str = Field(default="", alias="USERNAME")
     virustotal_api_key: str = Field(default="", alias="VIRUSTOTAL_API_KEY")
-    virustotal_rate_limit: int = Field(default=0, alias="VIRUSTOTAL_RATE_LIMIT")
+    virustotal_rate_limit: int = Field(default=4, alias="VIRUSTOTAL_RATE_LIMIT")
     vertex_ai_location: str = Field(default="us-central1", alias="VERTEX_AI_LOCATION")
     vertex_ai_project: str = Field(default="", alias="VERTEX_AI_PROJECT")
     vertex_ai_service_account_json: str = Field(default="", alias="VERTEX_AI_SERVICE_ACCOUNT_JSON")
@@ -2044,7 +2034,7 @@ class FeatureConfig(RedactedSettings, CompanyOsFeatureFlags):
     unified_config: bool = Field(default=True, alias="AUTOBOT_USE_UNIFIED_CONFIG")
     semantic_chunking: bool = Field(default=True, alias="AUTOBOT_SEMANTIC_CHUNKING")
     debug_mode: bool = Field(default=False, alias="AUTOBOT_DEBUG_MODE")
-    hot_reload: bool = Field(default=True, alias="AUTOBOT_HOT_RELOAD")
+    hot_reload: bool = Field(default=False, alias="AUTOBOT_HOT_RELOAD")
 
     # #13625: permit connector egress to RFC-1918/ULA addresses, for deployments
     # whose Confluence/GitLab/Nextcloud instance is genuinely self-hosted on a

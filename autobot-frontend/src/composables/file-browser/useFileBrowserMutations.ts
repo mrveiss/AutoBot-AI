@@ -3,7 +3,7 @@
 // #22349: the Files tab's upload, delete, rename and create-folder actions, split out of useFileBrowserActions.
 import type { Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useToast } from '@/composables/useToast'
+import { useToast } from '@autobot/ui'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useAsyncHandler } from '@/composables/useErrorHandler'
 import type { FileBrowserItem } from '@/composables/file-browser/useFileBrowser'

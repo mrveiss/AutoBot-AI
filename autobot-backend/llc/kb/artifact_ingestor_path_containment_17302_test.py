@@ -51,6 +51,9 @@ def _plant(path: pathlib.Path, text: str) -> pathlib.Path:
     return path
 
 
+_COMPANY = str(uuid.uuid4())
+
+
 class _Product:
     """The two fields `_resolve_text` reads, and an id for the log line."""
 
@@ -58,6 +61,7 @@ class _Product:
         self.id = uuid.uuid4()
         self.content_text = None
         self.storage_path = storage_path
+        self.company_id = _COMPANY
 
 
 @pytest.fixture()
@@ -115,7 +119,7 @@ async def test_a_traversal_out_of_the_root_is_never_opened(
 @pytest.mark.asyncio
 async def test_an_in_root_product_still_ingests(llc_root: pathlib.Path) -> None:
     """The contrast, without which "refuses everything" passes every test above."""
-    product_file = _plant(llc_root / "tenant" / "artifact.md", "# real content\n")
+    product_file = _plant(llc_root / _COMPANY / "artifact.md", "# real content\n")
 
     text = await ArtifactIngestor()._resolve_text(_Product(str(product_file)))
 
@@ -132,7 +136,7 @@ async def test_a_row_stored_before_the_fix_still_ingests_when_it_is_in_root(
     written, so an existing in-root row is indistinguishable from a new one --
     which is the property that makes this safe to deploy without a migration.
     """
-    legacy = _plant(llc_root / "legacy-company" / "legacy-item" / "old.txt", "written before #17302\n")
+    legacy = _plant(llc_root / _COMPANY / "legacy-item" / "old.txt", "written before #17302\n")
 
     assert await ArtifactIngestor()._resolve_text(_Product(str(legacy))) == "written before #17302\n"
 
@@ -145,10 +149,10 @@ def test_the_returned_string_is_the_validated_one(llc_root: pathlib.Path) -> Non
     resolved path so the caller cannot reach for the raw one, and this asserts
     the redundant components are actually gone from what it hands back.
     """
-    target = _plant(llc_root / "sub" / "file.txt", "x\n")
-    noisy = str(llc_root / "sub" / "." / "file.txt")
+    target = _plant(llc_root / _COMPANY / "sub" / "file.txt", "x\n")
+    noisy = str(llc_root / _COMPANY / "sub" / "." / "file.txt")
 
-    contained = _contained_storage_path(noisy, "product-1")
+    contained = _contained_storage_path(noisy, "product-1", _COMPANY)
 
     assert contained == str(target.resolve())
     assert "/./" not in contained
@@ -164,7 +168,7 @@ def test_an_extension_check_is_not_a_containment_check(llc_root: pathlib.Path) -
 
     outsider = "/etc/anything.yaml"
     assert _is_text_path(outsider) is True, "premise: the allowlist admits it"
-    assert _contained_storage_path(outsider, "product-1") is None, "and containment refuses it"
+    assert _contained_storage_path(outsider, "product-1", _COMPANY) is None, "and containment refuses it"
 
 
 @pytest.mark.asyncio
@@ -181,8 +185,8 @@ async def test_the_path_opened_is_the_decoded_one_not_the_raw_string(llc_root: p
     house rule), so the validated path exists and the raw string does not. Open
     the wrong one and this returns None instead of the content.
     """
-    target = _plant(llc_root / "sub" / "file.txt", "real content\n")
-    encoded = str(llc_root / "%73ub" / "file.txt")
+    target = _plant(llc_root / _COMPANY / "sub" / "file.txt", "real content\n")
+    encoded = str(llc_root / _COMPANY / "%73ub" / "file.txt")
 
     assert not pathlib.Path(encoded).exists(), "premise: the raw string names nothing on disk"
 
@@ -240,3 +244,15 @@ def test_the_read_failure_log_literal_still_exists() -> None:
         "the read-failure log message was renamed; update the negative assertion in "
         "test_a_refusal_is_a_clean_skip_not_a_swallowed_exception to match, or it now asserts nothing"
     )
+
+
+@pytest.mark.asyncio
+async def test_another_companys_file_in_the_shared_root_is_never_opened(
+    llc_root: pathlib.Path, opened: List[str]
+) -> None:
+    """#17416: in-root but not in the product's own company tree. Both trees exist on disk."""
+    theirs = _plant(llc_root / str(uuid.uuid4()) / "item" / "secret.txt", "other company\n")
+    _plant(llc_root / _COMPANY / "item" / "mine.txt", "own company\n")
+
+    assert await ArtifactIngestor()._resolve_text(_Product(str(theirs))) is None
+    assert str(theirs) not in opened, "the other company's file was opened before being refused"

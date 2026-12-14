@@ -14,7 +14,7 @@ compile invocations, resolving one hop of `npm run <script>` indirection
 through the relevant `package.json` and, where a resolved command shells out
 to a repo-local `*.sh` file, reading that file too — because the duplicate
 compile in #14481 was one hop removed from the workflow YAML itself (behind
-`npm run check-ts-delta` -> `scripts/check-ts-delta.sh`), so a check that only
+`npm run check-ts-delta` -> `autobot-frontend/scripts/check-ts-delta.sh`), so a check that only
 looked at the workflow text would have missed it entirely, exactly as it did
 before this guard existed.
 

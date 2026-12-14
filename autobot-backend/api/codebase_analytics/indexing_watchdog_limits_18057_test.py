@@ -5,14 +5,15 @@
 """The indexing watchdog limits come from the environment and cannot crash the indexer (#18057)."""
 
 import json
-import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 from api.codebase_analytics.indexing_executor import _bounded_seconds
+from testkit.isolated_child import isolated_child_env
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = BACKEND_ROOT.parent
@@ -27,16 +28,17 @@ print(json.dumps([r._SUBPROCESS_HARD_TIMEOUT, r._SUBPROCESS_PROGRESS_TIMEOUT, r.
 
 def _limits_with_env(**env):
     """Import the watchdog in a fresh process, since the limits are read at import."""
-    result = subprocess.run(
-        [sys.executable, "-c", READ_WATCHDOG_LIMITS],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        cwd=BACKEND_ROOT,
-        env={**os.environ, "PYTHONPATH": f"{BACKEND_ROOT}{os.pathsep}{REPO_ROOT}", **env},
-        timeout=300,
-        check=False,
-    )
+    with tempfile.TemporaryDirectory() as scratch:
+        result = subprocess.run(
+            [sys.executable, "-c", READ_WATCHDOG_LIMITS],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=scratch,
+            env={**isolated_child_env(Path(scratch), [BACKEND_ROOT, REPO_ROOT]), **env},
+            timeout=300,
+            check=False,
+        )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
 

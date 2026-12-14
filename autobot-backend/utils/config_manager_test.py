@@ -30,6 +30,11 @@ from config.manager import ConfigManager as ConfigManager
 # config/defaults.py, config/loader.py.
 
 
+@pytest.fixture(autouse=True)
+def _default_redis_port(default_redis_port):
+    """These tests answer for the defaults: the shared fixture drops the runner's ephemeral port (#22975)."""
+
+
 class TestConfigManager:
     """Test centralized configuration manager"""
 
@@ -288,7 +293,6 @@ class TestConfigManager:
         assert isinstance(security["blocked_commands"], list)
         assert "rm -rf" in security["blocked_commands"]
         assert security["secrets_key"] is None
-        assert security["audit_log_file"] == "data/audit.log"
 
     def test_global_instance_functions(self):
         """Test global convenience functions.

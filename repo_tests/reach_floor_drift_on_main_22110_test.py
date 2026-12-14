@@ -6,8 +6,9 @@
 
 Two halves, one mechanism (the reach registry's own ``staleness`` rule, never a second one):
 
-* B -- main's own CI run enforces it. ``ci.yml`` enables the audit (``pipeline-scripts/reach_audit_scope.py``, shared with the
-  pre-board lane, #22147) on a push to main and on a merge group, so the merge that crossed the line is the one that goes red.
+* B -- the landing stack enforces it. ``ci.yml`` enables the audit (``pipeline-scripts/reach_audit_scope.py``, shared with
+  #22147) on a stack tip and on a merge group (a push to main starts no CI), so the merge that
+  crossed the line is the one whose stack goes red.
 * A -- ``repin-reach-floors.yml`` runs ``scripts/repin_reach_floors.py`` on main and opens, or
   updates, ONE pull request.
 
@@ -96,10 +97,12 @@ def test_the_entry_names_the_variable_the_reach_registry_reads() -> None:
         ("pull_request", "issue-1-feature", "refs/pull/1/merge", False),
         ("pull_request", "train-t1", "refs/pull/2/merge", True),
         ("merge_group", "", "refs/heads/gh-readonly-queue/main/pr-1", True),
-        ("push", "", "refs/heads/main", True),
+        ("push", "", "refs/heads/main", False),  # no CI on a push to main (owner rule 2026-12-09)
         ("push", "", "refs/heads/issue-1-feature", False),
         ("workflow_dispatch", "", "refs/heads/issue-1-feature", False),
         ("workflow_dispatch", "", "refs/heads/train-t1", True),
+        ("workflow_dispatch", "", "refs/heads/stack/20261207T1200", True),  # #22843: a stack tip
+        ("workflow_dispatch", "", "refs/heads/stacked/x", False),  # #22843: only the `stack/` prefix
     ],
 )
 def test_ci_and_the_lane_enforce_the_audit_only_where_main_is_judged(event, head_ref, ref, expected) -> None:
@@ -110,7 +113,7 @@ def test_ci_and_the_lane_enforce_the_audit_only_where_main_is_judged(event, head
 def test_the_entry_writes_the_variable_only_where_it_applies(tmp_path: Path) -> None:
     for env, expected in (
         ({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_HEAD_REF": "issue-1-x", "GITHUB_REF": "refs/pull/1/merge"}, ""),
-        ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}, f"{REACH_AUDIT_ENV}=1\n"),
+        ({"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/stack/1"}, f"{REACH_AUDIT_ENV}=1\n"),
     ):
         target = tmp_path / f"env-{bool(expected)}"
         target.write_text("", encoding="utf-8")
@@ -120,12 +123,12 @@ def test_the_entry_writes_the_variable_only_where_it_applies(tmp_path: Path) -> 
 
 def test_an_audit_with_nowhere_to_write_fails_and_a_warn_only_one_does_not() -> None:
     """Without ``GITHUB_ENV`` the audit cannot be enabled: that fails, never a silent warn-only (#22147)."""
-    assert _scope().main({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}) == 1
+    assert _scope().main({"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/stack/1"}) == 1
     assert _scope().main({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/release"}) == 0
 
 
-def test_both_workflows_call_the_one_entry_and_nothing_else_sets_the_audit() -> None:
-    for name in ("ci.yml", "dispatch-preboard-guards.yml"):
+def test_the_workflow_calls_the_one_entry_and_nothing_else_sets_the_audit() -> None:
+    for name in ("ci.yml",):
         assert _entry_steps(_workflow(name)), f"{name} does not call the shared entry"
         text = (_WORKFLOWS / name).read_text(encoding="utf-8")
         code = code_text(text, name=name)
@@ -193,11 +196,12 @@ _RUNNER_SHELL = ["bash", "-e", "-c"]
 
 
 def _run_step(step: dict, tmp_path: Path, exit_code: int) -> subprocess.CompletedProcess:
-    """Run a workflow step's shell with a stub ``python`` that exits *exit_code* after a SKIP line."""
+    """Run a workflow step's shell with a stub ``python`` that exits *exit_code* after a SKIP and a STALE line."""
     make_repo(tmp_path, default_branch="main")
     stub = tmp_path / "bin"
     stub.mkdir(exist_ok=True)
-    (stub / "python").write_text(f'#!/bin/sh\necho "SKIP  floor-x: reason"\nexit {exit_code}\n', encoding="utf-8")
+    script = f'#!/bin/sh\necho "SKIP  floor-y: informational"\necho "STALE floor-x: reason"\nexit {exit_code}\n'
+    (stub / "python").write_text(script, encoding="utf-8")
     (stub / "python").chmod(0o755)
     out = tmp_path / "out"
     out.touch()

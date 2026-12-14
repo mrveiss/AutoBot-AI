@@ -35,6 +35,7 @@ import httpx
 import redis
 from sqlalchemy.engine import URL
 
+from testkit.isolated_child import isolated_child_env, scratch_data_dir
 from testkit.root_key import fresh_root_key
 
 ENV_PREFIX = "AUTOBOT_COMPANY_OS_E2E_"
@@ -172,9 +173,10 @@ def clean_env(source: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def _python_env(home: Path) -> dict[str, str]:
-    env = clean_env()
+    # ``home`` is ``<scratch>/home``: the data root (``AUTOBOT_DATA_DIR``) goes beside it, by the same rule every
+    # isolated child uses (#22829), so no store of the server or of alembic lands in the checkout.
+    env = isolated_child_env(home.parent, (BACKEND_ROOT, REPO_ROOT), base=clean_env())
     env["HOME"] = str(home)  # none of the developer's ~/.config or ~/.cache is read or written
-    env["PYTHONPATH"] = f"{BACKEND_ROOT}{os.pathsep}{REPO_ROOT}"
     return env
 
 
@@ -384,6 +386,7 @@ def start(admin: Endpoints, workdir: Path) -> Stack:
     try:
         asyncio.run(_execute(run, "postgres", f'CREATE DATABASE "{database}"'))
         (workdir / "home").mkdir(exist_ok=True)
+        scratch_data_dir(workdir).mkdir(exist_ok=True)  # SQLite does not create parent directories
         migrate(run, database, workdir / "home")
         user_id = asyncio.run(_seed_user(run, database))
         process, base_url = _launch(run, database, workdir, logs)

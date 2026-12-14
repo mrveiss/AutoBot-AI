@@ -11,7 +11,7 @@ windows of LLM failover are the ai-component overflow that would otherwise belon
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -170,9 +170,11 @@ register_env_var(
         type=float,
         default=10.0,
         description=(
-            "How long an ended LLM stream waits for its spend record to be stored before letting "
-            "go (services/llm_usage_recording.py, #16924). The record keeps running in the "
-            "background past this, and a failure is still logged; only the wait is bounded."
+            "How long a caller waits for an LLM call's spend record to be stored before letting go: "
+            "an ended stream (services/llm_usage_recording.py, #16924) and a direct provider call "
+            "(autobot_shared/spend_recording.py report_spend, #20482). The record keeps running in "
+            "the background past this and a failure is still logged; only the wait is bounded. "
+            "A recorder that never returns is cancelled at six times this and logged as lost spend."
         ),
         component="ai",
         range=(0.1, 120.0),

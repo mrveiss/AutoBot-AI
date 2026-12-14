@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, DEFAULT_SSH_PORT } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -123,7 +123,7 @@ async function runNetworkTest(): Promise<void> {
       body: {
         ip_address: selectedNodeDetails.value?.ip_address,
         ssh_user: selectedNodeDetails.value?.ssh_user || 'autobot',
-        ssh_port: selectedNodeDetails.value?.ssh_port || 22,
+        ssh_port: selectedNodeDetails.value?.ssh_port || DEFAULT_SSH_PORT,
         auth_method: selectedNodeDetails.value?.auth_method || 'key',
       },
     })

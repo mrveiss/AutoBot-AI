@@ -34,7 +34,7 @@
 #   in the returned content (default: stripped before returning).
 
 anthropic_thinking_enabled:
-  - claude-fable-5-1
+  - claude-fable-5-2
   - claude-opus-5-5
   - claude-sonnet-5-5
   - claude-haiku-5-5
@@ -51,10 +51,10 @@ anthropic_default_thinking_budget: 16000
 # Per-model parameter registry (#3257)
 # =============================================================================
 models:
-  - display_name: claude-fable-5-1
+  - display_name: claude-fable-5-2
     architecture_family: transformer
     api_name:
-      anthropic: claude-fable-5-1
+      anthropic: claude-fable-5-2
     aliases:
       - fable
     api_kwargs:

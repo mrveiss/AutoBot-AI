@@ -10,7 +10,7 @@
 import { useI18n } from 'vue-i18n'
 import { useClipboard } from '@/composables/useClipboard'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
-import { useToast } from '@/composables/useToast'
+import { useToast } from '@autobot/ui'
 import { useChatController } from '@/models/controllers'
 import { useChatStore, type ChatMessage } from '@/stores/useChatStore'
 import { createLogger } from '@/utils/debugUtils'

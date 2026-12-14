@@ -112,14 +112,9 @@ def test_plan_field_names_equal_the_gate_toggle_names_plus_docs():
     assert {f.name for f in fields(RetrievalPlan)} == set(RETRIEVAL_TECHNIQUES) | {"docs"}
 
 
-def test_plan_field_names_equal_the_merged_gate_when_it_is_on_main():
-    """Compares with the gate's tuple once #20949 (PR #21064) lands; #21625 makes the gate import ours."""
-    try:
-        gate = importlib.import_module("knowledge.retrieval_gate")
-    except ModuleNotFoundError:
-        pytest.skip(
-            "knowledge.retrieval_gate is not on main yet (#21064); RETRIEVAL_TECHNIQUES is the one definition (#21625)"
-        )
+def test_plan_field_names_equal_the_merged_gate():
+    """The gate's tuple is this module's tuple: ``knowledge.retrieval_gate`` imports ours (#21625)."""
+    gate = importlib.import_module("knowledge.retrieval_gate")
     assert {f.name for f in fields(RetrievalPlan)} == set(gate.TECHNIQUES) | {"docs"}
     assert gate.TECHNIQUES is RETRIEVAL_TECHNIQUES
     assert gate.DEFAULT_TOGGLES == {t: getattr(DEFAULT_PLAN, t) for t in RETRIEVAL_TECHNIQUES}  # values, not only names

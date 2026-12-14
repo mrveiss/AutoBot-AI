@@ -416,10 +416,6 @@ class TestSecurityEdgeCases:
 
     # === Docker Sandbox Escape Edge Cases ===
 
-    @pytest.mark.xfail(
-        reason="#7384: `docker run --privileged|--net=host|--cap-add=` classifies as MODERATE",
-        strict=True,
-    )
     async def test_docker_sandbox_escape_attempts(self):
         """Test various Docker sandbox escape techniques"""
         escape_attempts = [
@@ -482,7 +478,7 @@ class TestSecurityEdgeCases:
     # === Network Security Edge Cases ===
 
     @pytest.mark.xfail(
-        reason="#7384: `dig`, `nslookup` classify as SAFE — DNS-tunneling vector unrecognized",
+        reason="#22845: `curl`, `wget`, `nmap`, `python` classify SAFE — exfiltration and scan tools unrecognized",
         strict=True,
     )
     async def test_network_command_restrictions(self):

@@ -221,7 +221,8 @@ MIN_READS_FOUND = 40
 #: difference is four new keys, all in ``api/knowledge.py`` and all behind ``Depends(check_admin_permission)``,
 #: classified _SCOPED_ADMIN_ROUTER: ``get_knowledge_categories``, ``get_knowledge_entries``, ``get_detailed_stats``,
 #: ``get_man_pages_summary``. A measured widening, not new debt.
-UNFILTERED_READ_CEILING = 71
+#: Then 70 -> 72 (#20028): knowledge_sync_removal_proposals live_fact_ids and _remove_one, both NOT_USER_FACING.
+UNFILTERED_READ_CEILING = 72
 
 _REASON_PREFIXES = ("TRACKED_GAP #", "SCOPED: ", "NOT_USER_FACING: ", "IMPL: ", "ADMIN_ONLY: ")
 _NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -298,11 +299,21 @@ def _called_name(call: ast.Call) -> str | None:
 #: Calls that run their first argument on a worker thread: ``asyncio.to_thread(kb.get_fact, fid)``
 #: is a ``kb.get_fact`` read (#16670 moved the synchronous ``get_fact`` behind it).
 THREAD_OFFLOADS = frozenset({"asyncio.to_thread", "to_thread"})
+#: Retry runners that call their first argument: ``RetryMechanism(p).execute_async(kb.search, q)`` is a
+#: ``kb.search`` read (#21799 moved the NPU CPU fallback's search behind it). The receiver is a call
+#: result, so these match by method name, not dotted path.
+RETRY_RUNNERS = frozenset({"execute_async"})
+
+
+def _runs_first_argument(call: ast.Call) -> bool:
+    """True when *call* hands its first argument to a runner (thread offload or retry runner) to be called."""
+    runner = _dotted(call.func) in THREAD_OFFLOADS or _called_name(call) in RETRY_RUNNERS
+    return runner and bool(call.args)
 
 
 def _is_kb_read(call: ast.Call) -> bool:
     func, args = call.func, call.args
-    if _dotted(func) in THREAD_OFFLOADS and args:
+    if _runs_first_argument(call):
         func, args = args[0], args[1:]
     if isinstance(func, ast.Attribute):
         receiver, method = _dotted(func.value), func.attr
@@ -355,7 +366,7 @@ def _is_raw_kb_read(call: ast.Call, rel: str, aliases: frozenset[str] = frozense
     ``asyncio.to_thread(<collection>.<read>, ...)`` counts as the read it offloads. A positional
     string is not excluded: ChromaDB's ``get`` takes ``ids`` positionally.
     """
-    func = call.args[0] if _dotted(call.func) in THREAD_OFFLOADS and call.args else call.func
+    func = call.args[0] if _runs_first_argument(call) else call.func
     if not isinstance(func, ast.Attribute) or func.attr not in RAW_READ_METHODS:
         return False
     receiver = _dotted(func.value) or ""
@@ -419,6 +430,12 @@ def test_a_read_offloaded_to_a_thread_is_still_a_read():
     """Moving a sync read behind ``asyncio.to_thread`` must not hide it from the guard (#16670)."""
     src = "import asyncio\nasync def f(kb, fid):\n    return await asyncio.to_thread(kb.get_fact, fid)\n"
     assert kb_reads(src) == [("f", 3, False)]
+
+
+def test_a_read_handed_to_the_retry_runner_is_still_a_read():
+    """``RetryMechanism(p).execute_async(kb.search, q)`` runs ``kb.search``; the runner must not hide it (#21799)."""
+    src = "async def f(kb, p, q):\n    return await RetryMechanism(p).execute_async(kb.search, q)\n"
+    assert kb_reads(src) == [("f", 2, False)]
 
 
 def test_every_unfiltered_kb_read_is_allowlisted():
