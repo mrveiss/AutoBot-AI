@@ -66,7 +66,7 @@
     </div>
 
     <!-- Issue #20711: saved versions of any listed workflow -->
-    <WorkflowVersionHistory :workflows="versionPickerWorkflows" />
+    <WorkflowVersionHistory :workflows="versionPickerWorkflows" @restored="emit('restored', $event)" />
   </div>
 </template>
 
@@ -84,9 +84,10 @@ const props = defineProps<{
   workflows: ActiveWorkflow[];
   completedWorkflows?: ActiveWorkflow[];
 }>();
-defineEmits<{
+const emit = defineEmits<{
   (e: 'view-workflow', id: string): void;
   (e: 're-run', id: string): void;
+  (e: 'restored', payload: { workflowId: string; version: number }): void;
 }>();
 
 const searchQuery = ref('');

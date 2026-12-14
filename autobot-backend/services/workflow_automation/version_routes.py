@@ -12,7 +12,7 @@ Versions are append-only: a restore writes a NEW version equal to the restored o
 
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from auth_middleware import get_current_user
 from autobot_shared.logging_manager import get_logger
@@ -94,7 +94,7 @@ async def diff_workflow_versions(
 )
 async def restore_workflow_version(
     workflow_id: str,
-    version: int,
+    version: int = Path(ge=1),
     current_user: dict = Depends(get_current_user),
 ):
     """Make a past version the workflow's definition again, as a new version.

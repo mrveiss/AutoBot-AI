@@ -561,7 +561,7 @@
             :workflows="activeWorkflows"
             :completed-workflows="completedWorkflows"
             @view-workflow="handleViewWorkflow"
-            @re-run="handleReRunWorkflow"
+            @re-run="handleReRunWorkflow" @restored="Promise.all([loadActiveWorkflows(), loadCompletedWorkflows()])"
           />
         </section>
 
