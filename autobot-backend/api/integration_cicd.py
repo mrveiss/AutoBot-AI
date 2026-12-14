@@ -7,9 +7,9 @@
 
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.integration_credential_headers import HEADER_CREDENTIALS
+from api.integration_credential_ref import CicdCredentials
 from api.schemas_code import (
     CICDConnectionTestResponse,
     CICDPipelineLogsResponse,
@@ -17,8 +17,8 @@ from api.schemas_code import (
     CICDPipelineStatusResponse,
     CICDPipelineTriggerResponse,
 )
+from api.schemas_integration_credentials import CICDConnectionTestBody
 from api.schemas_workflows import (
-    CICDConnectionTestRequest,
     CICDProvider,
     CICDProviderInfo,
     PipelineTriggerRequest,
@@ -35,6 +35,7 @@ from integrations.cicd_integration import (
 
 logger = get_logger(__name__)
 
+
 router = APIRouter(
     tags=["integrations-cicd"],
     dependencies=[Depends(check_admin_permission)],
@@ -47,11 +48,11 @@ router = APIRouter(
     operation="test_connection",
     error_code_prefix="INTEGRATION_CICD",
 )
-async def test_connection(request: CICDConnectionTestRequest) -> Dict[str, Any]:
+async def test_connection(request: CICDConnectionTestBody, creds: CicdCredentials) -> Dict[str, Any]:
     """Test connection to a CI/CD provider.
 
     Args:
-        request: Connection test request with provider and credentials
+        request: Connection test request with provider and base URL
 
     Returns:
         Connection health status
@@ -60,7 +61,7 @@ async def test_connection(request: CICDConnectionTestRequest) -> Dict[str, Any]:
         HTTPException: If provider is unknown or test fails
     """
     try:
-        integration = _create_integration(request.provider, request.base_url, request.credentials)
+        integration = _create_integration(request.provider, request.base_url, creds)
         health = await integration.test_connection()
         return {
             "status": health.status.value,
@@ -114,8 +115,8 @@ async def list_providers() -> List[CICDProviderInfo]:
 )
 async def list_pipelines(
     provider: CICDProvider,
+    creds: CicdCredentials,
     base_url: str = Query(..., description="CI/CD service base URL"),
-    credentials: str = Header(..., alias=HEADER_CREDENTIALS, description="JSON-encoded credentials"),
     project_id: str | None = Query(None, description="Project/job identifier"),
 ) -> Dict[str, Any]:
     """List pipelines or jobs for a provider.
@@ -123,7 +124,7 @@ async def list_pipelines(
     Args:
         provider: CI/CD provider type
         base_url: Base URL of the CI/CD service
-        credentials: JSON-encoded authentication credentials
+        creds: Credentials resolved from the X-Credential-Ref header
         project_id: Project or job identifier (provider-specific)
 
     Returns:
@@ -133,9 +134,6 @@ async def list_pipelines(
         HTTPException: If operation fails
     """
     try:
-        import json
-
-        creds = json.loads(credentials)
         integration = _create_integration(provider, base_url, creds)
         params = {}
         if project_id:
@@ -159,8 +157,8 @@ async def list_pipelines(
 async def get_pipeline_status(
     provider: CICDProvider,
     pipeline_id: str,
+    creds: CicdCredentials,
     base_url: str = Query(..., description="CI/CD service base URL"),
-    credentials: str = Header(..., alias=HEADER_CREDENTIALS, description="JSON-encoded credentials"),
     job_name: str | None = Query(None, description="Job name (Jenkins only)"),
     project_id: str | None = Query(None, description="Project ID (GitLab only)"),
 ) -> Dict[str, Any]:
@@ -170,7 +168,7 @@ async def get_pipeline_status(
         provider: CI/CD provider type
         pipeline_id: Pipeline or build identifier
         base_url: Base URL of the CI/CD service
-        credentials: JSON-encoded authentication credentials
+        creds: Credentials resolved from the X-Credential-Ref header
         job_name: Job name for Jenkins
         project_id: Project ID for GitLab
 
@@ -181,9 +179,6 @@ async def get_pipeline_status(
         HTTPException: If operation fails
     """
     try:
-        import json
-
-        creds = json.loads(credentials)
         integration = _create_integration(provider, base_url, creds)
         params = _build_status_params(provider, pipeline_id, job_name, project_id)
         action = _get_status_action(provider)
@@ -203,8 +198,8 @@ async def trigger_pipeline(
     provider: CICDProvider,
     pipeline_id: str,
     request: PipelineTriggerRequest,
+    creds: CicdCredentials,
     base_url: str = Query(..., description="CI/CD service base URL"),
-    credentials: str = Header(..., alias=HEADER_CREDENTIALS, description="JSON-encoded credentials"),
     project_id: str | None = Query(None, description="Project ID (GitLab only)"),
 ) -> Dict[str, Any]:
     """Trigger a pipeline or build.
@@ -214,7 +209,7 @@ async def trigger_pipeline(
         pipeline_id: Pipeline/job identifier or branch name
         request: Trigger request with confirmation
         base_url: Base URL of the CI/CD service
-        credentials: JSON-encoded authentication credentials
+        creds: Credentials resolved from the X-Credential-Ref header
         project_id: Project ID for GitLab
 
     Returns:
@@ -226,9 +221,6 @@ async def trigger_pipeline(
     if not request.confirm:
         raise HTTPException(status_code=400, detail="Confirmation required to trigger pipeline")
     try:
-        import json
-
-        creds = json.loads(credentials)
         integration = _create_integration(provider, base_url, creds)
         params = _build_trigger_params(provider, pipeline_id, project_id, request.parameters)
         return await integration.execute_action("trigger_pipeline", params)
@@ -246,8 +238,8 @@ async def trigger_pipeline(
 async def get_pipeline_logs(
     provider: CICDProvider,
     pipeline_id: str,
+    creds: CicdCredentials,
     base_url: str = Query(..., description="CI/CD service base URL"),
-    credentials: str = Header(..., alias=HEADER_CREDENTIALS, description="JSON-encoded credentials"),
     job_name: str | None = Query(None, description="Job name (Jenkins only)"),
 ) -> Dict[str, Any]:
     """Get logs for a pipeline or build.
@@ -256,7 +248,7 @@ async def get_pipeline_logs(
         provider: CI/CD provider type
         pipeline_id: Build or pipeline identifier
         base_url: Base URL of the CI/CD service
-        credentials: JSON-encoded authentication credentials
+        creds: Credentials resolved from the X-Credential-Ref header
         job_name: Job name for Jenkins
 
     Returns:
@@ -271,9 +263,6 @@ async def get_pipeline_logs(
             detail=f"Log retrieval not supported for {provider}",
         )
     try:
-        import json
-
-        creds = json.loads(credentials)
         integration = _create_integration(provider, base_url, creds)
         if not job_name:
             raise HTTPException(status_code=400, detail="job_name required for Jenkins")

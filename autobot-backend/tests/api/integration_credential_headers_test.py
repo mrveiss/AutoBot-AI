@@ -17,9 +17,8 @@ from api import (
 )
 from api.integration_credential_headers import (
     HEADER_API_KEY,
-    HEADER_API_SIGNING_KEY,
     HEADER_APP_KEY,
-    HEADER_CREDENTIALS,
+    HEADER_CREDENTIAL_REF,
     HEADER_PAT,
 )
 
@@ -65,9 +64,8 @@ def test_credentials_are_header_parameters():
     expected = {
         HEADER_PAT,
         HEADER_API_KEY,
-        HEADER_API_SIGNING_KEY,
         HEADER_APP_KEY,
-        HEADER_CREDENTIALS,
+        HEADER_CREDENTIAL_REF,
     }
     assert expected <= header_aliases
 

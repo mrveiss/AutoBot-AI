@@ -44064,8 +44064,8 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** CICDConnectionTestRequest */
-        CICDConnectionTestRequest: {
+        /** CICDConnectionTestBody */
+        CICDConnectionTestBody: {
             /**
              * Provider
              * @enum {string}
@@ -44073,10 +44073,6 @@ export interface components {
             provider: "jenkins" | "gitlab" | "circleci";
             /** Base Url */
             base_url: string;
-            /** Credentials */
-            credentials: {
-                [key: string]: string;
-            };
         } & {
             [key: string]: unknown;
         };
@@ -45541,16 +45537,10 @@ export interface components {
         CloudAccountInfoResponse: {
             [key: string]: unknown;
         };
-        /** CloudConnectionTestRequest */
-        CloudConnectionTestRequest: {
+        /** CloudConnectionTestBody */
+        CloudConnectionTestBody: {
             /** Provider */
             provider: string;
-            /** Api Key */
-            api_key?: string | null;
-            /** Api Secret */
-            api_secret?: string | null;
-            /** Token */
-            token?: string | null;
             /** Extra */
             extra?: {
                 [key: string]: unknown;
@@ -118594,13 +118584,15 @@ export interface operations {
     test_connection_api_integrations_cloud_test_connection_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Credential-Ref"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CloudConnectionTestRequest"];
+                "application/json": components["schemas"]["CloudConnectionTestBody"];
             };
         };
         responses: {
@@ -118632,9 +118624,7 @@ export interface operations {
                 zone?: string | null;
             };
             header?: {
-                "X-Integration-Api-Key"?: string | null;
-                "X-Integration-Api-Secret"?: string | null;
-                "X-Integration-Token"?: string | null;
+                "X-Credential-Ref"?: string | null;
             };
             path: {
                 provider: string;
@@ -118670,9 +118660,7 @@ export interface operations {
                 project_id?: string | null;
             };
             header?: {
-                "X-Integration-Api-Key"?: string | null;
-                "X-Integration-Api-Secret"?: string | null;
-                "X-Integration-Token"?: string | null;
+                "X-Credential-Ref"?: string | null;
             };
             path: {
                 provider: string;
@@ -118708,9 +118696,7 @@ export interface operations {
                 project_id?: string | null;
             };
             header?: {
-                "X-Integration-Api-Key"?: string | null;
-                "X-Integration-Api-Secret"?: string | null;
-                "X-Integration-Token"?: string | null;
+                "X-Credential-Ref"?: string | null;
             };
             path: {
                 provider: string;
@@ -118740,13 +118726,15 @@ export interface operations {
     test_connection_api_integrations_cicd_test_connection_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Credential-Ref"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CICDConnectionTestRequest"];
+                "application/json": components["schemas"]["CICDConnectionTestBody"];
             };
         };
         responses: {
@@ -118793,8 +118781,8 @@ export interface operations {
                 base_url: string;
                 project_id?: string | null;
             };
-            header: {
-                "X-Integration-Credentials": string;
+            header?: {
+                "X-Credential-Ref"?: string | null;
             };
             path: {
                 provider: "jenkins" | "gitlab" | "circleci";
@@ -118828,8 +118816,8 @@ export interface operations {
                 job_name?: string | null;
                 project_id?: string | null;
             };
-            header: {
-                "X-Integration-Credentials": string;
+            header?: {
+                "X-Credential-Ref"?: string | null;
             };
             path: {
                 provider: "jenkins" | "gitlab" | "circleci";
@@ -118863,8 +118851,8 @@ export interface operations {
                 base_url: string;
                 project_id?: string | null;
             };
-            header: {
-                "X-Integration-Credentials": string;
+            header?: {
+                "X-Credential-Ref"?: string | null;
             };
             path: {
                 provider: "jenkins" | "gitlab" | "circleci";
@@ -118902,8 +118890,8 @@ export interface operations {
                 base_url: string;
                 job_name?: string | null;
             };
-            header: {
-                "X-Integration-Credentials": string;
+            header?: {
+                "X-Credential-Ref"?: string | null;
             };
             path: {
                 provider: "jenkins" | "gitlab" | "circleci";

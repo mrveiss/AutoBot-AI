@@ -14,21 +14,15 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from api.integration_credential_headers import (
-    OptionalApiKeyHeader,
-    OptionalApiSecretHeader,
-    OptionalPatHeader,
-)
+from api.integration_credential_ref import CloudCredentials
 from api.schemas_code import (
     CloudAccountInfoResponse,
     CloudConnectionTestResponse,
     CloudResourcesResponse,
     CloudStorageResponse,
 )
-from api.schemas_workflows import (
-    CloudConnectionTestRequest,
-    CloudProviderInfo,
-)
+from api.schemas_integration_credentials import CloudConnectionTestBody
+from api.schemas_workflows import CloudProviderInfo
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -86,14 +80,12 @@ async def list_providers():
     operation="test_connection",
     error_code_prefix="INTEGRATION_CLOUD",
 )
-async def test_connection(request: CloudConnectionTestRequest):
+async def test_connection(request: CloudConnectionTestBody, creds: CloudCredentials):
     """Test connection to a cloud provider."""
     try:
         integration = _create_integration(
             request.provider,
-            request.api_key,
-            request.api_secret,
-            request.token,
+            creds,
             request.extra,
         )
 
@@ -122,9 +114,7 @@ async def test_connection(request: CloudConnectionTestRequest):
 )
 async def list_resources(
     provider: str,
-    api_key: OptionalApiKeyHeader = None,
-    api_secret: OptionalApiSecretHeader = None,
-    token: OptionalPatHeader = None,
+    creds: CloudCredentials,
     region: str | None = None,
     subscription_id: str | None = None,
     tenant_id: str | None = None,
@@ -134,7 +124,7 @@ async def list_resources(
     """List compute resources (instances/VMs) for a cloud provider."""
     try:
         extra = _build_extra_params(region, subscription_id, tenant_id, project_id, zone)
-        integration = _create_integration(provider, api_key, api_secret, token, extra)
+        integration = _create_integration(provider, creds, extra)
 
         action_map = {
             "aws": "list_ec2_instances",
@@ -164,9 +154,7 @@ async def list_resources(
 )
 async def list_storage(
     provider: str,
-    api_key: OptionalApiKeyHeader = None,
-    api_secret: OptionalApiSecretHeader = None,
-    token: OptionalPatHeader = None,
+    creds: CloudCredentials,
     region: str | None = None,
     subscription_id: str | None = None,
     tenant_id: str | None = None,
@@ -175,7 +163,7 @@ async def list_storage(
     """List storage resources (buckets/accounts) for a cloud provider."""
     try:
         extra = _build_extra_params(region, subscription_id, tenant_id, project_id, None)
-        integration = _create_integration(provider, api_key, api_secret, token, extra)
+        integration = _create_integration(provider, creds, extra)
 
         action_map = {
             "aws": "list_s3_buckets",
@@ -205,9 +193,7 @@ async def list_storage(
 )
 async def get_account_info(
     provider: str,
-    api_key: OptionalApiKeyHeader = None,
-    api_secret: OptionalApiSecretHeader = None,
-    token: OptionalPatHeader = None,
+    creds: CloudCredentials,
     region: str | None = None,
     subscription_id: str | None = None,
     tenant_id: str | None = None,
@@ -216,7 +202,7 @@ async def get_account_info(
     """Get account/subscription/project information for a cloud provider."""
     try:
         extra = _build_extra_params(region, subscription_id, tenant_id, project_id, None)
-        integration = _create_integration(provider, api_key, api_secret, token, extra)
+        integration = _create_integration(provider, creds, extra)
 
         action_map = {
             "aws": "get_account_info",
@@ -240,18 +226,16 @@ async def get_account_info(
 
 def _create_integration(
     provider: str,
-    api_key: str | None,
-    api_secret: str | None,
-    token: str | None,
+    creds: Dict[str, Any],
     extra: Dict[str, Any],
 ):
     """Create integration instance for the specified provider."""
     config = IntegrationConfig(
         name=f"{provider}_integration",
         provider=provider,
-        api_key=api_key,
-        api_secret=api_secret,
-        token=token,
+        api_key=creds.get("api_key"),
+        api_secret=creds.get("api_secret"),
+        token=creds.get("token"),
         extra=extra,
     )
 
