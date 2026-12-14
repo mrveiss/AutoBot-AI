@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -148,9 +148,13 @@ class SubStepPatch(_Body):
 
 
 class GateItem(BaseModel):
+    """``code`` and ``params`` drive the translated text; ``message`` is the English fallback (#20396)."""
+
     gate: str
     message: str
     step: Optional[str] = None
+    code: Optional[str] = None
+    params: Dict[str, Any] = Field(default_factory=dict)
 
 
 class GateResponse(BaseModel):

@@ -11,6 +11,7 @@ from typing import Any, Optional, Tuple
 import numpy as np
 
 from autobot_shared.logging_manager import get_logger
+from llm_shared.torch_loader import LazyAttr, modules_available
 
 logger = get_logger(__name__)
 
@@ -24,12 +25,8 @@ IVFPQ_TRAIN_SAMPLE = 100_000  # training sample size
 # Minimum training vectors per FAISS rule of thumb (nlist * 39)
 _MIN_TRAIN_FACTOR = 39
 
-try:
-    import faiss  # type: ignore
-
-    _FAISS_AVAILABLE = True
-except ImportError:
-    _FAISS_AVAILABLE = False
+faiss = LazyAttr("faiss")
+_FAISS_AVAILABLE = modules_available("faiss")
 
 
 class FAISSIVFPQBuilder:

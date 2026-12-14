@@ -20,7 +20,7 @@ from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.principal import resolve_principal_id
+from autobot_shared.principal import require_audit_actor_id
 from models.heartbeat import AgentRuntimeState
 from services.budget_policy import (
     BudgetPolicy,
@@ -241,7 +241,7 @@ async def resume_paused_agent(
     current_user: dict = Depends(get_current_user),
 ) -> ResumeAgentResponse:
     """Resume a budget-paused agent (admin only); the verified caller is the recorded approver."""
-    approver = resolve_principal_id(current_user) or str(current_user.get("username") or "unknown")
+    approver = require_audit_actor_id(current_user)
     success = await resume_agent(agent_id, approved_by=approver)
     if not success:
         return ResumeAgentResponse(

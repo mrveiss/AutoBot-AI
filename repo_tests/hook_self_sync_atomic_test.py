@@ -71,6 +71,11 @@ def _seed(tmp_path: Path) -> Path:
     """A throwaway repo with two branches, so checkouts have somewhere to go."""
     repo = tmp_path / "repo"
     (repo / "scripts" / "hooks").mkdir(parents=True)
+    # #17921: post-checkout self-syncs only once its guard library confirms the main checkout on `main`, and
+    # skips the sync when the library is absent; _drive's final checkout is `main`, so the sync under test runs.
+    guard_lib = Path("scripts") / "lib" / "hook-sync-guard.sh"
+    (repo / guard_lib.parent).mkdir(parents=True)
+    (repo / guard_lib).write_bytes((_REPO_ROOT / guard_lib).read_bytes())
     (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
     make_repo(repo, default_branch="main")
     _git(repo, "add", "-A")
