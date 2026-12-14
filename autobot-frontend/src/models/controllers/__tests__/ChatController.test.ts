@@ -117,7 +117,7 @@ describe('ChatController', () => {
 
       // Get the store to verify the call
       const store = controller['chatStore']
-      expect(store.createNewSession).toHaveBeenCalledWith('Test Chat', sessionId)
+      expect(store.createNewSession).toHaveBeenCalledWith('Test Chat', sessionId, 'autobot-chat-session:personal') // the surface the chat was asked on (#23167)
     })
   })
 

@@ -9,6 +9,8 @@ import { nextTick, reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { useChatStore } from '@/stores/useChatStore'
+import i18n from '@/i18n'
+import en from '@/i18n/locales/en.json'
 import { PERSONAL_SESSION_KEY, companySessionKey } from '@/stores/chatSurfaceSession'
 
 const h = vi.hoisted(() => ({
@@ -30,6 +32,9 @@ import CeoChatView from '../CeoChatView.vue'
 const chat = (id: string) => ({ id, title: id, messages: [], isActive: false })
 
 beforeEach(() => {
+  // the app loads its locale lazily (#12342); load English so the title under test is the real text
+  i18n.global.setLocaleMessage('en', en as never)
+  i18n.global.locale.value = 'en'
   localStorage.clear()
   navigateTo('/llc/companies/c1/ceo-chat')
   setActivePinia(createPinia())

@@ -9,6 +9,7 @@ import { nextTick } from 'vue'
 import { useUserStore } from '@/stores/useUserStore'
 import { useLlcCompanyStore } from '@/stores/useLlcCompanyStore'
 import { MockWebSocket } from '../../test/mocks/websocket-mock'
+import { navigateTo } from '@/test/utils/navigate'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
 const TOKEN = ['fixture', 'not-a-real', 'value'].join('.')
@@ -22,6 +23,7 @@ describe.each([
     vi.resetModules()
     delete (window as unknown as Record<string, unknown>)[flag]
     setActivePinia(createPinia())
+    navigateTo('/llc/dashboard') // company_id rides a socket only on the Company OS surface (#23167)
     useUserStore().authState.token = TOKEN
     MockWebSocket.mockImplementation()
     MockWebSocket.clearInstances()
@@ -31,6 +33,7 @@ describe.each([
     MockWebSocket.restoreImplementation()
     MockWebSocket.clearInstances()
     vi.useRealTimers()
+    navigateTo('/')
   })
 
   it('reconnects with the new company_id in the URL', async () => {

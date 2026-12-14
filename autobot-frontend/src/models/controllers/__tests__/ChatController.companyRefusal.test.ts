@@ -10,6 +10,7 @@ import { CompanyRefusalHandled } from '../companyRefusal'
 import { useChatStore } from '@/stores/useChatStore'
 import { useAppStore } from '@/stores/useAppStore'
 import { chatRepository } from '@/models/repositories'
+import i18n from '@/i18n'
 import en from '@/i18n/locales/en.json'
 
 vi.mock('@/models/repositories', () => ({
@@ -24,6 +25,9 @@ const forbidden = () => Object.assign(new Error('Forbidden'), { status: 403 })
 
 describe('ChatController company refusal - #23167', () => {
   beforeEach(() => {
+    // the app loads its locale lazily (#12342); load English so the message under test is the real text
+    i18n.global.setLocaleMessage('en', en as never)
+    i18n.global.locale.value = 'en'
     setActivePinia(createPinia())
     vi.mocked(chatRepository.sendMessage).mockReset().mockRejectedValue(forbidden())
     vi.mocked(chatRepository.getChatList).mockReset()
