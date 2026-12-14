@@ -373,5 +373,5 @@ async def test_slack_make_request_429_applies_retry_after():
         )
 
     assert result["ok"] is False
-    state = fresh_limiter._get_state(slack._token_key)
+    state = fresh_limiter._get_state("xoxb-test")
     assert state.retry_after_until > 0.0

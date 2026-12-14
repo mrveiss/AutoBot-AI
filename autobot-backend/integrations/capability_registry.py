@@ -98,6 +98,10 @@ class CapabilityRegistry(CredentialGatedRegistry[list[Any]]):
         return self._entry_names()
 
 
+#: The vault name behind each messaging provider's bot token (#22628).
+_MESSAGING_TOKEN_ENV = {"slack": "SLACK_BOT_TOKEN", "discord": "DISCORD_BOT_TOKEN"}
+
+
 def _register_messaging_if_token(
     registry: CapabilityRegistry,
     provider: str,
@@ -105,14 +109,20 @@ def _register_messaging_if_token(
     integration_cls,
     adapter_cls,
 ) -> None:
-    """Register one messaging adapter when its bot token is configured."""
+    """Register one messaging adapter when its bot token is configured.
+
+    The integration re-resolves its token from the vault on every call (#22628), so a rotation applies
+    without a restart; *token* only gates registration and is the fallback behind the vault.
+    """
     if not token:
         logger.debug("%s bot token not set — messaging capability not registered", provider)
         return
     try:
-        from integrations.base import IntegrationConfig
+        from integrations.vault_bound_config import VaultBoundIntegrationConfig
 
-        cfg = IntegrationConfig(name=provider, provider=provider, token=token)
+        cfg = VaultBoundIntegrationConfig.for_token(
+            _MESSAGING_TOKEN_ENV[provider], token, name=provider, provider=provider
+        )
         registry.register(MESSAGING, adapter_cls(integration_cls(cfg)))
         logger.debug("Registered %s adapter for capability=%s", provider, MESSAGING)
     except Exception as exc:

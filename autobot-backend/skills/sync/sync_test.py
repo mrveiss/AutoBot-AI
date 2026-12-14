@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Tests for the skill repo sync engine (Phase 3)."""
 
+import asyncio
 import os
 import tempfile
 import textwrap
@@ -100,7 +101,8 @@ async def test_git_repo_sync_clones_and_delegates(tmp_path, monkeypatch):
     skills_root.mkdir()
     skill_dir = skills_root / "my-skill"
     skill_dir.mkdir()
-    (skill_dir / "SKILL.md").write_text(
+    await asyncio.to_thread(
+        (skill_dir / "SKILL.md").write_text,
         "---\nname: my-skill\nversion: 1.0.0\ndescription: Test\ntools: [do_x]\n---\n# My Skill\n",
         encoding="utf-8",
     )
@@ -170,3 +172,15 @@ async def test_mcp_client_sync_supports_stdio_uri():
     mock_cls.assert_called_once_with(stdio_uri)
     assert len(packages) == 1
     assert packages[0]["name"] == "read_file"
+
+
+def test_git_repo_sync_clone_args_are_hardened():
+    """#19080: GitRepoSync clones with the shared hardened args."""
+    from skills.sync.git_sync import GitRepoSync
+
+    args = GitRepoSync("https://example.invalid/r.git", "main")._clone_args("/d")
+    assert "--no-recurse-submodules" in args
+    assert not [a for a in args if a.startswith("--recurse-submodules")]
+    for cfg in ("protocol.file.allow=never", "protocol.ext.allow=never", "submodule.recurse=false"):
+        assert args[args.index(cfg) - 1] == "-c"
+    assert args[-5:] == ["--branch", "main", "--", "https://example.invalid/r.git", "/d"]
