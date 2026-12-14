@@ -77,14 +77,18 @@ def _required_params(func: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
     return [a.arg for a in pos_required + kw_required if a.arg != "self"]
 
 
-def _methods(tree: ast.AST) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
-    return {
-        n.name: n
-        for cls in ast.walk(tree)
-        if isinstance(cls, ast.ClassDef)
-        for n in cls.body
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
+def _subscriber_calls(tree: ast.AST):
+    """``(register_hook call, methods of its innermost enclosing class)``; a call outside any class gets ``{}``.
+
+    Resolving per class, not per file, keeps two classes that share a method name from borrowing each other's.
+    """
+    owner: dict[ast.Call, ast.ClassDef] = {}
+    for cls in ast.walk(tree):  # breadth-first: an inner class is visited after, and overwrites, its outer one
+        if isinstance(cls, ast.ClassDef):
+            owner.update((call, cls) for call in _calls(cls, "register_hook"))
+    for call in _calls(tree, "register_hook"):
+        body = owner[call].body if call in owner else []
+        yield call, {n.name: n for n in body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
 def scan_source(text: str, rel: str, members: dict[str, str], registry: dict[str, frozenset[str]]):
@@ -102,8 +106,7 @@ def scan_source(text: str, rel: str, members: dict[str, str], registry: dict[str
             violations.append(f"{where}: {name} kwargs passed by ** unpacking cannot be checked")
         elif sent != registry[name]:
             violations.append(f"{where}: {name} sends {sorted(sent)}, declared {sorted(registry[name])}")
-    methods = _methods(tree)
-    for call in _calls(tree, "register_hook"):
+    for call, methods in _subscriber_calls(tree):
         where, name = f"{rel}:{call.lineno}", hook_name(call.args[0], members)
         callback = call.args[1] if len(call.args) > 1 else None
         target = methods.get(getattr(callback, "attr", ""))
@@ -196,6 +199,17 @@ def test_control_a_subscriber_requiring_an_undeclared_param_is_reported():
     bad = template.format(cb="async def cb(self, *, results, **_): ...")
     good = template.format(cb="async def cb(self, *, query, extra=0, **_): ...")
     assert _fixture_violations(bad) and not _fixture_violations(good)
+
+
+def test_control_a_callback_resolves_in_its_own_class_not_a_namesake():
+    source = (
+        "class Good:\n    def init(self):\n        r.register_hook(Hook.ON_KB_SEARCH.value, self.cb)\n"
+        "    async def cb(self, *, query, **_): ...\n"
+        "class Bad:\n    def init(self):\n        r.register_hook(Hook.ON_KB_SEARCH.value, self.cb)\n"
+        "    async def cb(self, *, results, **_): ...\n"
+    )
+    violations = _fixture_violations(source)
+    assert len(violations) == 1 and "fixture.py:7" in violations[0], violations
 
 
 def test_witness_the_pre_fix_declaration_is_caught_on_the_real_dispatcher_and_plugin():
