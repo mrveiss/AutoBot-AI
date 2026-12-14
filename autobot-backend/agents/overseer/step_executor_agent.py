@@ -529,11 +529,6 @@ class StepExecutorAgent:
             return None
         return shell_in_workspace(self.pty_session_id, workspace_dir, simple_pty_manager)
 
-    async def _interrupt(self, pty) -> None:
-        """Ctrl+C the step's timed-out command in its own shell -- nothing else is written (#17078)."""
-        logger.warning("[StepExecutor] Step command timed out after %ss; interrupting", _OVERSEER_COMMAND_TIMEOUT_S)
-        pty.write_input("\x03")
-
     async def _stream_pty_execution(self, pty, command: str, task_id: str) -> AsyncGenerator[StepChunk, None]:
         """
         Run *command* in the step's PTY and stream its status, output and return code.
@@ -549,8 +544,8 @@ class StepExecutorAgent:
         if not pty.write_input(pty_command.typed_input(command, marker)):
             yield StepChunk(task_id, 0, "error", "Failed to write command to PTY", is_final=True)
             return
-        exit_code, timed_out = await pty_command.await_exit_code(
-            pty, start, marker, _OVERSEER_COMMAND_TIMEOUT_S, on_timeout=lambda: self._interrupt(pty)
+        exit_code, timed_out = await pty_command.interrupting_on_cancel(
+            pty, pty_command.await_exit_code(pty, start, marker, _OVERSEER_COMMAND_TIMEOUT_S, pty_command.interrupt)
         )
         output = pty_command.output_since(pty, start, command, marker)
         if timed_out:

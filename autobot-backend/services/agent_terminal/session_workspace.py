@@ -149,8 +149,8 @@ def _contained(path: Path, root: Path) -> Path:
 def _session_directory(leased_path: str, root: Path) -> str:
     """The leased directory and its company directory, each checked for containment and then created at 0o700."""
     directory = Path(leased_path)
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
         for level in (directory.parent, directory):
             _contained(level, root)
             level.mkdir(exist_ok=True)
@@ -389,6 +389,8 @@ async def _retry_unscoped(owner: str) -> None:
                 logger.exception("Could not release %s of the workspace %s; the next retry follows", holder, owner)
         if not _pending_unscoped.get(owner):
             _pending_unscoped.pop(owner, None)
+    if _unscoped_retries.get(owner) is asyncio.current_task():  # done: drop it, never a replacement
+        _unscoped_retries.pop(owner, None)
 
 
 async def _retry_unscoped_one(owner: str, holder: str) -> None:
@@ -438,6 +440,8 @@ async def _retry_pending(key: WorkspaceKey) -> None:
             await _retry_one(key, holder)
         if not _pending_release.get(key):
             _pending_release.pop(key, None)
+    if _retries.get(key) is asyncio.current_task():  # done: drop it, never a replacement
+        _retries.pop(key, None)
 
 
 async def _retry_one(key: WorkspaceKey, holder: str) -> None:

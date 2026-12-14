@@ -125,15 +125,20 @@ async def test_acquiring_records_the_holder_on_the_lease_under_the_row_lock(monk
 # --- the chat pool and the run pool are independent ---------------------------------------------------------------
 
 
+def _pool_count(runs, chats):
+    """The count for each selector value: the run pool (False), the chat pool (True), and everything (None)."""
+
+    async def count(_session, company_id=None, now=None, session_pool=None):
+        return {False: runs, True: chats, None: runs + chats}[session_pool]
+
+    return count
+
+
 def _counts(monkeypatch, runs, chats):
     """Stand in for the live-lease count of each pool; the lease itself is added to a fake session."""
     monkeypatch.setattr(svc, "reclaim_expired", AsyncMock())
     monkeypatch.setattr(svc, "lease_for_path", AsyncMock(return_value=None))
-    monkeypatch.setattr(
-        svc,
-        "live_lease_count",
-        AsyncMock(side_effect=lambda *a, session_pool=None, **k: chats if session_pool else runs),
-    )
+    monkeypatch.setattr(svc, "live_lease_count", AsyncMock(side_effect=_pool_count(runs, chats)))
     return FakeAsyncSession(results=[], default_result=FakeResult([]))
 
 
@@ -255,3 +260,24 @@ async def test_releasing_for_one_company_never_touches_the_same_owners_lease_in_
     assert COMPANY not in scoped.params.values()
     assert "llc_workspace_leases.company_id =" in str(scoped)
     assert "llc_workspace_leases.company_id =" not in str(unscoped)
+
+
+@pytest.mark.asyncio
+async def test_the_live_lease_count_filters_each_pool_in_sql():
+    """The real predicate, not a stand-in: a regression that drops the owner filter shows in the compiled SQL."""
+    from sqlalchemy.dialects import postgresql
+
+    statements = []
+
+    async def execute(statement):
+        statements.append(str(statement.compile(dialect=postgresql.dialect())))
+        return MagicMock(scalar_one=MagicMock(return_value=0))
+
+    db = MagicMock(execute=execute)
+    for pool in (True, False, None):
+        await svc.live_lease_count(db, now=NOW, session_pool=pool)
+
+    chats, runs, everything = statements
+    assert "owner LIKE" in chats and "NOT" not in chats
+    assert "owner LIKE" in runs and "NOT" in runs
+    assert "owner LIKE" not in everything

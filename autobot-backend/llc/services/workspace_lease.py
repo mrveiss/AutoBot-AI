@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 from uuid import UUID, uuid5
 
-from sqlalchemy import func, not_, or_, select
+from sqlalchemy import func, not_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_int
@@ -165,11 +165,15 @@ def session_workspace_path(root: Path, company_id: UUID, owner: str) -> str:
     return str(root / str(company_id) / str(uuid5(company_id, owner)))
 
 
-def _closed_elsewhere(held: Optional[LLCWorkspaceLease], owner: str, holder: str, moment: datetime) -> bool:
-    """Whether *holder*'s hold was ended by another worker: no lease, another owner's, released, or live without it."""
+def _closed_elsewhere(held: Optional[LLCWorkspaceLease], owner: str, holder: str) -> bool:
+    """Whether *holder*'s hold was ended by another worker: no lease, another owner's, released, or without it.
+
+    Live or expired alike: an expired lease nobody has reclaimed still lists exactly the holders that did not close, so
+    a closed holder must not be restored by a late heartbeat.
+    """
     if held is None or held.owner != owner or held.released_at is not None:
         return True
-    return held.is_live(moment) and holder not in (held.holders or [])
+    return holder not in (held.holders or [])
 
 
 async def acquire_session_workspace(
@@ -189,13 +193,13 @@ async def acquire_session_workspace(
     holds is renewed, not re-taken. It carries no heartbeat run (the column is optional): a chat is not a run.
     *holder* is recorded on the lease in the same transaction, under the row lock, so a close elsewhere cannot
     release the lease between the renewal and the record. ``renew_only`` (a heartbeat) never takes a new lease: a
-    lease that is gone, another owner's, or live without this holder was closed on another worker and raises
-    ``WorkspaceHolderReleased``; one that merely expired unreclaimed is still this owner's and is renewed in place.
+    lease that is gone, another owner's, or without this holder (live or expired) was closed on another worker and
+    raises ``WorkspaceHolderReleased``; one that merely expired unreclaimed, holder still on it, is renewed in place.
     """
     path = session_workspace_path(root, company_id, owner)
     held = await lease_for_path(session, path, lock=True)
     moment = _now(now)
-    if renew_only and _closed_elsewhere(held, owner, holder, moment):
+    if renew_only and _closed_elsewhere(held, owner, holder):
         raise WorkspaceHolderReleased(f"{holder} no longer holds the workspace of {owner}")
     if held is not None and held.owner == owner and (held.is_live(moment) or renew_only):
         held.expires_at = moment + timedelta(seconds=LEASE_TTL_SECONDS)
@@ -234,6 +238,22 @@ async def release_holder(
     return released
 
 
+#: Advisory-lock keys, one per pool: admission to a pool is count-then-insert, so concurrent admissions are serialised.
+_POOL_LOCK_KEYS = {False: 2310501, True: 2310502}
+
+
+async def _serialise_pool_admission(session: AsyncSession, session_pool: bool) -> None:
+    """Hold the pool's transaction-scoped lock until commit, so a second admission counts the first one's slot.
+
+    Without it, two admissions under Read Committed both count 49 of 50 and both insert. PostgreSQL only: other
+    dialects (the single-writer test databases) have no advisory locks and no concurrent writers.
+    """
+    get_bind = getattr(session, "get_bind", None)
+    if get_bind is None or get_bind().dialect.name != "postgresql":
+        return
+    await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _POOL_LOCK_KEYS[session_pool]})
+
+
 async def acquire_lease(
     session: AsyncSession,
     *,
@@ -262,6 +282,7 @@ async def acquire_lease(
 
     in_session_pool = is_session_owner(owner)
     cap = CHAT_WORKSPACE_CAP if in_session_pool else WORKSPACE_CAP
+    await _serialise_pool_admission(session, in_session_pool)
     if await live_lease_count(session, now=moment, session_pool=in_session_pool) >= cap:
         raise WorkspaceCapacityExhausted(
             f"all {cap} workspace slots are held by live leases; none has expired, so none can be reclaimed"

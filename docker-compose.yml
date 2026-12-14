@@ -281,6 +281,7 @@ services:
       args:
         CLAUDE_CLI_VERSION: "${CLAUDE_CLI_VERSION:-}"
         # #23105: the image creates and chowns the workspaces root at this path; the mounts below use the same one.
+        # This is the CONTAINER path, independent of the Ansible role's host path (compose cannot read Ansible vars).
         # Changing AUTOBOT_WORKSPACES_DIR needs an image rebuild (docker compose build): the path is made at build time.
         AUTOBOT_WORKSPACES_DIR: "${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}"
     image: autobot/backend:latest

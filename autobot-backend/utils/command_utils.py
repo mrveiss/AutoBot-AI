@@ -516,6 +516,17 @@ async def _setup_stream_tasks(
     return asyncio.create_task(wait_for_completion())
 
 
+async def _stop_cancelled_process(process) -> None:
+    """Kill *process* if it still runs and wait until it has exited, so a cancelled caller knows it stopped."""
+    if process is None or process.returncode is not None:
+        return
+    try:
+        process.kill()
+    except ProcessLookupError:
+        return
+    await asyncio.shield(process.wait())
+
+
 async def execute_shell_command_streaming(
     command: str,
     on_output: Callable[[CmdOutputChunk], None] | None = None,
@@ -539,6 +550,7 @@ async def execute_shell_command_streaming(
         async for chunk in execute_shell_command_streaming("apt update"):
             logger.debug("[%s] %s", chunk.chunk_type, chunk.content)
     """
+    process = None
     try:
         process = await asyncio.create_subprocess_shell(
             command,
@@ -558,6 +570,9 @@ async def execute_shell_command_streaming(
         await completion_task
         yield _create_final_chunk(process.returncode, on_output)
 
+    except asyncio.CancelledError:
+        await _stop_cancelled_process(process)  # the command must not outlive the task that was waiting on it
+        raise
     except Exception as e:
         logger.error("Error in streaming command execution: %s", e)
         yield _create_error_chunk(e, on_output)

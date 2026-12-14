@@ -157,8 +157,11 @@ class OverseerWebSocketHandler:
     async def disconnect(self):
         """Clean up on disconnect, cancelling any running query task."""
         logger.info("[OverseerWS] Disconnected: session=%s", self.session_id)
-        if self._current_task and not self._current_task.done():
-            self._current_task.cancel()
+        task = self._current_task
+        if task and not task.done():
+            task.cancel()
+            # Wait for its cleanup (Ctrl+C / process kill): the hold is released only once the command has stopped.
+            await asyncio.gather(task, return_exceptions=True)
         # Keep overseer alive for reconnection
         await self._release_workspace()
 
