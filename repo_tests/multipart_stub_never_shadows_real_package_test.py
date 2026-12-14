@@ -34,6 +34,8 @@ from repo_tests._paths import repo_root
 
 REPO_ROOT = repo_root()
 ROOT_CONFTEST = REPO_ROOT / "autobot-slm-backend/conftest.py"
+# #23141: the python_multipart stub block moved out of the root conftest into this helper.
+STUBS_HELPER = REPO_ROOT / "autobot-slm-backend/testkit/slm_conftest_stubs.py"
 API_CONFTEST = REPO_ROOT / "autobot-slm-backend/tests/api/conftest.py"
 # The exact file `authz-and-selection` invokes, on its own.
 CI_TARGET = "autobot-slm-backend/tests/api/test_collect_outdated_node_ids.py"
@@ -47,11 +49,14 @@ def test_the_conftests_this_guard_reads_are_where_it_thinks():
     assert ROOT_CONFTEST.is_file(), f"FIX THE SWEEP: {ROOT_CONFTEST.name} not found"
     assert API_CONFTEST.is_file(), f"FIX THE SWEEP: {API_CONFTEST.name} not found"
     assert (REPO_ROOT / CI_TARGET).is_file(), f"FIX THE SWEEP: the CI target {CI_TARGET} moved"
-    assert "python_multipart" in ROOT_CONFTEST.read_text(encoding="utf-8"), "FIX THE SWEEP: the stub block moved"
+    assert STUBS_HELPER.is_file(), f"FIX THE SWEEP: {STUBS_HELPER.name} not found"
+    helper = STUBS_HELPER.read_text(encoding="utf-8")
+    assert "import python_multipart as _real_python_multipart" in helper, "FIX THE SWEEP: the probe moved"
+    assert 'sys.modules.setdefault("python_multipart"' in helper, "FIX THE SWEEP: the stub install moved"
 
 
 def test_the_root_stub_is_gated_on_the_real_package_being_absent():
-    src = ROOT_CONFTEST.read_text(encoding="utf-8")
+    src = STUBS_HELPER.read_text(encoding="utf-8")
     assert "python_multipart" in src, "FIX THE SWEEP: the stub block moved"
     assert "import python_multipart as _real_python_multipart" in src, (
         "the python_multipart stub must be installed only when importing the real "

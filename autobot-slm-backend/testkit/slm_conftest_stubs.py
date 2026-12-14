@@ -32,8 +32,8 @@ from _slm_module_stub import ModuleStub
 # ---------------------------------------------------------------------------
 # pytest-xdist rebuilds every worker warning in the CONTROLLER process by
 # importing the warning class's module
-# (xdist.workermanage.unserialize_warning_message).  The controller loads this
-# conftest too, so the stubs above make ``sqlalchemy`` a non-package there and
+# (xdist.workermanage.unserialize_warning_message).  The controller loads the
+# conftest too, so the stubs installed here make ``sqlalchemy`` a non-package there and
 # ``import sqlalchemy.exc`` — home of SAWarning — raises ModuleNotFoundError.
 # xdist has no guard for that: the node goes down and the whole session ends in
 # an INTERNALERROR, losing every result.
@@ -117,7 +117,7 @@ def _stub(name: str, lifetime) -> MagicMock:
     so ``patch("services.encryption.x")`` silently patches an object the code
     under test never reads (a false-green / confusing-failure trap). Use
     ``patch.object(sys.modules["services.encryption"], ...)`` if you must target
-    a stubbed submodule on an older conftest.
+    a stubbed submodule on an older SLM conftest.
     """
     if name not in sys.modules:
         # unsafe=True: module stubs must expose arbitrary names, including
@@ -379,7 +379,8 @@ def install_stubs_before_real_load(lifetime, conftest_dir: Path, slm_root: Path)
 # ``from python_multipart.multipart import parse_options_header``. ``setdefault``
 # does not protect against that: nothing has imported the real package this
 # early, so the key is absent and the crippled stub always won. Only the import
-# probe can tell "absent" from "not yet imported".
+# probe can tell "absent" from "not yet imported". The import stays inside this function (#23141) because
+# it must really import the package to detect it; a find_spec check would not see a broken install.
 def _stub_python_multipart() -> None:
     """Stub ``python_multipart`` unless the real package is importable (#3525, #15531)."""
     try:
@@ -390,6 +391,7 @@ def _stub_python_multipart() -> None:
         _pm_mod.__version__ = "9.9.99"  # type: ignore[attr-defined]
         # Legacy `multipart` shim re-exports `from python_multipart import __all__` (#10023).
         _pm_mod.__all__ = []  # type: ignore[attr-defined]
+        sys.modules.setdefault("python_multipart", _pm_mod)
 
 
 # ── user_management ───────────────────────────────────────────────────────────
