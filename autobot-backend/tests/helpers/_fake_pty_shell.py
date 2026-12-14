@@ -10,9 +10,19 @@ typed ahead of a running command waits until it returns; Ctrl+C is not a line;
 and the transcript is addressed by absolute offset like ``SimplePTY``'s.
 """
 
+import asyncio
 import time
 
 PROMPT = "user@host:~$ "
+
+
+#: The longest any test waits on a fake shell or its driving task: a hang must fail the test, never stall CI (#22605).
+WAIT_S = 5.0
+
+
+async def bounded(awaitable):
+    """Await *awaitable* for at most ``WAIT_S`` seconds; a wait that never ends raises ``TimeoutError``."""
+    return await asyncio.wait_for(awaitable, WAIT_S)
 
 
 #: The workspace directory the overseer tests resolve to (#23105).
