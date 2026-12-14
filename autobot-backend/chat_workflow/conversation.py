@@ -108,31 +108,47 @@ class ConversationHandlerMixin:
             logger.error("Failed to load conversation history: %s", e)
             return []
 
-    async def _save_conversation_history(self, session_id: str, history: List[Dict[str, str]]):
-        """Save conversation history to Redis with TTL."""
+    async def _drop_cached_history(self, session_id: str) -> None:
+        """Best-effort, bounded delete of the cached history so an older entry cannot be read back (#20921)."""
         try:
-            if self.redis_client is None:
-                return
+            await asyncio.wait_for(
+                self.redis_client.delete(self._get_conversation_key(session_id)),
+                timeout=config.timeout.redis_op,
+            )
+        except Exception as e:  # noqa: BLE001 - incl. TimeoutError; the durable projection still wins on load
+            logger.warning("Could not invalidate conversation history cache for session %s: %r", session_id, e)
 
-            key = self._get_conversation_key(session_id)
-            history_json = json.dumps(history)
+    async def _save_conversation_history(self, session_id: str, history: List[Dict[str, str]]):
+        """Refill the Redis history cache; a write that fails or times out invalidates the key (#20921).
 
-            # Save with the history TTL and a bounded wait
-            try:
-                await asyncio.wait_for(
-                    self.redis_client.set(key, history_json, ex=self.conversation_history_ttl),
-                    timeout=config.timeout.redis_op,
-                )
-                logger.debug("Saved conversation history for session %s to Redis", session_id)
-            except asyncio.TimeoutError:
-                logger.warning(
-                    "Redis set timeout after %gs for session %s - data may not be cached",
-                    config.timeout.redis_op,
-                    session_id,
-                )
-
+        Choice: invalidate rather than leave the previous entry. A timed-out SET may or may not have
+        applied, so the old value is unknowable; a missing key is always safe because the cache is a
+        projection of chat_sessions (the system of record) and the load path reads the durable store
+        first (#21847), serving the cache only when chat_sessions is unreadable. If the bounded delete
+        also fails, the load still prefers chat_sessions and the entry expires with its TTL.
+        """
+        if self.redis_client is None:
+            return
+        try:
+            await asyncio.wait_for(
+                self.redis_client.set(
+                    self._get_conversation_key(session_id),
+                    json.dumps(history),
+                    ex=self.conversation_history_ttl,
+                ),
+                timeout=config.timeout.redis_op,
+            )
+            logger.debug("Saved conversation history for session %s to Redis", session_id)
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Redis set timeout after %gs for session %s - invalidating cached history",
+                config.timeout.redis_op,
+                session_id,
+            )
+            await self._drop_cached_history(session_id)
         except Exception as e:
             logger.error("Failed to save conversation history to Redis: %s", e)
+            await self._drop_cached_history(session_id)
 
     def _handle_existing_user_entry(
         self,

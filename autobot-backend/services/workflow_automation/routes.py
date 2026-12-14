@@ -36,12 +36,14 @@ from .models import (
     WorkflowStep,
 )
 from .persistence import load_notification_config, save_notification_config
+from .read_routes import router as read_router
 from .workflow_ownership import caller_id, find_workflow
 from .ws_endpoint import serve_workflow_socket
 
 logger = get_logger(__name__)
 
 router = APIRouter(tags=["workflow_automation"])
+router.include_router(read_router)
 
 get_workflow_manager = lazy_singleton(WorkflowAutomationManager)
 
@@ -209,52 +211,6 @@ async def get_workflow_status(workflow_id: str, current_user: dict = Depends(get
         raise
     except Exception as e:
         logger.error("Failed to get workflow status: %s", e)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@with_error_handling(
-    category=ErrorCategory.SERVER_ERROR,
-    operation="get_active_workflows",
-    error_code_prefix="WORKFLOW_AUTOMATION",
-)
-@router.get("/active_workflows", response_model=rm.AutomationWorkflowListResponse, responses=rm.LIST_ERRORS)
-async def get_active_workflows(
-    current_user: dict = Depends(get_current_user),
-):
-    """Get list of all active workflows"""
-    try:
-        workflows = []
-        for workflow_id in get_workflow_manager().active_workflows:
-            status = get_workflow_manager().get_workflow_status(workflow_id)
-            if status:
-                workflows.append(status)
-
-        return {"success": True, "workflows": workflows, "count": len(workflows)}
-
-    except Exception as e:
-        logger.error("Failed to get active workflows: %s", e)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@with_error_handling(
-    category=ErrorCategory.SERVER_ERROR,
-    operation="get_completed_workflows",
-    error_code_prefix="WORKFLOW_AUTOMATION",
-)
-@router.get("/completed_workflows", response_model=rm.AutomationWorkflowListResponse, responses=rm.LIST_ERRORS)
-async def get_completed_workflows(
-    current_user: dict = Depends(get_current_user),
-):
-    """Return completed workflow history (#1367)."""
-    try:
-        workflows = get_workflow_manager().get_completed_workflows()
-        return {
-            "success": True,
-            "workflows": workflows,
-            "count": len(workflows),
-        }
-    except Exception as e:
-        logger.error("Failed to get completed workflows: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -571,6 +527,7 @@ async def get_workflow_state(
 ):
     """Return the state-machine state for a workflow (#1380)."""
     try:
+        _find_workflow(workflow_id, current_user)  # #17014: owner or admin only
         sm = get_workflow_manager().executor.state_machine
         state = await sm.load(workflow_id)
         if state:

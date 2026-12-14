@@ -44,7 +44,7 @@ runs:
       uses: actions/setup-node@v7
       with:
         node-version-file: .nvmrc
-        cache: 'npm'
+        cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
         cache-dependency-path: |
           autobot-frontend/package-lock.json
           autobot-slm-frontend/package-lock.json
@@ -133,7 +133,6 @@ runs:
           autobot-frontend/src/types/_generated/ssotConstants.ts
           autobot-slm-frontend/src/types/_generated/ssotConstants.ts
           libs/autobot-ui/src/utils/sshPort.ts
-          autobot-slm-frontend/openapi.json
           autobot-slm-frontend/src/types/generated/api.ts"
         # shellcheck disable=SC2086  # deliberate word splitting over the path list
         if git diff --quiet -- $GENERATED; then

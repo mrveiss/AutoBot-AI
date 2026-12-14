@@ -189,23 +189,39 @@ class ImportContext:
         self.name_to_module: dict[str, str] = {}
         self.module_to_names: dict[str, list[str]] = {}
         self.aliases: dict[str, str] = {}
+        self.internal_names: set[str] = set()
 
-    def add_import(self, module: str, name: str | None = None, alias: str | None = None) -> None:
-        """Register one import statement (``import x`` or ``from x import y``)."""
+    def add_import(
+        self, module: str, name: str | None = None, alias: str | None = None, internal: bool = False
+    ) -> None:
+        """Register one import statement (``import x`` or ``from x import y``).
+
+        ``internal=True`` marks a resolved relative import: it is project code even when its
+        leading package shares a name with a stdlib or third-party module (#17583).
+        """
         if name:
             effective_name = alias if alias else name
             self.name_to_module[effective_name] = f"{module}.{name}"
             if alias:
                 self.aliases[alias] = name
+            self._mark_internal(effective_name, internal)
         else:
             effective_name = alias if alias else module.split(".")[-1]
             self.name_to_module[effective_name] = module
             if alias:
                 self.aliases[alias] = module
+            self._mark_internal(effective_name, internal)
 
         self.module_to_names.setdefault(module, [])
         if name and name not in self.module_to_names[module]:
             self.module_to_names[module].append(name)
+
+    def _mark_internal(self, effective_name: str, internal: bool) -> None:
+        """Latest binding wins: a rebinding of *effective_name* replaces its provenance."""
+        if internal:
+            self.internal_names.add(effective_name)
+        else:
+            self.internal_names.discard(effective_name)
 
     def resolve_name(self, name: str) -> str | None:
         """Return the full module path a called *name* was imported from, if any."""
@@ -222,7 +238,7 @@ class ImportContext:
         (#713); behaviour unchanged by the #13470 extraction.
         """
         module_path = self.name_to_module.get(name)
-        if not module_path:
+        if not module_path or name in self.internal_names:
             return False
         base_module = module_path.split(".")[0]
         return base_module in STDLIB_MODULES or base_module in COMMON_THIRD_PARTY

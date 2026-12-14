@@ -20,6 +20,7 @@ import content_reach.health  # noqa: F401 — registers KnownProbes.CONTENT_REAC
 from api.adapters import router as adapters_router  # Issue #1403
 from api.admin_cleanup_proposals import router as admin_cleanup_proposals_router  # #20567
 from api.admin_event_logs import router as admin_event_logs_router  # Issue #4461
+from api.admin_field_reseal import router as admin_field_reseal_router  # #20744
 from api.admin_kb_wipe import router as admin_kb_wipe_router  # #21048
 from api.admin_oauth_bundle_strip import router as admin_oauth_bundle_strip_router  # #13630
 from api.admin_org_tier_column import router as admin_org_tier_column_router  # #19997
@@ -65,6 +66,7 @@ from api.git_mcp import router as git_mcp_router
 from api.http_client_mcp import router as http_client_mcp_router
 from api.intelligent_agent import router as intelligent_agent_router
 from api.internal_slm_credential_proposals import router as internal_slm_credential_proposals_router  # #20046
+from api.internal_slm_legacy_email_approvals import router as internal_slm_legacy_email_approvals_router  # #18395
 from api.internal_slm_stale_file_proposals import router as internal_slm_stale_file_proposals_router  # #22033
 from api.jwks import auth_router as jwks_auth_router  # #10196
 from api.knowledge import router as knowledge_router
@@ -552,6 +554,12 @@ def _get_credential_admin_routers() -> list:
         (admin_org_tier_column_router, "", ["admin", "org-tier-column"], "admin_org_tier_column"),
         (internal_slm_credential_proposals_router, "", ["internal", "slm"], "internal_slm_credential_proposals"),
         (internal_slm_stale_file_proposals_router, "", ["internal", "slm"], "internal_slm_stale_file_proposals"),
+        (
+            internal_slm_legacy_email_approvals_router,
+            "",
+            ["internal", "slm"],
+            "internal_slm_legacy_email_approvals",
+        ),
         (admin_cleanup_proposals_router, "", ["admin", "cleanup-proposals"], "admin_cleanup_proposals"),
         (admin_secret_duplicates_router, "", ["admin", "secret-duplicates"], "admin_secret_duplicates"),  # #17850
         (
@@ -561,6 +569,7 @@ def _get_credential_admin_routers() -> list:
             "admin_ownerless_chat_sessions",
         ),
         (admin_kb_wipe_router, "", ["admin", "knowledge-wipe"], "admin_kb_wipe"),
+        (admin_field_reseal_router, "", ["admin", "field-seal"], "admin_field_reseal"),  # #20744
     ]
 
 

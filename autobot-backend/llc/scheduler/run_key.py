@@ -47,6 +47,7 @@ async def issue_run_key(agent_id: str, company_id: str) -> tuple[Any, Optional[s
                 company_id=company_id,
                 name=f"heartbeat-{agent_id}-{uuid.uuid4().hex[:8]}",
                 expires_at=datetime.now(tz=timezone.utc) + timedelta(seconds=_RUN_KEY_TTL_SECONDS),
+                audited=False,
             )
         return record, raw
     except Exception as exc:
@@ -55,10 +56,12 @@ async def issue_run_key(agent_id: str, company_id: str) -> tuple[Any, Optional[s
 
 
 async def revoke_run_key(agent_id: str, key_id: uuid.UUID, company_id: Optional[str] = None) -> None:
-    """Revoke an ephemeral run-scoped key, company-scoped (#13771, #15930)."""
+    """Revoke an ephemeral run-scoped key, company-scoped (#13771, #15930). Unaudited: plumbing, no feed row."""
     factory = get_async_session_factory()
     try:
         async with factory() as session:
-            await ApiKeyService().revoke_key(session, agent_id=agent_id, key_id=key_id, company_id=company_id)
+            await ApiKeyService().revoke_key(
+                session, agent_id=agent_id, key_id=key_id, company_id=company_id, audited=False
+            )
     except Exception:
         logger.exception("Failed to revoke ephemeral heartbeat key %s for agent %s", key_id, agent_id)

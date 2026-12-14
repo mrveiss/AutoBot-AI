@@ -1512,8 +1512,8 @@ class MetricsQuery(BaseModel):
 
 
 class ThresholdUpdate(BaseModel):
-    category: str
-    metric: str
+    category: str = Field(..., max_length=64, pattern=r"^[a-z0-9_]{1,64}\z")
+    metric: str = Field(..., max_length=64, pattern=r"^[a-z0-9_]{1,64}\z")
     threshold: float
     comparison: str = Field(..., pattern=r"^(gt|lt|eq)\z")
 
@@ -3935,15 +3935,6 @@ class AgentProcessesData(BaseModel):
     agent_id: str = ""
     processes: List[Dict[str, Any]] = Field(default_factory=list)
     total: int = 0
-
-
-class CaptchaPendingData(BaseModel):
-    """Response data for GET /captcha/pending."""
-
-    success: bool = True
-    pending_captchas: List[Any] = Field(default_factory=list)
-    count: int = 0
-    timestamp: str = ""
 
 
 class ModelsAvailableData(BaseModel):

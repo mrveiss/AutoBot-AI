@@ -27,8 +27,10 @@ from llc.config import DEFAULT_BUDGET_LIMIT
 from llc.exceptions import BudgetExhausted, CostEventAlreadyRecorded, UnpricedModel, WorkItemNotInCompany
 from llc.models.budget import DEFAULT_BUDGET_ALERT_THRESHOLD, LLCAgentBudget, token_limit_blocks
 from llc.models.company_os_cost import COST_EVENT_IDEMPOTENCY_INDEX, CompanyOsCostEvent
+from llc.models.enums import ActivityEventType
 from llc.models.work_item import LLCWorkItem
 
+from .actor import audit, resolve_actor
 from .agent_budget_tracker import AgentBudgetState, AgentBudgetTracker
 from .base import LLCServiceBase
 from .budget_idempotency import charge_once
@@ -42,6 +44,26 @@ WORK_ITEM_FK = "fk_company_os_cost_events_work_item"
 UNIQUE_VIOLATION_SQLSTATE = "23505"
 
 _tracker = AgentBudgetTracker()  # noqa: SRB001 — canonical SharedRuntimeBag consumer
+
+
+def limit_snapshot(row: LLCAgentBudget) -> dict:
+    """The limit fields of a budget row as JSON-safe text, for an activity row's before/after (#20101)."""
+    fields = ("budget_mode", "budget_limit", "token_limit", "alert_threshold")
+    return {f: None if getattr(row, f, None) is None else str(getattr(row, f)) for f in fields}
+
+
+def _default_budget_row(agent_id: str, company_id: str, limit: Decimal) -> LLCAgentBudget:
+    """An unsaved dollar-mode budget row with nothing spent."""
+    return LLCAgentBudget(
+        id=uuid.uuid4(),
+        company_id=company_id,
+        agent_id=agent_id,
+        budget_mode="dollars",
+        budget_limit=limit,
+        budget_spent=Decimal("0"),
+        tokens_spent=0,
+        alert_threshold=DEFAULT_BUDGET_ALERT_THRESHOLD,
+    )
 
 
 def _for_agent(agent_id: str, company_id: str):
@@ -211,8 +233,12 @@ class BudgetService(LLCServiceBase):
         agent_id: str,
         company_id: str,
         budget_limit: Optional[Decimal] = None,
+        *,
+        actor_user_id: Optional[str] = None,
     ) -> Tuple[LLCAgentBudget, bool]:
         """Create a default LLCAgentBudget row for an agent if one does not exist (GH#9901).
+
+        A new row writes ``budget.provisioned`` in the caller's transaction (#20101); no actor is the system's act.
 
         Idempotent: if a row already exists, returns it with ``created=False``.
         Returns ``(row, created)`` where ``created`` is True only for new rows.
@@ -223,16 +249,7 @@ class BudgetService(LLCServiceBase):
             return existing, False
 
         limit = budget_limit if budget_limit is not None else DEFAULT_BUDGET_LIMIT
-        row = LLCAgentBudget(
-            id=uuid.uuid4(),
-            company_id=company_id,
-            agent_id=agent_id,
-            budget_mode="dollars",
-            budget_limit=limit,
-            budget_spent=Decimal("0"),
-            tokens_spent=0,
-            alert_threshold=DEFAULT_BUDGET_ALERT_THRESHOLD,
-        )
+        row = _default_budget_row(agent_id, company_id, limit)
         session.add(row)
         try:
             async with session.begin_nested():
@@ -243,8 +260,39 @@ class BudgetService(LLCServiceBase):
             logger.debug("Race on provision_budget for agent %s — returning existing row", agent_id)
             return existing, False
 
+        await self._audit_budget(session, row, ActivityEventType.BUDGET_PROVISIONED, actor_user_id, None)
         logger.info("Provisioned budget for agent %s (company=%s limit=%s)", agent_id, company_id, limit)
         return row, True
+
+    async def _audit_budget(
+        self,
+        session: AsyncSession,
+        row: LLCAgentBudget,
+        event: ActivityEventType,
+        actor_user_id: Optional[str],
+        before: Optional[dict],
+    ) -> None:
+        """One budget-mutation row in the caller's transaction; a failed write fails the change (#20101)."""
+        who = resolve_actor(user_id=actor_user_id)
+        await audit(
+            self.activity_log,
+            session,
+            company_id=str(row.company_id),
+            actor_type=who.type,
+            actor_id=who.id,
+            event_type=event,
+            entity_type="agent_budget",
+            entity_id=str(row.id),
+            before=before,
+            after=limit_snapshot(row),
+            metadata=who.metadata({"agent_id": row.agent_id}),
+        )
+
+    async def audit_limit_update(
+        self, session: AsyncSession, row: LLCAgentBudget, before: dict, actor_user_id: Optional[str]
+    ) -> None:
+        """``budget.limit_updated`` for ``PATCH /limit``; ``before`` is :func:`limit_snapshot` taken pre-update."""
+        await self._audit_budget(session, row, ActivityEventType.BUDGET_LIMIT_UPDATED, actor_user_id, before)
 
     async def ingest_cost_event(
         self,
