@@ -18,6 +18,7 @@ import re
 
 from repo_tests._paths import repo_root
 
+from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import code_text
 
 ROOT = repo_root()
@@ -85,7 +86,7 @@ def _python_reads(text: str) -> frozenset[str] | None:
     read are no reads, and a comment is not code. Only the names are kept, so the parse itself is not retained.
     """
     try:
-        tree = ast.parse(text)
+        tree = parse_cache.parse(text)
     except (SyntaxError, ValueError):
         return None
     return frozenset(name for node in ast.walk(tree) for name in _node_reads(node))
