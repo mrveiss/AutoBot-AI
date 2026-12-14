@@ -10,6 +10,9 @@ Asserts the provisioning wiring, not a live deployment (no ansible target host i
 
 from __future__ import annotations
 
+import re
+import subprocess
+
 import pytest
 from repo_tests._paths import repo_root
 
@@ -23,6 +26,92 @@ def _text(relative: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+# --- the detectors, as predicates with a should-trip and a should-not-trip fixture each ------------------------------
+
+_READ = "read_llc_secret_master_key.yml"
+
+
+def reads_key_before_every_render(text: str) -> bool:
+    """The key include comes before the first render of the backend env template, and both exist."""
+    reads = [m.start() for m in re.finditer(re.escape(_READ), text)]
+    renders = [m.start() for m in re.finditer(r"src:\s*\S*backend\.env\.j2", text)]
+    return bool(reads) and (not renders or min(reads) < min(renders))
+
+
+def every_key_task_is_no_log(text: str) -> bool:
+    """Every task that touches the key, or sets a fact, carries ``no_log: true``."""
+    tasks = [t for t in text.split("\n- name:")[1:] if KEY in t or "set_fact" in t]
+    return bool(tasks) and all("no_log: true" in t for t in tasks)
+
+
+def adopts_before_generating(add_task: str) -> bool:
+    """The add task runs only without a key, never creates the file, and adopts a value before it generates one."""
+    return (
+        "_slm_llc_key_check.rc != 0" in add_task
+        and "create: false" in add_task
+        and add_task.index("llc_secret_master_key | default('') | trim") < add_task.index("openssl rand")
+    )
+
+
+def reads_on_the_slm_host(text: str) -> bool:
+    """The privileged read is delegated to the SLM host, once, not run on whichever node renders the env."""
+    return "delegate_to: localhost" in text and "run_once: true" in text
+
+
+def test_the_render_order_detector_trips_on_a_late_read_and_passes_an_early_one() -> None:
+    early = f"- include_tasks: {_READ}\n- template:\n    src: backend.env.j2\n"
+    late = f"- template:\n    src: backend.env.j2\n- include_tasks: {_READ}\n"
+    assert reads_key_before_every_render(early)
+    assert not reads_key_before_every_render(late), "a read after the render is the gap"
+    assert not reads_key_before_every_render("- template:\n    src: backend.env.j2\n"), "no read at all"
+
+
+def test_the_no_log_detector_trips_on_a_task_that_leaks_and_passes_one_that_does_not() -> None:
+    quiet = f"\n- name: read\n  cmd: grep {KEY}\n  no_log: true\n"
+    leaky = f"\n- name: read\n  cmd: grep {KEY}\n"
+    assert every_key_task_is_no_log(quiet) and not every_key_task_is_no_log(leaky)
+    assert not every_key_task_is_no_log("\n- name: nothing about the key\n"), "no task checked is not a pass"
+
+
+def test_the_never_overwrite_detector_trips_on_generate_first_and_passes_adopt_first() -> None:
+    adopt_first = "_slm_llc_key_check.rc != 0 create: false llc_secret_master_key | default('') | trim openssl rand"
+    generate_first = "_slm_llc_key_check.rc != 0 create: false openssl rand llc_secret_master_key | default('') | trim"
+    assert adopts_before_generating(adopt_first)
+    assert not adopts_before_generating(generate_first)
+    assert not adopts_before_generating(adopt_first.replace("_slm_llc_key_check.rc != 0 ", ""))
+
+
+def test_the_slm_host_detector_trips_on_a_local_read_and_passes_a_delegated_one() -> None:
+    assert reads_on_the_slm_host("delegate_to: localhost\nrun_once: true\n")
+    assert not reads_on_the_slm_host("ansible.builtin.shell:\n  cmd: grep KEY file\n")
+
+
+def _present(line: str, tmp_path) -> bool:
+    """Whether the back-fill's own presence probe reads *line* as a file that already has a non-empty key."""
+    text = _text("roles/slm_manager/tasks/llc_secret_master_key.yml")
+    probe = next(ln.strip() for ln in text.splitlines() if ln.strip().startswith("grep -Eq"))
+    secrets = tmp_path / "slm-secrets.env"
+    secrets.write_text(line + "\n", encoding="utf-8")
+    return subprocess.run(["bash", "-c", f"{probe} '{secrets}'"], check=False).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "line, present",
+    [
+        ("LLC_SECRET_MASTER_KEY=abc", True),
+        ('LLC_SECRET_MASTER_KEY="abc"', True),
+        ("export LLC_SECRET_MASTER_KEY='abc'", True),
+        ('LLC_SECRET_MASTER_KEY=" abc"', True),  # a quoted key that starts with whitespace is still a key
+        ("LLC_SECRET_MASTER_KEY=", False),
+        ('LLC_SECRET_MASTER_KEY=""', False),
+        ("LLC_SECRET_MASTER_KEY=''", False),
+        ("OTHER=abc", False),
+    ],
+)
+def test_the_back_fill_presence_probe_keeps_every_non_empty_key_and_only_those(line, present, tmp_path) -> None:
+    assert _present(line, tmp_path) is present
+
+
 def test_a_fresh_install_writes_the_key_into_the_slm_secrets_file() -> None:
     assert f"{KEY}={{{{ llc_secret_master_key }}}}" in _text("roles/slm_manager/templates/slm-secrets.env.j2")
     generated = _text("roles/slm_manager/tasks/main.yml")
@@ -32,11 +121,7 @@ def test_a_fresh_install_writes_the_key_into_the_slm_secrets_file() -> None:
 def test_an_existing_key_is_never_overwritten_by_the_back_fill() -> None:
     text = _text("roles/slm_manager/tasks/llc_secret_master_key.yml")
     add = text[text.index('name: "SLM | Add LLC_SECRET_MASTER_KEY') :]
-    assert "_slm_llc_key_check.rc != 0" in add, "the add runs only when the file has no key"
-    assert add.index("llc_secret_master_key | default('') | trim") < add.index(
-        "openssl rand"
-    ), "adopt before generating"
-    assert "create: false" in add, "the back-fill never creates the file"
+    assert adopts_before_generating(add), "the add runs only without a key, adopts before generating, never creates"
 
 
 def test_no_value_reaches_task_output() -> None:
@@ -44,9 +129,11 @@ def test_no_value_reaches_task_output() -> None:
         "roles/slm_manager/tasks/llc_secret_master_key.yml",
         "roles/backend/tasks/read_llc_secret_master_key.yml",
     ):
-        text = _text(relative)
-        tasks = [t for t in text.split("\n- name:")[1:] if KEY in t or "set_fact" in t]
-        assert tasks and all("no_log: true" in t for t in tasks), f"{relative}: every task touching the key is no_log"
+        assert every_key_task_is_no_log(_text(relative)), f"{relative}: every task touching the key is no_log"
+
+
+def test_the_backend_key_read_is_made_on_the_slm_host() -> None:
+    assert reads_on_the_slm_host(_text("roles/backend/tasks/read_llc_secret_master_key.yml"))
 
 
 @pytest.mark.parametrize(
@@ -59,7 +146,7 @@ def test_no_value_reaches_task_output() -> None:
     ],
 )
 def test_every_render_of_the_backend_env_reads_the_key_first(relative: str) -> None:
-    assert "read_llc_secret_master_key.yml" in _text(relative), f"{relative} renders backend.env.j2 without the key"
+    assert reads_key_before_every_render(_text(relative)), f"{relative} renders backend.env.j2 before reading the key"
 
 
 def test_the_updater_back_fills_the_key_in_play_1() -> None:
@@ -123,7 +210,12 @@ def test_docker_exports_the_master_key_to_the_backend_with_an_operator_value_win
 def test_docker_compose_gives_backend_and_worker_a_workspaces_volume_outside_the_app_root() -> None:
     compose = (repo_root() / "docker-compose.yml").read_text(encoding="utf-8")
     assert compose.count("AUTOBOT_WORKSPACES_DIR=${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}") == 2
-    assert compose.count("backend_workspaces:/var/lib/autobot-workspaces") == 2
+    assert compose.count("backend_workspaces:${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}") == 2
+    assert (
+        compose.count("- LLC_SECRET_MASTER_KEY=${LLC_SECRET_MASTER_KEY:-}") == 2
+    ), "a pinned key reaches both services"
+    assert 'AUTOBOT_WORKSPACES_DIR: "${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}"' in compose
     assert "\n  backend_workspaces:\n" in compose, "the named volume is declared"
     dockerfile = _docker("backend/Dockerfile")
-    assert "mkdir -p -m 0700 /var/lib/autobot-workspaces" in dockerfile and "/var/lib/autobot-workspaces" in dockerfile
+    assert 'mkdir -p -m 0700 "${AUTOBOT_WORKSPACES_DIR}"' in dockerfile
+    assert "ARG AUTOBOT_WORKSPACES_DIR=/var/lib/autobot-workspaces" in dockerfile

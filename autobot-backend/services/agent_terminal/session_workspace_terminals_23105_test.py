@@ -11,6 +11,7 @@ import pytest
 
 from agents.overseer import step_executor_agent as overseer_module
 from agents.overseer.step_executor_agent import StepExecutorAgent
+from agents.overseer.types import AgentTask, OverseerStepStatus
 from api.schemas_terminal import SecurityLevel
 from api.terminal_handlers import TerminalWebSocket
 from constants.path_constants import PATH
@@ -108,11 +109,12 @@ async def test_a_completion_with_no_workspace_completes_nothing(leasing, pty_man
 async def test_input_renews_the_workspace_lease_and_a_lost_chat_refuses_it(leasing, pty_manager):
     terminal = _terminal(Chats(COMPANY), conversation_id="conv-1")
     await terminal._init_pty_process()
+    started = leasing.taken.await_count  # the startup acquisition
     terminal._last_renewal = -1e9
 
     assert await terminal._renew_workspace() is True
-    assert leasing.taken.await_count == 1
-    assert await terminal._renew_workspace() is True and leasing.taken.await_count == 1, "throttled"
+    assert leasing.taken.await_count == started + 1
+    assert await terminal._renew_workspace() is True and leasing.taken.await_count == started + 1, "throttled"
 
     terminal.chat_history_manager = Chats(COMPANY, owner="bob")
     terminal._last_renewal = -1e9
@@ -211,3 +213,22 @@ async def test_the_overseer_starts_its_shell_in_the_chats_workspace(leasing, pty
     executor._live_pty(workspace)
 
     assert pty_manager.create_session.call_args.kwargs["initial_cwd"] == workspace
+
+
+@pytest.mark.asyncio
+async def test_two_overseer_sockets_on_one_chat_hold_the_workspace_under_distinct_holders():
+    first, second = StepExecutorAgent("conv-1", caller=ALICE), StepExecutorAgent("conv-1", caller=ALICE)
+
+    assert first.workspace_holder != second.workspace_holder
+    assert first.workspace_holder.startswith("overseer:conv-1:")
+
+
+@pytest.mark.asyncio
+async def test_an_overseer_step_refused_a_workspace_is_a_failed_step_not_a_completed_one(leasing, pty_manager):
+    executor = _overseer(Chats(None))
+    task = AgentTask(task_id="t", step_number=1, total_steps=1, description="d", command="touch x")
+
+    results = [item async for item in executor.execute_step(task)]
+
+    assert results[-1].status == OverseerStepStatus.FAILED
+    assert results[-1].error.startswith("command not run: ")

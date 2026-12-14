@@ -280,6 +280,8 @@ services:
       # build from Anthropic's signed apt repo (integrity verified by apt).
       args:
         CLAUDE_CLI_VERSION: "${CLAUDE_CLI_VERSION:-}"
+        # #23105: the image creates and chowns the workspaces root at this path; the mounts below use the same one
+        AUTOBOT_WORKSPACES_DIR: "${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}"
     image: autobot/backend:latest
     container_name: autobot-backend
     restart: unless-stopped
@@ -294,7 +296,7 @@ services:
       - docker/.env.docker
     volumes:
       - backend_data:/app/data
-      - backend_workspaces:/var/lib/autobot-workspaces
+      - backend_workspaces:${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}
       - huggingface_cache:/app/huggingface  # #19869: the model cache survives a recreated container
       - backend_logs:${AUTOBOT_LOGS_DIR:-/app/logs}
       - autobot_secrets:/secrets:ro
@@ -379,6 +381,9 @@ services:
       # autobot_secrets volume. An explicit value here (prod) still wins.
       - AUTOBOT_JWT_SECRET=${AUTOBOT_JWT_SECRET:-}
       - SECRET_KEY=${SECRET_KEY:-}
+      # #23110: the Company OS secrets master key. Unset or empty, with-secrets.sh loads the key secrets-init
+      # generated into the shared volume; a value pinned in docker/.env.secrets wins, so the key travels with it.
+      - LLC_SECRET_MASTER_KEY=${LLC_SECRET_MASTER_KEY:-}
       # LLC subprocess agent CLIs (GH#9793): the spawned claude / gh process
       # inherits os.environ from the backend process, so these must be present
       # in the container environment.  All three default to empty so the image
@@ -464,7 +469,7 @@ services:
       - docker/.env.docker
     volumes:
       - backend_data:/app/data
-      - backend_workspaces:/var/lib/autobot-workspaces
+      - backend_workspaces:${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}
       - huggingface_cache:/app/huggingface  # #19869: the model cache survives a recreated container
       - backend_logs:${AUTOBOT_LOGS_DIR:-/app/logs}
       - autobot_secrets:/secrets:ro
@@ -520,6 +525,9 @@ services:
       # autobot_secrets volume. An explicit value here (prod) still wins.
       - AUTOBOT_JWT_SECRET=${AUTOBOT_JWT_SECRET:-}
       - SECRET_KEY=${SECRET_KEY:-}
+      # #23110: the Company OS secrets master key. Unset or empty, with-secrets.sh loads the key secrets-init
+      # generated into the shared volume; a value pinned in docker/.env.secrets wins, so the key travels with it.
+      - LLC_SECRET_MASTER_KEY=${LLC_SECRET_MASTER_KEY:-}
     healthcheck:
       # $$HOSTNAME (escaped) expands inside the container at runtime. A single
       # $HOSTNAME is interpolated by Compose at parse time to an empty string,

@@ -165,7 +165,8 @@ class OverseerWebSocketHandler:
     async def _release_workspace(self) -> None:
         """This socket is done with the chat's workspace; a failure is logged and never fails the disconnect."""
         try:
-            await release_workspace_hold(workspace_owner(self.session_id), f"overseer:{self.session_id}")
+            if self.executor is not None:
+                await release_workspace_hold(workspace_owner(self.session_id), self.executor.workspace_holder)
         except Exception:
             logger.exception("[OverseerWS] Could not release the workspace of session %s", self.session_id)
 

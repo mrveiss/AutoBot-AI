@@ -29,12 +29,15 @@ def _fresh_learned_rules():
 async def _no_holders():
     """No holder or heartbeat of one test outlives it (a beat is a task on that test's loop)."""
     session_workspace._holders.clear()
+    session_workspace._pending_release.clear()
     yield
-    beats = list(session_workspace._heartbeats.values())
+    beats = [*session_workspace._heartbeats.values(), *session_workspace._retries.values()]
     for beat in beats:
         beat.cancel()
     await asyncio.gather(*beats, return_exceptions=True)
     session_workspace._heartbeats.clear()
+    session_workspace._retries.clear()
+    session_workspace._pending_release.clear()
     session_workspace._holders.clear()
 
 
@@ -65,7 +68,7 @@ def leasing(monkeypatch, tmp_path):
 
     monkeypatch.setattr(session_workspace, "get_async_session_factory", lambda: _db)
     taken = AsyncMock(
-        side_effect=lambda _db, company_id, owner, root, holder: SimpleNamespace(
+        side_effect=lambda _db, company_id, owner, root, holder, renew_only=False: SimpleNamespace(
             path=session_workspace_path(root, company_id, owner)
         )
     )

@@ -66,6 +66,10 @@ class WorkspaceLeaseHeld(RuntimeError):
     """Raised when a path already carries a live lease."""
 
 
+class WorkspaceHolderReleased(RuntimeError):
+    """Raised when a renewal finds its holder no longer recorded on a live lease: another worker closed it (#23105)."""
+
+
 class WorkspaceCapacityExhausted(RuntimeError):
     """Raised when every workspace slot is held by a lease that has not expired.
 
@@ -169,6 +173,7 @@ async def acquire_session_workspace(
     root: Path,
     holder: str,
     now: Optional[datetime] = None,
+    renew_only: bool = False,
 ) -> LLCWorkspaceLease:
     """The session's OWN lease on its workspace directory: taken once, then renewed for as long as it is used (#23105).
 
@@ -176,11 +181,14 @@ async def acquire_session_workspace(
     anyone else raises ``WorkspaceLeaseHeld``: another run's lease is never borrowed. A lease this owner already
     holds is renewed, not re-taken. It carries no heartbeat run (the column is optional): a chat is not a run.
     *holder* is recorded on the lease in the same transaction, under the row lock, so a close elsewhere cannot
-    release the lease between the renewal and the record.
+    release the lease between the renewal and the record. ``renew_only`` (a heartbeat) never takes or re-records:
+    a holder no longer on a live lease was closed by another worker, and raises ``WorkspaceHolderReleased``.
     """
     path = session_workspace_path(root, company_id, owner)
     held = await lease_for_path(session, path, lock=True)
     moment = _now(now)
+    if renew_only and not (held and held.owner == owner and held.is_live(moment) and holder in (held.holders or [])):
+        raise WorkspaceHolderReleased(f"{holder} no longer holds the workspace of {owner}")
     if held is not None and held.owner == owner and held.is_live(moment):
         held.expires_at = moment + timedelta(seconds=LEASE_TTL_SECONDS)
         lease = held

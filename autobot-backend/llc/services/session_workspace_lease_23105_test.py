@@ -115,7 +115,7 @@ async def test_acquiring_records_the_holder_on_the_lease_under_the_row_lock(monk
 
     for _ in range(2):
         await svc.acquire_session_workspace(
-            object(), company_id=COMPANY, owner="chat:a", root=ROOT, holder="terminal:t-1"
+            object(), company_id=COMPANY, owner="chat:a", root=ROOT, holder="terminal:t-1", now=NOW
         )
 
     assert mine.holders == ["agent:s-1", "terminal:t-1"], "recorded once, however often it renews"

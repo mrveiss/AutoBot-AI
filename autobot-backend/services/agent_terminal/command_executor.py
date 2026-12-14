@@ -173,11 +173,11 @@ class CommandExecutor:
     async def _live_pty(self, session: AgentTerminalSession):
         """The session's PTY in its workspace, as leased and re-resolved now (#23105); None if unavailable.
 
-        Every command renews the lease. A shell that is dead, or was started anywhere else, is replaced.
+        Every command renews the lease. A shell that is dead, or was started anywhere else, is replaced. A session
+        whose setup produced no shell (no workspace, or no PTY capacity then) resolves its workspace afresh and
+        starts one when it now can; it stays refused while resolution still fails.
         """
-        if not session.pty_session_id:
-            logger.warning("No PTY session ID available for writing")
-            return None
+        pty_session_id = session.pty_session_id or session.conversation_id or session.session_id
         try:
             workspace_dir = await session_workspace_dir(
                 self.chat_history_manager,
@@ -189,16 +189,18 @@ class CommandExecutor:
             )
         except WorkspaceUnavailable as exc:
             session.metadata[REFUSAL_KEY] = f"command not run: {exc}"
-            logger.error("Not running in PTY session %s: %s", session.pty_session_id, exc)
+            logger.error("Not running in PTY session %s: %s", pty_session_id, exc)
             return None
         session.metadata[WORKSPACE_KEY] = workspace_dir
         session.metadata.pop(REFUSAL_KEY, None)
-        pty = shell_in_workspace(session.pty_session_id, workspace_dir)
+        pty = shell_in_workspace(pty_session_id, workspace_dir)
         if pty is None:
-            logger.error("Failed to create PTY session %s", session.pty_session_id)
+            logger.error("Failed to create PTY session %s", pty_session_id)
             await release_workspace_hold(
                 owner_key(session.conversation_id, session.principal_id), f"agent:{session.session_id}"
             )
+            return None
+        session.pty_session_id = pty_session_id
         return pty
 
     def _write_to_pty(self, session: AgentTerminalSession, text: str) -> bool:

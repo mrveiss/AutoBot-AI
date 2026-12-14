@@ -20,6 +20,7 @@ Execution: Uses PTY integration for commands to appear in user's terminal.
 """
 
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import AsyncGenerator, Tuple
 
@@ -161,6 +162,7 @@ class StepExecutorAgent:
         self._command_executor = None
         self.chat_history_manager = chat_history_manager
         self.caller = caller
+        self.workspace_holder = f"overseer:{session_id}:{uuid.uuid4().hex}"  # one hold per socket, never shared
 
     def _validate_command(self, command: str) -> Tuple[bool, str | None]:
         """
@@ -369,6 +371,8 @@ class StepExecutorAgent:
 
         try:
             async for chunk in self._execute_and_stream_command(task):
+                if chunk.chunk_type == "error":  # a refusal or failed write ran nothing: a failed step
+                    raise RuntimeError(chunk.content)
                 output_buffer.append(chunk.content)
                 return_code = self._extract_return_code_from_chunk(chunk, return_code)
         except Exception as e:
@@ -540,10 +544,10 @@ class StepExecutorAgent:
         command itself. A command that times out is interrupted and reported with
         return code 124, never as a success.
         """
-        yield StepChunk(task_id, 0, "pty_execution", f"Executing: {command}", False)
+        yield StepChunk(task_id, 0, "pty_execution", f"Executing: {command}", is_final=False)
         marker, start = pty_command.new_marker(), pty.transcript_position()
         if not pty.write_input(pty_command.typed_input(command, marker)):
-            yield StepChunk(task_id, 0, "error", "Failed to write command to PTY", True)
+            yield StepChunk(task_id, 0, "error", "Failed to write command to PTY", is_final=True)
             return
         exit_code, timed_out = await pty_command.await_exit_code(
             pty, start, marker, _OVERSEER_COMMAND_TIMEOUT_S, on_timeout=lambda: self._interrupt(pty)
@@ -554,8 +558,8 @@ class StepExecutorAgent:
             output += f"\n[timed out after {_OVERSEER_COMMAND_TIMEOUT_S}s and interrupted]"
         elif exit_code is None:
             exit_code, output = 1, output + "\n[the shell ended before the command reported an exit code]"
-        yield StepChunk(task_id, 0, "stdout", output.strip(), False)
-        yield StepChunk(task_id, 0, "return_code", str(exit_code), True)
+        yield StepChunk(task_id, 0, "stdout", output.strip(), is_final=False)
+        yield StepChunk(task_id, 0, "return_code", str(exit_code), is_final=True)
 
     async def _execute_command_streaming(self, command: str) -> AsyncGenerator[StepChunk, None]:
         """
@@ -566,22 +570,18 @@ class StepExecutorAgent:
         """
         logger.info("[StepExecutor] Executing command in PTY: %s", command[:100])
         task_id = f"exec_{self.pty_session_id}_{int(time.time())}"
-
-        # Try PTY execution first (preferred - shows in user's terminal)
         try:
             workspace_dir = await conversation_workspace(
-                self.chat_history_manager, self.session_id, self.caller, f"overseer:{self.session_id}"
+                self.chat_history_manager, self.session_id, self.caller, self.workspace_holder
             )
         except WorkspaceUnavailable as exc:
-            yield StepChunk(task_id, 0, "error", f"command not run: {exc}", True)
+            yield StepChunk(task_id, 0, "error", f"command not run: {exc}", is_final=True)
             return
         pty = self._live_pty(workspace_dir)
         if pty is not None:
             async for chunk in self._stream_pty_execution(pty, command, task_id):
                 yield chunk
             return
-
-        # Fallback: Use subprocess (output won't appear in user's terminal)
         logger.info("[StepExecutor] Using subprocess fallback for: %s", command[:50])
         async for chunk in self._execute_subprocess_streaming(command, task_id, workspace_dir):
             yield chunk

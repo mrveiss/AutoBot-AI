@@ -95,6 +95,8 @@ COPY docker/apt/apt-retry /usr/local/bin/apt-retry
 # CLAUDE_CLI_VERSION pins an exact package version for reproducible builds
 # (e.g. 2.1.89); leave empty to take the current build from the stable channel.
 ARG CLAUDE_CLI_VERSION=""
+# #23105: the session workspaces root; compose mounts its volume and sets AUTOBOT_WORKSPACES_DIR to the same path
+ARG AUTOBOT_WORKSPACES_DIR=/var/lib/autobot-workspaces
 
 # Install runtime deps + LLC agent CLIs (GH#9793) from signed apt repos — no
 # pipe-to-bash for either CLI. `claude` lands on the system PATH (no HOME
@@ -153,8 +155,8 @@ COPY docker/backend/entrypoint.sh /app/entrypoint.sh
 # Create required directories (including /opt/autobot for model storage)
 RUN mkdir -p /app/data /app/logs /app/huggingface /app/autobot-backend/data /opt/autobot/data \
     # #23105: the session workspaces root, outside the app root, so a fresh volume inherits the service user
-    && mkdir -p -m 0700 /var/lib/autobot-workspaces \
-    && chown -R autobot:autobot /app /opt/autobot /var/lib/autobot-workspaces
+    && mkdir -p -m 0700 "${AUTOBOT_WORKSPACES_DIR}" \
+    && chown -R autobot:autobot /app /opt/autobot "${AUTOBOT_WORKSPACES_DIR}"
 
 # Symlink for legacy import compatibility (database only)
 RUN ln -s /app/autobot-backend/database /app/database
