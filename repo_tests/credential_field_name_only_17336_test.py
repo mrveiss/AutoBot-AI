@@ -58,6 +58,17 @@ _VALUE_FREE: dict[str, tuple[int, str]] = {
         3,
         "pins how SSOT config FIELD NAMES classify; the schema has no value",
     ),
+    "autobot-backend/services/connector_credential_scan.py": (
+        1,
+        "credential_matcher_for answers a structural, key-only question (drop, carry or refuse a KEY at any "
+        "depth, and a blank value still means 'keep the stored credential'); the status of a key must not "
+        "depend on the value it holds, and the vocabulary is BROAD so no quantity exemption applies",
+    ),
+    "autobot-backend/api/connector_credential_roundtrip_22629_test.py": (
+        2,
+        "undeclared_credential_reads classifies config KEY NAMES read from connector source via the AST (no "
+        "value exists), and the alias test pins that the vocabulary misses the name 'session'; neither has a value",
+    ),
 }
 
 
