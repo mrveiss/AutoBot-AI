@@ -33,9 +33,26 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = repo_root()
 _FILE_VAR = re.compile(r"^[A-Z][A-Z0-9_]*_FILE$")
-#: Suffixes, not globs: a literal ``"*.sh"`` here would be read by ``glob_declared_reads_15900_test`` as a root-relative
-#: declaration; the per-root patterns are built below and the filter covers them by ``<root>/**/*.sh`` (#19368).
-_READER_SUFFIXES = (".py", ".sh")
+#: Every read declared as a whole literal, one per root and suffix, so the #15900 detector sees each one and
+#: `python-paths.yml` must cover it (`*.py` by `**/*.py`, `*.sh` by `<root>/**/*.sh`). Git `*` crosses `/`: recursive.
+_READER_GLOBS = (
+    "autobot-backend/*.py",
+    "autobot-backend/*.sh",
+    "autobot-browser-worker/*.py",
+    "autobot-browser-worker/*.sh",
+    "autobot-infrastructure/*.py",
+    "autobot-infrastructure/*.sh",
+    "autobot-npu-worker/*.py",
+    "autobot-npu-worker/*.sh",
+    "autobot-slm-backend/*.py",
+    "autobot-slm-backend/*.sh",
+    "autobot-tts-worker/*.py",
+    "autobot-tts-worker/*.sh",
+    "autobot_shared/*.py",
+    "autobot_shared/*.sh",
+    "docker/*.py",
+    "docker/*.sh",
+)
 #: Service code, where a ``*_FILE`` variable a container is given gets read. A reader outside these is not
 #: credited, so narrowing can only add orphans, never hide one.
 _READER_ROOTS = (
@@ -150,9 +167,8 @@ def readers(name: str, sources: Mapping[str, str]) -> list[str]:
 
 def _reader_paths(root: Path) -> list[str]:
     """Non-test ``.py``/``.sh`` files under ``_READER_ROOTS``; ``[]`` on an empty tree, so the floor fires."""
-    patterns = [f"{top}/*{suffix}" for top in _READER_ROOTS for suffix in _READER_SUFFIXES]
     try:
-        paths = tracked_paths(root, *patterns)
+        paths = tracked_paths(root, *_READER_GLOBS)
     except EmptyEnumeration:
         return []
     return [rel for rel in paths if not is_test_filename(Path(rel).name)]
