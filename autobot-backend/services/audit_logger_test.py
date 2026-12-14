@@ -65,6 +65,17 @@ class TestAuditEntry:
         assert "PASSWORD" not in entry.details
         assert "Authorization" not in entry.details
 
+    def test_sanitize_drops_the_retired_list_and_keeps_ordinary_audit_fields(self) -> None:
+        """AUDIT_DETAIL: every key the retired exact list dropped is still dropped (#18169); the rest stays."""
+        dropped = [
+            "password", "token", "secret", "api_key", "private_key", "session_token", "jwt", "authorization", "cookie",
+            "db_password", "refresh_token", "client_secret", "Set-Cookie", "x_authorization",
+        ]  # fmt: skip
+        kept = ["auth_method", "authenticated", "author", "key_count", "keyword", "bypass_reason", "username"]
+        entry = AuditEntry(operation="auth.login", details={k: "v" for k in dropped + kept})
+        entry.sanitize()
+        assert sorted(entry.details) == sorted(kept)
+
     def test_event_roundtrip(self) -> None:
         """An entry recorded as a canonical event reads back as the same entry (D3 field mapping)."""
         entry = AuditEntry(

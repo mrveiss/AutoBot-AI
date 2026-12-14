@@ -32,8 +32,9 @@ Canonical redactor (#17336, #17337)
 This is THE module that decides whether a name is a credential (the vocabulary and matcher
 live in its sibling ``secret_redaction_vocabulary``, re-exported here): one shared
 vocabulary (:data:`CREDENTIAL_SUFFIXES` + :data:`AUTHORIZATION_TERMS` +
-:data:`BROAD_ONLY_STEMS`) and two explicitly named matching policies,
-:class:`MatchPolicy`.  ``PRECISE`` (suffix) keeps diagnostics readable and is for
+:data:`BROAD_ONLY_STEMS`) and four explicitly named matching policies,
+:class:`MatchPolicy` (``CONFIG_VALUE`` for a config cache read back as the config, ``AUDIT_DETAIL`` for
+audit ``details`` keys; #18169).  ``PRECISE`` (suffix) keeps diagnostics readable and is for
 config ``__repr__``, URL query params and exported templates; ``BROAD``
 (substring over separator-stripped names) favours recall and is for log lines,
 extra-vars, event payloads and stored snapshots.  The split is a parameter of one

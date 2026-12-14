@@ -71,6 +71,25 @@ BROAD_ONLY_STEMS: Tuple[str, ...] = ("private", "jwt", "cookie", "pwd")
 BROAD_FRAGMENTS: Tuple[str, ...] = tuple(dict.fromkeys(CREDENTIAL_SUFFIXES + AUTHORIZATION_TERMS + BROAD_ONLY_STEMS))
 
 
+# Fragments of the CONFIG_VALUE policy: a SUBSTRING of the separator-stripped name (``api_key`` ->
+# ``apikey``).  The config cache keeps every ordinary setting (``ssl_cert_path``, ``keybindings``, ``seed``)
+# readable on the way back out, so this is a narrower set than ``BROAD_FRAGMENTS`` (#18169).
+CONFIG_VALUE_FRAGMENTS: Tuple[str, ...] = (
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "apikey",
+    "token",
+    "credential",
+    "auth",
+)
+
+# Whole name tokens the AUDIT_DETAIL policy adds to ``PRECISE``: nouns the suffix list lacks that an
+# audit ``details`` mapping must never persist.  Whole tokens, so ``auth_method`` and ``keyword`` stay (#18169).
+AUDIT_DETAIL_TOKENS: Tuple[str, ...] = ("jwt", "cookie", "cookies", "authorization")
+
+
 # A COUNT or LIMIT of a credential noun (``max_tokens``, ``token_count``,
 # ``key_length``) is a number, not a credential -- but ONLY two callers act on that
 # (``is_credential_entry(..., exempt_counts=True)``): the template export and the API
@@ -160,14 +179,34 @@ class MatchPolicy(Enum):
     ``BROAD`` -- a noun appears anywhere in the lowercased name with ``_``/``-``
     stripped; no location exemption.  Over-masking a log line, extra-vars
     mapping, event payload or stored snapshot is free, a leaked secret is not.
+
+    ``CONFIG_VALUE`` -- one of ``CONFIG_VALUE_FRAGMENTS`` appears anywhere in the name with ``_``/``-``
+    stripped (no location exemption).  For a config dict that is cached and READ BACK as the config: it
+    masks what the retired config-cache list masked and nothing more, so ``ssl_cert_path``,
+    ``keybindings`` and ``seed`` survive the round trip (#18169).
+
+    ``AUDIT_DETAIL`` -- ``PRECISE`` plus whole name tokens in ``AUDIT_DETAIL_TOKENS``.  For the keys of
+    an audit ``details`` mapping: drops every key the retired audit list dropped, keeps ``auth_method``,
+    ``keyword`` and ``bypass_reason`` (#18169).
     """
 
     PRECISE = "precise"
     BROAD = "broad"
+    CONFIG_VALUE = "config_value"
+    AUDIT_DETAIL = "audit_detail"
 
 
 def _normalized(name: str) -> str:
     return name.lower().replace("_", "").replace("-", "")
+
+
+def _precise_match(name: str) -> bool:
+    lowered = name.lower()
+    if lowered.endswith(LOCATION_SUFFIXES):
+        return False
+    if _ends_with_whole_token_noun(name):
+        return True
+    return any(lowered == suffix or lowered.endswith(f"_{suffix}") for suffix in CREDENTIAL_SUFFIXES)
 
 
 def matches_vocabulary(name: str, policy: MatchPolicy) -> bool:
@@ -179,12 +218,12 @@ def matches_vocabulary(name: str, policy: MatchPolicy) -> bool:
     if policy is MatchPolicy.BROAD:
         flat = _normalized(name)
         return any(fragment in flat for fragment in BROAD_FRAGMENTS) or _ends_with_whole_token_noun(name)
-    lowered = name.lower()
-    if lowered.endswith(LOCATION_SUFFIXES):
-        return False
-    if _ends_with_whole_token_noun(name):
+    if policy is MatchPolicy.CONFIG_VALUE:
+        flat = _normalized(name)
+        return any(fragment in flat for fragment in CONFIG_VALUE_FRAGMENTS) or _ends_with_whole_token_noun(name)
+    if policy is MatchPolicy.AUDIT_DETAIL and any(t in AUDIT_DETAIL_TOKENS for t in name_tokens(name)):
         return True
-    return any(lowered == suffix or lowered.endswith(f"_{suffix}") for suffix in CREDENTIAL_SUFFIXES)
+    return _precise_match(name)
 
 
 # Name parts of a URL field that merely say WHERE a credential is obtained (``token_url``, ``auth_url``,

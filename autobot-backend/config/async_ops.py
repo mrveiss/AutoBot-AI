@@ -63,7 +63,7 @@ class AsyncOperationsMixin:
                     current_path = f"{path}.{key}" if path else key
 
                     # The canonical credential vocabulary (#18169), not a private list
-                    if is_credential_field(key, MatchPolicy.BROAD):
+                    if is_credential_field(key, MatchPolicy.CONFIG_VALUE):
                         obj[key] = REDACTED_PLACEHOLDER  # the one value placeholder (#19337)
                         logger.debug("Redacted sensitive field: %s", current_path)
                     elif isinstance(value, _CONTAINER_TYPES):  # Issue #380

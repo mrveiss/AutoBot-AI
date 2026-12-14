@@ -478,8 +478,10 @@ def declares_key_name_vocabulary(source: str) -> bool:
     return False
 
 
-#: Modules OUTSIDE the canonical one that declare a key-name-shaped list, with a verdict each (#18169). ``template.py`` migrated;
-#: ``run_credential_loader.py`` is an ``__all__`` list (excluded by rule); 14 named entries are another concept; the two deferred forks (audit_logger, async_ops) migrated to ``BROAD``.
+#: Modules OUTSIDE the canonical one that declare a key-name-shaped list, with a verdict each (#18169).
+#: ``template.py`` migrated; ``run_credential_loader.py`` is an ``__all__`` list (excluded by rule);
+#: 14 named entries are another concept. ``audit_logger`` and ``async_ops`` had private lists that are now
+#: retired; each calls the canonical matcher under its own policy (``AUDIT_DETAIL``, ``CONFIG_VALUE``).
 _VOCABULARY_BASELINE: Dict[str, str] = {
     # -- a different concept ------------------------------------------------------------------------
     "autobot-backend/api/http_client_mcp.py": "request headers the MCP client refuses to SEND (exact deny-list)",
@@ -495,7 +497,9 @@ _VOCABULARY_BASELINE: Dict[str, str] = {
     "autobot-backend/security/enterprise/threat_detection/types.py": "resource keywords that raise a threat score",
     "autobot-backend/services/provider_key_vault.py": "env var names of provider keys to read from the vault",
     "autobot_shared/field_encryption.py": "closed set of SSO fields encrypted at rest (decrypt must be symmetric)",
-    "autobot_shared/security/ssrf_guard.py": "exact headers dropped on a cross-origin redirect (a pattern would over-strip)",
+    "autobot_shared/security/ssrf_guard.py": (
+        "exact headers dropped on a cross-origin redirect (a pattern would over-strip)"
+    ),
 }
 
 

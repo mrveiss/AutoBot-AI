@@ -121,7 +121,7 @@ class AuditEntry:
     def sanitize(self) -> "AuditEntry":
         """Drop sensitive keys from ``details`` (OWASP: never log secrets)."""
         if self.details:
-            self.details = {k: v for k, v in self.details.items() if not is_credential_field(k, MatchPolicy.BROAD)}
+            self.details = {k: v for k, v in self.details.items() if not is_credential_field(k, MatchPolicy.AUDIT_DETAIL)}
         return self
 
     def to_event(self) -> AuditEvent:

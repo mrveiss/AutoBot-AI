@@ -191,7 +191,7 @@ def test_on_the_export_path_a_quantity_name_is_exempt_only_when_its_value_is_a_n
     name, value, masked, policy
 ) -> None:
     if masked is None:  # ``secret_sizes``: not a quantity name; BROAD masks it, PRECISE has no noun suffix
-        masked = policy is MatchPolicy.BROAD
+        masked = policy in (MatchPolicy.BROAD, MatchPolicy.CONFIG_VALUE)  # the substring policies
     assert is_credential_entry(name, value, policy, exempt_counts=True) is masked
     # Everywhere else a number is judged by the vocabulary alone; a non-number is masked as above.
     is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
