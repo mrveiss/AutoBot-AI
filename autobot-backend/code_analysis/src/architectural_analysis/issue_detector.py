@@ -65,7 +65,7 @@ class IssueDetector:
         # Check for circular dependencies
         circular_deps = self._deps.detect_circular_dependencies(dependencies)
         if circular_deps:
-            affected = [c for c in components if c.name in circular_deps]
+            affected = [c for c in components if c.graph_key in circular_deps]
             issues.append(
                 ArchitecturalIssue(
                     issue_type="circular_dependency",

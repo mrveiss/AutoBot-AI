@@ -21,6 +21,14 @@ from __future__ import annotations
 DECLARED_SCOPES = {
     "locale-english-copies": ("autobot-frontend",),
     "env-alias-registry-gap": ("autobot_shared",),
+    "import-cycle-population": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "tools",
+        "scripts",
+        "repo_tests",
+    ),
     "edge-configs-proxying-api-20046": ("autobot-infrastructure", "autobot-slm-backend", "docker"),
     "inline-lazy-singleton": (
         ".claude",

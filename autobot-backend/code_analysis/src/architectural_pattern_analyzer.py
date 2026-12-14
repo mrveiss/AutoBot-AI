@@ -185,7 +185,7 @@ class ArchitecturalPatternAnalyzer:
 
     async def _analyze_dependencies(self, components: List[ArchitecturalComponent]) -> Dict[str, List[str]]:
         """Analyze dependencies between components."""
-        return {component.name: component.dependencies for component in components}
+        return {component.graph_key: component.dependencies for component in components}
 
     async def _cache_results(self, results: Dict[str, Any]) -> None:
         """Cache analysis results in Redis."""
