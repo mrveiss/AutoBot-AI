@@ -30,7 +30,7 @@ from .types import VoiceCommand
 
 logger = get_logger(__name__)
 
-# Voice settings the TTS worker contract does not accept; only the offline engine applies them (#17783).
+# Voice settings the TTS worker contract does not accept; only the offline engine applies them (#17783, #23136).
 _OFFLINE_ONLY_SETTINGS = frozenset({"rate", "volume"})
 
 
@@ -292,26 +292,33 @@ class VoiceProcessingSystem:
         The offline pyttsx3 engine is the fallback only when the TTS worker cannot be reached or fails server-side;
         a refused request (bad reference audio, 4xx) propagates instead of becoming a different voice,
         so there is one synthesis path and the second backend no longer answers first.
-        The worker contract accepts no rate or volume, so settings carrying either go straight to the offline
-        engine, which honours them, rather than being silently dropped by the worker.
+        The worker contract accepts no rate or volume (#23136), so settings carrying either try the offline engine
+        first, which honours them; when it yields no audio the worker still speaks, without them, and says so.
         """
+        settings = voice_settings or {}
+        unsupported = sorted(_OFFLINE_ONLY_SETTINGS.intersection(settings))
+        if unsupported:
+            audio = await self._synthesize_offline(text, settings)
+            if audio:
+                return audio
+            logger.warning("Offline engine produced no audio; the TTS worker speaks without %s (#23136)", unsupported)
+        audio = await self._synthesize_on_worker(text, settings)
+        if audio is not None:
+            return audio
+        return b"" if unsupported else await self._synthesize_offline(text, settings)
+
+    async def _synthesize_on_worker(self, text: str, settings: Dict[str, Any]) -> bytes | None:
+        """Worker synthesis; None when the worker cannot be reached or fails server-side (a refusal propagates)."""
         from services.tts_client import (  # noqa: PLC0415 -- keeps the worker client off package import
             TTSWorkerUnavailable,
             get_tts_client,
         )
 
-        settings = voice_settings or {}
-        unsupported = _OFFLINE_ONLY_SETTINGS.intersection(settings)
-        if unsupported:
-            logger.debug(
-                "Voice settings %s are not in the TTS worker contract; using the offline engine", sorted(unsupported)
-            )
-            return await self._synthesize_offline(text, settings)
         try:
             return await get_tts_client().synthesize(text, voice_id=settings.get("voice_id", ""))
         except (TTSWorkerUnavailable, OSError, asyncio.TimeoutError, aiohttp.ClientError) as exc:
             logger.warning("TTS worker synthesis failed, using the offline engine: %s", exc)
-        return await self._synthesize_offline(text, settings)
+            return None
 
     async def _synthesize_offline(self, text: str, settings: Dict[str, Any]) -> bytes:
         """Synthesize through the offline engine, which applies ``rate`` and ``volume`` itself."""
