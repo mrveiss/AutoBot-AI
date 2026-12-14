@@ -7,6 +7,9 @@
 The one place their ids are written. Each is read by the code that loads it and by
 ``autobot_shared.model_prefetch``, which install runs. Every id here MUST have an entry in
 ``pinned_model_registry`` (its revision and weight digests); a test pins that.
+
+The Whisper size the speech model is, the sizes openai-whisper can load by name, and the one normalisation of a
+configured size (``whisper_size``) live here too, so no caller restates them (#18477).
 """
 
 from __future__ import annotations
@@ -40,3 +43,15 @@ CODE_EMBEDDING_MODEL = "microsoft/codebert-base"
 
 #: What install fetches into the service user's cache, and checks is there afterwards.
 PREFETCHED_HF_MODELS: tuple[str, ...] = (SPEECH_TO_TEXT_MODEL, CODE_EMBEDDING_MODEL)
+
+
+def whisper_size(value: object) -> str:
+    """A configured Whisper size, stripped and lower-cased; unset or blank is ``SPEECH_TO_TEXT_SIZE`` (#18477).
+
+    Raises ``ValueError`` for a name outside ``WHISPER_MODEL_SIZES``: CPU Whisper's ``load_model`` would read any
+    other string as a checkpoint path to unpickle. The one normalisation every caller of a size uses.
+    """
+    size = str(value or "").strip().lower() or SPEECH_TO_TEXT_SIZE
+    if size not in WHISPER_MODEL_SIZES:
+        raise ValueError(f"Unknown whisper_model {size[:40]!r}; expected one of {sorted(WHISPER_MODEL_SIZES)}")
+    return size
