@@ -402,6 +402,8 @@ def test_control_only_an_input_alias_is_a_reader():
     assert readers("X_FILE", {"a.py": both}, {}) == [] and unanalysable("X_FILE", {"a.py": both}, {}) == []
     assert readers("OTHER_FILE", {"a.py": both}, {}) == ["a.py"]
     assert readers("X_FILE", {"a.py": 'Field("", alias="OTHER_FILE", validation_alias="X_FILE")'}, {}) == ["a.py"]
+    dynamic = 'Field("", alias="X_FILE", validation_alias=AliasChoices(name))'
+    assert readers("X_FILE", {"a.py": dynamic}, {}) == [] and unanalysable("X_FILE", {"a.py": dynamic}, {}) == []
 
 
 def test_control_the_key_is_read_by_keyword_as_by_position():
