@@ -27,16 +27,21 @@ import aiohttp
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.http_client import get_http_client
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monotonic_clock import Clock, monotonic_now
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
 from autobot_shared.ssot_config import config
 from constants.ttl_constants import THREAT_INTEL_CACHE_TTL
-from services.provider_key_vault import resolve_provider_key
+from security.threat_intel_quota import (
+    RATE_WINDOW_SECONDS,
+    VIRUSTOTAL,
+    LazyProviderKey,
+    acquire_provider_slot,
+    quota_status,
+)
 
-# Single 1-minute window for the VirusTotal and URLVoid rate limiters below (Issue #12646
-# folded this module's local RateLimiter onto the shared implementation's custom-window mode).
-_RATE_LIMIT_WINDOW_SECONDS = 60
+_RATE_LIMIT_WINDOW_SECONDS = RATE_WINDOW_SECONDS  # one 1-minute window for both limiters (#12646)
 
 logger = get_logger(__name__)
 
@@ -111,10 +116,17 @@ class ThreatIntelligenceCache:
             self._cache = {k: v for k, v in self._cache.items() if v["expires_at"] > now}
 
 
+def _guarded(client: Any, method: str, url: str, **kwargs: Any):
+    """One outbound call to a fixed threat-intel host: egress-policy guarded, active-request slot released on exit."""
+    timeout = aiohttp.ClientTimeout(total=client._timeout)
+    return client._http_client.tracked_request(method, url, timeout=timeout, guard_egress=EGRESS_POLICY, **kwargs)
+
+
 class VirusTotalClient:
     """VirusTotal API v3 client for URL/domain reputation checking"""
 
     BASE_URL = "https://www.virustotal.com/api/v3"
+    _api_key = LazyProviderKey("VIRUSTOTAL_API_KEY", "virustotal_api_key")  # vault-first, read per call (#22614)
 
     def __init__(
         self,
@@ -130,7 +142,7 @@ class VirusTotalClient:
             rate_limit: Requests per minute (default: 4 for free tier)
             timeout: Request timeout in seconds
         """
-        self._api_key = api_key or resolve_provider_key("VIRUSTOTAL_API_KEY", config.virustotal_api_key)
+        self._api_key = api_key
         self._rate_limiter = _SharedRateLimiter(scope_prefix="threat_intel")
         self._rate_limit = rate_limit
         self._rl_key = f"virustotal:{id(self)}"
@@ -156,7 +168,7 @@ class VirusTotalClient:
         """
         return {"success": False, "error": error_msg, "score": score}
 
-    async def _handle_url_response(self, response: aiohttp.ClientResponse, url: str) -> Dict[str, Any]:
+    async def _handle_url_response(self, response: aiohttp.ClientResponse, url: str, api_key: str) -> Dict[str, Any]:
         """
         Handle the HTTP response from VirusTotal URL check.
 
@@ -166,7 +178,7 @@ class VirusTotalClient:
             data = await response.json()
             return self._parse_url_response(data)
         elif response.status == 404:
-            return await self._submit_url_for_analysis(url)
+            return await self._submit_url_for_analysis(url, api_key)
         elif response.status == 429:
             return self._build_error_response("VirusTotal rate limit exceeded")
         else:
@@ -182,24 +194,19 @@ class VirusTotalClient:
         Returns:
             Dict with reputation data or error information
         """
-        if not self.is_configured:
+        if not (api_key := self._api_key):  # read once per request (#22614)
             return self._build_error_response("VirusTotal API key not configured")
 
         try:
-            await self._rate_limiter.acquire_window(
-                self._rl_key, max_requests=self._rate_limit, window_seconds=_RATE_LIMIT_WINDOW_SECONDS, wait=True
-            )
+            if blocked := await acquire_provider_slot(self._rate_limiter, self._rl_key, VIRUSTOTAL, self._rate_limit):
+                return blocked
 
             url_id = self._get_url_id(url)
             endpoint = f"{self.BASE_URL}/urls/{url_id}"
-            headers = {"x-apikey": self._api_key, "Accept": "application/json"}
+            headers = {"x-apikey": api_key, "Accept": "application/json"}
 
-            async with await self._http_client.get(
-                endpoint,
-                headers=headers,
-                timeout=aiohttp.ClientTimeout(total=self._timeout),
-            ) as response:
-                return await self._handle_url_response(response, url)
+            async with _guarded(self, "GET", endpoint, headers=headers) as response:
+                return await self._handle_url_response(response, url, api_key)
 
         except asyncio.TimeoutError:
             logger.warning("VirusTotal API timeout for URL: %s", url)
@@ -208,26 +215,20 @@ class VirusTotalClient:
             logger.error("VirusTotal API error: %s", e)
             return self._build_error_response("Threat intelligence request failed")
 
-    async def _submit_url_for_analysis(self, url: str) -> Dict[str, Any]:
+    async def _submit_url_for_analysis(self, url: str, api_key: str) -> Dict[str, Any]:
         """Submit URL for analysis if not found in VirusTotal database."""
         try:
-            await self._rate_limiter.acquire_window(
-                self._rl_key, max_requests=self._rate_limit, window_seconds=_RATE_LIMIT_WINDOW_SECONDS, wait=True
-            )
+            if blocked := await acquire_provider_slot(self._rate_limiter, self._rl_key, VIRUSTOTAL, self._rate_limit):
+                return blocked
 
             endpoint = f"{self.BASE_URL}/urls"
             headers = {
-                "x-apikey": self._api_key,
+                "x-apikey": api_key,
                 "Accept": "application/json",
                 "Content-Type": "application/x-www-form-urlencoded",
             }
 
-            async with await self._http_client.post(
-                endpoint,
-                headers=headers,
-                data={"url": url},
-                timeout=aiohttp.ClientTimeout(total=self._timeout),
-            ) as response:
+            async with _guarded(self, "POST", endpoint, headers=headers, data={"url": url}) as response:
                 if response.status in (200, 201):
                     return {
                         "success": True,
@@ -290,6 +291,7 @@ class URLVoidClient:
     """URLVoid API client for domain reputation checking"""
 
     BASE_URL = "https://api.urlvoid.com/api1000"
+    _api_key = LazyProviderKey("URLVOID_API_KEY", "urlvoid_api_key")  # vault-first, read per call (#22614)
 
     def __init__(
         self,
@@ -305,7 +307,7 @@ class URLVoidClient:
             rate_limit: Requests per minute
             timeout: Request timeout in seconds
         """
-        self._api_key = api_key or resolve_provider_key("URLVOID_API_KEY", config.urlvoid_api_key)
+        self._api_key = api_key
         self._rate_limiter = _SharedRateLimiter(scope_prefix="threat_intel")
         self._rate_limit = rate_limit
         self._rl_key = f"urlvoid:{id(self)}"
@@ -359,7 +361,7 @@ class URLVoidClient:
         Returns:
             Dict with reputation data or error information
         """
-        if not self.is_configured:
+        if not (api_key := self._api_key):  # read once per request (#22614)
             return {
                 "success": False,
                 "error": "URLVoid API key not configured",
@@ -369,22 +371,18 @@ class URLVoidClient:
         domain = self._extract_domain_from_url(url)
 
         try:
-            await self._rate_limiter.acquire_window(
-                self._rl_key, max_requests=self._rate_limit, window_seconds=_RATE_LIMIT_WINDOW_SECONDS, wait=True
-            )
-            endpoint = f"{self.BASE_URL}/{self._api_key}/host/{domain}/"
+            if blocked := await acquire_provider_slot(self._rate_limiter, self._rl_key, "urlvoid", self._rate_limit):
+                return blocked
+            endpoint = f"{self.BASE_URL}/{api_key}/host/{domain}/"
 
-            async with await self._http_client.get(
-                endpoint,
-                timeout=aiohttp.ClientTimeout(total=self._timeout),
-            ) as response:
+            async with _guarded(self, "GET", endpoint) as response:
                 return await self._handle_domain_response(response, domain)
 
         except asyncio.TimeoutError:
             logger.warning("URLVoid API timeout for domain: %s", domain)
             return {"success": False, "error": "Request timeout", "score": None}
         except Exception as e:
-            logger.error("URLVoid API error: %s", e)
+            logger.error("URLVoid API error: %s", type(e).__name__)  # the exception text can carry the key-bearing URL
             return {
                 "success": False,
                 "error": "URLVoid API request failed",
@@ -670,24 +668,21 @@ class ThreatIntelligenceService:
         else:
             return ThreatLevel.CRITICAL
 
+    @property
+    def clients(self) -> Dict[str, Any]:
+        """The one VirusTotal / URLVoid client pair, by provider name (#22614)."""
+        return {VIRUSTOTAL: self._virustotal, "urlvoid": self._urlvoid}
+
     async def get_service_status(self) -> Dict[str, Any]:
-        """Get status of configured threat intelligence services."""
-        vt = self._virustotal
-        uv = self._urlvoid
-        return {
-            "virustotal": {
-                "configured": vt.is_configured,
-                "remaining_requests": await vt._rate_limiter.get_remaining_in_window(
-                    vt._rl_key, max_requests=vt._rate_limit, window_seconds=_RATE_LIMIT_WINDOW_SECONDS
-                ),
-            },
-            "urlvoid": {
-                "configured": uv.is_configured,
-                "remaining_requests": await uv._rate_limiter.get_remaining_in_window(
-                    uv._rl_key, max_requests=uv._rate_limit, window_seconds=_RATE_LIMIT_WINDOW_SECONDS
-                ),
-            },
-        }
+        """Get status of configured threat intelligence services, with limits and quota state."""
+        out: Dict[str, Any] = {}
+        for name, c in self.clients.items():
+            remaining = await c._rate_limiter.get_remaining_in_window(
+                c._rl_key, max_requests=c._rate_limit, window_seconds=_RATE_LIMIT_WINDOW_SECONDS
+            )
+            out[name] = {"configured": c.is_configured, "requests_per_minute": c._rate_limit}
+            out[name].update(remaining_requests=remaining, quota=await quota_status(name))
+        return out
 
 
 # Module-level singleton for easy access

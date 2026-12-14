@@ -227,7 +227,6 @@ _CLAUDE_BASELINE: dict[str, tuple[int, str]] = {
         1,
         "module docstring names the retired Bedrock default (claude-3-5-sonnet)",
     ),
-    "autobot-frontend/src/types/generated/api.ts": (2, "generated from the OpenAPI text; regenerated, not edited"),
     # Version-first (Claude 3.x) ids, counted since the matcher learned that order (#20884 review); each is a follow-up.
     "autobot-frontend/src/components/analytics/LLMPatternDashboard.vue": (
         3,

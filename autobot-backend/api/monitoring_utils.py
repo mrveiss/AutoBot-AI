@@ -12,6 +12,8 @@ import csv
 import io
 from typing import Dict, List
 
+from fastapi import HTTPException
+
 from autobot_shared.logging_manager import get_logger
 from type_defs.common import Metadata
 
@@ -194,3 +196,24 @@ def _convert_metrics_to_csv(data: Metadata) -> str:
     except Exception as e:
         logger.error("Error converting to CSV: %s", e)
         return "Error generating CSV"
+
+
+def apply_threshold_update(baselines: Dict[str, float], threshold) -> Metadata:
+    """Replace one existing baseline and describe the change (#23001).
+
+    Only keys already in *baselines* are accepted: they are the ones the alert path reads, and a
+    stored key nothing reads would be inert. An unknown key is a 422 whose detail echoes nothing
+    from the request.
+    """
+    threshold_key = f"{threshold.category}_{threshold.metric}"
+    if threshold_key not in baselines:
+        raise HTTPException(status_code=422, detail="Unknown threshold; only existing thresholds can be updated")
+    old_value = baselines[threshold_key]
+    baselines[threshold_key] = threshold.threshold
+    return {
+        "status": "updated",
+        "threshold_key": threshold_key,
+        "old_value": old_value,
+        "new_value": threshold.threshold,
+        "comparison": threshold.comparison,
+    }
