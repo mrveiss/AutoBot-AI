@@ -24,7 +24,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from testkit.tts_worker_template import load_template
+from testkit.tts_worker_template import load_tts_worker_template
 
 SAMPLE_RATE = 24000
 
@@ -73,7 +73,7 @@ def _worker(frames, *, transform=None):
         "_STREAM_FIXED_SCALE",
     }
     provide = {"_model": model, "_get_voice_state": lambda voice_id: "state", "torch": types.SimpleNamespace(cat=_cat)}
-    return load_template(names, provide=provide, transform=transform)
+    return load_tts_worker_template(names, provide=provide, transform=transform)
 
 
 def _wav_ms(chunk: bytes) -> float:
