@@ -18,6 +18,8 @@ from autobot_shared.secret_file import read_secret_file
 
 
 class JwtSecretFileSettings(BaseSettings):
+    """Mixin: the host class MUST declare a ``jwt_secret`` field (``MiscConfig`` does); the validator assigns it."""
+
     model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
 
     jwt_secret_file: str = Field(default="", alias="AUTOBOT_JWT_SECRET_FILE")

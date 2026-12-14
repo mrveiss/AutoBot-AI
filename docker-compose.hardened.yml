@@ -25,6 +25,8 @@
 # the persisted key; unreadable or empty stops startup (#19368). A new key invalidates old tokens.
 # The backend signs service JWTs and the SLM verifies them, so both mount slm_jwt_secret: the backend reads
 # AUTOBOT_JWT_SECRET_FILE through autobot_shared/ssot_jwt_secret_file.py (wins over AUTOBOT_JWT_SECRET).
+# Upgrade note: the backend's user-session signing key becomes the secret file value, so existing backend
+# user sessions signed with the old key stop verifying and users sign in again (#19368).
 # Note: Postgres credentials are inherited from the base compose so
 # SLM_DATABASE_URL remains consistent with the Postgres user password.
 #
