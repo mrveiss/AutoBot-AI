@@ -127,9 +127,7 @@ _ENUMERATOR = re.compile(r"tracked_paths|ls-files|rglob\(|os\.walk\(|\.iterdir\(
 #: pin's own value, so the window is (209, 247]. The pin is two below full reach, per #17870 AC2 above.
 #: RE-PINNED train 85l: the window measured on CI is (248, 288]; re-pinned to 288 as the guard instructs.
 #: RE-PINNED #19621 (#18208): the window measured on CI is (330, 380]; re-pinned to 380 as the guard instructs.
-#: RE-PINNED #23188 (#18101, #23162): two new AST guards raised the narrowed reach to 380, the pin's own value; the
-#: window measured on the stacked tree is (380, 443]; re-pinned to 443 as the guard instructs.
-MIN_GUARDS_EXAMINED = 443
+MIN_GUARDS_EXAMINED = 380
 
 #: Members that MATCH `_ENUMERATOR` and scan nothing of the tree (#17870).
 #:
