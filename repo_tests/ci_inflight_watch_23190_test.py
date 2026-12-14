@@ -12,6 +12,7 @@ step runs after a step timeout) and the plugin's behaviour, with a contrast pair
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 import sys
