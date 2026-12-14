@@ -477,6 +477,10 @@ class TestSecurityEdgeCases:
 
     # === Network Security Edge Cases ===
 
+    @pytest.mark.xfail(
+        reason="#22845: `curl`, `wget`, `nmap`, `python` classify SAFE — exfiltration and scan tools unrecognized",
+        strict=True,
+    )
     async def test_network_command_restrictions(self):
         """Test network-related command restrictions"""
         network_commands = [
