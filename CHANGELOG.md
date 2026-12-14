@@ -11594,9 +11594,9 @@ All notable changes to this project will be documented in this file.
 
 - *(config)* One env-fallback fork guard, SLM users DSN has one resolver, deployment-mode registry text corrected (#18094) ([#18094](https://github.com/mrveiss/AutoBot-AI/pull/18094))
 
-- *(data)* Retire the stale tracked data/system_knowledge procedures and workflows snapshot (#18556, #18577)
+- *(data)* Retire the stale tracked system-knowledge runtime-dir procedures and workflows snapshot (#18556, #18577)
 
-- *(data)* Retire the stale tracked data/system_knowledge tools snapshot and the test_update.yaml stub (#18556, #18577)
+- *(data)* Retire the stale tracked system-knowledge runtime-dir tools snapshot and the test_update.yaml stub (#18556, #18577)
 
 - *(data)* One system-knowledge template tree, stable-id idempotent import, guard (#18556, #18577)
 
