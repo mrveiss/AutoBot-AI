@@ -12,7 +12,6 @@ Tests are deliberately lightweight:
 
 import io
 import json
-import os
 import shutil
 import subprocess
 import zipfile
@@ -23,6 +22,7 @@ from fastapi import HTTPException
 
 import archive_safety as _arch
 import plugin_install
+from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 from plugin_install import _read_manifest
 
 
@@ -187,29 +187,15 @@ def test_clone_argv_is_hardened_and_uses_literal_no_recurse_flag(tmp_path: Path)
     assert cmd[cmd.index("--branch") + 1] == "v1"
 
 
-def _git(cwd: Path, *args: str) -> None:
-    ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-    subprocess.run(
-        ["git", "-c", "protocol.file.allow=always", *ident, *args],
-        cwd=cwd,
-        check=True,
-        capture_output=True,
-        env={"PATH": os.environ["PATH"], "HOME": str(cwd), "GIT_CONFIG_NOSYSTEM": "1"},
-    )
-
-
 def _repo_with_submodule_at_no(root: Path) -> Path:
-    sub = root / "sub"
-    sub.mkdir()
-    _git(sub, "init", "-q")
+    sub = make_repo(root / "sub")
     (sub / "f.txt").write_text("x", encoding="utf-8")
-    _git(sub, "add", ".")
-    _git(sub, "commit", "-q", "-m", "s")
-    parent = root / "parent"
-    parent.mkdir()
-    _git(parent, "init", "-q")
-    _git(parent, "submodule", "add", "-q", str(sub), "no")
-    _git(parent, "commit", "-q", "-m", "p")
+    git(sub, "add", ".")
+    git(sub, "commit", "-q", "-m", "s")
+    parent = make_repo(root / "parent")
+    # a local-path submodule needs the file transport, allowed for this fixture call only
+    git(parent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "no")
+    git(parent, "commit", "-q", "-m", "p")
     return parent
 
 
@@ -231,11 +217,6 @@ def test_submodule_at_path_no_is_not_populated(tmp_path: Path, flag, populated):
     # transport for this local fixture only; it is not in the production argv.
     at = cmd.index("clone")
     cmd[at:at] = ["-c", "protocol.file.allow=always"]
-    subprocess.run(
-        cmd,
-        check=True,
-        capture_output=True,
-        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"},
-    )
+    subprocess.run(cmd, check=True, capture_output=True, env=isolated_git_env())
     assert (dest / ".gitmodules").exists(), "the fixture must declare the submodule, or 'not populated' proves nothing"
     assert (dest / "no" / "f.txt").exists() is populated
