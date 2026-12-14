@@ -83,30 +83,55 @@ def file_vars(compose: Mapping) -> set[str]:
     return found
 
 
+_HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_]\w*)\2")
+
+
+def _scan_line(line: str, quote: str) -> tuple[str, str]:
+    """*line* without its literal spans, and the quote still open at its end (``""``, ``'``, ``"`` or ``$'``)."""
+    out: list[str] = []
+    i = 0
+    while i < len(line):
+        ch, pair = line[i], line[i : i + 2]
+        if quote in ("'", "$'"):
+            if quote == "$'" and ch == "\\":  # ANSI-C string: a backslash escapes the next character
+                i += 1
+            elif ch == "'":
+                quote = ""
+        elif ch == "\\":
+            out.append(line[i : i + 2])
+            i += 1
+        elif pair == "$'" and not quote:
+            quote, i = "$'", i + 1
+        elif ch == "'" and not quote:
+            quote = "'"
+        else:
+            quote = ("" if quote else ch) if ch == '"' else quote
+            out.append(ch)
+        i += 1
+    return "".join(out), quote
+
+
 def _without_single_quoted(text: str) -> str:
-    """*text* with every shell single-quoted span blanked: ``'${X}'`` is literal text, never an expansion."""
+    """*text* with every shell literal span blanked: ``'${X}'``, ``$'${X}'`` and a quoted heredoc body expand nothing.
+
+    An unquoted heredoc body IS expanded, so it is kept and an apostrophe in it opens no quote span.
+    """
     out: list[str] = []
     quote = ""
-    escaped = False
-    for ch in text:
-        if quote == "'":
-            if ch == "'":
-                quote = ""
-            elif ch == "\n":
-                out.append(ch)
+    heredoc: tuple[str, bool, bool] | None = None  # delimiter, tabs stripped, body literal
+    for line in text.split("\n"):
+        if heredoc:
+            delim, dash, literal = heredoc
+            if (line.lstrip("\t") if dash else line) == delim:
+                heredoc = None
+            elif not literal:
+                out.append(line)
             continue
-        if escaped:
-            escaped = False
-        elif ch == "\\":
-            escaped = True
-        elif quote == '"':
-            quote = "" if ch == '"' else quote
-        elif ch in "'\"":
-            quote = ch
-            if ch == "'":
-                continue
-        out.append(ch)
-    return "".join(out)
+        kept, quote = _scan_line(line, quote)
+        out.append(kept)
+        found = None if quote else _HEREDOC.search(line)
+        heredoc = (found[3], bool(found[1]), bool(found[2])) if found else None
+    return "\n".join(out)
 
 
 def _shell_reads(name: str, text: str) -> bool:
@@ -292,3 +317,13 @@ def test_control_a_single_quoted_shell_expansion_is_not_a_reader():
     assert readers("ORPHAN_FILE", {"a.sh": "echo '${ORPHAN_FILE}'"}) == []
     assert readers("ORPHAN_FILE", {"a.sh": 'echo "${ORPHAN_FILE}"'}) == ["a.sh"]
     assert readers("ORPHAN_FILE", {"a.sh": 'echo "it\'s" "$ORPHAN_FILE"'}) == ["a.sh"]
+
+
+def test_control_heredoc_bodies_and_ansi_c_strings_in_shell():
+    assert readers("X_FILE", {"a.sh": 'cat <<EOF\ndon\'t\nEOF\ncat "${X_FILE}"\n'}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "cat <<EOF\ndon't ${X_FILE}\nEOF\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "cat <<-EOF\n\tdon't\n\tEOF\n: ${X_FILE}\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "cat <<'EOF'\n${X_FILE}\nEOF\n"}) == []
+    assert readers("X_FILE", {"a.sh": 'cat <<"EOF"\n${X_FILE}\nEOF\n'}) == []
+    assert readers("X_FILE", {"a.sh": "echo $'it\\'s'; echo ${X_FILE}\n"}) == ["a.sh"]
+    assert readers("X_FILE", {"a.sh": "echo $'${X_FILE}'\n"}) == []

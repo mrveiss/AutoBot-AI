@@ -74,9 +74,9 @@ python:
   # #19368: compose_file_secret_has_reader_test.py reads the smoke compose overlay for `*_FILE` variables.
   - '.github/smoke/**'
   # #19368: the same guard reads every service-root shell script for a `*_FILE` expansion (git `*` crosses `/`).
-  # CI cost: a change to any `.sh` under these roots now runs the python suite (autobot-infrastructure holds ~140; npu, tts and shared hold none, so cost nothing).
+  # CI cost: a change to a `.sh` under backend (1), slm-backend (8) or docker (11) now runs the python suite; infrastructure is already
+  # covered by `autobot-infrastructure/**`, and npu, tts and shared hold no `.sh`, so those cost nothing.
   - 'autobot-backend/**/*.sh'
-  - 'autobot-infrastructure/**/*.sh'
   - 'autobot-slm-backend/**/*.sh'
   - 'docker/**/*.sh'
   - 'autobot-npu-worker/**/*.sh'
