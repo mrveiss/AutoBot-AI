@@ -12,7 +12,6 @@ step runs after a step timeout) and the plugin's behaviour, with a contrast pair
 from __future__ import annotations
 
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -20,6 +19,7 @@ import textwrap
 
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests.ci_faulthandler_timeout_16516_test import _PYTEST_COMMAND
 
 _ROOT = repo_root()
 _CI = _ROOT / ".github" / "workflows" / "ci.yml"
@@ -27,7 +27,6 @@ _REPORT = _ROOT / "scripts" / "ci" / "pytest_inflight_report.sh"
 _PLUGIN = "repo_tests.inflight_test_watch"
 _TIMEOUT = "PYTEST_TEST_TIMEOUT_S"
 _FAULTHANDLER = "PYTEST_FAULTHANDLER_TIMEOUT_S"
-_PYTEST_LINE = re.compile(r'^(?:(?:python3?|"?\$\w+"?)\s+-m\s+)?pytest(?:\s|$)')
 
 
 def _job() -> dict:
@@ -39,7 +38,7 @@ def _pytest_steps() -> list[tuple[int, dict, list[str]]]:
     found = []
     for index, step in enumerate(_job()["steps"]):
         for line in step.get("run", "").replace("\\\n", " ").splitlines():
-            if _PYTEST_LINE.match(line.strip()):
+            if _PYTEST_COMMAND.match(line.strip()):
                 found.append((index, step, shlex.split(line.strip())))
     return found
 
@@ -75,9 +74,13 @@ def test_the_report_step_runs_after_both_pytest_steps_and_after_a_timeout():
     assert '"$RUNNER_TEMP/pytest-inflight"' in steps[report[0]]["run"]
 
 
+#: the CI step's own settings must never leak into the inner run
+_STRIPPED = ("PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER", "PYTEST_INFLIGHT_DIR", _TIMEOUT)
+
+
 def _run_inner(tmp_path, source: str, env_extra: dict):
     (tmp_path / "test_inner.py").write_text(textwrap.dedent(source), encoding="utf-8")
-    env = {k: v for k, v in os.environ.items() if k not in ("PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER")}
+    env = {k: v for k, v in os.environ.items() if k not in _STRIPPED}
     env.update(PYTHONPATH=str(_ROOT), **env_extra)
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-p", _PLUGIN, "-p", "no:cacheprovider", "--rootdir", str(tmp_path), "-q"],
@@ -108,13 +111,36 @@ def test_a_hung_test_fails_by_name_and_the_others_still_report(tmp_path):
     assert "FAILED test_inner.py::test_hangs" in out, out
     assert "still running after 1s" in out and "::error::test_inner.py::test_hangs" in out, out
     assert (inflight / "main").read_text(encoding="utf-8") == "", "the file is emptied once the last test finished"
+    dump = (inflight / "main.timeout").read_text(encoding="utf-8")
+    assert "::error::test_inner.py::test_hangs" in dump, "the dump is readable before the shard ends"
+    assert "hread 0x" in dump, "the dump holds the thread stacks"
 
 
-def test_without_the_environment_the_plugin_does_nothing(tmp_path):
-    source = "import time\n\ndef test_slow_but_fine():\n    time.sleep(2)\n"
-    done = _run_inner(tmp_path, source, {})
+def _leftovers(path) -> list[str]:
+    return sorted(p.name for p in path.iterdir() if p.name not in ("test_inner.py", "__pycache__"))
+
+
+_SLEEPY = "import time\n\ndef test_slow_but_fine():\n    time.sleep(2)\n"
+
+
+def test_the_directory_alone_records_but_never_fails_a_test(tmp_path):
+    inflight = tmp_path / "inflight"
+    done = _run_inner(tmp_path, _SLEEPY, {"PYTEST_INFLIGHT_DIR": str(inflight)})
     assert "1 passed" in done.stdout, done.stdout + done.stderr
-    assert not (tmp_path / "inflight").exists() and "still running" not in done.stderr
+    assert sorted(p.name for p in inflight.iterdir()) == ["main"], "recorded, with no timeout dump"
+
+
+def test_the_timeout_alone_fails_a_hang_but_writes_nothing(tmp_path):
+    done = _run_inner(tmp_path, _SLEEPY, {_TIMEOUT: "1"})
+    assert "1 failed" in done.stdout, done.stdout + done.stderr
+    assert _leftovers(tmp_path) == [], "no directory configured"
+
+
+def test_with_neither_setting_the_plugin_does_nothing(tmp_path):
+    done = _run_inner(tmp_path, _SLEEPY, {})
+    assert "1 passed" in done.stdout, done.stdout + done.stderr
+    assert "still running" not in done.stderr
+    assert _leftovers(tmp_path) == []
 
 
 def _report(directory):
@@ -136,3 +162,12 @@ def test_the_report_is_quiet_when_every_test_finished(tmp_path):
     (tmp_path / "slm" / "gw0").write_text("", encoding="utf-8")
     done = _report(tmp_path)
     assert "::error::" not in done.stdout and "0 unfinished" in done.stdout
+
+
+def test_the_report_prints_a_timeout_dump_and_does_not_read_it_as_an_id(tmp_path):
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend" / "gw1").write_text("", encoding="utf-8")
+    (tmp_path / "backend" / "gw1.timeout").write_text("::error::t::x still running\nThread 0x1", encoding="utf-8")
+    done = _report(tmp_path)
+    assert "Thread 0x1" in done.stdout and "timeout dump" in done.stdout
+    assert "never finished" not in done.stdout and "0 unfinished" in done.stdout

@@ -36,6 +36,8 @@ import pytest
 DIR_ENV = "PYTEST_INFLIGHT_DIR"
 TIMEOUT_ENV = "PYTEST_TEST_TIMEOUT_S"
 _MAX_TASKS = 200
+#: seconds the follow-up timer waits after the failure is raised, for a teardown that hangs as well
+FOLLOWUP_S = float(os.environ.get("PYTEST_TEST_TIMEOUT_FOLLOWUP_S", "60"))
 _state: dict = {"file": None, "node": "", "limit": 0.0, "previous": None, "old_timer": (0.0, 0.0)}
 
 
@@ -87,13 +89,24 @@ def _dump_tasks(out) -> None:
         task.print_stack(file=out)
 
 
-def _on_alarm(signum, frame) -> None:
-    out = sys.__stderr__
-    node, limit = _state["node"], _state["limit"]
+def _emit(out, node: str, limit: float) -> None:
     out.write(f"\n::error::{node} still running after {limit:g}s ({TIMEOUT_ENV}); failing it, #23190\n")
+    out.flush()
     faulthandler.dump_traceback(file=out, all_threads=True)
     _dump_tasks(out)
     out.flush()
+
+
+def _on_alarm(signum, frame) -> None:
+    node, limit = _state["node"], _state["limit"]
+    _emit(sys.__stderr__, node, limit)
+    path = _state["file"]
+    if path is not None:
+        # fd 2 is captured while a test runs, so stderr shows this only when the shard ends; this file is read at once
+        with open(path.with_name(path.name + ".timeout"), "a", encoding="utf-8") as handle:
+            _emit(handle, node, limit)
+    # a one-shot follow-up so a hang in teardown after this failure is interrupted too; _disarm zeroes it
+    signal.setitimer(signal.ITIMER_REAL, FOLLOWUP_S)
     pytest.fail(f"{node} still running after {limit:g}s ({TIMEOUT_ENV})", pytrace=False)
 
 
@@ -108,11 +121,14 @@ def _arm(nodeid: str) -> None:
 def _disarm() -> None:
     if _state["previous"] is None:
         return
-    signal.setitimer(signal.ITIMER_REAL, 0)
-    signal.signal(signal.SIGALRM, _state["previous"])
-    if _state["old_timer"][0] > 0:
-        signal.setitimer(signal.ITIMER_REAL, *_state["old_timer"])
-    _state.update(previous=None, old_timer=(0.0, 0.0))
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 0)  # first, so no alarm lands while the handler is swapped back
+    finally:
+        previous, old_timer = _state["previous"], _state["old_timer"]
+        _state.update(previous=None, old_timer=(0.0, 0.0))  # cleared before restoring: never record _on_alarm
+        signal.signal(signal.SIGALRM, previous)
+        if old_timer[0] > 0:
+            signal.setitimer(signal.ITIMER_REAL, *old_timer)
 
 
 @pytest.hookimpl(hookwrapper=True)
