@@ -18,27 +18,41 @@ NETWORK_TOOL_COMMANDS: FrozenSet[str] = frozenset({"curl", "wget", "nmap", "mass
 # (`-Wignore`) and other options are one token. Options exclude a bare `m` start, and `-W`/`-X` are told
 # apart by the character after the letter, so each token matches one way: linear in the command length.
 # Option letters are case-sensitive (`-x` takes no value, `-X` does); only the names ignore case, as before.
+# `--check-hash-based-pycs` is the one long option with a separate value; the generic branch refuses it, so
+# each token still has one parse.
 HTTP_SERVER_RE = re.compile(
-    r"\b(?i:python)[\d.]*(?:\s+(?:-[WX]\s+\S+|-[WX]\S+|-[^\smWX]\S*))*"
+    r"\b(?i:python)[\d.]*(?:\s+(?:-[WX]\s+\S+|-[WX]\S+|--check-hash-based-pycs\s+\S+"
+    r"|-(?!-check-hash-based-pycs(?:\s|$))[^\smWX]\S*))*"
     r"\s+-\w*m\s*(?i:http\.server|SimpleHTTPServer)\b"
 )
 
-# #22845 AC3: a health probe of this host keeps its SAFE class. Only curl/wget, only loopback URLs in a strict
-# character set (no `@`, query or shell metacharacters), and only read-only options qualify; anything else stays
-# in the MODERATE network-tool class. `-L` is excluded: a loopback URL may redirect off the host.
-_LOOPBACK_URL_RE = re.compile(r"(?:https?://)?(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d{1,5})?(?:/[\w./%-]*)?")
-_PROBE_OPTIONS = {
-    "curl": (re.compile(r"-[sSfIkv]+"), frozenset({"--silent", "--show-error", "--fail", "--head", "--insecure"})),
-    "wget": (re.compile(r"-[qS]+"), frozenset({"--quiet", "--spider", "--server-response"})),
+# #22845 AC3: a health probe of this host keeps its SAFE class. Only curl/wget, only a loopback URL whose path is
+# empty or ends in a health segment (a side-effecting local GET such as `/admin/restart` is not a probe), in a
+# strict character set (no `@`, `..`, query or shell metacharacters), and only read-only options qualify; anything
+# else stays in the MODERATE network-tool class. `-L` is excluded: a loopback URL may redirect off the host.
+# wget saves the body to a file unless `--spider`, so wget requires it.
+_LOOPBACK_URL_RE = re.compile(
+    r"(?:https?://)?(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d{1,5})?"
+    r"(?:/|/(?:[\w%-][\w.%-]*/)*(?:health|healthz|healthcheck|ready|readyz|livez|ping|status)/?)?"
+)
+_PROBE_OPTIONS = {  # tool -> (short-flag run, long options, options it must carry)
+    "curl": (
+        re.compile(r"-[sSfIkv]+"),
+        frozenset({"--silent", "--show-error", "--fail", "--head", "--insecure"}),
+        frozenset(),
+    ),
+    "wget": (re.compile(r"-[qS]+"), frozenset({"--quiet", "--spider", "--server-response"}), frozenset({"--spider"})),
 }
 
 
 def is_local_health_probe(tokens: Sequence[str]) -> bool:
-    """True for ``curl``/``wget`` with at least one URL, every URL on loopback and every option read-only."""
+    """True for ``curl``/``wget`` with at least one URL, every URL a loopback health URL, every option read-only."""
     if not tokens or tokens[0] not in _PROBE_OPTIONS:
         return False
-    short, long_options = _PROBE_OPTIONS[tokens[0]]
+    short, long_options, required = _PROBE_OPTIONS[tokens[0]]
     args = tokens[1:]
+    if not required.issubset(args):
+        return False
     urls = [arg for arg in args if not arg.startswith("-")]
     options_ok = all(arg in long_options or short.fullmatch(arg) for arg in args if arg.startswith("-"))
     return bool(urls) and options_ok and all(_LOOPBACK_URL_RE.fullmatch(url) for url in urls)

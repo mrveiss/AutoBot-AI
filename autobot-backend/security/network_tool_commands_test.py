@@ -56,6 +56,7 @@ def test_other_python_uses_keep_their_class(cmd):
         "python3 -X dev -m http.server 8000",
         "python -Wignore -m http.server",
         "python -W ignore -X dev -u -m http.server",
+        "python --check-hash-based-pycs always -m http.server",
     ],
 )
 def test_http_server_regex_matches(cmd):
@@ -65,6 +66,7 @@ def test_http_server_regex_matches(cmd):
 def test_http_server_regex_is_linear_on_hostile_input():
     assert HTTP_SERVER_RE.search("python" + " -x" * 20000 + " nothing") is None
     assert HTTP_SERVER_RE.search("python" + " -W v" * 20000 + " nothing") is None
+    assert HTTP_SERVER_RE.search("python" + " --check-hash-based-pycs" * 20000 + " nothing") is None
 
 
 def test_a_valued_option_does_not_hide_its_value_as_the_module_flag():
@@ -83,7 +85,7 @@ def test_a_flag_without_a_value_does_not_swallow_the_module_flag():
         "curl http://localhost:8001/api/health",
         "curl -s http://127.0.0.1/health",
         "curl -fsS http://[::1]:8443/healthz",
-        "curl --silent --fail localhost:6379",
+        "curl --silent --fail localhost:8001",
         "wget -q --spider http://localhost/health",
     ],
 )
@@ -106,6 +108,11 @@ def test_a_loopback_health_probe_keeps_its_safe_class(cmd):
         "curl -s",
         "wget -O /tmp/x http://localhost/",
         "nmap -sS 127.0.0.1",
+        "wget -q localhost",
+        "wget -S http://localhost/health",
+        "curl http://localhost:8001/api/admin/restart",
+        "curl http://localhost/admin/../health",
+        "curl http://localhost/health?drop=1",
         "nc -l -p 1234",
     ],
 )
