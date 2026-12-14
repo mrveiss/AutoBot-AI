@@ -120,7 +120,7 @@ async def _create_proposal(
     proposer: str,
 ) -> Approval:
     """Create the approval; a realign whose "proposed" row exists but whose approval cannot be made is compensated."""
-    title, description = proposal_text(action, body.node_id, body.keys)
+    title, description = proposal_text(action, body.node_id, _migration_keys(action, body))
     try:
         return await service.create_approval(
             title=title,
@@ -139,11 +139,17 @@ async def _create_proposal(
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _NOT_RECORDED) from exc
 
 
+def _migration_keys(action: SlmApprovalAction, body: CredentialProposal) -> list[str] | None:
+    """The key NAMES a proposal carries: only a migration's; any other action ignores caller-sent names."""
+    return sorted(set(body.keys)) if action is SLM_SECRET_MIGRATE and body.keys else None
+
+
 def _proposal_context(action: SlmApprovalAction, body: CredentialProposal) -> dict:
     """The approval's context; a migration also carries the key NAMES it covers (never values)."""
     context = {"action": action.name, "node_id": body.node_id, "credential_kind": action.credential_kind}
-    if action is SLM_SECRET_MIGRATE and body.keys:
-        context["keys"] = sorted(set(body.keys))
+    keys = _migration_keys(action, body)
+    if keys:
+        context["keys"] = keys
     return context
 
 
