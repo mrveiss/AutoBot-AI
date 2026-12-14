@@ -4436,6 +4436,7 @@
   "knowledge.health.tagDocCount": "{count} dokumentów",
   "knowledge.health.activityCreated": "{title} został utworzony",
   "knowledge.health.activityUpdated": "{title} został zaktualizowany",
+  "chat.modelPicker.label": "Model językowy",
   "chat.modelPicker.auto": "Automatycznie (model domyślny)",
   "chat.modelPicker.title": "Wybierz model i dostawcę dla tej rozmowy",
   "chat.modelPicker.unavailable": "niedostępny",
