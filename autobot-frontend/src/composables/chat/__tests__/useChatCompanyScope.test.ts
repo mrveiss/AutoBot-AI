@@ -22,7 +22,7 @@ vi.mock('@/stores/useLlcCompanyStore', () => ({ useLlcCompanyStore: () => h.comp
 vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => ({ showToast: h.showToast }) }))
 vi.mock('@/utils/ApiClient', () => ({ default: { assignChatCompany: h.assign } }))
 
-import { useChatCompanyScope } from '../useChatCompanyScope'
+import { useChatCompanyScope, closeRestoredOtherCompanyChat } from '../useChatCompanyScope'
 
 // The REAL chat store: the close on a company switch is asserted on its currentSessionId.
 const chat = (id: string, unassigned = false) => ({ id, title: id, messages: [], isActive: false, unassigned })
@@ -75,6 +75,28 @@ describe('company switch', () => {
     await nextTick(); await flushPromises()
     expect(h.controller.loadChatSessions).not.toHaveBeenCalled()
     expect(store.currentSessionId).toBe('a')
+  })
+})
+
+describe('initial load (#23167)', () => {
+  const listed = [{ id: 'same' }, { id: 'unassigned' }]
+
+  it('closes a restored chat that the company-scoped list does not hold', () => {
+    const store = open('other', chat('other'))
+    closeRestoredOtherCompanyChat(listed)
+    expect(store.currentSessionId).toBeNull()
+  })
+
+  it.each(['same', 'unassigned'])('keeps a restored chat the list holds (%s)', (id) => {
+    const store = open(id, chat(id))
+    closeRestoredOtherCompanyChat(listed)
+    expect(store.currentSessionId).toBe(id)
+  })
+
+  it('does nothing when no chat was restored', () => {
+    const store = useChatStore()
+    closeRestoredOtherCompanyChat(listed)
+    expect(store.currentSessionId).toBeNull()
   })
 })
 

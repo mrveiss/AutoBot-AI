@@ -602,7 +602,8 @@
       "sendFailed": "Neizdevās nosūtīt ziņojumu: {error}",
       "sendFailedAfterRetries": "Neizdevās nosūtīt ziņojumu pēc {attempts} mēģinājumiem: {error}. Lūdzu, pārbaudiet savienojumu un mēģiniet vēlreiz.",
       "invalidFormatDetail": "Nederīgs ziņojuma formāts: {error}. Lūdzu, pārbaudiet ievadi un mēģiniet vēlreiz.",
-      "networkFailedRetry": "Neizdevās tīkla savienojums. Lūdzu, pārbaudiet interneta savienojumu un mēģiniet vēlreiz."
+      "networkFailedRetry": "Neizdevās tīkla savienojums. Lūdzu, pārbaudiet interneta savienojumu un mēģiniet vēlreiz.",
+      "otherCompany": "Šī tērzēšana pieder citam uzņēmumam un ir aizvērta. Pārslēdzieties uz šo uzņēmumu, lai to atvērtu."
     },
     "tabs": {
       "chat": "Tērzēšana",

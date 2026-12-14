@@ -588,7 +588,8 @@
       "sendFailed": "Impossible d'envoyer le message : {error}",
       "sendFailedAfterRetries": "Impossible d'envoyer le message après {attempts} tentatives : {error}. Veuillez vérifier votre connexion et réessayer.",
       "invalidFormatDetail": "Format de message invalide : {error}. Veuillez vérifier votre saisie et réessayer.",
-      "networkFailedRetry": "Échec de la connexion réseau. Veuillez vérifier votre connexion Internet et réessayer."
+      "networkFailedRetry": "Échec de la connexion réseau. Veuillez vérifier votre connexion Internet et réessayer.",
+      "otherCompany": "Ce chat appartient à une autre entreprise et a été fermé. Passez à cette entreprise pour l'ouvrir."
     },
     "tabs": {
       "chat": "Discussion",

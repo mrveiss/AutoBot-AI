@@ -599,7 +599,8 @@
       "sendFailed": "No se pudo enviar el mensaje: {error}",
       "sendFailedAfterRetries": "No se pudo enviar el mensaje después de {attempts} intentos: {error}. Comprueba tu conexión e inténtalo de nuevo.",
       "invalidFormatDetail": "Formato de mensaje no válido: {error}. Comprueba tu entrada e inténtalo de nuevo.",
-      "networkFailedRetry": "Error de conexión de red. Comprueba tu conexión a Internet e inténtalo de nuevo."
+      "networkFailedRetry": "Error de conexión de red. Comprueba tu conexión a Internet e inténtalo de nuevo.",
+      "otherCompany": "Este chat pertenece a otra empresa y se ha cerrado. Cambia a esa empresa para abrirlo."
     },
     "tabs": {
       "files": "Archivos",

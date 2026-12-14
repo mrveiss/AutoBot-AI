@@ -16,6 +16,7 @@ import { importLoadedSessions } from './loadedSessions'
 import { ActiveStreams } from './activeStreams'
 import { StreamThrottle } from './streamThrottle'
 import { mapMessageType } from './streamFormat'
+import { closeOnCompanyRefusal } from './companyRefusal'
 
 const logger = createLogger('ChatController')
 
@@ -176,6 +177,9 @@ export class ChatController {
         } catch (error: unknown) {
           lastError = error instanceof Error ? error : Object.assign(new Error(extractErrorMessage(error, 'Unknown error')), { cause: error }) // cause keeps a non-Error rejection's type
           logger.warn(`Message send attempt ${attempt}/${this.retryAttempts} failed:`, lastError.message)
+          // #23167: another company's chat is closed, never retried
+          if (await closeOnCompanyRefusal(error, originSessionId, this.chatStore, () => this.loadChatSessions(true),
+            (m) => this.getAppStore()?.setGlobalError(m))) return userMessageId
 
           if (attempt < this.retryAttempts) {
             // Wait before retrying
@@ -262,10 +266,8 @@ export class ChatController {
 
       // If it's a 422 validation error, don't retry
       if (errStatus === 422) {
-        // #12401: keep .status on the re-wrapped error so the outer
-        // getUserFriendlyErrorMessage() categorizes it as invalidFormat instead
-        // of falling through to the generic sendFailed (which would double-wrap
-        // this detail message).
+        // #12401: keep .status on the re-wrapped error so the outer getUserFriendlyErrorMessage()
+        // categorizes it as invalidFormat, not the generic sendFailed (which would double-wrap the detail).
         throw Object.assign(
           new Error(i18n.global.t('chat.errors.invalidFormatDetail', { error: errMsg })),
           { status: 422 }
@@ -277,8 +279,7 @@ export class ChatController {
       const errCode = (error as { code?: string }).code
       if (errName === 'NetworkError' || errCode === 'NETWORK_ERROR') {
         // #12401: keep name==='NetworkError' on the re-wrapped error so the outer
-        // getUserFriendlyErrorMessage() surfaces networkFailed instead of the
-        // generic sendFailed.
+        // getUserFriendlyErrorMessage() surfaces networkFailed, not the generic sendFailed.
         throw Object.assign(
           new Error(i18n.global.t('chat.errors.networkFailedRetry')),
           { name: 'NetworkError' }
@@ -625,10 +626,7 @@ export class ChatController {
         return this.loadChatSessions(keepOpen)
       const open = keepOpen ? this.chatStore.currentSessionId : null
 
-      // FIXED: Clear existing sessions before loading to prevent duplicates
-      this.chatStore.clearAllSessions()
-
-      // Update store with loaded sessions
+      this.chatStore.clearAllSessions() // clear first: no duplicates
       if (Array.isArray(sessions)) {
         importLoadedSessions(this.chatStore, sessions)
         logger.debug(`Loaded ${sessions.length} chat sessions`)

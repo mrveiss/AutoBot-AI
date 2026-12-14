@@ -20,6 +20,24 @@ import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('useChatCompanyScope')
 
+/**
+ * The one rule (#23167): the open chat stays only when the company-scoped list shows it (its own company or
+ * Unassigned). Applied on a company change and on the initial load, which restores a chat id from localStorage.
+ */
+export function closeChatOutsideScope(
+  store: { currentSessionId: string | null },
+  isShown: (id: string) => boolean,
+): void {
+  if (store.currentSessionId && !isShown(store.currentSessionId)) store.currentSessionId = null
+}
+
+/** Initial load: drop a restored chat the backend's company-scoped list does not hold. */
+export function closeRestoredOtherCompanyChat(listed: ReadonlyArray<{ id: string }>): void {
+  const store = useChatStore()
+  const ids = new Set(listed.map((s) => s.id))
+  closeChatOutsideScope(store, (id) => ids.has(id))
+}
+
 export function useChatCompanyScope() {
   const { t } = useI18n()
   const store = useChatStore()
@@ -28,13 +46,13 @@ export function useChatCompanyScope() {
   const { showToast } = useNotificationBus()
 
   /** An Unassigned chat is visible in every company, so the one that was open stays open. */
-  function isOpenUnassigned(id: string | null): boolean {
-    return !!id && store.sessions.some((s) => s.id === id && s.unassigned)
+  function isUnassigned(id: string): boolean {
+    return store.sessions.some((s) => s.id === id && s.unassigned)
   }
 
   /** Close the open chat unless it is Unassigned, then reload; the reload reopens only a chat the new list still has. */
   async function reloadForCompany(): Promise<void> {
-    if (!isOpenUnassigned(store.currentSessionId)) store.currentSessionId = null
+    closeChatOutsideScope(store, isUnassigned)
     await controller.loadChatSessions(true)
   }
 
