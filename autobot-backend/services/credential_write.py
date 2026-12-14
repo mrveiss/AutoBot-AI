@@ -21,9 +21,9 @@ logger = logging.getLogger(__name__)
 
 _MARKER = "imported_from_sqlite"
 
-# Local imports of ``user_management.database`` / ``prometheus_metrics`` below are deliberate, not a cycle: they pull
-# in the DB engine config and ``prometheus_client``, which this module must stay free of to import in the minimal
-# migration-gate env (module docstring), and the factory is resolved at call time.
+# The local imports below are deliberate, not cycles: ``prometheus_metrics`` is import weight (``prometheus_client``
+# and the metric registry); ``user_management.database`` pulls the DB engine config and is resolved at call time,
+# which is also where tests patch it.
 
 #: The envelope-store name prefix reserved for connector credentials (#17850); the one definition. Only this
 #: module's writer creates or rotates such names -- user-facing create/rename refuse it (``services.secret_names``).

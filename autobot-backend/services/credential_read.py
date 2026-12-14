@@ -16,13 +16,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+import uuid
 from datetime import datetime
 
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from autobot_shared.secrets_envelope import DecryptionError, UnsupportedFormatError
 from autobot_shared.time_utils import now_utc, parse_utc_iso
-from services import secrets_service  # module import: callers and tests resolve ``get_secrets_service`` at call time
 
 logger = logging.getLogger(__name__)
 
@@ -34,11 +35,7 @@ _VAULT_READ_ERRORS = (SQLAlchemyError, OSError, RuntimeError, DecryptionError, U
 
 async def _imported_row(session, secret_id: str, owner_id: str):
     """The active envelope row marked as the import of legacy *secret_id* for *owner_id*, or ``None``."""
-    import uuid
-
-    from sqlalchemy import select
-
-    from models.secret import Secret
+    from models.secret import Secret  # local import: the ORM model stays off the minimal migration-gate import path
 
     try:
         owner_uuid = uuid.UUID(str(owner_id))
@@ -122,10 +119,6 @@ async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None
 
 def _active_secret_ids_newest_first(db_path: str, name: str) -> list[str]:
     """Ids of every active, unexpired ``user``-scope secret named *name*, newest first (ids only, no values)."""
-    import sqlite3
-
-    from autobot_shared.time_utils import now_utc
-
     conn = sqlite3.connect(db_path)
     try:
         rows = conn.execute(
@@ -166,6 +159,8 @@ def _aware_utc(stamp: datetime) -> datetime:
 
 async def _legacy_allows_vault_copy(secret_id: str, vault_stamp: datetime | None) -> bool:
     """Off-loop :func:`_legacy_row_is_live_sync`; a SQLite/parse error is "not live" (WARNING)."""
+    from services import secrets_service  # local import: the minimal migration-gate promise (module docstring)
+
     try:
         db_path = secrets_service.get_secrets_service().db_path
         return await asyncio.to_thread(_legacy_row_is_live_sync, db_path, secret_id, vault_stamp)
@@ -180,13 +175,13 @@ async def find_connector_secret_ids(connector_id: str) -> list[str]:
     ``UNIQUE(name, scope, chat_id)`` does not stop duplicates (``chat_id`` is NULL, and SQLite treats NULLs as
     distinct), and ``get_secret(name=...)`` takes an arbitrary first row, so a stale duplicate could win.
     """
-    import asyncio
-
+    from services import secrets_service  # local import: the minimal migration-gate promise (module docstring)
     from services.credential_write import connector_secret_name
-    from services.secrets_service import get_secrets_service
 
     return await asyncio.to_thread(
-        _active_secret_ids_newest_first, get_secrets_service().db_path, connector_secret_name(connector_id)
+        _active_secret_ids_newest_first,
+        secrets_service.get_secrets_service().db_path,
+        connector_secret_name(connector_id),
     )
 
 
@@ -203,13 +198,13 @@ async def assert_attachable_secret(secret_id: str, owner_id: str) -> None:
     *owner_id*, or when it (or *owner_id*) belongs to a service-owned OAuth provider -- the company mailbox,
     whose sync, update or delete would otherwise use, rotate or revoke that shared credential.
     """
-    import asyncio
-
     from knowledge.connectors.oauth_flow import OAUTH_PROVIDERS
+    from services import secrets_service  # local import: the minimal migration-gate promise (module docstring)
     from services.credential_write import connector_secret_name
-    from services.secrets_service import get_secrets_service
 
-    secret = await asyncio.to_thread(get_secrets_service().get_secret, secret_id=secret_id, include_value=False)
+    secret = await asyncio.to_thread(
+        secrets_service.get_secrets_service().get_secret, secret_id=secret_id, include_value=False
+    )
     if secret is None:
         raise LookupError("secret not found")
     service = [p for p in OAUTH_PROVIDERS.values() if p.service_owner_id]
