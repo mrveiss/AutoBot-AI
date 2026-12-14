@@ -250,3 +250,27 @@ async def test_a_final_pass_with_only_a_tool_call_uses_the_apology_and_fires_the
     complete.assert_awaited_once()
     step_start.assert_called_once()
     step_complete.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_the_final_pass_stores_the_reply_id_marker_but_never_streams_it() -> None:
+    """#23204: the id marker the plan pass stores rides the held messages; the client never receives it."""
+    from async_chat_workflow import WorkflowMessage
+    from chat_workflow.stream_identity import stored_stream_marker
+
+    chunk = WorkflowMessage(
+        type="response",
+        content="Found it.",
+        metadata={"streaming": True, "display_type": "response", "message_id": "m1"},
+    )
+    marker = stored_stream_marker(chunk, 6, [])
+    assert marker is not None
+    seen: list = []
+    state = _state(execution_history=[_search_summary()], iteration_count=5, should_continue=True)
+    config = _config(_final_manager())
+    config["configurable"]["stream_callback"] = seen.append
+    plan = AsyncMock(return_value=([marker, {"type": "response", "content": "Found it."}], "Found it.", [], True))
+    with patch.object(graph, "_run_llm_iteration_plan", plan):
+        result = await graph.force_final_answer(state, config)
+    assert [m["type"] for m in seen] == ["response"]
+    assert [m["type"] for m in result["workflow_messages"]] == ["segment_complete", "response"]

@@ -44,6 +44,11 @@ def stream_identity_marker(chunk: Any, iteration: int, existing: list) -> Workfl
     )
 
 
+def is_stream_marker(message: dict) -> bool:
+    """True for a stored identity marker: internal stream control, kept for persistence and never sent to a client."""
+    return message.get("type") == _MARKER_TYPE
+
+
 def stored_stream_marker(chunk: Any, iteration: int, stored: list[dict]) -> dict | None:
     """``stream_identity_marker`` for a graph's dict-shaped message list, as the dict to store (#23204).
 

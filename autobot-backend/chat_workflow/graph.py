@@ -462,16 +462,20 @@ async def _run_llm_iteration_plan(manager, ctx, iteration, messages, stream_cb):
         if isinstance(item, tuple) and len(item) == 3:
             llm_response, tool_calls, should_stop = item
         else:
-            msg_dict = item.to_dict() if hasattr(item, "to_dict") else item
-            if stream_cb:
-                stream_cb(msg_dict)
-            is_streaming = msg_dict.get("metadata", {}).get("streaming", False)
-            if not is_streaming:
-                messages.append(msg_dict)
-            elif marker := stored_stream_marker(item, iteration, messages):  # #23204: the stored reply keeps its id
-                messages.append(marker)
+            _store_plan_item(item, iteration, messages, stream_cb)
 
     return messages, llm_response, tool_calls, should_stop
+
+
+def _store_plan_item(item, iteration: int, messages: list, stream_cb) -> None:
+    """Stream a plan-pass item and store what persists: whole messages, and a streamed reply's id marker (#23204)."""
+    msg_dict = item.to_dict() if hasattr(item, "to_dict") else item
+    if stream_cb:
+        stream_cb(msg_dict)
+    if not msg_dict.get("metadata", {}).get("streaming", False):
+        messages.append(msg_dict)
+    elif marker := stored_stream_marker(item, iteration, messages):  # stored only, so the reply keeps its id
+        messages.append(marker)
 
 
 async def _generate_response_planned(
