@@ -1,0 +1,138 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A hung python-suite test is named, and failed, below the step timeout (#23190).
+
+Stack run 49340859977 shard 7/8 hung at 99% and no test was named. Two halves are pinned: the workflow wiring
+(both pytest invocations load the plugin, the timeout sits between faulthandler and the step timeout, the report
+step runs after a step timeout) and the plugin's behaviour, with a contrast pair for each.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import subprocess
+import sys
+import textwrap
+
+import yaml
+from repo_tests._paths import repo_root
+
+_ROOT = repo_root()
+_CI = _ROOT / ".github" / "workflows" / "ci.yml"
+_REPORT = _ROOT / "scripts" / "ci" / "pytest_inflight_report.sh"
+_PLUGIN = "repo_tests.inflight_test_watch"
+_TIMEOUT = "PYTEST_TEST_TIMEOUT_S"
+_FAULTHANDLER = "PYTEST_FAULTHANDLER_TIMEOUT_S"
+_PYTEST_LINE = re.compile(r'^(?:(?:python3?|"?\$\w+"?)\s+-m\s+)?pytest(?:\s|$)')
+
+
+def _job() -> dict:
+    return yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"]["python-shard"]
+
+
+def _pytest_steps() -> list[tuple[int, dict, list[str]]]:
+    """(index, step, argv) for each step running a pytest command."""
+    found = []
+    for index, step in enumerate(_job()["steps"]):
+        for line in step.get("run", "").replace("\\\n", " ").splitlines():
+            if _PYTEST_LINE.match(line.strip()):
+                found.append((index, step, shlex.split(line.strip())))
+    return found
+
+
+def test_the_sweep_finds_both_invocations():
+    assert len(_pytest_steps()) == 2, "FIX THE SWEEP: expected the backend and slm-backend pytest steps"
+
+
+def test_both_invocations_load_the_plugin():
+    for _index, step, argv in _pytest_steps():
+        loaded = [b for a, b in zip(argv, argv[1:]) if a == "-p"]
+        assert _PLUGIN in loaded, f"{step['name']!r} does not load -p {_PLUGIN}: {loaded}"
+        assert 'export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/' in step["run"], step["name"]
+
+
+def test_the_timeout_sits_between_faulthandler_and_the_step_timeout():
+    env = _job()["env"]
+    fault, limit = float(env[_FAULTHANDLER]), float(env[_TIMEOUT])
+    assert fault < limit, "the faulthandler dump must fire before the test is failed"
+    for _index, step, _argv in _pytest_steps():
+        step_s = float(step["timeout-minutes"]) * 60
+        assert limit <= step_s / 2, f"{step['name']!r}: one hung test would spend over half the step timeout"
+    for step in _job()["steps"]:
+        assert _TIMEOUT not in step.get("env", {}), f"step {step.get('name')!r} shadows {_TIMEOUT}"
+
+
+def test_the_report_step_runs_after_both_pytest_steps_and_after_a_timeout():
+    steps = _job()["steps"]
+    report = [i for i, s in enumerate(steps) if "pytest_inflight_report.sh" in s.get("run", "")]
+    assert len(report) == 1, "expected exactly one in-flight report step"
+    assert report[0] > max(i for i, _s, _a in _pytest_steps())
+    assert steps[report[0]]["if"] in ("${{ !cancelled() }}", "${{ always() }}")
+    assert '"$RUNNER_TEMP/pytest-inflight"' in steps[report[0]]["run"]
+
+
+def _run_inner(tmp_path, source: str, env_extra: dict):
+    (tmp_path / "test_inner.py").write_text(textwrap.dedent(source), encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER")}
+    env.update(PYTHONPATH=str(_ROOT), **env_extra)
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", _PLUGIN, "-p", "no:cacheprovider", "--rootdir", str(tmp_path), "-q"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120, check=False,
+    )
+
+
+_INNER = """
+    import os, time
+
+    def test_hangs():
+        time.sleep(60)
+
+    def test_quick():
+        pass
+
+    def test_sees_itself_in_flight():
+        with open(os.path.join(os.environ["PYTEST_INFLIGHT_DIR"], "main"), encoding="utf-8") as f:
+            assert f.read() == "test_inner.py::test_sees_itself_in_flight"
+"""
+
+
+def test_a_hung_test_fails_by_name_and_the_others_still_report(tmp_path):
+    inflight = tmp_path / "inflight"
+    done = _run_inner(tmp_path, _INNER, {_TIMEOUT: "1", "PYTEST_INFLIGHT_DIR": str(inflight)})
+    out = done.stdout + done.stderr
+    assert "1 failed, 2 passed" in out, out
+    assert "FAILED test_inner.py::test_hangs" in out, out
+    assert "still running after 1s" in out and "::error::test_inner.py::test_hangs" in out, out
+    assert (inflight / "main").read_text(encoding="utf-8") == "", "the file is emptied once the last test finished"
+
+
+def test_without_the_environment_the_plugin_does_nothing(tmp_path):
+    source = "import time\n\ndef test_slow_but_fine():\n    time.sleep(2)\n"
+    done = _run_inner(tmp_path, source, {})
+    assert "1 passed" in done.stdout, done.stdout + done.stderr
+    assert not (tmp_path / "inflight").exists() and "still running" not in done.stderr
+
+
+def _report(directory):
+    return subprocess.run(["bash", str(_REPORT), str(directory)], capture_output=True, text=True, check=False)
+
+
+def test_the_report_names_an_unfinished_test_and_only_that_one(tmp_path):
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend" / "gw3").write_text("repo_tests/x_test.py::test_stuck", encoding="utf-8")
+    (tmp_path / "backend" / "gw4").write_text("", encoding="utf-8")
+    done = _report(tmp_path)
+    assert done.returncode == 0
+    assert "::error::pytest backend/gw3 never finished: repo_tests/x_test.py::test_stuck" in done.stdout
+    assert "gw4 never finished" not in done.stdout and "1 unfinished" in done.stdout
+
+
+def test_the_report_is_quiet_when_every_test_finished(tmp_path):
+    (tmp_path / "slm").mkdir()
+    (tmp_path / "slm" / "gw0").write_text("", encoding="utf-8")
+    done = _report(tmp_path)
+    assert "::error::" not in done.stdout and "0 unfinished" in done.stdout
