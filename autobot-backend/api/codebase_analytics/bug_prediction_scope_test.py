@@ -4,14 +4,35 @@
 # Author: mrveiss
 """Scan-time bug prediction is scoped to each source's own repository (#22133)."""
 
+import importlib.util
 import logging
+import sys
 from pathlib import Path
 
 import pytest
 
 from api.codebase_analytics import bug_prediction_scope as scope
 from autobot_shared.isolated_git import make_repo
-from code_intelligence.bug_predictor import FileRiskAssessment, RiskLevel
+
+
+def _real_bug_predictor():
+    """The real `code_intelligence.bug_predictor`: the backend conftest stubs it with a MagicMock for api tests.
+
+    Same private name as `bug_predictor_source_scoping_test.py`, so one real copy serves both.
+    """
+    name = "_real_bug_predictor_12384"
+    if name not in sys.modules:
+        path = Path(__file__).resolve().parents[2] / "code_intelligence" / "bug_predictor.py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        module.__package__ = "code_intelligence"
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except Exception:
+            sys.modules.pop(name, None)
+            raise
+    return sys.modules[name]
 
 
 @pytest.fixture(autouse=True)
@@ -34,10 +55,11 @@ class _Predictor:
         self.root = root
 
     def analyze_file(self, file_path: str):
-        return FileRiskAssessment(
+        bug_predictor = _real_bug_predictor()
+        return bug_predictor.FileRiskAssessment(
             file_path=file_path,
             risk_score=90,
-            risk_level=RiskLevel.CRITICAL,
+            risk_level=bug_predictor.RiskLevel.CRITICAL,
             recommendation=f"built for {self.root}",
         )
 
