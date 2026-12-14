@@ -43,3 +43,11 @@ class ConnectorCredentialCleanupResponse(BaseModel):
     status: str
     action: str
     connector_id: str
+
+
+class ConnectorVaultImportResponse(BaseModel):
+    """The PENDING approval created; nothing has been copied (#22629)."""
+
+    approval_id: str
+    status: str
+    action: str
