@@ -27,7 +27,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from autobot_shared.env_utils import env_int
-from autobot_shared.frontmatter import split_frontmatter
 from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
@@ -40,6 +39,8 @@ CHANGELOG_DIR = "changelog"
 DEPLOYED_COMMIT_MARKER = ".deployed_commit"
 #: A changelog section larger than this is cut, so one oversized file cannot bloat an API response.
 RELEASE_NOTES_MAX_BYTES = 64 * 1024
+#: Refs the code-sync fetch of ``origin`` leaves on a node; the changelog commit lands on both.
+NOTES_REFS = ("origin/release", "origin/main")
 
 _SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:-(?:rc|beta)(?:\.?\d+(?:\.\d+)*)?)?$")
 #: Seconds a git answer is reused; a HEAD change shows within this long. Env-backed per the TTL rule.
@@ -122,41 +123,49 @@ def get_release_info(root: Path | None = None) -> ReleaseInfo:
     return info
 
 
-def _fragment_notes(version: str, root: Path) -> str | None:
-    """Notes built from the release's own changelog fragments.
+def _read_file_notes(path: Path) -> str | None:
+    """The compiled changelog file in the checkout, capped; unreadable or undecodable is no notes."""
+    try:
+        with path.open("rb") as handle:
+            return handle.read(RELEASE_NOTES_MAX_BYTES).decode("utf-8").strip() or None
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.debug("changelog file %s not usable for release notes: %s", path, exc)
+        return None
 
-    ``release.yml`` tags the commit that was pushed, before the changelog commit that holds
-    ``changelog/v<version>.md`` exists (#11826); that commit's tree still holds exactly the fragments
-    the release compiles, so a tree at the tag can state its notes from them. Callers use this only
-    for a version git proved is the tag at HEAD, so the fragments are never another release's.
+
+def _read_ref_notes(version: str, root: Path) -> str | None:
+    """``changelog/v<version>.md`` as committed at the first of ``NOTES_REFS`` that has it.
+
+    ``release.yml`` tags the pushed commit, before the changelog commit that adds this file exists
+    (#11826), so a tree at the tag lacks it; the file reaches ``main`` and ``release`` afterwards, and
+    the code-sync ``git fetch origin`` brings those refs to the node. The file is version-named, so a
+    ref can only answer with this release's own section, never another's. ``version`` passed
+    ``normalize_version``, so the argv is fixed shape.
     """
-    lines = []
-    for path in sorted((root / CHANGELOG_DIR / "unreleased").glob("*.md")):
-        if path.name == "TEMPLATE.md":
+    for ref in NOTES_REFS:
+        try:
+            shown = run_git(["show", f"{ref}:{CHANGELOG_DIR}/v{version}.md"], cwd=root, timeout=10, errors="replace")
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            logger.debug("git show of release notes at %s failed: %s", ref, exc)
             continue
-        _, body = split_frontmatter(path.read_text(encoding="utf-8").strip())
-        if body.strip():
-            lines.append("- " + body.strip())
-    return f"## [v{version}]\n\n" + "\n".join(lines) if lines else None
+        text = shown.stdout.encode("utf-8")[:RELEASE_NOTES_MAX_BYTES].decode("utf-8", errors="ignore").strip()
+        if shown.returncode == 0 and text:
+            return text
+    return None
 
 
 def get_release_notes(version: str | None, root: Path | None = None, *, tagged: bool = False) -> str | None:
     """The changelog section of release ``version``, or ``None`` if there is none to show.
 
-    ``tagged`` says git proved ``version`` is the tag at this tree's HEAD, which allows the fragment fallback.
+    The checkout's file first. Only for a version git proved is the tag at HEAD (``tagged``) is it
+    then looked up on the fetched refs; a stamped or untagged tree never triggers a ref lookup.
     """
     version = normalize_version(version)
     if version is None:
         return None
     root = root or project_root()
-    path = root / CHANGELOG_DIR / f"v{version}.md"
-    try:
-        with path.open("rb") as handle:
-            data = handle.read(RELEASE_NOTES_MAX_BYTES)
-    except OSError:
-        logger.debug("no changelog file for release %s at %s", version, path)
-        return _fragment_notes(version, root) if tagged else None
-    return data.decode("utf-8", errors="replace").strip() or None
+    notes = _read_file_notes(root / CHANGELOG_DIR / f"v{version}.md")
+    return notes or (_read_ref_notes(version, root) if tagged else None)
 
 
 async def read_release(root: Path | None = None) -> tuple[ReleaseInfo, str | None]:

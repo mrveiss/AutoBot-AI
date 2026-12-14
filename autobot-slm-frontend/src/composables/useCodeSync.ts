@@ -20,7 +20,6 @@
  * true 404. `slmApiClient`'s convenience methods THROW on non-2xx, which would
  * collapse that distinction, so those two pollers (and any specific-status
  * handling) use `rawRequest` to inspect `response.status` directly.
-import type { UpdateInfo } from '@/types/slm'
  */
 
 import { ref, computed, readonly, toRef } from 'vue'
@@ -28,6 +27,7 @@ import { useRoles, type Role, type RoleSyncResult } from './useRoles'
 import { formatCommitHash } from '@/utils/commitHashUtils'
 import slmApiClient from '@/utils/ApiClient'
 import type { components } from '@/types/generated/api'
+import type { UpdateInfo } from '@/types/slm'
 
 // =============================================================================
 // Type Definitions

@@ -118,14 +118,51 @@ def test_git_answers_are_cached_within_the_ttl(tmp_path, monkeypatch):
     assert get_release_info(tmp_path).version == "9.9.9"
 
 
-def test_tag_without_its_changelog_file_gets_notes_from_its_fragments(tmp_path):
+class _Shown:
+    def __init__(self, stdout="", returncode=0):
+        self.stdout, self.returncode = stdout, returncode
+
+
+def test_absent_file_is_read_from_the_ref_that_has_it(tmp_path, monkeypatch):
+    seen = []
+
+    def fake(argv, **_k):
+        seen.append(argv)
+        return _Shown("## [v0.12.0]\n- ref notes\n") if argv[1].startswith("origin/main:") else _Shown("", 128)
+
+    monkeypatch.setattr(release_info, "run_git", fake)
+    assert get_release_notes("0.12.0", tmp_path, tagged=True) == "## [v0.12.0]\n- ref notes"
+    assert seen[-1] == ["show", "origin/main:changelog/v0.12.0.md"]
+
+
+def test_absent_file_and_no_ref_gives_none(tmp_path, monkeypatch):
+    monkeypatch.setattr(release_info, "run_git", lambda *_a, **_k: _Shown("", 128))
+    assert get_release_notes("0.12.0", tmp_path, tagged=True) is None
+
+
+def test_fragments_are_never_notes(tmp_path, monkeypatch):
     frag = tmp_path / "changelog" / "unreleased"
     frag.mkdir(parents=True)
-    (frag / "TEMPLATE.md").write_text("---\ntype: feat\n---\ntemplate text\n", encoding="utf-8")
-    (frag / "1-a.md").write_text("---\ntype: fix\nissue: 1\n---\nThe A fix.\n", encoding="utf-8")
-    notes = get_release_notes("0.12.0", tmp_path, tagged=True)
-    assert notes == "## [v0.12.0]\n\n- The A fix."
-    assert get_release_notes("0.12.0", tmp_path) is None  # not proven to be the tag at HEAD: never guess
+    (frag / "1-a.md").write_text("---\ntype: fix\n---\nThe A fix.\n", encoding="utf-8")
+    monkeypatch.setattr(release_info, "run_git", lambda *_a, **_k: _Shown("", 128))
+    assert get_release_notes("0.12.0", tmp_path, tagged=True) is None
+
+
+def test_untagged_or_stamped_version_does_no_ref_lookup(tmp_path, monkeypatch):
+    def boom(*_a, **_k):
+        raise AssertionError("ref lookup for an unproven version")
+
+    monkeypatch.setattr(release_info, "run_git", boom)
+    assert get_release_notes("0.12.0", tmp_path) is None
+    assert get_release_notes(None, tmp_path, tagged=True) is None
+
+
+def test_unreadable_or_undecodable_notes_degrade_to_none(tmp_path, monkeypatch):
+    (tmp_path / "changelog").mkdir()
+    (tmp_path / "changelog" / "v0.3.0.md").write_bytes(b"\xff\xfe\x00bad")
+    monkeypatch.setattr(release_info, "run_git", lambda *_a, **_k: (_ for _ in ()).throw(OSError("no git")))
+    assert get_release_notes("0.3.0", tmp_path, tagged=True) is None
+    assert get_release_notes("0.4.0", tmp_path) is None
 
 
 def test_deployed_commit_marker_when_there_is_no_git(tmp_path, monkeypatch):
