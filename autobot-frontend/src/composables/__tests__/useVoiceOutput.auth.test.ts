@@ -23,7 +23,11 @@ vi.mock('@autobot/ui', async (importOriginal) => ({
   }),
 }))
 vi.mock('@/composables/useVoiceProfiles', () => ({
-  useVoiceProfiles: () => ({ voices: ref([{ id: 'v1' }]), fetchVoices: vi.fn(), effectiveVoiceId: ref('') }),
+  useVoiceProfiles: () => ({
+    voices: ref([{ id: 'v1' }]),
+    fetchVoices: vi.fn().mockResolvedValue({ ok: true }),
+    effectiveVoiceId: ref(''),
+  }),
 }))
 vi.mock('@/composables/usePreferences', () => ({
   usePreferences: () => ({ language: ref('en') }),

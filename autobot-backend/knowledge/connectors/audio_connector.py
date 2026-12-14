@@ -9,7 +9,8 @@ Issue #3243: Ingests audio/video content into the knowledge base by:
   1. Accepting a local audio/video file path, a YouTube URL, or a direct
      audio URL.
   2. Extracting audio via yt-dlp (YouTube/remote) or direct read (local).
-  3. Transcribing via Whisper — NPU-accelerated where available, CPU fallback.
+  3. Transcribing via the canonical pinned Whisper pipeline (media.audio.pipeline),
+     with openai-whisper CPU as the fallback. No NPU route is involved (#20604).
   4. Feeding the transcription through the standard ECL pipeline so it lands
      in ChromaDB with timestamp-anchored chunk metadata.
 
@@ -20,11 +21,14 @@ Supported source types
 
 Configuration keys (all under ConnectorConfig.config):
   sources (list[str]):        File paths or URLs to ingest.
-  whisper_model (str):        Whisper model size. Default "base".
+  whisper_model (str):        Whisper model size. Default "base". Only the size the pinned pipeline
+                              loads uses it; any other size runs on CPU Whisper with that model.
   language (str|None):        ISO-639-1 hint, e.g. "en".  None = auto-detect.
-  npu_timeout (float):        Seconds to wait for NPU transcription. Default 120.
+  npu_timeout (float):        Seconds to wait for pipeline transcription (key name kept
+                              for existing configs). Default 120.
 """
 
+import asyncio
 import hashlib
 import os
 import re
@@ -32,8 +36,10 @@ import tempfile
 from datetime import datetime, timezone
 from typing import List
 
+from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector
 from knowledge.connectors.models import (
@@ -43,7 +49,6 @@ from knowledge.connectors.models import (
     SourceInfo,
 )
 from knowledge.connectors.registry import ConnectorRegistry
-from voice_processing.hallucination_filter import is_silence_hallucination
 
 logger = get_logger(__name__)
 
@@ -75,28 +80,67 @@ def _source_id_for(path_or_url: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-async def _transcribe_with_npu(
+async def _measure_source_peak_rms(audio_path: str) -> float:
+    """Read, decode and measure the file; every blocking step runs off the event loop (#20604)."""
+    # Imported here for the same reason as in _reject_hallucinated_transcript: the media.audio and voice_processing
+    # package __init__s pull the decode and speech stacks, which a connector-type listing must never load (#17138).
+    from media.audio.decode import decode_audio_bytes_async
+    from voice_processing.hallucination_filter import peak_window_rms
+
+    def _read() -> bytes:
+        with open(audio_path, "rb") as fh:
+            return fh.read()
+
+    samples = await decode_audio_bytes_async(await asyncio.to_thread(_read))
+    return await asyncio.to_thread(peak_window_rms, samples, STT_SAMPLE_RATE)
+
+
+async def _source_peak_rms(audio_path: str, timeout: float) -> float | None:
+    """Peak short-window RMS of the source audio, or None when it cannot be measured in time (#20604).
+
+    The pipeline returns text only (no ``no_speech_prob``, no detected language), so the acoustic
+    silence gate of ``is_silence_hallucination`` needs the energy measured from the file, with the
+    same ``peak_window_rms`` the live voice paths use. The whole measurement (read, decode, RMS) is
+    bounded by ``timeout``; on timeout or failure the caller defers to CPU Whisper, whose
+    ``no_speech_prob`` keeps an acoustic gate when no energy reading exists.
+    """
+    try:
+        return await asyncio.wait_for(_measure_source_peak_rms(audio_path), timeout)
+    except (asyncio.TimeoutError, OSError, ValueError) as exc:
+        logger.warning("Could not measure source audio energy for %s: %s", audio_path, exc or type(exc).__name__)
+        return None
+
+
+#: The Whisper size the pinned pipeline loads, derived from the SSOT model id (``openai/whisper-base`` -> ``base``).
+_PINNED_WHISPER_SIZE = SPEECH_TO_TEXT_MODEL.rsplit("whisper-", 1)[-1]
+
+
+async def _transcribe_with_pipeline(
     audio_path: str,
-    model_name: str,
     language: str | None,
     timeout: float,
 ) -> str | None:
-    """Attempt transcription via the NPU worker. Returns None on failure."""
-    try:
-        from services.npu_client import get_npu_client
+    """Transcribe via the canonical pinned pipeline on this node. Returns None on failure.
 
-        client = get_npu_client()
-        if not await client.is_available():
+    #20604: this used to POST to an NPU worker's ``/whisper/transcribe``, a route no
+    worker serves. It now takes the path ``/voice/transcribe`` and the transcriber
+    share (``media.audio.pipeline``), so audio stays on AutoBot nodes.
+    """
+    try:
+        from media.audio.pipeline import transcribe_file
+
+        text = await transcribe_file(audio_path, language=language or "", timeout=timeout)
+        if text is None:
             return None
-        result = await client.transcribe_audio(
-            audio_path=audio_path,
-            model=model_name,
-            language=language,
-            timeout=timeout,
-        )
-        return result
+        rms = await _source_peak_rms(audio_path, timeout)
+        if rms is None:
+            # Text-only result and no energy: no acoustic gate is left, so defer to CPU Whisper,
+            # which reports no_speech_prob and the detected language (#20604).
+            logger.info("Source energy unavailable for %s; deferring to CPU Whisper", audio_path)
+            return None
+        return _reject_hallucinated_transcript({"text": text}, language, rms=rms)
     except Exception as exc:
-        logger.warning("NPU transcription failed, will fall back to CPU: %s", exc)
+        logger.warning("Pipeline transcription failed, will fall back to CPU Whisper: %s", exc)
         return None
 
 
@@ -137,15 +181,19 @@ def _mean_no_speech_prob(result: dict) -> float | None:
     return sum(probs) / len(probs)
 
 
-def _reject_hallucinated_transcript(result: dict, language: str | None) -> str:
+def _reject_hallucinated_transcript(result: dict, language: str | None, rms: float | None = None) -> str:
     """Blank a transcript Whisper hallucinated from silence (#13104).
 
     Ingesting a phantom sentence puts text in the knowledge base that no source
     ever contained, so the same filter applies here as on the live voice route.
     """
+    # Imported here, not at module level: the registry loads this module for every connector-type listing, and
+    # voice_processing's package __init__ pulls the speech stack, which must never break that listing (#17138).
+    from voice_processing.hallucination_filter import is_silence_hallucination
+
     text = result.get("text", "")
     detected = result.get("language") or language
-    if is_silence_hallucination(text, detected, no_speech_prob=_mean_no_speech_prob(result)):
+    if is_silence_hallucination(text, detected, rms=rms, no_speech_prob=_mean_no_speech_prob(result)):
         logger.info("Discarded hallucinated audio transcript before ingestion: %r", text)
         return ""
     return text
@@ -227,7 +275,7 @@ class AudioConnector(AbstractConnector):
         sources (list[str]):   File paths or URLs to process.
         whisper_model (str):   Whisper model size ("tiny", "base", "small", …).
         language (str|None):   Language hint. None = auto-detect.
-        npu_timeout (float):   Seconds to wait for NPU worker. Default 120.
+        npu_timeout (float):   Seconds to wait for the pipeline. Default 120.
     """
 
     connector_type = "audio"
@@ -351,14 +399,29 @@ class AudioConnector(AbstractConnector):
         return audio_path, extra_meta
 
     async def _run_transcription(self, audio_path: str) -> str:
-        """Try NPU transcription; fall back to CPU Whisper."""
-        transcript = await _transcribe_with_npu(
-            audio_path=audio_path,
-            model_name=self._whisper_model,
-            language=self._language,
-            timeout=self._npu_timeout,
-        )
-        if not transcript:
+        """Try the canonical pinned pipeline; fall back to CPU Whisper only when it yields no verdict.
+
+        The pipeline loads one pinned model, so it is used only when ``whisper_model`` is that size; any other
+        selection goes straight to CPU Whisper with the selected model.
+
+        ``None`` means the pipeline was absent, failed, or had no energy reading, so CPU Whisper decides.
+        ``""`` is a verdict: the silence filter rejected the text after a real RMS measurement, and
+        re-running CPU Whisper (which has no RMS) could let a phantom sentence through (#20604).
+        """
+        transcript: str | None = None
+        if self._whisper_model == _PINNED_WHISPER_SIZE:
+            transcript = await _transcribe_with_pipeline(
+                audio_path=audio_path,
+                language=self._language,
+                timeout=self._npu_timeout,
+            )
+        else:
+            logger.info(
+                "Selected whisper_model=%s is not the pinned pipeline size (%s); using CPU Whisper",
+                self._whisper_model,
+                _PINNED_WHISPER_SIZE,
+            )
+        if transcript is None:
             logger.info(
                 "Falling back to CPU Whisper (model=%s) for %s",
                 self._whisper_model,
