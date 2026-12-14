@@ -166,16 +166,12 @@ async def _set_marks(fact_ids: Iterable[str], marking: bool) -> None:
 
 def _other_pending_stmt(excluding: uuid.UUID) -> Select:
     """The contexts of every pending removal proposal except *excluding* (the filter ``find_pending_proposal`` uses)."""
-    return (
-        select(Approval.context)
-        .where(
-            Approval.company_id.is_(None),
-            Approval.status == ApprovalStatus.PENDING.value,
-            Approval.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value,
-            Approval.context["action"].astext == ACTION,
-            Approval.id != excluding,
-        )
-        .order_by(Approval.id)
+    return select(Approval.context).where(
+        Approval.company_id.is_(None),
+        Approval.status == ApprovalStatus.PENDING.value,
+        Approval.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value,
+        Approval.context["action"].astext == ACTION,
+        Approval.id != excluding,
     )
 
 

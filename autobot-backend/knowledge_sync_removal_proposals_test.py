@@ -6,6 +6,7 @@
 
 import asyncio
 import json
+import re
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -45,6 +46,14 @@ def _is_pending_removal(o):
     return isinstance(o, Approval) and o.status == "pending" and o.context.get("action") == "kb_sync_removal"
 
 
+def _is_other_pending_select(statement):
+    """Only the other-pending-proposals SELECT: one that reads the approvals context through ``->>``."""
+    if not getattr(statement, "is_select", False):
+        return False
+    sql = str(statement.compile())
+    return "approvals.context" in sql and "->>" in sql
+
+
 def _install_fakes(monkeypatch, session, kb, audited, events):
     async def _record(event):
         events.append(event)
@@ -73,7 +82,7 @@ def _install_fakes(monkeypatch, session, kb, audited, events):
 
     async def _execute(statement, *args, **kwargs):
         """Answer the other-pending-proposals SELECT from the session's approvals, honouring its excluded id."""
-        if not getattr(statement, "is_select", False):
+        if not _is_other_pending_select(statement):
             return await real_execute(statement, *args, **kwargs)
         excluded = {v for v in statement.compile().params.values() if isinstance(v, uuid.UUID)}
         rows = [o.context for o in session.added if _is_pending_removal(o) and o.id not in excluded]
@@ -483,8 +492,19 @@ def test_a_mark_and_clear_round_trip_keeps_a_sync_fact_replaceable():
 
 def test_the_other_pending_proposals_query_filters_on_status_type_action_and_the_excluded_id():
     excluded = uuid.uuid4()
-    params = removals._other_pending_stmt(excluded).compile().params
-    assert set(params.values()) >= {"pending", "destructive_action", "kb_sync_removal", excluded}
+    compiled = removals._other_pending_stmt(excluded).compile()
+    sql, params = str(compiled), compiled.params
+
+    def bound(pattern):
+        """The values bound by the one clause matching *pattern*, in order."""
+        match = re.search(pattern, sql)
+        assert match, f"no clause {pattern!r} in: {sql}"
+        return [params[name] for name in match.groups()]
+
+    assert bound(r"approvals\.id != :(\w+)") == [excluded]
+    assert bound(r"approvals\.status = :(\w+)") == ["pending"]
+    assert bound(r"approvals\.approval_type = :(\w+)") == ["destructive_action"]
+    assert bound(r"approvals\.context ->> :(\w+)\)? = :(\w+)") == ["action", "kb_sync_removal"]
 
 
 @pytest.mark.asyncio
