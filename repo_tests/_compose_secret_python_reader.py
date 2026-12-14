@@ -19,6 +19,8 @@ from __future__ import annotations
 import ast
 import re
 
+from tools.lint._parse_cache import parse
+
 #: A registry call (``_register("X_FILE", ...)``) documents a name; it reads nothing.
 _REGISTRATION = re.compile(r"^_?register")
 #: The parameter that carries the env key, by callee. ``environ.get`` is told from other ``.get`` by its receiver.
@@ -115,7 +117,7 @@ def python_reads(name: str, path: str, text: str) -> tuple[bool, str]:
 
     Raises ``SyntaxError`` for text that does not parse; the caller names that refusal.
     """
-    tree = ast.parse(text)
+    tree = parse(text)
     read, ignored = _recognised(tree, name)
     stray = [n.lineno for n in ast.walk(tree) if _is_name(n, name) and id(n) not in read | ignored]
     if stray:
