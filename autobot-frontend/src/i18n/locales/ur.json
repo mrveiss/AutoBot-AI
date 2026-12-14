@@ -1747,6 +1747,8 @@
   "chat.modelPicker.label": "ماڈل",
   "chat.modelPicker.auto": "خودکار (طے شدہ ماڈل)",
   "chat.modelPicker.title": "اس گفتگو کے لیے ماڈل اور فراہم کنندہ منتخب کریں",
+  "chat.modelPicker.unavailable": "دستیاب نہیں",
+  "chat.modelPicker.error": "ماڈلز کی فہرست دستیاب نہیں",
   "advancedControl": {
     "title": "ایڈوانسڈ کنٹرول",
     "subtitle": "قبضے کی درخواستوں کی منظوری دیں اور فعال انسانی کنٹرول سیشنز کا نظم کریں",

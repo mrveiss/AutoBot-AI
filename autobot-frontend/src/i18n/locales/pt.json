@@ -4827,6 +4827,8 @@
   "chat.modelPicker.label": "Modelo",
   "chat.modelPicker.auto": "Automático (modelo padrão)",
   "chat.modelPicker.title": "Escolha o modelo e o provedor para esta conversa",
+  "chat.modelPicker.unavailable": "indisponível",
+  "chat.modelPicker.error": "Lista de modelos indisponível",
   "budgetPolicies": {
     "title": "Políticas de orçamento",
     "subtitle": "Gerencie limites de gastos e regras de pausa automática para agentes",
