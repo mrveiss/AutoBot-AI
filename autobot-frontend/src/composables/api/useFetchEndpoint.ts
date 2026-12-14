@@ -34,7 +34,10 @@ import { computed, type Ref } from 'vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import appConfig from '@/config/AppConfig.js'
 import { createLogger } from '@/utils/debugUtils'
-import { useApiResource } from '@/composables/useApiResource'
+import {
+  useApiResource,
+  type ApiResourceOutcome,
+} from '@/composables/useApiResource'
 import { hasSourceIdInUrl } from '@/utils/sourceIdInUrl'
 
 const logger = createLogger('useFetchEndpoint')
@@ -166,7 +169,10 @@ export interface UseFetchEndpointReturn<TOut, Ctx = undefined> {
    *   Introduced in #5457 to eliminate module-scope `let` workarounds for
    *   request-specific state like filename hints.
    */
-  load: (queryExtras?: Record<string, string>, context?: Ctx) => Promise<void>
+  load: (
+    queryExtras?: Record<string, string>,
+    context?: Ctx,
+  ) => Promise<ApiResourceOutcome>
   /**
    * Clear `data`, `loading`, and `error` back to their initial state.
    * Parity with the deleted `useAnalyticsFetch` (#5208/#5235).
@@ -282,11 +288,13 @@ export function useFetchEndpoint<TRaw, TOut, Ctx = undefined>(
       opts.onSuccess?.(picked, raw, ctx)
       return picked
     } catch (err: unknown) {
-      // AbortError fires on reset()/disposal/rapid reload — not a real failure
+      // AbortError fires on reset()/disposal/rapid reload — not a real failure.
+      // Re-throw so useApiResource reports it as an aborted outcome instead of
+      // a completed fetch with no data (#11802).
       if (
         (err instanceof DOMException && err.name === 'AbortError') ||
         (err as Error)?.name === 'AbortError'
-      ) return null
+      ) throw err
       const message = err instanceof Error ? err.message : String(err)
       logger.error(`Failed to load ${label}:`, err)
       opts.onError?.(message, err, ctx)
@@ -306,7 +314,7 @@ export function useFetchEndpoint<TRaw, TOut, Ctx = undefined>(
   const load = async (
     queryExtras?: Record<string, string>,
     context?: Ctx,
-  ): Promise<void> => {
+  ): Promise<ApiResourceOutcome> => {
     // Capture per-call params before delegating to useApiResource.refresh().
     // Because refresh() immediately reads these inside the fetcher closure,
     // and useApiResource serialises concurrent calls (abort-prior), there is
@@ -314,7 +322,7 @@ export function useFetchEndpoint<TRaw, TOut, Ctx = undefined>(
     // before the fetcher reads them.
     pendingExtras = queryExtras
     pendingCtx = context as Ctx
-    await resource.refresh()
+    return resource.refresh()
   }
 
   const reset = (): void => {

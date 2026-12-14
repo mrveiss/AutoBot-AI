@@ -9,6 +9,7 @@
  */
 
 import { ref, computed } from 'vue'
+import type { ApiResourceOutcome } from '@/composables/useApiResource'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useApiClient } from '@/plugins/api'
 import { usePreferences } from '@/composables/usePreferences'
@@ -100,9 +101,10 @@ const personalityEndpoint = useFetchEndpoint<PersonalityRaw, PersonalityRaw>({
 export function useVoiceProfiles() {
   const api = useApiClient()
 
-  async function fetchVoices(): Promise<void> {
+  /** Outcome distinguishes a completed fetch from a failed/aborted one (#11802). */
+  async function fetchVoices(): Promise<ApiResourceOutcome> {
     error.value = null
-    await voicesEndpoint.load()
+    return voicesEndpoint.load()
   }
 
   function selectVoice(voiceId: string): void {
