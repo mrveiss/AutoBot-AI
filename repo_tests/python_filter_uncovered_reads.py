@@ -63,8 +63,6 @@ UNCOVERED_READS: frozenset[str] = frozenset(
         # #18653: uninstall_covers_role_components_18653_test.py composes `Path(tmp) / "autobot"`
         # -- a synthetic /opt/autobot inside a tmp dir, never a read of a repo tree.
         "autobot",
-        "docker/secrets-init.sh",
-        "docker/with-secrets.sh",
         "docs/audit/python_314_consistency.md",
         "docs/developer/CLAUDE_GIT.md",
         "docs/developer/THREAT_MODEL.md",
@@ -146,7 +144,9 @@ UNCOVERED_READS: frozenset[str] = frozenset(
 #: `frontend-test.yml` no longer exist (their gates are `_gate-*.yml` bodies the filter now names), so no guard
 #: reads them.
 #: LOWERED 27 -> 26 by #22745: the SLM `openapi.json` is no longer committed (gitignored) and no guard reads it.
-MAX_UNCOVERED_READS = 26
+#: LOWERED 26 -> 24 by #19368: the filter now covers `docker/**/*.sh`, so `docker/secrets-init.sh` and
+#: `docker/with-secrets.sh` are covered rather than recorded.
+MAX_UNCOVERED_READS = 24
 
 #: A deliberate raise of ``MAX_UNCOVERED_READS`` is recorded here, as
 #: ``(value, "#issue")``. #17650's criterion is that raising is **justified**, not
