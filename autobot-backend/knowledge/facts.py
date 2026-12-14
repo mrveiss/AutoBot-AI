@@ -489,6 +489,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         existing_id = await self._find_existing_fact(hash_content if hash_content is not None else content, metadata)
         if existing_id:
             logger.info("Duplicate content detected: %s", existing_id)
+            await self._serve_again_if_superseded(existing_id)  # #22617: the sync re-uses it
             return {
                 "status": "duplicate",
                 "fact_id": existing_id,

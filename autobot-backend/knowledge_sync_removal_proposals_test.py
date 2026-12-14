@@ -525,3 +525,21 @@ async def test_a_fact_the_sync_already_replaced_is_a_done_outcome_not_a_kept_one
     await _approve(world, approval)
     kwargs = outcome.await_args.kwargs
     assert kwargs["done"] is True and kwargs["reason"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_superseded_fact_a_tracked_file_now_shares_is_kept_and_served_again(tmp_path, world, monkeypatch):
+    """#22617: an exact duplicate lands the fact in another file's ``shared_fact_ids``; approval keeps and releases it."""
+    _stored(world)
+    assert await removals.propose_removal(removals.EXPIRED, tmp_path, {"doc.md": ["old"]})
+    (approval,) = _approvals(world)
+    _stored(world, old={"superseded_pending": True})
+    holder = _meta(tmp_path / "other.md", [])
+    holder.shared_fact_ids = ["old"]
+    _write_state(tmp_path, _meta(tmp_path / "doc.md", ["new"]), holder)
+    outcome = AsyncMock()
+    monkeypatch.setattr(removals, "record_cleanup_outcome", outcome)
+    await _approve(world, approval)
+    world.kb.delete_fact.assert_not_awaited()
+    assert outcome.await_args.kwargs["reason"] == "old: held by a tracked file, kept"
+    world.kb.update_fact.assert_awaited_once_with("old", metadata={"superseded_pending": False}, touch=False)
