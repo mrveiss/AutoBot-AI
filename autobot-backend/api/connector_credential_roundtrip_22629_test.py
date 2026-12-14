@@ -35,13 +35,24 @@ for _module, _flag in registry_module._FEATURE_GATED_MODULES.values():  # featur
     importlib.import_module(_module)
 
 _RECEIVER = re.compile(r"^(self\.)?(cfg|config)(\.config)?$")
+#: Module-level helpers that read ``<key>`` from the config they are handed: ``helper(config, "key")`` is a read.
+_CONFIG_READ_HELPERS = frozenset({"_effective_patterns"})  # file_server (#22442): one read path for both pattern lists
 
 
 def config_reads(source: str) -> set[str]:
     """String keys read from a connector's config mapping (``cfg.get("x")``, ``cfg["x"]``, ``.pop``)."""
     keys: set[str] = set()
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "pop"):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _CONFIG_READ_HELPERS:
+            args = node.args
+            if (
+                len(args) > 1
+                and _RECEIVER.match(ast.unparse(args[0]))
+                and isinstance(args[1], ast.Constant)
+                and isinstance(args[1].value, str)
+            ):
+                keys.add(args[1].value)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "pop"):
             receiver, args = ast.unparse(node.func.value), node.args
             if (
                 _RECEIVER.match(receiver)
@@ -137,11 +148,13 @@ def test_the_git_connectors_declare_token_as_their_legacy_alias(connector_type):
 
 #: Reads each connector must be seen making: if the scanner stops reaching them, the guard is blind.
 _MUST_SEE = {
+    "audio": {"sources", "whisper_model"},  # loaded by the registry, never by test order (#22629)
     "jira": {"project_keys", "password"},
     "confluence": {"space_keys", "password"},
     "external_adapter": {"source_config", "state_key"},
     "gitlab": {"key", "token"},
     "database": {"connection_string"},
+    "file_server": {"base_path", "include_patterns", "exclude_patterns"},
 }
 _MIN_TOTAL_READS = 97  # measured over the registered types when this guard was written
 

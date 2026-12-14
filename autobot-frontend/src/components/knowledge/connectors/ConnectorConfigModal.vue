@@ -703,9 +703,7 @@ function closeModal() {
             class="form-input"
             placeholder="*.pdf, *.md, *.txt"
           />
-          <span class="form-hint">
-            {{ $t('knowledge.connectors.config.commaSeparatedGlob') }}
-          </span>
+          <span id="fs-include-hint" class="form-hint">{{ $t('knowledge.connectors.config.includePatternsHint') }}</span>
         </div>
         <div class="form-group">
           <label class="form-label" for="fs-exclude">
@@ -718,9 +716,7 @@ function closeModal() {
             class="form-input"
             placeholder="*.tmp, .git/*"
           />
-          <span class="form-hint">
-            {{ $t('knowledge.connectors.config.commaSeparatedGlob') }}
-          </span>
+          <span id="fs-exclude-hint" class="form-hint">{{ $t('knowledge.connectors.config.excludePatternsHint') }}</span>
         </div>
         <div class="form-group">
           <label class="form-label" for="fs-max-size">

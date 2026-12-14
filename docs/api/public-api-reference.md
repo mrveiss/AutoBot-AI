@@ -946,10 +946,6 @@ Approve a pending workflow step (for workflows requiring human approval).
 }
 ```
 
-### GET /workflow/workflow/{workflow_id}/pending_approvals
-
-List pending approval requests for a workflow.
-
 ### DELETE /workflow/workflow/{workflow_id}
 
 Cancel and delete a workflow.
