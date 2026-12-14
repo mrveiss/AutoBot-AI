@@ -23,10 +23,31 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 COMPOSE_FILE_PATTERNS = ("*docker-compose*.yml", "docker/*.yml")
 
 
+#: Compose's merge tags. An override file (``.github/smoke/compose.smoke.yml``) writes
+#: ``ports: !reset []``, which a plain ``safe_load`` refuses (#22671).
+COMPOSE_MERGE_TAGS = ("!reset", "!override")
+
+
+class _ComposeLoader(yaml.SafeLoader):
+    """``SafeLoader`` that also reads compose's merge tags, each as the plain value it tags."""
+
+
+def _construct_untagged(loader: yaml.SafeLoader, node: yaml.Node) -> object:
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return loader.construct_scalar(node)
+
+
+for _tag in COMPOSE_MERGE_TAGS:
+    _ComposeLoader.add_constructor(_tag, _construct_untagged)
+
+
 def load_yaml_mapping(path: Path) -> dict:
-    """Parse *path* as YAML, tolerating an empty or non-mapping document."""
+    """Parse *path* as YAML, tolerating an empty or non-mapping document and compose's merge tags."""
     with path.open(encoding="utf-8") as fh:
-        data = yaml.safe_load(fh)
+        data = yaml.load(fh, Loader=_ComposeLoader)  # nosec B506 - a SafeLoader subclass
     return data if isinstance(data, dict) else {}
 
 

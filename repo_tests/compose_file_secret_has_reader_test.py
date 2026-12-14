@@ -139,3 +139,12 @@ def test_control_alias_and_read_secret_file_are_readers():
     assert readers("X_FILE", {"a.py": 'f: str = Field("", validation_alias="X_FILE")'}) == ["a.py"]
     assert readers("X_FILE", {"a.py": 'read_secret_file("X_FILE", path)'}) == ["a.py"]
     assert readers("X_FILE", {"a.py": 'x = os.environ["X_FILE"]'}) == ["a.py"]
+
+
+def test_control_compose_merge_tags_load(tmp_path):
+    override = tmp_path / "compose.override.yml"
+    override.write_text(
+        "services:\n  web:\n    ports: !reset []\n    environment: !override\n      X_FILE: /run/secrets/x\n",
+        encoding="utf-8",
+    )
+    assert file_vars(load_yaml_mapping(override)) == {"X_FILE"}
