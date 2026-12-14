@@ -21,6 +21,8 @@ one root share an entry.
 
 import threading
 from collections import OrderedDict
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -39,7 +41,29 @@ CRITICAL_RISK_THRESHOLD = 85
 CONTRACT_ERRORS = (AttributeError, TypeError, NameError)
 
 _cache: "OrderedDict[str, Any]" = OrderedDict()
-_failed_files: Dict[str, int] = {}
+
+
+@dataclass
+class ScanRun:
+    """Bug-prediction failures of ONE scan run; two scans of one root never share it (#22142)."""
+
+    failed_files: int = 0
+    contract_errors: int = 0
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def count_failed_file(self) -> None:
+        with self._lock:
+            self.failed_files += 1
+
+    def count_contract_error(self) -> int:
+        """Record one contract error; return the running count."""
+        with self._lock:
+            self.contract_errors += 1
+            return self.contract_errors
+
+
+# The scan run of the current task: per-file analysis runs in tasks and `to_thread` calls that inherit it.
+_scan_run: "ContextVar[Optional[ScanRun]]" = ContextVar("bug_prediction_scan_run", default=None)
 _cache_lock = threading.Lock()
 
 
@@ -72,23 +96,22 @@ def _cache_key(scan_root: Path) -> str:
         return str(scan_root)
 
 
-def begin_scan(scan_root: Path) -> None:
-    """Forget `scan_root`'s cached predictor or rejection so this scan re-validates it."""
+def begin_scan(scan_root: Path) -> ScanRun:
+    """Start a scan run: forget `scan_root`'s cached predictor or rejection so this scan re-validates it.
+
+    Returns this run's own failure counts, which the calling task and everything it spawns report into.
+    """
     with _cache_lock:
         _cache.pop(_cache_key(scan_root), None)
-        _failed_files.pop(_cache_key(scan_root), None)
+    run = ScanRun()
+    _scan_run.set(run)
+    return run
 
 
-def failed_file_count(scan_root: Path) -> int:
-    """Files of this scan whose bug prediction failed (I/O, parse, git), so an empty result is not read as clean."""
-    with _cache_lock:
-        return _failed_files.get(_cache_key(scan_root), 0)
-
-
-def _count_failure(scan_root: Path) -> None:
-    with _cache_lock:
-        key = _cache_key(scan_root)
-        _failed_files[key] = _failed_files.get(key, 0) + 1
+def record_contract_error() -> Optional[int]:
+    """Count a contract error against the current scan run; its running count, None outside a scan run."""
+    run = _scan_run.get()
+    return run.count_contract_error() if run is not None else None
 
 
 def predictor_for_root(scan_root: Path, factory: Callable[[str], Any]) -> Optional[Any]:
@@ -132,10 +155,11 @@ def run_bug_prediction(file_path: str, scan_root: Optional[Path], factory: Calla
     try:
         problem = _problem_from(predictor.analyze_file(file_path))
     except CONTRACT_ERRORS:
-        logger.exception("Bug prediction contract error for %s under source root %s", file_path, scan_root)
-        raise
+        raise  # a bug in the predictor or this module: the caller reports it once (`analyzers._run_bug_prediction`)
     except Exception:
-        _count_failure(scan_root)
+        run = _scan_run.get()
+        if run is not None:
+            run.count_failed_file()
         logger.exception("Bug prediction failed for %s under source root %s", file_path, scan_root)
         return []
     return [problem] if problem else []

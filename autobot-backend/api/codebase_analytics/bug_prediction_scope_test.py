@@ -111,30 +111,28 @@ def test_a_per_file_error_is_logged_with_its_traceback_and_counted(tmp_path, cap
         def analyze_file(self, file_path):
             raise OSError("cannot read")
 
-    scope.begin_scan(a)
+    run = scope.begin_scan(a)
     with caplog.at_level(logging.WARNING, logger=scope.logger.name):
         assert scope.run_bug_prediction(str(tmp_path / "elsewhere.py"), a, _Raises) == []
         assert scope.run_bug_prediction(str(a / "m.py"), a, _Unreadable) == []
     assert any(r.exc_info and "not under the project root" in str(r.exc_info[1]) for r in caplog.records)
-    assert scope.failed_file_count(a) == 2
-    scope.begin_scan(a)
-    assert scope.failed_file_count(a) == 0
+    assert run.failed_files == 2
+    assert scope.begin_scan(a).failed_files == 0, "a new scan run starts at zero"
+    assert run.failed_files == 2, "and does not reset the run before it"
 
 
 @pytest.mark.parametrize("error", [AttributeError("no overall_risk"), TypeError("bad compare"), NameError("x")])
-def test_a_contract_error_propagates_and_is_not_counted(tmp_path, caplog, error):
+def test_a_contract_error_propagates_and_is_not_counted_as_a_file_failure(tmp_path, error):
     a = _repo(tmp_path / "a")
 
     class _Broken(_Predictor):
         def analyze_file(self, file_path):
             raise error
 
-    scope.begin_scan(a)
-    with caplog.at_level(logging.ERROR, logger=scope.logger.name):
-        with pytest.raises(type(error)):
-            scope.run_bug_prediction(str(a / "m.py"), a, _Broken)
-    assert any(r.exc_info for r in caplog.records)
-    assert scope.failed_file_count(a) == 0
+    run = scope.begin_scan(a)
+    with pytest.raises(type(error)):
+        scope.run_bug_prediction(str(a / "m.py"), a, _Broken)
+    assert run.failed_files == 0
 
 
 def test_the_cache_is_bounded(tmp_path, monkeypatch):

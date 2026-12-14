@@ -24,7 +24,7 @@ from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 from type_defs.common import Metadata
 
-from .bug_prediction_scope import run_bug_prediction
+from .bug_prediction_scope import CONTRACT_ERRORS, record_contract_error, run_bug_prediction
 from .problem_dedup import dedupe_same_location_problems
 
 logger = get_logger(__name__)
@@ -1002,7 +1002,13 @@ def _run_bug_prediction(file_path: str, scan_root: Path | None) -> List[Dict]:
     """Bug prediction from the scanned source's own repository (#22133)."""
     if not _analyzers_available:
         return []
-    return run_bug_prediction(file_path, scan_root, BugPredictor)
+    try:
+        return run_bug_prediction(file_path, scan_root, BugPredictor)
+    except CONTRACT_ERRORS:
+        # A bug in bug prediction, not in this file: keep the file's other results and report it in the scan stats.
+        if record_contract_error() in (None, 1):
+            logger.exception("Bug prediction is broken (contract error), first seen on %s", file_path)
+        return []
 
 
 def _run_code_intelligence_analyzers(file_path: str, scan_root: Path | None = None) -> List[Dict]:
