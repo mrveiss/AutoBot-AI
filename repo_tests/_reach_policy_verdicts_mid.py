@@ -202,6 +202,11 @@ MID: dict[str, tuple[str, str, str]] = {
         "Non-test modules under `autobot-backend/api`; the api package's tests grow at their own "
         "rate, so a share of all its `.py` files would drift with nothing wrong (#18316).",
     ),
+    "compose-file-secret-readers": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test .py/.sh service sources a compose *_FILE variable may be read from; drifts with the code.",
+    ),
     "compose-nodes-restated-default": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
