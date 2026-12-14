@@ -28,9 +28,9 @@ from typing import Any, Dict, List
 
 from langchain_core.runnables import RunnableConfig
 
+import chat_workflow.limits as limits
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
-from chat_workflow import limits
 from chat_workflow.approval_binding import approval_card, bind_decision, decision_fingerprints
 from chat_workflow.attachment_context import attachment_prompt, deliver_notices, without_block
 from chat_workflow.checkpointer_connection import describe_connection, describe_error, get_checkpointer_connection

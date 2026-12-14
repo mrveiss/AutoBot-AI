@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Collection
 
+import chat_workflow.limits as limits
+import chat_workflow.verifier_flag as verifier_flag
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import (
     CONVERSATION_TOOLS,
@@ -29,7 +31,6 @@ from autobot_shared.ai_lines import (
 )
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.tool_catalogue import tool_effect
-from chat_workflow import limits, verifier_flag
 from llc.agent_tools import LLC_TOOL_NAMES
 
 if TYPE_CHECKING:
