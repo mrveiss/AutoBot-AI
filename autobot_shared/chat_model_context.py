@@ -142,9 +142,10 @@ def chat_keep_alive_field(model: str | None, *, reuses_chat: bool = False) -> di
     Same gate as ``chat_context_options``: every caller of the chat model sends the same value, otherwise a call with
     its own idle timeout changes when the resident model is unloaded. Unset leaves the server's default in force.
     """
+    from autobot_shared.env_utils import blank_to_none
     from autobot_shared.ssot_config import config
 
-    value = config.llm.llm_keep_alive
+    value = blank_to_none(config.llm.llm_keep_alive)
     return {"keep_alive": value} if value and (reuses_chat or is_chat_model(model)) else {}
 
 

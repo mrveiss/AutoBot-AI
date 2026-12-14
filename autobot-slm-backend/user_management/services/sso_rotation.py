@@ -257,6 +257,8 @@ async def rotate_value(
         raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: {exc}") from exc
 
     entry = await slm_vault.get_entry(None, name)
+    if entry is None:  # a concurrent delete landed between the write and this read
+        raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: entry vanished")
     now_iso = utc_timestamp()
     await _update_provider_config(session, provider_id, {_rotated_at_key(field): now_iso})
     await _write_audit(

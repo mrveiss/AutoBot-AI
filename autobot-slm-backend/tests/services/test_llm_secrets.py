@@ -308,8 +308,11 @@ class TestDeleteProviderApiKey:
     @pytest.mark.asyncio
     async def test_a_vault_entry_and_an_inline_value_are_one_audited_delete(self, slm):
         await _store(slm, _NAME, "sk-gone")
-        await _llm_sec.delete_provider_api_key("openai", _provider("openai", "ENC[old]"), actor="admin-2")
+        stored = _provider("openai", "ENC[old]", api_key_ref=_NAME)
+        await _llm_sec.delete_provider_api_key("openai", stored, actor="admin-2")
         assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
+        assert slm.names() == [] and "api_key" not in stored and "api_key_ref" not in stored  # both copies are gone
+        assert slm.audit[-1].get("store") != "legacy"  # the vault delete wrote the entry, not the legacy path
 
     @pytest.mark.asyncio
     async def test_delete_removes_only_the_entry_the_stored_reference_names_never_one_found_by_name(self, slm):

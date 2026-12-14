@@ -40,6 +40,13 @@ _CONSUMERS = (
 # Where the scan does NOT look: a secret variable named here would be consumed without any playbook "reaching" it.
 _UNREACHED = ("inventory", "docs")
 _UNREACHED_FILES = ("ansible.cfg", "inventory.yml", "inventory-grafana-migration.ini")
+_AUTOLOADED_DIRS = frozenset({"group_vars", "host_vars"})  # Ansible loads these at any depth, with no include
+_AUTOLOADED_EXAMPLES = ("playbooks/group_vars/all.yml", "inventory/host_vars/n1.yml", "group_vars/all.yml")
+
+
+def _is_unreached(path: Path) -> bool:
+    """Whether Ansible can load *path* (relative to the tree) with no reference the scan would follow."""
+    return path.parts[0] in _UNREACHED or path.name in _UNREACHED_FILES or bool(_AUTOLOADED_DIRS & set(path.parts))
 
 
 @pytest.mark.parametrize("playbook", _NON_CONSUMERS + _CONSUMERS)
@@ -67,6 +74,16 @@ def test_the_secret_variable_names_live_only_where_a_playbook_scan_can_reach():
         if any(name in path.read_text(encoding="utf-8", errors="replace") for name in names):
             hits.append(path.relative_to(_ANSIBLE))
     assert hits, "no file names a deploy secret: the guard is measuring nothing"
-    unreached = [str(p) for p in hits if p.parts[0] in _UNREACHED or p.name in _UNREACHED_FILES]
+    unreached = [str(p) for p in hits if _is_unreached(p)]
     assert not unreached, f"deploy-secret variables in files no playbook scan reaches: {unreached}"
-    assert all(p.name.endswith(_MODULE._SCAN_SUFFIXES) for p in hits), hits
+    assert all(p.name.endswith(_MODULE._SCAN_AUTOLOADED_EXAMPLES) for p in hits), hits
+
+
+@pytest.mark.parametrize("relative", _AUTOLOADED_EXAMPLES)
+def test_a_playbook_local_group_or_host_vars_file_is_one_the_scan_cannot_reach(relative):
+    assert _is_unreached(Path(relative))
+
+
+@pytest.mark.parametrize("relative", ("roles/tts-worker/templates/tts.env.j2", "playbooks/deploy-backend-env.yml"))
+def test_a_file_a_playbook_reaches_by_reference_is_not_flagged_unreached(relative):
+    assert not _is_unreached(Path(relative))

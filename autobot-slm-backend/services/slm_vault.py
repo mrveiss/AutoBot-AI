@@ -46,6 +46,7 @@ from autobot_shared.logging_once import log_once
 from autobot_shared.secrets_envelope import (
     DecryptionError,
     SealedSecret,
+    UnsupportedFormatError,
     WrappedDek,
     derive_vault_key,
     load_root_key,
@@ -192,8 +193,10 @@ async def _scoped(db: AsyncSession | None) -> AsyncIterator[AsyncSession]:
         raise SlmVaultError("the SLM vault database operation failed") from exc
 
 
-async def _find(db: AsyncSession, name: str) -> SlmVaultSecret | None:
-    return (await db.execute(select(SlmVaultSecret).where(SlmVaultSecret.name == name))).scalar_one_or_none()
+async def _find(db: AsyncSession, name: str, *, lock: bool = False) -> SlmVaultSecret | None:
+    """The entry named *name*; *lock* holds the row against a concurrent write until the caller's commit."""
+    query = select(SlmVaultSecret).where(SlmVaultSecret.name == name)
+    return (await db.execute(query.with_for_update() if lock else query)).scalar_one_or_none()
 
 
 async def _list(db: AsyncSession) -> list[SlmVaultSecret]:
@@ -215,13 +218,17 @@ def _seal_into(row: SlmVaultSecret, value: str) -> None:
     row.wrapped_dek = wrap_dek(dek, _kek(), VAULT.to_str(), secret_id=row.secret_id).to_dict()
 
 
+#: What reading a stored envelope can raise: an authentication failure, an unsupported format version, bad fields.
+_MALFORMED_ENVELOPE = (DecryptionError, UnsupportedFormatError, KeyError, TypeError, ValueError)
+
+
 def _open(row: SlmVaultSecret) -> str:
     try:
         sealed = SealedSecret.from_dict(row.sealed_value)
         wrapped = WrappedDek.from_dict(row.wrapped_dek)
         return open_secret(sealed, wrapped, _kek(), secret_id=row.secret_id).decode("utf-8")
-    except DecryptionError as exc:
-        raise SlmVaultError("a vault entry cannot be opened (wrong key or tampered row)") from exc
+    except _MALFORMED_ENVELOPE as exc:
+        raise SlmVaultError("a vault entry cannot be opened (wrong key, malformed or tampered row)") from exc
 
 
 async def _audit(name: str, operation: str, actor: str, **details: str) -> None:
@@ -332,6 +339,8 @@ def _already_under(row: SlmVaultSecret, new_kek: bytes) -> bool:
         unwrap_dek(WrappedDek.from_dict(row.wrapped_dek), new_kek, secret_id=row.secret_id)
     except DecryptionError:
         return False
+    except _MALFORMED_ENVELOPE as exc:  # not a DEK that fails under the new key: the row itself is unreadable
+        raise SlmVaultError("a vault entry cannot be read (malformed row)") from exc
     return True
 
 
@@ -348,7 +357,7 @@ async def rewrap_secret(
     """
     new_kek = _new_kek(new_root_key_b64)
     async with _scoped(db) as session:
-        row = await _find(session, name)
+        row = await _find(session, name, lock=True)  # a concurrent rotation re-keys the row: wait, then read it
         if row is None:
             return False
         if _already_under(row, new_kek):
@@ -357,8 +366,8 @@ async def rewrap_secret(
             row.wrapped_dek = rewrap_dek(
                 WrappedDek.from_dict(row.wrapped_dek), _kek(), new_kek, secret_id=row.secret_id
             ).to_dict()
-        except DecryptionError as exc:
-            raise SlmVaultError("a vault entry cannot be re-wrapped (wrong key or tampered row)") from exc
+        except _MALFORMED_ENVELOPE as exc:
+            raise SlmVaultError("a vault entry cannot be re-wrapped (wrong key, malformed or tampered row)") from exc
         await session.flush()
         await _audit(name, OP_REWRAP, actor)
         return True

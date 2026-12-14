@@ -56,11 +56,17 @@ def _declared() -> set[str]:
 
 
 def _is_read(name: str, rel: str, text: str) -> bool:
-    """A real read: a word-bounded access in Python, or the variable/key used in an Ansible role or template."""
+    """A real read: a word-bounded access in Python, or the variable/key used in an Ansible role or template.
+
+    A comment is no read, and a YAML line that only assigns the name (``name: "10m"``) is a declaration, not a use.
+    """
     n = re.escape(name)
+    text = re.sub(r"\{#.*?#\}", "", text, flags=re.S)  # a Jinja comment
+    text = re.sub(r"(?m)(?:^|[ \t])#.*$", "", text)  # a Python / YAML comment, whole-line or trailing
     if rel.endswith(".py"):
         access = rf'\bmisc\.{n}\b|\[["\']{n}["\']\]|\.get\(\s*["\']{n}["\']|getattr\([^)]*["\']{n}["\']'
         return re.search(access, text) is not None
+    text = re.sub(rf"(?m)^[ \t]*(?:-[ \t]+)?{n}[ \t]*:.*$", "", text)  # a declaration of the variable
     return re.search(rf"(?<![\w.]){n}\b", text) is not None
 
 
@@ -78,6 +84,18 @@ def test_matcher_rejects_a_bare_substring():
     assert not _is_read("quantization_type", "a.py", "hnsw_quantization_type = 1; self.quantization_type")
     assert _is_read("quantization_type", "a.py", "config.misc.quantization_type")
     assert _is_read("llm_x", "a.py", 'row.get("llm_x")') and _is_read("llm_x", "r.yml", "v: {{ llm_x }}")
+
+
+def test_matcher_ignores_a_comment_and_a_declaration_but_keeps_an_executable_read():
+    """The contrast pair: each fixture below SHOULD trip the detector, its commented / declared twin should not."""
+    assert not _is_read("vllm_prefix_caching", "a.py", "# config.misc.vllm_prefix_caching")
+    assert not _is_read("vllm_prefix_caching", "a.py", "x = 1  # config.misc.vllm_prefix_caching")
+    assert _is_read("vllm_prefix_caching", "a.py", "x = config.misc.vllm_prefix_caching  # on")
+    assert not _is_read("llm_keep_alive", "r.yml", "# llm_keep_alive removed")
+    assert not _is_read("llm_keep_alive", "r.yml", 'llm_keep_alive: "10m"')
+    assert not _is_read("llm_keep_alive", "r.j2", "{# {{ llm_keep_alive }} #}")
+    assert _is_read("llm_keep_alive", "r.yml", 'OLLAMA_KEEP_ALIVE: "{{ llm_keep_alive }}"  # applied')
+    assert _is_read("llm_keep_alive", "r.yml", "when: llm_keep_alive is defined")
 
 
 def test_declared_set_is_not_empty():

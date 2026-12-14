@@ -90,7 +90,10 @@ async def _legacy_get(session: AsyncSession, key: str) -> str | None:
 
 
 async def _find_vault_entries_by_name(name: str) -> list[dict]:
-    """Every System vault entry named *name* (best-effort, never raises).
+    """Every System vault entry named *name*; ``VaultClientError`` when the listing cannot be read.
+
+    A failed listing is NOT an empty one: a caller that took it for "no copy" would serve a 404 for a
+    readable secret or report a delete as done while the copy stays (#22630).
 
     The vault namespace is FLAT and shared: `provider_key_vault` stores LLM
     provider credentials under plain names like ``OPENAI_API_KEY`` with
@@ -98,18 +101,14 @@ async def _find_vault_entries_by_name(name: str) -> list[dict]:
     entry is ours, so callers that write must check the type (#14759).
     """
 
-    try:
-        entries = await vault_client.vault_list()
-    except vault_client.VaultClientError:
-        return []
+    entries = await vault_client.vault_list()
     return [e for e in entries if e.get("name") == name]
 
 
 async def _find_vault_id_by_name(name: str, *, expected_type: str | None = None) -> uuid.UUID | None:
     """Id of the entry named *name*, optionally restricted to one secret type.
 
-    A malformed listing row is skipped rather than raised through: this is a
-    best-effort lookup and its callers document themselves as never raising.
+    A malformed listing row is skipped; an unreadable listing raises ``VaultClientError``.
     """
     for entry in await _find_vault_entries_by_name(name):
         if expected_type is not None and entry.get("type") != expected_type:
@@ -170,10 +169,10 @@ async def _fallback_vault_read(key: str) -> str | None:
     if not vault_client.is_configured():
         return None
 
-    vault_id = await _find_vault_id_by_name(key, expected_type=_SECRET_TYPE)
-    if vault_id is None:
-        return None
     try:
+        vault_id = await _find_vault_id_by_name(key, expected_type=_SECRET_TYPE)
+        if vault_id is None:
+            return None
         return await vault_client.vault_read(vault_id)
     except vault_client.VaultSecretNotFound:
         return None
@@ -199,7 +198,8 @@ async def delete_vault_copy(key: str) -> None:
 
     if not vault_client.is_configured():
         return
-    vault_id = await _find_vault_id_by_name(key, expected_type=_SECRET_TYPE)
+    # an SSO key's earlier copy carries the SSO type, not the system one (#22630)
+    vault_id = await _find_vault_id_by_name(key, expected_type=_vault_kind(key)[0])
     if vault_id is not None and await vault_client.delete_backend_copy(vault_id):
         logger.info("system-secrets-vault: deleted vault copy key=%s", key)
 
@@ -208,8 +208,10 @@ async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None 
     """Write a SLM-generated secret into the SLM vault (a service writer; never raises).
 
     For the secrets the SLM generates itself (``generated_system_secrets``, the API-key pepper), which
-    also keep their legacy row. An admin's write goes through ``api/secrets.py`` straight to the vault
-    and fails loudly; this one is best-effort because the legacy row it accompanies is still readable.
+    also keep their legacy row. Create-only: an entry already in the vault (an admin's update that landed between
+    the legacy commit and this call) is left as is and ``False`` returned. An admin's write goes through
+    ``api/secrets.py`` straight to the vault and fails loudly; this one is best-effort because the
+    legacy row it accompanies is still readable.
     The auth-bootstrap key and SSO provider fields are never written here.
     """
     if not is_migratable(key) or key.startswith(_SSO_KEY_PREFIX):
@@ -218,8 +220,15 @@ async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None 
         return False
     try:
         await slm_vault.set_secret(
-            None, key, plaintext, secret_type=_SECRET_TYPE, actor=actor or slm_vault.SERVICE_ACTOR
+            None,
+            key,
+            plaintext,
+            secret_type=_SECRET_TYPE,
+            actor=actor or slm_vault.SERVICE_ACTOR,
+            create_only=True,
         )
+    except slm_vault.SlmVaultEntryExists:
+        return False  # an administrator's value landed first; the generated one never replaces it
     except slm_vault.SlmVaultError as exc:
         logger.error("system-secrets-vault: write to the SLM vault failed key=%s: %s", key, type(exc).__name__)
         return False

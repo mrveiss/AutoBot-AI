@@ -269,15 +269,18 @@ class TestSsoSaveVaultRefusal:
         refused = vault.SlmVaultUnavailable("the SLM vault root key is not configured")
         service.create_provider = service.update_provider = AsyncMock(side_effect=refused)
         monkeypatch.setattr(module, "SSOService", MagicMock(return_value=service))
+        request, provider_id = MagicMock(name="request"), uuid.uuid4()
         call = (
-            module.create_provider(MagicMock(), None, {}, MagicMock())
+            module.create_provider(request, None, {}, MagicMock())
             if operation == "create_provider"
-            else module.update_provider(uuid.uuid4(), MagicMock(), None, {}, MagicMock())
+            else module.update_provider(provider_id, request, None, {}, MagicMock())
         )
 
         with pytest.raises(module.HTTPException) as caught:
             await call
 
+        expected = (request,) if operation == "create_provider" else (provider_id, request)
+        getattr(service, operation).assert_awaited_once_with(*expected)  # the route forwards exactly what it was sent
         assert caught.value.status_code == 503
         assert caught.value.detail == vault.ROOT_KEY_UNUSABLE_DETAIL and "root key" in caught.value.detail
 
@@ -294,7 +297,9 @@ class TestSsoSaveVaultRefusal:
         service.delete_provider = AsyncMock(side_effect=refused)
         monkeypatch.setattr(module, "SSOService", MagicMock(return_value=service))
 
+        provider_id = uuid.uuid4()
         with pytest.raises(module.HTTPException) as caught:
-            await module.delete_provider(uuid.uuid4(), {}, {}, MagicMock())
+            await module.delete_provider(provider_id, {}, {}, MagicMock())
 
+        service.delete_provider.assert_awaited_once_with(provider_id)
         assert caught.value.status_code == 503

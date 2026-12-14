@@ -39,7 +39,7 @@ from services.database import get_db
 from services.hf_token_validator import probe_hf_token
 from services.slm_approval_client import ApprovalRefused
 from services.slm_secret_migration import apply_migration, propose_migration
-from services.system_secrets_vault import SECRET_TYPE, delete_vault_copy, retrieve_secret
+from services.system_secrets_vault import IRREDUCIBLE_KEYS, SECRET_TYPE, delete_vault_copy, retrieve_secret
 from user_management.services.vault_client import VaultClientError
 
 logger = logging.getLogger(__name__)
@@ -148,23 +148,53 @@ async def create_secret(
     user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
 ) -> SecretResponse:
     """Create a new system secret in the SLM vault (admin only)."""
+    _refuse_bootstrap_key(data.key)
     if await _entry_for(db, data.key) is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Secret '{data.key}' already exists")
     warning = await _validate_if_hf_token(data.key, data.value)
-    await _store(db, data.key, data.value, _actor_of(user), data.category, data.description)
+    await _store(db, data.key, data.value, _actor_of(user), data.category, data.description, create_only=True)
     _drop_pepper_cache_for(data.key)
     logger.info("System secret created: %s [%s]", data.key, data.category)
     return _response(await _require_entry(db, data.key), warning=warning)
 
 
+def _refuse_bootstrap_key(key: str) -> None:
+    """The auth-bootstrap key is read from its legacy row only, so a vault-only write would never be served."""
+    if key in IRREDUCIBLE_KEYS:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Secret '{key}' is the auth-bootstrap credential; it is set in the SLM's configuration, not here",
+        )
+
+
 async def _store(
-    db: AsyncSession, key: str, value: str, actor: str, category: str | None, description: str | None
+    db: AsyncSession,
+    key: str,
+    value: str,
+    actor: str,
+    category: str | None,
+    description: str | None,
+    *,
+    create_only: bool = False,
 ) -> None:
-    """Write *value* to the SLM vault and commit; the vault is the only place a write lands (#22630)."""
+    """Write *value* to the SLM vault and commit; the vault is the only place a write lands (#22630).
+
+    *create_only* (a create) never replaces an entry a concurrent create wrote after the caller's check: 409.
+    """
     try:
         await slm_vault.set_secret(
-            db, key, value, secret_type=SECRET_TYPE, actor=actor, category=category, description=description
+            db,
+            key,
+            value,
+            secret_type=SECRET_TYPE,
+            actor=actor,
+            category=category,
+            description=description,
+            create_only=create_only,
         )
+    except slm_vault.SlmVaultEntryExists as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Secret '{key}' already exists") from exc
     except slm_vault.SlmVaultError as exc:
         await db.rollback()
         raise slm_vault.refusal_http(exc) from exc
@@ -290,6 +320,7 @@ async def update_secret(
     entry = await _require_entry(db, key)
     warning = None
     if data.value is not None:
+        _refuse_bootstrap_key(key)
         warning = await _validate_if_hf_token(key, data.value)
         description = entry.description if data.description is None else data.description
         await _store(db, key, data.value, _actor_of(user), data.category or entry.category, description)

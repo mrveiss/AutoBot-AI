@@ -68,3 +68,22 @@ async def test_the_named_user_is_found_by_id_or_username_and_an_unknown_one_has_
     assert await usage_principal.named_user_principal("ghost") == ("ghost", "")
     session.execute = AsyncMock(side_effect=RuntimeError("down"))
     assert await usage_principal.named_user_principal("bob") == ("bob", ""), "an unreadable table never raises"
+
+
+@pytest.mark.asyncio
+async def test_a_uuid_shaped_username_is_tried_as_a_username_after_the_id_lookup_finds_no_one(monkeypatch):
+    """The username validator permits 32 hex characters, which also parse as a UUID: the id miss falls to the name."""
+    org_id, uuid_like = "33333333-3333-4333-8333-333333333333", "0123456789abcdef0123456789abcdef"
+    miss, hit = MagicMock(first=lambda: None), MagicMock(first=lambda: MagicMock(id=OTHER_ID, org_id=org_id))
+    session = MagicMock(execute=AsyncMock(side_effect=[miss, hit]))
+    factory = MagicMock(
+        return_value=MagicMock(__aenter__=AsyncMock(return_value=session), __aexit__=AsyncMock(return_value=False))
+    )
+    monkeypatch.setattr(usage_principal, "get_async_session_factory", lambda: factory)
+
+    assert await usage_principal.named_user_principal(uuid_like) == (OTHER_ID, org_id)
+    assert session.execute.await_count == 2  # the id first, then the username
+
+    session.execute = AsyncMock(side_effect=[hit])
+    assert await usage_principal.named_user_principal(OTHER_ID) == (OTHER_ID, org_id)
+    assert session.execute.await_count == 1  # an id that matches wins without a second lookup

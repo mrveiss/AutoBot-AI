@@ -280,12 +280,14 @@ def test_a_write_the_vault_cannot_audit_is_a_503_and_never_a_silent_success(vaul
 
 def test_deleting_a_legacy_only_secret_is_audited_with_the_actor_and_the_legacy_store(vault_routes, monkeypatch):
     legacy = SimpleNamespace(id=7, category="system", description=None, created_at=None, updated_at=None)
-    monkeypatch.setattr(_secrets_mod, "_legacy_row", AsyncMock(return_value=legacy))
+    lookup = AsyncMock(return_value=legacy)
+    monkeypatch.setattr(_secrets_mod, "_legacy_row", lookup)
     db = FakeAsyncSession()
     db.delete = AsyncMock()
 
     _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
 
+    assert lookup.await_args_list and all(c.args == (db, _KEY) for c in lookup.await_args_list)
     db.delete.assert_awaited_once_with(legacy)
     assert [(e["resource"], e["actor"], e["operation"], e["store"]) for e in vault_routes.audit] == [
         (_KEY, "admin-1", "delete", "legacy")
@@ -295,11 +297,13 @@ def test_deleting_a_legacy_only_secret_is_audited_with_the_actor_and_the_legacy_
 def test_a_secret_in_both_stores_audits_one_delete_not_two(vault_routes, monkeypatch):
     db = FakeAsyncSession()
     _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
-    monkeypatch.setattr(_secrets_mod, "_legacy_row", AsyncMock(return_value=SimpleNamespace(id=7)))
+    lookup = AsyncMock(return_value=SimpleNamespace(id=7))
+    monkeypatch.setattr(_secrets_mod, "_legacy_row", lookup)
     db.delete = AsyncMock()
 
     _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
 
+    assert lookup.await_args_list and all(c.args == (db, _KEY) for c in lookup.await_args_list)
     assert [e["operation"] for e in vault_routes.audit] == ["set", "delete"]
 
 
@@ -389,10 +393,12 @@ def test_a_legacy_only_key_deleted_mid_request_is_a_404_not_a_500(vault_routes, 
     from fastapi import HTTPException
 
     legacy = SimpleNamespace(id=7, category="system", description=None, created_at=None, updated_at=None)
-    monkeypatch.setattr(_secrets_mod, "_legacy_row", AsyncMock(side_effect=[legacy, None]))
+    lookup = AsyncMock(side_effect=[legacy, None])
+    monkeypatch.setattr(_secrets_mod, "_legacy_row", lookup)
     db = FakeAsyncSession()
 
     with pytest.raises(HTTPException) as gone:
         _run(_secrets_mod.update_secret(_KEY, _secrets_mod.SecretUpdate(description="d"), db, _ADMIN))
 
+    assert [c.args for c in lookup.await_args_list][:2] == [(db, _KEY), (db, _KEY)]  # both lookups name the key
     assert gone.value.status_code == 404 and db.commits == 0

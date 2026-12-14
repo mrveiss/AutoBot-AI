@@ -85,7 +85,8 @@ async def store_provider_api_key(
         raise
     logger.info("slm-vault: stored LLM api_key for provider=%s", provider_name)  # the vault audits set vs rotate
 
-    sanitized = {k: v for k, v in provider_dict.items() if k not in (_SENSITIVE_FIELD, _VAULT_ID_KEY)}
+    # The earlier backend copy's id stays as cleanup metadata: a later delete of the provider removes that copy too.
+    sanitized = {k: v for k, v in provider_dict.items() if k != _SENSITIVE_FIELD}
     sanitized["api_key_ref"] = name
     return sanitized
 
@@ -171,7 +172,9 @@ async def delete_provider_legacy_copy(
 
     legacy_removed = bool(provider_dict.get(_SENSITIVE_FIELD))
     copy_id = vault_client.copy_id_or_none(provider_dict.get(_VAULT_ID_KEY), label=f"provider={provider_name}")
-    if copy_id and vault_client.is_configured():
+    if copy_id:
+        if not vault_client.is_configured():  # a recorded copy that cannot be reached must not be dropped silently
+            raise vault_client.VaultClientError("the earlier backend copy cannot be removed: no backend credentials")
         legacy_removed = await vault_client.delete_backend_copy(copy_id) or legacy_removed
     if legacy_removed and not vault_row_removed:  # only an earlier copy went: the vault wrote no entry
         who = actor or slm_vault.SERVICE_ACTOR
@@ -240,8 +243,8 @@ async def merge_provider_secret(
 
     No ``api_key`` submitted: the stored secret reference is carried forward unchanged -- the vault is
     not touched. A new key: sealed into the SLM vault, which rotates the entry of that name in place;
-    the references an earlier version stored are dropped. Raises :class:`MaskedKeySubmitted` for a
-    display mask. *db* is the request's session (see :func:`store_provider_api_key`).
+    the earlier backend copy's id is kept so a later delete can remove that copy. Raises
+    :class:`MaskedKeySubmitted` for a display mask. *db* is the request's session (see :func:`store_provider_api_key`).
     """
     merged = public_provider_view(incoming)
     prior = {k: v for k, v in (stored or {}).items() if k in _SECRET_REF_FIELDS}
@@ -250,4 +253,7 @@ async def merge_provider_secret(
         return {**merged, **prior}
     if _DISPLAY_MASK.fullmatch(new_key) or new_key in _REDACTED_VALUES:
         raise MaskedKeySubmitted(f"api_key for provider {provider_name!r} is a display mask; reload and re-enter it")
-    return await store_provider_api_key(provider_name, {**merged, _SENSITIVE_FIELD: new_key}, actor=actor, db=db)
+    earlier_copy = {k: v for k, v in prior.items() if k == _VAULT_ID_KEY}
+    return await store_provider_api_key(
+        provider_name, {**merged, **earlier_copy, _SENSITIVE_FIELD: new_key}, actor=actor, db=db
+    )

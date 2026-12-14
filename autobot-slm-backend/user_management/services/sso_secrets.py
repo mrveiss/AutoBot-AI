@@ -85,9 +85,11 @@ async def _legacy_retrieve(
 class SSOSecretsManager:
     """Manage SSO provider secrets in the SLM's own vault.
 
-    Constructed with the request's ``AsyncSession``. The primary store is the SLM vault: ``store_secrets``
-    writes every field through that session, so the fields and the provider row commit or roll back together
-    (the caller commits). Reads and deletes open their own short sessions.
+    Constructed with the request's ``AsyncSession`` (the users database). The primary store is the SLM vault, which
+    lives in the main SLM database: every vault read, write and delete opens its own short session there, committed
+    on exit. The two databases cannot share a transaction, so a save writes the vault entries FIRST and the caller
+    commits the provider row after; a provider commit that then fails leaves entries no provider references, which
+    the retry rotates in place (idempotent) and the provider delete removes.
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -117,7 +119,7 @@ class SSOSecretsManager:
         name = _vault_name(provider_id, field)
         try:
             await slm_vault.set_secret(
-                self._session,  # the request's session: every field of a save commits or rolls back together
+                None,  # the vault's own session: the request's one is the users database, with no vault table
                 name,
                 value,
                 secret_type=_SECRET_TYPE,
@@ -186,8 +188,10 @@ class SSOSecretsManager:
 
         A field whose only copy was an earlier one (no vault entry) is audited as a legacy delete.
         """
-        in_vault = await self._delete_slm_entries(provider_id, actor)
+        # The earlier copies go FIRST: a refusal there (503 upstream, provider kept) must leave the current SLM
+        # entries in place, else the next read would serve the superseded copy. Each SLM delete commits at once.
         earlier = await self._delete_backend_copies(provider_id) | await self._delete_legacy(provider_id)
+        in_vault = await self._delete_slm_entries(provider_id, actor)
         for field in sorted(earlier - in_vault):
             await slm_vault.record_legacy_delete(_vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR)
 

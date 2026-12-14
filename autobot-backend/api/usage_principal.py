@@ -21,12 +21,17 @@ from user_management.models import User
 logger = get_logger(__name__)
 
 
-def _named(user_id: str):
-    """The row filter for a user an admin named: by id when it is one, else by username."""
+def _candidates(user_id: str) -> list:
+    """The row filters for a user an admin named, in precedence order: the id when it parses as one, then the username.
+
+    A permitted username can itself parse as a UUID, so the username is tried after an id that matches no one.
+    """
+    filters = [User.username == user_id]
     try:
-        return User.id == uuid.UUID(user_id)
+        filters.insert(0, User.id == uuid.UUID(user_id))
     except ValueError:
-        return User.username == user_id
+        pass
+    return filters
 
 
 async def named_user_principal(user_id: str) -> tuple[str, str]:
@@ -38,7 +43,11 @@ async def named_user_principal(user_id: str) -> tuple[str, str]:
     """
     try:
         async with get_async_session_factory()() as session:
-            row = (await session.execute(select(User.id, User.org_id).where(_named(user_id)))).first()
+            row = None
+            for match in _candidates(user_id):
+                row = (await session.execute(select(User.id, User.org_id).where(match))).first()
+                if row is not None:
+                    break
     except Exception as exc:  # noqa: BLE001 -- an unreadable user table must not lose the usage record
         logger.warning("usage: the named user's organisation could not be read: %s", type(exc).__name__)
         return user_id, ""

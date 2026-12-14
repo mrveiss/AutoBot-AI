@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from autobot_shared.env_utils import truthy
+from autobot_shared.env_utils import blank_to_none, truthy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 
@@ -31,15 +31,18 @@ def prefix_caching_enabled(provider_config: Dict[str, Any]) -> bool:
     """``enable_prefix_caching``: the provider config entry, else ``AUTOBOT_VLLM_PREFIX_CACHING`` (default on)."""
     if "enable_prefix_caching" in provider_config:
         return _flag(provider_config["enable_prefix_caching"])
-    return _flag(config.misc.vllm_prefix_caching)
+    return _flag(blank_to_none(config.misc.vllm_prefix_caching) or True)
 
 
 def _num_tokens(tokens: Any) -> int:
     """The drafted-token count; a non-digit value falls back to the default, loudly."""
-    if str(tokens).strip().isdigit():
-        return int(tokens)
-    if str(tokens).strip():
-        logger.warning("speculation_num_tokens %r is not a number; using %d", tokens, DEFAULT_SPECULATION_NUM_TOKENS)
+    text = str(tokens).strip()
+    if text.isascii() and text.isdigit() and int(text) > 0:
+        return int(text)
+    if text:
+        logger.warning(
+            "speculation_num_tokens %r is not a positive number; using %d", tokens, DEFAULT_SPECULATION_NUM_TOKENS
+        )
     return DEFAULT_SPECULATION_NUM_TOKENS
 
 
@@ -54,7 +57,7 @@ def speculative_config(provider_config: Dict[str, Any]) -> Dict[str, Any] | None
         return None
     tokens = provider_config.get("speculation_num_tokens") or misc.speculation_num_tokens
     num_tokens = _num_tokens(tokens)
-    draft = provider_config.get("speculation_draft_model", misc.speculation_draft_model)
+    draft = blank_to_none(provider_config.get("speculation_draft_model", misc.speculation_draft_model))
     if draft:
         return {"model": draft, "num_speculative_tokens": num_tokens}
     if _flag(provider_config.get("speculation_use_ngram", misc.speculation_use_ngram)):

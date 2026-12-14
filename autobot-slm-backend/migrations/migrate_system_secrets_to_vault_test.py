@@ -49,6 +49,7 @@ _SWAP_KEYS = (
 )
 
 APPROVAL = uuid.uuid4()
+_TYPE = "system-secret"  # pragma: allowlist secret -- the type label of a system entry
 SSO_KEY = f"sso:provider:{uuid.uuid4()}:client_secret"
 SEEDED = {
     "hf_token": "real-hf-token",  # pragma: allowlist secret
@@ -158,6 +159,15 @@ def migration_env(monkeypatch, tmp_path):
             sys.modules[name] = mod
 
 
+def _assert_claimed_and_reported(env, outcome: str) -> None:
+    """The claim and the outcome carry the migrate action, the approval and the WHOLE approved batch's subject."""
+    claim_subject = {"node_id": batch_id(ELIGIBLE), "keys": ELIGIBLE}
+    env.client.claim_at_queue.assert_awaited_once_with("slm_secret_vault_migrate", APPROVAL, claim_subject)
+    env.client.report.assert_awaited_once_with(
+        "slm_secret_vault_migrate", APPROVAL, {"node_id": batch_id(ELIGIBLE)}, True, outcome
+    )
+
+
 class TestMigrateSystemSecretsToVault:
     def test_the_proposal_names_every_eligible_key_and_never_a_value(self, migration_env):
         env = migration_env
@@ -180,7 +190,17 @@ class TestMigrateSystemSecretsToVault:
             assert asyncio.run(env.vault.module.get_secret(None, key)) == SEEDED[key]
         assert sorted((e["resource"], e["operation"]) for e in env.vault.audit) == [(k, "migrate") for k in ELIGIBLE]
         assert not any(value in repr(env.vault.audit) for value in SEEDED.values())
-        env.client.claim_at_queue.assert_awaited_once()
+        _assert_claimed_and_reported(env, f"copied {len(ELIGIBLE)}, skipped 0")
+
+    def test_a_partly_migrated_batch_still_claims_every_approved_key(self, migration_env):
+        env = migration_env
+        earlier = "earlier-value"  # pragma: allowlist secret
+        asyncio.run(env.vault.module.set_secret(None, ELIGIBLE[0], earlier, secret_type=_TYPE))
+
+        result = env.mig.migrate(env.db_url, approval_id=APPROVAL)
+
+        assert result["copied"] == ELIGIBLE[1:] and result["skipped"] == [ELIGIBLE[0]]
+        _assert_claimed_and_reported(env, f"copied {len(ELIGIBLE) - 1}, skipped 0")
 
     def test_the_legacy_rows_are_kept(self, migration_env):
         env = migration_env

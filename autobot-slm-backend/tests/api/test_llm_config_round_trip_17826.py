@@ -417,6 +417,22 @@ def test_an_unrelated_keyless_provider_alongside_a_removal_is_refused_with_the_p
     assert slm.names() == sorted([_REF_NAME, _GONE_REF]) and db.commits == 0
 
 
+def _two_dropped_providers() -> tuple[list[dict], list[str]]:
+    """The stored list: one kept provider and two with a vault ref and a backend copy; the refs in order."""
+    stored: list[dict] = [{"name": "openai", "enabled": True}]
+    for name in ("one", "two"):
+        ref = f"llm:provider:{name}:api_key"  # pragma: allowlist secret
+        stored.append({"name": name, "api_key_ref": ref, "api_key_vault_id": str(uuid.uuid4())})
+    return stored, [p["api_key_ref"] for p in stored[1:]]
+
+
+def _assert_vault_deletes(vault_delete: AsyncMock, refs: list[str]) -> None:
+    """Phase 1 deleted each dropped provider's own vault row, in order, in one session as one actor."""
+    assert [c.args[1] for c in vault_delete.await_args_list] == refs
+    assert len({id(c.args[0]) for c in vault_delete.await_args_list}) == 1
+    assert len({c.kwargs["actor"] for c in vault_delete.await_args_list}) == 1
+
+
 def test_a_failed_vault_delete_for_the_second_dropped_provider_calls_no_backend_delete(
     client_for, slm, vault, monkeypatch
 ):
@@ -424,16 +440,15 @@ def test_a_failed_vault_delete_for_the_second_dropped_provider_calls_no_backend_
     backend = AsyncMock(return_value=True)
     monkeypatch.setattr(uvc, "delete_backend_copy", backend, raising=False)
     fail = slm.module.SlmVaultError("down")
-    monkeypatch.setattr(slm.module, "delete_secret", AsyncMock(side_effect=[True, fail]))
-    stored = [{"name": "openai", "enabled": True}]
-    for name in ("one", "two"):
-        ref = f"llm:provider:{name}:api_key"  # pragma: allowlist secret
-        stored.append({"name": name, "api_key_ref": ref, "api_key_vault_id": str(uuid.uuid4())})
+    vault_delete = AsyncMock(side_effect=[True, fail])
+    monkeypatch.setattr(slm.module, "delete_secret", vault_delete)
+    stored, refs = _two_dropped_providers()
     db = _Db({"llm_providers": json.dumps(stored)})
 
     put = _put_providers(client_for(db), [{"name": "openai", "enabled": True}])
 
     assert put.status_code == 503, put.text
+    _assert_vault_deletes(vault_delete, refs)
     backend.assert_not_called()
     assert (db.rollbacks, db.commits) == (1, 0)
 
@@ -442,17 +457,20 @@ def test_a_phase_two_backend_failure_on_a_later_provider_is_a_503_and_rolls_back
     uvc = client_for.vault_client
     backend = AsyncMock(side_effect=[True, uvc.VaultClientError("down")])
     monkeypatch.setattr(uvc, "delete_backend_copy", backend, raising=False)
-    monkeypatch.setattr(slm.module, "delete_secret", AsyncMock(side_effect=[True, True]))
-    stored = [{"name": "openai", "enabled": True}]
-    for name in ("one", "two"):
-        ref = f"llm:provider:{name}:api_key"  # pragma: allowlist secret
-        stored.append({"name": name, "api_key_ref": ref, "api_key_vault_id": str(uuid.uuid4())})
+    vault_delete = AsyncMock(side_effect=[True, True])
+    monkeypatch.setattr(slm.module, "delete_secret", vault_delete)
+    stored, refs = _two_dropped_providers()
     db = _Db({"llm_providers": json.dumps(stored)})
 
     put = _put_providers(client_for(db), [{"name": "openai", "enabled": True}])
 
     assert put.status_code == 503, put.text
     assert put.json()["detail"] == slm.module.EARLIER_COPY_DETAIL
+    _assert_vault_deletes(vault_delete, refs)
+    assert [c.args for c in backend.await_args_list] == [
+        (uuid.UUID(stored[1]["api_key_vault_id"]),),
+        (uuid.UUID(stored[2]["api_key_vault_id"]),),
+    ]
     assert backend.await_count == 2 and (db.rollbacks, db.commits) == (1, 0)
 
 
