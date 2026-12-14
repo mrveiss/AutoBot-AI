@@ -12,7 +12,6 @@ step runs after a step timeout) and the plugin's behaviour, with a contrast pair
 from __future__ import annotations
 
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -30,49 +29,143 @@ _TIMEOUT = "PYTEST_TEST_TIMEOUT_S"
 _FAULTHANDLER = "PYTEST_FAULTHANDLER_TIMEOUT_S"
 
 
+_HANDLERS = ("${{ !cancelled() }}", "${{ always() }}")
+
+
 def _job() -> dict:
     return yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"]["python-shard"]
 
 
-def _pytest_steps() -> list[tuple[int, dict, list[str]]]:
-    """(index, step, argv) for each step running a pytest command."""
+def _pytest_steps(job: dict) -> list[tuple[int, dict, list[str]]]:
+    """(index, step, argv) for each step of a job running a pytest command."""
     found = []
-    for index, step in enumerate(_job()["steps"]):
+    for index, step in enumerate(job["steps"]):
         for line in step.get("run", "").replace("\\\n", " ").splitlines():
             if _PYTEST_COMMAND.match(line.strip()):
                 found.append((index, step, shlex.split(line.strip())))
     return found
 
 
+def _plugin_violations(job: dict) -> list[str]:
+    bad = []
+    for _index, step, argv in _pytest_steps(job):
+        loaded = [b for a, b in zip(argv, argv[1:]) if a == "-p"]
+        if _PLUGIN not in loaded:
+            bad.append(f"{step['name']!r} does not load -p {_PLUGIN}")
+        if 'export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/' not in step["run"]:
+            bad.append(f"{step['name']!r} does not export PYTEST_INFLIGHT_DIR")
+    return bad
+
+
+def _timeout_violations(job: dict) -> list[str]:
+    bad = []
+    fault, limit = float(job["env"][_FAULTHANDLER]), float(job["env"][_TIMEOUT])
+    if fault >= limit:
+        bad.append("the timeout is not above faulthandler, so the dump would not fire first")
+    for _index, step, _argv in _pytest_steps(job):
+        if limit > float(step["timeout-minutes"]) * 60 / 2:
+            bad.append(f"{step['name']!r}: one hung test would spend over half the step timeout")
+    bad += [f"step {s.get('name')!r} shadows {_TIMEOUT}" for s in job["steps"] if _TIMEOUT in s.get("env", {})]
+    return bad
+
+
+def _report_violations(job: dict) -> list[str]:
+    steps = job["steps"]
+    report = [i for i, s in enumerate(steps) if "pytest_inflight_report.sh" in s.get("run", "")]
+    if len(report) != 1:
+        return [f"expected exactly one in-flight report step, found {len(report)}"]
+    bad = []
+    if report[0] < max(i for i, _s, _a in _pytest_steps(job)):
+        bad.append("the report step runs before a pytest step")
+    if steps[report[0]].get("if") not in _HANDLERS:
+        bad.append("the report step does not run after a step timeout")
+    if '"$RUNNER_TEMP/pytest-inflight"' not in steps[report[0]]["run"]:
+        bad.append("the report step reads a different directory")
+    return bad
+
+
 def test_the_sweep_finds_both_invocations():
-    assert len(_pytest_steps()) == 2, "FIX THE SWEEP: expected the backend and slm-backend pytest steps"
+    assert len(_pytest_steps(_job())) == 2, "FIX THE SWEEP: expected the backend and slm-backend pytest steps"
 
 
 def test_both_invocations_load_the_plugin():
-    for _index, step, argv in _pytest_steps():
-        loaded = [b for a, b in zip(argv, argv[1:]) if a == "-p"]
-        assert _PLUGIN in loaded, f"{step['name']!r} does not load -p {_PLUGIN}: {loaded}"
-        assert 'export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/' in step["run"], step["name"]
+    assert _plugin_violations(_job()) == []
 
 
 def test_the_timeout_sits_between_faulthandler_and_the_step_timeout():
-    env = _job()["env"]
-    fault, limit = float(env[_FAULTHANDLER]), float(env[_TIMEOUT])
-    assert fault < limit, "the faulthandler dump must fire before the test is failed"
-    for _index, step, _argv in _pytest_steps():
-        step_s = float(step["timeout-minutes"]) * 60
-        assert limit <= step_s / 2, f"{step['name']!r}: one hung test would spend over half the step timeout"
-    for step in _job()["steps"]:
-        assert _TIMEOUT not in step.get("env", {}), f"step {step.get('name')!r} shadows {_TIMEOUT}"
+    assert _timeout_violations(_job()) == []
 
 
 def test_the_report_step_runs_after_both_pytest_steps_and_after_a_timeout():
-    steps = _job()["steps"]
-    report = [i for i, s in enumerate(steps) if "pytest_inflight_report.sh" in s.get("run", "")]
-    assert len(report) == 1, "expected exactly one in-flight report step"
-    assert report[0] > max(i for i, _s, _a in _pytest_steps())
-    assert steps[report[0]]["if"] in ("${{ !cancelled() }}", "${{ always() }}")
-    assert '"$RUNNER_TEMP/pytest-inflight"' in steps[report[0]]["run"]
+    assert _report_violations(_job()) == []
+
+
+def _pytest_step(name: str, plugin: bool = True) -> dict:
+    flags = f"-p repo_tests.stable_shard {'-p ' + _PLUGIN if plugin else ''}"
+    run = f'export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/{name}"\npython -m pytest x {flags} -q\n'
+    return {"name": name, "timeout-minutes": 35, "run": run}
+
+
+_REPORT_STEP = {
+    "name": "report",
+    "if": "${{ !cancelled() }}",
+    "run": 'bash scripts/ci/pytest_inflight_report.sh "$RUNNER_TEMP/pytest-inflight"',
+}
+
+
+def _fixture_job(**changes) -> dict:
+    job = {
+        "env": {_FAULTHANDLER: 600, _TIMEOUT: 720},
+        "steps": [_pytest_step("backend"), _pytest_step("slm"), dict(_REPORT_STEP)],
+    }
+    job.update(changes)
+    return job
+
+
+def _all_violations(job: dict) -> list[str]:
+    return _plugin_violations(job) + _timeout_violations(job) + _report_violations(job)
+
+
+def test_valid_wiring_trips_no_detector():
+    assert _all_violations(_fixture_job()) == []
+
+
+def test_a_missing_plugin_flag_trips_the_plugin_detector():
+    job = _fixture_job(steps=[_pytest_step("backend", plugin=False), _pytest_step("slm"), dict(_REPORT_STEP)])
+    assert [v for v in _plugin_violations(job) if "backend" in v and "-p" in v]
+
+
+def test_a_timeout_at_or_below_faulthandler_trips_the_ordering_detector():
+    for limit in (600, 500):
+        job = _fixture_job(env={_FAULTHANDLER: 600, _TIMEOUT: limit})
+        assert any("faulthandler" in v for v in _timeout_violations(job)), limit
+
+
+def test_a_timeout_over_half_the_step_timeout_trips_the_budget_detector():
+    job = _fixture_job(env={_FAULTHANDLER: 600, _TIMEOUT: 1100})
+    assert any("half the step timeout" in v for v in _timeout_violations(job))
+
+
+def test_a_step_that_shadows_the_timeout_trips_the_shadow_detector():
+    steps = [dict(_pytest_step("backend"), env={_TIMEOUT: 5}), _pytest_step("slm"), dict(_REPORT_STEP)]
+    assert any("shadows" in v for v in _timeout_violations(_fixture_job(steps=steps)))
+
+
+def test_a_report_step_before_a_pytest_step_trips_the_order_detector():
+    steps = [_pytest_step("backend"), dict(_REPORT_STEP), _pytest_step("slm")]
+    assert any("before a pytest step" in v for v in _report_violations(_fixture_job(steps=steps)))
+
+
+def test_a_report_step_with_the_wrong_if_trips_the_condition_detector():
+    for condition in ("${{ success() }}", None):
+        report = {**_REPORT_STEP, "if": condition}
+        job = _fixture_job(steps=[_pytest_step("backend"), _pytest_step("slm"), report])
+        assert any("step timeout" in v for v in _report_violations(job)), condition
+
+
+def test_no_report_step_trips_the_presence_detector():
+    job = _fixture_job(steps=[_pytest_step("backend"), _pytest_step("slm")])
+    assert any("exactly one" in v for v in _report_violations(job))
 
 
 #: the CI step's own settings must never leak into the inner run
@@ -133,10 +226,21 @@ def test_a_hung_test_fails_by_name_and_the_others_still_report(tmp_path):
     assert "hread 0x" in dump, "the dump holds the thread stacks"
 
 
+def test_an_over_bound_timeout_leaves_the_plugin_off(tmp_path):
+    done = _run_inner(tmp_path, _SLEEPY, {_TIMEOUT: "1e100"})
+    assert "1 passed" in done.stdout, done.stdout + done.stderr
+
+
+def test_an_over_bound_followup_does_not_break_the_run(tmp_path):
+    done = _run_inner(tmp_path, _INNER_HANG, {_TIMEOUT: "1", "PYTEST_TEST_TIMEOUT_FOLLOWUP_S": "1e100"})
+    assert "1 failed" in done.stdout and "OverflowError" not in done.stdout + done.stderr, done.stdout + done.stderr
+
+
 def _leftovers(path) -> list[str]:
     return sorted(p.name for p in path.iterdir() if p.name not in ("test_inner.py", "__pycache__"))
 
 
+_INNER_HANG = "import time\n\ndef test_hangs():\n    time.sleep(60)\n"
 _SLEEPY = "import time\n\ndef test_slow_but_fine():\n    time.sleep(2)\n"
 
 

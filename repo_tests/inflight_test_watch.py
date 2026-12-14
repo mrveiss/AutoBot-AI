@@ -39,13 +39,18 @@ TIMEOUT_ENV = "PYTEST_TEST_TIMEOUT_S"
 _MAX_TASKS = 200
 
 
+#: One day. `signal.setitimer` raises OverflowError on a huge value (1e100), which would fail every item's setup;
+#: a day is far above any CI step timeout, so a larger setting is a mistake and falls back like a malformed one.
+MAX_SECONDS = 86400.0
+
+
 def _env_seconds(name: str, default: float) -> float:
-    """A malformed or non-finite value falls back to the default: it must never abort the shard."""
+    """A malformed, non-finite or over-bound value falls back to the default: it must never abort the shard."""
     try:
         value = float(os.environ.get(name, default))
     except ValueError:
         return default
-    return max(0.0, value) if math.isfinite(value) else default
+    return max(0.0, value) if math.isfinite(value) and value <= MAX_SECONDS else default
 
 
 #: seconds the follow-up timer waits after the failure is raised, for a teardown that hangs as well
