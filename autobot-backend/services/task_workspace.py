@@ -30,7 +30,6 @@ from typing import Any, Iterator, Optional
 from autobot_shared.after_commit import defer_until_commit
 from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.time_utils import utc_timestamp
 from services.task_workspace_common import validate_task_id
 
@@ -220,31 +219,20 @@ def release_workspace(
     # keep_on_failure is True the directory can still be evicted later.
     (workspace_dir / _ACTIVE_LOCK_FILENAME).unlink(missing_ok=True)
     try:
-        subprocess.run(  # nosec B603 B607  # fixed git argv; workspace_dir is a validated Path object
-            ["git", "worktree", "remove", "--force", str(workspace_dir)],
+        # #15246/#16218: run_git scrubs every GIT_* variable -- an inherited GIT_DIR overrides cwd
+        # and would act on the WRONG repository (worktree removal AND the branch -D below it).
+        run_git(
+            ["worktree", "remove", "--force", str(workspace_dir)],
             cwd=str(root),
             check=True,
-            capture_output=True,
-            text=True,
-            # #15246: an inherited GIT_DIR (a caller invoked from inside a git
-            # hook, or a test with one ambient from the pre-push hook running
-            # this suite) overrides cwd, so this can silently act on the WRONG
-            # repository -- worktree removal AND the branch -D below it.
-            env=scrubbed_git_env(),
         )
         # Best-effort branch deletion — ignore failures (e.g. branch pushed / not
         # found). Cleanup/eviction passes force_branch=False → ``-d`` keeps a
         # branch with unmerged commits rather than force-dropping it (GH#11059).
-        subprocess.run(  # nosec B603 B607  # fixed git argv; branch name constructed from task_id
-            ["git", "branch", "-D" if force_branch else "-d", branch],
-            cwd=str(root),
-            check=False,
-            capture_output=True,
-            env=scrubbed_git_env(),  # #15246: see the worktree-remove call above
-        )
+        run_git(["branch", "-D" if force_branch else "-d", branch], cwd=str(root))
         logger.info("Released workspace for task=%s", task_id)
-    except subprocess.CalledProcessError as exc:
-        msg = f"Failed to remove worktree for task={task_id}: {exc.stderr}"
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        msg = f"Failed to remove worktree for task={task_id}: {exc.stderr or exc}"
         if keep_on_failure:
             logger.warning(msg)
         else:
@@ -410,32 +398,20 @@ def _fetched_base_ref(root: Path) -> str | None:
 def _git_add_worktree(root: Path, workspace_dir: Path, branch: str) -> None:
     """Run git worktree add, handling pre-existing branch/directory gracefully."""
     base_ref = _fetched_base_ref(root)
-    add_argv = ["git", "worktree", "add", "-b", branch, str(workspace_dir)]
+    add_argv = ["worktree", "add", "-b", branch, str(workspace_dir)]
     if base_ref is not None:
         add_argv.append(base_ref)
     try:
-        subprocess.run(  # nosec B603 B607  # fixed git argv; branch and workspace_dir are validated Path/str values
-            add_argv,
-            cwd=str(root),
-            check=True,
-            capture_output=True,
-            text=True,
-            # #15246: see _git_add_worktree's sibling call below and release_workspace()'s
-            # worktree-remove above -- an inherited GIT_DIR overrides cwd here too.
-            env=scrubbed_git_env(),
-        )
+        run_git(add_argv, cwd=str(root), check=True)
     except subprocess.CalledProcessError as exc:
         stderr = exc.stderr or ""
         # Branch already exists from a previous partial allocation — reuse it
         if "already exists" in stderr:
             try:
-                subprocess.run(  # nosec B603 B607  # fixed git argv; branch and workspace_dir are validated Path/str
-                    ["git", "worktree", "add", str(workspace_dir), branch],
+                run_git(
+                    ["worktree", "add", str(workspace_dir), branch],
                     cwd=str(root),
                     check=True,
-                    capture_output=True,
-                    text=True,
-                    env=scrubbed_git_env(),  # #15246: see the first worktree-add call above
                 )
             except subprocess.CalledProcessError as exc2:
                 stderr2 = exc2.stderr or ""

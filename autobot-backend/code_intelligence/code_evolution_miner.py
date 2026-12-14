@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from autobot_shared.env_utils import env_int
+from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import strict_git_env
 from code_intelligence.anti_pattern_detector import AntiPatternDetector
@@ -147,20 +148,15 @@ def _run_git(repo_path: str, *args: str) -> str:
     failure too.
     """
     try:
-        completed = subprocess.run(  # nosec B603 B607  # fixed argv, shell=False, no user-supplied option
+        completed = run_git(
             # -c core.quotepath=false: without it git C-quotes any non-ASCII path
             # ("lat\\303\\253le.py"), so the key depends on the reader's git config
             # and can never match a filesystem-derived path. errors="replace"
             # because a path byte that is not valid UTF-8 must not raise a
             # ValueError that the except clause below does not even catch.
-            ["git", "-c", "core.quotepath=false", "-C", repo_path, *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
+            ["-c", "core.quotepath=false", "-C", repo_path, *args],
             errors="replace",
             timeout=_GIT_TIMEOUT_SECONDS,
-            check=False,
-            env=git_env(),
         )
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         logger.warning("git %s failed in %s: %s", args, repo_path, exc)
