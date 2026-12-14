@@ -1767,6 +1767,14 @@
         "overview": "Overview",
         "ariaLabel": "Project analytics"
       },
+      "rebuildGraph": {
+        "action": "Rebuild code graph",
+        "running": "Rebuilding code graph…",
+        "done": "Code graph rebuilt.",
+        "failed": "The code graph rebuild failed.",
+        "startFailed": "Could not start the code graph rebuild. Please try again.",
+        "statusLost": "Lost track of the rebuild: its status could not be read. Check again in a moment."
+      },
       "impact": {
         "title": "Impact Analysis",
         "hint": "What transitively calls a node — use it before changing or removing one.",
@@ -1775,7 +1783,7 @@
         "analyze": "Analyze",
         "analyzing": "Analyzing…",
         "notIndexedTitle": "Code graph not built",
-        "notIndexedBody": "Run an index for this source before analysing impact.",
+        "notIndexedBody": "Use Rebuild code graph for this source before analysing impact.",
         "partialTitle": "Partial result — this is a lower bound",
         "partialDepth": "The walk stopped at depth {depth} with {frontier} node(s) still unexpanded. There may be more callers than shown.",
         "partialUnresolved": "{count} edge(s) could not be resolved, so some callers may be missing.",

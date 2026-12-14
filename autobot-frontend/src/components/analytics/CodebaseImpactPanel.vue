@@ -10,6 +10,9 @@
     </h3>
     <p class="section-hint">{{ $t('analytics.codebase.impact.hint') }}</p>
 
+    <!-- #21366: the code graph this panel reads has one trigger; it is here, beside the answer that needs it. -->
+    <CodeGraphRebuild :with-source-id="withSourceId" />
+
     <form class="impact-form" @submit.prevent="run">
       <input
         v-model="nodeId"
@@ -116,6 +119,7 @@
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import CodeGraphRebuild from '@/components/analytics/CodeGraphRebuild.vue'
 import { ref } from 'vue'
 import { useImpactAnalysis } from '@/composables/analytics/useImpactAnalysis'
 

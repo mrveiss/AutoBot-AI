@@ -42,8 +42,9 @@ SOURCE_SCOPE = "source"
 RESOLVE_MAX_CANDIDATES = 50
 
 _NOT_BUILT = "The code graph collection is not available — run an index first."  # missing; reading never creates it
-#: The route that builds the graph. Kept as its own quoted path so the unconnected-code gate (#20512)
-#: sees this module as the caller it is -- the hint below is the only thing that sends a user to it.
+#: The route that builds the graph, named only so the hint below can tell an operator where to go. It is a
+#: mention, not a call site, and the unconnected-code gate does not count it as one (#21366): the route's
+#: caller is the "Rebuild code graph" action (`CodeGraphRebuild.vue`).
 _INDEX_CODE_PATH = "/api/knowledge_base/index/code"
 _EMPTY = f"The code graph has no records for this source — index the source (POST {_INDEX_CODE_PATH}) and retry."
 
