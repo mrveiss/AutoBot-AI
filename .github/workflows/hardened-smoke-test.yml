@@ -168,6 +168,14 @@ jobs:
             logs
           exit 1
 
+      - name: Backend and SLM share one JWT secret (#19368)
+        # Runtime proof for the cross-service secret: runs the backend's own service-token functions inside
+        # the backend container against the live SLM. The generated AUTOBOT_JWT_SECRET differs from
+        # secrets/slm_jwt_secret.txt, so a pass also shows the mounted file beats the env. No value is printed.
+        run: |
+          docker compose --env-file docker/.env.docker exec -T autobot-backend \
+            python3 - < .github/smoke/slm_service_jwt_probe.py
+
       - name: Verify hardened constraints are active
         shell: bash
         run: |

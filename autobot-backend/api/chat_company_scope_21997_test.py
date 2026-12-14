@@ -185,10 +185,11 @@ class TestCreationStampsTheActiveCompany:
     """AC1."""
 
     @pytest.mark.asyncio
-    async def test_stamps_the_active_company(self):
+    async def test_the_active_company_alone_never_stamps_a_chat(self):
+        # #23167: a /chat chat is personal; only a client that names a company (the CEO chat) tags one.
         with patch.object(session_company, "may_act_in_company", new=AsyncMock(return_value=True)):
             stamped = await session_company.creation_company_metadata(_request(CO_A), {}, dict(_USER))
-        assert stamped == {"company_id": CO_A}
+        assert stamped == {}
 
     @pytest.mark.asyncio
     async def test_no_active_company_is_created_unassigned_not_refused(self):

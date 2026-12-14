@@ -21,6 +21,14 @@ from __future__ import annotations
 DECLARED_SCOPES = {
     "locale-english-copies": ("autobot-frontend",),
     "env-alias-registry-gap": ("autobot_shared",),
+    "import-cycle-population": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "tools",
+        "scripts",
+        "repo_tests",
+    ),
     "edge-configs-proxying-api-20046": ("autobot-infrastructure", "autobot-slm-backend", "docker"),
     "inline-lazy-singleton": (
         ".claude",
@@ -154,6 +162,16 @@ DECLARED_SCOPES = {
     "unconnected-code-routes": ("autobot-backend", "autobot-slm-backend"),
     "unconnected-code-frontend": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "unconnected-code-stores": ("autobot-backend", "autobot-slm-backend", "autobot_shared", "autobot-infrastructure"),
+    "compose-file-secret-readers": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+        "docker",
+    ),
     "compose-nodes-restated-default": ("autobot-slm-backend", "autobot-infrastructure", "docker", "docker-compose.yml"),
     "chat-history-async-calls-awaited": ("autobot-backend/api",),
     "chat-single-delete-implementation": ("autobot-backend/api",),

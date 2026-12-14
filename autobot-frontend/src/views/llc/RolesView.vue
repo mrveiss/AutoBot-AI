@@ -180,7 +180,7 @@
                     type="number"
                     min="0"
                     step="0.01"
-                    class="w-28 rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1 text-sm text-autobot-text-primary"
+                    class="w-28 rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1 text-sm text-autobot-text-primary"
                     data-testid="role-rate-amount"
                   />
                 </label>
@@ -189,7 +189,7 @@
                   <input
                     v-model="currencyDraft"
                     maxlength="3"
-                    class="w-20 rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1 text-sm uppercase text-autobot-text-primary"
+                    class="w-20 rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1 text-sm uppercase text-autobot-text-primary"
                     data-testid="role-rate-currency"
                   />
                 </label>
@@ -235,7 +235,7 @@
                       v-model="stepDrafts[cost.workflow_id].minutes"
                       type="number"
                       min="0"
-                      class="w-20 rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1 text-sm text-autobot-text-primary"
+                      class="w-20 rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1 text-sm text-autobot-text-primary"
                       :data-testid="`step-minutes-${cost.workflow_id}`"
                     />
                   </label>
@@ -245,7 +245,7 @@
                       v-model="stepDrafts[cost.workflow_id].runs"
                       type="number"
                       min="0"
-                      class="w-20 rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1 text-sm text-autobot-text-primary"
+                      class="w-20 rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1 text-sm text-autobot-text-primary"
                       :data-testid="`step-runs-${cost.workflow_id}`"
                     />
                   </label>

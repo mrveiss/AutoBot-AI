@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """AUTOBOT_* variable for fallback chains keyed on a model name an env var name cannot spell (#20273)."""
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(

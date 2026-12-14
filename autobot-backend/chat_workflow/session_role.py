@@ -36,10 +36,11 @@ logger = get_logger(__name__)
 SESSION_ROLE_TTL_SECONDS: int = env_int("AUTOBOT_SESSION_ROLE_TTL_SECONDS", 24 * 3600)
 
 
-# GH#11202, #19957: master switch for the chat approval gate. ON by default: the gate routes tool calls through
-# the LangGraph approval interrupt, which the chat UI renders and resolves through ``POST /chats/{id}/resume``.
-# It is the one path on which a held call can be approved and run; the inline path can only end the turn.
-# ``AUTOBOT_CHAT_APPROVAL_GATE=0`` turns it off.
+# GH#11202, #19957, #21843: the chat approval gate's category overlay. ON by default: the session's declared
+# approval categories are read and the SLM baseline categories are mixed in (``with_baseline_categories``), so a call in
+# a gated category is held. It no longer picks the path: chat always takes the plan-only graph path, where a held call
+# is a card the person answers in chat (``POST /chats/{id}/resume``).
+# ``AUTOBOT_CHAT_APPROVAL_GATE=0`` turns the overlay off.
 def approval_gate_enabled(raw: Optional[str]) -> bool:
     """The gate's setting from ``AUTOBOT_CHAT_APPROVAL_GATE``: unset means on, only 1/true/yes is on otherwise."""
     return (raw if raw is not None else "1").strip().lower() in ("1", "true", "yes")

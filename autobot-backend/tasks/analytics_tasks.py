@@ -305,9 +305,10 @@ def run_dependency_analysis(self, source_id: "str | None" = None) -> dict:
             await _load_modules_from_chromadb(code_collection, modules, source_id)
 
         _progress(self, "Scanning filesystem imports", 30.0, started)
-        # get_project_root() was the hardcoded parents[4] here. #12393 already
-        # established that resolves to the install directory in the deployed
-        # layout -- not a repository -- so this task scanned the wrong tree in
+        # get_project_root() was used here (then a hardcoded parents[4], now
+        # project_root(), #18101). #12393 established it resolves to the install
+        # directory in the deployed layout -- not a repository -- so this task
+        # scanned the wrong tree in
         # production independently of any scoping question.
         project_root = root
         await _scan_filesystem_imports(project_root, modules, import_relationships, external_deps, runtime_rels)
