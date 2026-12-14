@@ -336,35 +336,23 @@ async def _delete_source_documents(collection, task_id: str, source_id: str):
         logger.warning("[Task %s] Could not delete source %s docs: %s", task_id, source_id, del_exc)
 
 
-async def _drop_and_create_collection(async_client, collection_name: str, collection_meta: dict, task_id: str):
-    """Drop and recreate a ChromaDB collection for global re-indexing.
-
-    Issue #1213: Extracted from _recreate_chromadb_collection.
-    """
-    await ensure_lease()
-    try:
-        await async_client.delete_collection(collection_name)
-        logger.info("[Task %s] Dropped ChromaDB collection '%s'", task_id, collection_name)
-    except Exception:
-        logger.info("[Task %s] No existing collection '%s' to drop", task_id, collection_name)
-    new_collection = await async_client.get_or_create_collection(
-        name=collection_name,
-        metadata=collection_meta,
-    )
-    logger.info("[Task %s] Created fresh ChromaDB collection '%s'", task_id, collection_name)
-    return new_collection
-
-
 async def _recreate_chromadb_collection(task_id: str, source_id: str | None = None):
     """
     Prepare the ChromaDB collection for re-indexing.
 
-    Issue #1213: Drops and recreates when no source_id (global).
     Issue #1710: Per-source deletion via _delete_source_documents.
+    #23166: a run with no source is refused. The collection is shared by every source, and the global
+    drop-and-recreate this used to do for such a run deleted all of them (and the run could not write
+    its own rows afterwards: every document id requires a source). A ``root_path`` dev-mode run is
+    indexed under its own ``analysis_scope`` id, so it always arrives here with one.
 
     Returns:
         The AsyncChromaCollection, or None on failure.
+
+    Raises:
+        ValueError: *source_id* is missing or malformed -- before anything is deleted.
     """
+    require_source_id(source_id, "collection recreate")
     from knowledge.backends import get_async_default_client
 
     chroma_path = str(chromadb_data_dir())
@@ -378,15 +366,12 @@ async def _recreate_chromadb_collection(task_id: str, source_id: str | None = No
             anonymized_telemetry=False,
         )
 
-        if source_id:
-            collection = await async_client.get_or_create_collection(
-                name=collection_name,
-                metadata=collection_meta,
-            )
-            await _delete_source_documents(collection, task_id, source_id)
-            return collection
-
-        return await _drop_and_create_collection(async_client, collection_name, collection_meta, task_id)
+        collection = await async_client.get_or_create_collection(
+            name=collection_name,
+            metadata=collection_meta,
+        )
+        await _delete_source_documents(collection, task_id, source_id)
+        return collection
     except RunSuperseded:
         raise  # a lost claim ends the run superseded, never as a failed init to retry (#22435)
     except Exception as e:
@@ -404,8 +389,9 @@ async def _initialize_chromadb_collection(
 
     Issue #281, #398: refactored.
     Issue #1220: In incremental mode, preserves existing collection.
-    Issue #1710: When source_id is provided, scopes cleanup to that source.
+    Issue #1710: Cleanup is scoped to the run's source; a run without one is refused (#23166).
     """
+    require_source_id(source_id, "index run")  # #23166: refuse before any cache or collection is touched
     update_phase("init", "running")
     await update_progress(
         operation="Preparing storage",

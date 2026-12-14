@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
-from api.source_scope import SourceIdQuery, require_source_id
+from api.source_scope import SourceIdQuery, analysis_scope, require_source_id
 from auth_middleware import get_current_user
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
@@ -371,7 +371,8 @@ async def index_codebase(http_request: Request, request: IndexCodebaseRequest):
         )
 
     root_path = path_or_sync
-    source_id = request.source_id
+    # #23166: a dev-mode root_path run gets its own analysis scope, never no source (that dropped every source's rows)
+    source_id = request.source_id or analysis_scope(root_path)
     logger.info("Indexing path: %s", root_path)
 
     return JSONResponse(await start_or_queue_index(source_id, root_path))
