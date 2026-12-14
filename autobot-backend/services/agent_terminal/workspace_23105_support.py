@@ -4,12 +4,19 @@
 # Author: mrveiss
 """The shared fakes of the workspace tests (#23105): a chat history and the SSOT path config."""
 
-import uuid
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-COMPANY = str(uuid.uuid4())
+#: A fixed id, never a random one: it is part of parametrize ids, which every xdist worker must collect identically.
+COMPANY = "5b1f4c9e-3a7d-4e2b-9c60-8d2f7a1e4b35"
 ALICE = "alice"
+
+
+async def settle(rounds: int = 50) -> None:
+    """Yield to the event loop until everything runnable has run: ordering, not wall-clock time."""
+    for _ in range(rounds):
+        await asyncio.sleep(0)
 
 
 def config_for(root):

@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from api import terminal_workspace as terminal_workspace_module
 from api.terminal_handlers import session_manager as terminal_manager
 from api.terminal_workspace import require_terminal_chat_owner
+from autobot_shared.eventually import eventually
 from constants.path_constants import PATH
 from llc.services.workspace_lease import (
     SESSION_RELEASE_REASON,
@@ -263,7 +264,7 @@ async def test_a_live_shell_keeps_its_lease_alive_between_commands_and_the_beat_
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
     taken_at_start = leasing.taken.await_count
 
-    await asyncio.sleep(0.1)
+    await eventually(lambda: leasing.taken.await_count > taken_at_start)
 
     assert leasing.taken.await_count > taken_at_start, "the lease is renewed with no command running"
     beat = session_workspace._heartbeats[CHAT_KEY]
@@ -287,7 +288,7 @@ async def test_a_database_error_in_one_beat_does_not_end_the_heartbeat(leasing, 
         return await real_take(*args, **kwargs)
 
     monkeypatch.setattr(session_workspace, "_take_lease", flaky)
-    await asyncio.sleep(0.15)
+    await eventually(lambda: calls["n"] >= 2)
 
     assert calls["n"] >= 2, "the beat after the failed one still renews"
     assert not session_workspace._heartbeats[CHAT_KEY].done()
@@ -312,7 +313,7 @@ async def test_a_database_error_releasing_a_ghost_holder_does_not_end_the_heartb
 
     monkeypatch.setattr(session_workspace, "_take_lease", drops_a_holder)
     monkeypatch.setattr(session_workspace, "_release_in_db", failing_release)
-    await asyncio.sleep(0.15)
+    await eventually(lambda: calls["n"] >= 2)
 
     assert calls["n"] >= 2, "the beat after the failed ghost release still runs"
     assert not session_workspace._heartbeats[CHAT_KEY].done()
@@ -341,7 +342,7 @@ async def test_a_lease_released_mid_beat_does_not_keep_a_ghost_holder(leasing, m
         return await real_take(*args, **kwargs)
 
     monkeypatch.setattr(session_workspace, "_take_lease", released_meanwhile)
-    await asyncio.sleep(0.05)
+    await eventually(lambda: leasing.released.await_args is not None)
 
     assert leasing.released.await_args.args[1:3] == ("chat:conv-1", "agent:s-1")
 

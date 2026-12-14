@@ -34,6 +34,7 @@ import textwrap
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.testfile_names import is_test_filename
 from tests.helpers._fresh_interpreter import assert_import_leaks_nothing, run_fresh
 
 # Names a package import of llc.scheduler must never load (#13332).
@@ -398,10 +399,7 @@ def test_every_shared_task_module_is_imported_by_celery_tasks() -> None:
     task_modules = {
         path.stem
         for path in _SCHEDULER_DIR.glob("*.py")
-        if not path.name.endswith("_test.py")
-        and not path.name.startswith("test_")
-        and path.stem != "celery_tasks"
-        and _imports_shared_task(_parse_module(path))
+        if not is_test_filename(path.name) and path.stem != "celery_tasks" and _imports_shared_task(_parse_module(path))
     }
     assert task_modules, "the scan found no shared_task modules; the detector is broken"
     imported = _relative_import_targets(_parse_module(_SCHEDULER_DIR / "celery_tasks.py"))

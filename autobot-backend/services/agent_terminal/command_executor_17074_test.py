@@ -15,16 +15,37 @@ prompt, and a line typed ahead waits until the running command returns.
 
 import asyncio
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 
 import services.simple_pty as simple_pty_module
 from services.agent_terminal import command_executor as executor_module
+from services.agent_terminal import session_workspace
 from services.agent_terminal.command_executor import TIMED_OUT_RETURN_CODE, TRUNCATED_NOTE, CommandExecutor
 from services.agent_terminal.models import AgentTerminalSession
 from services.agent_terminal.service import AgentTerminalService
 from services.command_approval_manager import AgentRole
-from tests.helpers._fake_pty_shell import FakeManager, FakeShell
+from tests.helpers._fake_pty_shell import WORKSPACE, FakeManager, FakeShell
+
+
+class _CurrentManager:
+    """Whatever manager the test has installed as ``simple_pty_manager`` NOW, read per call."""
+
+    def __getattr__(self, name):
+        return getattr(simple_pty_module.simple_pty_manager, name)
+
+
+@pytest.fixture(autouse=True)
+def _session_in_its_workspace(monkeypatch):
+    """These tests are about the executor, not workspaces: the session resolves to the fake shell's workspace.
+
+    Workspace resolution has its own tests (#23105: session_workspace_23105_test). A session with neither a chat nor
+    an authenticated user is refused there on purpose, and production never builds one: every session comes from a
+    chat (conversation id) or an authenticated request (principal id).
+    """
+    monkeypatch.setattr(executor_module, "session_workspace_dir", AsyncMock(return_value=WORKSPACE))
+    monkeypatch.setattr(session_workspace, "simple_pty_manager", _CurrentManager())
 
 
 @pytest.fixture

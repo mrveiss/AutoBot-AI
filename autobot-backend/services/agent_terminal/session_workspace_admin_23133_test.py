@@ -13,11 +13,12 @@ import pytest
 
 from api.schemas_terminal import SecurityLevel
 from api.terminal_handlers import TerminalWebSocket
+from autobot_shared.eventually import eventually
 from llc.services.workspace_lease import SESSION_RELEASE_REASON, session_workspace_path
 from services.agent_terminal import session_workspace
 from services.agent_terminal.models import REFUSAL_KEY, WORKSPACE_KEY
 from services.agent_terminal.session_workspace import ADMIN_WORKSPACE_COMPANY, WorkspaceUnavailable
-from services.agent_terminal.workspace_23105_support import ALICE, COMPANY, Chats
+from services.agent_terminal.workspace_23105_support import ALICE, COMPANY, Chats, settle
 
 ADMIN_ID = str(uuid.uuid4())
 
@@ -173,7 +174,7 @@ async def test_one_users_admin_and_company_leases_are_each_renewed_and_released_
     await session_workspace.user_workspace(ADMIN_ID, COMPANY, "h-org")
     leasing.taken.reset_mock()
 
-    await asyncio.sleep(0.1)
+    await eventually(lambda: _renewals(leasing) == {(ADMIN_WORKSPACE_COMPANY, "h-admin"), (company, "h-org")})
 
     assert _renewals(leasing) == {(ADMIN_WORKSPACE_COMPANY, "h-admin"), (company, "h-org")}
     await session_workspace.release_workspace_hold(f"user:{ADMIN_ID}", "h-admin")
@@ -181,7 +182,7 @@ async def test_one_users_admin_and_company_leases_are_each_renewed_and_released_
     assert admin_key not in session_workspace._heartbeats and not session_workspace._heartbeats[org_key].done()
     leasing.taken.reset_mock()
 
-    await asyncio.sleep(0.1)
+    await eventually(lambda: _renewals(leasing) == {(company, "h-org")})
 
     assert _renewals(leasing) == {(company, "h-org")}
 
@@ -228,7 +229,7 @@ async def test_a_release_racing_an_in_flight_take_of_the_same_holder_waits_for_i
     take = asyncio.create_task(session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1"))
     await entered.wait()
     release = asyncio.create_task(session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1"))
-    await asyncio.sleep(0.05)
+    await settle()
 
     assert not release.done() and order == ["taken"], "the release waits for the take: it is not run under it"
     gate.set()
@@ -253,7 +254,7 @@ async def test_a_take_on_another_company_waits_for_a_release_of_the_same_owner_i
     release = asyncio.create_task(session_workspace.release_workspace_hold(owner, "h-org"))
     await started.wait()
     take = asyncio.create_task(session_workspace.user_workspace(ADMIN_ID, None, "h-admin"))  # the other company
-    await asyncio.sleep(0.05)
+    await settle()
 
     assert not take.done(), "one lock per owner: a take of the same owner waits for the release in flight"
     gate.set()
@@ -281,7 +282,7 @@ async def test_the_unscoped_retry_waits_for_a_take_in_flight_then_skips_the_hold
     take = asyncio.create_task(session_workspace.user_workspace(ADMIN_ID, None, "h-1"))  # key B, in flight
     await entered.wait()
     retry = asyncio.create_task(session_workspace._retry_unscoped(owner))
-    await asyncio.sleep(0.1)
+    await settle()
 
     assert not retry.done() and not leasing.released.await_count, "the retry waits for the take of the same owner"
     gate.set()
@@ -307,7 +308,7 @@ async def test_a_holder_taken_again_after_its_unscoped_release_failed_is_not_str
     session_workspace._pending_unscoped[owner] = {"agent:s-1"}  # the retry already had it queued: it must still skip it
     await session_workspace._retry_unscoped(owner)
     leasing.taken.reset_mock()
-    await asyncio.sleep(0.1)
+    await eventually(lambda: any(call.kwargs["renew_only"] for call in leasing.taken.await_args_list))
 
     assert leasing.released.await_count == 1, "only the first, failed attempt: the retry never released the live hold"
     assert "agent:s-1" in session_workspace._holders[key] and not session_workspace._heartbeats[key].done()
