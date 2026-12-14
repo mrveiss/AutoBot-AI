@@ -228,6 +228,7 @@ async def test_close_failure_does_not_mask_setup_error(tmp_path, monkeypatch):
 async def test_get_transcriber_db_concurrent_first_calls_share_one_connection(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOBOT_TRANSCRIBER_DB_PATH", str(tmp_path / "single.db"))
     monkeypatch.setattr(tdb, "_db_instance", None)
+    monkeypatch.setattr(tdb, "_db_lock", asyncio.Lock())  # a fresh lock per loop: rerun-safe
     opened = []
     real_connect = Database.connect
 
