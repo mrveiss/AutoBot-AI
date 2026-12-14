@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List
 
 from fastapi import HTTPException
+from sqlalchemy import Select, select
 
 from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
@@ -67,8 +68,8 @@ _SERVICE_USER = SYNC_SERVICE_USER
 #: Where the sync keeps its tracked-file state, relative to the project root (see ``IncrementalKnowledgeSync``).
 _STATE_FILE = ("data", "file_metadata.json")
 _SAMPLE = 10
-#: Page size when listing the other pending proposals.
-_PAGE = 100
+#: ``_remove_one``'s outcome for a fact the sync already replaced: the removal's post-condition holds.
+_GONE = "already gone"
 
 
 def _digest(text: str) -> str:
@@ -163,22 +164,25 @@ async def _set_marks(fact_ids: Iterable[str], marking: bool) -> None:
         logger.exception("KB sync removal: could not %s its facts", "withhold" if marking else "release")
 
 
+def _other_pending_stmt(excluding: uuid.UUID) -> Select:
+    """The contexts of every pending removal proposal except *excluding* (the filter ``find_pending_proposal`` uses)."""
+    return (
+        select(Approval.context)
+        .where(
+            Approval.company_id.is_(None),
+            Approval.status == ApprovalStatus.PENDING.value,
+            Approval.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value,
+            Approval.context["action"].astext == ACTION,
+            Approval.id != excluding,
+        )
+        .order_by(Approval.id)
+    )
+
+
 async def _held_by_other_proposals(session: "AsyncSession", excluding: uuid.UUID) -> set[str]:
     """The fact ids of every OTHER pending removal proposal: those facts must stay withheld (#22384)."""
-    service, held, offset = ApprovalGateService(session), set(), 0
-    where = (Approval.context["action"].astext == ACTION,)
-    while page := await service.list_approvals(
-        status=ApprovalStatus.PENDING.value,
-        approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
-        extra_where=where,
-        limit=_PAGE,
-        offset=offset,
-    ):
-        held.update(fid for other in page if other.id != excluding for fid in (other.context or {}).get("fact_ids", []))
-        offset += _PAGE
-        if len(page) < _PAGE:
-            break
-    return held
+    contexts = (await session.execute(_other_pending_stmt(excluding))).scalars().all()
+    return {fid for context in contexts for fid in (context or {}).get("fact_ids", [])}
 
 
 async def _release_unheld(approval: Approval, session: "AsyncSession", fact_ids: Iterable[str]) -> None:
@@ -304,7 +308,7 @@ async def _remove_one(
     """
     fact = await asyncio.to_thread(kb.get_fact, fact_id)
     if not fact:
-        return "already gone"
+        return _GONE
     if _is_protected(fact.get("metadata") or {}):
         return "protected, kept"
     if tracked is None:
@@ -335,9 +339,10 @@ async def execute_sync_removal(approval: Approval, session: "AsyncSession") -> N
     if tracked is None:
         logger.warning("KB sync removal: the sync state is unreadable, so every proposed fact is kept")
     outcomes = [(fid, await _remove_one(kb, fid, approval, decider, owner.get(fid, ""), tracked)) for fid in fact_ids]
-    kept = [f"{fid}: {why}" for fid, why in outcomes if why]
+    stayed = [(fid, why) for fid, why in outcomes if why and why != _GONE]
+    kept = [f"{fid}: {why}" for fid, why in stayed]
     removed = len(outcomes) - len(kept)
-    await _release_unheld(approval, session, [fid for fid, why in outcomes if why])  # kept: serve it again
+    await _release_unheld(approval, session, [fid for fid, _ in stayed])  # kept: serve it again
     await record_cleanup_outcome(
         approval,
         session,

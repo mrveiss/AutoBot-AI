@@ -9,6 +9,7 @@ import json
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -40,6 +41,10 @@ def _meta(path, fact_ids, sync_time=None):
     )
 
 
+def _is_pending_removal(o):
+    return isinstance(o, Approval) and o.status == "pending" and o.context.get("action") == "kb_sync_removal"
+
+
 def _install_fakes(monkeypatch, session, kb, audited, events):
     async def _record(event):
         events.append(event)
@@ -64,11 +69,17 @@ def _install_fakes(monkeypatch, session, kb, audited, events):
     monkeypatch.setattr(approval_execution, "_DECLINED_HANDLERS", {})
     monkeypatch.setattr(ApprovalGateService, "_notify", AsyncMock())
 
-    async def _list_pending(self, *args, **kwargs):
-        pending = [o for o in session.added if isinstance(o, Approval) and o.status == "pending"]
-        return pending[kwargs.get("offset", 0) : kwargs.get("offset", 0) + kwargs["limit"]]
+    real_execute = session.execute
 
-    monkeypatch.setattr(ApprovalGateService, "list_approvals", _list_pending)
+    async def _execute(statement, *args, **kwargs):
+        """Answer the other-pending-proposals SELECT from the session's approvals, honouring its excluded id."""
+        if not getattr(statement, "is_select", False):
+            return await real_execute(statement, *args, **kwargs)
+        excluded = {v for v in statement.compile().params.values() if isinstance(v, uuid.UUID)}
+        rows = [o.context for o in session.added if _is_pending_removal(o) and o.id not in excluded]
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
+
+    monkeypatch.setattr(session, "execute", _execute)
     # Audit happens in these two modules (proposal rows, dispatcher failures); the removal rows go through
     # ``services.audit.audit.record`` below, so the removals module itself has no ``audit_log`` to patch.
     monkeypatch.setattr(approval_execution, "audit_log", _audit)
@@ -468,3 +479,24 @@ def test_a_mark_and_clear_round_trip_keeps_a_sync_fact_replaceable():
     assert is_replaceable(sync_fact) and "updated_at" not in sync_fact
     merge_update_metadata(sync_fact, {})  # any ordinary update stamps updated_at ...
     assert not is_replaceable(sync_fact)  # ... and protects the fact
+
+
+def test_the_other_pending_proposals_query_filters_on_status_type_action_and_the_excluded_id():
+    excluded = uuid.uuid4()
+    params = removals._other_pending_stmt(excluded).compile().params
+    assert set(params.values()) >= {"pending", "destructive_action", "kb_sync_removal", excluded}
+
+
+@pytest.mark.asyncio
+async def test_a_fact_the_sync_already_replaced_is_a_done_outcome_not_a_kept_one(tmp_path, world, monkeypatch):
+    gone = tmp_path / "gone.md"
+    sync = _sync(tmp_path, world.kb)
+    sync.file_metadata[str(gone)] = _meta(gone, ["f1"])
+    await sync._remove_obsolete_knowledge([str(gone)])
+    (approval,) = _approvals(world)
+    world.kb.get_fact = MagicMock(return_value=None)  # replaced by the sync while the proposal was pending
+    outcome = AsyncMock()
+    monkeypatch.setattr(removals, "record_cleanup_outcome", outcome)
+    await _approve(world, approval)
+    kwargs = outcome.await_args.kwargs
+    assert kwargs["done"] is True and kwargs["reason"] is None
