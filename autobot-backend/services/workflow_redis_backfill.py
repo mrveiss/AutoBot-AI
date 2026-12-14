@@ -4,8 +4,9 @@
 # Author: mrveiss
 """Copy Redis-persisted workflows into the durable ``workflows`` table (#14210).
 
-``api/workflow_state.py``'s ``WorkflowStateMachine`` is the crash-recoverable
-store for workflows created through the orchestration path — real user data,
+``api/workflow_state.py``'s ``WorkflowStateMachine`` (retired by #23002, which
+moved its key names here) was the crash-recoverable store for workflows created
+through the orchestration path — real user data,
 unlike the plain in-memory ``active_workflows`` dict in ``api/workflow.py``
 (process-local, already erased on every restart; nothing here or elsewhere
 can recover that half after the fact, since a script cannot reach another
@@ -51,7 +52,6 @@ from typing import List
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.workflow_state import ACTIVE_SET, KEY_PREFIX
 from autobot_shared.logging_manager import get_logger, setup_logging
 from autobot_shared.redis_client import get_async_redis_client
 from llc.models.enums import WorkflowStatus
@@ -61,6 +61,9 @@ from user_management.database import get_async_session_factory
 logger = get_logger(__name__)
 
 REDIS_DATABASE = "workflows"
+# The keys the retired ``WorkflowStateMachine`` wrote (#23002): this backfill is their last reader.
+KEY_PREFIX = "autobot:workflow:"
+ACTIVE_SET = "autobot:workflow:active"
 
 
 @dataclass
@@ -72,6 +75,7 @@ class BackfillReport:
     already_present: List[str] = field(default_factory=list)
     unparseable: List[str] = field(default_factory=list)
     skipped_non_string: List[str] = field(default_factory=list)
+    skipped_other_namespace: List[str] = field(default_factory=list)
 
 
 async def _scan_redis_workflow_keys(redis, report: BackfillReport) -> List[str]:
@@ -87,6 +91,9 @@ async def _scan_redis_workflow_keys(redis, report: BackfillReport) -> List[str]:
     database. Workflow state is always a JSON string, so any key of another
     type is recorded in ``report.skipped_non_string`` and never fetched with
     ``GET`` (which raises ``WRONGTYPE`` on a hash and aborted the run, #23003).
+    The retired state machine wrote exactly ``autobot:workflow:{id}``; a string key with a further ``:``
+    segment belongs to another writer (workflow_automation's ``autobot:workflow:state:{id}``), so it is
+    recorded in ``report.skipped_other_namespace`` and never counted or copied as a legacy workflow.
     """
     keys: List[str] = []
     async for raw_key in redis.scan_iter(match=f"{KEY_PREFIX}*"):
@@ -101,8 +108,11 @@ async def _scan_redis_workflow_keys(redis, report: BackfillReport) -> List[str]:
         if key_type != "string":
             report.skipped_non_string.append(key)
             continue
+        if ":" in key[len(KEY_PREFIX) :]:
+            report.skipped_other_namespace.append(key)
+            continue
         keys.append(key)
-    report.scanned = len(keys) + len(report.skipped_non_string)
+    report.scanned = len(keys) + len(report.skipped_non_string) + len(report.skipped_other_namespace)
     return keys
 
 
@@ -202,13 +212,15 @@ async def backfill(*, dry_run: bool = False, session: AsyncSession | None = None
 async def _main(dry_run: bool) -> None:
     report = await backfill(dry_run=dry_run)
     logger.info(
-        "Redis workflow backfill %s: scanned=%d migrated=%d already_present=%d unparseable=%d skipped_non_string=%d",
+        "Redis workflow backfill %s: scanned=%d migrated=%d already_present=%d unparseable=%d skipped_non_string=%d"
+        " skipped_other_namespace=%d",
         "(dry-run)" if dry_run else "complete",
         report.scanned,
         len(report.migrated),
         len(report.already_present),
         len(report.unparseable),
         len(report.skipped_non_string),
+        len(report.skipped_other_namespace),
     )
     if report.migrated:
         logger.info(
@@ -219,6 +231,8 @@ async def _main(dry_run: bool) -> None:
         logger.warning("Unparseable workflow_ids (left untouched in Redis): %s", report.unparseable)
     if report.skipped_non_string:
         logger.info("Skipped non-string keys under the prefix (not workflow state): %s", report.skipped_non_string)
+    if report.skipped_other_namespace:
+        logger.info("Skipped other writers' keys under the prefix: %s", report.skipped_other_namespace)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests.ci_sidepiece_every_job_22975_test import WORKFLOW_REACH
 
 _WF = repo_root() / ".github" / "workflows"
 _ACQUIRE = "Lease memory on the shared host (#22975)"
@@ -20,6 +21,10 @@ _WAIT_MIN = 60
 #: (workflow, job, per-job MB variable, repository-variable default, work bound in minutes)
 #: python, javascript-typescript, actions: the most legs the CodeQL matrix can have
 _LANGUAGES = 3
+#: CI_MEM_LEASE_MAX_AGE_S default: the longest heavy job's timeout (frontend-guards, 60 work + 60 wait minutes)
+_MAX_AGE_S = 7200
+#: the default before #23053, kept only as the contrast that 7200 had to replace
+_RETIRED_MAX_AGE_S = 4200
 _HEAVY = [
     ("ci.yml", "python-shard", "CI_MEM_LEASE_SHARD_MB", "5120", 35),
     ("_python-frontend-guards.yml", "frontend-guards", "CI_MEM_LEASE_SHARD_MB", "5120", 60),
@@ -63,13 +68,41 @@ def test_waiting_for_a_lease_does_not_spend_the_work_budget(workflow, name, var,
     doc, job = _job(workflow, name)
     env = {**(doc.get("env") or {}), **(job.get("env") or {})}
     assert env["CI_MEM_LEASE_TIMEOUT_S"] == "${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}"
-    assert env["CI_MEM_LEASE_MAX_AGE_S"] == "${{ vars.CI_MEM_LEASE_MAX_AGE_S || '4200' }}"
+    assert env["CI_MEM_LEASE_MAX_AGE_S"] == f"${{{{ vars.CI_MEM_LEASE_MAX_AGE_S || '{_MAX_AGE_S}' }}}}"
     assert job["timeout-minutes"] == work_min + _WAIT_MIN
     names = [s.get("name") for s in job["steps"]]
     after = job["steps"][names.index(_ACQUIRE) + 1 :]
     for step in after:
         if step.get("name") != _RELEASE:
             assert step["timeout-minutes"] == work_min, step.get("name") or step.get("uses")
+
+
+def test_no_lease_is_age_reaped_while_its_job_can_still_run():
+    """#23053: lease age counts from admission, and only the job timeout bounds the time after it; a smaller max age
+    would reap a running job's lease (the per-step bounds do not bound their sum)."""
+    longest_s = max(_job(workflow, name)[1]["timeout-minutes"] * 60 for workflow, name, *_ in _HEAVY)
+    assert _MAX_AGE_S >= longest_s
+    assert _RETIRED_MAX_AGE_S < longest_s  # contrast: the 4200 default this replaced would reap frontend-guards
+
+
+def _lease_acquirers():
+    """Every (workflow, job) whose steps run ``mem_lease.sh acquire``, read from the workflow files themselves.
+
+    The files come from the declared ``ci-sidepiece-every-job-workflows`` reach, whose floor fails an empty read."""
+    found = set()
+    for path in WORKFLOW_REACH.examined(repo_root()):
+        jobs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+        for name, job in jobs.items():
+            if any("mem_lease.sh acquire" in str(s.get("run", "")) for s in (job or {}).get("steps") or []):
+                found.add((path.name, name))
+    return found
+
+
+def test_every_lease_acquirer_is_a_listed_heavy_job():
+    """A job that leases but is missing from _HEAVY escapes the max-age and budget checks above (#23053).
+
+    A new acquirer, or one dropped from a workflow, fails the equality."""
+    assert _lease_acquirers() == {(workflow, name) for workflow, name, *_ in _HEAVY}
 
 
 def test_codeql_legs_run_one_at_a_time():

@@ -22,6 +22,11 @@
 #   CI_MEM_POOL_MB, CI_MEM_LEASE_POLL_S, CI_MEM_LEASE_TIMEOUT_S, CI_MEM_LEASE_MAX_AGE_S
 #   CI_MEM_POOL_DIR (default $HOME/.ci-mem-pool), RUNNER_NAME, GITHUB_RUN_ID, GITHUB_JOB, GITHUB_ENV
 # Test hooks: PROC_ROOT (default /proc), CI_MEM_OWNER_COMM (default Runner.Worker).
+# A lease's age counts from its admission, and its job's timeout-minutes bounds the time after admission (the per-step
+# bounds do not bound their sum). CI_MEM_LEASE_MAX_AGE_S is therefore at least the longest heavy job's timeout, or the
+# age backstop could reap a lease while its job still runs (pinned by repo_tests/ci_mem_lease_wiring_22975_test.py).
+# The wait is measured on EPOCHREALTIME (microseconds), not whole-second epochs: a start just before a second
+# boundary truncates down, so `date +%s` differences gave up to one poll interval early (#23053).
 set -euo pipefail
 
 pool_dir="${CI_MEM_POOL_DIR:-$HOME/.ci-mem-pool}"
@@ -46,6 +51,9 @@ stat_fields() {
   read -r -a fields <<<"${stat##*) }"
 }
 
+# Owner liveness assumes every runner service and the ledger share ONE pid namespace (the runner services run on
+# one host, outside containers): a pid recorded by one runner is checked in /proc by another. A runner in its own pid
+# namespace finds no Runner.Worker ancestor here and records `-`, which falls back to age-only reaping.
 owner_token() {
   local pid=$$ fields=()
   while (( pid > 1 )) && [[ -r "$proc/$pid/comm" ]]; do
@@ -92,7 +100,8 @@ write_ledger() {
 # True when this runner is the oldest waiter and its request fits next to the granted leases.
 admissible() {
   awk -v me="$me" -v mb="$1" -v pool="$CI_MEM_POOL_MB" \
-    '$1 == "lease" {used += $3} $1 == "waiting" && head == "" {head = $2} END {exit !(head == me && used + mb <= pool)}' <<<"$2"
+    '$1 == "lease" {used += $3} $1 == "waiting" && head == "" {head = $2}
+     END {exit !((head "") == (me "") && used + mb <= pool)}' <<<"$2"
 }
 
 # One attempt under the lock: 0 = lease written, 1 = keep waiting (the queue row is kept), 3 = ledger error.
@@ -100,9 +109,9 @@ try_admit() {
   local mb="$1" start="$2" now rows
   now="$(date +%s)"
   rows="$(live_rows "$now")"
-  grep -q "^waiting $me " <<<"$rows" || rows+=$'\n'"waiting $me $mb $start $owner"
+  has_waiter "$rows" || rows+=$'\n'"waiting $me $mb $start $owner"
   if admissible "$mb" "$rows"; then
-    rows="$(grep -v "^waiting $me " <<<"$rows" || true)"
+    rows="$(without_rows waiting <<<"$rows")"
     write_ledger "$rows"$'\n'"lease $me $mb $now $owner ${GITHUB_RUN_ID:-0}/${GITHUB_JOB:-local}"
     return 0
   fi
@@ -112,7 +121,13 @@ try_admit() {
 
 locked() { ( flock 9; "$@" ) 9>"$lockfile"; }
 
-drop_own() { write_ledger "$(grep -v -E "^(lease|waiting) $me " "$ledger" || true)"; }
+# Field-literal, string-typed matches on the encoded runner name: it may contain `.`, which a grep pattern reads
+# as any character, and may look numeric (`01` vs `1`), which awk would compare as numbers.
+has_waiter() { awk -v me="$me" '$1 == "waiting" && ($2 "") == (me "") {found = 1} END {exit !found}' <<<"$1"; }
+
+without_rows() { awk -v me="$me" -v kinds="$1" 'index(" " kinds " ", " " $1 " ") == 0 || ($2 "") != (me "")'; }
+
+drop_own() { write_ledger "$(without_rows "lease waiting" <"$ledger")"; }
 
 release() {
   [[ -f "$ledger" ]] || return 0
@@ -120,15 +135,17 @@ release() {
   echo "memory lease released for ${RUNNER_NAME}"
 }
 
+# Microseconds since the epoch, digits only, so the locale's decimal separator does not matter.
+now_us() { printf '%s' "${EPOCHREALTIME//[!0-9]/}"; }
+
 wait_for_room() {
-  local mb="$1" start="$2" rc waited
+  local mb="$1" start="$2" t0="$3" rc
   while :; do
     rc=0
     locked try_admit "$mb" "$start" || rc=$?
     (( rc == 0 )) && return 0
     (( rc == 1 )) || exit "$rc"
-    waited=$(( $(date +%s) - start ))
-    if (( waited >= CI_MEM_LEASE_TIMEOUT_S )); then
+    if (( $(now_us) - t0 >= CI_MEM_LEASE_TIMEOUT_S * 1000000 )); then
       locked drop_own || true
       echo "::error::no ${mb} MB memory lease within ${CI_MEM_LEASE_TIMEOUT_S}s (pool ${CI_MEM_POOL_MB} MB); ledger: $([[ -f "$ledger" ]] && tr '\n' ';' <"$ledger")" >&2
       exit 1
@@ -138,15 +155,16 @@ wait_for_room() {
 }
 
 acquire() {
-  local mb="${1:?usage: mem_lease.sh acquire <MB>}" start
+  local mb="${1:?usage: mem_lease.sh acquire <MB>}" start t0
   [[ "$mb" =~ ^[0-9]+$ ]] || { echo "::error::lease size '$mb' is not a whole number of MB" >&2; exit 1; }
+  [[ -n "${EPOCHREALTIME:-}" ]] || { echo "::error::mem_lease.sh acquire needs bash 5 (EPOCHREALTIME)" >&2; exit 2; }
   if (( mb > CI_MEM_POOL_MB )); then
     echo "::error::lease of ${mb} MB exceeds the whole pool of ${CI_MEM_POOL_MB} MB" >&2
     exit 1
   fi
-  start="$(date +%s)"
-  wait_for_room "$mb" "$start"
-  echo "::notice::memory lease of ${mb} MB acquired after waiting $(( $(date +%s) - start ))s"
+  start="$(date +%s)" t0="$(now_us)"
+  wait_for_room "$mb" "$start" "$t0"
+  echo "::notice::memory lease of ${mb} MB acquired after waiting $(( ($(now_us) - t0) / 1000000 ))s"
   echo "CI_MEM_LEASED_MB=${mb}" >>"${GITHUB_ENV:-/dev/null}"
 }
 
