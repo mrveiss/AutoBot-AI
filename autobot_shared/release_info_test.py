@@ -226,6 +226,19 @@ def test_oversized_notes_are_cut(tmp_path, monkeypatch):
     assert get_release_notes("0.1.0", tmp_path) == "a" * 10
 
 
+def test_a_cut_through_a_character_keeps_the_complete_prefix(tmp_path, monkeypatch):
+    monkeypatch.setattr(release_info, "RELEASE_NOTES_MAX_BYTES", 10)
+    (tmp_path / "changelog").mkdir()
+    (tmp_path / "changelog" / "v0.1.0.md").write_text("a" * 9 + "\u00e9" + "b" * 5, encoding="utf-8")
+    assert get_release_notes("0.1.0", tmp_path) == "a" * 9
+
+
+def test_a_whole_file_ending_in_a_partial_character_is_still_rejected(tmp_path):
+    (tmp_path / "changelog").mkdir()
+    (tmp_path / "changelog" / "v0.1.0.md").write_bytes(b"notes \xc3")
+    assert get_release_notes("0.1.0", tmp_path) is None
+
+
 def test_read_release_returns_info_and_notes(tmp_path, monkeypatch):
     _fake_git(monkeypatch, tag="v0.2.0", commit=SHA)
     (tmp_path / "changelog").mkdir()

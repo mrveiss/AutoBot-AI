@@ -20,6 +20,7 @@ All functions do blocking file/git work; async callers wrap them in ``asyncio.to
 from __future__ import annotations
 
 import asyncio
+import codecs
 import re
 import subprocess  # nosec B404  # only the exception type
 import time
@@ -128,7 +129,11 @@ def _read_file_notes(path: Path) -> str | None:
     """The compiled changelog file in the checkout, capped; unreadable or undecodable is no notes."""
     try:
         with path.open("rb") as handle:
-            return handle.read(RELEASE_NOTES_MAX_BYTES).decode("utf-8").strip() or None
+            data = handle.read(RELEASE_NOTES_MAX_BYTES + 1)
+        cut = len(data) > RELEASE_NOTES_MAX_BYTES
+        # A cut may split a character: drop only that partial tail; malformed bytes still raise.
+        text = codecs.getincrementaldecoder("utf-8")().decode(data[:RELEASE_NOTES_MAX_BYTES], final=not cut)
+        return text.strip() or None
     except (OSError, UnicodeDecodeError) as exc:
         logger.debug("changelog file %s not usable for release notes: %s", path, exc)
         return None
