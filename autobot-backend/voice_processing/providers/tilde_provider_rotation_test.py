@@ -63,3 +63,22 @@ async def test_transcribe_resolves_the_key_off_the_event_loop(audio) -> None:
     with patch("services.provider_key_vault.resolve_provider_key", resolve), pytest.raises(ProviderUnavailable):
         await provider.transcribe(audio, "lv")
     assert seen and loop_thread not in seen
+
+
+@pytest.mark.asyncio
+async def test_the_chain_checks_availability_off_the_event_loop(audio) -> None:
+    """``is_available`` reaches the vault read; the chain must not run it on the loop, and the key stays dynamic."""
+    from voice_processing.providers import SpeechProviderRegistry
+
+    loop_thread = threading.get_ident()
+    seen: list[int] = []
+
+    def resolve(name: str, fallback: str = "") -> str:
+        seen.append(threading.get_ident())
+        return "rotated-key"  # pragma: allowlist secret
+
+    provider = _provider()  # built first: __init__ reads api_key synchronously, which is not the call under test
+    with patch("services.provider_key_vault.resolve_provider_key", resolve):
+        status, _segments = await SpeechProviderRegistry._attempt(provider, "/missing.wav", "lv", [])
+    assert seen and loop_thread not in seen
+    assert status != "unavailable"  # the key resolved, so the chain went on to transcribe

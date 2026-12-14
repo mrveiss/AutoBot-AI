@@ -114,3 +114,28 @@ async def test_unconfigured_is_unavailable_and_raises():
 async def test_configured_is_available():
     provider = SearXNGSearchProvider(settings={"instance_url": "https://searx.local"})
     assert await provider.is_available() is True
+
+
+def test_vault_credentials_never_reach_a_caller_supplied_instance(monkeypatch):
+    """#22628: system credentials bind only to the system endpoint; a caller's instance gets its own auth."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_TOKEN", "system-token")
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_BASIC_AUTH_USER", "system-user")
+    bare = SearXNGSearchProvider(settings={"instance_url": "https://other.invalid"})
+    own = SearXNGSearchProvider(settings={"instance_url": "https://other.invalid", "token": "caller-token"})
+
+    assert bare._build_headers() == {}
+    assert bare._build_auth() is None
+    assert own._build_headers() == {"Authorization": "Bearer caller-token"}
+
+
+def test_the_system_endpoint_still_reads_the_vault_every_call(monkeypatch):
+    import services.provider_key_vault as vault_mod
+
+    system = SearXNGSearchProvider(
+        settings={"instance_url": "https://searx.invalid", "system_endpoint": True, "token": "snapshot"}
+    )
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_TOKEN", "rotated")
+
+    assert system._build_headers() == {"Authorization": "Bearer rotated"}

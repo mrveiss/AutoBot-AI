@@ -119,7 +119,7 @@ from .anthropic_request import (  # noqa: F401
 )
 from .cache_utils import sorted_for_cache
 from .message_formatting import anthropic_tool_schemas
-from .rotating_client import retire_client
+from .rotating_client import acquire_client, release_client, retire_client
 
 logger = get_logger(__name__)
 
@@ -430,8 +430,9 @@ class AnthropicProvider(BaseProvider):
         _context_type: str = request.llm_type.value if hasattr(request.llm_type, "value") else "general"
         await _apply_adapter_pre_send(request, _context_type)
 
+        client = None
         try:
-            client = await self._request_client()
+            client = acquire_client(self, await self._request_client())
             kwargs, extra_headers, preserve_reasoning = self._build_request_kwargs(model, request)
 
             call_kwargs: Dict[str, Any] = dict(kwargs)
@@ -479,6 +480,8 @@ class AnthropicProvider(BaseProvider):
                 request_id=request.request_id,
                 error=str(exc),
             )
+        finally:
+            release_client(self, client)
 
     async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
         """Stream a chat completion from Anthropic, yielding text chunks.
@@ -503,8 +506,9 @@ class AnthropicProvider(BaseProvider):
         await _apply_adapter_pre_send(request, _stream_context_type)
 
         _stream_start = time.time()
+        client = None
         try:
-            client = await self._request_client()
+            client = acquire_client(self, await self._request_client())
             kwargs, extra_headers, _preserve = self._build_request_kwargs(model, request)
 
             call_kwargs: Dict[str, Any] = dict(kwargs)
@@ -532,11 +536,14 @@ class AnthropicProvider(BaseProvider):
             self._total_errors += 1
             logger.error("Anthropic stream_completion error: %s", exc)
             raise
+        finally:
+            release_client(self, client)  # after the last chunk, on failure, and when the consumer cancels
 
     async def is_available(self) -> bool:
         """Return True if the API key is set and the token-count endpoint responds."""
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             await client.messages.count_tokens(
                 model=hosted_default_model("anthropic", "light"),  # #15501: the cheap tier for a ping
                 messages=[{"role": "user", "content": "ping"}],
@@ -544,6 +551,8 @@ class AnthropicProvider(BaseProvider):
             return True
         except Exception:
             return False
+        finally:
+            release_client(self, client)
 
     async def list_models(self) -> List[str]:
         """Return known Anthropic models (static — no discovery endpoint)."""

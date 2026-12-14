@@ -53,6 +53,7 @@ from llm_shared.providers.openai import OpenAIProvider
 from llm_shared.providers.openrouter import OpenRouterProvider
 from llm_shared.providers.vertexai import VertexAIProvider
 from llm_shared.providers.vllm_base import VLLMBaseProvider
+from prepared_facts import CREDENTIAL_PRESENT_KEY
 
 if TYPE_CHECKING:
     from llm_shared.provider_registry import ProviderRegistry
@@ -80,6 +81,14 @@ def _sign_in_only(sign_in: str) -> bool:
     from llm_shared.provider_oauth_credentials import sign_in_configured
 
     return bool(sign_in) and sign_in_configured(sign_in)
+
+
+def _keyed(**settings: object) -> dict:
+    """Settings for a provider registered on a resolved key: no key, but the non-secret presence flag.
+
+    The provider reads the vault on use (#22628); the flag keeps ``ProviderRuntimeFact.auth_configured`` true.
+    """
+    return {CREDENTIAL_PRESENT_KEY: True, **settings}
 
 
 def _register_keyed(registry: "ProviderRegistry", fallback: List[str], label: str, resolve, build, sign_in="") -> str:
@@ -127,18 +136,20 @@ def _register_api_key_providers(registry: "ProviderRegistry", fallback: List[str
 
     def _mistral_provider(_k: str):
         # no api_key/base_url: the provider reads the vault on use and the base URL from config (#22628)
-        return MistralProvider(settings={"default_model": hosted_default_model("mistral")})
+        return MistralProvider(settings=_keyed(default_model=hosted_default_model("mistral")))
 
-    _register_keyed(registry, fallback, "OPENAI_API_KEY", _openai, lambda _k: OpenAIProvider(settings={}), "openai")
+    _register_keyed(
+        registry, fallback, "OPENAI_API_KEY", _openai, lambda _k: OpenAIProvider(settings=_keyed()), "openai"
+    )
     _register_keyed(
         registry,
         fallback,
         "ANTHROPIC_API_KEY",
         _anthropic,
-        lambda _k: AnthropicProvider(settings={}),
+        lambda _k: AnthropicProvider(settings=_keyed()),
         "anthropic",
     )
-    _register_keyed(registry, fallback, "GROQ_API_KEY", _groq, lambda _k: GroqProvider(settings={}))
+    _register_keyed(registry, fallback, "GROQ_API_KEY", _groq, lambda _k: GroqProvider(settings=_keyed()))
     _register_keyed(registry, fallback, "MISTRAL_API_KEY", _mistral, _mistral_provider)
     return _register_huggingface(registry, fallback)
 
@@ -190,7 +201,7 @@ def _register_openai_compatible(registry: "ProviderRegistry", fallback: List[str
 
     # OpenRouter — Issue #4341; construction errors stay debug-logged as before.
     def _openrouter(_key: str):  # no api_key: the provider reads the vault on use (#22628)
-        return OpenRouterProvider(settings={"default_model": hosted_default_model("openrouter")})
+        return OpenRouterProvider(settings=_keyed(default_model=hosted_default_model("openrouter")))
 
     def _openrouter_key():
         return resolve_provider_key("OPENROUTER_API_KEY", config.openrouter_api_key)
@@ -213,9 +224,7 @@ def _register_hosted_inference(registry: "ProviderRegistry", fallback: List[str]
     if nous_key:
         try:
             nous_provider = NousPortalProvider(
-                settings={
-                    "default_model": config.misc.nous_default_model or NOUS_HERMES2_MIXTRAL_DPO,
-                }
+                settings=_keyed(default_model=config.misc.nous_default_model or NOUS_HERMES2_MIXTRAL_DPO)
             )
             registry.register(nous_provider)
             fallback.append(nous_provider.provider_name)

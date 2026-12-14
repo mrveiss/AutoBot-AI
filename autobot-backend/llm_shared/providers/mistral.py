@@ -45,7 +45,7 @@ from services.vault_bound_key import resolve_llm_api_key
 
 from ..base_provider import BaseProvider
 from .message_formatting import openai_function_tool_schemas
-from .rotating_client import retire_client
+from .rotating_client import acquire_client, release_client, retire_client
 
 logger = get_logger(__name__)
 
@@ -158,8 +158,9 @@ class MistralProvider(BaseProvider):
         self._total_requests += 1
         start = time.time()
         model = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             params = self._build_params(request, model, stream=False)
             response = await client.chat.completions.create(**params)
             return self._build_response(request, response, params, start)
@@ -174,6 +175,8 @@ class MistralProvider(BaseProvider):
                 request_id=request.request_id,
                 error=str(exc),
             )
+        finally:
+            release_client(self, client)
 
     def _build_response(self, request: LLMRequest, response, params: Dict[str, Any], start: float) -> LLMResponse:
         """Map a successful API response onto the shared LLMResponse."""
@@ -204,8 +207,9 @@ class MistralProvider(BaseProvider):
         """Stream a chat completion from Mistral, yielding text chunks."""
         self._total_requests += 1
         model = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             params = self._build_params(request, model, stream=True)
             stream = await client.chat.completions.create(**params)
             async for chunk in stream:
@@ -216,24 +220,32 @@ class MistralProvider(BaseProvider):
             self._total_errors += 1
             logger.error("Mistral stream_completion error: %s", exc)
             raise
+        finally:
+            release_client(self, client)  # after the last chunk, on failure, and when the consumer cancels
 
     async def is_available(self) -> bool:
         """Return True if the API key is set and the models endpoint responds."""
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             await client.models.list()
             return True
         except Exception:
             return False
+        finally:
+            release_client(self, client)
 
     async def list_models(self) -> List[str]:
         """Return available Mistral models, falling back to the static list."""
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             model_list = await client.models.list()
             return [m.id for m in model_list.data]
         except Exception:
             return list(MISTRAL_MODELS)
+        finally:
+            release_client(self, client)
 
 
 __all__ = ["MistralProvider", "MISTRAL_MODELS", "MISTRAL_API_BASE_URL"]

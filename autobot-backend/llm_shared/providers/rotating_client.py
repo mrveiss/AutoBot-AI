@@ -20,7 +20,27 @@ from autobot_shared.logging_manager import get_logger
 logger = get_logger(__name__)
 
 
-_PARKED_ATTR = "_parked_client"
+_LEASES_ATTR = "_client_leases"
+
+
+class _Lease:
+    """The calls (including streams) currently using one client, and whether it was replaced."""
+
+    __slots__ = ("client", "active", "retired")
+
+    def __init__(self, client: Any) -> None:
+        self.client = client  # a strong ref keeps ``id(client)`` unique while the entry exists
+        self.active = 0
+        self.retired = False
+
+
+def _leases(owner: Any) -> dict[int, _Lease]:
+    """The owner's lease table. Touched only on the event loop, like the client it guards (no lock)."""
+    leases = getattr(owner, _LEASES_ATTR, None)
+    if leases is None:
+        leases = {}
+        setattr(owner, _LEASES_ATTR, leases)
+    return leases
 
 
 def _close_best_effort(client: Any) -> None:
@@ -39,16 +59,42 @@ def _close_best_effort(client: Any) -> None:
         logger.debug("closing a retired client failed", exc_info=True)
 
 
-def retire_client(owner: Any, client: Any) -> None:
-    """Replace the client *owner* parked at the previous rotation with *client*, and close the former.
+def acquire_client(owner: Any, client: Any) -> Any:
+    """Mark *client* in use by one more call and return it. Pair with :func:`release_client` in a ``finally``."""
+    lease = _leases(owner).setdefault(id(client), _Lease(client))
+    lease.active += 1
+    return client
 
-    A call that picked up the old client before a rotation may still be streaming on it, so a replaced
-    client is parked for one more rotation instead of closed at once: that call finishes on the key it
-    started with. Only a call that outlives a whole further rotation can still be cut off.
+
+def release_client(owner: Any, client: Any) -> None:
+    """End one call's use of *client*; the last release of a retired client closes it. ``None`` is a no-op."""
+    if client is None:
+        return
+    leases = _leases(owner)
+    lease = leases.get(id(client))
+    if lease is None:
+        return
+    lease.active -= 1
+    if lease.active > 0:
+        return
+    del leases[id(client)]
+    if lease.retired:
+        _close_best_effort(client)
+
+
+def retire_client(owner: Any, client: Any) -> None:
+    """Close the client *owner* just replaced: now if no call uses it, else when the last call releases it.
+
+    A call (or stream) that picked up the old client before a rotation finishes on the key it started
+    with, however many rotations pass meanwhile.
     """
-    parked = getattr(owner, _PARKED_ATTR, None)
-    setattr(owner, _PARKED_ATTR, client)
-    _close_best_effort(parked)
+    if client is None:
+        return
+    lease = _leases(owner).get(id(client))
+    if lease is not None and lease.active > 0:
+        lease.retired = True
+        return
+    _close_best_effort(client)
 
 
 class KeyRotatingClientMixin:

@@ -43,3 +43,16 @@ def test_the_adapter_provider_follows_a_rotation(monkeypatch) -> None:
     monkeypatch.setitem(vault_mod._hydrated_keys, "OPENAI_API_KEY", "old-key")
     provider = OpenAIAdapter()._ensure_provider()
     _assert_follows_rotation(provider, monkeypatch)
+
+
+def test_a_keyless_registered_provider_still_reports_auth_configured(monkeypatch) -> None:
+    """The settings hold no key, yet the runtime fact records that a credential was resolved."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "OPENAI_API_KEY", "old-key")
+    registry = ProviderRegistry()
+    provider_registry._populate_default_providers(registry)
+    provider = registry.get_provider_by_name("openai")
+    assert provider is not None
+    assert "api_key" not in provider.settings
+    assert registry.get_provider_facts()["openai"].auth_configured is True
