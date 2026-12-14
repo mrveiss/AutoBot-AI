@@ -34,6 +34,8 @@ from knowledge.ingest_sanitize import guard_update, merge_update_metadata, sanit
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
+from knowledge.serving import SUPERSEDED_WHERE
+from knowledge.where_combine import and_where
 from knowledge.write_scope import guard_caller_metadata
 
 if TYPE_CHECKING:
@@ -428,7 +430,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
                 chroma_collection.query,
                 query_embeddings=[embedding],
                 n_results=3,
-                where=without_quarantine(),  # a quarantined fact is not a duplicate, and its id is not returned
+                where=and_where(without_quarantine(), SUPERSEDED_WHERE),  # neither quarantined nor superseded (#22617)
                 include=["metadatas", "distances"],
             )
             ids = (results.get("ids") or [[]])[0]
