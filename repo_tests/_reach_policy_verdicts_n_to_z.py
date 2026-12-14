@@ -380,4 +380,14 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "Tracked non-test .py, a subset of tracked Python; the test share grows at its own rate, so a "
         "share of all Python would sink with nothing wrong.",
     ),
+    "hook-dispatch-sites-23162": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "call_hook dispatch sites (file:line), not files; no file enumeration counts them (#23162).",
+    ),
+    "hook-subscriber-sites-23162": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "register_hook subscriber sites (file:line), not files; no file enumeration counts them (#23162).",
+    ),
 }
