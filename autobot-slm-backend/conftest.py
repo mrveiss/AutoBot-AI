@@ -553,33 +553,26 @@ except Exception:  # noqa: BLE001 — any import failure means "genuinely absent
     _pm_mod.__all__ = []  # type: ignore[attr-defined]
     sys.modules.setdefault("python_multipart", _pm_mod)
 # ── user_management ───────────────────────────────────────────────────────────
-# #22630: real packages over their dirs, not MagicMocks (pytest reads `pytest_plugins` off them).
+# #22630: the parents are real packages over their dirs, not MagicMocks (pytest reads `pytest_plugins` off them).
 for _m in ("user_management", "user_management.services"):
-    _LIFETIME.install(_m, sys.modules.get(_m) or types.ModuleType(_m))
+    if _LIFETIME.claim(_m):  # a foreign package under the name fails loudly (#23021)
+        _LIFETIME.install(_m, types.ModuleType(_m))
     sys.modules[_m].__path__ = [str(_SLM_ROOT.joinpath(*_m.split(".")))]
-for _m in [
-    "user_management",
-    "user_management.database",
-    "user_management.models",
-    "user_management.models.api_key",
-    "user_management.models.user",
-    "user_management.schemas",
-    "user_management.schemas.api_key",
-    "user_management.schemas.mfa",
-    "user_management.schemas.sso",
-    "user_management.schemas.user",
-    "user_management.services",
-    "user_management.services.api_key_service",
-    "user_management.services.base_service",
-    "user_management.services.mfa_service",
-    "user_management.services.sso_service",
-    # #11794: pytest runs user_management/services/__init__.py for real (sso_*_test.py); its
-    # from-imports must resolve via sys.modules or the package fails to collect.
-    "user_management.services.organization_service",
-    "user_management.services.team_service",
-    "user_management.services.user_service",
-]:
+_UM_STUBS = (
+    "database models models.api_key models.user schemas schemas.api_key schemas.mfa schemas.sso schemas.user services"
+    " services.api_key_service services.base_service services.mfa_service services.sso_service"
+    " services.organization_service services.team_service services.user_service"  # #11794: services/__init__ imports
+)
+for _m in ("user_management", *(f"user_management.{_c}" for _c in _UM_STUBS.split())):
     _stub(_m)
+# pytest returns the package above, so services/__init__ never runs: bind its __all__ from the stubbed children.
+_ums = sys.modules["user_management.services"]
+_ums.BaseService, _ums.TenantContext = _ums.base_service.BaseService, _ums.base_service.TenantContext
+_ums.OrganizationService, _ums.TeamService = (
+    _ums.organization_service.OrganizationService,
+    _ums.team_service.TeamService,
+)
+_ums.UserService = _ums.user_service.UserService
 _vc = types.ModuleType("user_management.services.vault_client")  # real one loads aiohttp + SSOT config (#22630)
 _vc.VaultClientError = type("VaultClientError", (Exception,), {})
 _LIFETIME.install(_vc.__name__, _vc)
