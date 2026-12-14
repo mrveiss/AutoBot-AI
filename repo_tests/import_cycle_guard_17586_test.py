@@ -11,8 +11,8 @@ non-trivial strongly connected component that is not in ``BASELINE``.
 
 * **Shrink-only baseline.** Every cycle that was a real import-order hazard (env registry, celery
   pricing task, SLM drift router) was fixed structurally in #17586. The function-local and
-  ``TYPE_CHECKING`` workarounds are not module-level edges; they are fixed in #23096. What remains is six package-facade cycles (``pkg/__init__`` imports a child,
-  the child imports ``pkg``), counted like any other cycle and baselined against #23095. The baseline
+  ``TYPE_CHECKING`` workarounds are not module-level edges; they are fixed in #23096. What remains is one package-facade cycle, ``chat_workflow`` (``pkg/__init__`` imports a
+  child, the child imports ``pkg``), counted like any other cycle and baselined against #23095. The baseline
   fails in BOTH directions -- a new cycle, and a stale entry -- and is keyed by the sorted member set,
   so a member change fails too.
 * **Reach.** A clean result must not mean "did not look": the population, every tree and the edge
