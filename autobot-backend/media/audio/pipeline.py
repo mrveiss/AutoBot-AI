@@ -9,6 +9,7 @@
 
 """The one pinned Whisper pipeline and its byte-level inference path."""
 
+import asyncio
 import os
 import tempfile
 import threading
@@ -303,3 +304,23 @@ def transcribe_bytes(pipe: Any, audio_bytes: bytes, *, mime: str = "", language:
             os.unlink(tmp_path)
         except OSError:
             pass
+
+
+def _transcribe_file_blocking(path: str, language: str) -> str | None:
+    """Load (first use) and run the pinned pipeline over *path*; None if it cannot load."""
+    pipe = get_whisper_pipeline()
+    if pipe is None:
+        return None
+    return transcribe_path(pipe, path, language=language, timestamps=True).text
+
+
+async def transcribe_file(path: str, *, language: str = "", timeout: float | None = None) -> str | None:
+    """Transcribe a local audio file on this node with the one pinned pipeline (#20604).
+
+    The single entry point for callers that hold a file path and want text (the
+    knowledge-base audio connector, ``NPUClient.transcribe_audio``). Audio never
+    leaves this node: there is no HTTP hop, and no NPU transcription route exists
+    for one to use. Returns None when the pipeline is unavailable, so the caller
+    can fall back; raises ``asyncio.TimeoutError`` after *timeout* seconds.
+    """
+    return await asyncio.wait_for(asyncio.to_thread(_transcribe_file_blocking, path, language), timeout)
