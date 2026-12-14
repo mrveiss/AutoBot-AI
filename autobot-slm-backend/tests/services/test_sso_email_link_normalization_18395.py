@@ -18,8 +18,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from autobot_shared.user_management import email_normalization
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_sso_service import SSOService, _make_full_provider, _sso_mod  # noqa: E402
 
@@ -32,8 +30,13 @@ class _LoweredColumn:
 
 
 def _stubbed_sql():
-    """The stubbed ``sqlalchemy`` has no real ``func``: give the shared predicate a recording ``lower``."""
-    return patch.object(email_normalization, "func", SimpleNamespace(lower=lambda _c: _LoweredColumn()))
+    """The stubbed ``sqlalchemy`` has no real ``func``: give the shared predicate a recording ``lower``.
+
+    Patched in the globals ``sso_service``'s own ``email_matches`` resolves ``func`` from, not on an imported
+    module object: another test's ``sys.modules`` purge can leave this file holding a second copy of
+    ``email_normalization`` that the service never calls.
+    """
+    return patch.dict(_sso_mod.email_matches.__globals__, {"func": SimpleNamespace(lower=lambda _c: _LoweredColumn())})
 
 
 def _compared_with(select: MagicMock) -> set[str]:
