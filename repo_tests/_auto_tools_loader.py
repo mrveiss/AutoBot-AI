@@ -18,7 +18,9 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-AUTO_TOOLS_DIR = Path(__file__).resolve().parents[1] / "autobot-backend" / "code_analysis" / "auto-tools"
+from repo_tests._paths import repo_root
+
+AUTO_TOOLS_DIR = repo_root() / "autobot-backend" / "code_analysis" / "auto-tools"
 
 
 def _exec_by_path(name: str, path: Path) -> ModuleType:

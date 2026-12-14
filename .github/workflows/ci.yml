@@ -1265,6 +1265,8 @@ jobs:
     # #23190: a step timeout kills pytest before the crash gate runs. A step timeout fails the step, not the job's
     # cancellation, so `!cancelled()` still fires here and names the test each worker never finished.
     - name: Name the test a hung shard was stuck in (#23190)
+      # #22975: every step after the memory lease carries the old 35 min work bound itself.
+      timeout-minutes: 35
       if: ${{ !cancelled() }}
       run: bash scripts/ci/pytest_inflight_report.sh "$RUNNER_TEMP/pytest-inflight"
 
