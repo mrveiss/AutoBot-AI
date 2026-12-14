@@ -1,0 +1,84 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// #23167: CeoChatView switches to the company's own persisted session in setup (before ChatInterface renders),
+// restores the personal /chat session on leave, and goes company A -> company B without passing through personal.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick, reactive } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { useChatStore } from '@/stores/useChatStore'
+import { PERSONAL_SESSION_KEY, companySessionKey } from '@/stores/chatSurfaceSession'
+
+const h = vi.hoisted(() => ({
+  route: { params: { companyId: 'c1' } as Record<string, string> },
+  controller: { switchToSession: vi.fn(), createNewSession: vi.fn() },
+  seenAtRender: [] as Array<string | null>,
+}))
+vi.mock('vue-router', () => ({ useRoute: () => h.route }))
+vi.mock('@/models/controllers', () => ({ useChatController: () => h.controller }))
+vi.mock('@/components/chat/ChatInterface.vue', async () => {
+  const { useChatStore: store } = await import('@/stores/useChatStore')
+  return { default: { setup() { h.seenAtRender.push(store().currentSessionId); return () => null } } }
+})
+
+import CeoChatView from '../CeoChatView.vue'
+
+const chat = (id: string) => ({ id, title: id, messages: [], isActive: false })
+
+beforeEach(() => {
+  localStorage.clear()
+  window.history.pushState({}, '', '/llc/companies/c1/ceo-chat')
+  setActivePinia(createPinia())
+  h.route = reactive({ params: { companyId: 'c1' } })
+  h.seenAtRender.length = 0
+  h.controller.switchToSession.mockReset().mockImplementation(async (id: string) => { useChatStore().currentSessionId = id })
+  h.controller.createNewSession.mockReset().mockImplementation(async () => 'created')
+})
+
+function seed(store = useChatStore()) {
+  ;['p1', 'ceo-c1', 'ceo-c2'].forEach((id) => store.importSession(chat(id)))
+  localStorage.setItem(PERSONAL_SESSION_KEY, 'p1')
+  localStorage.setItem(companySessionKey('c1'), 'ceo-c1')
+  localStorage.setItem(companySessionKey('c2'), 'ceo-c2')
+  return store
+}
+
+describe('CeoChatView surface sessions (#23167)', () => {
+  it('opens the company session before ChatInterface renders, never the personal one the store held', async () => {
+    window.history.pushState({}, '', '/chat')
+    const store = seed()
+    store.currentSessionId = 'p1' // what /chat left in the store
+    window.history.pushState({}, '', '/llc/companies/c1/ceo-chat')
+    mount(CeoChatView)
+    await flushPromises()
+    expect(h.seenAtRender[0]).toBe('ceo-c1')
+    expect(h.controller.switchToSession).toHaveBeenCalledWith('ceo-c1')
+  })
+
+  it('restores the personal /chat session on leave', async () => {
+    const store = seed()
+    const wrapper = mount(CeoChatView)
+    await flushPromises()
+    window.history.pushState({}, '', '/chat')
+    wrapper.unmount()
+    await flushPromises()
+    expect(h.controller.switchToSession).toHaveBeenLastCalledWith('p1')
+    expect(store.currentSessionId).toBe('p1')
+    expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('p1')
+    expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+  })
+
+  it('company A to company B enters B directly, without passing through the personal session', async () => {
+    seed()
+    mount(CeoChatView)
+    await flushPromises()
+    h.controller.switchToSession.mockClear()
+    window.history.pushState({}, '', '/llc/companies/c2/ceo-chat')
+    h.route.params.companyId = 'c2'
+    await nextTick(); await flushPromises()
+    expect(h.controller.switchToSession.mock.calls.map((c) => c[0])).toEqual(['ceo-c2'])
+    expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('p1')
+    expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+    expect(localStorage.getItem(companySessionKey('c2'))).toBe('ceo-c2')
+  })
+})
