@@ -24,6 +24,7 @@ from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 from type_defs.common import Metadata
 
+from .bug_prediction_scope import run_bug_prediction
 from .problem_dedup import dedupe_same_location_problems
 
 logger = get_logger(__name__)
@@ -43,7 +44,6 @@ if not _analyzers_available:
     logger.warning("Code intelligence analyzers not available: %s", AntiPatternDetector)
 _anti_pattern_detector = None if _analyzers_available else AntiPatternDetector  # type: ignore[assignment]
 _performance_analyzer = None if _analyzers_available else PerformanceAnalyzer  # type: ignore[assignment]
-_bug_predictor = None if _analyzers_available else BugPredictor  # type: ignore[assignment]
 
 
 # =============================================================================
@@ -998,51 +998,14 @@ def _run_performance_analysis(file_path: str) -> List[Dict]:
     return problems
 
 
-def _run_bug_prediction(file_path: str) -> List[Dict]:
-    """Run bug prediction analysis (Issue #398: extracted, Issue #662: thread-safe)."""
+def _run_bug_prediction(file_path: str, scan_root: Path | None) -> List[Dict]:
+    """Bug prediction from the scanned source's own repository (#22133)."""
     if not _analyzers_available:
         return []
-    global _bug_predictor
-
-    problems = []
-    try:
-        if _bug_predictor is None:
-            with _analyzers_lock:
-                # Double-check after acquiring lock
-                if _bug_predictor is None:
-                    project_root = Path(file_path).parent
-                    while project_root.parent != project_root:
-                        if (project_root / ".git").exists():
-                            break
-                        project_root = project_root.parent
-                    _bug_predictor = BugPredictor(str(project_root))
-
-        risk_assessment = _bug_predictor.analyze_file(file_path)
-        if risk_assessment.overall_risk >= 70:
-            severity = "high" if risk_assessment.overall_risk >= 85 else "medium"
-            suggestion = (
-                "; ".join(risk_assessment.recommendations[:3])
-                if risk_assessment.recommendations
-                else "Review code complexity"
-            )
-            problems.append(
-                {
-                    "type": "bug_prediction_high_risk",
-                    "severity": severity,
-                    "line": 1,
-                    "description": (
-                        f"High bug risk score: {risk_assessment.overall_risk:.0f}/100. "
-                        f"Risk level: {risk_assessment.risk_level.value}"
-                    ),
-                    "suggestion": suggestion,
-                }
-            )
-    except Exception as e:
-        logger.debug("Bug prediction skipped for %s: %s", file_path, e)
-    return problems
+    return run_bug_prediction(file_path, scan_root, BugPredictor)
 
 
-def _run_code_intelligence_analyzers(file_path: str) -> List[Dict]:
+def _run_code_intelligence_analyzers(file_path: str, scan_root: Path | None = None) -> List[Dict]:
     """Run code intelligence analyzers (Issue #398: refactored)."""
     if not _analyzers_available:
         return []
@@ -1050,7 +1013,7 @@ def _run_code_intelligence_analyzers(file_path: str) -> List[Dict]:
     problems = []
     problems.extend(_run_anti_pattern_analysis(file_path))
     problems.extend(_run_performance_analysis(file_path))
-    problems.extend(_run_bug_prediction(file_path))
+    problems.extend(_run_bug_prediction(file_path, scan_root))
     return problems
 
 
@@ -1446,7 +1409,7 @@ def detect_race_conditions(tree: ast.AST, content: str, file_path: str) -> List[
     return problems
 
 
-async def analyze_python_file(file_path: str, use_llm: bool = False) -> Metadata:
+async def analyze_python_file(file_path: str, use_llm: bool = False, scan_root: Path | None = None) -> Metadata:
     """
     Analyze a Python file for functions, classes, and potential issues.
 
@@ -1458,7 +1421,7 @@ async def analyze_python_file(file_path: str, use_llm: bool = False) -> Metadata
             content = await f.read()
 
         tree = ast.parse(content)
-        return await _run_analysis_phases(file_path, content, tree, use_llm)
+        return await _run_analysis_phases(file_path, content, tree, use_llm, scan_root)
 
     except OSError as e:
         logger.error("Failed to read Python file %s: %s", file_path, e)
@@ -1574,12 +1537,10 @@ def _create_parse_error_result(error_msg: str) -> Metadata:
     return result
 
 
-async def _run_analysis_phases(file_path: str, content: str, tree: ast.AST, use_llm: bool) -> Metadata:
-    """
-    Execute all analysis phases on parsed Python content.
-
-    Issue #620.
-    """
+async def _run_analysis_phases(
+    file_path: str, content: str, tree: ast.AST, use_llm: bool, scan_root: Path | None = None
+) -> Metadata:
+    """Execute all analysis phases on parsed Python content (Issue #620)."""
     # Phase 1: AST analysis (functions, classes, imports, long function problems)
     functions, classes, imports, problems = _analyze_ast_nodes(tree)
 
@@ -1599,7 +1560,7 @@ async def _run_analysis_phases(file_path: str, content: str, tree: ast.AST, use_
         logger.debug("Race condition detection skipped for %s: %s", file_path, e)
 
     # Phase 5: Code intelligence analyzers (#711: thread pool, keeps the loop free)
-    problems.extend(await asyncio.to_thread(_run_code_intelligence_analyzers, file_path))
+    problems.extend(await asyncio.to_thread(_run_code_intelligence_analyzers, file_path, scan_root))
 
     # Phase 6: Count line types (Issue #368)
     line_counts = _count_python_line_types(content, tree)

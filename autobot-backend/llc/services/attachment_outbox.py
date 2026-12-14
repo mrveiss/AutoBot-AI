@@ -16,6 +16,9 @@ Safety properties, each of which has a test:
 * **Owned.** An entry carries the storage identity of the node that wrote it, and only a node
   with that identity drains it. On another node a missing file proves nothing, so the entry is
   skipped, never cleared.
+* **Mounted.** The root must carry the marker holding this node's storage id (#20226); on a
+  detached volume the bare mountpoint passes every existence check, so without the marker each
+  entry would clear as "already gone". An unverified root drains nothing and touches nothing.
 * **No starvation.** Entries are claimed oldest-attempt first with a retry gap; after
   ``AUTOBOT_LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS`` failures an entry is marked stuck, kept, skipped
   and counted.
@@ -43,7 +46,9 @@ from llc.storage_root import (
     LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS,
     LLC_ATTACHMENT_REMOVAL_RETRY_SECONDS,
     LLC_ATTACHMENT_ROOT_ID_OVERRIDE,
+    LLC_ATTACHMENT_VOLUME_MARKER,
     company_confined_path,
+    is_store_internal,
 )
 
 logger = get_logger(__name__)
@@ -123,6 +128,25 @@ def _unlink(root: Path, storage_path: str, attachment_id: uuid.UUID, company_id:
     target.unlink(missing_ok=True)
 
 
+def volume_present(root: Path, root_id: str) -> bool:
+    """True when *root* is the volume this node's entries were written against (#20226).
+
+    The marker must exist and equal *root_id*. A root with content (dot-prefixed entries such as `.staging`
+    are not content) but no marker is an existing volume from before the marker: it is stamped here.
+    An empty or missing root is never stamped, so a detached volume's bare mountpoint stays unverified.
+    """
+    marker = root / LLC_ATTACHMENT_VOLUME_MARKER
+    try:
+        if marker.is_file():
+            return marker.read_text(encoding="utf-8").strip() == root_id
+        if root.is_dir() and any(not is_store_internal(child.name) for child in root.iterdir()):
+            marker.write_text(root_id + "\n", encoding="utf-8")
+            return True
+    except OSError as exc:
+        logger.warning("#20226: attachment volume marker unreadable at %s: %s", root, exc)
+    return False
+
+
 def _record_failure(entry: Entry, exc: Exception) -> None:
     entry.last_error = f"{type(exc).__name__}: {exc}"
     logger.error("#19756: attachment file removal %s failed (attempt %s): %s", entry.id, entry.attempts, exc)
@@ -153,6 +177,13 @@ async def drain_removals(
     A cleared entry is deleted; a failed one keeps its error and, after enough failures, is marked
     stuck. Entries another worker holds are not seen (SKIP LOCKED), so a lost race returns 0.
     """
+    if not await asyncio.to_thread(volume_present, root, root_id):
+        logger.warning(
+            "#20226: attachment storage at %s is not the mounted volume (marker missing or different); "
+            "pending file removals were left untouched and will retry",
+            root,
+        )
+        return 0
     entries = list((await session.execute(claim_statement(root_id, only_ids))).scalars().all())
     cleared = 0
     for entry in entries:

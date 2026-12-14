@@ -70,6 +70,8 @@ ALLOWED_ROOT_FILES: frozenset[str] = frozenset(
         "INSTALL.md",
         "QUICK_REFERENCE.md",
         "README.md",
+        # Read from the repo root by the automatic second reviewer (#23132).
+        "REVIEW.md",
         # Machine-read config that happens to carry a .txt extension. Read by
         # pipeline-scripts/check-new-module-callers.sh, which resolves it from
         # the repo root — it is a tooling contract, not a document.

@@ -666,7 +666,7 @@ async def get_terminal_command_history(
         }
 
     # Get command history from active terminal
-    history = session_manager.get_command_history(session_id)
+    history = await session_manager.get_command_history(session_id)
 
     return {
         "session_id": session_id,

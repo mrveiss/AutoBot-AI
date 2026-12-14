@@ -12,6 +12,10 @@ Focuses on:
 - WCAG 2.1 AA compliance improvements
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
 import json
 import re
 import shutil
