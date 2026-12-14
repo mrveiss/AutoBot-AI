@@ -2,23 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""#11958: the inline (AUTOBOT_CHAT_APPROVAL_GATE=0) graph path must not
-re-dispatch already-executed tool-call summaries.
+"""#11958, #23119: ``execute_tools`` dispatches a planned tool call exactly once.
 
-Root cause: generate_response's flag-OFF tail (chat_workflow/graph.py) reads
-ctx.execution_history — POST-EXECUTION summary dicts shaped
-``{"tool": ..., "status": ...}`` produced by the inline dispatch inside
-manager._run_continuation_loop_iteration -> _process_tool_calls ->
-_dispatch_tool_call — and returns them under state["tool_calls"].
-route_after_generation then routes any turn with a non-empty tool_calls list
-to execute_tools, which called manager._process_tool_calls(tool_calls, ...)
-again on that same already-executed, wrongly-shaped list.
-_dispatch_tool_call does ``tool_call["name"]`` directly, raising
-``KeyError: 'name'`` on the post-execution shape (no "name" key).
+Chat always takes the planned path (#23111): ``generate_response`` only parses the model's calls, and the graph's
+``execute_tools`` node is the one place they are dispatched. The inline path that once dispatched them in
+``generate_response`` and handed back post-execution summaries (no ``name`` key, so a second dispatch raised
+``KeyError: 'name'``) is retired.
 
-This test pins that: (1) a tool-using turn no longer raises, (2) the tool is
-dispatched exactly once (inline, never re-dispatched by execute_tools), and
-(3) the flag-ON plan/execute split (#11202) is untouched.
+This test pins that a pre-execution ``{"name", "params"}`` list is dispatched once through ``execute_tools`` and
+the calls are cleared afterwards.
 """
 
 from __future__ import annotations

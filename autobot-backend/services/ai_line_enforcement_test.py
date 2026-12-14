@@ -112,7 +112,7 @@ async def test_one_tool_three_actions_three_lines(factory, world):
     delete = await _act("crm", {"action": "delete"})
 
     assert (read.outcome, send.outcome, delete.outcome) == (Outcome.RUN, Outcome.HOLD, Outcome.REFUSE)
-    assert {read.approval_id, send.approval_id, delete.approval_id} == {None}  # no line files a queue row (#23119)
+    assert await _approvals(factory) == []  # no line files a queue row (#23119)
 
 
 async def test_line_one_runs_and_reports(factory, world):
@@ -132,7 +132,7 @@ async def test_line_two_holds_and_files_no_queue_row_by_default(factory, world):
     """#23119: nothing resumes a queue row, so ``enforce_line`` with its default arguments files none."""
     await _set(factory, "crm:send", L2)
     verdict = await _act("crm", {"action": "send", "body": "hello"})
-    assert verdict.outcome is Outcome.HOLD and verdict.approval_id is None and not verdict.approval_recorded
+    assert verdict.outcome is Outcome.HOLD
     assert await _approvals(factory) == []
 
 

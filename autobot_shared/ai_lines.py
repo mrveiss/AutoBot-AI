@@ -7,7 +7,7 @@
 Owner rule 2026-10-12. For every ACTION of every tool, AI has one of three lines:
 
 1. ``autonomous``      -- AI does it alone, then reports.
-2. ``draft_then_send`` -- AI drafts, a person sends; it waits in Approvals.
+2. ``draft_then_send`` -- AI drafts, a person sends; the surface holds it in its own prompt.
 3. ``never``           -- AI never touches; only people act.
 
 A line that is not set counts as line 2 until the owner role decides.

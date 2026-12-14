@@ -87,8 +87,6 @@ class LineVerdict:
 
     outcome: Outcome
     resolution: LineResolution
-    approval_id: Optional[str] = None
-    approval_recorded: bool = False
 
     @property
     def message(self) -> str:
@@ -261,7 +259,6 @@ async def _report(
             details={
                 "surface": surface,
                 "source": verdict.resolution.source,
-                "approval_id": verdict.approval_id,
                 **({"attachment_floor_waived": True} if floor_waived else {}),  # #20195: ran on the admin's setting
                 **({"company_id": str(company_id)} if company_id else {}),  # #21853
                 **({"agent_id": str(agent_id)} if agent_id else {}),

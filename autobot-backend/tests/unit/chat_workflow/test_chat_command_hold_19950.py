@@ -102,7 +102,6 @@ def _verdict(outcome: Outcome) -> SimpleNamespace:
     return SimpleNamespace(
         outcome=outcome,
         message="held",
-        approval_id=None,
         resolution=SimpleNamespace(line=AiLine.DRAFT_THEN_SEND, floor_category=None),
     )
 

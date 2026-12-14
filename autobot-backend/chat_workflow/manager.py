@@ -839,7 +839,7 @@ class ChatWorkflowManager(
         streaming_msg.set_metadata("message_type", "llm_response_chunk")
 
     def _handle_tool_call_done(self, chunk_data: Dict[str, Any], llm_response: str):
-        """Handle completion when tool call is done. Issue #620. The final chunk's usage rides out (#22123)."""
+        """Tool call done (#620); the final chunk's usage rides out (#22123), model blank: the segment marker has it."""
         if chunk_data.get("done", False):
             self._log_stream_completion(llm_response)
             return (usage_marker(chunk_data, ""), llm_response, True, False)
