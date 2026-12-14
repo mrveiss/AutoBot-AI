@@ -67,7 +67,9 @@ async def test_the_tools_terminal_with_no_chat_leases_the_authenticated_users_ow
     kwargs = leasing.taken.await_args.kwargs
     assert kwargs["owner"] == "user:p-alice" and kwargs["company_id"] == uuid.UUID(COMPANY)
     cwd = pty_manager.create_session.call_args.kwargs["initial_cwd"]
-    assert Path(cwd).is_relative_to(leasing.root) and not Path(cwd).is_relative_to(PATH.PROJECT_ROOT)
+    assert Path(cwd).is_relative_to(leasing.root) and not Path(cwd).is_relative_to(
+        Path(str(PATH.PROJECT_ROOT)).resolve()
+    )
 
 
 @pytest.mark.asyncio

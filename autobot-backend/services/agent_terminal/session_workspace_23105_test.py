@@ -60,7 +60,9 @@ async def test_a_company_chat_leases_its_own_workspace_and_its_shell_starts_unde
     assert kwargs["owner"] == "chat:conv-1" and kwargs["company_id"] == uuid.UUID(COMPANY)
     cwd = pty_manager.create_session.call_args.kwargs["initial_cwd"]
     assert cwd == metadata[WORKSPACE_KEY]
-    assert Path(cwd).is_relative_to(leasing.root / COMPANY) and not Path(cwd).is_relative_to(PATH.PROJECT_ROOT)
+    assert Path(cwd).is_relative_to(leasing.root / COMPANY) and not Path(cwd).is_relative_to(
+        Path(str(PATH.PROJECT_ROOT)).resolve()
+    )
     leasing.db.commit.assert_awaited()
 
 
@@ -146,8 +148,9 @@ def test_a_sibling_whose_name_extends_the_install_root_is_not_inside_it():
     assert session_workspace._outside_install_root(sibling) == sibling
 
 
-def test_a_path_in_a_sibling_whose_name_extends_the_root_is_refused(tmp_path):
+def test_a_path_in_a_sibling_whose_name_extends_the_root_is_refused(tmp_path, monkeypatch):
     """``<root>-evil/x`` is outside ``<root>``: containment is by path, never by string prefix."""
+    monkeypatch.setattr(session_workspace, "_outside_install_root", lambda resolved: resolved)  # only the root check
     with pytest.raises(session_workspace.WorkspaceUnavailable):
         session_workspace._contained(tmp_path / "ws-evil" / "x", (tmp_path / "ws").resolve())
 
@@ -407,7 +410,9 @@ async def test_an_alive_shell_started_elsewhere_is_replaced_not_used(leasing, pt
     await CommandExecutor(chat_history_manager=Chats(COMPANY))._live_pty(_agent_session())
 
     pty_manager.close_session.assert_called_once_with("conv-1")
-    assert not Path(pty_manager.create_session.call_args.kwargs["initial_cwd"]).is_relative_to(PATH.PROJECT_ROOT)
+    assert not Path(pty_manager.create_session.call_args.kwargs["initial_cwd"]).is_relative_to(
+        Path(str(PATH.PROJECT_ROOT)).resolve()
+    )
 
 
 def test_reuse_of_an_alive_shell_requires_the_same_start_directory(pty_manager):
