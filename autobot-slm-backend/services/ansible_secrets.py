@@ -174,9 +174,22 @@ _BARE_ITEM = re.compile(r"^[ \t]*-[ \t]+(.+)$")
 _ROLE_CALL = re.compile(r"^([ \t]*)(?:-[ \t]+)?(?:\w+\.)*(?:include|import)_role[ \t]*:[ \t]*(.*)$")
 
 
+_TRAILING_COMMENT = re.compile(r"[ \t]+#.*$")
+
+
+def _strip_comment(raw: str) -> str:
+    """*raw* without a trailing ``  # ...``: quote-unaware ON PURPOSE, because it fails closed.
+
+    A ``#`` inside a quoted entry (``["a #b.yml"]``) truncates it, and the truncated value then lacks its closing
+    bracket or names no file in the tree, so ``_resolve_ref`` / the inline check raise ``_Unresolved`` and the
+    playbook counts as a consumer. Never "fix" this into a lenient parse that would make that entry a silent miss.
+    """
+    return _TRAILING_COMMENT.sub("", raw)
+
+
 def _clean(raw: str) -> str:
     """A YAML scalar without its trailing comment or quotes."""
-    return re.sub(r"[ \t]+#.*$", "", raw.strip()).strip().strip("\"'")
+    return _strip_comment(raw.strip()).strip().strip("\"'")
 
 
 def _templated(value: str) -> bool:
@@ -242,7 +255,7 @@ def _role_call_args(body: str):
         call = _ROLE_CALL.match(line)
         if not call:
             continue
-        inline = re.sub(r"[ \t]+#.*$", "", call.group(2)).strip()
+        inline = _strip_comment(call.group(2)).strip()
         if inline:
             yield {k: _clean(v) for k, v in re.findall(r"""(\w+)=("[^"]*"|'[^']*'|\S+)""", inline)}
             continue
@@ -376,7 +389,7 @@ def _vars_files(body: str) -> list[str]:
         key = _VARS_FILES_KEY.match(line)
         if not key:
             continue
-        inline = re.sub(r"[ \t]+#.*$", "", key.group(2)).strip()
+        inline = _strip_comment(key.group(2)).strip()
         if inline:
             if not (inline.startswith("[") and inline.endswith("]")):
                 raise _Unresolved(inline)

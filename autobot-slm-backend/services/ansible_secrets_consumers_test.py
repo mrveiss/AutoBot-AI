@@ -371,7 +371,16 @@ def test_every_supported_vars_files_list_form_is_followed(monkeypatch, tmp_path,
     assert _consumes(module, root, "vf.yml", "- hosts: all\n" + vars_files + "  tasks: []\n")
 
 
-@pytest.mark.parametrize("vars_files", ("  vars_files: secret-vars.yml\n", "  vars_files:\n    - [a.yml, b.yml]\n"))
+@pytest.mark.parametrize(
+    "vars_files",
+    (
+        "  vars_files: secret-vars.yml\n",
+        "  vars_files:\n    - [a.yml, b.yml]\n",
+        # A quoted "#" truncates the entry (the strip is quote-unaware on purpose), which must fail closed.
+        "  vars_files: ['a #b.yml']\n",
+        "  vars_files:\n    - 'a #b.yml'\n",
+    ),
+)
 def test_a_vars_files_form_naming_no_single_file_is_doubt_and_so_a_consumer(monkeypatch, tmp_path, vars_files):
     module = _load(monkeypatch)
     root = _tree(tmp_path)

@@ -204,7 +204,9 @@ class SSOService(BaseService):
             raise SSOProviderNotFoundError(f"SSO provider {provider_id} not found")
         return provider
 
-    async def update_provider(self, provider_id: uuid.UUID, data: SSOProviderUpdate, *, actor=None) -> SSOProvider:
+    async def update_provider(
+        self, provider_id: uuid.UUID, data: SSOProviderUpdate, *, actor: str | None = None
+    ) -> SSOProvider:
         """Update an existing SSO provider with secure credential handling; *actor* is the signed-in admin."""
         provider = await self.get_provider(provider_id)
         update_data = data.model_dump(exclude_unset=True)
@@ -212,9 +214,7 @@ class SSOService(BaseService):
         # Handle config updates specially to extract/update secrets
         if "config" in update_data:
             secrets_mgr = SSOSecretsManager(self.session)
-            # Update secrets and get sanitized config
-            sanitized_config = await secrets_mgr.store_secrets(provider_id, update_data["config"], actor=actor)
-            update_data["config"] = sanitized_config
+            update_data["config"] = await secrets_mgr.store_secrets(provider_id, update_data["config"], actor=actor)
 
         for field, value in update_data.items():
             setattr(provider, field, value)

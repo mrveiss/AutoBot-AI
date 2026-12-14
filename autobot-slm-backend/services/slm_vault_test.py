@@ -12,6 +12,7 @@ the operation.
 
 import asyncio
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -265,3 +266,15 @@ def test_a_completed_transaction_keeps_every_write(vault):
     _run(two_writes())
     assert vault.names() == ["one", "two"]
     assert len(vault.audit) == 2
+
+
+def test_the_name_limit_is_the_model_column_width():
+    """``NAME_MAX_LENGTH`` and the ``name`` column's width are one limit written twice (the conftest stubs the model,
+    so the service cannot import it): read both from source and require them equal, so widening one fails here."""
+    slm = Path(__file__).resolve().parents[1]
+    service = (slm / "services" / "slm_vault.py").read_text(encoding="utf-8")
+    model = (slm / "models" / "slm_vault_secret.py").read_text(encoding="utf-8")
+    limit = re.search(r"(?m)^NAME_MAX_LENGTH = (\d+)$", service)
+    column = re.search(r"(?m)^\s+name = Column\(String\((\d+)\)", model)
+    assert limit and column, "NAME_MAX_LENGTH or the name column is no longer where this test reads it"
+    assert int(limit.group(1)) == int(column.group(1))

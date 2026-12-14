@@ -13,7 +13,6 @@ reader yet is listed in UNREAD with its reason; the list only shrinks.
 from __future__ import annotations
 
 import ast
-import functools
 import re
 
 from repo_tests._paths import repo_root
@@ -78,8 +77,19 @@ def _node_reads(node: ast.AST) -> set[str]:
     return set()
 
 
-@functools.lru_cache(maxsize=None)
-def _python_reads(text: str) -> frozenset[str] | None:
+#: Parsed reads per ``(path, hash of its text)``: only the name sets are kept, never the file text itself.
+_READS: dict[tuple[str, int], frozenset[str] | None] = {}
+
+
+def _python_reads(rel: str, text: str) -> frozenset[str] | None:
+    """The memoised :func:`_parse_reads` of *text*, keyed so the cache never pins a file's source."""
+    key = (rel, hash(text))
+    if key not in _READS:
+        _READS[key] = _parse_reads(text)
+    return _READS[key]
+
+
+def _parse_reads(text: str) -> frozenset[str] | None:
     """Every setting name the Python *text* reads in executable code, or None when it does not parse.
 
     Parsed, not matched: an assignment target (``config.misc.x = 1``) and a string that merely contains the text of a
@@ -101,7 +111,7 @@ def _is_read(name: str, rel: str, text: str) -> bool:
     a self-referencing ``name: "{{ name }}"`` counts as a declaration.
     """
     n = re.escape(name)
-    if rel.endswith(".py") and (reads := _python_reads(text)) is not None:
+    if rel.endswith(".py") and (reads := _python_reads(rel, text)) is not None:
         return name in reads
     text = code_text(text, name=rel, strip_trailing=True)
     if rel.endswith(".py"):
