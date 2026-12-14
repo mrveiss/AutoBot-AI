@@ -7,8 +7,9 @@
 WebSockets are exempt from the browser same-origin/CORS policy, so a malicious
 page can open an authenticated socket using the victim's ambient cookies
 (Cross-Site WebSocket Hijacking — CSWSH). :func:`validate_ws_origin` rejects a
-cross-origin handshake by checking the ``Origin`` header against the same CORS
-allowlist the HTTP layer uses.
+cross-origin handshake: an ``Origin`` is accepted when it is the same origin as the
+handshake's ``Host`` (the browser's own page, behind the edge proxy), or when it is on
+the same CORS allowlist the HTTP layer uses (#23205).
 
 Originally added inline to ``api/task_workspace_ws.py`` (#11051); extracted here
 so every authenticated WS endpoint can reuse one audited implementation (#11088).
@@ -19,6 +20,7 @@ from __future__ import annotations
 import logging
 import os
 from typing import TYPE_CHECKING, Awaitable, Callable
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, WebSocket
 
@@ -32,13 +34,46 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 logger = logging.getLogger(__name__)
 
 
+_DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
+
+
+def _host_port(authority: str, scheme: str) -> "tuple[str, int] | None":
+    """Lower-cased host and port of *authority*; a missing port is *scheme*'s default. None if unparseable."""
+    try:
+        parts = urlsplit(f"//{authority}")
+        if parts.username is not None or parts.path or parts.query or not parts.hostname:
+            return None
+        return parts.hostname, parts.port or _DEFAULT_PORTS[scheme]
+    except ValueError:  # bad port / malformed IPv6 literal
+        return None
+
+
+def _is_same_origin(origin: str, host_header: str) -> bool:
+    """True when *origin*'s host:port equals the handshake ``Host`` (scheme-default ports normalised).
+
+    The edge proxy forwards ``Host $host``, which carries no port, so a non-default-port
+    origin never matches and falls back to the allowlist. Unparseable, ``null`` or
+    host-less values are never same-origin.
+    """
+    if not host_header or not host_header.strip():
+        return False
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
+    if parts.scheme not in _DEFAULT_PORTS or parts.path or parts.query or parts.fragment:
+        return False
+    origin_hp = _host_port(parts.netloc, parts.scheme)
+    return origin_hp is not None and origin_hp == _host_port(host_header.strip(), parts.scheme)
+
+
 def validate_ws_origin(websocket: WebSocket) -> None:
     """Reject cross-origin (CSWSH) WebSocket handshakes — ``Origin`` check only.
 
-    When an ``Origin`` header is present (browser client) it MUST be on the CORS
-    allowlist; non-browser clients (native apps, server-to-server, CLI) omit
-    ``Origin`` and are not subject to CSWSH, so they are allowed through here.
-    Authentication/authorisation is decided separately by each endpoint's own
+    When an ``Origin`` header is present (browser client) it MUST be the same origin as the
+    handshake's ``Host`` or be on the CORS allowlist; non-browser clients (native apps,
+    server-to-server, CLI) omit ``Origin`` and are not subject to CSWSH, so they are allowed
+    through here. Authentication/authorisation is decided separately by each endpoint's own
     auth logic — this only closes the cross-origin hijacking vector.
 
     Fail-closed: a disallowed or unresolvable ``Origin`` raises ``PermissionError``.
@@ -47,6 +82,8 @@ def validate_ws_origin(websocket: WebSocket) -> None:
     origin = websocket.headers.get("origin", "")
     if not origin:
         return  # non-browser client (no Origin) — not subject to CSWSH
+    if _is_same_origin(origin, websocket.headers.get("host", "")):
+        return  # the page's own origin: not cross-site (#23205)
     try:
         from config.manager import get_config_manager  # noqa: PLC0415
 

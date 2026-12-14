@@ -122,6 +122,15 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
   admin's set (#19125, owner decision 2026-10-21: "Super admin is the highest form of admin") —
   grant or change it in `ROLE_PERMISSIONS`, not in the gate. `desktop_ws_role_gate_17054_test.py` asserts
   both the table's answer and the socket's. SLM console route (#22144): [`VNC_MCP_ARCHITECTURE.md`](VNC_MCP_ARCHITECTURE.md).
+- **WebSocket `Origin` (CSWSH, #23205).** `validate_ws_origin` admits a handshake whose `Origin` is the same origin
+  as its `Host` (host:port compared, scheme-default ports normalised, host lower-cased; a missing, unparseable or `null`
+  `Origin`/`Host` is never same-origin), or whose `Origin` is on the `CORS_ORIGINS` allowlist, which still alone governs
+  genuinely cross-origin clients; a config failure admits nothing cross-origin. The edge nginx sends `Host $host`, which
+  drops the port, so only default-port origins match by Host; any other port must be allowlisted. DNS rebinding does not
+  defeat the same-origin rule: the WS credential is never ambient. `_resolve_ws_user` takes a bearer token from the
+  `Sec-WebSocket-Protocol` subprotocol or the query string, else an `Authorization` / `X-Session-ID` / dev-mode header (no
+  cookie is read), and a rebound page is a different origin from the real app, so it cannot read the token and a
+  browser WebSocket cannot set those headers.
 
 ## 6. Memory graph / Graph-RAG ownership
 
