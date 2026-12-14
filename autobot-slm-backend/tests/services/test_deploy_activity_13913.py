@@ -97,7 +97,8 @@ class _FakeProc:
 
     def __init__(self, stdout: bytes = b"", returncode: int = 0, hang: bool = False):
         self._stdout = stdout
-        self.returncode = returncode
+        # A hung child has not exited: its returncode stays None until it is killed and reaped (#20924).
+        self.returncode = None if hang else returncode
         self._hang = hang
         self.killed = False
 
@@ -108,8 +109,11 @@ class _FakeProc:
 
     def kill(self):
         self.killed = True
+        self.returncode = -9
 
     async def wait(self):
+        if self.returncode is None:
+            self.returncode = 0
         return self.returncode
 
 

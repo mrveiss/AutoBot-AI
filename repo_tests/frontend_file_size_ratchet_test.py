@@ -322,3 +322,17 @@ def test_the_commit_path_reports_an_unreadable_staged_file(hook, tmp_path, monke
     """End to end on the path that blocks a push, not just on the message builder."""
     monkeypatch.setattr(hook, "repo_root", lambda: tmp_path)
     assert hook.check_paths(["autobot-frontend/src/never_written.vue"]) == 1
+
+
+def test_checker_verdicts_on_a_fixture_table_frontend(hook, monkeypatch):
+    """#22550: the shared core gives this checker the ratchet verdicts it always had."""
+    monkeypatch.setitem(hook.KNOWN_LARGE, "autobot-frontend/src/zz_old.vue", 700)
+    assert "over its recorded ceiling of 700" in hook.verdict(
+        "autobot-frontend/src/zz_old.vue", 701
+    )  # grandfathered file that grew
+    assert hook.verdict("autobot-frontend/src/zz_old.vue", 700) is None  # at the ceiling
+    assert hook.verdict("autobot-frontend/src/zz_old.vue", 650) is None  # under the ceiling is not a failure
+    assert hook.verdict("autobot-frontend/src/zz_new.vue", hook.MAX_LINES) is None
+    assert f"{hook.MAX_LINES + 1} lines" in hook.verdict(
+        "autobot-frontend/src/zz_new.vue", hook.MAX_LINES + 1
+    )  # new file over the limit

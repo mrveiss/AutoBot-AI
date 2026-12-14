@@ -113,7 +113,9 @@ async def test_the_live_dispatch_seam_reaches_and_awaits_the_verifier() -> None:
     # The BLOCK verdict short-circuits dispatch — only the verifier's own
     # message is yielded, proving the call was reached mid-seam, not bypassed.
     assert len(messages) == 1
-    assert messages[0].type == "approval_required"
+    # #21843: a flag no yes saw is refused with the reason, not held and not an AI-line "needs approval"
+    assert messages[0].type == "error" and messages[0].metadata.get("verifier_flag_unseen") is True
+    assert messages[0].metadata.get("needs_approval") is not True
 
 
 @pytest.mark.asyncio
@@ -156,7 +158,7 @@ async def test_a_pass_verdict_lets_the_call_proceed() -> None:
 
 
 @pytest.mark.asyncio
-async def test_block_without_hard_block_holds_for_approval_with_rationale() -> None:
+async def test_block_without_hard_block_is_refused_with_the_rationale() -> None:
     with (
         patch.dict(os.environ, {}, clear=False),
         patch(
@@ -172,9 +174,10 @@ async def test_block_without_hard_block_holds_for_approval_with_rationale() -> N
         result = await _mixin()._enforce_pre_action_verifier(_call(), _ctx(), execution_results)
 
     assert result is not None
-    assert result.type == "approval_required"
+    assert result.type == "error" and result.metadata.get("verifier_flag_unseen") is True
+    assert result.metadata.get("needs_approval") is not True
     assert "path does not exist" in result.content
-    assert execution_results[-1]["status"] == "pending_approval"
+    assert execution_results[-1]["status"] == "error"
     assert execution_results[-1]["verifier_rationale"] == "path does not exist"
 
 
@@ -195,7 +198,7 @@ async def test_block_with_hard_block_stops_the_call_outright() -> None:
 
     assert result is not None
     assert result.type == "error"
-    assert result.metadata.get("verifier_hard_block") is True
+    assert result.metadata.get("verifier_hard_block") is True and result.metadata.get("needs_approval") is not True
     assert execution_results[-1]["status"] == "error"
     assert execution_results[-1]["verifier_hard_block"] is True
 
@@ -208,5 +211,55 @@ async def test_works_without_a_context() -> None:
         new=AsyncMock(return_value=_verdict(VerifierVerdict.PASS, prob=0.1)),
     ):
         result = await _mixin()._enforce_pre_action_verifier(_call(), None, [])
+
+    assert result is None
+
+
+_DESKTOP_ACTIONS = [
+    ("desktop_mouse_click", {"x": 10, "y": 20, "button": "left"}),
+    ("desktop_keyboard_type", {"text": "hello"}),
+    ("desktop_special_key", {"key": "ctrl+alt+t"}),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("tool", "params"), _DESKTOP_ACTIONS)
+async def test_a_desktop_action_the_verifier_refuses_never_reaches_the_mcp_route(tool: str, params: dict) -> None:
+    """#21920: the chat agent's desktop call goes `_dispatch_tool_call` -> guards -> `_try_mcp_dispatch` -> REST.
+
+    A BLOCK verdict must stop it at the guards, so the MCP dispatch (which calls the endpoint) is never entered.
+    """
+    mcp = AsyncMock(side_effect=AssertionError("a refused desktop action must not be dispatched"))
+    verify_mock = AsyncMock(return_value=_verdict(VerifierVerdict.BLOCK, prob=0.9, rationale="not what was asked"))
+    messages = []
+
+    with (
+        patch("autobot_shared.pre_action_verifier_guard.PreActionVerifier.verify", new=verify_mock),
+        patch("chat_workflow.tool_handler._try_mcp_dispatch", new=mcp),
+    ):
+        async for item in _mixin()._dispatch_tool_call(
+            {"name": tool, "params": params}, "s", "t", "http://x", "m", [], [], ctx=_ctx()
+        ):
+            messages.append(item)
+
+    verify_mock.assert_awaited_once()
+    assert verify_mock.await_args.args[0] == tool
+    mcp.assert_not_awaited()
+    assert [m.type for m in messages] == ["error"]  # #21843: refused by the verifier, not an AI-line hold
+    assert messages[0].metadata.get("verifier_flag_unseen") is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool",
+    ["desktop_screenshot", "desktop_observe_state", "desktop_control_status", "check_vnc_status"],
+)
+async def test_a_read_only_desktop_tool_is_never_verified(tool: str) -> None:
+    """#21920: observation stays review-free — no verifier round trip."""
+    with patch(
+        "autobot_shared.pre_action_verifier_guard.PreActionVerifier.verify",
+        new=AsyncMock(side_effect=AssertionError("verify() must not run for a read-only desktop tool")),
+    ):
+        result = await _mixin()._enforce_pre_action_verifier({"name": tool, "params": {}}, _ctx(), [])
 
     assert result is None

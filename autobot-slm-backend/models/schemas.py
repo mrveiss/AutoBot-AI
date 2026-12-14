@@ -6,12 +6,13 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Literal
+from typing import Annotated, Any, Dict, List, Literal
 
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, computed_field, field_validator, model_validator
 
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import model_config
+from autobot_shared.user_management.schemas.user import _checked_username
 from services.ssh_utils import SshHost, SshPassword, SshUser
 
 from .database import BackupServiceType, NodeStatus, ScheduleTargetType  # noqa: F401  (re-exported)
@@ -32,8 +33,7 @@ class TokenResponse(BaseModel):
     """JWT token response."""
 
     access_token: str
-    # #12216: also expose the JWT under `token` so a client written against the
-    # core backend (whose login returns `token`) reads the SLM response correctly.
+    # #12216: also expose the JWT as `token`, so a client written for the core backend reads it.
     token: str | None = None
     token_type: str = "bearer"
     expires_in: int
@@ -53,9 +53,9 @@ class MfaChallengeResponse(BaseModel):
 
 
 class SlmAdminUserCreate(BaseModel):
-    """User creation request."""
+    """User creation request; the username follows the shared rule (#18715)."""
 
-    username: str = Field(..., min_length=3, max_length=64)
+    username: Annotated[str, Field(min_length=3, max_length=64), AfterValidator(_checked_username)]
     password: str = Field(..., min_length=8)
     is_admin: bool = False
 

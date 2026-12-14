@@ -20,6 +20,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.logging_manager import get_logger
 from constants.error_constants import ERR_EXPERIMENT_NOT_FOUND, ERR_SESSION_NOT_FOUND
 from constants.ttl_constants import TTL_24_HOURS
+from llm_shared.response_failure import response_failed
 
 from .config import AutoResearchConfig
 from .knowledge_synthesizer import KnowledgeSynthesizer
@@ -525,26 +526,18 @@ async def register_optimization_target(
     )
 
     async def _default_benchmark(prompt: str) -> str:
-        """Default benchmark: send prompt to LLM and return the response text."""
+        """Default benchmark: send prompt to LLM and return the response text.
+
+        Raises on a failed call so the optimizer fails that variant rather than
+        scoring the prompt as model output (#22649).
+        """
         from services.llm_service import get_llm_service
 
         llm = get_llm_service()
-        try:
-            response = await llm.chat(
-                messages=[
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.7,
-                max_tokens=1024,
-            )
-            return response.content
-        except Exception as exc:
-            logger.warning(
-                "register_optimization_target: default benchmark failed for %r: %s",
-                body.agent_name,
-                exc,
-            )
-            return prompt
+        response = await llm.chat(messages=[{"role": "user", "content": prompt}], temperature=0.7, max_tokens=1024)
+        if response_failed(response, what="register_optimization_target default benchmark"):
+            raise RuntimeError(f"default benchmark LLM call failed for {body.agent_name!r}")
+        return response.content
 
     optimizer.register_optimization_target(
         agent_id=body.agent_name,

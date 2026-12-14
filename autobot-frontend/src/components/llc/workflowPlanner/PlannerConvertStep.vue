@@ -15,13 +15,13 @@ import PlannerGateList from './PlannerGateList.vue'
 import PlannerConversionSummary from './PlannerConversionSummary.vue'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { describeApiError } from '@/composables/llc/apiErrorMessage'
-import { approvalBlockers, classifyConvertError, convertPhase, conversionErrors, type ConvertFailure } from '@/composables/llc/workflowPlanGate'
+import { approvalBlockers, blockerText, classifyConvertError, convertPhase, conversionErrors, type ConvertFailure } from '@/composables/llc/workflowPlanGate'
 import type { GateResponse, Plan } from '@/composables/llc/workflowPlanTypes'
 import type { WorkflowPlansApi } from '@/composables/llc/useWorkflowPlans'
 
 const props = defineProps<{ plan: Plan; gate: GateResponse | null; api: WorkflowPlansApi; stale?: boolean }>()
 const emit = defineEmits<{ changed: [plan?: Plan] }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
 const { confirm } = useConfirmDialog()
 
 const working = ref(false)
@@ -82,7 +82,7 @@ async function approve() {
         <li v-for="b in blockers" :key="b.id" :data-testid="`approve-blocker-${b.id}`">
           {{ t(`llc.workflowPlanner.gate.name.${b.id}`, t('llc.workflowPlanner.gate.unknown')) }}
           <span v-if="b.messages.length" class="block text-autobot-text-muted" :data-testid="`approve-blocker-${b.id}-detail`">
-            {{ t('llc.workflowPlanner.convert.approveDetail', { detail: b.messages.join('; ') }) }}
+            {{ t('llc.workflowPlanner.convert.approveDetail', { detail: b.items.map((i) => blockerText(i, { t, te })).join('; ') }) }}
           </span>
         </li>
       </ul>

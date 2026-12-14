@@ -84,6 +84,17 @@ async def test_someone_who_may_be_this_person_is_never_matched_automatically(ses
     assert await _count(session, PersonLink) == 0
 
 
+async def test_a_fullwidth_padded_email_still_matches_the_stored_normalised_row(session) -> None:
+    """#22420: the pre-check compares the shared normalised form, so a differently written email is still someone."""
+    session.add(User(email="root@example.test", username="someone-else", password_hash="x"))
+    await session.flush()
+    person = service.SlmPerson(uuid.uuid4(), "Newname", " ＲＯＯＴ@Example.TEST ", "Root", "$2b$hash")
+    status, _, create = await _link(session, person)
+    assert status == service.LINK_OK
+    create.assert_not_awaited()
+    assert await _count(session, PersonLink) == 0
+
+
 async def test_an_slm_without_an_admin_links_nothing(session) -> None:
     status, _, create = await _link(session, person=None)
     assert status == service.LINK_OK
@@ -161,3 +172,12 @@ async def test_an_slm_admin_without_a_password_hash_is_not_linked(session) -> No
     status, _user, create_user = await _link(session, no_hash)
     assert status == service.LINK_NO_HASH
     create_user.assert_not_awaited()
+
+
+async def test_an_slm_admin_with_a_reserved_username_is_refused_with_a_status_not_a_crash(session) -> None:
+    """The writer would raise ReservedUsernameError; startup reports a status and seeding still follows (#22420)."""
+    reserved = service.SlmPerson(uuid.uuid4(), "Default", "root@example.test", "Root", "$2b$hash")
+    status, _user, create_user = await _link(session, reserved)
+    assert status == service.LINK_RESERVED_USERNAME
+    create_user.assert_not_awaited()
+    assert await _count(session, PersonLink) == 0

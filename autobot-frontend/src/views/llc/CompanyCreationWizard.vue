@@ -306,19 +306,13 @@
 // GH#9164 - Company Creation Wizard with Template Browser
 
 import { ref, computed } from 'vue'
-import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useApiClient } from '@/plugins/api'
-import { createLogger } from '@/utils/debugUtils'
-import { useCompanyTemplates, type CompanyTemplate, type TemplateCategory } from '@/composables/llc/useCompanyTemplates'
+import type { CompanyTemplate, TemplateCategory } from '@/composables/llc/useCompanyTemplates'
+import { useCompanyCreation, type CompanyConfig } from '@/composables/llc/useCompanyCreation'
 import TemplateBrowser from '@/components/llc/TemplateBrowser.vue'
 import Icon from '@/components/ui/Icon.vue'
 
-const logger = createLogger('CompanyCreationWizard')
-const router = useRouter()
-const api = useApiClient()
 const { t } = useI18n()
-const { importTemplate } = useCompanyTemplates()
 
 const STEPS = computed(() => [
   { n: 1, label: t('llc.wizard.steps.chooseTemplate') },
@@ -329,16 +323,6 @@ const STEPS = computed(() => [
 const step = ref(1)
 const useTemplate = ref(false)
 const selectedTemplate = ref<CompanyTemplate | null>(null)
-const loading = ref(false)
-const error = ref<string | null>(null)
-
-interface CompanyConfig {
-  name: string
-  issue_prefix: string
-  mission: string
-  monthly_budget_cents: number
-  brand_color: string
-}
 
 const companyConfig = ref<CompanyConfig>({
   name: '',
@@ -356,6 +340,7 @@ const budgetDollars = computed({
 })
 
 const templateVariables = ref<Record<string, string>>({})
+const { loading, error, createCompany } = useCompanyCreation(companyConfig, selectedTemplate, templateVariables)
 
 const canProceed = computed(() => {
   if (step.value === 1) {
@@ -397,74 +382,6 @@ function getDefaultIcon(cat: TemplateCategory): string {
     custom: 'wrench',
   }
   return icons[cat] || 'building'
-}
-
-/**
- * Derive a backend-valid company slug from the company name.
- * Backend requires slug matching ^[a-z0-9-]+$ (CompanyBase). We lowercase,
- * collapse runs of non-alphanumeric chars to a single dash, and strip
- * leading/trailing dashes. Falls back to a timestamp-based slug if empty.
- */
-function slugify(name: string): string {
-  const slug = name
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  return slug || `company-${Date.now()}`
-}
-
-async function createCompany() {
-  loading.value = true
-  error.value = null
-
-  try {
-    // Step 1: Create the company.
-    // Field names must match the backend CompanyCreate/CompanyBase schema
-    // (autobot-backend/llc/models/company.py): slug is required, the budget key
-    // is budget_monthly_cents, the mission maps to description, and llc_status
-    // is left to the backend default (ONBOARDING) — do not send a bogus status.
-    const companyPayload = {
-      name: companyConfig.value.name,
-      slug: slugify(companyConfig.value.name),
-      issue_prefix: companyConfig.value.issue_prefix,
-      description: companyConfig.value.mission || undefined,
-      budget_monthly_cents: companyConfig.value.monthly_budget_cents,
-      brand_color: companyConfig.value.brand_color,
-    }
-
-    logger.info('Creating company', companyPayload)
-    const createdCompany = await api.post<{ id: string }>('/api/llc/companies', companyPayload)
-
-    // Step 2: If template selected, import it
-    if (selectedTemplate.value) {
-      logger.info('Importing template', {
-        templateKey: selectedTemplate.value.key,
-        companyId: createdCompany.id,
-      })
-
-      const importPayload = {
-        target_company_id: createdCompany.id,
-        variable_values: templateVariables.value,
-      }
-
-      // For built-in templates, use the key as the template ID
-      await importTemplate(selectedTemplate.value.key, importPayload)
-    }
-
-    logger.info('Company created successfully', { companyId: createdCompany.id })
-
-    // Redirect into the new company's PM workspace (LlcCompanyLayout → backlog,
-    // boards, sprints, etc. with the sidebar) rather than the sidebar-less
-    // standalone /llc/dashboard. ?welcome=plan shows the planner card (#19938).
-    await router.push({ path: `/llc/companies/${createdCompany.id}`, query: { welcome: 'plan' } })
-  } catch (err) {
-    logger.error('Failed to create company', err)
-    const e = err as { response?: { data?: { detail?: string } }; message?: string }
-    error.value = e?.response?.data?.detail || e?.message || t('llc.wizard.createFailed')
-  } finally {
-    loading.value = false
-  }
 }
 </script>
 

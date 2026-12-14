@@ -87,6 +87,17 @@ class RootCauseReport:
         }
 
 
+async def ensure_temporal_initialized(owner) -> None:
+    """Lazily set ``owner.redis_client`` and ``owner.temporal_service`` (shared with the causal engine)."""
+    if owner.redis_client is None:
+        try:
+            owner.redis_client = await get_async_redis_client(database="knowledge")
+            owner.temporal_service = TemporalSearchService(owner.redis_client)
+        except Exception as e:
+            logger.error("Failed to initialize Redis client: %s", e)
+            raise
+
+
 class RootCauseAnalyzer:
     """
     Analyzes root causes of task failures via causal chain traversal.
@@ -102,13 +113,7 @@ class RootCauseAnalyzer:
 
     async def _ensure_initialized(self) -> None:
         """Lazily initialize Redis and temporal service."""
-        if self.redis_client is None:
-            try:
-                self.redis_client = await get_async_redis_client(database="knowledge")
-                self.temporal_service = TemporalSearchService(self.redis_client)
-            except Exception as e:
-                logger.error("Failed to initialize Redis client: %s", e)
-                raise
+        await ensure_temporal_initialized(self)
 
     async def analyze_task_failure(self, task_id: str) -> RootCauseReport:
         """
@@ -127,7 +132,7 @@ class RootCauseAnalyzer:
             return RootCauseReport(
                 task_id=task_id,
                 analysis_status="failed",
-                error_message=f"Analysis error: {str(e)}",
+                error_message="Analysis error",  # the cause is logged above, never sent (#22947)
             )
 
         try:
@@ -163,7 +168,7 @@ class RootCauseAnalyzer:
             return RootCauseReport(
                 task_id=task_id,
                 analysis_status="failed",
-                error_message=f"Analysis error: {str(e)}",
+                error_message="Analysis error",  # the cause is logged above, never sent (#22947)
             )
 
     async def _get_error_event_id(self, task_id: str) -> str | None:

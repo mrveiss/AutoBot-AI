@@ -31,8 +31,8 @@ This module handles both:
   workflow runs at all, approves the parked runs belonging to the current
   head commit of each open *same-repository* PR (bounded), and then publishes
   a commit status on every open PR head describing the dispatch state. A PR
-  whose CI never dispatched therefore carries a visible, named, non-green
-  context instead of silently reading as ready.
+  whose CI never dispatched carries a named, non-green context, except a
+  stack-only head with no runs (none is due, #23032), instead of reading ready.
 * ``--check probe`` — prints nothing but the credential verdict. It POSTs
   ``approve`` against a run that already succeeded, which GitHub rejects on
   state grounds, so it changes nothing and is safe to run from an unreviewed
@@ -154,10 +154,13 @@ from ci_run_supersession import (  # noqa: E402
     DEFAULT_SUPERSEDED_REPORTED,
     age_minutes,
     collect_supersession_population,
+    concurrency_workflow_paths,
     run_is_same_repo,
     superseded_report_lines,
     superseded_stuck_runs,
+    workflow_paths_matching,
 )
+from ci_stack_policy import STACK_POLICY_DESCRIPTION, stack_only_policy  # noqa: E402  # #23032
 from github_api import (  # noqa: E402,F401  # #15411: re-exported for the callers still importing from here
     DEFAULT_API_ROOT,
     NO_RESPONSE_STATUS,
@@ -184,7 +187,6 @@ UPDATE_BOT_LOGIN = "github-actions[bot]"
 # payload carries the workflow's `path`, and `runs-on` is declared in that file.
 # A run whose jobs can be read is placed by their labels instead (#16309).
 DEFAULT_WORKFLOW_DIR = ".github/workflows"
-WORKFLOW_SUFFIXES = frozenset({".yml", ".yaml"})
 RUNS_ON_RE = re.compile(r"^\s*runs-on:\s*(?P<value>.*)$")
 YAML_LIST_ITEM_RE = re.compile(r"^\s*-\s*(?P<value>.+)$")
 
@@ -442,22 +444,7 @@ def self_hosted_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
     ``None`` means the directory could not be read at all, so no run can be
     attributed to a pool — the caller must say "unknown", never guess.
     """
-    root = Path(workflow_dir)
-    try:
-        files = sorted(path for path in root.iterdir() if path.suffix in WORKFLOW_SUFFIXES)
-    except OSError:
-        return None
-    paths: Set[str] = set()
-    for path in files:
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            # Unreadable file: a self-hosted job cannot be ruled out, so keep it.
-            paths.add(path.as_posix())
-            continue
-        if declares_self_hosted(text):
-            paths.add(path.as_posix())
-    return paths
+    return workflow_paths_matching(workflow_dir, declares_self_hosted)
 
 
 def job_is_overdue(job: Dict[str, Any], now: datetime, overdue_minutes: int) -> bool:
@@ -492,14 +479,14 @@ def classify_dispatch(
     self_hosted_paths: Optional[Set[str]] = None,
     queued_jobs: Optional[Dict[Any, List[Dict[str, Any]]]] = None,
     hosted_running: Optional[int] = None,
+    stack_only: bool = False,
 ) -> Tuple[str, str]:
     """
     Decide the commit-status state for one PR head.
 
     Returns ``(state, description)`` where *state* is a GitHub commit-status
-    state. The watchdog never reports ``success`` for a head whose CI has not
-    demonstrably dispatched, so "no failures" can never be mistaken for
-    "verified" (#12823 option 3, #13045 property 1).
+    state. ``success`` only means dispatched, or (``stack_only``) none is due by
+    policy; it is never "verified" (#12823 option 3, #13045, #23032).
 
     A wedged job is reported as a failure for the same reason (#13341). Until
     now an in-progress required check was rendered identically whether it was
@@ -530,6 +517,8 @@ def classify_dispatch(
     if verdict:
         return verdict[0], _truncate(verdict[1])
 
+    if not runs and stack_only:  # #23032: no pull_request trigger exists, so no run is due until the stack runs
+        return ("success", STACK_POLICY_DESCRIPTION)
     if not runs:
         waited = age_minutes(head_pushed_at, now)
         if waited is None or waited >= grace_minutes:
@@ -917,14 +906,10 @@ def publish_dispatch_states(
     """Write the dispatch commit status for each head. Returns the not-dispatched count."""
     now = datetime.now(timezone.utc)
     wedged = overdue_by_head(overdue)
-    # `.get` with the module default, not `config["workflow_dir"]`: this is an
-    # env-var-backed knob like every other entry in `load_config`, and a caller
-    # that has not overridden it must get the real production directory rather
-    # than a KeyError. `load_config` still sets it explicitly, and
-    # `test_load_config_supplies_the_workflow_dir` pins that, so the default
-    # here is a fallback for partial configs — never the only thing wiring it.
+    # `.get` with the default: a partial config must not KeyError (`load_config` still sets it, pinned by a test).
     workflow_dir = config.get("workflow_dir", DEFAULT_WORKFLOW_DIR)
     self_hosted_paths = self_hosted_workflow_paths(workflow_dir)
+    stack_only = bool(stack_only_policy(workflow_dir))
     if self_hosted_paths is None:
         _emit(
             f"::warning::{workflow_dir} unreadable — a starved run cannot be "
@@ -952,6 +937,7 @@ def publish_dispatch_states(
                 self_hosted_paths,
                 reader.read(starved_runs(runs, now, config["stall_minutes"])),
                 hosted_running,
+                stack_only,
             )
         target = _run_url(api.repository, runs[0]) if runs else head.url
         if dry_run:
@@ -1076,30 +1062,29 @@ def report_superseded_stuck_runs(
 ) -> List[Dict[str, Any]]:
     """Run the #13439 supersession selection and print its verdict.
 
-    :func:`superseded_stuck_runs`'s production call site. It had no caller at
-    all until now, so the one fault it can name — a queued predecessor holding
-    a concurrency group ``cancel-in-progress`` will never reap — was invisible
-    to the probe whose whole job is "work is queued and nothing is moving".
-
+    :func:`superseded_stuck_runs`'s production call site: a queued predecessor
+    holding a concurrency group ``cancel-in-progress`` will never reap.
     Reports, never cancels: ``ci_run_supersession.__doc__`` holds the three
     reasons, the first being that this check's only workflow has ``actions:
     read``, so a force-cancel POST could not succeed anyway.
     """
     population = collect_supersession_population(api, queued)
+    grace = config.get("grace_minutes", DEFAULT_GRACE_MINUTES)
     # Budget bounds CANCELLING, not printing: capping selection hid 21/21 (#18036).
     superseded = superseded_stuck_runs(
         population,
         now,
         api.repository,
-        config.get("grace_minutes", DEFAULT_GRACE_MINUTES),
+        grace,
         len(population),
+        concurrency_workflow_paths(config.get("workflow_dir", DEFAULT_WORKFLOW_DIR)),
     )
     for line in superseded_report_lines(
         superseded,
         len(population),
         api.repository,
         now,
-        config.get("grace_minutes", DEFAULT_GRACE_MINUTES),
+        grace,
         lambda run: _run_url(api.repository, run),
         reported_cap=config.get("max_superseded_reported", DEFAULT_SUPERSEDED_REPORTED),
     ):

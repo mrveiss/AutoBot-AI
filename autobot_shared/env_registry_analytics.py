@@ -10,7 +10,7 @@ Importing this module is what registers them, so ``env_registry`` imports it
 for its side effect.
 """
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -237,5 +237,79 @@ register_env_var(
         ),
         component="voice",
         range=(60, 604800),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_INTEL_ANALYSIS_TTL_SECONDS",
+        type=int,
+        default=2592000,
+        description=(
+            "How long a stored code-intelligence analysis record is kept before it expires "
+            "(code_intelligence_analysis_store.py, #18748)."
+        ),
+        component="analytics",
+        range=(60, 31536000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_INTEL_ANALYSIS_MAX_RECORDS",
+        type=int,
+        default=500,
+        description=(
+            "Most code-intelligence analysis records kept at once; the oldest are dropped past this "
+            "(code_intelligence_analysis_store.py, #18748)."
+        ),
+        component="analytics",
+        range=(1, 10000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_INTEL_ANALYSIS_MAX_CODE_CHARS",
+        type=int,
+        default=200000,
+        description=(
+            "Longest code snippet (characters) kept in a stored code-intelligence analysis record; "
+            "longer code is truncated in the stored copy only, the analysis itself sees all of it "
+            "(code_intelligence_analysis_store.py, #18748)."
+        ),
+        component="analytics",
+        range=(1, 5000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_INTEL_ANALYSIS_MAX_FILENAME_CHARS",
+        type=int,
+        default=256,
+        description=(
+            "Longest filename (characters) a code-intelligence analysis request may carry; never below 6, "
+            "the length of the stored name inline "
+            "(code_intelligence_analysis_store.py, #18748)."
+        ),
+        component="analytics",
+        range=(6, 1024),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BUG_PREDICTOR_CACHE_SIZE",
+        type=int,
+        default=8,
+        description=(
+            "How many scan roots keep a bug predictor in the scan-time LRU cache "
+            "(api/codebase_analytics/bug_prediction_scope.py, #22133). One predictor per source checkout, so a "
+            "scan fans out over many files of one root without re-reading its git history. A blank or "
+            "malformed value falls back to the default; minimum 1."
+        ),
+        component="analytics",
+        range=(1, None),
     )
 )

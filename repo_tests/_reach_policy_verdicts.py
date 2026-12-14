@@ -24,6 +24,30 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "Configs and generators that proxy a public /api location: a small set, so a share of any file count "
         "means nothing.",
     ),
+    "ci-sidepiece-every-job-workflows": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflow files are a subset of tracked YAML; compose, ansible and filter files grow at their "
+        "own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
+    "ci-trusted-sidepiece-all-workflows": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflow files are a subset of tracked YAML (#22975); compose, ansible and filter files grow at "
+        "their own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
+    "ci-sparse-checkout-cone-mode": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflows plus composite actions are a subset of tracked YAML (#22975); the rest grows at its own "
+        "rate, so a share of all YAML would sink with nothing wrong.",
+    ),
+    "ci-pool-setup-action-builtin-cache": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflows and composites that carry a setup-node or setup-python cache are a subset of tracked "
+        "YAML (#22975); the rest grows at its own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
     "ci-requirements-one-install-workflows": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -46,12 +70,6 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Playbook references in operational docs and scripts, not files: docs grow at their own rate, so a share "
         "of any file count would sink with nothing wrong.",
-    ),
-    "slm-users-db-scan": (
-        ABSOLUTE,
-        "SUBSET_DRIFTS",
-        "Non-test SLM python source, a subset of SLM python whose tests grow at their own rate; the growth "
-        "allowance absorbs #22848's re-homing and is reset to 0 in #22887.",
     ),
     "chunk-identity-single-home-18142": (
         ABSOLUTE,
@@ -326,6 +344,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         ABSOLUTE,
         "SUBSET_DRIFTS",
         "Non-test source is a subset of tracked .py under three roots; the test-file share drifts.",
+    ),
+    "double-load-static-sources": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test source is a subset of tracked .py under three roots (#22946); the test-file share drifts, so a "
+        "share of all tracked Python would sink as tests are added.",
     ),
     "import-hermeticity": (
         ABSOLUTE,

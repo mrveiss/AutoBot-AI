@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """AUTOBOT_* variables for the SLM admin file browser (#21029)."""
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(

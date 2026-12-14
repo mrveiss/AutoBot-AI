@@ -43,13 +43,11 @@ from models.approval import Approval, ApprovalComment, ApprovalType
 from services.approval_execution import context_change_violation, register_post_approval_action, verified_decider
 from services.approval_four_eyes import REFRESHED_BY_KEY, is_self_approval, proposer_ids
 from services.audit.taxonomy import AuditAction
-from services.audit_logger import AuditResult, audit_log
+from services.audit_logger import audit_log
 from services.kb_approved_delete import (
-    audit_failure,
     pending_approval,
     require_approved,
     run_audited_delete,
-    write_audit,
 )
 from services.kb_wipe_chroma import ChromaFactory, clear_chroma, frozen_collections, kb_collection_names, plan_chroma
 from services.kb_wipe_redis import (
@@ -260,11 +258,6 @@ def _outcome_details(
     )
 
 
-async def _audit(approval: "Approval", result: AuditResult, details: dict) -> bool:
-    """Whether the durable entry was committed."""
-    return await write_audit(audit_log, AuditAction.KNOWLEDGE_WIPE, approval, result, details)
-
-
 def _require_approved(approval: "Approval") -> None:
     require_approved(approval, ACTION, "the wipe")
 
@@ -297,18 +290,14 @@ async def _wipe(approval: "Approval", scope: dict, self_approval: bool, record: 
         await asyncio.to_thread(execute_redis, record["redis"], scope["redis"], stop=stop)
         record["step"] = "chroma"
         await clear_chroma(scope["collections"], record["chroma"])
-    except asyncio.CancelledError as exc:
-        stop.set()
-        try:  # shielded: a second cancellation must not drop the outcome entry; the inner write still completes
-            await asyncio.shield(_audit_cancelled(approval, record, self_approval, exc))
-        except asyncio.CancelledError:
-            logger.warning("knowledge wipe: cancelled again while writing the outcome for approval %s", approval.id)
+    except asyncio.CancelledError:
+        stop.set()  # its outcome row is written by ``run_audited_delete``, linked to the attempt (#22410)
         raise
     return record
 
 
-async def _audit_cancelled(approval: "Approval", record: dict, self_approval: bool, exc: BaseException) -> None:
-    """The wipe task was cancelled: write the failed outcome from a snapshot of the live record.
+def _cancelled_details(approval: "Approval", record: dict, self_approval: bool, exc: BaseException) -> dict:
+    """The cancelled wipe's outcome fields, from a snapshot of the live record.
 
     The Redis worker thread cannot be interrupted. It was told to stop and ends before its next batch, so it may
     still delete the batch in flight (at most ``SCAN_BATCH`` keys of a frozen prefix, or the one index drop being
@@ -316,8 +305,7 @@ async def _audit_cancelled(approval: "Approval", record: dict, self_approval: bo
     """
     snapshot = {**record, "redis": [dict(s) for s in record["redis"]], "chroma": [dict(s) for s in record["chroma"]]}
     note = "cancelled, in progress: the worker was told to stop and may still finish the batch in flight"
-    details = _outcome_details(approval, self_approval, snapshot, error=type(exc).__name__, phase="failure", note=note)
-    await audit_failure(lambda result, d: _audit(approval, result, d), approval, details, "knowledge wipe", logger)
+    return _outcome_details(approval, self_approval, snapshot, error=type(exc).__name__, phase="failure", note=note)
 
 
 def _summary(record: dict) -> str:
@@ -340,13 +328,13 @@ async def execute_kb_wipe_action(approval: "Approval", session: "AsyncSession") 
 
     await run_audited_delete(
         approval,
-        lambda result, details: _audit(approval, result, details),
+        AuditAction.KNOWLEDGE_WIPE,
         what="the wipe",
         intent=decision_details(approval, self_approval, scope=scope),
         delete=lambda: _wipe(approval, scope, self_approval, record),
         failure=failed,
+        cancelled=lambda exc: _cancelled_details(approval, record, self_approval, exc),
         completion=lambda _: _outcome_details(approval, self_approval, record),
-        log=logger,
     )
     body = _summary(record) + (" (self-approved by the only admin)." if self_approval else ".")
     session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
