@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests.ci_sidepiece_every_job_22975_test import WORKFLOW_REACH
 
 _WF = repo_root() / ".github" / "workflows"
 _ACQUIRE = "Lease memory on the shared host (#22975)"
@@ -85,9 +86,11 @@ def test_no_lease_is_age_reaped_while_its_job_can_still_run():
 
 
 def _lease_acquirers():
-    """Every (workflow, job) whose steps run ``mem_lease.sh acquire``, read from the workflow files themselves."""
+    """Every (workflow, job) whose steps run ``mem_lease.sh acquire``, read from the workflow files themselves.
+
+    The files come from the declared ``ci-sidepiece-every-job-workflows`` reach, whose floor fails an empty read."""
     found = set()
-    for path in sorted(_WF.glob("*.yml")):
+    for path in WORKFLOW_REACH.examined(repo_root()):
         jobs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
         for name, job in jobs.items():
             if any("mem_lease.sh acquire" in str(s.get("run", "")) for s in (job or {}).get("steps") or []):
@@ -98,7 +101,7 @@ def _lease_acquirers():
 def test_every_lease_acquirer_is_a_listed_heavy_job():
     """A job that leases but is missing from _HEAVY escapes the max-age and budget checks above (#23053).
 
-    Equality with the non-empty _HEAVY set is the floor: a scan that read nothing fails it, as does a new acquirer."""
+    A new acquirer, or one dropped from a workflow, fails the equality."""
     assert _lease_acquirers() == {(workflow, name) for workflow, name, *_ in _HEAVY}
 
 
