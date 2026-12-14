@@ -182,8 +182,9 @@ class MatchPolicy(Enum):
 
     ``CONFIG_VALUE`` -- one of ``CONFIG_VALUE_FRAGMENTS`` appears anywhere in the name with ``_``/``-``
     stripped (no location exemption).  For a config dict that is cached and READ BACK as the config: it
-    masks what the retired config-cache list masked and nothing more, so ``ssl_cert_path``,
-    ``keybindings`` and ``seed`` survive the round trip (#18169).
+    masks by name what the retired config-cache list masked and nothing more, so ``ssl_cert_path``,
+    ``keybindings`` and ``seed`` survive the round trip (#18169). A non-number under a quantity-shaped
+    name is still masked by ``is_credential_entry``, whatever the policy.
 
     ``AUDIT_DETAIL`` -- ``PRECISE`` plus whole name tokens in ``AUDIT_DETAIL_TOKENS``.  For the keys of
     an audit ``details`` mapping: drops every key the retired audit list dropped, keeps ``auth_method``,

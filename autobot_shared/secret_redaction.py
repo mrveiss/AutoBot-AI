@@ -149,7 +149,7 @@ def is_credential_entry(
 
     Under a quantity-shaped name (``max_tokens``, ``token_count``) a value that
     is NOT a real int/float -- a JWT, ``sk-...``, a digit string (a PIN), a bool,
-    a list, a dict -- is masked by both policies. Only ``exempt_counts=True`` leaves a
+    a list, a dict -- is masked under every policy. Only ``exempt_counts=True`` leaves a
     real int/float unmasked; exactly two callers pass it: the template export (it must
     round-trip ``max_tokens`` as a number) and ``redact_nested`` for the API config
     readout of GET /config and /current (main returned those unredacted, and the
