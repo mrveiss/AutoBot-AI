@@ -17,7 +17,8 @@ non-trivial strongly connected component that is not in ``BASELINE``.
   fails in BOTH directions -- a new cycle, and a stale entry -- and is keyed by the sorted member set,
   so a member change fails too.
 * **Reach.** A clean result must not mean "did not look": the population, every tree and the edge
-  count carry floors below, set from the 2026-12-13 measurement.
+  count carry floors below: a fraction of the tracked Python files, and an edge floor derived from the
+  base commit (#19676).
 * **Mutation proofs** are the fixture tests: a planted two-module cycle fails, a planted facade cycle
   that is not in the baseline fails, and each edge kind the resolver must see is planted once.
 """
