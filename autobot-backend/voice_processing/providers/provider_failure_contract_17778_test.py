@@ -150,14 +150,15 @@ async def test_google_call_error_raises_and_empty_results_are_silence(google, au
 def test_tilde_without_a_key_is_unavailable(audio):
     provider = TildeProvider(api_key="", api_url="https://asr.invalid/v1")
     provider.api_key = None
-    assert provider.is_available() is False
+    with patch("services.provider_key_vault.resolve_provider_key", return_value=""):
+        assert provider.is_available() is False
 
 
 @pytest.mark.asyncio
 async def test_tilde_without_a_key_raises_unavailable(audio):
     provider = TildeProvider(api_key="", api_url="https://asr.invalid/v1")
     provider.api_key = None
-    with pytest.raises(ProviderUnavailable):
+    with patch("services.provider_key_vault.resolve_provider_key", return_value=""), pytest.raises(ProviderUnavailable):
         await provider.transcribe(audio, "lv")
 
 
