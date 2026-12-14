@@ -118,12 +118,12 @@ async def test_a_held_command_goes_to_the_terminal_queue_and_files_no_second_app
 
 
 @pytest.mark.asyncio
-async def test_a_held_tool_is_still_answered_with_its_approval():
+async def test_a_held_tool_is_ended_as_a_stated_not_run_result():
     results: list = []
     with patch(f"{_ENF}.enforce_line", AsyncMock(return_value=_verdict(Outcome.HOLD))):
         message = await enforce_ai_line({"name": "send_mail", "params": {}}, _ctx(), results)
-    assert message.type == "approval_required"
-    assert results[0]["status"] == "pending_approval"
+    assert message.type == "error" and message.metadata["needs_approval"] is True
+    assert results[0]["status"] == "error"
 
 
 @pytest.mark.asyncio
