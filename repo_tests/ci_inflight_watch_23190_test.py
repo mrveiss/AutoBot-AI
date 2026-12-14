@@ -12,6 +12,7 @@ step runs after a step timeout) and the plugin's behaviour, with a contrast pair
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -88,6 +89,22 @@ def _run_inner(tmp_path, source: str, env_extra: dict):
     )
 
 
+#: one outcome count on pytest's final summary line; "warnings" is deliberately not an outcome
+_OUTCOME = re.compile(r"(\d+) (failed|passed|skipped|errors?)\b")
+
+
+def _outcomes(done) -> dict[str, int]:
+    """The inner run's outcome counts, exactly, from its last summary line (#23194).
+
+    A substring such as ``"1 failed, 1 error"`` breaks as soon as the inner run warns: pytest orders the
+    line failed, passed, ..., warnings, error, so pytest-asyncio's deprecation notice gave
+    ``1 failed, 13 warnings, 1 error`` on the pre-check host. Counting each outcome cannot drift that way.
+    """
+    lines = [line for line in done.stdout.splitlines() if _OUTCOME.search(line) and " in " in line]
+    assert lines, done.stdout + done.stderr
+    return {kind.rstrip("s") if kind.startswith("error") else kind: int(n) for n, kind in _OUTCOME.findall(lines[-1])}
+
+
 _INNER = """
     import os, time
 
@@ -107,7 +124,7 @@ def test_a_hung_test_fails_by_name_and_the_others_still_report(tmp_path):
     inflight = tmp_path / "inflight"
     done = _run_inner(tmp_path, _INNER, {_TIMEOUT: "1", "PYTEST_INFLIGHT_DIR": str(inflight)})
     out = done.stdout + done.stderr
-    assert "1 failed, 2 passed" in out, out
+    assert _outcomes(done) == {"failed": 1, "passed": 2}, out
     assert "FAILED test_inner.py::test_hangs" in out, out
     assert "still running after 1s" in out and "::error::test_inner.py::test_hangs" in out, out
     assert (inflight / "main").read_text(encoding="utf-8") == "", "the file is emptied once the last test finished"
@@ -126,19 +143,19 @@ _SLEEPY = "import time\n\ndef test_slow_but_fine():\n    time.sleep(2)\n"
 def test_the_directory_alone_records_but_never_fails_a_test(tmp_path):
     inflight = tmp_path / "inflight"
     done = _run_inner(tmp_path, _SLEEPY, {"PYTEST_INFLIGHT_DIR": str(inflight)})
-    assert "1 passed" in done.stdout, done.stdout + done.stderr
+    assert _outcomes(done) == {"passed": 1}, done.stdout + done.stderr
     assert sorted(p.name for p in inflight.iterdir()) == ["main"], "recorded, with no timeout dump"
 
 
 def test_the_timeout_alone_fails_a_hang_but_writes_nothing(tmp_path):
     done = _run_inner(tmp_path, _SLEEPY, {_TIMEOUT: "1"})
-    assert "1 failed" in done.stdout, done.stdout + done.stderr
+    assert _outcomes(done) == {"failed": 1}, done.stdout + done.stderr
     assert _leftovers(tmp_path) == [], "no directory configured"
 
 
 def test_with_neither_setting_the_plugin_does_nothing(tmp_path):
     done = _run_inner(tmp_path, _SLEEPY, {})
-    assert "1 passed" in done.stdout, done.stdout + done.stderr
+    assert _outcomes(done) == {"passed": 1}, done.stdout + done.stderr
     assert "still running" not in done.stderr
     assert _leftovers(tmp_path) == []
 
@@ -160,13 +177,13 @@ def test_a_teardown_that_hangs_after_the_failure_is_interrupted_too(tmp_path):
     env = {_TIMEOUT: "1", "PYTEST_TEST_TIMEOUT_FOLLOWUP_S": "1"}
     done = _run_inner(tmp_path, _HANGING_TEARDOWN, env)
     out = done.stdout + done.stderr
-    assert "1 failed, 1 error" in out, out
+    assert _outcomes(done) == {"failed": 1, "error": 1}, out
     assert "test_hangs_then_its_teardown_hangs" in out, out
 
 
 def test_a_malformed_followup_does_not_abort_the_run(tmp_path):
     done = _run_inner(tmp_path, _SLEEPY, {"PYTEST_TEST_TIMEOUT_FOLLOWUP_S": "soon"})
-    assert "1 passed" in done.stdout, done.stdout + done.stderr
+    assert _outcomes(done) == {"passed": 1}, done.stdout + done.stderr
 
 
 def _report(directory):
