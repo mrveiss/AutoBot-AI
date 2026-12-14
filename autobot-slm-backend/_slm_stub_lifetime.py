@@ -71,6 +71,37 @@ class StubLifetime:
         patch.setitem(sys.modules, name, stub)
         self._patches[name] = patch
 
+    def _inside_root(self, location: Any) -> bool:
+        if not isinstance(location, str):
+            return False
+        path = Path(location).resolve()
+        return path == self._root or self._root in path.parents
+
+    def _is_ours(self, mod: Any) -> bool:
+        """A stub from this suite's ``ModuleStub``, or a module whose file or ``__path__`` is under the root."""
+        if type(mod).__name__ == "ModuleStub":
+            return True
+        locations = [getattr(mod, "__file__", None), *list(getattr(mod, "__path__", None) or [])]
+        return any(self._inside_root(loc) for loc in locations)
+
+    def claim(self, name: str) -> bool:
+        """Whether the caller should install *name*: True if absent, False if already ours (re-entrancy).
+
+        Raises when a FOREIGN module holds the key. Skipping silently left this suite's own tests importing
+        another component's package (#23021), which surfaced as unrelated ``cannot import name`` errors.
+        """
+        mod = sys.modules.get(name)
+        if mod is None:
+            return True
+        if self._is_ours(mod):
+            return False
+        where = getattr(mod, "__file__", None) or list(getattr(mod, "__path__", None) or []) or type(mod)
+        raise RuntimeError(
+            f"autobot-slm-backend/conftest.py needs to install {name!r} but a foreign module already holds it "
+            f"({where}). A root plugin or conftest imported a backend package before this conftest ran; "
+            f"remove that import rather than letting this suite run against the wrong {name!r}."
+        )
+
     def drop(self) -> None:
         """Withdraw our keys, identity-checked so a real module is never clobbered."""
         for name, stub in self._stubs.items():

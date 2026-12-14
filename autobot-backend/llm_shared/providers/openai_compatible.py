@@ -30,6 +30,7 @@ from llm_shared.structured_output import StructuredOutputMode, response_format_f
 from ..base_provider import BaseProvider
 from .cache_utils import sorted_for_cache
 from .message_formatting import openai_function_tool_schemas
+from .rotating_client import acquire_client, release_client
 
 logger = get_logger(__name__)
 
@@ -264,8 +265,9 @@ class OpenAICompatibleProvider(BaseProvider):
         self._total_requests += 1
         start = time.time()
         model = request.model_name or self._default_model_name()
+        client = None
         try:
-            client = await self._request_client()
+            client = acquire_client(self, await self._request_client())
             params = self._build_params(request, model)
             response = await client.chat.completions.create(**params)
             return self._build_response(request, response, params, start)
@@ -280,13 +282,16 @@ class OpenAICompatibleProvider(BaseProvider):
                 request_id=request.request_id,
                 error=str(exc),
             )
+        finally:
+            release_client(self, client)
 
     async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
         """Stream a chat completion, yielding text chunks as they arrive."""
         self._total_requests += 1
         model = request.model_name or self._default_model_name()
+        client = None
         try:
-            client = await self._request_client()
+            client = acquire_client(self, await self._request_client())
             params = self._build_params(request, model)
             params["stream"] = True
             stream = await client.chat.completions.create(**params)
@@ -298,25 +303,33 @@ class OpenAICompatibleProvider(BaseProvider):
             self._total_errors += 1
             logger.error("%s stream_completion error: %s", self.provider_name, exc)
             raise
+        finally:
+            release_client(self, client)  # after the last chunk, on failure, and when the consumer cancels
 
     async def is_available(self) -> bool:
         """Return True if credentials resolve and the models endpoint responds."""
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             await client.models.list()
             return True
         except Exception:
             return False
+        finally:
+            release_client(self, client)
 
     async def list_models(self) -> List[str]:
         """Return live models, falling back to the provider's static list."""
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             model_list = await client.models.list()
             models = [m.id for m in (model_list.data or [])]
             return models or self._fallback_model_list()
         except Exception:
             return self._fallback_model_list()
+        finally:
+            release_client(self, client)
 
 
 __all__ = ["OpenAICompatibleProvider"]

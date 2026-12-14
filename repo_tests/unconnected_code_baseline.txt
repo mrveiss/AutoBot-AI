@@ -53,7 +53,6 @@ module:autobot-backend/services/claim_classifier.py	#10603
 module:autobot-backend/services/command_extraction_service.py	#10603
 module:autobot-backend/services/conflict_resolver.py	#10603
 module:autobot-backend/services/json_secrets_importer.py	#10603
-module:autobot-backend/services/legacy_secrets_migrator.py	#10603
 module:autobot-backend/services/llc_secrets_importer.py	#10603
 module:autobot-backend/services/load_balancer.py	#10603
 module:autobot-backend/services/mesh_brain/agent_evolution.py	#10603
@@ -802,7 +801,6 @@ route:autobot-slm-backend/api/blue_green.py:POST /{bg_deployment_id}/stop-monito
 route:autobot-slm-backend/api/capability_profile.py:GET /{node_id}/capability-profile	#10603
 route:autobot-slm-backend/api/code_sync.py:POST /nodes/{node_id}/mark-synced	#10603
 route:autobot-slm-backend/api/discovery.py:GET /{service_name}/all	#10603
-route:autobot-slm-backend/api/full_tree_drift.py:GET /drift/full	#10603
 route:autobot-slm-backend/api/infrastructure.py:GET /playbooks/{playbook_id}	#10603
 route:autobot-slm-backend/api/node_post_sync.py:POST /{node_id}/sync	#10603
 route:autobot-slm-backend/api/nodes.py:DELETE /{node_id}/dependencies/{dep_name}	#10603

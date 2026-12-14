@@ -44373,7 +44373,9 @@ export interface components {
              */
             success: boolean;
             /** Pending Captchas */
-            pending_captchas?: unknown[];
+            pending_captchas?: {
+                [key: string]: components["schemas"]["CaptchaPendingEntry"];
+            };
             /**
              * Count
              * @default 0
@@ -44384,6 +44386,30 @@ export interface components {
              * @default
              */
             timestamp: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** CaptchaPendingEntry */
+        CaptchaPendingEntry: {
+            /** Status */
+            status: string;
+            /**
+             * Url
+             * @default
+             */
+            url: string;
+            /**
+             * Captcha Type
+             * @default unknown
+             */
+            captcha_type: string;
+            /**
+             * Timeout Seconds
+             * @default 0
+             */
+            timeout_seconds: number;
+            /** Expires At */
+            expires_at?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -56589,6 +56615,12 @@ export interface components {
             message: string;
             /** Step */
             step?: string | null;
+            /** Code */
+            code?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -64664,8 +64696,6 @@ export interface components {
             };
             /** Device Used */
             device_used?: string | null;
-            /** Error Message */
-            error_message?: string | null;
             /** Persistence */
             persistence?: ("stored" | "unowned" | "refused" | "failed") | null;
         } & {

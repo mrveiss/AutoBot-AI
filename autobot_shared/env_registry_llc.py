@@ -16,15 +16,15 @@ Closes GH#7081.
 
 from __future__ import annotations
 
-from autobot_shared import env_registry
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 # Module-qualified rather than `from ... import EnvVarSpec, register_env_var`
 # (#16284 review): the bare-name form reproduced the same import lines and the
 # same `register_env_var(\n    EnvVarSpec(` opening as every sibling
 # registration module, which the duplication guard counts across each pair of
 # them regardless of which one was added most recently.
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_H2A_BRIEF_CACHE_TTL",
         type=int,
         default=86400,
@@ -35,8 +35,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_FIRST_OUTPUT_DEADLINE_SECONDS",
         type=int,
         default=120,
@@ -51,8 +51,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_STALL_DEADLINE_SECONDS",
         type=int,
         default=600,
@@ -68,8 +68,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_DEFAULT_HEARTBEAT_CRON",
         type=str,
         default="* * * * *",
@@ -88,8 +88,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_HEARTBEAT_IDLE_WAKE_TTL_SECONDS",
         type=float,
         default=604800.0,
@@ -106,8 +106,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_BUDGET_REFUSAL_DEDUP_TTL_SECONDS",
         type=int,
         default=86400,
@@ -120,8 +120,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_BUDGET_REFUSAL_CLAIM_TTL_SECONDS",
         type=int,
         default=60,
@@ -137,8 +137,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_SCHEDULE_RECONCILE_INTERVAL_SECONDS",
         type=float,
         default=60.0,
@@ -154,8 +154,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_RECOVERY_LEASE_ATTEMPTS",
         type=int,
         default=6,
@@ -171,8 +171,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_RECOVERY_LEASE_RETRY_SECONDS",
         type=int,
         default=5,
@@ -186,8 +186,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_DISPOSAL_EXECUTION_WINDOW_DAYS",
         type=float,
         default=7.0,
@@ -206,8 +206,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS",
         type=int,
         default=3600,
@@ -224,8 +224,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_ATTACHMENT_SWEEP_INTERVAL_SECONDS",
         type=int,
         default=300,
@@ -239,8 +239,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS",
         type=int,
         default=10,
@@ -254,8 +254,47 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLC_ATTACHMENT_ORPHAN_LISTED_MAX",
+        type=int,
+        default=200,
+        description=(
+            "Orphan attachment files named in one approval proposal (#20160); the full count is always "
+            "reported. Floored at 1."
+        ),
+        range=(1, None),
+        component="orchestrator",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLC_ATTACHMENT_ORPHAN_REJECTION_DAYS",
+        type=int,
+        default=30,
+        description=(
+            "Days a rejected orphan-attachment-file proposal suppresses a new one for the same file set "
+            "(#20160). Floored at 1."
+        ),
+        range=(1, None),
+        component="orchestrator",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLC_ATTACHMENT_ORPHAN_SCAN_MAX_FILES",
+        type=int,
+        default=200000,
+        description=("Most files one orphan-attachment-file scan examines per sweep tick (#20160). Floored at 1."),
+        range=(1, None),
+        component="orchestrator",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_ATTACHMENT_REMOVAL_RETRY_SECONDS",
         type=int,
         default=300,
@@ -268,8 +307,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_ATTACHMENT_ROOT_ID",
         type=str,
         default="",
@@ -284,8 +323,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_VOICE_REFERENCE_MAX_SECONDS",
         type=float,
         default=120.0,
@@ -298,8 +337,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_COMPANY_OS_WORKFLOW_PLANNER_APPROVAL_WAIT_SECONDS",
         type=int,
         default=86400,
@@ -313,8 +352,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRIGGER_SECRET_AUDIT_SCHEDULE",
         type=str,
         default="25 3 * * *",
@@ -328,8 +367,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRIGGER_SECRET_AUDIT_REJECTION_DAYS",
         type=float,
         default=30.0,
@@ -342,8 +381,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_HIERARCHY_VIOLATIONS_LIMIT",
         type=int,
         default=500,
@@ -356,8 +395,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_NOTIFICATION_ROUTER_LOCK_TTL_SECONDS",
         type=int,
         default=30,
@@ -372,8 +411,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_BUDGET_INGEST_RETRY_ATTEMPTS",
         type=int,
         default=5,
@@ -386,8 +425,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_BUDGET_INGEST_RETRY_DELAY_SECONDS",
         type=float,
         default=0.5,
@@ -399,8 +438,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_BUDGET_INGEST_RETRY_MAX_DELAY_SECONDS",
         type=float,
         default=10.0,
@@ -412,8 +451,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CAPABILITY_AUDIT_SCHEDULE",
         type=str,
         default="40 3 * * *",
@@ -426,8 +465,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_SERVICE_HEALTH_PROBE_INTERVAL_SECONDS",
         type=int,
         default=60,
@@ -440,8 +479,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_SPRINT_SUMMARY_CLAIM_TTL_SECONDS",
         type=int,
         default=1800,
@@ -456,8 +495,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_USER_EMAIL_AUDIT_SCHEDULE",
         type=str,
         default="40 3 * * 0",
@@ -470,8 +509,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_SPRINT_SUMMARY_RERUN_BATCH_SIZE",
         type=int,
         default=20,
@@ -484,8 +523,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_USER_EMAIL_AUDIT_BATCH_SIZE",
         type=int,
         default=500,
@@ -495,8 +534,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_SPRINT_SUMMARY_RERUN_LOOKBACK_DAYS",
         type=int,
         default=30,
@@ -509,8 +548,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_USER_EMAIL_AUDIT_LISTED_MAX",
         type=int,
         default=200,
@@ -524,8 +563,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_USER_EMAIL_SLM_TIMEOUT_S",
         type=int,
         default=60,
@@ -538,8 +577,8 @@ env_registry.register_env_var(
     )
 )
 
-env_registry.register_env_var(
-    env_registry.EnvVarSpec(
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_USER_EMAIL_REWRITE_MAX_IDS",
         type=int,
         default=500,

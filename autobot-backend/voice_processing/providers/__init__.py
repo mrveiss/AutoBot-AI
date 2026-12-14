@@ -9,6 +9,7 @@ Language-keyed speech provider system for multi-language transcription.
 Part of Issue #9044 (MVA-2154 parent).
 """
 
+import asyncio
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -64,6 +65,7 @@ class SpeechProvider(ABC):
 
         A provider that depends on something loadable (a model, a binary) overrides
         this so :meth:`SpeechProviderRegistry.transcribe_with_fallback` can skip it.
+        The chain calls it in a worker thread, so it may block (e.g. a vault key read).
         """
         return True
 
@@ -278,7 +280,8 @@ class SpeechProviderRegistry:
     ) -> tuple[str, List[TranscriptSegment]]:
         """One attempt as ``(status, segments)``; appends to *reasons* when it could not run or raised."""
         name = provider.provider_name
-        if not provider.is_available():
+        # off the loop: a provider may resolve a vault key here, and the first read hydrates it (#22628)
+        if not await asyncio.to_thread(provider.is_available):
             logger.info("Provider %s unavailable; falling through", name)
             reasons.append(f"{name}: unavailable")
             return _UNAVAILABLE, []
