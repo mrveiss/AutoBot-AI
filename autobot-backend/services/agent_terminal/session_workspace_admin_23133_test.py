@@ -238,11 +238,35 @@ async def test_a_release_racing_an_in_flight_take_of_the_same_holder_waits_for_i
 
 
 @pytest.mark.asyncio
-async def test_a_take_on_another_company_starting_while_the_release_waits_is_waited_out_too(leasing, monkeypatch):
-    real_take, gate, entered = session_workspace._take_lease, asyncio.Event(), asyncio.Event()
+async def test_a_take_on_another_company_waits_for_a_release_of_the_same_owner_in_flight(leasing):
     owner, company = f"user:{ADMIN_ID}", uuid.UUID(COMPANY)
-    contended = session_workspace._owner_lock((company, owner))
-    await contended.acquire()  # key A is busy: the release waits on it
+    _users(leasing, True)
+    await session_workspace.user_workspace(ADMIN_ID, COMPANY, "h-org")
+    gate, started = asyncio.Event(), asyncio.Event()
+
+    async def slow_release(*args, **kwargs):
+        started.set()
+        await gate.wait()
+
+    leasing.released.side_effect = slow_release
+    release = asyncio.create_task(session_workspace.release_workspace_hold(owner, "h-org"))
+    await started.wait()
+    take = asyncio.create_task(session_workspace.user_workspace(ADMIN_ID, None, "h-admin"))  # the other company
+    await asyncio.sleep(0.05)
+
+    assert not take.done(), "one lock per owner: a take of the same owner waits for the release in flight"
+    gate.set()
+    await asyncio.gather(release, take)
+
+    assert session_workspace._holders == {(ADMIN_WORKSPACE_COMPANY, owner): {"h-admin"}}
+    assert (company, owner) not in session_workspace._holders
+
+
+@pytest.mark.asyncio
+async def test_the_unscoped_retry_waits_for_a_take_in_flight_then_skips_the_holder_it_recorded(leasing, monkeypatch):
+    monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
+    real_take, gate, entered = session_workspace._take_lease, asyncio.Event(), asyncio.Event()
+    owner, key = f"user:{ADMIN_ID}", (ADMIN_WORKSPACE_COMPANY, f"user:{ADMIN_ID}")
 
     async def slow_take(*args, **kwargs):
         lease = await real_take(*args, **kwargs)
@@ -252,19 +276,18 @@ async def test_a_take_on_another_company_starting_while_the_release_waits_is_wai
 
     monkeypatch.setattr(session_workspace, "_take_lease", slow_take)
     _users(leasing, True)
-    release = asyncio.create_task(session_workspace.release_workspace_hold(owner, "h-1"))
-    await asyncio.sleep(0.02)
-    take = asyncio.create_task(session_workspace.user_workspace(ADMIN_ID, None, "h-1"))  # key B starts meanwhile
+    session_workspace._pending_unscoped[owner] = {"h-1"}  # a failed unscoped release is queued for this holder
+    take = asyncio.create_task(session_workspace.user_workspace(ADMIN_ID, None, "h-1"))  # key B, in flight
     await entered.wait()
-    contended.release()
-    await asyncio.sleep(0.05)
+    retry = asyncio.create_task(session_workspace._retry_unscoped(owner))
+    await asyncio.sleep(0.1)
 
-    assert not release.done(), "the release waits for the take that started on the other key"
+    assert not retry.done() and not leasing.released.await_count, "the retry waits for the take of the same owner"
     gate.set()
-    await asyncio.gather(take, release)
+    await asyncio.gather(take, retry)
 
-    assert leasing.released.await_args.kwargs == {"company_id": ADMIN_WORKSPACE_COMPANY}
-    assert not session_workspace._holders
+    assert not leasing.released.await_count, "the retry saw the re-taken holder and skipped it"
+    assert "h-1" in session_workspace._holders[key] and not session_workspace._pending_unscoped
 
 
 @pytest.mark.asyncio

@@ -18,7 +18,6 @@ means nowhere to run: the command is refused with a reason, never started in the
 import asyncio
 import uuid
 import weakref
-from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any, Optional
 
@@ -82,20 +81,24 @@ _retries: dict[WorkspaceKey, "asyncio.Task[None]"] = {}
 #: retries them. Keyed on the owner alone: no ``(None, owner)`` key enters any map above.
 _pending_unscoped: dict[str, set[str]] = {}
 _unscoped_retries: dict[str, "asyncio.Task[None]"] = {}
-#: key -> the lock that orders a take against a release (and a retried release) of that workspace's holders: a holder
-#: re-taken while its release is in flight must not be released from under the shell that just took it.
-_owner_locks: "weakref.WeakValueDictionary[WorkspaceKey, asyncio.Lock]" = weakref.WeakValueDictionary()
+#: owner -> the ONE lock every mutation of that owner's state takes (a take, a release, a renewal, a retry, whichever
+#: company): a holder re-taken while its release is in flight must not be released from under its new shell.
+_owner_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
 
 
 class WorkspaceUnavailable(Exception):
     """The session has no workspace to run commands in; ``str(exc)`` is the reason a client may be told."""
 
 
-def _owner_lock(key: WorkspaceKey) -> asyncio.Lock:
-    """The lock for *key*'s holders; it lives only while something holds or awaits it."""
-    lock = _owner_locks.get(key)
+def _owner_lock(owner: str) -> asyncio.Lock:
+    """The lock for *owner*'s holders, over every company; it lives only while something holds or awaits it.
+
+    INVARIANT: code holding it never acquires a second lock (and the lock is not re-entrant, so nothing under it calls
+    a function that takes it): with one lock per owner there is no lock ordering to get wrong.
+    """
+    lock = _owner_locks.get(owner)
     if lock is None:
-        lock = _owner_locks[key] = asyncio.Lock()
+        lock = _owner_locks[owner] = asyncio.Lock()
     return lock
 
 
@@ -218,7 +221,7 @@ async def _renew_holder(key: WorkspaceKey, root: Path, holder: str) -> None:
     """Renew the lease for one holder; one closed on another worker is forgotten here instead of re-recorded."""
     company, owner = key
     try:
-        async with _owner_lock(key):
+        async with _owner_lock(owner):
             await _take_lease(company, owner, root, holder, renew_only=True)
             if holder not in _holders.get(key, ()):
                 await _release_in_db(key, holder)  # released mid-beat: undo the holder the renewal re-added
@@ -264,7 +267,7 @@ def _unqueue_unscoped(owner: str, holder: str) -> None:
 async def _leased_directory(company: uuid.UUID, owner: str, holder: str) -> str:
     root = _workspaces_root()
     key: WorkspaceKey = (company, owner)
-    async with _owner_lock(key):
+    async with _owner_lock(owner):
         directory = await _prepared_directory(key, root, holder)
         _holders.setdefault(key, set()).add(holder)
         _pending_release.get(key, set()).discard(holder)  # taken again: active, no longer a release to retry
@@ -347,28 +350,17 @@ async def shell_for_chat(
 async def release_workspace_hold(owner: str, holder: str) -> None:
     """*holder* is done with *owner*'s workspace. The lease is released only when no holder on any worker is left.
 
-    The workspace is the one(s) of *owner* this worker recorded *holder* on. A take of that owner still in flight is
-    waited out first (it holds the workspace's lock), so a release never runs under a take that is yet to record its
-    holder. With none recorded (the hold is on another worker) the holder is let go of on every lease of *owner*; the
-    database row lock orders that against the other worker, and a failure there is logged (the lease expires).
-    A release that fails on a recorded workspace is kept and retried (``_pending_release``).
+    Under the owner's lock, so no take of that owner is mid-flight: the workspace is the one(s) of *owner* this worker
+    recorded *holder* on. With none recorded (the hold is on another worker) the holder is let go of on every lease of
+    *owner*; the database row lock orders that against the other worker. A release that fails is kept and retried
+    (``_pending_release`` for a recorded workspace, ``_pending_unscoped`` otherwise).
     """
-    await _wait_out_takes(owner)
-    keys = [key for key, users in _holders.items() if key[1] == owner and holder in users]
-    if not keys:
-        await _release_unrecorded(owner, holder)
-    for key in keys:
-        await _release_hold(key, holder)
-
-
-async def _wait_out_takes(owner: str) -> None:
-    """Wait for every take of *owner* in flight (it holds its workspace's lock), including ones that start meanwhile."""
-    awaited: set[WorkspaceKey] = set()
-    while pending := [key for key in list(_owner_locks) if key[1] == owner and key not in awaited]:
-        for key in pending:
-            awaited.add(key)
-            async with _owner_lock(key):  # the take finishes and records its holder first
-                pass
+    async with _owner_lock(owner):
+        keys = [key for key, users in _holders.items() if key[1] == owner and holder in users]
+        if not keys:
+            await _release_unrecorded(owner, holder)
+        for key in keys:
+            await _release_hold(key, holder)
 
 
 async def _release_unrecorded(owner: str, holder: str) -> None:
@@ -400,27 +392,23 @@ async def _retry_unscoped(owner: str) -> None:
 
 
 async def _retry_unscoped_one(owner: str, holder: str) -> None:
-    """One unscoped retry, with every take of *owner* held off; a holder taken again here is active, never released."""
-    await _wait_out_takes(owner)
-    async with AsyncExitStack() as stack:
-        for key in [key for key in list(_owner_locks) if key[1] == owner]:
-            await stack.enter_async_context(_owner_lock(key))
+    """One unscoped retry under the owner's lock: a holder taken again on this worker is active, never released."""
+    async with _owner_lock(owner):
         if not any(key[1] == owner and holder in users for key, users in _holders.items()):
             await _release_in_db((None, owner), holder)
         _pending_unscoped.get(owner, set()).discard(holder)
 
 
 async def _release_hold(key: WorkspaceKey, holder: str) -> None:
-    """Let go of *holder*'s hold on one workspace; its beat ends with its last holder."""
-    async with _owner_lock(key):
-        users = _holders.get(key, set())
-        users.discard(holder)
-        if not users:
-            _holders.pop(key, None)
-            beat = _heartbeats.pop(key, None)
-            if beat:
-                beat.cancel()
-        await _release_or_retain(key, holder)
+    """Let go of *holder*'s hold on one workspace (the caller holds the owner's lock); its beat ends with its last."""
+    users = _holders.get(key, set())
+    users.discard(holder)
+    if not users:
+        _holders.pop(key, None)
+        beat = _heartbeats.pop(key, None)
+        if beat:
+            beat.cancel()
+    await _release_or_retain(key, holder)
 
 
 async def _release_in_db(key: WorkspaceKey, holder: str) -> None:
@@ -454,7 +442,7 @@ async def _retry_pending(key: WorkspaceKey) -> None:
 
 async def _retry_one(key: WorkspaceKey, holder: str) -> None:
     """One retry of a failed release, ordered against a take of the same holder by the workspace's lock."""
-    async with _owner_lock(key):
+    async with _owner_lock(key[1]):
         if holder in _holders.get(key, ()):  # taken again meanwhile: it is active, not pending
             _pending_release.get(key, set()).discard(holder)
             return
