@@ -43,7 +43,6 @@ from knowledge.connectors.models import (
     SourceInfo,
 )
 from knowledge.connectors.registry import ConnectorRegistry
-from voice_processing.hallucination_filter import is_silence_hallucination
 
 logger = get_logger(__name__)
 
@@ -143,6 +142,10 @@ def _reject_hallucinated_transcript(result: dict, language: str | None) -> str:
     Ingesting a phantom sentence puts text in the knowledge base that no source
     ever contained, so the same filter applies here as on the live voice route.
     """
+    # Imported here, not at module level: the registry loads this module for every connector-type listing, and
+    # voice_processing's package __init__ pulls the speech stack, which must never break that listing (#17138).
+    from voice_processing.hallucination_filter import is_silence_hallucination
+
     text = result.get("text", "")
     detected = result.get("language") or language
     if is_silence_hallucination(text, detected, no_speech_prob=_mean_no_speech_prob(result)):
