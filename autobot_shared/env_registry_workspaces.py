@@ -14,7 +14,9 @@ register_env_var(
         description=(
             "Root of the per-session workspaces (<root>/<company>/<session>) a chat's agent commands and terminals "
             "run in (#23105). Must be outside the installation root; relative paths resolve against the base "
-            "directory. Empty: no session gets a workspace, so no chat or terminal command runs."
+            "directory. Empty: no session gets a workspace, so no chat or terminal command runs. In the "
+            "compose deployment the volume mount and the image's directory ownership follow this value, so "
+            "REBUILD THE IMAGE when you change it (docker compose build)."
         ),
         component="backend",
     )
@@ -38,6 +40,19 @@ register_env_var(
         description=(
             "How often a worker renews the lease of a workspace a live shell uses (#23105). Default: one eighth of "
             "the lease TTL; clamped to 1 .. TTL-1 seconds."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="LLC_WORKSPACE_RELEASE_RETRY_SECONDS",
+        type=int,
+        default=60,
+        description=(
+            "How long a failed workspace-lease release waits before it is retried (#23105); never longer than "
+            "LLC_WORKSPACE_HEARTBEAT_SECONDS. Clamped to 1 .. 3600 seconds."
         ),
         component="backend",
     )

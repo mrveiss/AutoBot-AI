@@ -39,6 +39,7 @@ from services.pty_command import (  # noqa: F401
 from type_defs.common import Metadata
 
 from .models import REFUSAL_KEY, WORKSPACE_KEY, AgentTerminalSession
+from .pty_registration import register_pty_with_terminal_manager
 from .session_workspace import (
     WorkspaceUnavailable,
     owner_key,
@@ -201,6 +202,8 @@ class CommandExecutor:
             )
             return None
         session.pty_session_id = pty_session_id
+        if session.conversation_id:  # as at creation: the owner gate and the logging linkage read this entry
+            register_pty_with_terminal_manager(pty_session_id, session.conversation_id, session.owner)
         return pty
 
     def _write_to_pty(self, session: AgentTerminalSession, text: str) -> bool:

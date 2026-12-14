@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from api import terminal_workspace as terminal_workspace_module
+from api.terminal_handlers import session_manager as terminal_manager
 from api.terminal_workspace import require_terminal_chat_owner
 from constants.path_constants import PATH
 from llc.services.workspace_lease import (
@@ -445,9 +446,10 @@ async def test_an_agent_terminal_with_no_chat_and_no_authenticated_user_runs_not
 async def test_a_hold_closed_on_another_worker_is_dropped_by_the_beat_not_renewed_again(leasing, monkeypatch):
     monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    beat = session_workspace._heartbeats["chat:conv-1"]
     leasing.taken.side_effect = WorkspaceHolderReleased("closed elsewhere")
 
-    await asyncio.sleep(0.1)
+    await asyncio.wait_for(beat, 5)  # the beat ends with its last holder
 
     assert "chat:conv-1" not in session_workspace._holders
     assert "chat:conv-1" not in session_workspace._heartbeats
@@ -484,14 +486,60 @@ async def test_a_directory_that_cannot_be_prepared_keeps_a_hold_that_was_already
 async def test_a_failed_database_release_is_retried_until_it_lands(leasing, monkeypatch):
     monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
-    leasing.released.side_effect = [RuntimeError("database is down"), None]
+    attempts = []
+
+    async def down_once(*args, **kwargs):
+        attempts.append(args[1:3])
+        if len(attempts) == 1:
+            raise RuntimeError("database is down")
+
+    leasing.released.side_effect = down_once
 
     await session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1")
     assert session_workspace._pending_release == {"chat:conv-1": {"agent:s-1"}}
-    await asyncio.sleep(0.1)
+    await asyncio.wait_for(session_workspace._retries["chat:conv-1"], 5)  # the retry ends when the release lands
 
-    assert leasing.released.await_count == 2
+    assert attempts == [("chat:conv-1", "agent:s-1")] * 2
     assert "chat:conv-1" not in session_workspace._pending_release
+
+
+@pytest.mark.asyncio
+async def test_a_holder_taken_again_while_its_release_is_pending_is_not_released_from_under_its_shell(
+    leasing, monkeypatch
+):
+    monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.2)
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    leasing.released.side_effect = [RuntimeError("database is down")]
+    await session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1")
+
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    await asyncio.wait_for(session_workspace._retries["chat:conv-1"], 5)
+
+    assert leasing.released.await_count == 1, "the retry saw the holder active and let it be"
+    assert "agent:s-1" in session_workspace._holders["chat:conv-1"]
+
+
+@pytest.mark.asyncio
+async def test_shutdown_cancels_every_heartbeat_and_retry(leasing):
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    beat = session_workspace._heartbeats["chat:conv-1"]
+
+    await session_workspace.cancel_background_tasks()
+
+    assert beat.cancelled() and not session_workspace._heartbeats and not session_workspace._retries
+
+
+@pytest.mark.asyncio
+async def test_a_superseded_heartbeat_ends_instead_of_beating_untracked(leasing, monkeypatch):
+    monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    old = session_workspace._heartbeats["chat:conv-1"]
+    session_workspace._heartbeats["chat:conv-1"] = asyncio.create_task(asyncio.sleep(3600))  # the tracked one
+
+    await asyncio.wait_for(old, 5)
+
+    assert old.done() and not old.cancelled()
+    session_workspace._heartbeats["chat:conv-1"].cancel()
 
 
 @pytest.mark.asyncio
@@ -505,3 +553,15 @@ async def test_a_session_set_up_with_no_shell_starts_one_when_a_later_command_ca
 
     assert pty is not None and session.pty_session_id == "conv-1"
     assert pty_manager.create_session.call_args.args[0] == "conv-1"
+
+
+@pytest.mark.asyncio
+async def test_a_shell_a_later_command_starts_is_registered_with_its_owner_and_chat(leasing, pty_manager, monkeypatch):
+    configs: dict = {}
+    monkeypatch.setattr(terminal_manager, "session_configs", configs)
+    session = _agent_session()
+    session.pty_session_id = None  # setup found no PTY capacity
+
+    await CommandExecutor(chat_history_manager=Chats(COMPANY))._live_pty(session)
+
+    assert configs["conv-1"]["owner"] == ALICE and configs["conv-1"]["conversation_id"] == "conv-1"

@@ -280,7 +280,8 @@ services:
       # build from Anthropic's signed apt repo (integrity verified by apt).
       args:
         CLAUDE_CLI_VERSION: "${CLAUDE_CLI_VERSION:-}"
-        # #23105: the image creates and chowns the workspaces root at this path; the mounts below use the same one
+        # #23105: the image creates and chowns the workspaces root at this path; the mounts below use the same one.
+        # Changing AUTOBOT_WORKSPACES_DIR needs an image rebuild (docker compose build): the path is made at build time.
         AUTOBOT_WORKSPACES_DIR: "${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}"
     image: autobot/backend:latest
     container_name: autobot-backend

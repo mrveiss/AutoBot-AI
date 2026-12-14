@@ -2140,6 +2140,7 @@ async def _drain_background_work(app: FastAPI, report: _ShutdownReport) -> None:
     """Shutdown stage 2: drain LLC, scheduler and background-loop work (#16250)."""
     await shutdown_steps.drain_llc_monitors_and_mesh_scheduler(app, report)
     await shutdown_steps.stop_llc_services(app, report)
+    await shutdown_steps.stop_session_workspace_tasks(report)
     await shutdown_steps.stop_periodic_schedulers(app, report)
     await shutdown_steps.stop_background_loops(app, report)
     await shutdown_steps.shutdown_agent_runtime(app, report)

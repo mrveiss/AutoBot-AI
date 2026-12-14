@@ -168,3 +168,72 @@ async def test_each_pool_refuses_at_its_own_ceiling(monkeypatch, owner, full):
 def test_the_pool_a_lease_belongs_to_is_named_by_its_owner():
     assert svc.is_session_owner("chat:abc") and svc.is_session_owner("user:alice")
     assert not svc.is_session_owner("agent-1") and not svc.is_session_owner("session-a")
+
+
+# --- a heartbeat renews a hold; it never takes a lease or records a holder that was released elsewhere ---------------
+
+
+def _renew(db, holder="agent:s-1", owner="chat:a"):
+    return svc.acquire_session_workspace(
+        db, company_id=COMPANY, owner=owner, root=ROOT, holder=holder, now=NOW, renew_only=True
+    )
+
+
+def _path():
+    return svc.session_workspace_path(ROOT, COMPANY, "chat:a")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rows, why",
+    [
+        ([], "no unreleased lease on the path: released or reclaimed"),
+        ([("chat:b", ["agent:s-1"], None, 5)], "another owner holds the path"),
+        ([("chat:a", ["agent:s-1"], NOW - timedelta(minutes=1), 5)], "a released lease"),
+        ([("chat:a", ["terminal:t-1"], None, 5)], "live, but this holder is no longer on it"),
+    ],
+)
+async def test_a_renewal_of_a_hold_closed_elsewhere_raises_and_takes_or_creates_nothing(rows, why, monkeypatch):
+    leases = [
+        _lease(o, _path(), holders=h, released_at=r, expires_at=NOW + timedelta(minutes=m)) for o, h, r, m in rows
+    ]
+    db = FakeAsyncSession(results=[FakeResult(leases)])
+    acquire = AsyncMock()
+    monkeypatch.setattr(svc, "acquire_lease", acquire)
+
+    with pytest.raises(svc.WorkspaceHolderReleased):
+        await _renew(db)
+
+    acquire.assert_not_awaited()
+    assert db.added == [], why
+    assert all(lease.holders == h for lease, (_, h, _, _) in zip(leases, rows)), "no holder is re-recorded"
+
+
+@pytest.mark.asyncio
+async def test_a_renewal_of_a_live_hold_moves_only_the_expiry(monkeypatch):
+    mine = _lease("chat:a", _path(), holders=["agent:s-1", "terminal:t-1"])
+    db = FakeAsyncSession(results=[FakeResult([mine])])
+    acquire = AsyncMock()
+    monkeypatch.setattr(svc, "acquire_lease", acquire)
+
+    assert await _renew(db) is mine
+
+    assert mine.expires_at == NOW + timedelta(seconds=svc.LEASE_TTL_SECONDS)
+    assert mine.holders == ["agent:s-1", "terminal:t-1"] and mine.released_at is None
+    acquire.assert_not_awaited()
+    assert db.added == []
+
+
+@pytest.mark.asyncio
+async def test_a_lease_that_merely_expired_unreclaimed_is_renewed_in_place_not_read_as_a_close(monkeypatch):
+    expired = _lease("chat:a", _path(), holders=["agent:s-1"], expires_at=NOW - timedelta(minutes=1))
+    db = FakeAsyncSession(results=[FakeResult([expired])])
+    acquire = AsyncMock()
+    monkeypatch.setattr(svc, "acquire_lease", acquire)
+
+    assert await _renew(db) is expired
+
+    assert expired.expires_at == NOW + timedelta(seconds=svc.LEASE_TTL_SECONDS) and expired.released_at is None
+    assert expired.holders == ["agent:s-1"]
+    acquire.assert_not_awaited()
+    assert db.added == []

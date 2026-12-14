@@ -133,7 +133,9 @@ def test_no_value_reaches_task_output() -> None:
 
 
 def test_the_backend_key_read_is_made_on_the_slm_host() -> None:
-    assert reads_on_the_slm_host(_text("roles/backend/tasks/read_llc_secret_master_key.yml"))
+    reader = _text("roles/backend/tasks/read_llc_secret_master_key.yml")
+    assert reads_on_the_slm_host(reader)
+    assert "stdout_lines" in reader and "| last" in reader, "the last assignment wins, never several lines joined"
 
 
 @pytest.mark.parametrize(

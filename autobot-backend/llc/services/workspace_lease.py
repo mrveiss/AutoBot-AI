@@ -165,6 +165,13 @@ def session_workspace_path(root: Path, company_id: UUID, owner: str) -> str:
     return str(root / str(company_id) / str(uuid5(company_id, owner)))
 
 
+def _closed_elsewhere(held: Optional[LLCWorkspaceLease], owner: str, holder: str, moment: datetime) -> bool:
+    """Whether *holder*'s hold was ended by another worker: no lease, another owner's, released, or live without it."""
+    if held is None or held.owner != owner or held.released_at is not None:
+        return True
+    return held.is_live(moment) and holder not in (held.holders or [])
+
+
 async def acquire_session_workspace(
     session: AsyncSession,
     *,
@@ -181,15 +188,16 @@ async def acquire_session_workspace(
     anyone else raises ``WorkspaceLeaseHeld``: another run's lease is never borrowed. A lease this owner already
     holds is renewed, not re-taken. It carries no heartbeat run (the column is optional): a chat is not a run.
     *holder* is recorded on the lease in the same transaction, under the row lock, so a close elsewhere cannot
-    release the lease between the renewal and the record. ``renew_only`` (a heartbeat) never takes or re-records:
-    a holder no longer on a live lease was closed by another worker, and raises ``WorkspaceHolderReleased``.
+    release the lease between the renewal and the record. ``renew_only`` (a heartbeat) never takes a new lease: a
+    lease that is gone, another owner's, or live without this holder was closed on another worker and raises
+    ``WorkspaceHolderReleased``; one that merely expired unreclaimed is still this owner's and is renewed in place.
     """
     path = session_workspace_path(root, company_id, owner)
     held = await lease_for_path(session, path, lock=True)
     moment = _now(now)
-    if renew_only and not (held and held.owner == owner and held.is_live(moment) and holder in (held.holders or [])):
+    if renew_only and _closed_elsewhere(held, owner, holder, moment):
         raise WorkspaceHolderReleased(f"{holder} no longer holds the workspace of {owner}")
-    if held is not None and held.owner == owner and held.is_live(moment):
+    if held is not None and held.owner == owner and (held.is_live(moment) or renew_only):
         held.expires_at = moment + timedelta(seconds=LEASE_TTL_SECONDS)
         lease = held
     else:

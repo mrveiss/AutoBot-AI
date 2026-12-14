@@ -22,6 +22,7 @@ from fastapi import FastAPI
 
 from autobot_shared.logging_manager import get_logger
 from initialization.mesh_reembed_startup import stop_mesh_reembed_consumer
+from services.agent_terminal.session_workspace import cancel_background_tasks as cancel_workspace_tasks
 
 if TYPE_CHECKING:
     from initialization.lifespan import _ShutdownReport
@@ -269,6 +270,11 @@ async def stop_llc_services(app: FastAPI, report: "_ShutdownReport") -> None:
         logger.info("✅ LLC HandoffService background tasks drained")
     except Exception as _hs_err:
         report.failed("HandoffService drain", _hs_err)
+
+
+async def stop_session_workspace_tasks(report: "_ShutdownReport") -> None:
+    """Cancel the session-workspace heartbeats and release retries of this worker (#23105)."""
+    await report.run("Session workspace heartbeats stop", cancel_workspace_tasks())
 
 
 async def stop_periodic_schedulers(app: FastAPI, report: "_ShutdownReport") -> None:
