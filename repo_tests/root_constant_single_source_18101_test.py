@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -36,6 +37,7 @@ from repo_tests._ratchet_base import base_table, base_text
 from repo_tests._reach import declare
 from repo_tests.root_constant_allowlist_18101 import ALLOWLIST
 
+from autobot_shared.isolated_git import isolated_git_env
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
@@ -352,5 +354,11 @@ def test_the_top_level_set_comes_from_the_tracked_tree() -> None:
 
 
 def test_discovery_is_empty_on_an_empty_tree(tmp_path: Path) -> None:
+    """An initialised, empty repository: the sweep runs and finds nothing (as `reach_declarations_test.empty_repo`).
+
+    A bare directory is not this -- `git ls-files` fails there with `GitEnumerationFailed`, which the guard is
+    right to let through, because a git failure must never read as an empty population.
+    """
+    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True, capture_output=True, env=isolated_git_env())
     assert _population(tmp_path) == []
     assert _top_level_names(tmp_path) == frozenset()
