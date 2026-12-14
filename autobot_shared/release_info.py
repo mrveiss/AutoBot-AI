@@ -46,6 +46,7 @@ _SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:-(?:rc|beta)(?:\.?\d+(?:\.\d+)*)?)?$")
 #: Seconds a git answer is reused; a HEAD change shows within this long. Env-backed per the TTL rule.
 RELEASE_INFO_CACHE_TTL_SECONDS = env_int("AUTOBOT_RELEASE_INFO_CACHE_TTL_SECONDS", 30)
 _CACHE: dict[str, tuple[float, ReleaseInfo]] = {}
+_NOTES_CACHE: dict[tuple[str, str], tuple[float, str | None]] = {}
 _SHA = re.compile(r"^[0-9a-f]{7,64}$")
 
 
@@ -133,7 +134,7 @@ def _read_file_notes(path: Path) -> str | None:
         return None
 
 
-def _read_ref_notes(version: str, root: Path) -> str | None:
+def _lookup_ref_notes(version: str, root: Path) -> str | None:
     """``changelog/v<version>.md`` as committed at the first of ``NOTES_REFS`` that has it.
 
     ``release.yml`` tags the pushed commit, before the changelog commit that adds this file exists
@@ -152,6 +153,18 @@ def _read_ref_notes(version: str, root: Path) -> str | None:
         if shown.returncode == 0 and text:
             return text
     return None
+
+
+def _read_ref_notes(version: str, root: Path) -> str | None:
+    """:func:`_lookup_ref_notes`, reused for the TTL (a ``None`` answer too), so a status poll spawns no git."""
+    key = (str(root), version)
+    now = time.monotonic()
+    hit = _NOTES_CACHE.get(key)
+    if hit and hit[0] > now:
+        return hit[1]
+    notes = _lookup_ref_notes(version, root)
+    _NOTES_CACHE[key] = (now + RELEASE_INFO_CACHE_TTL_SECONDS, notes)
+    return notes
 
 
 def get_release_notes(version: str | None, root: Path | None = None, *, tagged: bool = False) -> str | None:

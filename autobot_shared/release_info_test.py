@@ -26,8 +26,10 @@ SHA = "162f03aeb30d" + "0" * 28
 @pytest.fixture(autouse=True)
 def _fresh_cache():
     release_info._CACHE.clear()
+    release_info._NOTES_CACHE.clear()
     yield
     release_info._CACHE.clear()
+    release_info._NOTES_CACHE.clear()
 
 
 def _fake_git(monkeypatch, *, tag=None, commit=None, stamped=None):
@@ -138,6 +140,33 @@ def test_absent_file_is_read_from_the_ref_that_has_it(tmp_path, monkeypatch):
 def test_absent_file_and_no_ref_gives_none(tmp_path, monkeypatch):
     monkeypatch.setattr(release_info, "run_git", lambda *_a, **_k: _Shown("", 128))
     assert get_release_notes("0.12.0", tmp_path, tagged=True) is None
+
+
+def test_ref_notes_are_cached_for_the_ttl_then_looked_up_again(tmp_path, monkeypatch):
+    calls = []
+
+    def fake(argv, **_k):
+        calls.append(argv)
+        return _Shown("notes") if argv[1].startswith("origin/release:") else _Shown("", 128)
+
+    monkeypatch.setattr(release_info, "run_git", fake)
+    assert get_release_notes("0.12.0", tmp_path, tagged=True) == "notes"
+    seen = len(calls)
+    assert get_release_notes("0.12.0", tmp_path, tagged=True) == "notes"
+    assert len(calls) == seen
+    for key, (_expiry, notes) in list(release_info._NOTES_CACHE.items()):
+        release_info._NOTES_CACHE[key] = (0.0, notes)  # expired
+    get_release_notes("0.12.0", tmp_path, tagged=True)
+    assert len(calls) > seen
+
+
+def test_a_none_answer_is_cached_too(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(release_info, "run_git", lambda argv, **_k: calls.append(argv) or _Shown("", 128))
+    assert get_release_notes("0.13.0", tmp_path, tagged=True) is None
+    seen = len(calls)
+    assert get_release_notes("0.13.0", tmp_path, tagged=True) is None
+    assert len(calls) == seen
 
 
 def test_fragments_are_never_notes(tmp_path, monkeypatch):
