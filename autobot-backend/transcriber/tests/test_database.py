@@ -2,9 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
+import asyncio
+
+import aiosqlite
 import pytest
 import pytest_asyncio
 
+import transcriber.database as tdb
 from transcriber.database import Database
 
 
@@ -176,3 +180,66 @@ async def test_list_segments_pagination(db):
     page2 = await db.list_segments(rid, limit=2, offset=2)
     assert len(page1) == 2
     assert len(page2) == 2
+
+
+@pytest.mark.asyncio
+async def test_failed_setup_closes_conn_and_retry_succeeds(tmp_path, monkeypatch):
+    d = Database(str(tmp_path / "retry.db"))
+    closed = []
+    real_close = aiosqlite.Connection.close
+
+    async def tracking_close(self):
+        closed.append(self)
+        await real_close(self)
+
+    async def boom(self):
+        raise RuntimeError("migration failed")
+
+    monkeypatch.setattr(aiosqlite.Connection, "close", tracking_close)
+    monkeypatch.setattr(Database, "_run_migrations", boom)
+    with pytest.raises(RuntimeError, match="migration failed"):
+        await d.connect()
+    assert d._conn is None
+    assert len(closed) == 1
+    monkeypatch.undo()
+    await d.connect()
+    assert d._conn is not None
+    await d.close()
+
+
+@pytest.mark.asyncio
+async def test_close_failure_does_not_mask_setup_error(tmp_path, monkeypatch):
+    d = Database(str(tmp_path / "mask.db"))
+
+    async def boom(self):
+        raise RuntimeError("migration failed")
+
+    async def bad_close(self):
+        raise OSError("close failed")
+
+    monkeypatch.setattr(Database, "_run_migrations", boom)
+    monkeypatch.setattr(aiosqlite.Connection, "close", bad_close)
+    with pytest.raises(RuntimeError, match="migration failed"):
+        await d.connect()
+    assert d._conn is None
+
+
+@pytest.mark.asyncio
+async def test_get_transcriber_db_concurrent_first_calls_share_one_connection(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_DB_PATH", str(tmp_path / "single.db"))
+    monkeypatch.setattr(tdb, "_db_instance", None)
+    opened = []
+    real_connect = Database.connect
+
+    async def counting_connect(self):
+        opened.append(self)
+        await asyncio.sleep(0)  # yield so a lock-less impl would interleave
+        await real_connect(self)
+
+    monkeypatch.setattr(Database, "connect", counting_connect)
+    try:
+        results = await asyncio.gather(*(tdb.get_transcriber_db() for _ in range(5)))
+        assert len({id(r) for r in results}) == 1
+        assert len(opened) == 1
+    finally:
+        await tdb.close_transcriber_db()

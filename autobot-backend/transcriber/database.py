@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Transcriber SQLite sidecar — all CRUD for projects, recordings, speakers, segments, notes, kb_pushes."""
 
+import asyncio
 import os
 
 import aiosqlite
@@ -114,9 +115,17 @@ class Database:
         except BaseException:
             # Failed setup must not leave a half-configured connection that a retry would reuse.
             self._conn = None
-            await conn.close()
+            await self._close_quietly(conn)
             raise
         logger.info("Transcriber DB connected: %s", self._path)
+
+    @staticmethod
+    async def _close_quietly(conn: aiosqlite.Connection) -> None:
+        """Close a failed connection without masking the setup error being re-raised."""
+        try:
+            await conn.close()
+        except Exception:  # CancelledError (BaseException) still propagates
+            logger.warning("Transcriber DB: closing failed connection raised", exc_info=True)
 
     async def _run_migrations(self) -> None:
         await self._db().execute(
@@ -416,6 +425,7 @@ class Database:
 # ── Singleton ─────────────────────────────────────────────────────────────
 
 _db_instance: Database | None = None
+_db_lock = asyncio.Lock()  # serialises first-call construction (#22328)
 
 
 async def get_transcriber_db() -> Database:
@@ -429,11 +439,13 @@ async def get_transcriber_db() -> Database:
     """
     global _db_instance
     if _db_instance is None:
-        db_path = os.getenv("AUTOBOT_TRANSCRIBER_DB_PATH", "data/transcriber.db")
-        db = Database(db_path)
-        await db.connect()  # publish the singleton only once setup succeeded
-        _db_instance = db
-        logger.info("Transcriber database initialized at %s", db_path)
+        async with _db_lock:
+            if _db_instance is None:  # re-check: another caller may have built it
+                db_path = os.getenv("AUTOBOT_TRANSCRIBER_DB_PATH", "data/transcriber.db")
+                db = Database(db_path)
+                await db.connect()  # publish the singleton only once setup succeeded
+                _db_instance = db
+                logger.info("Transcriber database initialized at %s", db_path)
     return _db_instance
 
 
