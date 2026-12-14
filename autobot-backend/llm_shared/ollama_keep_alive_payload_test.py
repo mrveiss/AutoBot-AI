@@ -6,17 +6,31 @@
 
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
 from autobot_shared import chat_model_context as ctx
 from autobot_shared import ssot_config
-from llm_shared import ollama_helpers
 from llm_shared.models import LLMRequest
 from llm_shared.providers.ollama import _apply_chat_fields
 
 _KEEP_ALIVE = "30m"
+
+
+def _load_real_helpers():
+    """The real ``ollama_helpers``: the backend conftest registers a MagicMock stub for ``llm_shared``, so the
+    package attribute is not the module. Loaded from its file, bound to no ``sys.modules`` entry."""
+    path = Path(__file__).with_name("ollama_helpers.py")
+    spec = importlib.util.spec_from_file_location("ollama_helpers_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ollama_helpers = _load_real_helpers()
 
 
 @pytest.fixture(autouse=True)

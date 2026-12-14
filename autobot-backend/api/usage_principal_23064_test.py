@@ -56,7 +56,9 @@ async def test_the_named_user_is_found_by_id_or_username_and_an_unknown_one_has_
     org_id = "33333333-3333-4333-8333-333333333333"
     session = MagicMock()
     session.execute = AsyncMock(return_value=MagicMock(first=lambda: MagicMock(id=OTHER_ID, org_id=org_id)))
-    factory = MagicMock(return_value=MagicMock(__aenter__=AsyncMock(return_value=session), __aexit__=AsyncMock()))
+    factory = MagicMock(
+        return_value=MagicMock(__aenter__=AsyncMock(return_value=session), __aexit__=AsyncMock(return_value=False))
+    )
     monkeypatch.setattr(usage_principal, "get_async_session_factory", lambda: factory)
 
     assert await usage_principal.named_user_principal(OTHER_ID) == (OTHER_ID, org_id)

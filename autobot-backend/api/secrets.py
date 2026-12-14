@@ -974,7 +974,8 @@ async def update_secret(
         await audit_secret_op("UPDATE", secret_id, http_request, "failed", reason=type(e).__name__)
         raise HTTPException(status_code=400, detail=REFUSAL_TEXT[400])
     except HTTPException as exc:  # #22190: a refusal (the vault's, or a 404) leaves the attempt its outcome row
-        await audit_secret_op("UPDATE", secret_id, http_request, *update_outcome_for(exc))
+        result, reason = update_outcome_for(exc)
+        await audit_secret_op("UPDATE", secret_id, http_request, result, reason=reason)
         raise
     except Exception as e:
         await audit_secret_op("UPDATE", secret_id, http_request, "failed", reason=type(e).__name__)

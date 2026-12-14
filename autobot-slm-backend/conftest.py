@@ -190,8 +190,7 @@ for _m in [
     "models.database",
     "models.schemas",
     "models.self_model",  # #22277: Core tables; api/self_model.py and the store read it
-    # #22630: slm_vault.py imports it at module scope; real-loading ansible_secrets/playbook_executor needs it
-    "models.slm_vault_secret",
+    "models.slm_vault_secret",  # #22630: slm_vault.py imports it at module scope
 ]:
     _stub(_m)
 
@@ -573,16 +572,17 @@ for _m in [
     "user_management.services.base_service",
     "user_management.services.mfa_service",
     "user_management.services.sso_service",
-    # user_management/services/__init__.py is executed for real when pytest
-    # imports test modules inside that package (user_management/services/
-    # sso_e2e_test.py, sso_secrets_test.py); its from-imports must resolve via
-    # sys.modules or the whole package fails to collect (#11794).
+    # #11794: pytest runs user_management/services/__init__.py for real (sso_*_test.py); its
+    # from-imports must resolve via sys.modules or the package fails to collect.
     "user_management.services.organization_service",
     "user_management.services.team_service",
     "user_management.services.user_service",
 ]:
     _stub(_m)
-
+# #22630: `user_management.services` is a stub, not a package, so the real slm_vault cannot import vault_client.
+_vc = types.ModuleType("user_management.services.vault_client")
+_vc.VaultClientError = type("VaultClientError", (Exception,), {})
+_LIFETIME.install(_vc.__name__, _vc)
 
 # ── stub lifetime (#16069) ───────────────────────────────────────────────────
 # Held for the whole process, these stubs made a later `import sqlalchemy` (or

@@ -41,6 +41,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.slm_credential_actions import (
     ACTIONS,
     INTERNAL_KEY_REALIGN,
+    SLM_SECRET_MIGRATE,
     SPLIT_DEPLOYMENT_MESSAGE,
     SSH_PASSWORD_DELETE,
     SlmApprovalAction,
@@ -141,7 +142,7 @@ async def _create_proposal(
 def _proposal_context(action: SlmApprovalAction, body: CredentialProposal) -> dict:
     """The approval's context; a migration also carries the key NAMES it covers (never values)."""
     context = {"action": action.name, "node_id": body.node_id, "credential_kind": action.credential_kind}
-    if body.keys:
+    if action is SLM_SECRET_MIGRATE and body.keys:
         context["keys"] = sorted(set(body.keys))
     return context
 

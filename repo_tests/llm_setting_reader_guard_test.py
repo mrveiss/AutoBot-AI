@@ -13,9 +13,10 @@ reader yet is listed in UNREAD with its reason; the list only shrinks.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from repo_tests._paths import repo_root
+
+ROOT = repo_root()
 DECLARING = {
     "autobot-backend/config/defaults.py",
     "autobot-backend/api/llm_optimization.py",
