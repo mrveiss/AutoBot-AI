@@ -98,6 +98,12 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "All tracked Python under seven roots, against all tracked Python in the repository.",
     ),
+    "root-constant-depth-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test Python under six roots (test files and tests/ or testkit/ directories left out), "
+        "against all tracked Python.",
+    ),
     "optimization-taxonomy-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
