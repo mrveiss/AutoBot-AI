@@ -687,7 +687,7 @@ folder cannot read as a clean 0.
   guards #19676 names (comment 6624200387) whose growth >= population at the base, so the computed floor
   is zero or less; the 9th, `browser-worker-one-manifest-21852`, is there because its computed floor is
   5 - 10 < 0. The other 6 (`import-cycle-edges`, `double-load-static-sources` and four CI-workflow guards)
-  are the owner's 2026-12-14 decision to pin mid-window rather than compute (#23154).
+  are the owner's 2026-12-14 decision to pin rather than compute, at max(current pin, mid-window) (#23154).
   Three other guards that comment names (`chromadb-bind-launch-sites` 4-2,
   `chromadb-bind-host-override-candidates` 38-15, `dpkg-ansible-registrations` 6-3) do not meet that
   premise and use computed floors.
