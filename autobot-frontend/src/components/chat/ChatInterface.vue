@@ -1,6 +1,6 @@
 <template>
   <ErrorBoundary :fallback="$t('chat.interface.loadFailed')">
-    <div class="chat-interface flex h-full bg-autobot-bg-card overflow-hidden">
+    <div class="chat-interface flex h-full bg-autobot-bg-elevated overflow-hidden">
 
       <!-- Mobile Sidebar Backdrop -->
       <div
@@ -1421,7 +1421,7 @@ watch(
   @apply fixed inset-0 z-50 flex items-center justify-center bg-black/50;
 }
 .tool-approval-dialog {
-  @apply bg-autobot-bg-card rounded-xl shadow-2xl max-w-md w-full mx-4 p-0 overflow-hidden;
+  @apply bg-autobot-bg-elevated rounded-xl shadow-2xl max-w-md w-full mx-4 p-0 overflow-hidden;
   border: 1px solid var(--border-light);
 }
 .tool-approval-header {
