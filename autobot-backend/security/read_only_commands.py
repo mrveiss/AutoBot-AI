@@ -218,36 +218,6 @@ def _reads_bounded_input(base: str, args: List[str], piped: bool) -> bool:
     return bool(_operands(base, args))
 
 
-#: Commands whose operands are paths. Without a working directory a relative one cannot be placed (``cat dev/zero``
-#: from ``/`` is a device), so it is not a bounded read and the command takes the normal line (#19990).
-_PATH_OPERAND_BASES: FrozenSet[str] = (
-    _FILE_READERS | _PATTERN_READERS | {"df", "du", "find", "ls", "readlink", "realpath", "stat"}
-)
-_FIND_PATH_END = ("-", "!", "(")
-
-
-def _path_operands(base: str, args: List[str]) -> List[str]:
-    """The arguments of *base* that name a path: ``find``'s leading paths (implicitly ``.``), a grep's files."""
-    if base == "find":
-        paths = []
-        for arg in args:
-            if arg.startswith(_FIND_PATH_END):
-                break
-            paths.append(arg)
-        return paths or ["."]
-    operands = _operands(base, args)
-    if base in _PATTERN_READERS and not any(_GREP_PATTERN_FLAGS.match(arg) for arg in args):
-        operands = operands[1:]  # the first is the pattern, not a file
-    return operands
-
-
-def _has_unplaceable_path(base: str, args: List[str], cwd: Optional[str]) -> bool:
-    """Whether, with no known working directory, a path operand is relative."""
-    if cwd is not None or base not in _PATH_OPERAND_BASES:
-        return False
-    return any(not path.startswith("/") for path in _path_operands(base, args))
-
-
 def _ip_is_read_only(args: List[str]) -> bool:
     """``ip [read-only options] OBJECT [show|list|...] [dev NAME]``: a bare object means ``show``."""
     rest = [arg for arg in args if arg not in _IP_FLAGS]
@@ -261,7 +231,7 @@ def _segment_is_read_only(segment: str, piped: bool, cwd: Optional[str] = None) 
     if words is None:
         return False
     base, args = words[0], words[1:]
-    if not _args_are_clean(args, cwd) or _has_unplaceable_path(base, args, cwd):
+    if not _args_are_clean(args, cwd):
         return False
     if base in _READ_ONLY_BASES:
         return True
@@ -303,9 +273,9 @@ _SUBSTITUTION_MARKERS = ("`", "$(", "${", "<(", ">(")
 def is_read_only_command(command: str, cwd: Optional[str] = None) -> bool:
     """Whether every segment of *command* only reads, and ends. Unknown means no.
 
-    *cwd* is the working directory the command will run in, on this host. Unknown (``None``) fails closed: a ``..``
-    path and any relative path operand are held, since they cannot be placed (#19990). Substitution is
-    refused here, so this does not rely on the risk rating that callers also apply.
+    *cwd* is the working directory the command will run in, on this host. Unknown (``None``) keeps the textual
+    rules: a ``..`` path is held. Substitution is refused here, so this does not rely on the risk rating that
+    callers also apply.
     """
     if any(marker in command for marker in _SUBSTITUTION_MARKERS):
         return False

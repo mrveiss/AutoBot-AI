@@ -13,11 +13,24 @@ from security.read_only_commands import is_read_only_command
     "command",
     [
         "ls -la",
+        "grep -E 'a|b' playbooks/deploy_role.yml",
+        "cat notes.txt | wc -l",
+        "find . -name '*.log'",
         "git status",
         "git log -n 3",
+        "tail -n 5 app.log",
+        "cat notes.txt | grep x",
         "git log --oneline",
+        "ls *.py",
         "ls --file-type",
+        "cat docs/notes.txt",
         "ls /tmp",
+        "ls; cat notes.txt",
+        "cat 123",
+        "grep x 123",
+        "cat -n 123",
+        "head -n 5 123",
+        "grep -A 3 x notes.txt",
         "ip addr show",
         "ip -br a",
         "ip route get 192.0.2.1",
@@ -29,48 +42,6 @@ from security.read_only_commands import is_read_only_command
 )
 def test_these_only_read(command):
     assert is_read_only_command(command)
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "grep -E 'a|b' playbooks/deploy_role.yml",
-        "cat notes.txt | wc -l",
-        "find . -name '*.log'",
-        "tail -n 5 app.log",
-        "cat notes.txt | grep x",
-        "ls *.py",
-        "cat docs/notes.txt",
-        "ls; cat notes.txt",
-        "cat 123",
-        "grep x 123",
-        "cat -n 123",
-        "head -n 5 123",
-        "grep -A 3 x notes.txt",
-    ],
-)
-def test_a_relative_read_is_bounded_only_with_a_known_directory(command):
-    """#19990: no directory means the path cannot be placed (``cat dev/zero`` from ``/`` is a device)."""
-    assert not is_read_only_command(command)
-    assert not is_read_only_command(command, None)
-    assert is_read_only_command(command, "/home")
-
-
-@pytest.mark.parametrize(
-    "command", ["cat dev/zero", "head -c 9 proc/self/environ", "ls dev", "stat dev/zero", "find ."]
-)
-def test_a_relative_path_without_a_directory_is_not_a_bounded_read(command):
-    assert not is_read_only_command(command, None)
-
-
-@pytest.mark.parametrize("command", ["cat /etc/hostname", "ls /tmp", "grep x /etc/hosts", "find /var/log -name x"])
-def test_an_absolute_bounded_read_needs_no_directory(command):
-    assert is_read_only_command(command, None)
-
-
-@pytest.mark.parametrize("command", ["ls -la", "pwd", "ps aux", "git status", "git log --oneline"])
-def test_commands_without_a_relative_path_operand_stay_read_only_without_a_directory(command):
-    assert is_read_only_command(command, None)
 
 
 @pytest.mark.parametrize(

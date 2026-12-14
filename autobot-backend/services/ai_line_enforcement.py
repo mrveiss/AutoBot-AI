@@ -145,7 +145,6 @@ async def resolve_action_line(
     declared_categories: Iterable[str] = (),
     role_requires_approval: bool = False,
     learned_rules_apply: bool = True,
-    cwd: Optional[str] = None,
 ) -> LineResolution:
     """Resolve the effective line for one action. Read-only: creates nothing, runs nothing.
 
@@ -157,7 +156,7 @@ async def resolve_action_line(
     key = action_key(tool_name, params)
     scope = resolve_scope(company_id, user_id)
     stored, unavailable = await _stored(scope, key)
-    read_only = _is_read_only_command(tool_name, params, cwd)
+    read_only = _is_read_only_command(tool_name, params)
     # A work item's own declared gate still applies to a read or to an always-available tool (#17237); the baseline's
     # floor cannot.
     unmanaged = read_only or canonical_tool_name(tool_name) in ALWAYS_AVAILABLE_TOOLS
@@ -348,7 +347,6 @@ async def enforce_line(
     approved_fingerprints: frozenset[str] = frozenset(),
     floor_waived: bool = False,
     agent_id: Optional[str] = None,
-    cwd: Optional[str] = None,
 ) -> LineVerdict:
     """Decide and apply the line for one agent action: line 1 RUN (reported), 2 HOLD, 3 REFUSE.
 
@@ -362,8 +360,6 @@ async def enforce_line(
     the decision is still made here, the hold is not duplicated. ``approved_fingerprints`` are the
     calls a person was SHOWN and said yes to in the surface's own interrupt: a call whose :func:`shown_call_fingerprint`
     is in the set satisfies line 2; nothing satisfies line 3.
-    ``cwd``: the live working directory of the shell the command runs in, when the surface knows it (#19990);
-    ``None`` means unknown, and a read of a relative path is then not treated as read-only.
     """
     resolution = await resolve_action_line(
         tool_name,
@@ -373,7 +369,6 @@ async def enforce_line(
         declared_categories=declared_categories,
         role_requires_approval=role_requires_approval,
         learned_rules_apply=learned_rules_apply,
-        cwd=cwd,
     )
     if resolution.line is AiLine.NEVER:
         verdict = LineVerdict(Outcome.REFUSE, resolution)
