@@ -22,8 +22,10 @@ from __future__ import annotations
 import pathlib
 import re
 
-#: Bridges live under here; two parents up from this file (``autobot_shared/auth/``).
-BRIDGE_DIR = pathlib.Path(__file__).resolve().parents[2] / "autobot-backend" / "api"
+from autobot_shared.paths import project_root
+
+#: Bridges live under here, beside ``autobot_shared`` (#18101: from the canonical resolver, not a depth).
+BRIDGE_DIR = project_root() / "autobot-backend" / "api"
 
 # Three source shapes a bridge uses to declare a tool:
 #  - a `("name", "description", {...})` tuple, 4-space indented inside a list

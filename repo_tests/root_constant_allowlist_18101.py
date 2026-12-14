@@ -8,7 +8,8 @@ Each key is `<repo path>::<constant name>`; the value is why `autobot_shared.pat
 replace it there. The list may only SHRINK: a new match fails `root_constant_single_source_18101_test`, an
 entry that stops matching fails it until the line is deleted, and a base-compare refuses growth.
 
-What was converted instead (no longer here): documentation_watcher, reembed_consumer, template_loader,
+What was converted instead (no longer here): data_storage, mcp_bridge_scan, documentation_watcher,
+reembed_consumer, template_loader,
 hot_reload_manager, pki/cli, rag_benchmarks, the three code_analysis analyzers, code_graph/identity, and
 plugin_paths (#18101). What remains is a script that has to know a root BEFORE autobot_shared can be
 imported, or a file that runs where it cannot be.
@@ -77,4 +78,13 @@ ALLOWLIST: dict[str, str] = {
     "tools/lint/check_symbol_forks.py::_REPO_ROOT": _BARE,
     "tools/remote_test_node/run.py::REPO_ROOT": _BARE,
     "tools/schema-split/schema_rules.py::REPO_ROOT": _BARE,
+    "pipeline-scripts/audit_unwired_trackers.py::ROUTER_REGISTRY_DIR": _BARE,
+    "pipeline-scripts/issue_api.py::UPSERT_PATH": _BARE,
+    "scripts/list_untranslated.py::LOCALES": _BARE,
+    "scripts/migrate_ceo_chat_to_sessions.py::_BACKEND": _BARE,
+    "scripts/migrate_connector_credentials.py::_BACKEND": _BARE,
+    "scripts/prune_locale_english_copies.py::LOCALES": _BARE,
+    "scripts/translate_locales.py::LOCALES_DIR": _BARE,
+    "tools/lint/check_ci_system_package_provisioning.py::_TESTFILE_NAMES_PATH": _BARE,
+    "tools/lint/check_test_inventory_is_generated.py::_ANSIBLE": _BARE,
 }

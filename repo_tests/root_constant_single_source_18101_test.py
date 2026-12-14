@@ -9,13 +9,15 @@ re-derived as a module constant escaped it: `_CHECKOUT_PLUGINS = Path(__file__).
 named the install root on a host, where the plugins live one level lower, and every start logged a
 phantom trusted root. `autobot_shared.paths.project_root()` owns the answer for both layouts.
 
-FLAGGED: a module-level assignment whose value IS the climb: `Path(__file__)[.resolve()].parents[N>=1]`,
-`.parent.parent...` (two or more hops) or `os.path.dirname(os.path.dirname(...))`. The value is a
-directory two or more levels above the file, which is how a root is spelled. A name bound earlier from
-`__file__` (`_HERE = Path(__file__).resolve()`) counts as `__file__`.
-NOT FLAGGED: a single hop (the module's own directory), and a climb joined to a name
-(`Path(__file__).parent.parent / "config" / "x.yaml"`): that locates a data file beside the module, not a root.
-That second shape is a known blind spot -- `plugin_paths` was one -- and stays a review matter.
+FLAGGED, both spellings of "derives a repo-root location from file depth":
+- a bare climb: `Path(__file__)[.resolve()].parents[N>=1]`, two or more `.parent` hops, or nested
+  `os.path.dirname`. A name bound earlier from `__file__` (`_HERE = Path(__file__).resolve()`) counts as `__file__`.
+- a climb of two or more hops that LANDS ON THE REPOSITORY ROOT (the file sits N-1 directories deep) and is
+  joined to a top-level entry of the tree: `parents[1] / "plugins"`, `.parent.parent / "config" / "x.yaml"`.
+  The top-level set is read from the tracked tree under test, never listed here.
+NOT FLAGGED: a single hop (the module's own directory), and a climb joined to a name that is not a top-level
+entry or that lands below the root (`.parent / "templates"` in the module's own package): a data file beside the
+module, not a root.
 
 Scope: non-test `.py` under `_ROOTS`. Entries in `ALLOWLIST` (repo_tests/root_constant_allowlist_18101.py)
 may only shrink: a base-compare refuses growth, and an entry that stops matching fails until deleted.
@@ -94,8 +96,38 @@ def _targets(stmt: ast.stmt) -> tuple[list[str], ast.expr | None]:
     return [], None
 
 
-def root_constants(source: str) -> list[str]:
-    """Names of module-level constants whose value is a depth climb of two or more hops from `__file__`."""
+def _split_join(value: ast.expr) -> tuple[ast.expr, str | None]:
+    """`(climb, first joined segment)` for `climb / "a" / "b"`; the segment is None for a bare value."""
+    first = None
+    while isinstance(value, ast.BinOp) and isinstance(value.op, ast.Div):
+        right = value.right
+        first = right.value.split("/")[0] if isinstance(right, ast.Constant) and isinstance(right.value, str) else ""
+        value = value.left
+    return value, first
+
+
+def _lands_at_root(rel: str, hops: int) -> bool:
+    """True when climbing *hops* from the file's own directory reaches the repository root."""
+    return hops - 1 == len(rel.split("/")) - 1
+
+
+def _is_root_constant(value: ast.expr, rel: str, top_level: frozenset[str], tainted: frozenset[str]) -> bool:
+    climb, first = _split_join(value)
+    hops = _climb_depth(climb, tainted)
+    if hops < 2:
+        return False
+    if first is None:
+        return True
+    return bool(first) and first in top_level and _lands_at_root(rel, hops)
+
+
+def root_constants(source: str, rel: str = "", top_level: frozenset[str] = frozenset()) -> list[str]:
+    """Names of module-level constants that derive a root from file depth.
+
+    A bare climb of two or more hops is one. A climb joined to a name is one only when it lands on the
+    repository root (given *rel*, the file's repo-relative path) and the first joined segment is a
+    top-level entry of the tree (*top_level*); otherwise it locates a file beside the module.
+    """
     tainted: set[str] = set()
     found: list[str] = []
     for stmt in parse_cache.parse(source).body:
@@ -104,10 +136,18 @@ def root_constants(source: str) -> list[str]:
             _is_file_ref(n, frozenset(tainted)) for n in ast.walk(value) if isinstance(n, ast.Name)
         ):
             continue
-        if _climb_depth(value, frozenset(tainted)) >= 2:
+        if _is_root_constant(value, rel, top_level, frozenset(tainted)):
             found.extend(names)
         tainted.update(names)
     return found
+
+
+def _top_level_names(root: Path) -> frozenset[str]:
+    """First path component of every tracked file: the repository's top-level entries, read from the tree."""
+    try:
+        return frozenset(rel.split("/")[0] for rel in tracked_paths(root, "*"))
+    except EmptyEnumeration:
+        return frozenset()
 
 
 def _is_test_support(rel: str) -> bool:
@@ -137,10 +177,11 @@ REACH = declare(
 @functools.lru_cache(maxsize=1)
 def _detected() -> frozenset[str]:
     found = set()
+    top = _top_level_names(repo_root())
     for rel in REACH.examined(repo_root()):
         text = (repo_root() / rel).read_text(encoding="utf-8")
         if "__file__" in text:
-            found.update(f"{rel}::{name}" for name in root_constants(text))
+            found.update(f"{rel}::{name}" for name in root_constants(text, rel, top))
     return frozenset(found)
 
 
@@ -187,5 +228,61 @@ def test_the_detector_has_flagged_and_unflagged_controls(label: str, source: str
     assert root_constants(source) == expected, label
 
 
+_TOP = frozenset({"plugins", "config", "autobot-backend", "docs"})
+
+
+@pytest.mark.parametrize(
+    ("label", "rel", "source", "expected"),
+    [
+        (
+            "the #18101 defect: parents[1] / plugins from autobot-backend/",
+            "autobot-backend/plugin_paths.py",
+            '_C = Path(__file__).resolve().parents[1] / "plugins"\n',
+            ["_C"],
+        ),
+        (
+            "parents[2] / config / x.yaml reaching the root",
+            "autobot-backend/llm_shared/m.py",
+            '_Y = Path(__file__).resolve().parents[2] / "config" / "x.yaml"\n',
+            ["_Y"],
+        ),
+        (
+            "parent chain joined to a top-level dir",
+            "autobot-backend/utils/m.py",
+            '_D = Path(__file__).parent.parent.parent / "docs"\n',
+            ["_D"],
+        ),
+        (
+            "package-local data file",
+            "autobot-backend/pkg/m.py",
+            '_T = Path(__file__).parent / "templates"\n',
+            [],
+        ),
+        (
+            "joined name that is not top-level",
+            "autobot-backend/m.py",
+            '_T = Path(__file__).resolve().parents[1] / "built_in_templates"\n',
+            [],
+        ),
+        (
+            "top-level name but the climb stops below the root",
+            "autobot-backend/pkg/m.py",
+            '_C = Path(__file__).resolve().parents[1] / "config"\n',
+            [],
+        ),
+    ],
+)
+def test_a_climb_joined_to_a_root_level_name_is_flagged_only_when_it_lands_on_the_root(
+    label: str, rel: str, source: str, expected: list[str]
+) -> None:
+    assert root_constants(source, rel, _TOP) == expected, label
+
+
+def test_the_top_level_set_comes_from_the_tracked_tree() -> None:
+    top = _top_level_names(repo_root())
+    assert {"autobot-backend", "autobot_shared", "plugins"} <= top
+
+
 def test_discovery_is_empty_on_an_empty_tree(tmp_path: Path) -> None:
     assert _population(tmp_path) == []
+    assert _top_level_names(tmp_path) == frozenset()
