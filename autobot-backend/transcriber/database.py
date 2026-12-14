@@ -105,10 +105,17 @@ class Database:
     async def connect(self) -> None:
         if self._conn is not None:
             return  # already connected — idempotent
-        self._conn = await aiosqlite.connect(self._path)
-        self._conn.row_factory = aiosqlite.Row
-        await apply_sqlite_pragmas_async(self._conn)  # the one canonical pragma set (#22328)
-        await self._run_migrations()
+        conn = await aiosqlite.connect(self._path)
+        self._conn = conn
+        try:
+            conn.row_factory = aiosqlite.Row
+            await apply_sqlite_pragmas_async(conn)  # the one canonical pragma set (#22328)
+            await self._run_migrations()
+        except BaseException:
+            # Failed setup must not leave a half-configured connection that a retry would reuse.
+            self._conn = None
+            await conn.close()
+            raise
         logger.info("Transcriber DB connected: %s", self._path)
 
     async def _run_migrations(self) -> None:
@@ -423,8 +430,9 @@ async def get_transcriber_db() -> Database:
     global _db_instance
     if _db_instance is None:
         db_path = os.getenv("AUTOBOT_TRANSCRIBER_DB_PATH", "data/transcriber.db")
-        _db_instance = Database(db_path)
-        await _db_instance.connect()
+        db = Database(db_path)
+        await db.connect()  # publish the singleton only once setup succeeded
+        _db_instance = db
         logger.info("Transcriber database initialized at %s", db_path)
     return _db_instance
 
