@@ -85,7 +85,7 @@ async def db():
 
 
 @pytest.fixture
-def audit(approval_chain, monkeypatch, db):
+def audit(approval_chain, monkeypatch, db):  # noqa: F811
     approval_chain.capture_audit("security.session_share_audit.audit_log")
     monkeypatch.setattr(
         "chat_history.session_scope_backfill.load_known_company_ids", AsyncMock(return_value={CO_A, CO_B})

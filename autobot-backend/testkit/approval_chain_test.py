@@ -120,7 +120,7 @@ def test_an_import_a_thin_wrapper_or_another_modules_registry_is_not_a_redefinit
     assert redefinitions(not_a_fixture.format(name="helper")) == []
 
 
-def test_the_fixture_records_audit_rows_in_the_order_written(approval_chain: ApprovalChain) -> None:
+def test_the_fixture_records_audit_rows_in_the_order_written(approval_chain: ApprovalChain) -> None:  # noqa: F811
     import asyncio
 
     from services import approval_execution

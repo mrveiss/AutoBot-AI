@@ -17,6 +17,11 @@ from typing import Any, Awaitable, Callable, Dict, Set
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.config_file_loading import SOURCE_BUILTIN_DEFAULTS, load_config_file
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import (
+    DROP_NS_EVENTS,
+    DROP_REASON_BROADCAST_CALLBACK_FAILED,
+    record_message_dropped,
+)
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.path_constants import PATH
 
@@ -110,6 +115,15 @@ class EventManager:
         """Number of registered broadcast callbacks (used by tests and diagnostics)."""
         return len(self._websocket_broadcast_callbacks)
 
+    async def _broadcast_to(self, callback, event_data: Dict[str, Any]) -> None:
+        """Deliver to one callback; a dead socket is dropped, never stops the others (#14814)."""
+        try:
+            await callback(event_data)
+        except Exception as exc:
+            logger.warning("WebSocket broadcast callback failed, unregistering: %s", exc)
+            record_message_dropped(DROP_NS_EVENTS, DROP_REASON_BROADCAST_CALLBACK_FAILED)
+            self._websocket_broadcast_callbacks.discard(callback)
+
     async def publish(self, event_type: str, payload: Dict[str, Any]):
         """Publishes an event to all registered listeners and broadcasts
         via WebSocket.
@@ -124,15 +138,10 @@ class EventManager:
             except Exception as exc:
                 logger.error("Event persistence hook failed: %s", exc)
 
-        # #14814: fan out to every registered connection.  Iterate a copy — a
-        # failing callback is removed mid-loop.  One dead socket must not stop
-        # delivery to the others, so each is isolated.
+        # #14814: fan out to every registered connection (iterate a copy -- a
+        # failing callback is removed mid-loop).
         for callback in list(self._websocket_broadcast_callbacks):
-            try:
-                await callback(event_data)
-            except Exception as exc:
-                logger.warning("WebSocket broadcast callback failed, unregistering: %s", exc)
-                self._websocket_broadcast_callbacks.discard(callback)
+            await self._broadcast_to(callback, event_data)
 
         # Notify local listeners (if any)
         if event_type in self._listeners:

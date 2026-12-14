@@ -37,6 +37,18 @@ class TestRateLimiterWiring:
         assert researcher._rl_max_requests == 9
         assert researcher._rl_window_seconds == 30
 
+    @pytest.mark.parametrize("legacy", [0, -3])
+    def test_non_positive_legacy_limit_is_clamped_to_one(self, legacy: int) -> None:
+        """#22614: a legacy 0 or negative limit would raise ValueError on every research call."""
+        assert WebResearcher({"rate_limit_requests": legacy})._rl_max_requests == 1
+
+    @pytest.mark.parametrize(
+        "raw, expected", [("+3", 3), ("3", 3), (" 7 ", 7), ("--3", 5), ("abc", 5), ("", 5), (None, 5)]
+    )
+    def test_signed_and_invalid_integer_text_never_raises(self, raw: object, expected: int) -> None:
+        """A leading plus is read as the number; text that is not an integer uses the default of 5."""
+        assert WebResearcher({"rate_limit_requests": raw})._rl_max_requests == expected
+
     def test_distinct_instances_get_distinct_keys(self) -> None:
         """Two WebResearcher instances must not share a rate-limit bucket."""
         a = WebResearcher()

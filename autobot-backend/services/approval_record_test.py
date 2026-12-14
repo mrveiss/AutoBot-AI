@@ -26,7 +26,7 @@ def _fields(**over):
 
 
 @pytest.fixture(autouse=True)
-def _isolated(approval_chain, monkeypatch):
+def _isolated(approval_chain, monkeypatch):  # noqa: F811
     monkeypatch.setattr(approval_execution, "_RESUME_HANDLERS", {})
 
 

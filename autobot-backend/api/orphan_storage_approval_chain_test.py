@@ -36,7 +36,7 @@ _ADMIN = {"username": "admin", "role": "admin", "user_id": "admin-1"}
 
 
 @pytest.fixture
-def orphan_chain(approval_chain: ApprovalChain, monkeypatch):
+def orphan_chain(approval_chain: ApprovalChain, monkeypatch):  # noqa: F811
     """The real executor registered against a detector that records deletes."""
     monkeypatch.setattr(orphan_storage, "_REGISTRY", {})
     approval_chain.capture_audit("services.orphan_storage_cleanup_action.audit_log")
