@@ -41,9 +41,12 @@ export function closeChatOutsideScope(
 export async function closeRestoredOtherCompanyChat(): Promise<void> {
   const store = useChatStore()
   const companyId = getSelectedCompanyId()
-  if (!store.currentSessionId || !companyId) return
+  const restored = store.currentSessionId
+  if (!restored || !companyId) return
   try {
     const ids = new Set((await chatRepository.getChatList(companyId)).map((s) => s.id))
+    // The user may have opened another chat or switched company while the list was in flight: leave that alone.
+    if (store.currentSessionId !== restored || getSelectedCompanyId() !== companyId) return
     closeChatOutsideScope(store, (id) => ids.has(id))
   } catch (error) {
     logger.warn('Could not list the company chats; the restored chat stays open:', error)

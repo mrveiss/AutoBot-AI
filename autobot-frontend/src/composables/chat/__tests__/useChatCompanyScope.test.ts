@@ -109,6 +109,20 @@ describe('initial load (#23167)', () => {
     await closeRestoredOtherCompanyChat()
     expect(store.currentSessionId).toBe('other')
   })
+
+  it.each([
+    ['the user opens another chat', (store: { currentSessionId: string | null }) => { store.currentSessionId = 'fresh' }],
+    ['the company changes', () => { h.orgId = 'co-2' }],
+  ])('leaves the chat alone when %s while the list is in flight', async (_label, change) => {
+    const store = open('other', chat('other'), chat('fresh'))
+    let release: (v: typeof payload) => void = () => {}
+    h.call.mockReturnValue(new Promise((resolve) => { release = resolve }))
+    const pending = closeRestoredOtherCompanyChat()
+    change(store)
+    release(payload)
+    await pending
+    expect(store.currentSessionId).toBe(h.orgId === 'co-2' ? 'other' : 'fresh')
+  })
 })
 
 describe('company list for the Assign picker', () => {
