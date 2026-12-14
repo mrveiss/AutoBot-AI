@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import ast
 import functools
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -50,42 +51,38 @@ def _call_name(call: ast.Call) -> str:
     return call.func.id if isinstance(call.func, ast.Name) else getattr(call.func, "attr", "")
 
 
-def _is_file_ref(node: ast.AST, tainted: frozenset[str]) -> bool:
-    return isinstance(node, ast.Name) and (node.id == "__file__" or node.id in tainted)
-
-
-def _climb_depth(node: ast.AST, tainted: frozenset[str]) -> int:
-    """Hops above the file's own directory entry, 0 when *node* is not a pure climb from `__file__`."""
-    while isinstance(node, ast.Call) and node.args and _call_name(node) in _WRAPPERS | _PASSTHROUGH:
-        node = node.args[0]
-    while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _PASSTHROUGH:
-        node = node.func.value
-    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) and node.value.attr == "parents":
-        base, index = node.value.value, node.slice
-        hops = index.value + 1 if isinstance(index, ast.Constant) and isinstance(index.value, int) else _UNKNOWN_DEPTH
-        return hops if _is_rooted(base, tainted) else 0
-    if isinstance(node, ast.Attribute) and node.attr == "parent":
-        return _hop(node.value, tainted)
-    if isinstance(node, ast.Call) and _call_name(node) == "dirname" and node.args:
-        return _hop(node.args[0], tainted)
-    return 0
-
-
-def _hop(inner: ast.AST, tainted: frozenset[str]) -> int:
-    below = _climb_depth(inner, tainted)
-    return below + 1 if below else (1 if _is_rooted(inner, tainted) else 0)
-
-
-def _is_rooted(node: ast.AST, tainted: frozenset[str]) -> bool:
-    """True when *node* is `__file__`, a name bound from it, or a Path()/resolve() of one."""
-    while isinstance(node, ast.Call) and (node.args or isinstance(node.func, ast.Attribute)):
+def _unwrap(node: ast.AST) -> ast.AST:
+    """Strip `Path(...)`/`str(...)` wrappers and `.resolve()`-style calls, which do not move the path."""
+    while isinstance(node, ast.Call):
         if node.args and _call_name(node) in _WRAPPERS | _PASSTHROUGH:
             node = node.args[0]
         elif isinstance(node.func, ast.Attribute) and node.func.attr in _PASSTHROUGH:
             node = node.func.value
         else:
             break
-    return _is_file_ref(node, tainted)
+    return node
+
+
+def _hops(node: ast.AST, depths: dict[str, int]) -> int | None:
+    """Hops *node* sits above the file itself (`__file__` is 0, its directory 1), None when not a climb from it.
+
+    A name bound earlier from `__file__` carries the hops it was bound with, so `_D = Path(__file__).parent`
+    then `_D.parent` is 2 and `_D.parents[1]` is 3.
+    """
+    node = _unwrap(node)
+    if isinstance(node, ast.Name):
+        return 0 if node.id == "__file__" else depths.get(node.id)
+    if isinstance(node, ast.Attribute) and node.attr == "parent":
+        below = _hops(node.value, depths)
+    elif isinstance(node, ast.Call) and _call_name(node) == "dirname" and node.args:
+        below = _hops(node.args[0], depths)
+    elif isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) and node.value.attr == "parents":
+        below, index = _hops(node.value.value, depths), node.slice
+        step = index.value if isinstance(index, ast.Constant) and isinstance(index.value, int) else _UNKNOWN_DEPTH
+        return None if below is None else below + step + 1
+    else:
+        return None
+    return None if below is None else below + 1
 
 
 def _targets(stmt: ast.stmt) -> tuple[list[str], ast.expr | None]:
@@ -96,29 +93,64 @@ def _targets(stmt: ast.stmt) -> tuple[list[str], ast.expr | None]:
     return [], None
 
 
+def _segment(arg: ast.expr) -> str:
+    """First path component of a literal joined segment, "" for anything that is not a string literal."""
+    return arg.value.split("/")[0] if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else ""
+
+
+def _join_step(value: ast.expr) -> tuple[ast.expr, str] | None:
+    """One join layer: `base / "a"`, `os.path.join(base, "a")` or `base.joinpath("a")` -> (base, first segment)."""
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Div):
+        return value.left, _segment(value.right)
+    if isinstance(value, ast.Call) and value.args:
+        if _call_name(value) == "join" and len(value.args) > 1:
+            return value.args[0], _segment(value.args[1])
+        if _call_name(value) == "joinpath" and isinstance(value.func, ast.Attribute):
+            return value.func.value, _segment(value.args[0])
+    return None
+
+
 def _split_join(value: ast.expr) -> tuple[ast.expr, str | None]:
-    """`(climb, first joined segment)` for `climb / "a" / "b"`; the segment is None for a bare value."""
+    """`(climb, first joined segment)`; the segment is None for a bare value. The innermost join wins."""
     first = None
-    while isinstance(value, ast.BinOp) and isinstance(value.op, ast.Div):
-        right = value.right
-        first = right.value.split("/")[0] if isinstance(right, ast.Constant) and isinstance(right.value, str) else ""
-        value = value.left
+    while (step := _join_step(value)) is not None:
+        value, first = step
     return value, first
 
 
 def _lands_at_root(rel: str, hops: int) -> bool:
-    """True when climbing *hops* from the file's own directory reaches the repository root."""
+    """True when climbing *hops* from the file itself reaches the repository root."""
     return hops - 1 == len(rel.split("/")) - 1
 
 
-def _is_root_constant(value: ast.expr, rel: str, top_level: frozenset[str], tainted: frozenset[str]) -> bool:
+def _is_root_constant(value: ast.expr, rel: str, top_level: frozenset[str], depths: dict[str, int]) -> bool:
     climb, first = _split_join(value)
-    hops = _climb_depth(climb, tainted)
-    if hops < 2:
+    hops = _hops(climb, depths)
+    if hops is None or hops < 2:
         return False
     if first is None:
         return True
+    if isinstance(_unwrap(climb), ast.Name):
+        return False  # `ROOT / "x"`: the alias is judged where it is bound, not once more per use
     return bool(first) and first in top_level and _lands_at_root(rel, hops)
+
+
+def _children(stmt: ast.stmt) -> list[ast.stmt]:
+    """Statements nested directly inside *stmt*'s `body`/`orelse`/`finalbody`/`except` blocks."""
+    out: list[ast.stmt] = []
+    for field in ("body", "handlers", "orelse", "finalbody"):
+        for inner in getattr(stmt, field, None) or []:
+            out.extend(inner.body if isinstance(inner, ast.ExceptHandler) else [inner])
+    return out
+
+
+def _module_assignments(body: list[ast.stmt]) -> Iterator[ast.stmt]:
+    """Statements at module level, including those nested in `try`/`if`/`with`/loops; never def or class bodies."""
+    for stmt in body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        yield stmt
+        yield from _module_assignments(_children(stmt))
 
 
 def root_constants(source: str, rel: str = "", top_level: frozenset[str] = frozenset()) -> list[str]:
@@ -128,17 +160,18 @@ def root_constants(source: str, rel: str = "", top_level: frozenset[str] = froze
     repository root (given *rel*, the file's repo-relative path) and the first joined segment is a
     top-level entry of the tree (*top_level*); otherwise it locates a file beside the module.
     """
-    tainted: set[str] = set()
+    depths: dict[str, int] = {}
     found: list[str] = []
-    for stmt in parse_cache.parse(source).body:
+    for stmt in _module_assignments(parse_cache.parse(source).body):
         names, value = _targets(stmt)
-        if value is None or not any(
-            _is_file_ref(n, frozenset(tainted)) for n in ast.walk(value) if isinstance(n, ast.Name)
-        ):
+        if value is None:
             continue
-        if _is_root_constant(value, rel, top_level, frozenset(tainted)):
+        if _is_root_constant(value, rel, top_level, depths):
             found.extend(names)
-        tainted.update(names)
+        climb, first = _split_join(value)
+        hops = _hops(climb, depths) if first is None else None
+        if hops is not None:
+            depths.update({n: hops for n in names})
     return found
 
 
@@ -220,6 +253,22 @@ def test_the_allowlist_only_shrinks_against_the_base() -> None:
         ("parents[0] is the module dir", "_D = Path(__file__).resolve().parents[0]\n", []),
         ("a data file beside the module", 'Y = Path(__file__).parent.parent / "config" / "x.yaml"\n', []),
         ("canonical", "_R = project_root()\n", []),
+        ("a name bound to the dir, climbed once", "_D = Path(__file__).resolve().parent\nR = _D.parent\n", ["R"]),
+        ("a name bound to the dir, parents[1] is three hops", "_D = Path(__file__).parent\nQ = _D.parents[1]\n", ["Q"]),
+        ("a name bound to the dir, joined: judged where bound", "_D = Path(__file__).parent\nC = _D / 'x'\n", []),
+        ("alias root then join: the alias is the one hit", "R = Path(__file__).parents[1]\nC = R / 'plugins'\n", ["R"]),
+        (
+            "inside try",
+            "try:\n    X = Path(__file__).parents[3]\n" "except OSError:\n    Y = Path(__file__).parents[2]\n",
+            ["X", "Y"],
+        ),
+        (
+            "inside if",
+            "if True:\n    A = Path(__file__).parents[2]\n" "else:\n    B = Path(__file__).parents[2]\n",
+            ["A", "B"],
+        ),
+        ("inside with", "with ctx():\n    C = Path(__file__).parents[2]\n", ["C"]),
+        ("inside a class body", "class K:\n    A = Path(__file__).parents[2]\n", []),
         ("not from __file__", "_R = other.parents[3]\n_Q = Path(sys.argv[0]).parent.parent\n", []),
         ("inside a function", "def f():\n    return Path(__file__).parents[2]\n", []),
     ],
@@ -253,6 +302,18 @@ _TOP = frozenset({"plugins", "config", "autobot-backend", "docs"})
             ["_D"],
         ),
         (
+            "os.path.join of a dirname chain",
+            "autobot-backend/m.py",
+            '_P = os.path.join(os.path.dirname(os.path.dirname(__file__)), "plugins")\n',
+            ["_P"],
+        ),
+        (
+            ".joinpath on a climb",
+            "autobot-backend/m.py",
+            '_P = Path(__file__).resolve().parents[1].joinpath("plugins")\n',
+            ["_P"],
+        ),
+        (
             "package-local data file",
             "autobot-backend/pkg/m.py",
             '_T = Path(__file__).parent / "templates"\n',
@@ -276,6 +337,13 @@ def test_a_climb_joined_to_a_root_level_name_is_flagged_only_when_it_lands_on_th
     label: str, rel: str, source: str, expected: list[str]
 ) -> None:
     assert root_constants(source, rel, _TOP) == expected, label
+
+
+def test_a_name_bound_to_the_dir_carries_its_hops() -> None:
+    depths = {"_D": 1}
+    for expr, hops in (("_D.parent", 2), ("_D.parents[1]", 3), ("_D", 1), ("Path(__file__).parents[1]", 2)):
+        assert _hops(ast.parse(expr, mode="eval").body, depths) == hops, expr
+    assert _hops(ast.parse("other.parent", mode="eval").body, depths) is None
 
 
 def test_the_top_level_set_comes_from_the_tracked_tree() -> None:

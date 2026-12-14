@@ -50,7 +50,7 @@ def test_a_checkout_layout_yields_the_checkout_root(tmp_path: Path, monkeypatch:
     _pointed_at(plugin_paths, monkeypatch, tmp_path, tmp_path / "elsewhere")
 
     assert plugin_paths.checkout_core_root() == core
-    assert plugin_paths.trusted_plugin_roots()[1] == core
+    assert plugin_paths.trusted_plugin_roots()[-1] == core
     assert plugin_paths.shipped_core_names(core) == frozenset({"listed"}), "the listing is authoritative, no manifest"
 
 
