@@ -13,6 +13,7 @@ reader yet is listed in UNREAD with its reason; the list only shrinks.
 from __future__ import annotations
 
 import ast
+import hashlib
 import re
 
 from repo_tests._paths import repo_root
@@ -77,13 +78,13 @@ def _node_reads(node: ast.AST) -> set[str]:
     return set()
 
 
-#: Parsed reads per ``(path, hash of its text)``: only the name sets are kept, never the file text itself.
-_READS: dict[tuple[str, int], frozenset[str] | None] = {}
+#: Parsed reads per ``(path, sha256 of its text)``: only the name sets are kept, never the file text itself.
+_READS: dict[tuple[str, str], frozenset[str] | None] = {}
 
 
 def _python_reads(rel: str, text: str) -> frozenset[str] | None:
     """The memoised :func:`_parse_reads` of *text*, keyed so the cache never pins a file's source."""
-    key = (rel, hash(text))
+    key = (rel, hashlib.sha256(text.encode("utf-8")).hexdigest())
     if key not in _READS:
         _READS[key] = _parse_reads(text)
     return _READS[key]
