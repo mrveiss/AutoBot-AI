@@ -257,15 +257,21 @@ def raise_for_worker_status(status: int, body: str) -> None:
 
 
 def _is_unsupported_audio(body: str) -> bool:
-    """Whether a worker 422 carries the stable undecodable-reference code, not some other 422 (#18477)."""
+    """Whether a worker 422 is the undecodable-reference rejection (#18477).
+
+    A 422 carrying ``UNSUPPORTED_AUDIO_CODE`` is. So is a 422 carrying no code at all: a worker still on the
+    pre-code template sends a plain-text detail, and a mixed deploy must keep its typed rejection rather than
+    turn it into a 500. Only a 422 with a different code is some other refusal.
+    """
     # Function-local: the media package import chain is not inert (see api/voice.py _whisper_sync).
     from media.audio.reference_wav import UNSUPPORTED_AUDIO_CODE  # noqa: PLC0415
 
     try:
         detail = json.loads(body).get("detail")
     except (ValueError, AttributeError):
-        return False
-    return isinstance(detail, dict) and detail.get("code") == UNSUPPORTED_AUDIO_CODE
+        return True  # not a JSON object: no code
+    code = detail.get("code") if isinstance(detail, dict) else None
+    return code is None or code == UNSUPPORTED_AUDIO_CODE
 
 
 async def _error_body(resp: aiohttp.ClientResponse) -> str:
