@@ -48,7 +48,7 @@ repos:
 
   # Python code formatting with Black
   - repo: https://github.com/psf/black
-    rev: 26.3.1
+    rev: 26.10.1
     hooks:
       - id: black
         # The hook runs on the changed files repo-wide (excluding autobot-infrastructure/); the gate

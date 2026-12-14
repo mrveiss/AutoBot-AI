@@ -101,7 +101,7 @@ jobs:
       run: |
         python -m venv "$QUALITY_VENV"
         # Pin versions to match .pre-commit-config.yaml (Issue #2128)
-        "$QUALITY_VENV/bin/python" -m pip install black==26.3.1 isort==8.0.1 flake8==7.3.0 \
+        "$QUALITY_VENV/bin/python" -m pip install black==26.10.1 isort==8.0.1 flake8==7.3.0 \
           autoflake==2.3.3 'bandit[toml]==1.9.4'
         # #17610 review: this job installs its tools explicitly and never the
         # application's dependencies, so a checker needing `packaging` cannot
@@ -329,7 +329,7 @@ jobs:
       run: |
         python -m venv "$QUALITY_VENV"
         # Pin versions to match .pre-commit-config.yaml (Issue #2128)
-        "$QUALITY_VENV/bin/python" -m pip install black==26.3.1 isort==8.0.1 flake8==7.3.0 \
+        "$QUALITY_VENV/bin/python" -m pip install black==26.10.1 isort==8.0.1 flake8==7.3.0 \
           autoflake==2.3.3 'bandit[toml]==1.9.4'
         # #17610 review: this job installs its tools explicitly and never the
         # application's dependencies, so a checker needing `packaging` cannot
