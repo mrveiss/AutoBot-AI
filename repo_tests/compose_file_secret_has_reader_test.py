@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 from repo_tests._compose_files import COMPOSE_FILES, load_yaml_mapping
 from repo_tests._paths import repo_root
+from repo_tests._reach import declare
 
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint._comment_syntax import code_lines
@@ -33,6 +34,18 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 _ROOT = repo_root()
 _FILE_VAR = re.compile(r"^[A-Z][A-Z0-9_]*_FILE$")
 _READER_PATTERNS = ("*.py", "*.sh")
+#: Service code, where a ``*_FILE`` variable a container is given gets read. A reader outside these is not
+#: credited, so narrowing can only add orphans, never hide one.
+_READER_ROOTS = (
+    "autobot-backend",
+    "autobot-browser-worker",
+    "autobot-infrastructure",
+    "autobot-npu-worker",
+    "autobot-slm-backend",
+    "autobot-tts-worker",
+    "autobot_shared",
+    "docker",
+)
 #: Set by the hardened overlay on #19368: the two that motivated the guard must stay in the population.
 _REQUIRED = {"SLM_ADMIN_PASSWORD_FILE", "SLM_JWT_SECRET_FILE", "AUTOBOT_JWT_SECRET_FILE"}
 #: Compose files outside ``COMPOSE_FILE_PATTERNS``; widening that would pull the smoke stack into the other guards.
@@ -93,21 +106,35 @@ def readers(name: str, sources: Mapping[str, str]) -> list[str]:
     ]
 
 
+def _reader_paths(root: Path) -> list[str]:
+    """Non-test ``.py``/``.sh`` files under ``_READER_ROOTS``; ``[]`` on an empty tree, so the floor fires."""
+    patterns = [f"{top}/{pattern}" for top in _READER_ROOTS for pattern in _READER_PATTERNS]
+    try:
+        paths = tracked_paths(root, *patterns)
+    except EmptyEnumeration:
+        return []
+    return [rel for rel in paths if not is_test_filename(Path(rel).name)]
+
+
+READERS = declare(
+    "compose-file-secret-readers",
+    discover=_reader_paths,
+    floor=4304,  # mid-window: population 4529, window (4079, 4529); pins until it lands (#19676)
+    growth=450,  # ~10%: ordinary growth between repins must not turn an unrelated PR red
+    what="non-test .py/.sh service sources that may read a compose *_FILE variable",
+    roots=_READER_ROOTS,
+)
+
+
 def _reader_sources() -> dict[str, str]:
-    """Non-test ``.py``/``.sh`` sources outside ``repo_tests``, path -> text."""
+    """``READERS``' files, path -> text; ``completed()`` counts only the ones actually read."""
     sources: dict[str, str] = {}
-    for pattern in _READER_PATTERNS:
+    for rel in READERS.examined(_ROOT):
         try:
-            paths = tracked_paths(_ROOT, pattern)
-        except EmptyEnumeration:
+            sources[rel] = (_ROOT / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
             continue
-        for rel in paths:
-            if rel.startswith("repo_tests/") or is_test_filename(Path(rel).name):
-                continue
-            try:
-                sources[rel] = (_ROOT / rel).read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
+    READERS.completed(list(sources))
     return sources
 
 

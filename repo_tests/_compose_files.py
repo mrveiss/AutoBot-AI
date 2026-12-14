@@ -47,7 +47,7 @@ for _tag in COMPOSE_MERGE_TAGS:
 def load_yaml_mapping(path: Path) -> dict:
     """Parse *path* as YAML, tolerating an empty or non-mapping document and compose's merge tags."""
     with path.open(encoding="utf-8") as fh:
-        data = yaml.load(fh, Loader=_ComposeLoader)  # nosec B506 - a SafeLoader subclass
+        data = yaml.load(fh, Loader=_ComposeLoader)  # nosec B506  # a SafeLoader subclass
     return data if isinstance(data, dict) else {}
 
 
