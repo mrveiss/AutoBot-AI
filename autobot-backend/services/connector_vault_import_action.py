@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from autobot_shared import secrets_envelope
+from services import secrets_service, sqlite_secrets_importer  # module imports: resolved at call time (patchable)
 from services.approval_execution import register_post_approval_action
 from services.kb_cleanup_proposals import record_cleanup_outcome
 
@@ -35,16 +37,14 @@ RESOURCE = "credential_store:legacy"
 
 async def import_legacy_credentials(session: "AsyncSession") -> tuple[bool, str]:
     """Add every not-yet-imported legacy credential to the vault; ``(done, reason)`` with counts only."""
-    from autobot_shared.secrets_envelope import load_root_key
-    from services.secrets_service import get_secrets_service
-    from services.sqlite_secrets_importer import import_sqlite_secrets
-
     try:
-        root_key = load_root_key()
+        root_key = secrets_envelope.load_root_key()
     except RuntimeError:
         return False, "the vault root key is not configured on this deployment"
-    legacy = get_secrets_service()
-    report = await import_sqlite_secrets(session, sqlite_path=legacy.db_path, fernet=legacy.cipher, root_key=root_key)
+    legacy = secrets_service.get_secrets_service()
+    report = await sqlite_secrets_importer.import_sqlite_secrets(
+        session, sqlite_path=legacy.db_path, fernet=legacy.cipher, root_key=root_key
+    )
     await session.commit()
     # Counts only: the importer's per-row failure text can carry decrypt errors, so it is never copied out.
     reason = f"{report.imported} added, {report.skipped_existing} already in the vault, {len(report.failed)} failed"

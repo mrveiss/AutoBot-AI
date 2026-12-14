@@ -13,10 +13,23 @@ test environment.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import sqlite3
 from datetime import datetime
 
+from sqlalchemy.exc import SQLAlchemyError
+
+from autobot_shared.secrets_envelope import DecryptionError, UnsupportedFormatError
+from autobot_shared.time_utils import now_utc, parse_utc_iso
+from services import secrets_service  # module import: callers and tests resolve ``get_secrets_service`` at call time
+
 logger = logging.getLogger(__name__)
+
+#: What the vault read raises for an unreachable or unusable store (#22629): the DB layer (``SQLAlchemyError``),
+#: the socket/connect layer (``OSError``), the session factory's "store not enabled" ``RuntimeError`` and the
+#: crypto layer's refusals. Anything else is a programming error and must fail loudly, not disable vault-first.
+_VAULT_READ_ERRORS = (SQLAlchemyError, OSError, RuntimeError, DecryptionError, UnsupportedFormatError)
 
 
 async def _imported_row(session, secret_id: str, owner_id: str):
@@ -38,7 +51,6 @@ async def _imported_row(session, secret_id: str, owner_id: str):
 
 async def _decrypt_imported(session, row, secret_id: str, owner_id: str, root_key: bytes) -> bytes | None:
     """Decrypt *row* through the owner's user vault; ``None`` (logged) when the envelope read is unusable."""
-    from autobot_shared.secrets_envelope import DecryptionError, UnsupportedFormatError
     from autobot_shared.secrets_vault import VaultKind, VaultRef
     from services.envelope_secrets_service import EnvelopeSecretsService, SecretAccessError, SecretNotFoundError
 
@@ -99,7 +111,7 @@ async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None
         factory = get_async_session_factory()
         async with factory() as session:
             found = await read_imported_credential_with_stamp_in_session(session, secret_id, owner_id, root_key)
-    except Exception as exc:  # the vault read is on by default (#22629): an unreachable store falls back, logged
+    except _VAULT_READ_ERRORS as exc:  # an unreachable or unusable store falls back, logged; a code bug propagates
         logger.warning("Vault read unavailable (%s) -- falling back to the legacy store", type(exc).__name__)
         return None
     if found is None:
@@ -133,10 +145,6 @@ def _legacy_row_is_live_sync(db_path: str, secret_id: str, vault_stamp: datetime
     copy-delete both failed): the vault copy is stale and must not be served (#10337). Clock skew only ever
     errs towards the legacy fallback, which is authoritative.
     """
-    import sqlite3
-
-    from autobot_shared.time_utils import now_utc, parse_utc_iso
-
     conn = sqlite3.connect(db_path)
     try:
         row = conn.execute(
@@ -148,18 +156,19 @@ def _legacy_row_is_live_sync(db_path: str, secret_id: str, vault_stamp: datetime
         return False
     if row[1] is not None and parse_utc_iso(row[1]) <= now_utc():
         return False
-    return not (vault_stamp is not None and row[2] and parse_utc_iso(row[2]) > vault_stamp)
+    return not (vault_stamp is not None and row[2] and parse_utc_iso(row[2]) > _aware_utc(vault_stamp))
+
+
+def _aware_utc(stamp: datetime) -> datetime:
+    """*stamp* as tz-aware UTC; a naive ORM stamp is read as UTC, the same rule ``parse_utc_iso`` applies."""
+    return parse_utc_iso(stamp.isoformat())
 
 
 async def _legacy_allows_vault_copy(secret_id: str, vault_stamp: datetime | None) -> bool:
     """Off-loop :func:`_legacy_row_is_live_sync`; a SQLite/parse error is "not live" (WARNING)."""
-    import asyncio
-    import sqlite3
-
-    from services.secrets_service import get_secrets_service
-
     try:
-        return await asyncio.to_thread(_legacy_row_is_live_sync, get_secrets_service().db_path, secret_id, vault_stamp)
+        db_path = secrets_service.get_secrets_service().db_path
+        return await asyncio.to_thread(_legacy_row_is_live_sync, db_path, secret_id, vault_stamp)
     except (sqlite3.Error, ValueError) as exc:
         logger.warning("Legacy liveness check failed (%s) -- the vault copy is not served", type(exc).__name__)
         return False

@@ -286,9 +286,21 @@ async def test_expired_legacy_row_never_serves_a_vault_copy(monkeypatch, tmp_pat
 
 
 async def test_legacy_row_newer_than_the_vault_copy_never_serves_the_stale_copy(monkeypatch, tmp_path):
-    """Mirror and copy-delete both failed: SQLite holds a rotation the vault copy predates (#10337)."""
+    """The mirror failed and the writer never deletes (#17038): SQLite holds a rotation the vault copy predates, and
+    the read-side guard alone refuses the stale copy (#10337)."""
     db = _legacy_db(tmp_path, updated_at="2025-06-01T00:00:00Z")
     assert await _load_with_vault_copy(monkeypatch, db) is None
+
+
+async def test_a_naive_vault_stamp_is_read_as_utc_not_a_type_error(monkeypatch, tmp_path):
+    """An ORM ``updated_at`` without tzinfo must compare with the legacy stamp, never raise ``TypeError``."""
+    from datetime import datetime
+
+    from services import credential_read as cr
+
+    db = _legacy_db(tmp_path, updated_at="2025-06-01T00:00:00+00:00")
+    assert cr._legacy_row_is_live_sync(db, "sid", datetime(2024, 1, 1)) is False  # naive, older than legacy
+    assert cr._legacy_row_is_live_sync(db, "sid", datetime(2026, 1, 1)) is True  # naive, newer than legacy
 
 
 async def test_a_sqlite_error_in_the_liveness_check_never_serves_the_vault_copy(monkeypatch, tmp_path, caplog):
