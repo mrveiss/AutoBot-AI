@@ -65,7 +65,6 @@ _api_was_absent = _LIFETIME.claim("api")
 if _api_was_absent:
     _LIFETIME.install("api", _api_mod)
 
-
 # ---------------------------------------------------------------------------
 # Warning modules the xdist controller must still be able to import (#13312)
 # ---------------------------------------------------------------------------
@@ -239,7 +238,6 @@ _rm_mod = _ilu.module_from_spec(_rm_spec)
 _rm_spec.loader.exec_module(_rm_mod)
 _rm_mod.load_real_model_schemas()
 del _rm_spec, _rm_mod
-
 
 # ── services ──────────────────────────────────────────────────────────────────
 # The services.* modules api/code_sync.py and api/setup_wizard.py import are
@@ -554,7 +552,6 @@ except Exception:  # noqa: BLE001 — any import failure means "genuinely absent
     # Legacy `multipart` shim re-exports `from python_multipart import __all__` (#10023).
     _pm_mod.__all__ = []  # type: ignore[attr-defined]
     sys.modules.setdefault("python_multipart", _pm_mod)
-
 # ── user_management ───────────────────────────────────────────────────────────
 for _m in [
     "user_management",
@@ -579,7 +576,10 @@ for _m in [
     "user_management.services.user_service",
 ]:
     _stub(_m)
-# #22630: `user_management.services` is a stub, not a package, so the real slm_vault cannot import vault_client.
+# #22630: the stubbed parents carry a real __path__ (as `services` does), so a submodule nobody stubbed
+# (sso_secret_names) imports from disk. vault_client stays stubbed: the real one loads aiohttp and the SSOT config.
+for _m in ("user_management", "user_management.services"):
+    sys.modules[_m].__path__ = [str(_SLM_ROOT.joinpath(*_m.split(".")))]
 _vc = types.ModuleType("user_management.services.vault_client")
 _vc.VaultClientError = type("VaultClientError", (Exception,), {})
 _LIFETIME.install(_vc.__name__, _vc)
