@@ -331,31 +331,40 @@ class NPUClient:
         language: str | None = None,
         timeout: float = 120.0,
     ) -> str | None:
-        """Transcribe an audio file via the NPU worker's Whisper endpoint.
+        """Transcribe a local audio file via the canonical pinned Whisper pipeline.
 
-        Issue #3243: Exposes Whisper transcription through the NPU worker so the
-        AudioConnector can offload CPU-heavy inference to NPU/GPU hardware.
+        #20604: this used to POST to ``/whisper/transcribe`` on the NPU workers, a
+        route no worker serves. No NPU transcription route is built (owner decision
+        on #20604); the call is delegated to ``media.audio.pipeline.transcribe_file``,
+        the path ``/voice/transcribe`` and the transcriber share, so audio stays on
+        this node. An NPU-accelerated route remains possible M7 work.
 
         Args:
             audio_path: Absolute path to the audio file on the backend host.
-            model:      Whisper model size ("tiny", "base", "small", "medium", "large").
+            model:      Ignored; the pipeline's pinned model is used (kept for callers).
             language:   ISO-639-1 language hint, or None for auto-detect.
             timeout:    Maximum seconds to wait for the transcription result.
 
         Returns:
-            Transcribed text string, or None if the worker is unavailable / returns
-            an error (caller should fall back to local CPU Whisper).
+            Transcribed text, or None if the pipeline is unavailable or fails.
         """
-        for base_url, left in worker_attempts(await self._worker_urls(), timeout):
-            transcript = await self._transcribe_on_worker(base_url, audio_path, model, language, left)
-            if transcript is not None:
-                return transcript
-        return None
+        from media.audio.pipeline import transcribe_file
+
+        try:
+            return await transcribe_file(audio_path, language=language or "", timeout=timeout)
+        except Exception as exc:
+            logger.warning("transcribe_audio failed for %s: %s", audio_path, exc)
+            return None
 
     async def _transcribe_on_worker(
         self, base_url: str, audio_path: str, model: str, language: str | None, timeout: float
     ) -> str | None:
-        """Transcribe on one worker; None if it fails."""
+        """Transcribe on one worker; None if it fails.
+
+        Deliberate reserve for an NPU-accelerated transcription route, which no worker
+        serves yet; kept until that route exists (M7 voice work), and not called so
+        nothing requests a route no worker serves (#20604).
+        """
         try:
             session = await self._get_session()
             payload: Dict[str, Any] = {"audio_path": audio_path, "model": model}

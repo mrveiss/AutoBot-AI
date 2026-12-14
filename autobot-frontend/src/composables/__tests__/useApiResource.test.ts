@@ -413,4 +413,54 @@ describe('useApiResource', () => {
       expect(data.value).not.toBe(100)
     })
   })
+
+  describe('refresh() outcome (#11802)', () => {
+    it('reports { ok: true } for a completed fetch, even with zero items', async () => {
+      const { data, refresh } = useApiResource<string[]>(() =>
+        Promise.resolve([])
+      )
+      expect(await refresh()).toEqual({ ok: true })
+      expect(data.value).toEqual([])
+    })
+
+    it('reports a real failure without rejecting', async () => {
+      const failure = new Error('HTTP 500')
+      const { error, refresh } = useApiResource<number>(() =>
+        Promise.reject(failure)
+      )
+      const outcome = await refresh()
+      expect(outcome).toEqual({ ok: false, aborted: false, error: failure })
+      expect(error.value).toBe(failure)
+    })
+
+    it('reports an AbortError as aborted, not as a failure', async () => {
+      const abortErr = Object.assign(new Error('aborted'), {
+        name: 'AbortError',
+      })
+      const { error, refresh } = useApiResource<number>(() =>
+        Promise.reject(abortErr)
+      )
+      expect(await refresh()).toEqual({
+        ok: false,
+        aborted: true,
+        error: null,
+      })
+      expect(error.value).toBe(null)
+    })
+
+    it('reports a superseded call as aborted', async () => {
+      const first = deferred<number>()
+      const second = deferred<number>()
+      let n = 0
+      const { refresh } = useApiResource<number>(() =>
+        ++n === 1 ? first.promise : second.promise
+      )
+      const p1 = refresh()
+      const p2 = refresh()
+      first.resolve(1)
+      second.resolve(2)
+      expect(await p1).toMatchObject({ ok: false, aborted: true })
+      expect(await p2).toEqual({ ok: true })
+    })
+  })
 })
