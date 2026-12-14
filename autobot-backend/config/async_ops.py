@@ -18,7 +18,7 @@ import aiofiles
 import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
-from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_field
 from retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 
 logger = logging.getLogger(__name__)
@@ -56,28 +56,14 @@ class AsyncOperationsMixin:
         """
         filtered = copy.deepcopy(data)
 
-        # List of sensitive field patterns to redact
-        sensitive_patterns = [
-            "password",
-            "passwd",
-            "pwd",
-            "secret",
-            "api_key",
-            "apikey",
-            "token",
-            "credential",
-            "auth",
-        ]
-
         def redact_sensitive_fields(obj: Any, path: str = "") -> Any:
             """Recursively redact sensitive fields"""
             if isinstance(obj, dict):
                 for key, value in obj.items():
-                    key_lower = key.lower()
                     current_path = f"{path}.{key}" if path else key
 
-                    # Check if field name contains sensitive pattern
-                    if any(pattern in key_lower for pattern in sensitive_patterns):
+                    # The canonical credential vocabulary (#18169), not a private list
+                    if is_credential_field(key, MatchPolicy.BROAD):
                         obj[key] = REDACTED_PLACEHOLDER  # the one value placeholder (#19337)
                         logger.debug("Redacted sensitive field: %s", current_path)
                     elif isinstance(value, _CONTAINER_TYPES):  # Issue #380

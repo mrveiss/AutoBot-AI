@@ -479,11 +479,8 @@ def declares_key_name_vocabulary(source: str) -> bool:
 
 
 #: Modules OUTSIDE the canonical one that declare a key-name-shaped list, with a verdict each (#18169). ``template.py`` migrated;
-#: ``run_credential_loader.py`` is an ``__all__`` list (excluded by rule); 14 named entries are another concept, 2 are deferred forks.
+#: ``run_credential_loader.py`` is an ``__all__`` list (excluded by rule); 14 named entries are another concept; the two deferred forks (audit_logger, async_ops) migrated to ``BROAD``.
 _VOCABULARY_BASELINE: Dict[str, str] = {
-    # -- redaction forks, deferred: an open PR holds the file ---------------------------------------
-    "autobot-backend/config/async_ops.py": "DEFERRED fork (mask before Redis cache): open PR 22423 holds the file",
-    "autobot-backend/services/audit_logger.py": "DEFERRED fork (drop keys from audit details): open PR 22385",
     # -- a different concept ------------------------------------------------------------------------
     "autobot-backend/api/http_client_mcp.py": "request headers the MCP client refuses to SEND (exact deny-list)",
     "autobot-backend/api/log_forwarding.py": "UI schema of the optional fields per destination type",

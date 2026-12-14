@@ -67,8 +67,9 @@ def test_exact_only_headers_are_still_unmatched(header: str) -> None:
 
 
 def test_exact_header_lists_were_actually_read() -> None:
-    """A parser's zero is a claim about the parser: both lists must yield headers."""
-    assert len(list(_header_cases())) >= 30
+    """A parser's zero is a claim about the parser: EACH list must yield headers (no magic floor to drift)."""
+    seen = {param.values[0] for param in _header_cases()}
+    assert seen == {rel for rel, _ in _EXACT_HEADER_LISTS}
 
 
 def test_an_all_export_list_is_not_key_names() -> None:

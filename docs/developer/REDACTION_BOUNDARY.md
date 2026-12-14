@@ -224,12 +224,12 @@ and given a verdict; the table lives with its reasons in `_VOCABULARY_BASELINE` 
 | verdict | count | modules |
 |---|---|---|
 | (a) fork, migrated to `BROAD` | 1 | `llc/services/template.py` (secret-path warning) |
-| (a) fork, deferred: an open PR holds the file | 2 | `config/async_ops.py` (PR 22423), `services/audit_logger.py` (PR 22385); both only need `is_credential_field(key, MatchPolicy.BROAD)`, and the nouns they carried are in the vocabulary now |
+| (a) fork, migrated to `BROAD` | 2 | `config/async_ops.py` (mask before the Redis cache), `services/audit_logger.py` (drop keys from audit details): both call `is_credential_field(key, MatchPolicy.BROAD)` (#22423 and #22385 landed) |
 | (b) not a credential-name list | 14 named, plus `run_credential_loader` | header deny-lists (`http_client_mcp`, `idempotency_middleware`, `ssrf_guard`: exact headers to refuse, hash or drop, where a pattern would over-strip), env-var lists (`provider_key_vault`, the subscription adapter), `field_encryption` (a closed at-rest field set), `log_forwarding` and `memory_graph/secrets` (UI schema and enum), `costs` (token counts), `search_quality`, the two code analysers, `security_risk_judge`, threat-detection `types`, and `run_credential_loader` (an `__all__` list, excluded by rule) |
 | (c) other layer's redactor | 0 | none |
 
 Nouns added to the vocabulary for them: `jwt`, `cookie`, `pwd` (in `BROAD_ONLY_STEMS`, so `PRECISE` is unchanged and
-`BROAD` only widens). An `__all__` list is never a vocabulary; every other new list fails the guard.
+`BROAD` only widens). They also feed `credential_redaction.SENSITIVE_KEYS` (it derives from `BROAD_FRAGMENTS`), so `redact_dict` masks them too. **Known over-mask, not a bug:** `cookie` is a substring stem, so `cookie_policy`, `cookie_banner` and `accept_cookies` are masked and `audit_logger` drops them; over-masking is free and a leak is not. The base-masked snapshot `redact_dict_base_masked_names_f0c9745f32.txt` is pinned to base `f0c9745f32` and only asserts nothing base masked is unmasked now, so widening needs no regeneration. An `__all__` list is never a vocabulary; every other new list fails the guard.
 
 ## The duplication guard cannot see any of this
 
