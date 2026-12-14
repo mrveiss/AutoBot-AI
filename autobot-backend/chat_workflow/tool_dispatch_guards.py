@@ -355,7 +355,6 @@ async def enforce_ai_line(
         role_requires_approval=turn_requires_approval(tool_name, ctx),  # #20195: an attachment turn gates every call
         learned_rules_apply=not turn_requires_approval(tool_name, ctx),  # a learned rule never lifts it (#16840)
         approved_fingerprints=getattr(ctx, "approved_fingerprints", frozenset()),
-        hold_in_approvals=False,  # #23111: a queue row resumes nothing; the in-chat card is the only hold
         floor_waived=bool(getattr(ctx, "attachment_floor_waived", False)),  # #20195: the trail names the setting
     )
     if verdict.outcome is Outcome.RUN:

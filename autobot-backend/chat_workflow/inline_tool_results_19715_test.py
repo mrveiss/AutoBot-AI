@@ -4,7 +4,7 @@
 # Author: mrveiss
 """#19715: inline tool results reach the next prompt, loops are caught, and the cap forces an answer."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import aiohttp
 import pytest
@@ -15,8 +15,9 @@ from chat_workflow.tool_call_loop import (
     _LOOP_ABORT_THRESHOLD,
     _LOOP_WARNING_MSG,
     FINAL_ANSWER_INSTRUCTION,
+    fingerprint_tool_call,
+    planned_loop_update,
     stamp_call_fingerprint,
-    summary_fingerprints,
 )
 
 
@@ -101,35 +102,32 @@ async def test_a_loop_warning_stays_in_the_prompt_with_the_results() -> None:
     assert "STOP REPEATING" in prompts[0] and "found it" in prompts[0]
 
 
-async def _execute(state):
-    return await graph.execute_tools(state, _config(MagicMock()))
+def _planned_call(query="X"):
+    return {"name": "web_search", "params": {"query": query}}
 
 
-@pytest.mark.asyncio
-async def test_an_identical_inline_call_trips_the_loop_detection() -> None:
-    state = _state(iteration_count=3, should_continue=True, tool_calls=[_search_summary()])
-    state["tool_call_fingerprints"] = summary_fingerprints([_search_summary()]) * 2
-    result = await _execute(state)
+def _repeated(call):
+    """A state whose last two passes were this call: one more makes the third identical pass."""
+    return {"tool_call_fingerprints": [fingerprint_tool_call(call)] * 2}
+
+
+def test_an_identical_call_trips_the_loop_detection() -> None:
+    call = _planned_call()
+    result = planned_loop_update(_repeated(call), [call])
     assert result["tool_loop_count"] == 1
     assert result["tool_loop_warning"] == _LOOP_WARNING_MSG
-    assert result["tool_calls"] == []
 
 
-@pytest.mark.asyncio
-async def test_the_same_tool_with_other_arguments_is_not_a_loop() -> None:
-    state = _state(iteration_count=3, should_continue=True, tool_calls=[_search_summary("new")])
-    state["tool_call_fingerprints"] = summary_fingerprints([_search_summary("old")]) * 2
-    assert (await _execute(state))["tool_loop_count"] == 0
+def test_the_same_tool_with_other_arguments_is_not_a_loop() -> None:
+    assert planned_loop_update(_repeated(_planned_call("old")), [_planned_call("new")])["tool_loop_count"] == 0
 
 
-@pytest.mark.asyncio
-async def test_repeated_loops_stop_with_a_message_to_the_user() -> None:
-    state = _state(iteration_count=4, should_continue=True, tool_calls=[_search_summary()], tool_loop_count=1)
-    state["tool_call_fingerprints"] = summary_fingerprints([_search_summary()]) * 2
-    result = await _execute(state)
+def test_repeated_loops_stop_the_turn() -> None:
+    call = _planned_call()
+    state = {**_state(iteration_count=4, should_continue=True), **_repeated(call), "tool_loop_count": 1}
+    result = planned_loop_update(state, [call])
     assert result["tool_loop_count"] == _LOOP_ABORT_THRESHOLD
-    assert "stopped the loop" in result["workflow_messages"][-1]["content"]
-    assert graph.route_after_execution({**state, **result}) == "persist_conversation"
+    assert graph.route_after_execution({**state, **result, "should_continue": True}) == "persist_conversation"
 
 
 def test_the_cap_routes_to_a_final_answer_and_below_it_loops() -> None:
@@ -165,16 +163,6 @@ async def test_a_failed_final_pass_still_ends_on_a_message_to_the_user() -> None
     result, _ = await _final(AsyncMock(side_effect=aiohttp.ClientError()))
     assert result["workflow_messages"][-1]["type"] == "response"
     assert "ran out of steps" in result["workflow_messages"][-1]["content"]
-
-
-def test_several_results_of_one_call_count_as_one_call() -> None:
-    first, second = _search_summary(), _search_summary()
-    assert len(summary_fingerprints([first, second])) == 1
-
-
-def test_a_shell_result_is_identified_by_its_command() -> None:
-    one = summary_fingerprints([{"command": "ls"}])
-    assert one != summary_fingerprints([{"command": "pwd"}])
 
 
 def test_an_unrelated_pass_ends_the_loop_count() -> None:

@@ -62,8 +62,6 @@ from chat_workflow.state_messages import workflow_message_from_state
 from chat_workflow.tool_call_loop import (
     _LOOP_ABORT_THRESHOLD,
     _append_loop_abort_message,
-    _inline_loop_update,
-    are_already_executed,
     planned_loop_update,
 )
 from chat_workflow.verifier_flag import needs_card
@@ -735,28 +733,6 @@ async def request_approval(state: ChatState, config: RunnableConfig) -> dict:
     }
 
 
-async def _inline_dispatched_update(manager, state: ChatState, turn: tuple) -> dict:
-    """execute_tools for calls already run inline (GH#11958): no re-dispatch; loop check and plan step only."""
-    from chat_workflow.cot_events import emit_step_complete
-
-    messages, stream_cb, cot_start = turn
-    tool_calls, session_id = state.get("tool_calls", []), state.get("session_id")
-    logger.debug("execute_tools: %d call(s) already dispatched inline (session=%s)", len(tool_calls), session_id)
-    emit_step_complete(
-        "execute_tools",
-        cot_start,
-        output_summary="tools already dispatched inline — skipped re-dispatch",
-        session_id=session_id,
-    )
-    return {
-        "should_continue": state.get("should_continue", False),
-        "workflow_messages": messages,
-        "tool_calls": [],
-        **_inline_loop_update(state, tool_calls, messages, stream_cb, state.get("iteration_count", 0)),
-        **await advance_after_tools(manager, state, tool_calls),  # #21023: these are this pass's results
-    }
-
-
 async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
     """Execute approved tool calls.
 
@@ -786,9 +762,6 @@ async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
         session_id=session_id,
         agent_type="chat_workflow",
     )
-
-    if are_already_executed(tool_calls):
-        return await _inline_dispatched_update(manager, state, (messages, stream_cb, _cot_exec_start))
 
     refusals: list = []
     if decision and not decision.get("approved", False):  # #19957: the refused calls become results; the rest run

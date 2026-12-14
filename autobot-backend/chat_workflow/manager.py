@@ -2641,11 +2641,9 @@ before summarizing.
         Run a single loop iteration. Yields (llm_response, should_continue) at end.
 
         Issue #375: Uses LLMIterationContext to reduce parameter count from 12 to 4.
-        Issue #11612: Sets the lightweight_mode_used ContextVar here — the single
-        seam both the legacy continuation loop (_run_llm_iterations) and the
-        LangGraph path (graph.py::_run_llm_iteration_plan) call through — instead of
-        in the outer _execute_llm_continuation_loop wrapper, which the graph
-        path bypasses entirely (causing the cost badge to always read False).
+        Issue #11612: Sets the lightweight_mode_used ContextVar here, per iteration, instead of in the outer
+        _execute_llm_continuation_loop wrapper. Its callers are ``_run_llm_iterations`` (the legacy fallback turn and
+        the internal-subagent delegation); the graph's own iteration is ``_run_llm_iteration_plan_only`` (#23119).
         """
         logger.info(
             "[ChatWorkflowManager] Continuation iteration %d/%d",
