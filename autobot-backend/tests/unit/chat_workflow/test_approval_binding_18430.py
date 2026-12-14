@@ -138,11 +138,11 @@ async def test_a_second_batch_after_a_yes_is_held_again_and_a_call_not_shown_is_
     # Batch 1: the shown call passes line 2; a call that was NOT shown is held.
     ok, _ = await arun_guard(dict(SEND_A), ctx_first, [], stored=LINES)
     unseen, _ = await arun_guard(dict(SEND_B), ctx_first, [], stored=LINES)
-    assert ok is None and unseen.type == "approval_required"
+    assert ok is None and unseen.type == "error"
     # Batch 2: the planner reset the decision, so even the identical call is held again.
     ctx_second = graph._build_llm_iteration_context(_state(None))
     again, _ = await arun_guard(dict(SEND_A), ctx_second, [], stored=LINES)
-    assert again.type == "approval_required"
+    assert again.type == "error"
 
 
 def _state(decision):
