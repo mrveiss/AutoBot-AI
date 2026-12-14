@@ -32,12 +32,18 @@ async def _no_holders():
     session_workspace._holders.clear()
     session_workspace._pending_release.clear()
     yield
-    beats = [*session_workspace._heartbeats.values(), *session_workspace._retries.values()]
+    beats = [
+        *session_workspace._heartbeats.values(),
+        *session_workspace._retries.values(),
+        *session_workspace._unscoped_retries.values(),
+    ]
     for beat in beats:
         beat.cancel()
     await asyncio.gather(*beats, return_exceptions=True)
     session_workspace._heartbeats.clear()
     session_workspace._retries.clear()
+    session_workspace._unscoped_retries.clear()
+    session_workspace._pending_unscoped.clear()
     session_workspace._pending_release.clear()
     session_workspace._holders.clear()
 

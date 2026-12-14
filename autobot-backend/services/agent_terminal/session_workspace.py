@@ -77,6 +77,10 @@ _heartbeats: dict[WorkspaceKey, "asyncio.Task[None]"] = {}
 #: holder left on the lease would keep the slot occupied after the last live holder closed.
 _pending_release: dict[WorkspaceKey, set[str]] = {}
 _retries: dict[WorkspaceKey, "asyncio.Task[None]"] = {}
+#: owner -> holders of a hold this worker never recorded whose unscoped database release failed, and the task that
+#: retries them. Keyed on the owner alone: no ``(None, owner)`` key enters any map above.
+_pending_unscoped: dict[str, set[str]] = {}
+_unscoped_retries: dict[str, "asyncio.Task[None]"] = {}
 #: key -> the lock that orders a take against a release (and a retried release) of that workspace's holders: a holder
 #: re-taken while its release is in flight must not be released from under the shell that just took it.
 _owner_locks: "weakref.WeakValueDictionary[WorkspaceKey, asyncio.Lock]" = weakref.WeakValueDictionary()
@@ -334,9 +338,7 @@ async def release_workspace_hold(owner: str, holder: str) -> None:
     database row lock orders that against the other worker, and a failure there is logged (the lease expires).
     A release that fails on a recorded workspace is kept and retried (``_pending_release``).
     """
-    for key in [key for key in list(_owner_locks) if key[1] == owner]:
-        async with _owner_lock(key):  # an in-flight take of this owner finishes and records its holder first
-            pass
+    await _wait_out_takes(owner)
     keys = [key for key, users in _holders.items() if key[1] == owner and holder in users]
     if not keys:
         await _release_unrecorded(owner, holder)
@@ -344,12 +346,43 @@ async def release_workspace_hold(owner: str, holder: str) -> None:
         await _release_hold(key, holder)
 
 
+async def _wait_out_takes(owner: str) -> None:
+    """Wait for every take of *owner* in flight (it holds its workspace's lock), including ones that start meanwhile."""
+    awaited: set[WorkspaceKey] = set()
+    while pending := [key for key in list(_owner_locks) if key[1] == owner and key not in awaited]:
+        for key in pending:
+            awaited.add(key)
+            async with _owner_lock(key):  # the take finishes and records its holder first
+                pass
+
+
 async def _release_unrecorded(owner: str, holder: str) -> None:
-    """Let go of *holder* on every lease of *owner*, for a hold this worker never recorded; never fails the close."""
+    """Let go of *holder* on every lease of *owner*, for a hold this worker never recorded; never fails the close.
+
+    A failure is retried until it lands: a holder left on the lease would be renewed by another worker's live holder.
+    """
     try:
         await _release_in_db((None, owner), holder)
     except Exception:
-        logger.exception("Could not release %s of the workspace %s; its lease expires if unused", holder, owner)
+        logger.exception("Could not release %s of the workspace %s; retrying until it lands", holder, owner)
+        _pending_unscoped.setdefault(owner, set()).add(holder)
+        retry = _unscoped_retries.get(owner)
+        if retry is None or retry.done():
+            _unscoped_retries[owner] = asyncio.create_task(_retry_unscoped(owner))
+
+
+async def _retry_unscoped(owner: str) -> None:
+    """Retry the failed unscoped releases of *owner* on the heartbeat interval until none is left."""
+    while _pending_unscoped.get(owner):
+        await asyncio.sleep(min(RELEASE_RETRY_INTERVAL_S, HEARTBEAT_INTERVAL_S))
+        for holder in list(_pending_unscoped.get(owner, ())):
+            try:
+                await _release_in_db((None, owner), holder)
+                _pending_unscoped.get(owner, set()).discard(holder)
+            except Exception:
+                logger.exception("Could not release %s of the workspace %s; the next retry follows", holder, owner)
+        if not _pending_unscoped.get(owner):
+            _pending_unscoped.pop(owner, None)
 
 
 async def _release_hold(key: WorkspaceKey, holder: str) -> None:
@@ -409,12 +442,14 @@ async def _retry_one(key: WorkspaceKey, holder: str) -> None:
 
 async def cancel_background_tasks() -> None:
     """Shutdown: stop every heartbeat and release retry of this worker; their leases then expire or are released."""
-    tasks = [*_heartbeats.values(), *_retries.values()]
+    tasks = [*_heartbeats.values(), *_retries.values(), *_unscoped_retries.values()]
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
     _heartbeats.clear()
     _retries.clear()
+    _unscoped_retries.clear()
+    _pending_unscoped.clear()
 
 
 async def stamp_workspace(

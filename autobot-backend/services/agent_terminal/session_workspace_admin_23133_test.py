@@ -194,12 +194,17 @@ async def test_a_hold_this_worker_never_recorded_is_released_on_every_lease_of_t
 
 
 @pytest.mark.asyncio
-async def test_a_failed_unrecorded_release_never_fails_the_close_and_keeps_no_retry_state(leasing):
-    leasing.released.side_effect = RuntimeError("database is down")
+async def test_a_failed_unrecorded_release_never_fails_the_close_and_is_retried_until_it_lands(leasing, monkeypatch):
+    monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
+    leasing.released.side_effect = [RuntimeError("database is down"), None]
 
     await session_workspace.release_workspace_hold("chat:elsewhere", "agent:s-9")
 
-    assert not session_workspace._pending_release and not session_workspace._retries
+    assert session_workspace._pending_unscoped == {"chat:elsewhere": {"agent:s-9"}}
+    assert not session_workspace._holders and not session_workspace._heartbeats and not session_workspace._retries
+    await asyncio.wait_for(session_workspace._unscoped_retries["chat:elsewhere"], 5)
+    assert leasing.released.await_count == 2 and leasing.released.await_args.kwargs == {"company_id": None}
+    assert not session_workspace._pending_unscoped
 
 
 @pytest.mark.asyncio
@@ -230,3 +235,33 @@ async def test_a_release_racing_an_in_flight_take_of_the_same_holder_waits_for_i
 
     assert order == ["taken", "released"] and leasing.released.await_args.kwargs == {"company_id": company}
     assert not session_workspace._holders and not session_workspace._heartbeats
+
+
+@pytest.mark.asyncio
+async def test_a_take_on_another_company_starting_while_the_release_waits_is_waited_out_too(leasing, monkeypatch):
+    real_take, gate, entered = session_workspace._take_lease, asyncio.Event(), asyncio.Event()
+    owner, company = f"user:{ADMIN_ID}", uuid.UUID(COMPANY)
+    contended = session_workspace._owner_lock((company, owner))
+    await contended.acquire()  # key A is busy: the release waits on it
+
+    async def slow_take(*args, **kwargs):
+        lease = await real_take(*args, **kwargs)
+        entered.set()
+        await gate.wait()
+        return lease
+
+    monkeypatch.setattr(session_workspace, "_take_lease", slow_take)
+    _users(leasing, True)
+    release = asyncio.create_task(session_workspace.release_workspace_hold(owner, "h-1"))
+    await asyncio.sleep(0.02)
+    take = asyncio.create_task(session_workspace.user_workspace(ADMIN_ID, None, "h-1"))  # key B starts meanwhile
+    await entered.wait()
+    contended.release()
+    await asyncio.sleep(0.05)
+
+    assert not release.done(), "the release waits for the take that started on the other key"
+    gate.set()
+    await asyncio.gather(take, release)
+
+    assert leasing.released.await_args.kwargs == {"company_id": ADMIN_WORKSPACE_COMPANY}
+    assert not session_workspace._holders

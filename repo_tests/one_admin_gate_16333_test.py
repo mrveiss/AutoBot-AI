@@ -121,7 +121,7 @@ _RECORDED_DEFS: dict[tuple[str, str], str] = {
     (
         "user_management/platform_admin.py",
         "is_platform_admin",
-    ): "the one live read of users.is_platform_admin (the platform-admin flag, not the role); session=None opens its own",
+    ): "the one live read of users.is_platform_admin (flag, not role); session=None opens its own",
     ("knowledge/root_read.py", "is_superadmin_role"): _SUPERADMIN,
     ("knowledge/root_read.py", "is_superadmin_user"): _SUPERADMIN,
     ("api/chat_presets.py", "_is_org_admin"): _ORG_ROLE,
