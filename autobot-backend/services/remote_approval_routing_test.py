@@ -211,3 +211,14 @@ class TestRoutingStoreDegrades:
         redis.hgetall = AsyncMock(return_value={"platform": "slack"})
         monkeypatch.setattr("services.remote_approval_routing.get_async_redis_client", AsyncMock(return_value=redis))
         assert await RemoteApprovalRouting().target_for("s1") is None
+
+
+class TestDecodedHasOneBody:
+    def test_routing_reads_hash_fields_through_the_remote_approval_helper(self):
+        import services.remote_approval as remote
+        import services.remote_approval_routing as routing
+
+        assert routing._decoded is remote._decoded
+        assert not hasattr(routing, "_field")
+        assert routing._decoded({b"platform": b"slack"}, "platform") == "slack"
+        assert routing._decoded({"platform": 3}, "platform") == ""

@@ -18,6 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.http_refusal import fixed_refusal
+from autobot_shared.user_management.revocation_outcome import (
+    MEMBERSHIP_NOT_REPEATABLE_MESSAGE,
+    MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE,
+    commit_or_503,
+)
 from services.auth import require_permission
 from user_management.database import get_autobot_db
 from user_management.services import TeamService, TenantContext
@@ -173,6 +178,9 @@ async def delete_team(
         logger.error("Failed to delete AutoBot team: %s", e)
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
 
+    # A soft-deleted team is no longer found, so a repeat answers 404 and cannot re-queue the bump (#20443).
+    await commit_or_503(db, membership_message=MEMBERSHIP_NOT_REPEATABLE_MESSAGE)
+
 
 @router.post("/{team_id}/members", status_code=status.HTTP_201_CREATED)
 async def add_team_member(
@@ -215,3 +223,6 @@ async def remove_team_member(
     except Exception as e:
         logger.error("Failed to remove team member: %s", e)
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
+
+    # The membership row is gone, so a repeat answers 404 and cannot re-queue the bump (#20443).
+    await commit_or_503(db, membership_message=MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE)

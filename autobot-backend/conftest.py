@@ -35,7 +35,7 @@ sys.path.insert(0, str(project_root))
 # named package in autobot_shared/.
 sys.path.insert(0, str(shared_root))
 sys.path.insert(0, str(backend_root))
-
+from testkit.audit_drain import pytest_runtest_call  # noqa: F401 -- hook: drain audit writes (#23031)
 
 # #16483: both moved to testkit/module_stubs.py — reusable, not conftest-specific
 # (78 call sites across this file alone); keeps this file under the file-size
@@ -48,6 +48,7 @@ from testkit.module_stubs import real_load_and_bind as _real_load_and_bind
 from testkit.provider_key_vault_state import empty_reachable_provider_key_vault  # noqa: F401 -- autouse
 from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
 from testkit.singleton_state import fake_session_lease, reset_feature_flags_singleton  # noqa: F401 -- autouse
+from testkit.torch_stub import configure_absent_torch_stub, install_absent_torch_stubs
 
 # Stub chromadb before it is imported. chromadb hangs at import time on
 # machines without a local Chroma server (it fires gRPC keep-alive probes via
@@ -88,9 +89,6 @@ if not isinstance(getattr(sys.modules["chromadb.errors"], "NotFoundError", None)
 _SIMPLE_STUBS = [
     "prometheus_client",
     "xxhash",
-    "torch",
-    "torch.nn",
-    "torch.cuda",
     "asyncpg",
     "psycopg2",
     "alembic",
@@ -104,19 +102,11 @@ for _mod in _SIMPLE_STUBS:
         except ImportError:
             sys.modules[_mod] = MagicMock()
 
-# #13162: a machine without torch has no CUDA either, and the stub must say so.
-# A bare MagicMock returns a truthy MagicMock from ``torch.cuda.is_available()``,
-# which sends production code down the GPU branch — where it formats MagicMock
-# device properties ("unsupported format string passed to MagicMock.__format__")
-# and compares MagicMock device capability against an int. Attribute access on
-# the parent stub auto-creates its own ``cuda`` child, so the ``torch.cuda``
-# sys.modules entry must be that same object or the two disagree.
-_torch_stub = sys.modules.get("torch")
-if isinstance(_torch_stub, MagicMock):
-    _torch_stub.cuda.is_available.return_value = False
-    _torch_stub.cuda.device_count.return_value = 0
-    _torch_stub.cuda.get_device_capability.return_value = (0, 0)
-    sys.modules["torch.cuda"] = _torch_stub.cuda
+# #23021: torch is probed once, never imported when installed (testkit/torch_stub.py).
+install_absent_torch_stubs()
+
+# #13162, #23065: the absent-torch stub reports no CUDA and has a real Tensor class (testkit/torch_stub.py).
+configure_absent_torch_stub()
 
 # Celery stub — issue #4455; the shim lives in testkit/celery_stub.py (it grew past this
 # file's ceiling when `shared_task` and `Task` joined it, #19582).
@@ -483,22 +473,19 @@ if "llm_shared" not in sys.modules:
     # #11796: same for providers/ and optimization/ — submodules not stubbed
     # or real-loaded below stay importable from disk (and importlib.reload()
     # of a real-loaded provider can re-find its spec via the parent __path__).
-    sys.modules["llm_shared.providers"].__path__ = [  # type: ignore[attr-defined]
-        str(backend_root / "llm_shared" / "providers")
-    ]
-    sys.modules["llm_shared.optimization"].__path__ = [  # type: ignore[attr-defined]
-        str(backend_root / "llm_shared" / "optimization")
-    ]
+    # #22628: adapters/ too (openai_adapter etc. need only real-loaded models); its registry stays stubbed below.
+    for _llm_disk_sub in ("providers", "optimization", "adapters"):
+        sys.modules[f"llm_shared.{_llm_disk_sub}"].__path__ = [str(backend_root / "llm_shared" / _llm_disk_sub)]
 
     # GH#8998: Register real fallback_chain and model_fallback_coordinator modules
     # so tests inside llm_shared/ can import them without the full heavy __init__.py chain.
-    # Load in dependency order: types → models → optimization.rate_limiter → fallback_chain → coordinator.
-    # #11661: real-loads go through the canonical _real_load_and_bind helper so
-    # every loaded module is also bound on its parent package stub (patch()
-    # resolves via getattr(parent, child) — see the helper docstring).
+    # Order: types → admission (#21917: models imports AdmissionPriority) → models → optimization.rate_limiter →
+    # fallback_chain → coordinator. #11661: every real-load goes through _real_load_and_bind so it is also bound
+    # on its parent package stub (patch() resolves via getattr(parent, child) — see the helper docstring).
     _llm_root = backend_root / "llm_shared"
 
     _real_load_and_bind("llm_shared.types", _llm_root / "types.py")
+    _real_load_and_bind("llm_shared.admission", _llm_root / "admission.py")
     _real_load_and_bind("llm_shared.models", _llm_root / "models.py")
     # #17305: structured-output builders + the provider capability surface.
     # Imported at module level by base_provider and every payload builder, and
@@ -509,13 +496,13 @@ if "llm_shared" not in sys.modules:
     # multimodal_processor + vision/voice, incremental_trainer). No deps beyond
     # stdlib threading — safe to real-load unconditionally, early.
     _real_load_and_bind("llm_shared.torch_loader", _llm_root / "torch_loader.py")
-    # #11520: canonical JSON parser / schema extraction helper (lightweight; load real, not the stub).
-    _real_load_and_bind("llm_shared.json_utils", _llm_root / "json_utils.py")
-    # #17307/#17308: shared validated loop + decision seam, imported at module level by five call sites.
-    _real_load_and_bind("llm_shared.validated_llm", _llm_root / "validated_llm.py")
-    _real_load_and_bind("llm_shared.quality_judgment", _llm_root / "quality_judgment.py")  # #16133
-    _real_load_and_bind("llm_shared.decisions", _llm_root / "decisions.py")
-    _real_load_and_bind("llm_shared.structured_ops", _llm_root / "structured_ops.py")
+    # Lightweight llm_shared leaves imported at module level by many call sites, real-loaded in this order:
+    # json_utils (#11520, canonical JSON parser), response_failure (#22602, the one response_failed check),
+    # validated_llm + decisions + structured_ops (#17307/#17308, validated loop + decision seam),
+    # quality_judgment (#16133).
+    _llm_leaves = ("json_utils", "response_failure", "validated_llm", "quality_judgment", "decisions", "structured_ops")
+    for _llm_leaf in _llm_leaves:
+        _real_load_and_bind(f"llm_shared.{_llm_leaf}", _llm_root / f"{_llm_leaf}.py")
     _real_load_and_bind("llm_shared.optimization.rate_limiter", _llm_root / "optimization" / "rate_limiter.py")
     _real_load_and_bind("llm_shared.fallback_chain", _llm_root / "fallback_chain.py")
     # #10551/#15022/#19241: provider_auth (+ its split-out token helpers) before provider_degradation.
@@ -555,11 +542,10 @@ if "llm_shared" not in sys.modules:
     _real_load_and_bind("llm_shared.observability", _llm_root / "observability" / "__init__.py")
     # #15026: header -> headroom-window mapping, imported at module level by base_provider.
     _real_load_and_bind("llm_shared.rate_limit_headers", _llm_root / "rate_limit_headers.py")
-    # #11541: pre-request cumulative token budget gate — base_provider imports it
-    # at module level (`from .token_budget import get_token_budget_gate`); light
-    # dep (autobot_shared.env_utils/logging_manager/singleton_factory + .models),
-    # load real before base_provider so the gate isn't a MagicMock stub.
+    # #11541/#23031: token budget gate + notify_delivery, both imported at module level by
+    # base_provider; the stub's empty __path__ cannot resolve them, and a miss fails its whole load.
     _real_load_and_bind("llm_shared.token_budget", _llm_root / "token_budget.py")
+    _real_load_and_bind("llm_shared.notify_delivery", _llm_root / "notify_delivery.py")
     _real_load_and_bind("llm_shared.base_provider", _llm_root / "base_provider.py")
     _real_load_and_bind("llm_shared.model_param_registry", _llm_root / "model_param_registry.py")
     _real_load_and_bind("llm_shared.provider_registry", _llm_root / "provider_registry.py")
@@ -593,6 +579,7 @@ if "llm_shared" not in sys.modules:
     # streaming.py is light (stdlib + autobot_shared.logging_manager); load it
     # first, then the provider itself.
     _real_load_and_bind("llm_shared.streaming", _llm_root / "streaming.py")
+    _real_load_and_bind("llm_shared.usage", _llm_root / "usage.py")  # #22650: ollama imports ..usage; stub if absent
     _real_load_and_bind("llm_shared.providers.ollama", _llm_root / "providers" / "ollama.py")
     _real_load_and_bind("llm_shared.optimization.profiler", _llm_root / "optimization" / "profiler.py")
     # Re-export the real classes onto the top-level stub so

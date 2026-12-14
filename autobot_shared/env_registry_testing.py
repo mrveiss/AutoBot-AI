@@ -21,7 +21,7 @@ Closes GH#7081.
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -440,5 +440,27 @@ register_env_var(
         ),
         component="testing",
         range=(10.0, 7200.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKER_RSS_TOP_N",
+        type=int,
+        default=15,
+        description="How many test modules per pytest worker the worker RSS report keeps, ranked by growth (#23021).",
+        component="testing",
+        range=(1, 200),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKER_RSS_CRASH_TAIL",
+        type=int,
+        default=3,
+        description="How many trailing report lines of a crashed xdist worker the controller prints (#23021).",
+        component="testing",
+        range=(0, 50),
     )
 )

@@ -75,15 +75,10 @@ REACH = declare(
     growth=6,
 )
 
-#: Measured 141 tracked .py under autobot-backend/migrations (2026-12-07); pinned mid-window at 141 - growth/2
-#: = 138 (#17356). A declaration new in this PR has no base declaration to compute a floor from, so it pins
-#: ``floor=`` until it lands (#19676).
-_MODULES_FLOOR = 138
 
 REACH_MODULES = declare(
     "migration-gate-module-import-sweep",
     discover=_migration_module_files,
-    floor=_MODULES_FLOOR,
     what="tracked migration chain modules",
     roots=(_MODULE_DIR.as_posix(),),
     growth=6,
@@ -220,13 +215,13 @@ def test_the_filter_has_one_home_and_no_trigger_copy() -> None:
     assert _filter_globs((root / _FILTER_FILE).read_text(encoding="utf-8")), "the `migrations` key is empty"
 
 
-def test_a_pull_request_is_filtered_and_main_merge_group_and_schedule_are_not() -> None:
-    """#22820: only a PR is path-gated; a push to main, a merge group and the scheduled run build unconditionally."""
+def test_a_pull_request_is_filtered_and_merge_group_and_schedule_are_not() -> None:
+    """#22820: only a PR or a stack is path-gated; a merge group and the scheduled run build unconditionally."""
     root = repo_root()
     ci = yaml.safe_load((root / _CI).read_text(encoding="utf-8"))
     expr = " ".join(str(ci["jobs"]["changes"]["outputs"]["run_migrations"]).split())
     assert "github.event_name == 'merge_group'" in expr
-    assert "github.event_name == 'push' && github.ref_name == 'main'" in expr
+    assert "'push'" not in expr, "no CI runs on a push to main (owner rule 2026-12-09)"
     assert "steps.gp.outputs.migrations != 'false'" in expr
     schedule = yaml.safe_load((root / ".github/workflows/scheduled-migration-gate.yml").read_text(encoding="utf-8"))
     job = next(iter(schedule["jobs"].values()))

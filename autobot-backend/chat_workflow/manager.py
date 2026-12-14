@@ -2233,7 +2233,7 @@ before summarizing.
         Issue #13295 (review B1): *iteration* is stamped on EVERY yielded tool
         message, not only the ``_TERMINAL_MESSAGE_TYPES`` ones
         ``_handle_tool_message_types`` appends to ``workflow_messages``. The
-        graph path's accumulator (``graph._run_llm_iteration``) persists every
+        graph path's accumulator (``graph._run_llm_iteration_plan``) persists every
         non-streaming item this generator yields regardless of type — an
         untagged ``tool_result``/``response``/etc. fell into
         ``_build_persist_batch``'s untagged-leftover fallback and was
@@ -2643,7 +2643,7 @@ before summarizing.
         Issue #375: Uses LLMIterationContext to reduce parameter count from 12 to 4.
         Issue #11612: Sets the lightweight_mode_used ContextVar here — the single
         seam both the legacy continuation loop (_run_llm_iterations) and the
-        LangGraph path (graph.py::_run_llm_iteration) call through — instead of
+        LangGraph path (graph.py::_run_llm_iteration_plan) call through — instead of
         in the outer _execute_llm_continuation_loop wrapper, which the graph
         path bypasses entirely (causing the cost badge to always read False).
         """

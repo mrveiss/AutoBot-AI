@@ -264,3 +264,15 @@ class TestFireAndForgetThreadsafe:
 
         assert ran == []
         assert "probe-no-loop" in "\n".join(record.getMessage() for record in caplog.records)
+
+
+def test_a_threadsafe_dispatch_whose_loop_closed_is_pruned():
+    """#23031: a loop closed before it ran the hand-over must not leave the future retained forever."""
+    loop = asyncio.new_event_loop()
+    coro = asyncio.sleep(0)
+    future = fire_and_forget_threadsafe(coro, name="closed-loop", loop=loop)
+    assert future in pending_threadsafe_dispatches()
+    loop.close()
+    assert future not in pending_threadsafe_dispatches()
+    assert future.cancelled()
+    coro.close()

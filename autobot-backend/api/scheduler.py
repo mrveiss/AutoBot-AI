@@ -465,8 +465,8 @@ async def get_scheduler_statistics():
 
     # Status distribution
     status_stats = {}
-    for status in WorkflowStatus:
-        status_stats[status.name] = len([w for w in all_workflows if w.status == status])
+    for workflow_status in WorkflowStatus:
+        status_stats[workflow_status.name] = len([w for w in all_workflows if w.status == workflow_status])
 
     # Template usage
     template_usage = {}

@@ -5,23 +5,27 @@
 # Author: mrveiss
 """
 Hot Reload Manager for AutoBot Development
-Enables reloading of chat workflow modules without backend restart
+Picks up changed chat workflow modules by scheduling a backend restart (#22946): nothing is re-imported in a
+running worker, so every worker loads each module exactly once.
 """
 
 import asyncio
 import concurrent.futures
+import fcntl
 import importlib
-import inspect
-import sys
+import os
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, Set
+from typing import Any, Dict, Set
 
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 from autobot_shared.async_compat import fire_and_forget_threadsafe
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import shared_cache_path
+from autobot_shared.ssot_config import config
+from services.backend_restart import BackendRestart, schedule_backend_restart
 
 logger = get_logger(__name__)
 
@@ -29,8 +33,21 @@ logger = get_logger(__name__)
 _SRC_ROOT = Path(__file__).parent.parent  # the backend root (historically src/)
 _PROJECT_ROOT = _SRC_ROOT.parent  # project root
 
-# Issue #380: Module-level frozenset for valid source root directories
-_SOURCE_ROOTS: FrozenSet[str] = frozenset({"src", "backend"})
+
+class HotReloadDisabled(RuntimeError):
+    """The file watcher is development tooling and is refused unless explicitly enabled (#22946)."""
+
+
+class HotReloadOwnedElsewhere(RuntimeError):
+    """Another worker already owns the watcher: one observer per checkout, so this worker starts none (#22946)."""
+
+
+def hot_reload_allowed() -> bool:
+    """True only when ``AUTOBOT_HOT_RELOAD`` AND ``AUTOBOT_DEBUG_MODE`` are on; both default off.
+
+    A watched save schedules a backend restart, which must never happen in production.
+    """
+    return bool(config.feature.hot_reload and config.feature.debug_mode)
 
 
 class ModuleReloadHandler(FileSystemEventHandler):
@@ -79,10 +96,10 @@ class HotReloadManager:
     def __init__(self):
         """Initialize hot reload manager with module tracking structures."""
         self.watched_modules: Dict[str, Any] = {}
-        self.module_callbacks: Dict[str, Set[Callable]] = {}
         self.observer: Observer | None = None
         self.watched_paths: Set[Path] = set()
         self.reload_lock = asyncio.Lock()
+        self._start_lock = asyncio.Lock()  # serialises start(): a boot start and a /start request never overlap
         # The loop ``start()`` ran on; the Observer thread hands work back to it
         # because it cannot schedule onto a loop it does not run (#15636).
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -100,7 +117,18 @@ class HotReloadManager:
         ]
 
     async def start(self) -> None:
-        """Start the hot reload manager"""
+        """Start the hot reload manager; refused (HotReloadDisabled) unless development settings allow it."""
+        if not hot_reload_allowed():
+            raise HotReloadDisabled("Hot reload is development-only: set AUTOBOT_HOT_RELOAD and AUTOBOT_DEBUG_MODE")
+        async with self._start_lock:
+            if self.observer is not None and self.observer.is_alive():
+                return  # already running: a second start must not orphan the first observer (#22946)
+            if not _claim_watcher():
+                raise HotReloadOwnedElsewhere("Another worker owns the hot reload watcher; this worker starts none")
+            await self._start_observer()
+
+    async def _start_observer(self) -> None:
+        """Create, schedule and start the observer; failures are logged, never raised."""
         try:
             self._loop = asyncio.get_running_loop()
             self.observer = Observer()
@@ -138,7 +166,6 @@ class HotReloadManager:
                 self._loop = None
 
                 self.watched_modules.clear()
-                self.module_callbacks.clear()
                 self.watched_paths.clear()
 
             logger.info("Hot reload manager stopped")
@@ -146,74 +173,40 @@ class HotReloadManager:
         except Exception as e:
             logger.error("Error stopping hot reload manager: %s", e)
 
-    def register_module(self, module_name: str, callback: Callable | None = None) -> None:
-        """Register a module for hot reloading"""
+    def register_module(self, module_name: str) -> None:
+        """Register a module whose changes should schedule a backend restart"""
         try:
-            # Import the module initially
-            module = importlib.import_module(module_name)
-            self.watched_modules[module_name] = module
-
-            # Register callback for reload notifications
-            if callback:
-                if module_name not in self.module_callbacks:
-                    self.module_callbacks[module_name] = set()
-                self.module_callbacks[module_name].add(callback)
-
+            self.watched_modules[module_name] = importlib.import_module(module_name)
             logger.debug("Registered module for hot reload: %s", module_name)
-
         except ImportError as e:
             logger.warning("Could not register module %s: %s", module_name, e)
 
-    def register_chat_workflow_modules(self, callback: Callable | None = None) -> None:
+    def register_chat_workflow_modules(self) -> None:
         """Register all chat workflow modules for hot reloading"""
         for module_name in self.chat_workflow_modules:
-            self.register_module(module_name, callback)
+            self.register_module(module_name)
 
-    async def reload_module(self, module_name: str) -> bool:
-        """Manually reload a specific module"""
+    async def reload_module(self, module_name: str) -> BackendRestart | None:
+        """Pick up changed code for a registered module by scheduling a backend restart (#22946).
+
+        Returns the restart (``scheduled`` False when it joined one already pending), or None when the module
+        is not registered. Raises ``BackendRestartUnavailable`` when the updater cannot be asked. The module is
+        never re-imported in this process.
+        """
+        if module_name not in self.watched_modules:
+            logger.warning("Module %s not registered for hot reload", module_name)
+            return None
         async with self.reload_lock:
-            try:
-                if module_name in self.watched_modules:
-                    # Clear module from sys.modules to force reload
-                    if module_name in sys.modules:
-                        del sys.modules[module_name]
+            return await schedule_backend_restart(f"hot reload of {module_name}")
 
-                    # Clear any submodules
-                    submodules_to_clear = [name for name in sys.modules.keys() if name.startswith(module_name + ".")]
-                    for submodule in submodules_to_clear:
-                        del sys.modules[submodule]
-
-                    # Reload the module
-                    new_module = importlib.import_module(module_name)
-                    self.watched_modules[module_name] = new_module
-
-                    # Notify callbacks
-                    await self._notify_callbacks(module_name, new_module)
-
-                    logger.info("Successfully reloaded module: %s", module_name)
-                    return True
-                else:
-                    logger.warning(f"Module {module_name} not registered for hot reload")
-                    return False
-
-            except Exception as e:
-                logger.error("Failed to reload module %s: %s", module_name, e)
-                return False
-
-    async def reload_chat_workflow(self) -> Dict[str, bool]:
-        """Reload all chat workflow modules"""
-        results = {}
-
-        logger.info("Reloading chat workflow modules...")
-
+    async def reload_chat_workflow(self) -> Dict[str, BackendRestart]:
+        """Schedule the restart for the registered chat workflow modules; modules not registered are absent."""
+        results: Dict[str, BackendRestart] = {}
         for module_name in self.chat_workflow_modules:
-            if module_name in self.watched_modules:
-                success = await self.reload_module(module_name)
-                results[module_name] = success
-
-        successful_reloads = sum(1 for success in results.values() if success)
-        logger.info(f"Chat workflow reload complete: {successful_reloads}/{len(results)} modules reloaded")
-
+            ticket = await self.reload_module(module_name)
+            if ticket is not None:
+                results[module_name] = ticket
+        logger.info("Chat workflow restart requests: %d registered module(s)", len(results))
         return results
 
     def dispatch_file_change(self, file_path: Path) -> concurrent.futures.Future | None:
@@ -242,32 +235,15 @@ class HotReloadManager:
             logger.error("Error handling file change for %s: %s", file_path, e)
 
     def _path_to_module_name(self, file_path: Path) -> str | None:
-        """Convert a file path to a Python module name"""
+        """The importable module name of a file under the backend root (``async_chat_workflow.py`` ->
+        ``async_chat_workflow``), or None for a file outside it."""
         try:
-            # Get path relative to project root
-            relative_path = file_path.relative_to(_PROJECT_ROOT)
-
-            # Convert to module name
-            parts = relative_path.with_suffix("").parts
-            if parts[0] in _SOURCE_ROOTS:
-                return ".".join(parts)
-
+            parts = file_path.relative_to(_SRC_ROOT).with_suffix("").parts
+        except ValueError:
             return None
-
-        except (ValueError, IndexError):
-            return None
-
-    async def _notify_callbacks(self, module_name: str, new_module: Any) -> None:
-        """Notify registered callbacks of module reload"""
-        if module_name in self.module_callbacks:
-            for callback in self.module_callbacks[module_name]:
-                try:
-                    if inspect.iscoroutinefunction(callback):
-                        await callback(module_name, new_module)
-                    else:
-                        callback(module_name, new_module)
-                except Exception as e:
-                    logger.error("Callback error for %s: %s", module_name, e)
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        return ".".join(parts) or None
 
     def get_module(self, module_name: str) -> Any | None:
         """Get a registered module"""
@@ -283,9 +259,11 @@ class HotReloadManager:
             "running": self.observer is not None and self.observer.is_alive(),
             "watched_modules": list(self.watched_modules.keys()),
             "watched_paths": [str(path) for path in self.watched_paths],
-            "callback_count": {module: len(callbacks) for module, callbacks in self.module_callbacks.items()},
         }
 
+
+#: The lock file descriptor once this worker owns the watcher (a list, so it needs no ``global``).
+_WATCHER_LOCK: list = []
 
 # Global hot reload manager instance
 hot_reload_manager = HotReloadManager()
@@ -302,14 +280,61 @@ async def stop_hot_reload() -> None:
     await hot_reload_manager.stop()
 
 
-async def reload_chat_workflow() -> Dict[str, bool]:
-    """Reload chat workflow modules"""
+async def restore_hot_reload() -> None:
+    """Start the watcher at boot when both development settings allow it (#22946).
+
+    A watched save restarts the backend, which ends the process that owned the observer and its registrations;
+    without this the second save would do nothing until a developer called ``/start`` again. ``start()`` and
+    ``register_module`` log their own failures; any other error is logged here, never raised into startup.
+
+    With several workers only the one that wins the advisory lock (taken inside ``start()``, so ``/start`` is
+    bound by it too) runs an observer, so one save is watched once; the lock dies with its process.
+    """
+    if not hot_reload_allowed():
+        return
+    try:
+        await hot_reload_manager.start()
+        hot_reload_manager.register_chat_workflow_modules()
+    except HotReloadOwnedElsewhere as exc:
+        logger.info("Hot reload watcher not restored here: %s", exc)
+    except Exception as exc:
+        logger.warning("Hot reload watcher not restored: %s", exc, exc_info=True)
+
+
+def _lock_path() -> Path:
+    """One lock per checkout or install (``autobot_shared.paths.shared_cache_path``), never machine-global."""
+    return shared_cache_path("hot-reload-watcher.lock")
+
+
+def _claim_watcher(path: Path | None = None, held: list | None = None) -> bool:
+    """Take the cross-process advisory lock that makes this worker the one watcher.
+
+    False when another process holds it, and also when the lock file cannot be opened (permissions, a symlink
+    planted at the path, a read-only directory): a warning is logged and startup carries on without a watcher.
+    POSIX-only by design: the backend already imports ``fcntl`` at module scope (``utils/chromadb_store_repairs.py``).
+    """
+    held = _WATCHER_LOCK if held is None else held
+    if held:
+        return True
+    try:
+        target = path or _lock_path()
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)  # never follows a planted symlink
+    except OSError as exc:
+        logger.warning("Hot reload watcher lock unavailable (%s); no watcher in this worker", exc)
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return False
+    held.append(fd)  # held for the life of the process
+    return True
+
+
+async def reload_chat_workflow() -> Dict[str, BackendRestart]:
+    """Schedule the restart for the chat workflow modules"""
     return await hot_reload_manager.reload_chat_workflow()
-
-
-def register_chat_workflow_callback(callback: Callable) -> None:
-    """Register a callback for chat workflow reloads"""
-    hot_reload_manager.register_chat_workflow_modules(callback)
 
 
 async def get_hot_reload_status() -> Dict[str, Any]:
