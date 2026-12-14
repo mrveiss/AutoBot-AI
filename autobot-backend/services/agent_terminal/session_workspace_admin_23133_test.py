@@ -18,7 +18,7 @@ from llc.services.workspace_lease import SESSION_RELEASE_REASON, session_workspa
 from services.agent_terminal import session_workspace
 from services.agent_terminal.models import REFUSAL_KEY, WORKSPACE_KEY
 from services.agent_terminal.session_workspace import ADMIN_WORKSPACE_COMPANY, WorkspaceUnavailable
-from services.agent_terminal.workspace_23105_support import ALICE, COMPANY, Chats, settle
+from services.agent_terminal.workspace_23105_support import ALICE, COMPANY, Chats, drain_event_loop
 
 ADMIN_ID = str(uuid.uuid4())
 
@@ -229,7 +229,7 @@ async def test_a_release_racing_an_in_flight_take_of_the_same_holder_waits_for_i
     take = asyncio.create_task(session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1"))
     await entered.wait()
     release = asyncio.create_task(session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1"))
-    await settle()
+    await drain_event_loop()
 
     assert not release.done() and order == ["taken"], "the release waits for the take: it is not run under it"
     gate.set()
@@ -254,7 +254,7 @@ async def test_a_take_on_another_company_waits_for_a_release_of_the_same_owner_i
     release = asyncio.create_task(session_workspace.release_workspace_hold(owner, "h-org"))
     await started.wait()
     take = asyncio.create_task(session_workspace.user_workspace(ADMIN_ID, None, "h-admin"))  # the other company
-    await settle()
+    await drain_event_loop()
 
     assert not take.done(), "one lock per owner: a take of the same owner waits for the release in flight"
     gate.set()
@@ -282,7 +282,7 @@ async def test_the_unscoped_retry_waits_for_a_take_in_flight_then_skips_the_hold
     take = asyncio.create_task(session_workspace.user_workspace(ADMIN_ID, None, "h-1"))  # key B, in flight
     await entered.wait()
     retry = asyncio.create_task(session_workspace._retry_unscoped(owner))
-    await settle()
+    await drain_event_loop()
 
     assert not retry.done() and not leasing.released.await_count, "the retry waits for the take of the same owner"
     gate.set()

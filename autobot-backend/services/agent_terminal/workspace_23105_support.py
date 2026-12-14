@@ -13,7 +13,7 @@ COMPANY = "5b1f4c9e-3a7d-4e2b-9c60-8d2f7a1e4b35"
 ALICE = "alice"
 
 
-async def settle(rounds: int = 50) -> None:
+async def drain_event_loop(rounds: int = 50) -> None:
     """Yield to the event loop until everything runnable has run: ordering, not wall-clock time."""
     for _ in range(rounds):
         await asyncio.sleep(0)
