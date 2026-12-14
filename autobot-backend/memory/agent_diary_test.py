@@ -142,9 +142,20 @@ async def test_search_delegates_to_kb():
     kb.search.assert_awaited_once_with(
         query="processed",
         top_k=3,
-        filters={"source": "research", "category": AgentDiaryService.CATEGORY},
+        filters={"$and": [{"source": "research"}, {"category": AgentDiaryService.CATEGORY}]},
     )
     print("[PASS] test_search_delegates_to_kb")
+
+
+async def test_search_filter_is_a_valid_chroma_where():
+    """Every dict in the where is single-key; chromadb rejects a multi-key where (#20183)."""
+    kb = _make_kb_mock()
+    with patch("memory.agent_diary._get_kb", new=AsyncMock(return_value=kb)):
+        await AgentDiaryService().search("research", "q", user_id="alice")
+    filters = kb.search.await_args.kwargs["filters"]
+    assert len(filters) == 1 and "$and" in filters
+    assert all(len(clause) == 1 for clause in filters["$and"])
+    print("[PASS] test_search_filter_is_a_valid_chroma_where")
 
 
 async def test_search_swallows_errors():
@@ -195,6 +206,7 @@ async def run_all():
     await test_read_respects_last_n()
     await test_read_swallows_errors()
     await test_search_delegates_to_kb()
+    await test_search_filter_is_a_valid_chroma_where()
     await test_search_swallows_errors()
     await test_list_with_diaries_parallel()
     print("\n[ALL TESTS PASSED]")

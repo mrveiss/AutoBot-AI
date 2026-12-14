@@ -4,7 +4,8 @@
 # Author: mrveiss
 """The default live turn through the REAL chat graph with a scripted model (#20843).
 
-Only the model pass (``_run_continuation_loop_iteration``) and the manager's I/O seams are scripted, on
+Only the model pass (the plan-only seam, which is the one path chat takes since #23111) and the manager's I/O seams
+are scripted, on
 ``MemorySaver``; the graph, its routing, the loop detector, the graph state read-back, the checkpoint cleanup and
 the failure classifier are real. Each scenario asserts the detector the chat workflow owns fired, so a classifier
 that drifted into a parallel re-implementation would not satisfy them.
@@ -97,7 +98,7 @@ async def _boom(self, *args, **kwargs):
     yield  # pragma: no cover - makes this an async generator like the real one
 
 
-async def _drive(script, workspace_root, graph_raises=False, gate_on=False):
+async def _drive(script, workspace_root, graph_raises=False):
     """Run the default turn runner with *script* as the model; returns (record, contexts, deleted_threads)."""
     contexts: list = []
     deleted: list = []
@@ -105,14 +106,21 @@ async def _drive(script, workspace_root, graph_raises=False, gate_on=False):
     saver = MemorySaver()
     graph_module._compiled_graph = None
 
-    async def passes(self, http, prompt, iteration, ctx):
-        async for item in script(iteration, ctx):
-            yield item
-
     async def plan_passes(self, http, prompt, iteration, ctx):
-        """The plan-only seam (the shipping default): the same script, its final pair as (text, no calls, stop)."""
+        """The plan-only seam: the script's final pair is (text, the calls it recorded, stop); nothing dispatches."""
+        before = len(ctx.execution_history)
         async for item in script(iteration, ctx):
-            yield (item[0], [], False) if isinstance(item, tuple) else item
+            if not isinstance(item, tuple):
+                yield item
+                continue
+            made = ctx.execution_history[before:]
+            del ctx.execution_history[before:]
+            yield (item[0], [{"name": e["tool"], "params": {"command": e.get("command", "")}} for e in made], False)
+
+    async def dispatched(manager, exec_ctx, state, tool_calls, iteration, messages, stream_cb):
+        """The calls the script made, as the results the real dispatcher would have returned."""
+        done = [{"tool": c["name"], "status": "success", "command": c["params"]["command"]} for c in tool_calls]
+        return [*state.get("execution_history", []), *done], False
 
     real_delete = graph_module.delete_thread_checkpoints
 
@@ -125,11 +133,11 @@ async def _drive(script, workspace_root, graph_raises=False, gate_on=False):
     try:
         with (
             patch.object(graph_module, "get_redis_checkpointer", AsyncMock(return_value=saver)),
-            patch.object(ChatWorkflowManager, "_run_continuation_loop_iteration", passes),
             patch.object(ChatWorkflowManager, "_run_llm_iteration_plan_only", plan_passes),
             patch("autobot_shared.http_client.get_http_client", lambda: None),
-            # The inline seam is scripted by default; gate_on drives the plan-only path the shipping default takes.
-            patch("chat_workflow.session_role.CHAT_APPROVAL_GATE_ENABLED", gate_on),
+            patch("chat_workflow.session_role.CHAT_APPROVAL_GATE_ENABLED", True),  # the shipping default overlay
+            patch.object(graph_module, "_tool_call_needs_approval", AsyncMock(return_value=False)),
+            patch.object(graph_module, "dispatch_approved_calls", dispatched),
             patch("chat_workflow.graph.attachment_prompt", AsyncMock(return_value="p")),
             patch("chat_workflow.get_chat_workflow_manager", lambda: manager),
             patch("chat_workflow.graph.delete_thread_checkpoints", spy_delete),
@@ -153,20 +161,9 @@ async def test_a_clean_answer_has_no_category_and_the_turn_is_pinned_bounded_and
     (ctx,) = contexts
     assert ctx["model"] == "pinned-model" and ctx["agent_id"] == live.READ_ONLY_AGENT_ID  # chat's own selector
     assert ctx["requires_approval_before"], "every approval category is gated"
+    assert len(deleted) == 1
     (thread,) = deleted
     assert thread.startswith("eval-g-") and not [c async for c in saver.alist({"configurable": {"thread_id": thread}})]
-
-
-async def test_a_clean_answer_through_the_shipping_plan_only_path(tmp_path):
-    """Gate ON (the default): generate_response -> _generate_response_planned -> persist, no inline pass."""
-
-    async def script(iteration, ctx):
-        yield {"type": "response", "content": "a grounded answer", "metadata": {}}
-        yield ("a grounded answer", False)
-
-    record, contexts, deleted, saver = await _drive(script, tmp_path, gate_on=True)
-    assert record.final_text == "a grounded answer" and record.final_status == "completed"
-    assert classify_failures(record) == [] and len(deleted) == 1
 
 
 async def test_a_repeated_tool_call_trips_the_real_loop_detector(tmp_path):

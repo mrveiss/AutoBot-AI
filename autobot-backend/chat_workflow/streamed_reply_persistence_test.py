@@ -11,7 +11,7 @@ on the workflow's ``_persist_workflow_messages``.
 
 Every LLM chunk that workflow emits is stamped ``metadata.streaming = True`` by
 ``StreamingMessage.to_workflow_message`` and is therefore dropped by both
-accumulators (``graph._run_llm_iteration`` and
+accumulators (``graph._run_llm_iteration_plan`` and
 ``ChatWorkflowManager._collect_llm_iteration_response``), whose comments state the
 complete reply "is persisted in _persist_workflow_messages". It was not: the
 ``llm_response`` argument was accepted and ignored, so a plain conversational turn
@@ -92,7 +92,7 @@ class TestStreamingDropsEveryChunk:
 
     @pytest.mark.asyncio
     async def test_graph_iteration_accumulates_nothing_from_a_streamed_reply(self, monkeypatch):
-        """``graph._run_llm_iteration`` returns an EMPTY message list for a streamed turn."""
+        """``graph._run_llm_iteration_plan`` returns an EMPTY message list for a streamed turn."""
         from chat_workflow import graph as graph_mod
 
         monkeypatch.setattr("autobot_shared.http_client.get_http_client", lambda: object())
@@ -100,18 +100,20 @@ class TestStreamingDropsEveryChunk:
         streaming_msg = StreamingMessage(type="response")
 
         class _FakeManager:
-            async def _run_continuation_loop_iteration(self, _client, _prompt, _iteration, _ctx):
+            async def _run_llm_iteration_plan_only(self, _client, _prompt, _iteration, _ctx):
                 for chunk in ("Hello! ", "I'm AutoBot. ", "How can I help you today?"):
                     streaming_msg.stream(chunk)
                     yield streaming_msg.to_workflow_message()
-                yield (REPLY, False)
+                yield (REPLY, [], False)
 
         ctx = _turn_ctx()
-        messages, llm_response, should_continue = await graph_mod._run_llm_iteration(_FakeManager(), ctx, 1, [], None)
+        messages, llm_response, tool_calls, should_stop = await graph_mod._run_llm_iteration_plan(
+            _FakeManager(), ctx, 1, [], None
+        )
 
         assert messages == []  # every chunk dropped — nothing left to persist
         assert llm_response == REPLY  # the complete reply IS known here
-        assert should_continue is False
+        assert tool_calls == [] and should_stop is False
 
 
 class TestStreamedReplyIsReadableAfterReload:
@@ -138,13 +140,13 @@ class TestStreamedReplyIsReadableAfterReload:
         streaming_msg = StreamingMessage(type="response")
 
         class _FakeManager:
-            async def _run_continuation_loop_iteration(self, _client, _prompt, _iteration, _ctx):
+            async def _run_llm_iteration_plan_only(self, _client, _prompt, _iteration, _ctx):
                 for chunk in ("Hello! ", "I'm AutoBot. ", "How can I help you today?"):
                     streaming_msg.stream(chunk)
                     yield streaming_msg.to_workflow_message()
-                yield (REPLY, False)
+                yield (REPLY, [], False)
 
-        messages, llm_response, _ = await graph_mod._run_llm_iteration(_FakeManager(), _turn_ctx(), 1, [], None)
+        messages, llm_response, *_ = await graph_mod._run_llm_iteration_plan(_FakeManager(), _turn_ctx(), 1, [], None)
         wf_messages = [
             WorkflowMessage(
                 type=m.get("type", "response"), content=m.get("content", ""), metadata=m.get("metadata") or {}
@@ -214,7 +216,7 @@ class TestStreamedReplyIsReadableAfterReload:
 
     @pytest.mark.asyncio
     async def test_graph_path_tags_and_dedupes_via_process_tool_results(self, store, monkeypatch):
-        """Review F4: drives the REAL _process_tool_results -> graph._run_llm_iteration
+        """Review F4: drives the REAL _process_tool_results -> the inline accumulation
         -> _persist_workflow_messages — not a hand-tagged ``SimpleNamespace`` fixture.
 
         Only the innermost LLM-call (``_process_single_llm_iteration``) and
@@ -256,7 +258,12 @@ class TestStreamedReplyIsReadableAfterReload:
             initial_prompt="What is the uptime?",
         )
 
-        messages, llm_response, should_continue = await graph_mod._run_llm_iteration(manager, ctx, 1, [], None)
+        messages, llm_response, should_continue = [], None, False
+        async for item in manager._run_continuation_loop_iteration(None, "p", 1, ctx):  # the inline accumulator
+            if isinstance(item, tuple) and len(item) == 2:
+                llm_response, should_continue = item
+            else:
+                messages.append(item.to_dict() if hasattr(item, "to_dict") else item)
         assert should_continue is False
 
         wf_messages = graph_mod._build_workflow_messages_from_state({"workflow_messages": messages})

@@ -15,6 +15,10 @@
 # green, so merge stays blocked, and not red, so nobody root-causes a failure that never
 # happened. If the cancel does not take effect, the step fails, so the gate still fails closed.
 #
+# ONLY a parked or superseded run is cancelled (#17764, #22910). A run in which any job FAILED is not parked: a failing job
+# never cancels the run, so its siblings keep going and every failure of the run is collected (owner rule for stacks).
+# The step then names the failed job(s) once and the gate reads its own verdict ("upstream failed: ...").
+#
 # Usage (the job needs `permissions: actions: write` and `checks: read` (job timeout annotations), plus a
 # sparse checkout of .github/actions and scripts/lib, which holds the shared retry):
 #   - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -38,6 +42,8 @@ inputs:
 runs:
   using: composite
   steps:
+    # #22975: the self-hosted runners have no gh; a no-op on hosted
+    - uses: ./.github/actions/setup-gh
     - name: Cancel this run if an upstream was cancelled
       shell: bash
       env:
@@ -73,6 +79,13 @@ runs:
         if [ -n "${timed_out// /}" ]; then
           echo "::error::upstream job(s) timed out, which is a failure, not a parked run: ${timed_out//$'\n'/, } (#17764)"
           exit 1
+        fi
+        # A real failure in the run means the run is not parked or superseded: the cancelled job is a casualty (a lost
+        # runner, a cancelled sibling) and force-cancelling would stop the sibling jobs and mask the root cause.
+        failed=$(jq -r '.jobs[] | select(.conclusion == "failure") | .name' <<<"$jobs_json" | sort -u | paste -sd, -)
+        if [ -n "$failed" ]; then
+          echo "::notice::upstream failed: ${failed}. The run is not cancelled, so every other job finishes and every failure is reported; this gate reads its verdict as usual (#22910)."
+          exit 0
         fi
         echo "::notice::An upstream job was cancelled (the run was parked or superseded), so this gate has no verdict. Cancelling the run: the gate ends cancelled, not failed, and still blocks merge until a real run exists (#17764)."
         retry_gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/force-cancel" >/dev/null

@@ -94,6 +94,13 @@ DISTINCT_CONCEPTS: dict[str, str] = {
         "Job queue: uses ZADD/ZCARD/ZREMRANGEBYSCORE for pending/running/completed job sets and retention "
         "trimming. No request is admitted or refused against a limit."
     ),
+    "autobot-backend/api/code_intelligence_analysis_store.py": (
+        "Analysis-history index: a ZSET of analysis ids that bounds the NUMBER of stored analysis records "
+        "(size cap ANALYSIS_MAX_RECORDS, trimmed with ZCARD/ZREMRANGEBYRANK) and their AGE (retention TTL "
+        "ANALYSIS_RETENTION_SECONDS, expired with ZREMRANGEBYSCORE), both in Lua. RateLimiter does not fit: "
+        "nothing is admitted or refused per unit time, no caller is throttled or delayed, and the trim only "
+        "evicts the oldest history entries after a save. Retention, not a request-rate window."
+    ),
 }
 
 

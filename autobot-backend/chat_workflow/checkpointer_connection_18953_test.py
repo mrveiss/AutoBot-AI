@@ -35,6 +35,11 @@ def _config(tls: bool) -> AutoBotConfig:
         return AutoBotConfig(_env_file=None)  # type: ignore[call-arg]
 
 
+@pytest.fixture(autouse=True)
+def _default_redis_port(default_redis_port):
+    """#22975: the config is built under a clean env; the resolver behind the URLs must see the same port."""
+
+
 @pytest.fixture
 def plain(monkeypatch):
     cfg = _config(tls=False)

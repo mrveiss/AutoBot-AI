@@ -1,0 +1,161 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Per-day / per-month request quotas and slot acquisition for the threat-intel providers (#22614).
+
+The per-minute window lives in ``autobot_shared.rate_limiter``. This module adds the
+VirusTotal public-API daily and monthly quotas, so an exhausted quota is a clear
+``quota_exhausted`` result and never a blocked wait or an outbound call. It also resolves
+provider keys on every read, so a key saved on ``/secrets`` applies without a restart.
+"""
+
+import time
+from typing import Any, Dict
+
+from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.ssot_config import config as _ssot
+from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
+
+logger = get_logger(__name__)
+
+VIRUSTOTAL = "virustotal"
+RATE_WINDOW_SECONDS = 60
+_DAY_SECONDS = 86400
+_MONTH_SECONDS = 31 * _DAY_SECONDS
+
+#: VirusTotal public-API request quotas (env AUTOBOT_VIRUSTOTAL_DAILY_QUOTA / _MONTHLY_QUOTA).
+VIRUSTOTAL_DAILY_QUOTA = env_int_clamped("AUTOBOT_VIRUSTOTAL_DAILY_QUOTA", 500, min_v=1)
+VIRUSTOTAL_MONTHLY_QUOTA = env_int_clamped("AUTOBOT_VIRUSTOTAL_MONTHLY_QUOTA", 15500, min_v=1)
+
+_QUOTAS: Dict[str, Dict[str, int]] = {VIRUSTOTAL: {"day": VIRUSTOTAL_DAILY_QUOTA, "month": VIRUSTOTAL_MONTHLY_QUOTA}}
+_PERIOD_SECONDS = {"day": _DAY_SECONDS, "month": _MONTH_SECONDS}
+_PERIOD_FORMAT = {"day": "%Y%m%d", "month": "%Y%m"}
+_PERIOD_LABEL = {"day": "daily", "month": "monthly"}
+
+
+class LazyProviderKey:
+    """Descriptor: an explicit key if given, else the vault-first key resolved on every read."""
+
+    def __init__(self, env_var: str, config_attr: str) -> None:
+        self._env_var = env_var
+        self._config_attr = config_attr
+
+    def __get__(self, obj: Any, owner: Any = None) -> Any:
+        if obj is None:
+            return self
+        if explicit := obj.__dict__.get("_explicit_key"):
+            return explicit
+        try:
+            return resolve_provider_key(self._env_var, getattr(_ssot, self._config_attr))
+        except VaultKeyUnavailableError as exc:  # #22614: an unreadable vault is "no key", not a 500
+            logger.error("threat-intel: %s key unavailable from the vault (%s); provider disabled", self._env_var, exc)
+            return ""
+
+    def __set__(self, obj: Any, value: str | None) -> None:
+        obj.__dict__["_explicit_key"] = value
+
+
+def _counter_key(provider: str, period: str) -> str:
+    return f"threat_intel:quota:{provider}:{period}:{time.strftime(_PERIOD_FORMAT[period], time.gmtime())}"
+
+
+def _blocked(error: str, reason: str) -> Dict[str, Any]:
+    return {"success": False, "error": error, "score": None, "limit_reason": reason}
+
+
+async def _consume(
+    redis: Any, provider: str, only: frozenset[str] | None = None, spent_keys: Dict[str, str] | None = None
+) -> str | None:
+    """Spend one request from every period (or just *only*); return the exhausted period (refunding) or None.
+
+    ``spent_keys``, when given, receives the counter key actually incremented for each period.
+    """
+    spent = []
+    for period, limit in _QUOTAS[provider].items():
+        if only is not None and period not in only:
+            continue
+        key = _counter_key(provider, period)
+        used = await redis.incr(key)
+        await redis.expire(key, _PERIOD_SECONDS[period] * 2)
+        spent.append(key)
+        if spent_keys is not None:
+            spent_keys[period] = key
+        if used > limit:
+            for refund in spent:
+                await redis.decr(refund)
+            return period
+    return None
+
+
+async def consume_quota(
+    provider: str, only: frozenset[str] | None = None, spent_keys: Dict[str, str] | None = None
+) -> str | None:
+    """Spend one request from each period (or just *only*); return the exhausted period or None (fail-open)."""
+    if provider not in _QUOTAS:
+        return None
+    try:
+        redis = await get_async_redis_client(database="main")
+        if redis is None:
+            logger.warning("threat-intel quota: Redis unavailable, %s quota not enforced", provider)
+            return None
+        return await _consume(redis, provider, only, spent_keys)
+    except Exception as exc:
+        logger.warning("threat-intel quota: %s check failed (%s), not enforced", provider, type(exc).__name__)
+        return None
+
+
+def _exhausted(provider: str, period: str) -> Dict[str, Any]:
+    logger.warning("threat-intel: %s %s quota exhausted; not calling out", provider, period)
+    return _blocked(f"{provider} {_PERIOD_LABEL[period]} quota exhausted", "quota_exhausted")
+
+
+def _period_stamp(provider: str) -> Dict[str, str]:
+    """The counter key of each period now in force: a key changes when a UTC day or month rolls over."""
+    return {period: _counter_key(provider, period) for period in _QUOTAS.get(provider, {})}
+
+
+async def acquire_provider_slot(limiter: Any, rl_key: str, provider: str, per_minute: int) -> Dict[str, Any] | None:
+    """Spend a quota unit, then take a per-minute slot; None when granted, else the error result to return.
+
+    A non-positive minute limit is refused before any quota is spent, so refusals never drain it. The quota is
+    checked before the wait, so an exhausted quota never burns a per-minute slot (#22614). The wait can cross
+    UTC midnight: the request is then sent in a period it holds no unit for, so a unit is spent again there,
+    in only the periods that rolled over.
+    """
+    if per_minute < 1:
+        logger.error("threat-intel: %s rate limit %s is not positive; refusing to call out", provider, per_minute)
+        return _blocked(f"{provider} rate limit is misconfigured (must be greater than 0)", "rate_limit_misconfigured")
+    spent: Dict[str, str] = {}  # the counter keys the first reservation really incremented
+    if period := await consume_quota(provider, spent_keys=spent):
+        return _exhausted(provider, period)
+    await limiter.acquire_window(rl_key, max_requests=per_minute, window_seconds=RATE_WINDOW_SECONDS, wait=True)
+    now = _period_stamp(provider)
+    changed = frozenset(period for period, key in spent.items() if now.get(period) != key)
+    if changed and (period := await consume_quota(provider, changed)):
+        return _exhausted(provider, period)
+    return None
+
+
+async def _read_used(provider: str, period: str) -> int | None:
+    """Requests spent in the current *period*; None when the counter cannot be read (never a silent 0)."""
+    try:
+        redis = await get_async_redis_client(database="main")
+        return int(await redis.get(_counter_key(provider, period)) or 0) if redis else None
+    except Exception as exc:
+        logger.warning("threat-intel quota: status read failed (%s)", type(exc).__name__)
+        return None
+
+
+async def quota_status(provider: str) -> Dict[str, Any] | None:
+    """Used / limit / exhausted per period for the status endpoint (None when the provider has no quota)."""
+    if provider not in _QUOTAS:
+        return None
+    out: Dict[str, Any] = {}
+    for period, limit in _QUOTAS[provider].items():
+        used = await _read_used(provider, period)
+        out[period] = {"limit": limit, "used": used, "exhausted": used is not None and used >= limit}
+    out["exhausted"] = any(p["exhausted"] for p in out.values())
+    return out

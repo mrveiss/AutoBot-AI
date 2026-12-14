@@ -13,6 +13,7 @@ import ast
 from pathlib import Path
 from typing import List
 
+from autobot_shared.code_graph import module_path_from_file
 from autobot_shared.logging_manager import get_logger
 from utils.file_categorization import SKIP_DIRS
 
@@ -228,14 +229,16 @@ class ComponentDiscovery:
     def _analyze_module_component(self, file_path: str, tree: ast.AST, content: str) -> ArchitecturalComponent | None:
         """Analyze a module as an architectural component."""
         try:
-            module_name = Path(file_path).stem
-            dependencies = self._deps.extract_module_dependencies(tree)
+            module_path = module_path_from_file(file_path)
+            module_name = Path(file_path).stem  # display name stays the stem: reports and caches carry it
+            dependencies = self._deps.extract_module_dependencies(tree, module_path)
             interfaces = self._deps.extract_public_interfaces(tree)
 
             return ArchitecturalComponent(
                 file_path=file_path,
                 component_type="module",
                 name=module_name,
+                module_path=module_path.removesuffix(".__init__"),  # dotted graph key (#17583)
                 line_number=1,
                 dependencies=list(set(dependencies)),
                 interfaces=interfaces,

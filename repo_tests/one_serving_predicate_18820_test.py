@@ -32,16 +32,14 @@ from __future__ import annotations
 
 import ast
 import functools
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
+from repo_tests._ratchet_base import base_text
 from repo_tests._reach import declare
 from repo_tests.one_serving_predicate_baseline_18820 import ALLOWLIST, FROZEN_TOTAL
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -279,10 +277,9 @@ def test_the_allowlist_only_shrinks_and_every_entry_has_a_reason() -> None:
 
 
 BASELINE_PATH = "repo_tests/one_serving_predicate_baseline_18820.py"
-_MAIN_REF = "origin/main"
 
 
-def _main_frozen(source: str) -> tuple[int, int]:
+def _frozen(source: str) -> tuple[int, int]:
     """`(len(ALLOWLIST), FROZEN_TOTAL)` as written in a baseline file's source."""
     sizes: dict[str, int] = {}
     for node in parse_cache.parse(source).body:
@@ -300,85 +297,30 @@ def _main_frozen(source: str) -> tuple[int, int]:
     return sizes["ALLOWLIST"], sizes["FROZEN_TOTAL"]
 
 
-def _git_on_main(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-        ["git", *args],
-        cwd=repo_root(),
-        capture_output=True,
-        text=True,
-        check=False,
-        env=scrubbed_git_env(),
-    )
+def _baseline_at_base() -> str | None:
+    """The baseline's source at the ratchet base (#19283), or None when the base predates the baseline.
 
-
-def _main_ref_resolves() -> bool:
-    """Whether `origin/main` exists in this clone at all (a shallow CI checkout may not fetch it)."""
-    return _git_on_main("rev-parse", "--verify", "--quiet", f"{_MAIN_REF}^{{commit}}").returncode == 0
-
-
-def _baseline_on_main() -> str | None:
-    """The baseline's source on `origin/main`, or None when `git show` cannot produce it."""
-    result = _git_on_main("show", f"{_MAIN_REF}:{BASELINE_PATH}")
-    return result.stdout if result.returncode == 0 else None
-
-
-def _main_baseline_outcome(ref_resolves: bool, source: str | None, in_ci: bool) -> tuple[str, str]:
-    """`(action, message)` for the <=-main check: action is `run`, `skip` or `fail`.
-
-    CI's test shards check out the merge commit alone (shallow), so no CI job can see main: a
-    missing ref under CI skips with that reason, and the check is enforced where main IS present --
-    pre-push, which runs the baseline's co-located test whenever the baseline changes. Ref present
-    and file absent means this PR introduces the baseline: skip. Locally a missing ref skips too.
+    The base is what every down-only ratchet here reads (``_ratchet_base.base_commit``): in CI the validated
+    merge base ci.yml fetches into every python shard, locally the merge base with origin/main. It replaces the
+    old ``origin/main`` read, which shallow shards never had, so the check skipped in CI and was enforced only by a
+    pre-push run that a push may skip (#22946, owner 2026-12-13). An unreadable base raises ``BaseUnavailable``:
+    a guard that cannot see its base has proved nothing.
     """
-    if source is not None:
-        return "run", ""
-    if not ref_resolves:
-        if in_ci:
-            return "skip", (
-                f"CI shards are shallow and never fetch {_MAIN_REF}; the <=-main check on {BASELINE_PATH} "
-                "is enforced at pre-push by its co-located test"
-            )
-        return "skip", f"{_MAIN_REF} is not fetched in this clone; the <=-main check cannot run locally"
-    return "skip", f"{BASELINE_PATH} is not on {_MAIN_REF} yet (this PR introduces it)"
+    return base_text(repo_root(), BASELINE_PATH)
 
 
 def test_one_pr_cannot_raise_both_the_frozen_total_and_the_list() -> None:
-    """`FROZEN_TOTAL` and `ALLOWLIST` live in one file, so a PR can grow both together; main's copy cannot move."""
-    on_main = _baseline_on_main()
-    action, message = _main_baseline_outcome(
-        _main_ref_resolves() if on_main is None else True, on_main, bool(os.environ.get("CI"))
-    )
-    if action == "fail":
-        pytest.fail(message)
-    if action == "skip":
-        pytest.skip(message)
-    main_entries, main_total = _main_frozen(on_main)
-    assert len(ALLOWLIST) <= main_entries, f"{len(ALLOWLIST)} entries; {_MAIN_REF} has {main_entries}"
-    assert FROZEN_TOTAL <= main_total, f"FROZEN_TOTAL {FROZEN_TOTAL}; {_MAIN_REF} has {main_total}"
+    """`FROZEN_TOTAL` and `ALLOWLIST` live in one file, so a PR can grow both together; the base's copy cannot move."""
+    at_base = _baseline_at_base()
+    if at_base is None:
+        return  # the change introduces the baseline: there is no earlier copy to exceed
+    base_entries, base_total = _frozen(at_base)
+    assert len(ALLOWLIST) <= base_entries, f"{len(ALLOWLIST)} entries; the base has {base_entries}"
+    assert FROZEN_TOTAL <= base_total, f"FROZEN_TOTAL {FROZEN_TOTAL}; the base has {base_total}"
 
 
-def test_a_missing_main_ref_under_ci_skips_and_names_where_it_is_enforced() -> None:
-    action, message = _main_baseline_outcome(False, None, in_ci=True)
-    assert action == "skip" and "enforced at pre-push" in message
-
-
-def test_a_present_ref_without_the_baseline_skips_even_under_ci() -> None:
-    """Pre-merge: the PR introduces the baseline, so main legitimately lacks it."""
-    action, message = _main_baseline_outcome(True, None, in_ci=True)
-    assert action == "skip" and "introduces it" in message
-
-
-def test_a_missing_main_ref_locally_skips_with_a_reason() -> None:
-    action, message = _main_baseline_outcome(False, None, in_ci=False)
-    assert action == "skip" and message
-
-
-def test_a_baseline_on_main_runs_the_check() -> None:
-    assert _main_baseline_outcome(True, "ALLOWLIST = {}", in_ci=True)[0] == "run"
-
-
-def test_the_main_baseline_reader_reads_both_sizes() -> None:
-    """Control for the skip above: the parser finds the numbers in a file shaped like the real one."""
+def test_the_base_baseline_reader_reads_both_sizes() -> None:
+    """Control for the base check above: the parser finds the numbers in a file shaped like the real one."""
     source = 'ALLOWLIST: dict[str, str] = {\n    "a::b::c::d": "x",\n    "e::f::g::h": "y",\n}\n\nFROZEN_TOTAL = 2\n'
-    assert _main_frozen(source) == (2, 2)
-    assert _main_frozen(Path(repo_root() / BASELINE_PATH).read_text(encoding="utf-8")) == (len(ALLOWLIST), FROZEN_TOTAL)
+    assert _frozen(source) == (2, 2)
+    assert _frozen(Path(repo_root() / BASELINE_PATH).read_text(encoding="utf-8")) == (len(ALLOWLIST), FROZEN_TOTAL)
