@@ -242,33 +242,53 @@ jobs:
             (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') &&
             ((steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.author == github.repository_owner) ||
             (steps.pr.outputs.is-stack == 'true' && inputs.ours == 'true')) }}
-          # #23081: shards 1..HEAVY_RUNNER_CAPACITY of a trusted run use the pool, the rest overflow to hosted
-          # runners in parallel. Unset or non-numeric = every shard on the pool. SHARD_COUNT is held equal to
-          # python-shard's `shard:` list (the shard count) by ci_shard_overflow_23081_test.py.
+          # #23081, owner 2026-12-15: three tiers on a trusted run. Shards 1..HEAVY_RUNNER_KALI_SHARDS go to the kali
+          # runners on the second host (labels autobot-heavy + autobot-kali), the next shards up to
+          # HEAVY_RUNNER_CAPACITY to the shared-host pool, and the rest overflow to hosted runners in parallel.
+          # Recommended: KALI 2, CAPACITY 4 = 2 kali, 2 shared-host and 4 hosted shards. Unset or non-numeric
+          # CAPACITY = every shard on the pools; unset or non-numeric KALI = 0. KALI is clamped to the effective
+          # pool size (CAPACITY, itself at most SHARD_COUNT), so kali shards are never more than the pooled ones.
+          # An untrusted run is all hosted. SHARD_COUNT is held equal to python-shard's `shard:` list (the shard
+          # count) by ci_shard_overflow_23081_test.py.
           POOL_SHARDS: ${{ vars.HEAVY_RUNNER_CAPACITY }}
+          KALI_SHARDS: ${{ vars.HEAVY_RUNNER_KALI_SHARDS }}
           SHARD_COUNT: '8'
         run: |
           pool="${POOL_SHARDS}"
           case "${pool}" in ''|*[!0-9]*) pool="${SHARD_COUNT}" ;; esac
+          [ "${pool}" -le "${SHARD_COUNT}" ] || pool="${SHARD_COUNT}"
+          kali="${KALI_SHARDS}"
+          case "${kali}" in ''|*[!0-9]*) kali=0 ;; esac
+          [ "${kali}" -le "${pool}" ] || kali="${pool}"
+          kali_route="\"runner\":[\"self-hosted\",\"autobot-kali\"],\"pool\":true"
           pooled_route="\"runner\":[\"self-hosted\",\"autobot-heavy\"],\"pool\":true"
           hosted_route="\"runner\":\"ubuntu-latest\",\"pool\":false"
           routes=""
-          pooled=""
-          hosted=""
+          seen_kali=""
+          seen_pooled=""
+          seen_hosted=""
           for shard in $(seq 1 "${SHARD_COUNT}"); do
-            if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
+            if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${kali}" ]; then
+              route="${kali_route}"
+              seen_kali="{${kali_route}}"
+            elif [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
               route="${pooled_route}"
-              pooled="{${pooled_route}}"
+              seen_pooled="{${pooled_route}}"
             else
               route="${hosted_route}"
-              hosted="{${hosted_route}}"
+              seen_hosted="{${hosted_route}}"
             fi
             routes="${routes:+${routes},}{\"shard\":${shard},${route}}"
           done
           echo "shard_routes=[${routes}]" >> "$GITHUB_OUTPUT"
-          # One provision-packages per runner kind the shards use: the pool one warms the host venv cache, the
-          # hosted one fetches the .debs a hosted shard installs offline (#18102).
-          provision="${pooled}${pooled:+${hosted:+,}}${hosted}"
+          # One provision-packages per DISTINCT runner kind the shards use: each pool kind warms its own host's venv
+          # cache (the shared host and the kali host do not share one), the hosted one fetches the .debs a hosted
+          # shard installs offline (#18102). Each kind is recorded once in its own variable, so no ordering or
+          # pattern matching is involved in the dedupe.
+          provision=""
+          for kind in "${seen_pooled}" "${seen_kali}" "${seen_hosted}"; do
+            [ -z "${kind}" ] || provision="${provision:+${provision},}${kind}"
+          done
           echo "provision_routes=[${provision}]" >> "$GITHUB_OUTPUT"
           if [ "${HEAVY}" = "true" ]; then
             echo 'runner=["self-hosted","autobot-heavy"]' >> "$GITHUB_OUTPUT"
@@ -572,7 +592,9 @@ jobs:
   # #18102: fetch the CI system packages ONCE per run, not once per shard (a slow mirror reddened random shards).
   # This job runs the setup action UNCHANGED, not a second copy of its apt retry logic, and warms the venv cache.
   provision-packages:
-    name: provision-packages${{ matrix.pool && ' (pool)' || '' }}
+    name: >-
+      provision-packages${{ matrix.pool &&
+      (contains(toJSON(matrix.runner), 'autobot-kali') && ' (kali)' || ' (pool)') || '' }}
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true' }}
     # #22912 / #23081: one entry per runner kind the shards route to. On the self-hosted host it builds the host
