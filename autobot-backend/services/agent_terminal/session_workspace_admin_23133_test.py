@@ -265,3 +265,26 @@ async def test_a_take_on_another_company_starting_while_the_release_waits_is_wai
 
     assert leasing.released.await_args.kwargs == {"company_id": ADMIN_WORKSPACE_COMPANY}
     assert not session_workspace._holders
+
+
+@pytest.mark.asyncio
+async def test_a_holder_taken_again_after_its_unscoped_release_failed_is_not_stripped_by_the_retry(
+    leasing, monkeypatch
+):
+    monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
+    owner, key = "chat:conv-1", (uuid.UUID(COMPANY), "chat:conv-1")
+    leasing.released.side_effect = RuntimeError("database is down")
+    await session_workspace.release_workspace_hold(owner, "agent:s-1")
+    assert session_workspace._pending_unscoped == {owner: {"agent:s-1"}}
+
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+
+    assert not session_workspace._pending_unscoped and owner not in session_workspace._unscoped_retries
+    session_workspace._pending_unscoped[owner] = {"agent:s-1"}  # the retry already had it queued: it must still skip it
+    await session_workspace._retry_unscoped(owner)
+    leasing.taken.reset_mock()
+    await asyncio.sleep(0.1)
+
+    assert leasing.released.await_count == 1, "only the first, failed attempt: the retry never released the live hold"
+    assert "agent:s-1" in session_workspace._holders[key] and not session_workspace._heartbeats[key].done()
+    assert any(call.kwargs["renew_only"] for call in leasing.taken.await_args_list), "its beat keeps renewing"

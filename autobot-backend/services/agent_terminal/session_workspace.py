@@ -18,6 +18,7 @@ means nowhere to run: the command is refused with a reason, never started in the
 import asyncio
 import uuid
 import weakref
+from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any, Optional
 
@@ -247,6 +248,19 @@ async def _prepared_directory(key: WorkspaceKey, root: Path, holder: str) -> str
         raise
 
 
+def _unqueue_unscoped(owner: str, holder: str) -> None:
+    """*holder* is taken again here: an unscoped release queued for it must not strip the live hold."""
+    pending = _pending_unscoped.get(owner)
+    if pending is None:
+        return
+    pending.discard(holder)
+    if not pending:
+        _pending_unscoped.pop(owner, None)
+        task = _unscoped_retries.pop(owner, None)
+        if task:
+            task.cancel()
+
+
 async def _leased_directory(company: uuid.UUID, owner: str, holder: str) -> str:
     root = _workspaces_root()
     key: WorkspaceKey = (company, owner)
@@ -254,6 +268,7 @@ async def _leased_directory(company: uuid.UUID, owner: str, holder: str) -> str:
         directory = await _prepared_directory(key, root, holder)
         _holders.setdefault(key, set()).add(holder)
         _pending_release.get(key, set()).discard(holder)  # taken again: active, no longer a release to retry
+        _unqueue_unscoped(key[1], holder)
     beat = _heartbeats.get(key)
     if beat is None or beat.done():
         _heartbeats[key] = asyncio.create_task(_beat(key, root))
@@ -377,12 +392,22 @@ async def _retry_unscoped(owner: str) -> None:
         await asyncio.sleep(min(RELEASE_RETRY_INTERVAL_S, HEARTBEAT_INTERVAL_S))
         for holder in list(_pending_unscoped.get(owner, ())):
             try:
-                await _release_in_db((None, owner), holder)
-                _pending_unscoped.get(owner, set()).discard(holder)
+                await _retry_unscoped_one(owner, holder)
             except Exception:
                 logger.exception("Could not release %s of the workspace %s; the next retry follows", holder, owner)
         if not _pending_unscoped.get(owner):
             _pending_unscoped.pop(owner, None)
+
+
+async def _retry_unscoped_one(owner: str, holder: str) -> None:
+    """One unscoped retry, with every take of *owner* held off; a holder taken again here is active, never released."""
+    await _wait_out_takes(owner)
+    async with AsyncExitStack() as stack:
+        for key in [key for key in list(_owner_locks) if key[1] == owner]:
+            await stack.enter_async_context(_owner_lock(key))
+        if not any(key[1] == owner and holder in users for key, users in _holders.items()):
+            await _release_in_db((None, owner), holder)
+        _pending_unscoped.get(owner, set()).discard(holder)
 
 
 async def _release_hold(key: WorkspaceKey, holder: str) -> None:
