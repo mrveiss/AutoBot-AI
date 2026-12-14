@@ -100,7 +100,7 @@ def test_the_report_step_runs_after_both_pytest_steps_and_after_a_timeout():
     assert _report_violations(_job()) == []
 
 
-def _pytest_step(name: str, plugin: bool = True) -> dict:
+def _fixture_pytest_step(name: str, plugin: bool = True) -> dict:
     flags = f"-p repo_tests.stable_shard {'-p ' + _PLUGIN if plugin else ''}"
     run = f'export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/{name}"\npython -m pytest x {flags} -q\n'
     return {"name": name, "timeout-minutes": 35, "run": run}
@@ -116,7 +116,7 @@ _REPORT_STEP = {
 def _fixture_job(**changes) -> dict:
     job = {
         "env": {_FAULTHANDLER: 600, _TIMEOUT: 720},
-        "steps": [_pytest_step("backend"), _pytest_step("slm"), dict(_REPORT_STEP)],
+        "steps": [_fixture_pytest_step("backend"), _fixture_pytest_step("slm"), dict(_REPORT_STEP)],
     }
     job.update(changes)
     return job
@@ -131,7 +131,8 @@ def test_valid_wiring_trips_no_detector():
 
 
 def test_a_missing_plugin_flag_trips_the_plugin_detector():
-    job = _fixture_job(steps=[_pytest_step("backend", plugin=False), _pytest_step("slm"), dict(_REPORT_STEP)])
+    steps = [_fixture_pytest_step("backend", plugin=False), _fixture_pytest_step("slm"), dict(_REPORT_STEP)]
+    job = _fixture_job(steps=steps)
     assert [v for v in _plugin_violations(job) if "backend" in v and "-p" in v]
 
 
@@ -147,24 +148,24 @@ def test_a_timeout_over_half_the_step_timeout_trips_the_budget_detector():
 
 
 def test_a_step_that_shadows_the_timeout_trips_the_shadow_detector():
-    steps = [dict(_pytest_step("backend"), env={_TIMEOUT: 5}), _pytest_step("slm"), dict(_REPORT_STEP)]
+    steps = [dict(_fixture_pytest_step("backend"), env={_TIMEOUT: 5}), _fixture_pytest_step("slm"), dict(_REPORT_STEP)]
     assert any("shadows" in v for v in _timeout_violations(_fixture_job(steps=steps)))
 
 
 def test_a_report_step_before_a_pytest_step_trips_the_order_detector():
-    steps = [_pytest_step("backend"), dict(_REPORT_STEP), _pytest_step("slm")]
+    steps = [_fixture_pytest_step("backend"), dict(_REPORT_STEP), _fixture_pytest_step("slm")]
     assert any("before a pytest step" in v for v in _report_violations(_fixture_job(steps=steps)))
 
 
 def test_a_report_step_with_the_wrong_if_trips_the_condition_detector():
     for condition in ("${{ success() }}", None):
         report = {**_REPORT_STEP, "if": condition}
-        job = _fixture_job(steps=[_pytest_step("backend"), _pytest_step("slm"), report])
+        job = _fixture_job(steps=[_fixture_pytest_step("backend"), _fixture_pytest_step("slm"), report])
         assert any("step timeout" in v for v in _report_violations(job)), condition
 
 
 def test_no_report_step_trips_the_presence_detector():
-    job = _fixture_job(steps=[_pytest_step("backend"), _pytest_step("slm")])
+    job = _fixture_job(steps=[_fixture_pytest_step("backend"), _fixture_pytest_step("slm")])
     assert any("exactly one" in v for v in _report_violations(job))
 
 
@@ -228,12 +229,13 @@ def test_a_hung_test_fails_by_name_and_the_others_still_report(tmp_path):
 
 def test_an_over_bound_timeout_leaves_the_plugin_off(tmp_path):
     done = _run_inner(tmp_path, _SLEEPY, {_TIMEOUT: "1e100"})
-    assert "1 passed" in done.stdout, done.stdout + done.stderr
+    assert _outcomes(done) == {"passed": 1}, done.stdout + done.stderr
 
 
 def test_an_over_bound_followup_does_not_break_the_run(tmp_path):
     done = _run_inner(tmp_path, _INNER_HANG, {_TIMEOUT: "1", "PYTEST_TEST_TIMEOUT_FOLLOWUP_S": "1e100"})
-    assert "1 failed" in done.stdout and "OverflowError" not in done.stdout + done.stderr, done.stdout + done.stderr
+    assert _outcomes(done) == {"failed": 1}, done.stdout + done.stderr
+    assert "OverflowError" not in done.stdout + done.stderr, done.stdout + done.stderr
 
 
 def _leftovers(path) -> list[str]:
