@@ -470,7 +470,10 @@ class TTSClient:
             "POST", f"{self.base_url}/tts/clone-voice", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
         ) as resp:
             if resp.status != 200:
-                raise_for_worker_status(resp.status, await _error_body(resp))
+                body = await _error_body(resp)
+                if resp.status == 422 and _is_unsupported_audio(body):  # #18477: same rejection as create_voice
+                    raise TTSReferenceAudioRejected(f"Voice clone rejected the reference audio: {body}")
+                raise_for_worker_status(resp.status, body)
             return await resp.read()
 
     async def list_voices(self) -> list[dict]:
