@@ -235,6 +235,7 @@ async def test_a_lease_that_merely_expired_unreclaimed_is_renewed_in_place_not_r
     db = FakeAsyncSession(results=[FakeResult([expired])])
     acquire = AsyncMock()
     monkeypatch.setattr(svc, "acquire_lease", acquire)
+    monkeypatch.setattr(svc, "live_lease_count", AsyncMock(return_value=0))
 
     assert await _renew(db) is expired
 
@@ -242,6 +243,38 @@ async def test_a_lease_that_merely_expired_unreclaimed_is_renewed_in_place_not_r
     assert expired.holders == ["agent:s-1"]
     acquire.assert_not_awaited()
     assert db.added == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("live, renews", [(svc.CHAT_WORKSPACE_CAP - 1, True), (svc.CHAT_WORKSPACE_CAP, False)])
+async def test_an_expired_renewal_goes_through_pool_admission_and_is_refused_at_the_cap(live, renews, monkeypatch):
+    expired = _lease("chat:a", _path(), holders=["agent:s-1"], expires_at=NOW - timedelta(minutes=1))
+    db = FakeAsyncSession(results=[FakeResult([expired])])
+    lock = AsyncMock()
+    monkeypatch.setattr(svc, "_serialise_pool_admission", lock)
+    monkeypatch.setattr(svc, "live_lease_count", AsyncMock(return_value=live))
+
+    if renews:
+        assert await _renew(db) is expired
+        assert expired.expires_at == NOW + timedelta(seconds=svc.LEASE_TTL_SECONDS)
+    else:
+        with pytest.raises(svc.WorkspaceCapacityExhausted):
+            await _renew(db)
+        assert expired.expires_at < NOW, "a refused renewal leaves the lease expired"
+    lock.assert_awaited_once_with(db, True)
+
+
+@pytest.mark.asyncio
+async def test_a_live_renewal_takes_no_pool_lock_and_no_count(monkeypatch):
+    live = _lease("chat:a", _path(), holders=["agent:s-1"], expires_at=NOW + timedelta(minutes=5))
+    db = FakeAsyncSession(results=[FakeResult([live])])
+    lock, count = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(svc, "_serialise_pool_admission", lock)
+    monkeypatch.setattr(svc, "live_lease_count", count)
+
+    assert await _renew(db) is live
+    lock.assert_not_awaited()
+    count.assert_not_awaited()
 
 
 @pytest.mark.asyncio

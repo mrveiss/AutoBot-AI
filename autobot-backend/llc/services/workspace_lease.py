@@ -202,6 +202,8 @@ async def acquire_session_workspace(
     if renew_only and _closed_elsewhere(held, owner, holder):
         raise WorkspaceHolderReleased(f"{holder} no longer holds the workspace of {owner}")
     if held is not None and held.owner == owner and (held.is_live(moment) or renew_only):
+        if not held.is_live(moment):  # expired -> live takes a slot again: admission applies, as for a new lease
+            await _admit_to_pool(session, owner, moment)
         held.expires_at = moment + timedelta(seconds=LEASE_TTL_SECONDS)
         lease = held
     else:
@@ -254,6 +256,17 @@ async def _serialise_pool_admission(session: AsyncSession, session_pool: bool) -
     await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _POOL_LOCK_KEYS[session_pool]})
 
 
+async def _admit_to_pool(session: AsyncSession, owner: str, moment: datetime) -> None:
+    """Take the owner's pool lock, count its live leases, and refuse (``WorkspaceCapacityExhausted``) at the cap."""
+    in_session_pool = is_session_owner(owner)
+    cap = CHAT_WORKSPACE_CAP if in_session_pool else WORKSPACE_CAP
+    await _serialise_pool_admission(session, in_session_pool)
+    if await live_lease_count(session, now=moment, session_pool=in_session_pool) >= cap:
+        raise WorkspaceCapacityExhausted(
+            f"all {cap} workspace slots are held by live leases; none has expired, so none can be reclaimed"
+        )
+
+
 async def acquire_lease(
     session: AsyncSession,
     *,
@@ -280,13 +293,7 @@ async def acquire_lease(
     if held is not None and held.is_live(moment):
         raise WorkspaceLeaseHeld(f"{path} is leased to {held.owner!r} until {held.expires_at.isoformat()}")
 
-    in_session_pool = is_session_owner(owner)
-    cap = CHAT_WORKSPACE_CAP if in_session_pool else WORKSPACE_CAP
-    await _serialise_pool_admission(session, in_session_pool)
-    if await live_lease_count(session, now=moment, session_pool=in_session_pool) >= cap:
-        raise WorkspaceCapacityExhausted(
-            f"all {cap} workspace slots are held by live leases; none has expired, so none can be reclaimed"
-        )
+    await _admit_to_pool(session, owner, moment)
 
     lease = LLCWorkspaceLease(
         company_id=company_id,
