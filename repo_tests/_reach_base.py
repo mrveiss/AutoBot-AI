@@ -220,6 +220,13 @@ def _prune(root: Path, keep: Path) -> None:
             logger.warning("Reach base cache: could not prune %s: %s", old, exc)
 
 
+def _kill_if_running(proc: subprocess.Popen, expired: threading.Event) -> None:
+    """The archive timer's action: a process that already exited is not a timeout, so it is not flagged."""
+    if proc.poll() is None:
+        expired.set()
+        proc.kill()
+
+
 def _extract(sha: str, into: Path) -> None:
     """Materialise *sha* in *into* from ``git archive``; nothing is registered with git."""
     expired = threading.Event()
@@ -228,7 +235,7 @@ def _extract(sha: str, into: Path) -> None:
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=scrubbed_git_env(),
     ) as proc:  # fmt: skip
         assert proc.stdout is not None
-        timer = threading.Timer(_ARCHIVE_TIMEOUT_S, lambda: (expired.set(), proc.kill()))
+        timer = threading.Timer(_ARCHIVE_TIMEOUT_S, _kill_if_running, (proc, expired))
         timer.start()
         try:
             with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:

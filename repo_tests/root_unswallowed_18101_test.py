@@ -241,7 +241,7 @@ REACH = declare(
     discover=_population,
     what="non-test tracked python",
     roots=_ROOTS,
-    floor=4044,  # pinned: a guard new in its PR cannot be measured at the base (#19676); 4344 live, window 3744..4344, mid-window
+    floor=4044,  # mid-window: population 4344, window (3744, 4344); pinned: new in its PR (#19676)
     growth=600,
 )
 
