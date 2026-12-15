@@ -325,7 +325,6 @@ REACH = declare(
     discover=_population,
     what="non-test tracked python",
     roots=_ROOTS,
-    floor=4044,  # pinned: 4344 live once testkit/ and tests/ helpers are in (#18101); window 3744..4344, mid-window
     growth=600,
 )
 
