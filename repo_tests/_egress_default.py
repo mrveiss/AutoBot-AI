@@ -37,12 +37,13 @@ from __future__ import annotations
 import ast
 import functools
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Iterable, Iterator, NamedTuple
 
 from tools.lint import _parse_cache as parse_cache
 
-__all__ = ["Site", "outbound_sites", "scan_paths"]
+__all__ = ["Site", "outbound_sites", "scan_paths", "scan_sources"]
 
 _VERBS = {"get", "post", "put", "delete", "patch", "head", "request", "stream", "ws_connect"}
 _MANAGER_ONLY = {"tracked_request", "get_json", "post_json"}
@@ -377,18 +378,37 @@ def _outbound_sites_cached(source: str) -> tuple[Site, ...]:
     return outbound_sites(source)
 
 
-def scan_paths(root: Path, relative_paths: Iterable[str]) -> dict[str, tuple[Site, ...]]:
-    """Map each path with outbound calls to them; an unparsable file gets an ``(UNPARSED)`` key."""
-    found: dict[str, tuple[Site, ...]] = {}
+def scan_sources(
+    root: Path,
+    relative_paths: Iterable[str],
+    *,
+    may_match: Callable[[str], bool],
+    sites_of: Callable[[str], tuple],
+) -> dict[str, tuple]:
+    """Map each path whose text yields sites to them; an unparsable file gets an ``(UNPARSED)`` key.
+
+    The one sweep loop of the repo_tests site detectors (outbound calls, raw ``ClientSession``): *may_match* is a
+    speed gate on vocabulary, never a matcher, and *sites_of* raises ``SyntaxError`` for source it cannot parse. A
+    parse failure is reported under ``"<rel> (UNPARSED)"`` with no sites, so it can never read as a clean file.
+    """
+    found: dict[str, tuple] = {}
     for rel in relative_paths:
         text = (root / rel).read_text(encoding="utf-8", errors="replace")
-        if not _QUICK.search(text):
-            continue  # speed gate on vocabulary, not a matcher
+        if not may_match(text):
+            continue
         try:
-            sites = _outbound_sites_cached(text)
+            sites = sites_of(text)
         except SyntaxError:
             found[f"{rel} (UNPARSED)"] = ()
             continue
         if sites:
             found[rel] = sites
     return found
+
+
+def _mentions_outbound_vocabulary(text: str) -> bool:
+    return bool(_QUICK.search(text))
+
+
+#: Map each path with outbound calls to them (`scan_sources` over this detector).
+scan_paths = functools.partial(scan_sources, may_match=_mentions_outbound_vocabulary, sites_of=_outbound_sites_cached)

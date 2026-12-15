@@ -20,8 +20,6 @@ from __future__ import annotations
 
 import asyncio
 import socket
-import sys
-from pathlib import Path
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -29,15 +27,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_config import config
-from constants.threshold_constants import TimingConstants
-
-# Add scripts path for log forwarder import
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 # log_forwarder lives in autobot-infrastructure/shared/scripts/logging/ —
 # only available when the infrastructure repo is on PYTHONPATH (#6666).
 from autobot_shared.missing_dep import optional_import
+from autobot_shared.ssot_config import config
+from constants.threshold_constants import TimingConstants
 
 _log_forwarder_imports = optional_import(
     "scripts.logging.log_forwarder",

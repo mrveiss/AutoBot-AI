@@ -233,7 +233,6 @@ KNOWN_RESTATEMENTS: dict[str, frozenset[str]] = {
             "BackupRestoreResponse",
             "BlueGreenActionResponse",
             "CertificateActionResponse",
-            "CodeSyncStatusResponse",
             "CodeVersionNotificationResponse",
             "DeploymentResponse",
             "MaintenanceWindowResponse",

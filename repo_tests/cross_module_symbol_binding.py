@@ -44,7 +44,7 @@ SWEEP_PREFIXES = (
 )
 
 
-def pythonpath_roots() -> list[Path]:
+def ordered_pythonpath_dirs() -> list[Path]:
     """`pytest.ini`'s `pythonpath` entries, reordered to match the REAL
     resolution priority `autobot-backend/conftest.py` establishes at runtime
     (`autobot-backend` first, then `autobot_shared`, then the rest as listed) --
@@ -59,7 +59,7 @@ def pythonpath_roots() -> list[Path]:
     return [p for p in priority if p in dirs] + [p for p in dirs if p not in priority]
 
 
-ROOTS = pythonpath_roots()
+ROOTS = ordered_pythonpath_dirs()
 _resolve_cache: dict[str, Path | None] = {}
 
 

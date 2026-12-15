@@ -23,6 +23,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Optional
 
+from autobot_shared.paths import project_root
+
 logger = logging.getLogger(__name__)
 
 _MODULE_NAME = "autobot_video_providers"
@@ -43,9 +45,8 @@ def _candidate_paths() -> list[Path]:
             candidates.append(Path(plugins_root) / _REL_PATH)
     except Exception:  # pragma: no cover - config optional during smoke
         pass
-    # Repo-relative fallback: api/ -> autobot-backend/ -> repo root -> plugins/
-    repo_root = Path(__file__).resolve().parents[2]
-    candidates.append(repo_root / "plugins" / _REL_PATH)
+    # Project-root fallback: the canonical root, not this file's depth (#18101)
+    candidates.append(project_root() / "plugins" / _REL_PATH)
     candidates.append(Path("plugins") / _REL_PATH)
     return candidates
 
@@ -71,11 +72,15 @@ def load_video_providers() -> Optional[ModuleType]:
     global _cached, _loaded
     if _loaded:
         return _cached
+    # Resolved BEFORE the load is marked done (#18101): a `project_root()` that raises (no root, or an
+    # override naming another checkout) propagates loudly and leaves the loader retryable, rather than
+    # caching "no providers" for the life of the process.
+    candidates = _candidate_paths()
     _loaded = True
 
     import sys
 
-    for path in _candidate_paths():
+    for path in candidates:
         try:
             if not path.exists():
                 continue

@@ -47,10 +47,10 @@ this guard could only ever produce false positives, and the floor was sized over
 
 Verified before narrowing, because the premise has one escape hatch: `jekyll-optional-front-
 matter` makes front-matter-less pages render after all. `docs/_config.yml` lists one plugin
-(`jekyll-seo-tag`) and `docs/Gemfile` three gems (`jekyll`, `just-the-docs`, `jekyll-seo-tag`);
-the plugin is absent from both, and `.github/workflows/pages.yml` builds with plain
-`bundle exec jekyll build`. Add that plugin and this guard's population becomes every `*.md`
-again -- the predicate below is the place that has to change.
+(`jekyll-seo-tag`), and the plugin is absent from it. The site is built outside this repository
+(the user-site repository builds `docs/` with plain `bundle exec jekyll build`, #23142), and that
+build's own guard fails if its Gemfile or this config enables the plugin. Add that plugin and this
+guard's population becomes every `*.md` again -- the predicate below is the place that has to change.
 
 `EXCLUDED_DIRS` mirrors `docs/_config.yml`'s own `exclude:`, because Jekyll does not process
 those trees and a guard flagging them would be correct about the text and wrong about the build.
@@ -299,19 +299,15 @@ def test_the_site_does_not_render_front_matter_less_files() -> None:
     """The premise the population rests on: no plugin makes a static file render (#17844).
 
     `jekyll-optional-front-matter` is the one thing that would turn every `*.md` into a page.
-    Checked in BOTH places it could be enabled, because a gem present in the bundle and absent
-    from `plugins:` does not load, and a name in `plugins:` without the gem fails the build.
+    A gem in the bundle and absent from `plugins:` does not load, so `plugins:` is the switch
+    this repository owns. The bundle lives with the external build, whose own guard checks the
+    Gemfile (#23142).
     """
     config = yaml.safe_load((repo_root() / DOCS / "_config.yml").read_text(encoding="utf-8"))
     plugins = [str(p) for p in (config or {}).get("plugins") or []]
-    gemfile = (repo_root() / DOCS / "Gemfile").read_text(encoding="utf-8")
     assert "optional-front-matter" not in " ".join(plugins), (
         f"docs/_config.yml now loads a plugin that renders front-matter-less files ({plugins}); "
         "this guard's population is front-matter files only and must widen back to every *.md"
-    )
-    assert "optional-front-matter" not in gemfile, (
-        "docs/Gemfile now carries the optional-front-matter gem; if it reaches `plugins:` this "
-        "guard's population is wrong -- see the module docstring"
     )
 
 

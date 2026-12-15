@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from repo_tests._pr_dispatch import FILTERS, WORKFLOWS, load, triggers, workflow_files
+from repo_tests._pr_dispatch import FILTERS, WORKFLOWS, load, triggers
+from scheduled_failure_report import workflow_files
 
 #: The workflows allowed a `push` trigger, and why each is automation rather than CI.
 POST_MERGE_AUTOMATION: Dict[str, str] = {
@@ -27,7 +28,6 @@ POST_MERGE_AUTOMATION: Dict[str, str] = {
     "release-eligible.yml": "publishes release eligibility from the stack run that verified the pushed tree",
     "ci-image-mirror.yml": "mirrors the CI base images to the registry; publishes, tests nothing",
     "autoresearch-image.yml": "builds and publishes the experiment image",
-    "pages.yml": "publishes the documentation site",
     "wiki.yml": "publishes the generated wiki (its build check also runs from the stack's fan-out)",
     "release.yml": "release plumbing: push to the release branch",
     "image-sign.yml": "signs release images on a version tag",
@@ -55,7 +55,7 @@ def _push(doc: Dict[Any, Any]) -> Any:
 
 
 def test_only_listed_post_merge_automation_has_a_push_trigger() -> None:
-    pushing = {p.name for p in workflow_files() if "push" in triggers(load(p))}
+    pushing = {p.name for p in workflow_files(WORKFLOWS) if "push" in triggers(load(p))}
     assert pushing == set(POST_MERGE_AUTOMATION), (
         f"unlisted: {sorted(pushing - set(POST_MERGE_AUTOMATION))}; listed but no push: "
         f"{sorted(set(POST_MERGE_AUTOMATION) - pushing)}"
