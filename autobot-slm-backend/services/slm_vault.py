@@ -107,6 +107,11 @@ class SlmVaultRotationInProgress(SlmVaultError):
     """A root-key rotation is between its rewrap pass and the cutover, so a write would be sealed under the old key."""
 
 
+class SlmVaultReservedName(SlmVaultError):
+    """The name belongs to the vault itself (the rotation marker) and is never an entry a caller may address."""
+
+
+RESERVED_NAME_DETAIL = "This secret name is reserved by the SLM secrets vault"
 ROTATION_IN_PROGRESS_DETAIL = (
     "The SLM secrets vault is refusing writes while a root-key rotation is in progress; "
     "retry after the cutover to the new root key"
@@ -118,6 +123,8 @@ ROOT_KEY_UNUSABLE_DETAIL = (
 
 def refusal_detail(exc: SlmVaultError) -> str:
     """What an API tells an admin about a vault refusal: an unusable root key is named, never its value."""
+    if isinstance(exc, SlmVaultReservedName):
+        return RESERVED_NAME_DETAIL
     if isinstance(exc, SlmVaultRotationInProgress):
         return ROTATION_IN_PROGRESS_DETAIL
     return ROOT_KEY_UNUSABLE_DETAIL if isinstance(exc, SlmVaultUnavailable) else "The SLM secrets vault is unavailable"
@@ -126,7 +133,12 @@ def refusal_detail(exc: SlmVaultError) -> str:
 def refusal_http(exc: SlmVaultError) -> HTTPException:
     """Log a vault refusal (type only) and return the 503 an API raises for it; an unusable root key is named."""
     logger.error("the SLM vault refused the operation (%s)", type(exc).__name__)
-    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=refusal_detail(exc))
+    code = (
+        status.HTTP_422_UNPROCESSABLE_CONTENT
+        if isinstance(exc, SlmVaultReservedName)
+        else status.HTTP_503_SERVICE_UNAVAILABLE
+    )
+    return HTTPException(code, detail=refusal_detail(exc))
 
 
 EARLIER_COPY_DETAIL = "an earlier copy of the secret could not be removed; retry"
@@ -360,8 +372,9 @@ async def abort_rotation(db: AsyncSession | None, *, actor: str = SERVICE_ACTOR)
 
 
 def _refuse_reserved(name: str) -> None:
+    """Refuse the vault's own marker name: it is state, not an entry, so no API reads, edits or writes it."""
     if name == ROTATION_MARKER:
-        raise SlmVaultError("this name is reserved by the vault")
+        raise SlmVaultReservedName("this name is reserved by the vault")
 
 
 async def _row_for_write(
@@ -538,6 +551,7 @@ async def update_metadata(
     db: AsyncSession | None, name: str, *, category: str | None, description: str | None
 ) -> SlmVaultSecret | None:
     """Edit an entry's category and description; the sealed value is untouched, so nothing is audited."""
+    _refuse_reserved(name)
     async with _scoped(db) as session:
         row = await _find(session, name)
         if row is None:
@@ -550,5 +564,6 @@ async def update_metadata(
 
 async def get_entry(db: AsyncSession | None, name: str) -> SlmVaultSecret | None:
     """The entry's metadata row for *name*, or ``None``."""
+    _refuse_reserved(name)
     async with _scoped(db) as session:
         return await _find(session, name)

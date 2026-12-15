@@ -80,9 +80,19 @@ def test_an_abandoned_rotation_is_lifted_by_abort_and_audited(vault):
     assert _run(vault.module.get_secret(None, KEY)) == SECOND
 
 
-def test_the_marker_name_cannot_be_written_through_the_vault(vault):
-    with pytest.raises(vault.module.SlmVaultError):
-        _run(vault.module.set_secret(None, vault.module.ROTATION_MARKER, SECOND, secret_type=_TYPE))
+def test_the_marker_name_is_reserved_for_every_entry_api_and_maps_to_422(vault):
+    marker = vault.module.ROTATION_MARKER
+    calls = (
+        lambda: vault.module.set_secret(None, marker, SECOND, secret_type=_TYPE),
+        lambda: vault.module.delete_secret(None, marker),
+        lambda: vault.module.get_entry(None, marker),
+        lambda: vault.module.update_metadata(None, marker, category="x", description=None),
+    )
+    for call in calls:
+        with pytest.raises(vault.module.SlmVaultReservedName) as refused:
+            _run(call())
+    http = vault.module.refusal_http(refused.value)
+    assert http.status_code == 422 and http.detail == vault.module.RESERVED_NAME_DETAIL
 
 
 def test_a_pending_value_leaves_the_active_one_served_until_promoted(vault):
