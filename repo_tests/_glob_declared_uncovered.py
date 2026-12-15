@@ -222,14 +222,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         {"repo_tests/code_quality_guard_reach_test.py"},
         "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
     ),
-    ".github/workflows/*.yaml": (
-        {
-            "repo_tests/_pr_dispatch.py",
-            "repo_tests/python_version_declaration_drift_test.py",
-            "repo_tests/workflow_rc_capture_test.py",
-        },
-        "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
-    ),
     # `autobot-frontend/src/*.{js,ts,vue}` and `autobot-frontend/src/i18n/locales/*.json`
     # DRAINED (#17885), the same way #17174 drained the SLM locales below: the
     # frontend file-size ratchet needs `autobot-frontend/src/**` in
