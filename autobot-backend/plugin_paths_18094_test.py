@@ -88,7 +88,8 @@ def test_a_missing_manifest_warns_once_per_root_per_read(tmp_path, caplog) -> No
 
 def test_an_unreadable_checkout_core_dir_fails_closed(monkeypatch, caplog) -> None:
     """#21962: an OSError listing the checkout core directory yields an empty set and a warning."""
-    root = plugin_paths.trusted_plugin_roots()[1]
+    root = plugin_paths.checkout_core_root()
+    assert root is not None, "these tests run from a source checkout"
 
     def refuse(self):
         raise PermissionError("denied")
@@ -100,8 +101,9 @@ def test_an_unreadable_checkout_core_dir_fails_closed(monkeypatch, caplog) -> No
 
 
 def test_the_checkout_core_root_is_its_own_list() -> None:
-    names = plugin_paths.shipped_core_names(plugin_paths.trusted_plugin_roots()[1])
-    assert _NAME in names
+    root = plugin_paths.checkout_core_root()
+    assert root is not None, "these tests run from a source checkout"
+    assert _NAME in plugin_paths.shipped_core_names(root)
 
 
 def test_the_plugins_sync_writes_the_manifest_the_loader_reads() -> None:

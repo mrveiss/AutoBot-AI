@@ -21,17 +21,16 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Callable, Dict, List, Set
 
 import pytest
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import infrastructure_dir
+from autobot_shared.paths import infrastructure_dir, project_root
 from constants.user_scope_constants import GLOBAL_USER
 
 # Project root and shared infrastructure (#20578: from code_source), so benchmark_base is importable
-_repo_root = Path(__file__).parent.parent.parent
+_repo_root = project_root()  # #18101: the canonical resolver, not a depth
 sys.path.insert(0, str(_repo_root))
 sys.path.insert(0, str(infrastructure_dir(fallback_root=_repo_root) / "shared"))
 

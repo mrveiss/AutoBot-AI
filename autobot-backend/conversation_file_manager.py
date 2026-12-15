@@ -33,6 +33,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client as get_redis_manager
 from autobot_shared.runtime_data_paths import runtime_data_dir
+from autobot_shared.sqlite_connection import apply_sqlite_pragmas, apply_sqlite_pragmas_async
 from autobot_shared.ssot_config import config
 from config import config_manager
 from constants.threshold_constants import TimingConstants
@@ -485,8 +486,8 @@ class ConversationFileManager(ConversationFileRouteApi):
             check_same_thread=False,  # Allow connection use across threads
         )
 
-        # Enable foreign keys
-        connection.execute("PRAGMA foreign_keys = ON")
+        # Canonical pragma set (#22328): foreign keys plus the performance pragmas
+        apply_sqlite_pragmas(connection)
 
         # CRITICAL: Verify foreign keys are actually enabled (Bug Fix #4)
         # Without this verification, referential integrity is NOT guaranteed
@@ -501,10 +502,6 @@ class ConversationFileManager(ConversationFileRouteApi):
                 "Failed to enable foreign keys - data integrity cannot be guaranteed. "
                 "This is a critical database configuration issue."
             )
-
-        # Performance optimizations
-        connection.execute("PRAGMA journal_mode = WAL")
-        connection.execute("PRAGMA synchronous = NORMAL")
 
         # Return rows as dictionaries
         connection.row_factory = sqlite3.Row
@@ -526,8 +523,8 @@ class ConversationFileManager(ConversationFileRouteApi):
             timeout=TimingConstants.SHORT_TIMEOUT,
         )
 
-        # Enable foreign keys
-        await connection.execute("PRAGMA foreign_keys = ON")
+        # Canonical pragma set (#22328): foreign keys plus the performance pragmas
+        await apply_sqlite_pragmas_async(connection)
 
         # Verify foreign keys are enabled
         async with connection.execute("PRAGMA foreign_keys") as cursor:
@@ -535,10 +532,6 @@ class ConversationFileManager(ConversationFileRouteApi):
             if row[0] != 1:
                 await connection.close()
                 raise RuntimeError("Failed to enable foreign keys - data integrity cannot be guaranteed.")
-
-        # Performance optimizations
-        await connection.execute("PRAGMA journal_mode = WAL")
-        await connection.execute("PRAGMA synchronous = NORMAL")
 
         # Return rows as dictionaries
         connection.row_factory = aiosqlite.Row
