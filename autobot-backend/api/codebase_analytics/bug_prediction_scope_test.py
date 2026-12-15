@@ -5,6 +5,7 @@
 """Scan-time bug prediction is scoped to each source's own repository (#22133)."""
 
 import logging
+import sys
 from pathlib import Path
 
 import pytest
@@ -192,5 +193,7 @@ def test_the_cache_size_setting_never_fails_the_import(monkeypatch, raw, expecte
     monkeypatch.setenv("AUTOBOT_BUG_PREDICTOR_CACHE_SIZE", raw)
     spec = importlib.util.spec_from_file_location("_bug_prediction_scope_fresh", scope.__file__)
     fresh = importlib.util.module_from_spec(spec)
+    # @dataclass resolves sys.modules[cls.__module__], so the fresh copy must be registered.
+    monkeypatch.setitem(sys.modules, spec.name, fresh)
     spec.loader.exec_module(fresh)
     assert fresh.BUG_PREDICTOR_CACHE_SIZE == expected
