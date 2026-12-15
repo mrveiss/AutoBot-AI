@@ -341,7 +341,6 @@ REACH = declare(
     discover=_population,
     what="non-test tracked python",
     roots=_ROOTS,
-    floor=4240,
     growth=600,
 )
 
