@@ -632,8 +632,7 @@ const submitOverseerQuery = async (query: string) => {
     await new Promise(resolve => setTimeout(resolve, 500))
   }
 
-  overseerAgent.value.submitQuery(query)
-  return true
+  return overseerAgent.value.submitQuery(query) // false while still unconnected: the composer falls back (#23167)
 }
 
 // Provide submit function to child components
