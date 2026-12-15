@@ -79,10 +79,9 @@ def test_every_exact_only_header_is_listed_by_an_exact_list() -> None:
     assert not set(_EXACT_ONLY_HEADERS) - discovered, "stale _EXACT_ONLY_HEADERS entries: drop them"
 
 
-@pytest.mark.parametrize("rel,header", list(_header_cases()))
+# Exact-only headers are not parametrized here: test_exact_only_headers_are_still_unmatched pins them instead.
+@pytest.mark.parametrize("rel,header", [p for p in _header_cases() if p.values[1] not in _EXACT_ONLY_HEADERS])
 def test_every_exact_header_is_a_credential_to_the_canonical_matcher(rel: str, header: str) -> None:
-    if header in _EXACT_ONLY_HEADERS:
-        pytest.skip(f"exact-only by design: {_EXACT_ONLY_HEADERS[header]}")
     assert is_credential_field(header, MatchPolicy.BROAD), (
         f"{rel} lists {header!r}, which the canonical BROAD matcher does not call a credential. Add its stem "
         "to BROAD_ONLY_STEMS (widening only) or record it in _EXACT_ONLY_HEADERS with a reason."
