@@ -1,0 +1,185 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A dropped provider's backend key copy is recorded durably, deleted post-commit, and retried (#23200).
+
+``services/pending_backend_copy_deletes.py`` is loaded by path. Rows are reached through its ``_find`` / ``_all`` /
+``_new`` / ``_remove`` seams, replaced here by an in-memory list (the package conftest stubs ``sqlalchemy`` and
+``models``, which cannot run a query), the same way ``tests/test_slm_vault_double.py`` replaces the vault's.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import sys
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from test_slm_vault_double import import_seams  # noqa: E402
+
+_BACKEND = Path(__file__).parent.parent.parent
+_UVC_KEY = "user_management.services.vault_client"
+
+
+class _Row(SimpleNamespace):
+    pass
+
+
+class _Db:
+    """Counts commits; ``added`` is what ``record_pending`` put in the session."""
+
+    def __init__(self):
+        self.added: list[_Row] = []
+        self.commits = 0
+
+    def add(self, row: _Row) -> None:
+        self.added.append(row)
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+
+@pytest.fixture()
+def env(monkeypatch):
+    """The loaded module over an in-memory table, with a stubbed backend client."""
+    client = sys.modules[_UVC_KEY]
+    backend = AsyncMock(return_value=True)
+    monkeypatch.setattr(client, "delete_backend_copy", backend, raising=False)
+    monkeypatch.setattr(client, "is_configured", lambda: True, raising=False)
+    spec = importlib.util.spec_from_file_location(
+        "_pending_copy_deletes_under_test", _BACKEND / "services/pending_backend_copy_deletes.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    with import_seams():
+        spec.loader.exec_module(mod)
+    table: list[_Row] = []
+    db = _Db()
+
+    async def _find(_db, copy_id):
+        return next((r for r in [*table, *db.added] if r.copy_id == copy_id), None)
+
+    async def _all(_db):
+        return list(table)
+
+    async def _remove(_db, row):
+        table.remove(row)
+
+    @asynccontextmanager
+    async def _session():
+        yield db
+
+    monkeypatch.setattr(mod, "_find", _find)
+    monkeypatch.setattr(mod, "_all", _all)
+    monkeypatch.setattr(mod, "_remove", _remove)
+    monkeypatch.setattr(mod, "_new", lambda c, p, a: _Row(copy_id=c, provider_name=p, actor=a, attempts=0))
+    monkeypatch.setitem(sys.modules, "services.database", SimpleNamespace(db_service=SimpleNamespace(session=_session)))
+    return SimpleNamespace(mod=mod, client=client, backend=backend, table=table, db=db)
+
+
+def _pending(env, copy_id: uuid.UUID) -> _Row:
+    row = _Row(copy_id=str(copy_id), provider_name="gone", actor="admin", attempts=0)
+    env.table.append(row)
+    return row
+
+
+def test_record_pending_adds_the_row_to_the_saves_session_and_never_commits_or_deletes(env):
+    copy_id = uuid.uuid4()
+
+    asyncio.run(env.mod.record_pending(env.db, copy_id, "gone", "admin"))
+
+    assert [(r.copy_id, r.provider_name, r.actor) for r in env.db.added] == [(str(copy_id), "gone", "admin")]
+    assert env.db.commits == 0
+    env.backend.assert_not_called()
+
+
+def test_recording_a_copy_already_pending_adds_no_second_row(env):
+    copy_id = uuid.uuid4()
+    _pending(env, copy_id)
+
+    asyncio.run(env.mod.record_pending(env.db, copy_id, "gone", "admin"))
+
+    assert env.db.added == []
+
+
+def test_drain_deletes_the_copy_and_clears_its_row(env):
+    copy_id = uuid.uuid4()
+    _pending(env, copy_id)
+
+    left = asyncio.run(env.mod.drain_pending())
+
+    env.backend.assert_awaited_once_with(copy_id)
+    assert left == 0 and env.table == []
+
+
+def test_a_failed_delete_leaves_a_durable_row_with_the_error_type_only(env):
+    copy_id = uuid.uuid4()
+    row = _pending(env, copy_id)
+    env.backend.side_effect = env.client.VaultClientError("body with sk-secret-value")
+
+    left = asyncio.run(env.mod.drain_pending())
+
+    assert left == 1 and env.table == [row]
+    assert row.attempts == 1 and row.last_error == env.client.VaultClientError.__name__
+    assert "sk-secret" not in repr(row.__dict__) and env.db.commits == 1
+
+
+def test_the_retry_deletes_what_the_first_attempt_could_not_and_clears_the_row(env):
+    copy_id = uuid.uuid4()
+    _pending(env, copy_id)
+    env.backend.side_effect = [env.client.VaultClientError("down"), True]
+
+    first = asyncio.run(env.mod.drain_pending())
+    second = asyncio.run(env.mod.drain_pending())
+
+    assert (first, second) == (1, 0) and env.table == []
+    assert env.backend.await_count == 2
+
+
+def test_one_failing_copy_does_not_stop_the_next_one(env):
+    first, second = uuid.uuid4(), uuid.uuid4()
+    _pending(env, first)
+    _pending(env, second)
+    env.backend.side_effect = [env.client.VaultClientError("down"), True]
+
+    left = asyncio.run(env.mod.drain_pending())
+
+    assert left == 1 and [r.copy_id for r in env.table] == [str(first)]
+
+
+def test_without_vault_credentials_the_rows_wait_and_no_call_is_made(env, monkeypatch):
+    _pending(env, uuid.uuid4())
+    monkeypatch.setattr(env.client, "is_configured", lambda: False, raising=False)
+
+    left = asyncio.run(env.mod.drain_pending())
+
+    assert left == 1 and len(env.table) == 1
+    env.backend.assert_not_called()
+
+
+def test_the_post_commit_step_never_turns_a_committed_save_into_a_failure(env, monkeypatch):
+    monkeypatch.setattr(env.mod, "drain_pending", AsyncMock(side_effect=RuntimeError("db down")))
+
+    asyncio.run(env.mod.drain_pending_quietly())  # does not raise
+
+
+def test_the_worker_retries_on_the_registered_interval(env, monkeypatch):
+    passes = AsyncMock()
+    monkeypatch.setattr(env.mod, "drain_pending_quietly", passes)
+
+    async def run() -> None:
+        task = env.mod.start_pending_copy_delete_worker(interval=0)
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+
+    assert passes.await_count >= 2
+    assert env.mod.RETRY_INTERVAL_SECONDS == 60  # SLM_PENDING_COPY_DELETE_INTERVAL_SECONDS default

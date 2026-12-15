@@ -309,6 +309,21 @@ class TestDeleteProviderApiKey:
         assert await _llm_sec.retrieve_provider_api_key("openai", stored) == ""
 
     @pytest.mark.asyncio
+    async def test_a_deferred_backend_copy_is_handed_back_not_deleted(self, slm, uvc, monkeypatch):
+        """#23200: with ``deferred`` the external delete is the caller's, after its commit; the refs still go."""
+        copy_id = uuid.uuid4()
+        removed = AsyncMock(return_value=True)
+        monkeypatch.setattr(uvc, "is_configured", lambda: True)
+        monkeypatch.setattr(uvc, "delete_backend_copy", removed, raising=False)
+        stored = _provider("openai", "", api_key_vault_id=str(copy_id), keep="me")
+        deferred: list[uuid.UUID] = []
+        await _llm_sec.delete_provider_legacy_copy(
+            "openai", stored, vault_row_removed=False, actor="admin-2", deferred=deferred
+        )
+        removed.assert_not_awaited()
+        assert deferred == [copy_id] and stored == {"name": "openai", "keep": "me"}
+
+    @pytest.mark.asyncio
     async def test_a_malformed_backend_copy_id_is_no_copy_and_makes_no_backend_call(self, slm, uvc, monkeypatch):
         removed = AsyncMock(return_value=True)
         monkeypatch.setattr(uvc, "is_configured", lambda: True)

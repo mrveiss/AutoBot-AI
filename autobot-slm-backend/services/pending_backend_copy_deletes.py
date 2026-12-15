@@ -1,0 +1,113 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Pending deletes of main-backend key copies an LLM-settings save dropped (#23200).
+
+Deleting a copy in the main backend's vault is external: a rolled-back save cannot restore it, and a kept
+provider could be left pointing at a copy that is gone. So the save only RECORDS the delete
+(``record_pending``, in the save's own transaction); it is performed after the commit (``drain_pending``) and
+the row cleared. A failed attempt leaves the row, retried by ``start_pending_copy_delete_worker`` every
+``SLM_PENDING_COPY_DELETE_INTERVAL_SECONDS``. A 404 counts as removed, so every attempt is idempotent.
+
+These are key copies the admin dropped in their own save: a user-initiated delete, not agent cleanup (#17038);
+the row is its durable paper trail. It holds the copy id only, and the log line names no value or message.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from autobot_shared.env_utils import env_int_clamped
+from models.pending_backend_copy_delete import PendingBackendCopyDelete
+from user_management.services import vault_client
+
+logger = logging.getLogger(__name__)
+
+#: Seconds between retry passes; registered in ``env_registry_slm`` (#23200).
+RETRY_INTERVAL_SECONDS = env_int_clamped("SLM_PENDING_COPY_DELETE_INTERVAL_SECONDS", 60, min_v=5, max_v=86400)
+_ERROR_MAX = 255
+_drain_lock = asyncio.Lock()  # one pass at a time: the post-save drain and the worker must not race on a row
+
+
+async def _find(db: AsyncSession, copy_id: str) -> PendingBackendCopyDelete | None:
+    result = await db.execute(select(PendingBackendCopyDelete).where(PendingBackendCopyDelete.copy_id == copy_id))
+    return result.scalar_one_or_none()
+
+
+async def _all(db: AsyncSession) -> list[PendingBackendCopyDelete]:
+    result = await db.execute(select(PendingBackendCopyDelete).order_by(PendingBackendCopyDelete.id))
+    return list(result.scalars().all())
+
+
+def _new(copy_id: str, provider_name: str, actor: str | None) -> PendingBackendCopyDelete:
+    return PendingBackendCopyDelete(copy_id=copy_id, provider_name=provider_name, actor=actor, attempts=0)
+
+
+async def _remove(db: AsyncSession, row: PendingBackendCopyDelete) -> None:
+    await db.delete(row)
+
+
+async def record_pending(db: AsyncSession, copy_id: uuid.UUID, provider_name: str, actor: str | None) -> None:
+    """Add the pending delete to *db*'s transaction; the caller's commit makes it durable (never commits here)."""
+    if await _find(db, str(copy_id)) is None:  # re-recording a copy already pending is a no-op
+        db.add(_new(str(copy_id), provider_name, actor))
+
+
+async def _fail(db: AsyncSession, row: PendingBackendCopyDelete, exc: Exception) -> None:
+    row.attempts = (row.attempts or 0) + 1
+    row.last_error = type(exc).__name__[:_ERROR_MAX]  # the type only: a message may carry a response body
+    row.last_attempt_at = datetime.now(timezone.utc)
+    await db.commit()
+    logger.warning("pending backend-copy delete failed (attempt %d): %s", row.attempts, row.last_error)
+
+
+async def _attempt(db: AsyncSession, row: PendingBackendCopyDelete) -> bool:
+    """Delete one copy and clear its row; on a backend failure keep the row. Returns whether it is gone."""
+    try:
+        await vault_client.delete_backend_copy(uuid.UUID(row.copy_id))
+    except vault_client.VaultClientError as exc:
+        await _fail(db, row, exc)
+        return False
+    await _remove(db, row)
+    await db.commit()
+    logger.info("pending backend-copy delete done for provider=%s", row.provider_name)
+    return True
+
+
+async def drain_pending() -> int:
+    """Attempt every pending delete once; return how many are still pending. Never raises on a backend failure."""
+    from services.database import db_service
+
+    async with _drain_lock, db_service.session() as db:
+        rows = await _all(db)
+        if rows and not vault_client.is_configured():  # nothing can be deleted without credentials; the rows wait
+            logger.warning("pending backend-copy deletes wait: no vault credentials (%d pending)", len(rows))
+            return len(rows)
+        return [await _attempt(db, row) for row in rows].count(False)
+
+
+async def drain_pending_quietly() -> None:
+    """The post-commit step of a save: a failure here is logged, never turned into a failed save."""
+    try:
+        await drain_pending()
+    except Exception as exc:  # noqa: BLE001 -- the save committed; the rows stay and the worker retries them
+        logger.error("post-commit backend-copy delete pass failed: %s", type(exc).__name__)
+
+
+async def _worker_loop(interval: int) -> None:
+    logger.info("pending backend-copy delete worker started (interval=%ds)", interval)
+    while True:
+        await drain_pending_quietly()
+        await asyncio.sleep(interval)
+
+
+def start_pending_copy_delete_worker(interval: int = RETRY_INTERVAL_SECONDS) -> asyncio.Task:
+    """Start the retry worker; cancel the returned task on shutdown."""
+    return asyncio.create_task(_worker_loop(interval))
