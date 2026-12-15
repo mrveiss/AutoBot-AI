@@ -43,6 +43,7 @@ FORK_ROOTS = (
     "scripts",
     "tools",
     "pipeline-scripts",
+    "repo_tests",  # #18101 AC4: the guards' own helpers fork like any other code
 )
 
 #: Directory parts that take a file out of the population entirely.
@@ -50,6 +51,11 @@ FORK_EXCLUDED_PARTS = frozenset({"__pycache__", "node_modules", "venv", ".venv",
 
 #: Names whose repetition across modules is the intended design, not a fork.
 FORK_EXCLUDED_NAMES = frozenset({"main", "upgrade", "downgrade", "migrate"})
+
+#: A module-level function named `pytest_*` is a pytest hook implementation: pytest dictates the name
+#: (`pytest_configure`, `pytest_sessionfinish`, `pytest_terminal_summary`, ...), and every plugin module that
+#: hooks the same moment defines it. That repetition is the hook protocol, not a copied helper (#18101).
+FORK_HOOK_PREFIX = "pytest_"
 
 _GIT_LS_FILES_TIMEOUT_SECONDS = 60
 
@@ -97,8 +103,18 @@ class ForkScan:
 
 
 def fork_is_test_file(path: Path) -> bool:
-    """Tests legitimately redefine names: fixtures, fakes, back-compat shims."""
-    return is_test_filename(path.name, include_js=False) or "tests" in path.parts
+    """Tests legitimately redefine names: fixtures, fakes, back-compat shims.
+
+    A `repo_tests/**/fixtures/` directory is test input (`positive.py` / `negative.py` / `waiver.py` beside each
+    other redefine one name on purpose, to exercise a detector), so it is out of the population with the tests.
+    Scoped to `repo_tests/`: a `fixtures/` directory elsewhere holds real code and stays counted (#18101).
+    """
+    parts = path.parts
+    return (
+        is_test_filename(path.name, include_js=False)
+        or "tests" in parts
+        or ("repo_tests" in parts and "fixtures" in parts)
+    )
 
 
 def fork_in_population(path: Path) -> bool:
@@ -180,7 +196,9 @@ def fork_definitions_in(path: Path, root: Path) -> "list[tuple[str, ForkDefiniti
     for node in tree.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
-        if node.name.startswith("_") or node.name in FORK_EXCLUDED_NAMES or fork_is_route_handler(node):
+        if node.name.startswith(("_", FORK_HOOK_PREFIX)) or node.name in FORK_EXCLUDED_NAMES:
+            continue
+        if fork_is_route_handler(node):
             continue
         kind = _BINDINGS[type(node)]
         binds = isinstance(node, ast.ClassDef) and fork_binds_shared(node, targets)

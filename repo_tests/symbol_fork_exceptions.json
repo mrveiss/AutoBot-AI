@@ -10,6 +10,216 @@
       ],
       "reason": "SLM binding: separate service with its own auth stack. user_management binding: delegating wrapper kept as a distinct dependency_overrides key.",
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18688"
+    },
+    {
+      "symbol": "Entry",
+      "canonical": "repo_tests/_filter_entries.py:Entry",
+      "sites": [
+        "repo_tests/_import_hermeticity_scope.py:Entry"
+      ],
+      "reason": "Same name, different concept: two detectors' own row types (a filter-file entry, a swept module); no shared contract.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "Hit",
+      "canonical": "scripts/lib/outward_wording.py:Hit",
+      "sites": [
+        "repo_tests/_ui_literal_scan.py:Hit"
+      ],
+      "reason": "Same name, different concept: a UI-literal match and an outward-wording match, each local to its scanner.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "Reach",
+      "canonical": "scripts/scope_box_artefact_drift.py:Reach",
+      "sites": [
+        "repo_tests/_reach.py:Reach"
+      ],
+      "reason": "Same name, different concept: repo_tests._reach.Reach is a guard's declared floor and window; scope_box_artefact_drift.Reach counts what one drift sweep touched.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "Site",
+      "canonical": "repo_tests/_egress_default.py:Site",
+      "sites": [
+        "repo_tests/_raw_aiohttp_session.py:Site"
+      ],
+      "reason": "Sibling detectors' own record: an outbound call with a policy flag (egress) and a ClientSession construction (raw session); different fields, no shared consumer.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "acquire",
+      "canonical": "autobot-backend/knowledge/embedding_switch_lock.py:acquire",
+      "sites": [
+        "repo_tests/machine_slot.py:acquire"
+      ],
+      "reason": "Same name, different concept: a Redis switch lock for an embedding build and a CI machine-slot wait.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "build_graph",
+      "canonical": "autobot_shared/api_routing/mount_graph.py:build_graph",
+      "sites": [
+        "repo_tests/_import_cycles.py:build_graph"
+      ],
+      "reason": "Same name, different concept: the backend router mount graph and the module import-cycle graph.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "cache_root",
+      "canonical": "autobot_shared/paths.py:cache_root",
+      "sites": [
+        "repo_tests/hermetic_model_cache.py:cache_root"
+      ],
+      "reason": "Same name, different concept: autobot_shared.paths.cache_root is the regenerable-cache home; repo_tests.hermetic_model_cache.cache_root is the empty per-session directory the tests see.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "candidates",
+      "canonical": "autobot-slm-backend/services/stale_sync_targets.py:candidates",
+      "sites": [
+        "repo_tests/_unconnected_frontend.py:candidates",
+        "repo_tests/_unconnected_modules.py:candidates"
+      ],
+      "reason": "Same name, different concept: stale-sync file paths for a role, production frontend files, production backend modules.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "content_hash",
+      "canonical": "autobot-backend/knowledge/fact_store.py:content_hash",
+      "sites": [
+        "repo_tests/secrets_baseline_reasons.py:content_hash"
+      ],
+      "reason": "Same name, different concept: the knowledge fact deduplication fingerprint and the secrets-baseline legacy-keys digest.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "declare",
+      "canonical": "autobot_shared/coordination/branch_stewardship.py:declare",
+      "sites": [
+        "repo_tests/_reach.py:declare"
+      ],
+      "reason": "Same name, different concept: a branch-stewardship interest record and a reach-floor declaration.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "describe",
+      "canonical": "scripts/lib/outward_wording.py:describe",
+      "sites": [
+        "repo_tests/_import_cycles.py:describe"
+      ],
+      "reason": "Same name, different concept: one import cycle rendered as file:line edges, and outward-wording hits rendered one line each.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "evaluate",
+      "canonical": "autobot-backend/knowledge/retrieval_gate.py:evaluate",
+      "sites": [
+        "repo_tests/_github_expressions.py:evaluate"
+      ],
+      "reason": "Same name, different concept: a retrieval-gate toggle score and a GitHub-expression evaluator.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "load",
+      "canonical": "scripts/list_untranslated.py:load",
+      "sites": [
+        "repo_tests/_pr_dispatch.py:load"
+      ],
+      "reason": "Same name, different concept: a workflow YAML reader for the dispatch test and a locale-code JSON loader.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "module_of",
+      "canonical": "tools/lint/check_symbol_forks.py:module_of",
+      "sites": [
+        "repo_tests/stable_shard.py:module_of"
+      ],
+      "reason": "Same name, different concept: the file part of a pytest node id and the dotted module path of a source file.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "parse",
+      "canonical": "tools/lint/_parse_cache.py:parse",
+      "sites": [
+        "repo_tests/cross_module_symbol_binding.py:parse"
+      ],
+      "reason": "Same name, different concept: tools.lint._parse_cache.parse is the memoised ast.parse; cross_module_symbol_binding.parse is a path-keyed, SyntaxError-tolerant reader that calls it.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "plan",
+      "canonical": "scripts/backfill_relationships.py:plan",
+      "sites": [
+        "repo_tests/_import_hermeticity_scope.py:plan"
+      ],
+      "reason": "Same name, different concept: a hermeticity-sweep selection for a pull request diff and a checklist-edge drift report.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "run_sweep",
+      "canonical": "pipeline-scripts/landing_notes.py:run_sweep",
+      "sites": [
+        "repo_tests/_mocked_config_import.py:run_sweep"
+      ],
+      "reason": "Same name, different concept: clearing a label across issues and importing modules under a mocked config.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "shard",
+      "canonical": "repo_tests/_reach_roots.py:shard",
+      "sites": [
+        "repo_tests/_suite_evidence_support.py:shard"
+      ],
+      "reason": "Same name, different concept: a reach-record split into line-budgeted runs and a test-support shard artifact builder.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "stale_allowances",
+      "canonical": "pipeline-scripts/security_scan_gate.py:stale_allowances",
+      "sites": [
+        "repo_tests/_ratchet_base.py:stale_allowances"
+      ],
+      "reason": "Same name, different concept: scanner-allowed ids the scanner no longer reports and size-ratchet allowances nothing needs.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "strip_prose",
+      "canonical": "autobot_shared/openapi_schema.py:strip_prose",
+      "sites": [
+        "repo_tests/credential_vault_prose_strip.py:strip_prose"
+      ],
+      "reason": "Same name, different concept: dropping description/summary keys from an OpenAPI spec and blanking comments and floating strings in source text.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "sweep",
+      "canonical": "scripts/scope_box_artefact_drift.py:sweep",
+      "sites": [
+        "repo_tests/cross_module_symbol_binding.py:sweep",
+        "repo_tests/unprefixed_placeholder_scan.py:sweep"
+      ],
+      "reason": "Same name, different concept: a symbol-binding sweep, a placeholder-string sweep and a drift sweep over issue payloads.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "unconnected",
+      "canonical": "repo_tests/_unconnected_frontend.py:unconnected",
+      "sites": [
+        "repo_tests/_unconnected_modules.py:unconnected",
+        "repo_tests/_unconnected_routes.py:unconnected"
+      ],
+      "reason": "Same name, different concept: frontend files, backend modules and routes with no caller, each over its own population.",
+      "issue": "#23226"
+    },
+    {
+      "symbol": "verdict",
+      "canonical": "scripts/pr_required_gate.py:verdict",
+      "sites": [
+        "repo_tests/_suite_evidence_support.py:verdict"
+      ],
+      "reason": "Same name, different concept: an evidence verdict over shard artifacts and a required-status split of a PR's contexts.",
+      "issue": "#23226"
     }
   ]
 }

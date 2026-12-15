@@ -15,13 +15,14 @@ runs, and the heavy modules a closure touches are handed in as stubs by the call
 from __future__ import annotations
 
 import ast
-from pathlib import Path
 from typing import Any, Callable
 
 import jinja2
 import yaml
 
-_ROLE = Path(__file__).resolve().parents[2] / "autobot-slm-backend" / "ansible" / "roles" / "tts-worker"
+from autobot_shared.paths import project_root
+
+_ROLE = project_root() / "autobot-slm-backend" / "ansible" / "roles" / "tts-worker"
 _TEMPLATE = _ROLE / "templates" / "tts-worker.py.j2"
 _DEFAULTS = _ROLE / "defaults" / "main.yml"
 

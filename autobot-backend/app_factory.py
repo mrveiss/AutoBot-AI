@@ -9,15 +9,15 @@ Builds and configures the FastAPI app, registers all routers, middleware,
 and startup/shutdown lifecycle hooks. Entry point for all HTTP/WebSocket requests.
 """
 
-import os
 import sys
 from pathlib import Path
 from typing import List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 
 # Add the project root to Python path for absolute imports
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, str(project_root()))
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response

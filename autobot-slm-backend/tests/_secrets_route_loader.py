@@ -18,14 +18,15 @@ whatever was registered before on exit, so nothing leaks into later test files.
 import importlib.util
 import sys
 import types
-from pathlib import Path
 from unittest.mock import MagicMock
+
+from autobot_shared.paths import project_root
 
 # The real enums (a dependency-free module models.database re-exports), so models/schemas.py builds
 # its enum fields against genuine types; no stand-in declaration (#6973).
 from status_enums import BackupServiceType, NodeStatus
 
-_BACKEND_ROOT = Path(__file__).resolve().parents[1]
+_BACKEND_ROOT = project_root() / "autobot-slm-backend"
 
 #: Every sys.modules key a load writes; snapshotted before and restored after.
 _STUB_MODULE_NAMES = (
