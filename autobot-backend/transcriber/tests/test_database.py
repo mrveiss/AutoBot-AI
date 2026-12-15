@@ -202,9 +202,11 @@ async def test_failed_setup_closes_conn_and_retry_succeeds(tmp_path, monkeypatch
     assert d._conn is None
     assert len(closed) == 1
     monkeypatch.undo()
-    await d.connect()
-    assert d._conn is not None
-    await d.close()
+    try:
+        await d.connect()
+        assert d._conn is not None
+    finally:
+        await d.close()  # a failing assert must not leak the worker thread (#13861)
 
 
 @pytest.mark.asyncio
