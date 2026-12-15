@@ -35,6 +35,9 @@ import pytest
 
 from _slm_stub_lifetime import PLUGIN_NAME, StubLifetime, register_stub_lifetime
 
+#: ``lifetime.install(`` call sites across ``conftest.py`` and ``testkit/slm_conftest_stubs.py`` (#16069, #23141).
+_INSTALL_SITES = 5
+
 
 class _Node:
     """The slice of a pytest collector/item the manager reads."""
@@ -229,7 +232,9 @@ class TestRegistration:
         records = source.count("_LIFETIME.install(") + source.count("lifetime.install(")
 
         assert installs == 0, "a stub put in sys.modules by hand cannot be withdrawn: use _LIFETIME.install"
-        assert records >= 3, "the conftest's three install sites (api, services, _stub) go through the manager"
+        # The exact count, so coverage cannot shrink silently: a site removed or bypassed fails here, and a site
+        # added must be counted here on purpose. Sites: _stub, api, services, the registered-name loop, vault_client.
+        assert records == _INSTALL_SITES, f"expected {_INSTALL_SITES} manager install sites, found {records}"
 
 
 class TestWithdrawalRestoresWhatTheStubDisplaced:
