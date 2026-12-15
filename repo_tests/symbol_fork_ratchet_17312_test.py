@@ -197,6 +197,7 @@ def _independent_population() -> set[str]:
         "scripts",
         "tools",
         "pipeline-scripts",
+        "repo_tests",
     )
     out = [rel for rel in listed if rel.endswith(".py")]
 
@@ -211,6 +212,9 @@ def _independent_population() -> set[str]:
         if banned_dirs & set(parts):
             continue
         if base.endswith("_test.py") or base.startswith("test_") or base == "conftest.py" or "tests" in parts:
+            continue
+        # repo_tests/**/fixtures/ is detector test input that redefines one name on purpose (#18101).
+        if parts[0] == "repo_tests" and "fixtures" in parts:
             continue
         try:
             tree = parse_cache.parse((_REPO_ROOT / rel).read_text(encoding="utf-8"))
@@ -229,7 +233,8 @@ def _independent_population() -> set[str]:
         for stmt in body:
             if not isinstance(stmt, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            if stmt.name.startswith("_") or stmt.name in banned_names:
+            # `pytest_*` is a hook name pytest dictates, repeated by every plugin module (#18101).
+            if stmt.name.startswith(("_", "pytest_")) or stmt.name in banned_names:
                 continue
             decorated = any(
                 isinstance(getattr(d, "func", d), ast.Attribute)
