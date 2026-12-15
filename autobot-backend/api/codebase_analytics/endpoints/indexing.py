@@ -55,6 +55,9 @@ from ..index_dedup import (
     CONTENDED,
     INDEX_CONTENDED_RETRY_S,
     KEEPALIVE_INTERVAL_S,
+)
+from ..index_dedup import LOCAL_ONLY as _LOCAL_ONLY
+from ..index_dedup import (
     claim_admission,
     claim_run,
     entry_key,
@@ -65,7 +68,15 @@ from ..index_dedup import (
     source_key,
     start_keepalive,
 )
-from ..index_target import _already_running_body, _idle_job_body, _queued_body, _SyncNeeded, _validate_and_get_path
+from ..index_target import (
+    _already_running_body,
+    _idle_job_body,
+    _queued_body,
+    _SyncNeeded,
+    _validate_and_get_path,
+    remote_running_body,
+    running_body,
+)
 from ..progress_tracker import _load_queue_from_redis, _remove_queue_key_redis
 from ..scanner import (
     _active_tasks,
@@ -118,10 +129,6 @@ async def _settle_contended(key: str) -> dict:
         "status": CONTENDED,
         "message": "Another worker is admitting a request for this source; retry shortly.",
     }
-
-
-# An entry Redis could not take (unreachable) exists in this process only: no shared claim can be won for it.
-_LOCAL_ONLY = "local_only"
 
 
 async def _store_entry(entry: dict) -> None:
@@ -458,13 +465,18 @@ async def _queued_job_body(source_id: str) -> dict | None:
     }
 
 
+async def _elsewhere_body(source_id: str) -> dict | None:
+    """This source's job running on another worker, else its own request queued behind the running job (#22435)."""
+    return await remote_running_body(source_id) or await _queued_job_body(source_id)
+
+
 async def _finished_job_body(task_id: str, source_id: str) -> dict:
     """The last job's final state (#1210), or idle when that job belongs to another source (#20513)."""
     task_data = await _load_task_from_redis(task_id)
     if not task_data:
         task_data = dict(indexing_tasks.get(task_id, {}))
     if task_data.get("source_id") != source_id:
-        return await _queued_job_body(source_id) or _idle_job_body(_NO_JOB_FOR_SOURCE)
+        return await _elsewhere_body(source_id) or _idle_job_body(_NO_JOB_FOR_SOURCE)
     return {
         "has_active_job": False,
         "task_id": task_id,
@@ -484,19 +496,8 @@ async def _running_job_body(task_id: str, in_memory: dict, source_id: str) -> di
     """
     task_data = await _load_task_from_redis(task_id) or in_memory
     if task_data.get("source_id") != source_id:
-        return await _queued_job_body(source_id) or _idle_job_body(_NO_JOB_FOR_SOURCE)
-    return {
-        "has_active_job": True,
-        "task_id": task_id,
-        "source_id": task_data.get("source_id"),
-        "status": task_data.get("status", "running"),
-        "progress": task_data.get("progress"),
-        "phases": task_data.get("phases"),
-        "batches": task_data.get("batches"),
-        "stats": task_data.get("stats"),
-        "started_at": task_data.get("started_at"),
-        "message": "Indexing job is in progress",
-    }
+        return await _elsewhere_body(source_id) or _idle_job_body(_NO_JOB_FOR_SOURCE)
+    return running_body(task_id, task_data)
 
 
 @router.get("/index/current")
@@ -525,7 +526,7 @@ async def get_current_indexing_job(source_id: SourceIdQuery):
     async with _tasks_lock:
         task_id = _current_indexing_task_id
         if task_id is None:
-            return JSONResponse(await _queued_job_body(source_id) or _idle_job_body())
+            return JSONResponse(await _elsewhere_body(source_id) or _idle_job_body())
         existing_task = _active_tasks.get(task_id)
         if existing_task is None or existing_task.done():
             return JSONResponse(await _finished_job_body(task_id, source_id))

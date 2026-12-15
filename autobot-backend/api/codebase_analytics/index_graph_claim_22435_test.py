@@ -39,6 +39,13 @@ def graph_builds(started, monkeypatch):
     gate.set()
 
 
+async def _end_builds(graph_builds):
+    """Let the builds the test started finish: the leak guard judges the body, before the fixture's teardown."""
+    graph_builds.gate.set()
+    builds = [t for t in asyncio.all_tasks() if t.get_name().startswith("index_code:")]
+    await asyncio.gather(*builds, return_exceptions=True)
+
+
 def test_the_graph_claim_key_is_not_the_analytics_source_key():
     assert index_dedup.graph_key("atlas") != index_dedup.source_key("atlas", None)
 
@@ -51,6 +58,7 @@ async def test_two_concurrent_triggers_produce_one_build(graph_builds):
     await wait_until(lambda: len(graph_builds.runs) >= 1)
     await asyncio.sleep(0)  # a second build, were one wrongly started, would have run by now
     assert first == second == graph_builds.runs[0] and len(graph_builds.runs) == 1
+    await _end_builds(graph_builds)
 
 
 @pytest.mark.asyncio
@@ -67,6 +75,7 @@ async def test_a_graph_build_does_not_block_the_analytics_scan_of_the_source(gra
     await kci.queue_code_index("atlas", "/clone/atlas")
     answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
     assert answer["status"] == "started"
+    await _end_builds(graph_builds)
 
 
 @pytest.mark.asyncio

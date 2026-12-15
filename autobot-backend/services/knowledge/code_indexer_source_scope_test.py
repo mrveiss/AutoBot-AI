@@ -132,3 +132,44 @@ async def test_a_source_indexed_before_scoping_is_reindexed_not_skipped(tmp_path
 
     result = await indexer.index_file(str(src), root_dir=str(tmp_path))
     assert result.success > 0 and result.skipped == 0
+
+
+async def _cancelled_build_events(cancels: int) -> list[str]:
+    """Order of write-finished vs claim-release when a build awaiting a threaded write is cancelled *cancels* times."""
+    import threading
+
+    from services.knowledge.code_graph_records import call_collection
+
+    started, release, events = threading.Event(), threading.Event(), []
+
+    def slow_write(**_kw) -> None:
+        started.set()
+        release.wait(5)
+        events.append("write-finished")
+
+    async def lease() -> None:
+        return None
+
+    async def build() -> None:
+        try:
+            await call_collection(slow_write, lease=lease)
+        finally:
+            events.append("claim-released")  # the backfill's finally
+
+    task = asyncio.ensure_future(build())
+    await asyncio.to_thread(started.wait, 5)
+    for _ in range(cancels):
+        task.cancel()
+        await asyncio.sleep(0)
+    assert not task.done(), "every cancellation must keep waiting for the in-flight write"
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    return events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancels", [1, 2, 3])
+async def test_the_claim_is_released_only_after_the_write_however_often_the_build_is_cancelled(cancels) -> None:
+    """#22435: a second cancel (keepalive, then shutdown) must not let the claim release overtake the write."""
+    assert await _cancelled_build_events(cancels) == ["write-finished", "claim-released"]

@@ -18,8 +18,7 @@ WHAT A CALLER IS
 * a relative path through a base-URL client (``slmApiClient.get('/api-keys')``), resolved with that
   client's base by ``_unconnected_clients`` (which lists every client form it knows);
 * a literal ``/api/...`` path in any other production file (a Python client, a script, a shell
-  health check, an Ansible template), outside the route's own file and off decorator lines; in a
-  Python file a path only quoted in prose (a message, a docstring) is not one (``_unconnected_prose``);
+  health check, an Ansible template), outside the route's own file and off decorator lines;
 * a route under a *declared external* prefix: agent-facing or machine-facing paths the script's
   ``dead_surface`` classifier already names (webhooks, health, metrics, agent APIs), plus
   ``EXTERNAL_CALLER_PREFIXES`` below, each with who calls it.
@@ -68,7 +67,6 @@ from repo_tests._unconnected_clients import client_calls
 from repo_tests._unconnected_common import Tree
 from repo_tests._unconnected_helper_calls import helper_calls, reached_by_helper
 from repo_tests._unconnected_mounts import package_mounts
-from repo_tests._unconnected_prose import blank_mentions
 
 from tools.lint._comment_syntax import code_lines
 
@@ -260,9 +258,7 @@ def other_callers(tree: Tree, audit: Audit) -> dict[str, set[str]]:
     """Normalised ``/api/`` paths named by production files outside the two frontends' ``src``.
 
     Route decorators are blanked first, so a backend file declaring ``@router.get("/api/x")`` is
-    not its own caller. A Python file's prose (a message, a docstring, a constant only ever printed)
-    is blanked too, so a hint telling an operator to call a path does not call it (#21366). Comments
-    are not stripped: a comment naming a path counts as a caller.
+    not its own caller. Comments are not stripped: a comment naming a path counts as a caller.
     """
     mod, calls = audit.mod, {}
     skip = (*(f"{f}/" for f in FRONTENDS), "docs/")
@@ -270,7 +266,6 @@ def other_callers(tree: Tree, audit: Audit) -> dict[str, set[str]]:
         text = tree.text(rel)
         if rel.startswith(skip) or "/api/" not in text:
             continue
-        text = blank_mentions(rel, text)
         body = mod.ROUTE_DECORATOR_RE.sub("", text) if "@" in text else text
         # a quoted `/api/..` or one behind a URL base (`$BASE/api/..`, `f"{base}/api/.."`, `host:8001/api/..`)
         for hit in (*mod.FE_API_RE.findall(body), *mod.URL_BASE_API_RE.findall(body)):

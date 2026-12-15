@@ -18,7 +18,7 @@ from auth_middleware import get_current_user
 from models.approval import Approval
 from services import approval_execution
 from services import code_graph_unscoped_cleanup as svc
-from services.approval_gate_service import ApprovalGateService
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 from testkit.canonical_gate import canonical_resolver
 from testkit.fake_async_session import FakeAsyncSession
 from testkit.fake_graph_collection import OTHER_SOURCE, SOURCE, FakeGraphCollection, legacy_records, sample_records
@@ -204,18 +204,9 @@ def test_an_empty_graph_is_a_recorded_no_op_that_does_not_raise():
     assert record.await_args.kwargs["done"] is True
 
 
-async def _noop():
-    return None
-
-
 @pytest.fixture
-def chain(monkeypatch):
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
-    audit = AsyncMock(return_value=True)
-    monkeypatch.setattr(approval_execution, "audit_log", audit)
-    monkeypatch.setattr("services.kb_cleanup_proposals.audit_log", audit)
+def chain(approval_chain):  # noqa: F811
+    approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     svc.register_unscoped_delete()
 
 

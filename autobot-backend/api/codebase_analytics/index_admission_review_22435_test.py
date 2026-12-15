@@ -7,6 +7,7 @@
 
 import asyncio
 import json
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -19,6 +20,7 @@ from api.codebase_analytics.index_one_job_per_source_22435_test import (  # noqa
     _queue_both,
     _seed_queue,
     _shared,
+    _state,
     started,
     wait_until,
 )
@@ -155,3 +157,60 @@ async def test_the_contended_retry_delay_is_finite_and_short(monkeypatch):
     assert index_dedup._contended_retry_s() == 0.0
     monkeypatch.setenv("AUTOBOT_CODEBASE_INDEX_CONTENDED_RETRY_S", "nan")
     assert index_dedup._contended_retry_s() == index_dedup.INDEX_CONTENDED_RETRY_DEFAULT_S
+
+
+@pytest.mark.asyncio
+async def test_a_local_copy_another_worker_consumed_is_not_reported_queued_and_a_new_request_starts(started):
+    indexing._index_queue.append(dict(ATLAS))  # recovered here; worker A started it and took it out of Redis
+    assert await index_dedup.find_queued("source:atlas", indexing._index_queue) is None
+    await indexing.start_or_queue_index("atlas", "/clone/atlas")
+    await wait_until(lambda: len(started.launched) == 1)  # the stale copy is dropped by the drain, the new entry runs
+    assert [s for _, s in started.launched] == ["atlas"]
+
+
+@pytest.mark.asyncio
+async def test_a_local_copy_redis_still_holds_or_never_held_is_reported_queued(started):
+    await _queue_both(started.redis, [ATLAS])
+    assert await index_dedup.find_queued("source:atlas", indexing._index_queue) == 1
+    indexing._index_queue.clear()
+    indexing._index_queue.append({**BOREALIS, indexing._LOCAL_ONLY: True})  # control: Redis never could hold it
+    assert await index_dedup.find_queued("source:borealis", indexing._index_queue) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_local_copy_is_kept_with_a_warning_when_redis_cannot_be_asked(started, monkeypatch, caplog):
+    indexing._index_queue.append(dict(ATLAS))
+    monkeypatch.setattr(progress_tracker, "_queue_entry_in_redis", AsyncMock(return_value=None))
+    with caplog.at_level(logging.WARNING):
+        assert await index_dedup.find_queued("source:atlas", indexing._index_queue) == 1
+    assert "source:atlas" in " ".join(r.getMessage() for r in caplog.records)
+
+
+def _run_elsewhere(started, source_id="atlas"):
+    started.redis.data[f"{index_dedup._RUN_PREFIX}source:{source_id}"] = "t-remote"
+    started.states["t-remote"] = {**_state("running", 0), "source_id": source_id, "progress": {"current": 3}}
+
+
+@pytest.mark.asyncio
+async def test_a_poll_resolves_a_source_running_on_another_worker_instead_of_idle(started):
+    _run_elsewhere(started)
+    body = json.loads((await indexing.get_current_indexing_job("atlas")).body)
+    assert (body["has_active_job"], body["task_id"], body["status"]) == (True, "t-remote", "running")
+    assert body["progress"] == {"current": 3} and body["source_id"] == "atlas"
+    assert json.loads((await indexing.get_current_indexing_job("borealis")).body)["status"] == "idle"  # control
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("local_job_done", [False, True], ids=["running_job_of_another_source", "finished_job"])
+async def test_the_other_source_fallbacks_resolve_the_remote_run_before_idle(started, monkeypatch, local_job_done):
+    _run_elsewhere(started)
+    local = _fake_task()
+    if local_job_done:
+        local.cancel()
+        await asyncio.sleep(0)
+    started.states["t-local"] = {"status": "running", "source_id": "borealis"}
+    monkeypatch.setattr(indexing, "_current_indexing_task_id", "t-local")
+    monkeypatch.setattr(indexing, "_active_tasks", {"t-local": local})
+    body = json.loads((await indexing.get_current_indexing_job("atlas")).body)
+    assert (body["has_active_job"], body["task_id"]) == (True, "t-remote")
+    assert json.loads((await indexing.get_current_indexing_job("cirrus")).body)["status"] == "idle"  # control

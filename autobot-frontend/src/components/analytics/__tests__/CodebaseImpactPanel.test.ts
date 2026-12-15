@@ -145,7 +145,7 @@ describe('CodebaseImpactPanel', () => {
 
     expect(get).toHaveBeenCalledTimes(1)
     expect(get.mock.calls[0][0]).toBe('/api/analytics/codebase/impact')
-    expect(get.mock.calls[0][1].query).toMatchObject({ node_id: 'my.pkg.Widget' })
+    expect(get.mock.calls[0][1].query).toMatchObject({ node_id: `${SOURCE}:my.pkg.Widget` })
   })
 
   it('sends the selected code source with the request (#21010)', async () => {

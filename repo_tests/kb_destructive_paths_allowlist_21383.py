@@ -47,9 +47,6 @@ ALLOWLIST: dict[str, str] = {
     "autobot-backend/utils/advanced_cache_manager.py": (
         "NOT_KNOWLEDGE: deletes cache keys (knowledge query/embedding caches)"
     ),
-    "autobot-backend/api/codebase_analytics/chromadb_storage.py": (
-        "NOT_KNOWLEDGE: drops and rebuilds the codebase-analytics ChromaDB collection and its cache keys"
-    ),
     "autobot-backend/api/knowledge_rag.py": _BENCH,
     "autobot-backend/knowledge/rag_benchmarks.py": _BENCH,
     "autobot-infrastructure/shared/scripts/utilities/migrate_redis_to_chromadb.py": (

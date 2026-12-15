@@ -250,6 +250,18 @@ async def _pop_queue_entry_redis(entry: Dict) -> bool | None:
     return None
 
 
+async def _queue_entry_in_redis(entry: Dict) -> bool | None:
+    """Whether the shared queue still holds this entry, by value: None = Redis could not be asked."""
+    try:
+        redis = await get_async_redis_client(database="analytics")
+        if redis:
+            items = await redis.lrange(_QUEUE_REDIS_KEY, 0, -1)
+            return json.dumps(entry, default=str) in [i.decode("utf-8") if isinstance(i, bytes) else i for i in items]
+    except Exception as e:
+        logger.warning("Redis queue membership check failed: %s", e)
+    return None
+
+
 async def _remove_queue_key_redis(key: str, keep_first: bool = False) -> None:
     """Remove the entries of one source key from the Redis queue, atomically; others are untouched (#23018)."""
     try:

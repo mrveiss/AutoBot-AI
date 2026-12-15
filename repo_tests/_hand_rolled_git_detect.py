@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import ast
 
+from tools.lint import _parse_cache as parse_cache
 from tools.lint._subprocess_ast import (
     _ASYNC_SUBPROCESS_CALLS,
     _SUBPROCESS_CALLS,
@@ -79,7 +80,7 @@ def count_git_spawns(source: str, *, strict: bool = False) -> int:
     name the file instead of treating it as clean (#22435).
     """
     try:
-        tree = ast.parse(source)
+        tree = parse_cache.parse(source)
     except (SyntaxError, ValueError):
         if strict:
             raise

@@ -11,7 +11,8 @@
       :disabled="phase === 'running'"
       @click="rebuild(true)"
     >
-      <Icon :name="phase === 'running' ? 'spinner' : 'sync-alt'" :class="{ 'fa-spin': phase === 'running' }" />
+      <BaseSpinner v-if="phase === 'running'" size="sm" />
+      <Icon v-else name="sync-alt" />
       {{ phase === 'running' ? $t('analytics.codebase.rebuildGraph.running') : $t('analytics.codebase.rebuildGraph.action') }}
     </button>
 
@@ -32,6 +33,7 @@
 </template>
 
 <script setup lang="ts">
+import { BaseSpinner } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { useCodeGraphRebuild } from '@/composables/analytics/useCodeGraphRebuild'
 

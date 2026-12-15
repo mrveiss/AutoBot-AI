@@ -24,6 +24,8 @@ from services.knowledge.code_graph_records import WriteFenced
 
 logger = get_logger(__name__)
 
+_SOURCE_ID_REFUSED = "source_id is required: 1-128 letters, digits, '.', '_' or '-'"
+
 
 def _coverage_note(unsupported: dict) -> str:
     """Name the code this run could not read (#13510).
@@ -78,8 +80,8 @@ async def resolve_code_index_request(source_id: "str | None", user: "dict | None
         raise HTTPException(status_code=422, detail="source_id must be a string")  # not a TypeError -> 500 (#22435)
     try:
         checked = require_source_id(source_id, "code-graph index")
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except ValueError:  # a fixed message: the refusal text is the validator's, not the client's (#17601)
+        raise HTTPException(status_code=422, detail=_SOURCE_ID_REFUSED) from None
     await authorize_source_access(checked, user)
     return checked, str(await resolve_scan_root(checked))
 

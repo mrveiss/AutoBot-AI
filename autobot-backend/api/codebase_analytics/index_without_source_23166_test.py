@@ -21,6 +21,7 @@ import pytest
 from api.codebase_analytics import chromadb_storage
 from api.codebase_analytics.endpoints import indexing
 from api.source_scope import analysis_scope, is_analysis_scope, require_source_id
+from autobot_shared.testfile_names import is_test_filename
 
 _PACKAGE = Path(__file__).parent
 
@@ -119,7 +120,7 @@ def test_the_collection_drop_detector_sees_calls_only() -> None:
 
 def test_no_code_in_the_indexing_package_drops_a_collection() -> None:
     """The shared collection is never dropped from indexing code (#23166); a new `delete_collection` call fails here."""
-    files = [p for p in _PACKAGE.rglob("*.py") if not p.name.endswith("_test.py")]
+    files = [p for p in _PACKAGE.rglob("*.py") if not is_test_filename(p.name, include_js=False)]
     assert len(files) >= 20, f"only {len(files)} modules found: the sweep did not look where it should"
     found = []
     for path in files:

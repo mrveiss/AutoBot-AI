@@ -45,9 +45,39 @@ def _all_python(root: Path) -> int:
 
 #: Measured 2026-12-14: 4802 production files of 9544 tracked `.py` (0.50); 0.40 leaves room for the
 #: test suite to grow faster than the source without the sweep reading as narrower.
+#: Every top-level tree (or root file) that holds a tracked production `.py`; the discovery is repo-wide, so the
+#: scope is the whole checkout and `verify_scope` fails when a tree gains or loses its last production file.
+_ROOTS = (
+    ".claude/",
+    ".github/",
+    "autobot-backend/",
+    "autobot-browser-worker/",
+    "autobot-frontend/",
+    "autobot-infrastructure/",
+    "autobot-npu-worker/",
+    "autobot-slm-backend/",
+    "autobot-slm-frontend/",
+    "autobot-tts-worker/",
+    "autobot_shared/",
+    "data/",
+    "debug/",
+    "docker/",
+    "docs/",
+    "libs/",
+    "main.py",
+    "pipeline-scripts/",
+    "plugins/",
+    "repo_tests/",
+    "scripts/",
+    "site/",
+    "tools/",
+    "verify_causal_extractor.py",
+)
+
 REACH = declare(
     "hand-rolled-git",
     discover=_production_files,
+    roots=_ROOTS,
     reference=_all_python,
     min_fraction=0.40,
     what="production python files",

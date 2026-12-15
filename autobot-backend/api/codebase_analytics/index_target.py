@@ -12,6 +12,9 @@ from fastapi import HTTPException
 
 from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
 
+from . import progress_tracker
+from .index_dedup import running_task_for, source_key
+
 if TYPE_CHECKING:
     from .endpoints.indexing import IndexCodebaseRequest
 
@@ -100,3 +103,32 @@ def _queued_body(position: int) -> dict:
 
 def _idle_job_body(message: str = "No indexing job is currently running") -> dict:
     return {"has_active_job": False, "task_id": None, "status": "idle", "message": message}
+
+
+def running_body(task_id: str, task_data: dict) -> dict:
+    """The answer for a source whose job is running: its id and progress, from the task record (#1210)."""
+    return {
+        "has_active_job": True,
+        "task_id": task_id,
+        "source_id": task_data.get("source_id"),
+        "status": task_data.get("status", "running"),
+        "progress": task_data.get("progress"),
+        "phases": task_data.get("phases"),
+        "batches": task_data.get("batches"),
+        "stats": task_data.get("stats"),
+        "started_at": task_data.get("started_at"),
+        "message": "Indexing job is in progress",
+    }
+
+
+async def remote_running_body(source_id: str) -> dict | None:
+    """This source's job running on any worker, found by its shared run claim and task record, or None (#22435).
+
+    The shared drain can start a queued source on another worker, so a poll that reaches a worker without the
+    job must not answer idle (the client would stop tracking a job that still runs).
+    """
+    task_id = await running_task_for(source_key(source_id, None))
+    if task_id is None:
+        return None
+    task_data = await progress_tracker._load_task_from_redis(task_id) or {}
+    return running_body(task_id, {"source_id": source_id, **task_data})

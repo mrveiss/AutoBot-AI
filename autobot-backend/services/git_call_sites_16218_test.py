@@ -141,27 +141,106 @@ def test_an_add_timeout_discards_only_the_failed_allocations_own_path_so_a_retry
     assert not any(c[0] == "branch" for c in calls)
 
 
-def test_a_real_allocation_whose_add_timed_out_is_recreated_by_the_retry(repo, monkeypatch):
-    """Contrast with the fakes: a registered, metadata-less worktree is removed so the real retry succeeds."""
-    workspace = repo / ".task-workspaces" / "task-t23"
-    _git(repo, "worktree", "add", "-b", "task-t23", str(workspace))
-    real_run_git = task_workspace.run_git
-    state: list[int] = []
+def _timing_out_after_real_add(real_run_git, state: list[int]):
+    """A run_git whose first `worktree add` really creates the worktree, then reports the timeout."""
 
-    def timing_out_once(argv, **kwargs):
+    def run(argv, **kwargs):
+        done = real_run_git(argv, **kwargs)
         if argv[1] == "add" and not state:
             state.append(1)
             raise subprocess.TimeoutExpired(["git", *argv], 0.1)
-        return real_run_git(argv, **kwargs)
+        return done
 
+    return run
+
+
+def test_a_real_allocation_whose_add_timed_out_is_recreated_by_the_retry(repo, monkeypatch):
+    """Contrast with the fakes: the path this allocation created is removed so the real retry succeeds."""
+    workspace = repo / ".task-workspaces" / "task-t23"
     monkeypatch.setattr(task_workspace, "_fetched_base_ref", lambda root: None)
-    monkeypatch.setattr(task_workspace, "run_git", timing_out_once)
+    monkeypatch.setattr(task_workspace, "run_git", _timing_out_after_real_add(task_workspace.run_git, []))
     with pytest.raises(subprocess.TimeoutExpired):
         task_workspace._git_add_worktree(repo, workspace, "task-t23")
     assert not workspace.exists()
 
     task_workspace._git_add_worktree(repo, workspace, "task-t23")
     assert (workspace / "f.txt").exists()
+
+
+@pytest.mark.parametrize("marker", [None, ".workspace-meta.json", ".active-lock"])
+def test_an_add_timeout_never_removes_a_worktree_another_allocation_owns(repo, monkeypatch, marker):
+    """#22435: a path that was there before the add (or carries another allocation's metadata or lock) is kept."""
+    workspace = repo / ".task-workspaces" / "task-t24"
+    _git(repo, "worktree", "add", "-b", "task-t24", str(workspace))
+    (workspace / "uncommitted.txt").write_text("work", encoding="utf-8")
+    if marker:
+        (workspace / marker).write_text("{}", encoding="utf-8")
+    real_run_git = task_workspace.run_git
+
+    def timing_out(argv, **kwargs):
+        if argv[1] == "add":
+            raise subprocess.TimeoutExpired(["git", *argv], 0.1)
+        return real_run_git(argv, **kwargs)
+
+    monkeypatch.setattr(task_workspace, "_fetched_base_ref", lambda root: None)
+    monkeypatch.setattr(task_workspace, "run_git", timing_out)
+    with pytest.raises(subprocess.TimeoutExpired):
+        task_workspace._git_add_worktree(repo, workspace, "task-t24")
+    assert (workspace / "uncommitted.txt").read_text(encoding="utf-8") == "work"
+
+
+def test_a_marked_path_this_allocation_created_is_still_not_forced_off_disk(repo, monkeypatch):
+    """Contrast: the path did not exist before the add, but a concurrent allocation has since marked it: keep it."""
+    workspace = repo / ".task-workspaces" / "task-t25"
+    monkeypatch.setattr(task_workspace, "_fetched_base_ref", lambda root: None)
+    real_run_git = task_workspace.run_git
+
+    def add_then_foreign_marker(argv, **kwargs):
+        done = real_run_git(argv, **kwargs)
+        if argv[1] == "add":
+            (workspace / ".workspace-meta.json").write_text("{}", encoding="utf-8")
+            raise subprocess.TimeoutExpired(["git", *argv], 0.1)
+        return done
+
+    monkeypatch.setattr(task_workspace, "run_git", add_then_foreign_marker)
+    with pytest.raises(subprocess.TimeoutExpired):
+        task_workspace._git_add_worktree(repo, workspace, "task-t25")
+    assert workspace.exists()
+
+
+def test_concurrent_allocations_of_one_task_create_the_worktree_once(repo, monkeypatch):
+    """#22435: the second allocation waits on the per-task guard and resumes the first's worktree."""
+    import threading
+
+    monkeypatch.setattr(task_workspace, "_fetched_base_ref", lambda root: None)
+    adds: list[str] = []
+    inside, proceed = threading.Event(), threading.Event()
+    real_add = task_workspace._git_add_worktree
+
+    def slow_add(root, workspace_dir, branch):
+        adds.append(branch)
+        inside.set()
+        proceed.wait(5)
+        real_add(root, workspace_dir, branch)
+
+    monkeypatch.setattr(task_workspace, "_git_add_worktree", slow_add)
+    results: list[task_workspace.WorktreeInfo] = []
+
+    def allocate():
+        results.append(task_workspace.allocate("t26", "agent", repo_root=repo))
+
+    first = threading.Thread(target=allocate)
+    first.start()
+    assert inside.wait(5)
+    second = threading.Thread(target=allocate)
+    second.start()
+    second.join(0.5)
+    assert second.is_alive(), "the second allocation must wait for the first one's add"
+    proceed.set()
+    first.join(10)
+    second.join(10)
+    assert adds == ["task-t26"]
+    assert sorted(r.is_new for r in results) == [False, True]
 
 
 def test_a_branch_delete_timeout_after_a_successful_removal_does_not_fail_the_release(repo, monkeypatch):

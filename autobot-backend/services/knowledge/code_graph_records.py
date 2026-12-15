@@ -14,8 +14,11 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from autobot_shared.code_graph import ResolvedCall
+from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_call_sites import call_site_metadata, decode_edge_metadata
 from services.knowledge.code_graph_scope import CALLER_KEY, SOURCE_KEY, graph_where
+
+logger = get_logger(__name__)
 
 
 class WriteFenced(Exception):
@@ -40,13 +43,24 @@ async def _drained(call: Awaitable[Any]) -> Any:
     A cancelled ``await asyncio.to_thread(...)`` returns while its thread keeps running. Without the wait the
     caller's ``finally`` releases the build's claim with a write still in flight, which then lands after a
     replacement build owns the source. Waiting here makes the release follow the write.
+
+    The wait is on ``asyncio.wait``, which never cancels the awaited task, and it is repeated for every further
+    cancellation (the keepalive's, then shutdown's): a single ``gather`` would cancel the write task on the
+    second one and let the claim release overtake the still-running thread. The cancellation is re-raised only
+    once the write has settled; a write failure that the cancellation then hides is logged, not dropped.
     """
     task = asyncio.ensure_future(call)
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        await asyncio.gather(task, return_exceptions=True)
-        raise
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            cancelled = True
+    if not cancelled:
+        return task.result()
+    if not task.cancelled() and task.exception() is not None:
+        logger.warning("a graph write failed while its build was being cancelled", exc_info=task.exception())
+    raise asyncio.CancelledError
 
 
 async def call_collection(

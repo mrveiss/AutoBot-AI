@@ -6,6 +6,7 @@
 
 import asyncio
 import contextvars
+import logging
 import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -75,9 +76,69 @@ async def test_a_claim_taken_over_and_released_no_longer_authorises_the_old_run(
     assert await index_dedup.holds_run(KEY, "newer") is True  # control: the run that claimed last
 
 
-async def test_holds_run_true_when_redis_is_unavailable(monkeypatch):
+async def test_holds_run_fails_closed_with_a_warning_when_redis_is_unavailable(monkeypatch, caplog):
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
+    with caplog.at_level(logging.WARNING):
+        assert await index_dedup.holds_run(KEY, "mine") is False
+    assert KEY in " ".join(r.getMessage() for r in caplog.records)
+
+
+async def test_a_claim_taken_without_redis_stays_owned_by_its_process_and_a_redis_one_still_fails_closed(monkeypatch):
+    """Contrast: a no-Redis claim is process-local ownership, so its run keeps writing and renewing;
+    a task that never claimed here still fails closed (#22435)."""
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
+    monkeypatch.setattr(index_dedup, "_running", {})
+    monkeypatch.setattr(index_dedup, "_local_only", {})
+    assert await index_dedup.claim_run(KEY, "mine") is None
     assert await index_dedup.holds_run(KEY, "mine") is True
+    assert await index_dedup.refresh_run(KEY, "mine") is True
+    assert await index_dedup.holds_run(KEY, "other") is False
+    await index_dedup.release_run(KEY, "mine")
+    assert await index_dedup.holds_run(KEY, "mine") is False
+
+
+async def test_holds_run_fails_closed_with_a_warning_when_the_claim_cannot_be_read(monkeypatch, caplog):
+    broken = MagicMock(get=AsyncMock(side_effect=ConnectionError("boom")))
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=broken))
+    with caplog.at_level(logging.WARNING):
+        assert await index_dedup.holds_run(KEY, "mine") is False
+    assert "boom" in " ".join(r.getMessage() for r in caplog.records)
+
+
+async def test_a_run_cut_off_from_redis_writes_nothing_more(fenced, monkeypatch):
+    collection = MagicMock(upsert=AsyncMock())
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
+    with pytest.raises(IndexLeaseLost):
+        await _in(fenced, chromadb_storage._upsert_with_stale_retry, collection, ["a"], ["d"], [{}], None, "mine", 1)
+    collection.upsert.assert_not_awaited()
+
+
+async def test_a_renewal_that_cannot_reach_redis_stops_the_run_with_a_warning(monkeypatch, caplog):
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
+    with caplog.at_level(logging.WARNING):
+        assert await index_dedup.refresh_run(KEY, "mine") is False
+    broken = MagicMock(eval=AsyncMock(side_effect=ConnectionError("boom")))
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=broken))
+    with caplog.at_level(logging.WARNING):
+        assert await index_dedup.refresh_run(KEY, "mine") is False
+    assert "boom" in " ".join(r.getMessage() for r in caplog.records)
+
+
+async def test_a_contended_acquire_leaves_the_last_owner_untouched_and_a_won_one_records_it(monkeypatch):
+    client = await _real_redis()
+    key = index_dedup.source_key(f"src-{uuid.uuid4().hex}", None)
+    claim, last = index_dedup.owner_keys(key)
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=client))
+    try:
+        assert await index_dedup._try_set(key, "a") is True
+        assert (await client.get(claim), await client.get(last)) == (b"a", b"a") and await client.ttl(last) > 0
+        await client.set(last, "b")  # a later owner's mark, written while "c" was paused
+        assert await index_dedup._try_set(key, "c") is False
+        assert (await client.get(claim), await client.get(last)) == (b"a", b"b")  # the loser wrote nothing
+        assert await index_dedup.refresh_run(key, "a") is True  # control: an uncontended renewal is still valid
+    finally:
+        await client.delete(claim, last, f"{index_dedup._BEAT_PREFIX}a")
+        await client.aclose()
 
 
 async def test_ensure_lease_is_a_noop_without_a_bound_run():

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
 
 from api.codebase_analytics import index_dedup, progress_tracker
 from api.codebase_analytics.endpoints import indexing, queue
@@ -121,8 +122,17 @@ class FakeRedis:
         self.expires[last] = self.now + int(last_ttl)  # the last owner's mark is renewed with the claim
         return 1 if holder else 2
 
+    def _acquire(self, claim, last, task, ttl, last_ttl):
+        if claim in self.data:
+            return 0
+        self.data[claim], self.data[last] = task, task
+        self.expires[claim], self.expires[last] = self.now + int(ttl), self.now + int(last_ttl)
+        return 1
+
     async def eval(self, script, _numkeys, key, token, *args):
         self._live()
+        if script is index_dedup._ACQUIRE_RUN:
+            return self._acquire(key, token, *args)
         if script is index_dedup._REFRESH_OR_REVIVE:
             return self._refresh_or_revive(key, token, *args)
         if "cjson" in script:  # the shared-queue filter: only this source's entries go
@@ -135,12 +145,15 @@ class FakeRedis:
         return await self.delete(key)
 
 
-@pytest.fixture
-def started(monkeypatch):
-    """Clean module state, a shared fake Redis, and a subprocess that runs until released."""
+@pytest_asyncio.fixture
+async def started(monkeypatch):
+    """Clean module state, a shared fake Redis, and a subprocess that runs until released.
+
+    Async so the teardown runs on the test's own loop: releasing the gate wakes waiters of that loop."""
     redis = FakeRedis()
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=redis))
     monkeypatch.setattr(index_dedup, "_running", {})
+    monkeypatch.setattr(index_dedup, "_local_only", {})
     monkeypatch.setattr(index_dedup, "_local_tasks", {})
     monkeypatch.setattr(index_dedup, "_keepalives", {})
     states = {}  # task id -> the task state Redis holds; absent = not saved yet
@@ -304,13 +317,13 @@ async def test_restart_recovery_keeps_queued_work_when_the_claim_is_stale(starte
 
 @pytest.mark.asyncio
 async def test_a_holder_that_expired_between_the_set_and_the_read_is_retried(started, monkeypatch):
-    real_set, calls = started.redis.set, []
+    real_eval, calls = started.redis.eval, []
 
-    async def set_once_lost(key, value, nx=False, ex=None):
-        calls.append(key)
-        return None if len(calls) == 1 else await real_set(key, value, nx=nx, ex=ex)
+    async def eval_once_lost(script, numkeys, *args):
+        calls.append(script)
+        return 0 if len(calls) == 1 else await real_eval(script, numkeys, *args)
 
-    monkeypatch.setattr(started.redis, "set", set_once_lost)
+    monkeypatch.setattr(started.redis, "eval", eval_once_lost)
     assert await index_dedup.claim_run("source:atlas", "t-new") is None
     assert started.redis.data[f"{index_dedup._RUN_PREFIX}source:atlas"] == "t-new"
 
@@ -407,25 +420,23 @@ async def test_a_won_claim_writes_the_last_owner_with_its_ttl(started):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_last_owner_write_keeps_the_won_claim_and_warns_naming_the_key(started, monkeypatch, caplog):
+async def test_the_claim_and_its_last_owner_are_one_script_and_a_failure_warns_naming_the_key(
+    started, monkeypatch, caplog
+):
+    sets = []
     real_set = started.redis.set
-
-    async def set_failing_on_last(key, *args, **kwargs):
-        if key.startswith(index_dedup._LAST_PREFIX):
-            raise ConnectionError("boom")
-        return await real_set(key, *args, **kwargs)
-
-    monkeypatch.setattr(started.redis, "set", set_failing_on_last)
+    monkeypatch.setattr(started.redis, "set", lambda key, *a, **kw: (sets.append(key), real_set(key, *a, **kw))[1])
+    assert await index_dedup._try_set("source:atlas", "t1") is True
+    assert sets == []  # no separate write a paused claimer could land after a later owner's (#22435)
+    monkeypatch.setattr(started.redis, "eval", AsyncMock(side_effect=ConnectionError("boom")))
     with caplog.at_level(logging.WARNING):
-        assert await index_dedup._try_set("source:atlas", "t1") is True  # not None: the claim is held
-    assert started.redis.data[f"{index_dedup._RUN_PREFIX}source:atlas"] == "t1"
-    assert f"{index_dedup._LAST_PREFIX}source:atlas" in " ".join(r.getMessage() for r in caplog.records)
-    assert await index_dedup.claim_run("source:borealis", "t2") is None  # control: the claim path still works
+        assert await index_dedup._try_set("source:borealis", "t2") is None  # unavailable, never "won"
+    assert "source:borealis" in " ".join(r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.asyncio
 async def test_a_contended_set_with_no_holder_to_name_is_never_a_claim(started, monkeypatch):
-    monkeypatch.setattr(started.redis, "set", AsyncMock(return_value=None))
+    monkeypatch.setattr(started.redis, "eval", AsyncMock(return_value=0))
     assert await index_dedup.claim_run("source:atlas", "t-b") == index_dedup.CONTENDED
     assert "source:atlas" not in index_dedup._running
     monkeypatch.setattr(indexing, "INDEX_CONTENDED_RETRY_S", 0)
