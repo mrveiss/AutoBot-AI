@@ -30,13 +30,14 @@ from api.schemas_analytics import (
     UsageSummaryResponse,
 )
 from api.schemas_common import UsageRecordResponse
+from api.usage_principal import named_user_principal
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
 from autobot_shared.time_utils import now_utc, utc_timestamp
-from llm_shared.run_credentials import llm_principal_scope_for
+from llm_shared.run_credentials import llm_principal_scope, llm_principal_scope_for
 from services.chat_budget_gate import record_tenant_spend
 from services.llm_cost_tracker import get_cost_tracker
 
@@ -209,6 +210,35 @@ def _event_user(body: UsageRecordEndpointRequest, current_user: dict) -> str:
     return body.user_id or own
 
 
+async def _event_principal(user_id: str, current_user: dict) -> tuple[str, Any]:
+    """``(the user the event is counted for, the scope naming that user's organisation)`` (#23064).
+
+    The caller's own event runs under the caller's organisation. An admin's event for another user runs under THAT
+    user's, so a user of another organisation never charges the admin's.
+    """
+    if user_id == (resolve_principal_id(current_user) or current_user.get("username", "")):
+        return user_id, llm_principal_scope_for(current_user)
+    principal, org = await named_user_principal(user_id)
+    return principal, llm_principal_scope(principal, org)
+
+
+async def _track_event(body: UsageRecordEndpointRequest, user_id: str):
+    """Track the event for *user_id* and add its cost to the organisation's daily total, as every chat path does."""
+    record = await get_cost_tracker().track_usage(
+        provider=body.provider,
+        model=body.model,
+        input_tokens=body.input_tokens,
+        output_tokens=body.output_tokens,
+        session_id=body.session_id,
+        user_id=user_id,
+        agent_id=body.agent_id,
+        latency_ms=body.latency_ms,
+        success=body.success,
+    )
+    await record_tenant_spend(record)
+    return record
+
+
 @router.post("/record", response_model=UsageRecordResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -228,21 +258,9 @@ async def record_usage_event(
 
     Issue #1807: Billing-ready usage event ingestion.
     """
-    tracker = get_cost_tracker()
-    user_id = _event_user(body, current_user)
-    with llm_principal_scope_for(current_user):  # the tracker's hourly counters name the caller's organisation (#20586)
-        record = await tracker.track_usage(
-            provider=body.provider,
-            model=body.model,
-            input_tokens=body.input_tokens,
-            output_tokens=body.output_tokens,
-            session_id=body.session_id,
-            user_id=user_id,
-            agent_id=body.agent_id,
-            latency_ms=body.latency_ms,
-            success=body.success,
-        )
-        await record_tenant_spend(record)  # the organisation's daily total, as every other tracked chat path writes it
+    user_id, scope = await _event_principal(_event_user(body, current_user), current_user)
+    with scope:  # the tracker's hourly counters name the billed user's organisation (#20586, #23064)
+        record = await _track_event(body, user_id)
     return {
         "recorded": True,
         "cost_usd": record.cost_usd,

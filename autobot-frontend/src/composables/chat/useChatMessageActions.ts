@@ -7,6 +7,7 @@
  * Copy, delete and retry for a chat message (#18243, step 5a batch 2), moved out of
  * ChatMessages.vue. Delete and retry go through the same controller calls as before.
  */
+import { CompanyRefusalHandled } from '@/models/controllers/companyRefusal'
 import { useI18n } from 'vue-i18n'
 import { useClipboard } from '@/composables/useClipboard'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
@@ -54,6 +55,7 @@ export function useChatMessageActions() {
       }
       await controller.sendMessage(message.content)
     } catch (error) {
+      if (error instanceof CompanyRefusalHandled) return // the chat was closed and the person told (#23167)
       logger.error('Failed to retry message:', error)
       throw error
     }

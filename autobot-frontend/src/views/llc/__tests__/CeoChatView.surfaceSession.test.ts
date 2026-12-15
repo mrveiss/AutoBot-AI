@@ -1,0 +1,199 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// #23167: CeoChatView switches to the company's own persisted session in setup (before ChatInterface renders),
+// restores the personal /chat session on leave, and goes company A -> company B without passing through personal.
+import { navigateTo } from '@/test/utils/navigate'
+import { HttpError } from '@autobot/ui'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick, reactive } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { useChatStore } from '@/stores/useChatStore'
+import i18n from '@/i18n'
+import en from '@/i18n/locales/en.json'
+import { PERSONAL_SESSION_KEY, companySessionKey } from '@/stores/chatSurfaceSession'
+
+const h = vi.hoisted(() => ({
+  route: { params: { companyId: 'c1' } as Record<string, string> },
+  controller: { switchToSession: vi.fn(), createNewSession: vi.fn() },
+  seenAtRender: [] as Array<string | null>,
+  getMessages: vi.fn(),
+}))
+vi.mock('vue-router', () => ({ useRoute: () => h.route }))
+vi.mock('@/models/repositories', () => ({ chatRepository: { getChatMessages: h.getMessages } }))
+vi.mock('@/models/controllers', () => ({ useChatController: () => h.controller }))
+vi.mock('@/components/chat/ChatInterface.vue', async () => {
+  const { useChatStore: store } = await import('@/stores/useChatStore')
+  return { default: { setup() { h.seenAtRender.push(store().currentSessionId); return () => null } } }
+})
+
+import CeoChatView from '../CeoChatView.vue'
+
+const chat = (id: string) => ({ id, title: id, messages: [], isActive: false })
+
+beforeEach(() => {
+  // the app loads its locale lazily (#12342); load English so the title under test is the real text
+  i18n.global.setLocaleMessage('en', en as never)
+  i18n.global.locale.value = 'en'
+  localStorage.clear()
+  navigateTo('/llc/companies/c1/ceo-chat')
+  setActivePinia(createPinia())
+  h.route = reactive({ params: { companyId: 'c1' } })
+  h.seenAtRender.length = 0
+  h.controller.switchToSession.mockReset().mockImplementation(async (id: string) => { useChatStore().currentSessionId = id })
+  h.getMessages.mockReset().mockResolvedValue([])
+  h.controller.createNewSession.mockReset().mockImplementation(async () => 'created')
+})
+
+function seed(store = useChatStore()) {
+  ;['p1', 'ceo-c1', 'ceo-c2'].forEach((id) => store.importSession(chat(id)))
+  localStorage.setItem(PERSONAL_SESSION_KEY, 'p1')
+  localStorage.setItem(companySessionKey('c1'), 'ceo-c1')
+  localStorage.setItem(companySessionKey('c2'), 'ceo-c2')
+  return store
+}
+
+describe('CeoChatView surface sessions (#23167)', () => {
+  it('opens the company session before ChatInterface renders, never the personal one the store held', async () => {
+    navigateTo('/chat')
+    const store = seed()
+    store.currentSessionId = 'p1' // what /chat left in the store
+    navigateTo('/llc/companies/c1/ceo-chat')
+    mount(CeoChatView)
+    await flushPromises()
+    expect(h.seenAtRender[0]).toBe('ceo-c1')
+    expect(h.controller.switchToSession).toHaveBeenCalledWith('ceo-c1')
+  })
+
+  it('restores the personal /chat session on leave', async () => {
+    const store = seed()
+    const wrapper = mount(CeoChatView)
+    await flushPromises()
+    navigateTo('/chat')
+    wrapper.unmount()
+    await flushPromises()
+    expect(h.controller.switchToSession).toHaveBeenLastCalledWith('p1')
+    expect(store.currentSessionId).toBe('p1')
+    expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('p1')
+    expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+  })
+
+  it('closes the CEO chat synchronously on leave even when the personal chat is missing from the company list', async () => {
+    const store = seed()
+    store.sessions = store.sessions.filter((c) => c.id !== 'p1') // the company-scoped /llc list lacks the personal chat
+    const wrapper = mount(CeoChatView)
+    await flushPromises()
+    h.controller.switchToSession.mockClear()
+    navigateTo('/chat')
+    wrapper.unmount()
+    expect(store.currentSessionId).toBe('p1') // set before any await
+    await flushPromises()
+    expect(h.controller.switchToSession).not.toHaveBeenCalled()
+    expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('p1')
+  })
+
+  it('leaves no open chat when there is no personal chat at all', async () => {
+    const store = seed()
+    localStorage.removeItem(PERSONAL_SESSION_KEY)
+    const wrapper = mount(CeoChatView)
+    await flushPromises()
+    navigateTo('/chat')
+    wrapper.unmount()
+    expect(store.currentSessionId).toBeNull()
+  })
+
+  it('company A to company B enters B directly, without passing through the personal session', async () => {
+    seed()
+    mount(CeoChatView)
+    await flushPromises()
+    h.controller.switchToSession.mockClear()
+    navigateTo('/llc/companies/c2/ceo-chat')
+    h.route.params.companyId = 'c2'
+    await nextTick(); await flushPromises()
+    expect(h.controller.switchToSession.mock.calls.map((c) => c[0])).toEqual(['ceo-c2'])
+    expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('p1')
+    expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+    expect(localStorage.getItem(companySessionKey('c2'))).toBe('ceo-c2')
+  })
+
+  describe('the saved CEO chat is not looked up in the list on screen', () => {
+    const withoutRow = () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1') // the general list excludes CEO chats
+      return store
+    }
+
+    it('opens a saved chat the list lacks when the backend still has it, creating nothing', async () => {
+      const store = withoutRow()
+      mount(CeoChatView)
+      await flushPromises()
+      expect(h.getMessages).toHaveBeenCalledWith('ceo-c1')
+      expect(store.sessions.some((c) => c.id === 'ceo-c1')).toBe(true)
+      expect(h.controller.switchToSession).toHaveBeenCalledWith('ceo-c1')
+      expect(h.controller.createNewSession).not.toHaveBeenCalled()
+      expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+    })
+
+    it.each([403, 404])('creates a replacement only when the backend confirms the saved chat is gone (%s)', async (status) => {
+      withoutRow()
+      // the real error shape: ChatRepository._request throws HttpError, which carries .status
+      h.getMessages.mockRejectedValue(new HttpError(status, 'gone'))
+      mount(CeoChatView)
+      await flushPromises()
+      expect(h.controller.createNewSession).toHaveBeenCalledTimes(1)
+      expect(h.controller.createNewSession.mock.calls[0][0]).toBe('CEO · c1') // i18n llc.ceoChat.sessionTitle
+    })
+
+    it('never creates a replacement over a saved chat when the lookup merely failed', async () => {
+      withoutRow()
+      h.getMessages.mockRejectedValue(new Error('network down'))
+      mount(CeoChatView)
+      await flushPromises()
+      expect(h.controller.createNewSession).not.toHaveBeenCalled()
+      expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+    })
+  })
+
+  describe('an enter that resolves after the visit ended applies nothing', () => {
+    const lateLookup = () => {
+      let release: (v: unknown[]) => void = () => {}
+      h.getMessages.mockReturnValue(new Promise((resolve) => { release = resolve }))
+      return () => release([])
+    }
+
+    it('company A to B: the late lookup of A never switches to A, and B keeps its own key', async () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1')
+      const resolveA = lateLookup() // A's lookup is in flight
+      mount(CeoChatView)
+      await flushPromises()
+      h.getMessages.mockResolvedValue([])
+      navigateTo('/llc/companies/c2/ceo-chat')
+      h.route.params.companyId = 'c2'
+      await nextTick(); await flushPromises()
+      h.controller.switchToSession.mockClear()
+      resolveA() // A resolves late
+      await flushPromises()
+      expect(h.controller.switchToSession).not.toHaveBeenCalledWith('ceo-c1')
+      expect(localStorage.getItem(companySessionKey('c2'))).toBe('ceo-c2')
+      expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+    })
+
+    it('leaving to /chat mid-flight: the late lookup does not open the CEO chat on /chat or in the personal key', async () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1')
+      const resolve = lateLookup()
+      const wrapper = mount(CeoChatView)
+      await flushPromises()
+      navigateTo('/chat')
+      wrapper.unmount()
+      await flushPromises()
+      resolve()
+      await flushPromises()
+      expect(h.controller.switchToSession).not.toHaveBeenCalledWith('ceo-c1')
+      expect(store.currentSessionId).toBe('p1')
+      expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('p1')
+      expect(h.controller.createNewSession).not.toHaveBeenCalled()
+    })
+  })
+})
