@@ -4472,7 +4472,12 @@
       "proposeErrorFallback": "Failed to create the approval request",
       "proposed": "Proposed (approval {id}) — decide it in the Approvals inbox",
       "subtitle": "Read-only findings. Each row only creates an approval request; nothing is removed until a human approves it in the Approvals inbox.",
-      "title": "Knowledge cleanup"
+      "title": "Knowledge cleanup",
+      "vaultImport": {
+        "propose": "Propose vault import",
+        "subtitle": "Connector credentials still held only in the legacy store are copied into the vault once a human approves the proposal in the Approvals inbox. Nothing is copied before then.",
+        "title": "Legacy credential store"
+      }
     },
     "refresh": "Refresh",
     "resources": {

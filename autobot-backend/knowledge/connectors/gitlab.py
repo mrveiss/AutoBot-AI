@@ -119,6 +119,7 @@ class GitLabConnector(AbstractConnector):
     Supports incremental sync via ``updated_at`` comparison cached in Redis.
     """
 
+    __legacy_credential_fields__ = frozenset({"token"})  # old records: `token`, not `key` (#22629)
     connector_type = "gitlab"
     tier = 1
     max_concurrency = 4
@@ -131,7 +132,7 @@ class GitLabConnector(AbstractConnector):
     def __init__(self, config: ConnectorConfig) -> None:
         super().__init__(config)
         cfg = config.config
-        self._token: str = cfg.get("token", "")
+        self._token: str = cfg.get("key") or cfg.get("token", "")  # ApiKeyAuth stores `key` (#22629)
         self._base_url: str = cfg.get("gitlab_url", "https://gitlab.com").rstrip("/")
         self._api_base: str = "%s/api/v4" % self._base_url
         self._project_ids: List[str] = [str(p) for p in cfg.get("project_ids", [])]
@@ -473,11 +474,10 @@ class GiteaConnector(AbstractConnector):
     ``gitea:{connector_id}:repo:{owner}:{repo}:{kind}:{number}``.
     """
 
+    __legacy_credential_fields__ = frozenset({"token"})  # old records: `token`, not `key` (#22629)
     connector_type = "gitea"
     tier = 1
-    # Issue #12659: shares GitLabConnector's "connector:gitlab:ts:" Redis
-    # namespace (pre-existing behavior, preserved — not derived from
-    # connector_type since that would change the key prefix to "gitea").
+    # Issue #12659: shares GitLabConnector's "connector:gitlab:ts:" Redis namespace (preserved, not derived).
     _ts_redis_prefix = _REDIS_TS_PREFIX
     max_concurrency = 4
 
@@ -488,7 +488,7 @@ class GiteaConnector(AbstractConnector):
     def __init__(self, config: ConnectorConfig) -> None:
         super().__init__(config)
         cfg = config.config
-        self._token: str = cfg.get("token", "")
+        self._token: str = cfg.get("key") or cfg.get("token", "")  # ApiKeyAuth stores `key` (#22629)
         self._base_url: str = cfg.get("gitea_url", "").rstrip("/")
         self._api_base: str = "%s/api/v1" % self._base_url
         raw_repos: List[str] = cfg.get("repos", [])

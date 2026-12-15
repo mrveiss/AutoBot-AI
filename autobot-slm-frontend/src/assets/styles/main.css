@@ -51,7 +51,7 @@
 }
 
 @utility card {
-  @apply bg-autobot-bg-card rounded-lg shadow-xs border border-autobot-border;
+  @apply bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border;
 }
 
 @utility input {

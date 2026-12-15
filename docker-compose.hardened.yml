@@ -21,7 +21,12 @@
 #
 # The SLM reads SLM_ADMIN_PASSWORD_FILE through services/admin_seed_password.py:
 # it seeds a FRESH install only; an existing admin keeps its stored password (#19368).
-# SLM_JWT_SECRET_FILE is not read yet (#19368): the SLM uses its generated key.
+# SLM_JWT_SECRET_FILE is read by autobot-slm-backend/config.py and wins over SLM_SECRET_KEY and
+# the persisted key; unreadable or empty stops startup (#19368). A new key invalidates old tokens.
+# The backend signs service JWTs and the SLM verifies them, so both mount slm_jwt_secret: the backend reads
+# AUTOBOT_JWT_SECRET_FILE through autobot_shared/ssot_jwt_secret_file.py (wins over AUTOBOT_JWT_SECRET).
+# Upgrade note: the backend's user-session signing key becomes the secret file value, so existing backend
+# user sessions signed with the old key stop verifying and users sign in again (#19368).
 # Note: Postgres credentials are inherited from the base compose so
 # SLM_DATABASE_URL remains consistent with the Postgres user password.
 #
@@ -30,7 +35,7 @@
 # Author: mrveiss
 
 # Secret files keep their host owner and mode inside the container. The SLM runs as
-# uid 999 (docker/slm/Dockerfile), so secrets/slm_*.txt must be readable by it:
+# uid 999 (docker/slm/Dockerfile; the backend image pins the same uid), so secrets/slm_*.txt must be readable by it:
 #   chmod 600 secrets/*.txt && sudo chown 999:999 secrets/slm_admin_password.txt secrets/slm_jwt_secret.txt
 secrets:
   slm_admin_password:
@@ -106,6 +111,11 @@ services:
 
   autobot-backend:
     read_only: true
+    secrets:
+      - slm_jwt_secret
+    environment:
+      # Same secret the SLM verifies with (SLM_JWT_SECRET_FILE below); read by ssot_jwt_secret_file.py (#19368).
+      AUTOBOT_JWT_SECRET_FILE: /run/secrets/slm_jwt_secret
     tmpfs:
       - /tmp
       - /app/config:mode=1777  # config_manager creates config dir on init
@@ -133,6 +143,10 @@ services:
 
   autobot-worker:
     read_only: true
+    secrets:
+      - slm_jwt_secret
+    environment:
+      AUTOBOT_JWT_SECRET_FILE: /run/secrets/slm_jwt_secret  # same image and secret as autobot-backend (#19368)
     tmpfs:
       - /tmp
       - /app/config:mode=1777  # config_manager creates config dir on init

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Mapping
 
-from chat_workflow import limits
+import chat_workflow.limits as limits
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
 from chat_workflow.tool_call_args import clean_reply_text, parse_failure_step
 
@@ -57,19 +57,4 @@ def apply_parse_feedback(state: Mapping[str, Any], update: Dict[str, Any], strea
         "execution_history": history,
         "parse_retries": retries + 1,
         "parse_retry_pending": True,
-    }
-
-
-def inline_update(ctx, llm_response, should_continue, iteration, all_responses, parsed_tool_calls, messages) -> dict:
-    """The state update of one inline (dispatching) generation pass of ``generate_response``."""
-    return {
-        "llm_response": llm_response or "",
-        "should_continue": should_continue,
-        "iteration_count": iteration,
-        "all_llm_responses": all_responses,
-        "tool_calls": parsed_tool_calls,
-        "execution_history": list(ctx.execution_history),  # #19715: the next prompt is built from this
-        "workflow_messages": messages,
-        "tool_loop_warning": "",  # reset so a loop warning is only active for one cycle (#3254)
-        "consecutive_invalid_tool_calls": ctx.consecutive_invalid_tool_calls,  # #20848
     }

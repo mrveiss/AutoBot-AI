@@ -21,6 +21,7 @@ from typing import Any
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
+from autobot_shared.paths import project_root
 from autobot_shared.slug import sanitize_token
 from autobot_shared.ssot_config import QUALITY_MODEL, config
 from autobot_shared.ssot_constants import TTL_1_HOUR
@@ -31,7 +32,7 @@ from utils.line_index import LineIndex  # #12884
 # Issue #542: Handle imports for both standalone execution and backend import
 # When imported from backend, project root is in sys.path
 # When running standalone, we need to add it manually
-_project_root = Path(__file__).resolve().parents[3]  # tools/code-analysis-suite/src -> project root
+_project_root = project_root()  # #18101: the canonical resolver, not a depth
 if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 

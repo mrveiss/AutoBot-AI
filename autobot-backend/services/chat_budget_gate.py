@@ -43,7 +43,7 @@ import services.chat_budget_bounds as guard
 from autobot_shared.category_defaults import CategoryDefaults
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase, get_async_redis_client
-from autobot_shared.time_utils import now_utc
+from autobot_shared.time_utils import event_time, now_utc
 from constants.ttl_constants import TTL_90_DAYS
 from llm_shared.models import LLMResponse
 from llm_shared.run_credentials import get_llm_principal
@@ -266,7 +266,7 @@ async def record_hourly_spend(record: Any) -> None:
         return
     try:
         redis = await get_async_redis_client(RedisDatabase.ANALYTICS)
-        when = now_utc()  # one hour bucket for every scope of this event, even across an hour boundary
+        when = event_time(getattr(record, "timestamp", None), now_utc())  # one hour for every scope of this event
         async with redis.pipeline() as pipe:
             for namespace, subject in subjects:
                 if subject:
@@ -291,7 +291,8 @@ async def record_tenant_spend(record: Any) -> None:
         return
     try:
         redis = await get_async_redis_client(RedisDatabase.ANALYTICS)
-        key = f"{TENANT_SPEND_NS}:{org}:daily:{now_utc().strftime('%Y-%m-%d')}"
+        day = event_time(getattr(record, "timestamp", None), now_utc()).strftime("%Y-%m-%d")  # the event's own day
+        key = f"{TENANT_SPEND_NS}:{org}:daily:{day}"
         await redis.incrbyfloat(key, cost)
         await redis.expire(key, TTL_90_DAYS)
     except Exception:

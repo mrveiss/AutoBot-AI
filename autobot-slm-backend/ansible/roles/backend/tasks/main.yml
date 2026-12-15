@@ -276,6 +276,22 @@
       tags: ['backend', 'config', 'env']
   tags: ['backend', 'config', 'env']
 
+# #23110: the Company OS secrets master key, from the same slm-secrets.env.
+- name: "Backend | Read the Company OS secrets master key (#23110)"
+  ansible.builtin.include_tasks:
+    file: read_llc_secret_master_key.yml
+    apply:
+      tags: ['backend', 'config', 'env']
+  tags: ['backend', 'config', 'env']
+
+# #23105: the session workspaces root the env points at.
+- name: "Backend | Ensure the session workspaces root (#23105)"
+  ansible.builtin.include_tasks:
+    file: ensure_workspaces_dir.yml
+    apply:
+      tags: ['backend', 'config', 'env']
+  tags: ['backend', 'config', 'env']
+
 # #9914: Deploy the systemd unit BEFORE any stop/start so a fresh VM provisions
 # out-of-box. Previously the unit was deployed after the MVA-1633 start task, so
 # first-run on a clean node failed: "Could not find the requested service

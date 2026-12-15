@@ -29,7 +29,7 @@ from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from autobot_shared.ssot_claude_models import CLAUDE_FABLE, CLAUDE_HAIKU, CLAUDE_OPUS, CLAUDE_SONNET, LEGACY_PRICE_ROWS
 from autobot_shared.status_enums import LLMProvider  # noqa: F401 (re-exported, #12661)
-from autobot_shared.time_utils import now_utc, utc_timestamp
+from autobot_shared.time_utils import event_time, now_utc, utc_timestamp
 from constants.model_constants import (
     DEEPSEEK_R1_API,
     DEEPSEEK_V3,
@@ -631,7 +631,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
             redis = await self.get_redis()
 
             # Prepare keys
-            today = now_utc().strftime("%Y-%m-%d")
+            today = event_time(record.timestamp, now_utc()).strftime("%Y-%m-%d")  # the event's day (#23086)
             daily_key = f"{self.DAILY_TOTALS_KEY}:{today}"
             model_key = f"{self.MODEL_TOTALS_KEY}:{record.model}"
 

@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Optional
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from user_management.models.base import Base
@@ -80,6 +80,11 @@ class LLCWorkspaceLease(Base):
     #: needs reclaiming and a deleted row cannot be reclaimed.
     heartbeat_run_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), sa.ForeignKey("llc_heartbeat_runs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: The surfaces (agent terminal, terminal, overseer, on any worker) still using this workspace (#23105): the lease
+    #: is released only when the last one lets go, so one worker's close never releases what another still uses.
+    holders: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text()), nullable=False, server_default=sa.text("'{}'::text[]"), default=list
     )
     branch: Mapped[Optional[str]] = mapped_column(sa.Text(), nullable=True)
     acquired_at: Mapped[datetime] = mapped_column(

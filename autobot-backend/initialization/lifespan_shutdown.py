@@ -250,7 +250,7 @@ async def drain_llc_monitors_and_mesh_scheduler(app: FastAPI, report: "_Shutdown
 
 
 async def stop_llc_services(app: FastAPI, report: "_ShutdownReport") -> None:
-    """Stop LLC outbound sync and the notification router; drain HandoffService."""
+    """Stop LLC outbound sync and the notification router; drain HandoffService and workspace leases."""
     # GH#8257: Stop LLC outbound sync service
     if hasattr(app.state, "llc_outbound_sync") and app.state.llc_outbound_sync:
         if await report.run("LLC outbound sync stop", app.state.llc_outbound_sync.stop()):
@@ -269,6 +269,10 @@ async def stop_llc_services(app: FastAPI, report: "_ShutdownReport") -> None:
         logger.info("✅ LLC HandoffService background tasks drained")
     except Exception as _hs_err:
         report.failed("HandoffService drain", _hs_err)
+    # #23105: cancel this worker's session-workspace lease heartbeats and release retries
+    from services.agent_terminal.session_workspace import cancel_background_tasks
+
+    await report.run("Session workspace heartbeats stop", cancel_background_tasks())
 
 
 async def stop_periodic_schedulers(app: FastAPI, report: "_ShutdownReport") -> None:

@@ -315,3 +315,17 @@ async def test_only_a_refused_internal_key_is_that_finding(monkeypatch, status: 
     with pytest.raises(vc.VaultClientError):
         await vc._request("GET", "/api/v2/secrets/system")
     report.assert_not_awaited()
+
+
+def test_copy_id_or_none_is_none_for_empty_or_malformed_and_never_logs_the_value(caplog) -> None:
+    """The one stored backend-copy id parser: empty and malformed are no copy; a valid id parses."""
+    import uuid
+
+    parse = _load_vault_client().copy_id_or_none
+    valid = uuid.uuid4()
+    assert parse(None, label="t") is None and parse("", label="t") is None
+    assert parse(str(valid), label="t") == valid
+    with caplog.at_level("WARNING"):
+        assert parse("not-a-uuid-secret", label="provider=p") is None
+        assert parse(12345, label="provider=p") is None
+    assert "provider=p" in caplog.text and "not-a-uuid-secret" not in caplog.text
