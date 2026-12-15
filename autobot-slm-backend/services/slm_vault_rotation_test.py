@@ -75,7 +75,7 @@ def test_a_write_after_the_cutover_succeeds_and_the_entry_opens_under_the_new_ke
 async def _mark(vault, new_root):
     """Mark a rotation the way the first rewrap does, without moving any entry."""
     async with vault.module._scoped(None) as session:
-        await vault.module._mark_rotation(session, vault.module._new_kek(new_root))
+        await vault.rotation._mark_rotation(session, vault.rotation._new_kek(new_root))
 
 
 def test_abort_is_refused_while_an_entry_is_sealed_under_the_new_key_and_lists_it(vault):
@@ -192,7 +192,7 @@ def _model_the_locks(vault, monkeypatch) -> _RotationLock:
         finally:
             await lock.release()
 
-    monkeypatch.setattr(vault.module, "_lock_rotation", take)
+    monkeypatch.setattr(vault.rotation, "_lock_rotation", take)
     monkeypatch.setattr(vault.module, "_scoped", committing)
     return lock
 

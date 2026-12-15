@@ -482,7 +482,7 @@ def test_a_delete_that_could_consult_the_backend_files_no_proposal_and_records_n
 
 async def _mark_rotation(vault, new_root):
     async with vault.module._scoped(None) as session:
-        await vault.module._mark_rotation(session, vault.module._new_kek(new_root))
+        await vault.rotation._mark_rotation(session, vault.rotation._new_kek(new_root))
 
 
 def _new_root() -> str:

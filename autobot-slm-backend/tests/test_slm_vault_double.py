@@ -75,6 +75,7 @@ class Double:
         self.audit: list[dict] = []
         self.audit_fails = False
         self.locks: list[tuple[str, bool]] = []  # (what, exclusive): the rotation advisory locks taken
+        self.rotation = None  # the loaded ``services.slm_vault_rotation`` (set by ``install``)
 
     def names(self) -> list[str]:
         return sorted(self.rows)
@@ -144,6 +145,22 @@ def _load_module():
     return module
 
 
+def _load_rotation(monkeypatch, double: Double) -> None:
+    """Load ``services.slm_vault_rotation`` (it imports the loaded vault) and record its advisory lock, which is SQL."""
+    spec = importlib.util.spec_from_file_location(
+        "services.slm_vault_rotation", _BACKEND / "services" / "slm_vault_rotation.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "services.slm_vault_rotation", module)
+    spec.loader.exec_module(module)
+
+    async def lock_rotation(_db, *, exclusive):
+        double.locks.append(("rotation", exclusive))
+
+    monkeypatch.setattr(module, "_lock_rotation", lock_rotation)
+    double.rotation = module
+
+
 def _patch_rows(monkeypatch, double: Double) -> None:
     module = double.module
 
@@ -174,11 +191,8 @@ def _patch_rows(monkeypatch, double: Double) -> None:
                 double.rows.update(before)
             raise
 
-    async def lock_rotation(_db, *, exclusive):  # the real one runs SQL against Postgres; recorded here
-        double.locks.append(("rotation", exclusive))
-
     seams = (("_find", find), ("_list", list_), ("_add", add), ("_remove", remove), ("_scoped", scoped))
-    for name, fn in (("_lock_rotation", lock_rotation), *seams):
+    for name, fn in seams:
         monkeypatch.setattr(module, name, fn)
 
 
@@ -231,6 +245,8 @@ def install(monkeypatch, *consumers) -> Double:
     package = sys.modules.get("services") or types.ModuleType("services")
     monkeypatch.setitem(sys.modules, "services", package)
     monkeypatch.setattr(package, "slm_vault", module, raising=False)
+    _load_rotation(monkeypatch, double)
+    monkeypatch.setattr(package, "slm_vault_rotation", double.rotation, raising=False)
     _bind_consumers(monkeypatch, module, consumers)
     # A consumer loaded earlier holds the client that was live then, not necessarily the one in sys.modules now.
     for consumer in (*(sys.modules.get(name) for name in _CONSUMERS), *consumers):
