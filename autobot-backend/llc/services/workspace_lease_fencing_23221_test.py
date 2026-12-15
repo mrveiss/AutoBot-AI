@@ -187,7 +187,8 @@ async def test_acquire_lease_takes_the_path_lock_before_reclaiming_or_looking_th
     monkeypatch.setattr(svc, "_admit_to_pool", AsyncMock())
     monkeypatch.setattr(svc, "_next_generation", AsyncMock(return_value=1))
 
-    await _acquire(FakeAsyncSession())
+    session = FakeAsyncSession()
+    await _acquire(session)
 
     assert order == ["lock", "reclaim", "check"]
-    svc.lock_workspace_path.assert_awaited_once_with(svc.lock_workspace_path.await_args.args[0], PATH)
+    svc.lock_workspace_path.assert_awaited_once_with(session, PATH)  # the grant's own transaction, on its path
