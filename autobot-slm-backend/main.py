@@ -101,6 +101,7 @@ from services.generated_system_secrets import (
 from services.git_tracker import start_version_checker
 from services.local_admin_socket import start_local_admin_socket
 from services.node_seeder import heal_existing_slm_node_roles
+from services.pending_backend_copy_deletes import start_pending_copy_delete_worker
 from services.reconciler import reconciler_service
 from services.schedule_executor import start_schedule_executor, stop_schedule_executor
 from services.security_posture_auditor import (
@@ -307,6 +308,10 @@ async def lifespan(app: FastAPI):
     a2a_card_task = start_card_refresh_task()
     logger.info("A2A card refresh task started")
 
+    # Retry main-backend key-copy deletes a committed LLM-settings save left pending (#23200)
+    copy_delete_task = start_pending_copy_delete_worker()
+    logger.info("Pending backend-copy delete worker started")
+
     # Credential-free local admin socket for the self-update trigger (#15728).
     # None whenever this process was not started via systemd socket
     # activation (dev checkout, CI, an install predating the socket unit) --
@@ -324,6 +329,7 @@ async def lifespan(app: FastAPI):
     self_heartbeat_task.cancel()
     version_checker_task.cancel()
     a2a_card_task.cancel()
+    copy_delete_task.cancel()
     try:
         await self_heartbeat_task
     except asyncio.CancelledError:
@@ -336,6 +342,10 @@ async def lifespan(app: FastAPI):
         await a2a_card_task
     except asyncio.CancelledError:
         logger.info("A2A card refresh task stopped")
+    try:
+        await copy_delete_task
+    except asyncio.CancelledError:
+        logger.info("Pending backend-copy delete worker stopped")
     stop_schedule_executor()
     logger.info("Schedule executor stopped")
     stop_security_posture_auditor()

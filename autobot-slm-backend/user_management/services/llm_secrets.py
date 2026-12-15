@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -173,14 +174,15 @@ async def delete_provider_legacy_copy(
     *,
     vault_row_removed: bool,
     actor: str | None = None,
+    deferred: list[uuid.UUID] | None = None,
 ) -> None:
     """Phase 2 of a key delete: the earlier main-backend copy and the inline value and references.
 
     *provider_dict* is edited in place so the caller persists it without them. The main-backend delete is an
-    external call a rollback cannot undo, so a caller deleting several providers runs every phase 1 first and
-    this only after all of them succeeded. Residual window: if the commit then fails, the stored entry keeps
-    its ref and the retry is idempotent, since a 404 counts as removed. Leaving a copy would let the key
-    resurrect through the fallback read (#10337).
+    external call a rollback cannot undo. With *deferred* the call is NOT made: the copy's id is appended to it
+    and the caller records it durably with its own commit, then deletes after that commit (#23200), so a save
+    that fails leaves the copy in place. Without it the copy is deleted here, and a 404 counts as removed, so a
+    retry is idempotent. Leaving a copy would let the key resurrect through the fallback read (#10337).
     """
 
     legacy_removed = bool(provider_dict.get(_SENSITIVE_FIELD))
@@ -188,7 +190,11 @@ async def delete_provider_legacy_copy(
     if copy_id:
         if not vault_client.is_configured():  # a recorded copy that cannot be reached must not be dropped silently
             raise slm_vault.EarlierCopyUnreachable("a recorded backend copy cannot be removed: no credentials")
-        legacy_removed = await vault_client.delete_backend_copy(copy_id) or legacy_removed
+        if deferred is not None:
+            deferred.append(copy_id)
+            legacy_removed = True
+        else:
+            legacy_removed = await vault_client.delete_backend_copy(copy_id) or legacy_removed
     if legacy_removed and not vault_row_removed:  # only an earlier copy went: the vault wrote no entry
         who = actor or slm_vault.SERVICE_ACTOR
         await slm_vault.record_legacy_delete(_valid_ref(provider_dict) or _vault_name(provider_name), who)
