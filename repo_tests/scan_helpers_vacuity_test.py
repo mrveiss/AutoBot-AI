@@ -304,9 +304,7 @@ def test_the_ansible_reference_checker_refuses_when_nothing_resolved(tmp_path: P
         capture_output=True,
         text=True,
         encoding="utf-8",
-        # See _run()'s own comment: pinned so this does not depend on the
-        # calling shell's PYTHONPATH.
-        env={**isolated_git_env(), "PYTHONPATH": str(_REPO_ROOT)},
+        env=_checker_env(repo),
     )
 
     assert result.returncode == 1, result.stdout + result.stderr

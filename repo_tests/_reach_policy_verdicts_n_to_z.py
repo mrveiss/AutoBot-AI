@@ -101,7 +101,7 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
     "root-constant-depth-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
-        "Non-test Python under six roots (test files and tests/ or testkit/ directories left out), "
+        "Non-test Python under six roots (test filenames left out; tests/ and testkit/ helpers stay in), "
         "against all tracked Python.",
     ),
     "root-unswallowed-handler-scan": (
