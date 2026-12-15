@@ -46,8 +46,8 @@ NOTES_REFS = ("origin/release", "origin/main")
 _SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:-(?:rc|beta)(?:\.?\d+(?:\.\d+)*)?)?$")
 #: Seconds a git answer is reused; a HEAD change shows within this long. Env-backed per the TTL rule.
 RELEASE_INFO_CACHE_TTL_SECONDS = env_int("AUTOBOT_RELEASE_INFO_CACHE_TTL_SECONDS", 30)
-_CACHE: dict[str, tuple[float, ReleaseInfo]] = {}
-_NOTES_CACHE: dict[tuple[str, str], tuple[float, str | None]] = {}
+_CACHE: dict[tuple[str, str, bool], tuple[float, ReleaseInfo]] = {}
+_NOTES_CACHE: dict[tuple[str, str, str], tuple[float, str | None]] = {}
 _SHA = re.compile(r"^[0-9a-f]{7,64}$")
 
 
@@ -88,109 +88,148 @@ def _configured_version() -> str | None:
 
 
 def _marker_commit(root: Path) -> str | None:
-    """The commit a deploy recorded in a tree that has no ``.git``."""
+    """The commit a deploy recorded in a tree that has no ``.git``; an unreadable marker is no commit."""
     try:
         marker = (root / DEPLOYED_COMMIT_MARKER).read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.debug("deployed-commit marker in %s not usable: %s", root, exc)
         return None
     return marker if _SHA.match(marker) else None
 
 
-def _lookup_release(root: Path | None) -> ReleaseInfo:
-    """One uncached answer. HEAD is resolved once and the tag is asked of that sha, so the pair agrees."""
+def _version_order(version: str) -> tuple:
+    """Sort key: numeric core, a release above its pre-releases, then pre-release numbers, then the text."""
+    core, _, pre = version.partition("-")
+    nums = tuple(int(part) for part in core.split("."))
+    return nums, not pre, tuple(int(part) for part in re.findall(r"\d+", pre)), version
+
+
+def _release_tag_at(root: Path, sha: str) -> str | None:
+    """The highest release version among every tag on ``sha``; tags that are not releases (``nightly``) are ignored."""
+    tags = (_git_output(root, "tag", "--points-at", sha) or "").splitlines()
+    versions = [version for version in map(normalize_version, tags) if version]
+    return max(versions, key=_version_order) if versions else None
+
+
+def _owns_worktree(root: Path) -> bool:
+    """``root`` is itself the git worktree root, not a subdirectory of an enclosing checkout."""
+    top = _git_output(root, "rev-parse", "--show-toplevel")
+    return bool(top) and Path(top).resolve() == root.resolve()
+
+
+def _lookup_release(root: Path | None, commit: str | None = None, own_root: bool = False) -> ReleaseInfo:
+    """One uncached answer. The commit is resolved once (or is the caller's ``commit``) and the tags are asked of it."""
     resolved = root or project_root()
-    head = _git_output(resolved, "rev-parse", "HEAD")
+    if own_root and not _owns_worktree(resolved):
+        return ReleaseInfo(version=None, commit=None)
+    head = commit if commit and _SHA.match(commit) else _git_output(resolved, "rev-parse", "HEAD")
     if head and _SHA.match(head):
-        tag = normalize_version(_git_output(resolved, "describe", "--tags", "--exact-match", head))
+        tag = _release_tag_at(resolved, head)
         return ReleaseInfo(version=tag, commit=head, from_tag=tag is not None)
     # Git cannot answer (no .git, or it failed): only now may the operator stamp speak, for its own tree.
     stamped = _configured_version() if root is None else None
     return ReleaseInfo(version=stamped, commit=_marker_commit(resolved))
 
 
-def get_release_info(root: Path | None = None) -> ReleaseInfo:
+def get_release_info(root: Path | None = None, *, commit: str | None = None, own_root: bool = False) -> ReleaseInfo:
     """Version and commit of the tree at ``root``; default is this installation's own tree.
 
-    An exact tag at HEAD outranks the operator stamp; the stamp applies only when git cannot answer and
-    only to the default tree (another tree, such as the SLM code source, is judged by its own tag).
+    An exact release tag at the commit outranks the operator stamp (several tags: the highest version);
+    the stamp applies only when git cannot answer and only to the default tree (another tree, such as the
+    SLM code source, is judged by its own tag). ``commit`` binds the answer to a sha the caller already
+    read, instead of whatever HEAD is by now. ``own_root`` answers only when ``root`` is itself the git
+    worktree root, so a subdirectory never reports its enclosing checkout's release.
     Cached for ``RELEASE_INFO_CACHE_TTL_SECONDS`` so the unauthenticated version route spawns no git per hit.
     """
-    key = str(root) if root else ""
+    key = (str(root) if root else "", commit or "", own_root)
     now = time.monotonic()
     hit = _CACHE.get(key)
     if hit and hit[0] > now:
         return hit[1]
-    info = _lookup_release(root)
+    info = _lookup_release(root, commit, own_root)
     _CACHE[key] = (now + RELEASE_INFO_CACHE_TTL_SECONDS, info)
     return info
+
+
+def _decode_notes(data: bytes) -> str | None:
+    """Strictly decode capped notes bytes (one decoder for file and ref sources); raises on malformed UTF-8.
+
+    The byte cap may split a character: that partial tail alone is dropped, and only when the cap cut the input.
+    """
+    cut = len(data) > RELEASE_NOTES_MAX_BYTES
+    text = codecs.getincrementaldecoder("utf-8")().decode(data[:RELEASE_NOTES_MAX_BYTES], final=not cut)
+    return text.strip() or None
 
 
 def _read_file_notes(path: Path) -> str | None:
     """The compiled changelog file in the checkout, capped; unreadable or undecodable is no notes."""
     try:
         with path.open("rb") as handle:
-            data = handle.read(RELEASE_NOTES_MAX_BYTES + 1)
-        cut = len(data) > RELEASE_NOTES_MAX_BYTES
-        # A cut may split a character: drop only that partial tail; malformed bytes still raise.
-        text = codecs.getincrementaldecoder("utf-8")().decode(data[:RELEASE_NOTES_MAX_BYTES], final=not cut)
-        return text.strip() or None
+            return _decode_notes(handle.read(RELEASE_NOTES_MAX_BYTES + 1))
     except (OSError, UnicodeDecodeError) as exc:
         logger.debug("changelog file %s not usable for release notes: %s", path, exc)
         return None
 
 
-def _lookup_ref_notes(version: str, root: Path) -> str | None:
-    """``changelog/v<version>.md`` as committed at the first of ``NOTES_REFS`` that has it.
+def _lookup_ref_notes(version: str, root: Path, commit: str | None = None) -> str | None:
+    """``changelog/v<version>.md`` as committed at the first of ``commit`` and ``NOTES_REFS`` that has it.
 
     ``release.yml`` tags the pushed commit, before the changelog commit that adds this file exists
     (#11826), so a tree at the tag lacks it; the file reaches ``main`` and ``release`` afterwards, and
     the code-sync ``git fetch origin`` brings those refs to the node. The file is version-named, so a
     ref can only answer with this release's own section, never another's. ``version`` passed
-    ``normalize_version``, so the argv is fixed shape.
+    ``normalize_version``, so the argv is fixed shape. An undecodable ref is skipped for the next.
     """
-    for ref in NOTES_REFS:
+    for ref in (*((commit,) if commit else ()), *NOTES_REFS):
         try:
-            shown = run_git(["show", f"{ref}:{CHANGELOG_DIR}/v{version}.md"], cwd=root, timeout=10, errors="replace")
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            argv = ["show", f"{ref}:{CHANGELOG_DIR}/v{version}.md"]
+            shown = run_git(argv, cwd=root, timeout=10, text=False, encoding=None)
+            text = _decode_notes(shown.stdout[: RELEASE_NOTES_MAX_BYTES + 1]) if shown.returncode == 0 else None
+        except (OSError, ValueError, subprocess.SubprocessError, UnicodeDecodeError) as exc:
             logger.debug("git show of release notes at %s failed: %s", ref, exc)
             continue
-        text = shown.stdout.encode("utf-8")[:RELEASE_NOTES_MAX_BYTES].decode("utf-8", errors="ignore").strip()
-        if shown.returncode == 0 and text:
+        if text:
             return text
     return None
 
 
-def _read_ref_notes(version: str, root: Path) -> str | None:
+def _read_ref_notes(version: str, root: Path, commit: str | None = None) -> str | None:
     """:func:`_lookup_ref_notes`, reused for the TTL (a ``None`` answer too), so a status poll spawns no git."""
-    key = (str(root), version)
+    key = (str(root), version, commit or "")
     now = time.monotonic()
     hit = _NOTES_CACHE.get(key)
     if hit and hit[0] > now:
         return hit[1]
-    notes = _lookup_ref_notes(version, root)
+    notes = _lookup_ref_notes(version, root, commit)
     _NOTES_CACHE[key] = (now + RELEASE_INFO_CACHE_TTL_SECONDS, notes)
     return notes
 
 
-def get_release_notes(version: str | None, root: Path | None = None, *, tagged: bool = False) -> str | None:
+def get_release_notes(
+    version: str | None, root: Path | None = None, *, tagged: bool = False, commit: str | None = None
+) -> str | None:
     """The changelog section of release ``version``, or ``None`` if there is none to show.
 
-    The checkout's file first. Only for a version git proved is the tag at HEAD (``tagged``) is it
-    then looked up on the fetched refs; a stamped or untagged tree never triggers a ref lookup.
+    The checkout's file first (unless ``commit`` binds the answer to that sha, then the file as committed
+    there). Only for a version git proved is the tag at the commit (``tagged``) is it looked up on the
+    fetched refs; a stamped or untagged tree never triggers a ref lookup.
     """
     version = normalize_version(version)
     if version is None:
         return None
     root = root or project_root()
-    notes = _read_file_notes(root / CHANGELOG_DIR / f"v{version}.md")
-    return notes or (_read_ref_notes(version, root) if tagged else None)
+    notes = None if commit else _read_file_notes(root / CHANGELOG_DIR / f"v{version}.md")
+    return notes or (_read_ref_notes(version, root, commit) if tagged else None)
 
 
-async def read_release(root: Path | None = None) -> tuple[ReleaseInfo, str | None]:
-    """:func:`get_release_info` and its notes for ``root`` without blocking the event loop."""
-    return await asyncio.to_thread(_release_and_notes, root)
+async def read_release(
+    root: Path | None = None, *, commit: str | None = None, own_root: bool = False
+) -> tuple[ReleaseInfo, str | None]:
+    """:func:`get_release_info` and its notes for ``root`` (at ``commit``) without blocking the event loop."""
+    return await asyncio.to_thread(_release_and_notes, root, commit, own_root)
 
 
-def _release_and_notes(root: Path | None) -> tuple[ReleaseInfo, str | None]:
-    info = get_release_info(root)
-    return info, get_release_notes(info.version, root, tagged=info.from_tag)
+def _release_and_notes(root: Path | None, commit: str | None, own_root: bool) -> tuple[ReleaseInfo, str | None]:
+    info = get_release_info(root, commit=commit, own_root=own_root)
+    bound = info.commit if commit else None
+    return info, get_release_notes(info.version, root, tagged=info.from_tag, commit=bound)

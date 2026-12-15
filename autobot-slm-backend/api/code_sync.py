@@ -816,6 +816,7 @@ async def get_sync_status(
             )
         )
     outdated_nodes = outdated_result.scalar() or 0
+    await db.rollback()  # #23171: every read is done; hand the pooled connection back before the slow git probes
 
     # Check if local repo has updates
     has_update = local_version is not None and latest_version is not None and local_version != latest_version
@@ -828,7 +829,7 @@ async def get_sync_status(
     # #12776: the self-update restarts this backend, so the log has the verdict; #19770: liveness reads it.
     verdict = _read_last_self_update_verdict(run_alive=deploy_activity.in_progress)
 
-    release, release_notes = await read_release(Path(tracker.repo_path))  # #23171: the repo local_version came from
+    release, release_notes = await read_release(Path(tracker.repo_path), commit=local_version, own_root=True)  # #23171
 
     return CodeSyncStatusResponse(
         latest_version=latest_version,

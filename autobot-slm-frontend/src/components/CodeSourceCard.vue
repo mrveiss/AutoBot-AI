@@ -17,6 +17,8 @@ defineEmits<{ configure: []; remove: [] }>()
 
 // Formatted commit hash with full hash for tooltip (Issue #866)
 const codeSourceCommit = computed(() => getCommitHashDisplay(props.codeSource?.last_known_commit))
+// An absent or blank commit has no hash to format; the helper's English fallback is replaced by the i18n label.
+const hasCommit = computed(() => !!props.codeSource?.last_known_commit?.trim())
 </script>
 
 <template>
@@ -45,14 +47,14 @@ const codeSourceCommit = computed(() => getCommitHashDisplay(props.codeSource?.l
             class="font-mono text-autobot-primary hover:text-autobot-primary-dark hover:underline"
             :title="codeSourceCommit.full || $t('codeSyncView.viewCommitOnGithub')"
           >
-            {{ codeSourceCommit.display }}
+            {{ hasCommit ? codeSourceCommit.display : $t('codeSyncView.unknownCommit') }}
           </a>
           <span
             v-else
             class="font-mono cursor-help"
             :title="codeSourceCommit.full || $t('codeSyncView.fullCommitHashUnavailable')"
           >
-            {{ codeSourceCommit.display }}
+            {{ hasCommit ? codeSourceCommit.display : $t('codeSyncView.unknownCommit') }}
           </span>
         </p>
       </div>

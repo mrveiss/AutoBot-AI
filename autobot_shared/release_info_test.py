@@ -7,6 +7,7 @@
 import asyncio
 import subprocess
 import time
+import types
 
 import pytest
 
@@ -24,7 +25,10 @@ SHA = "162f03aeb30d" + "0" * 28
 
 
 @pytest.fixture(autouse=True)
-def _fresh_cache():
+def _fresh_cache(monkeypatch):
+    # An ambient TTL of 0 must not disable the cache these tests assert on; the clock is frozen too.
+    monkeypatch.setattr(release_info, "RELEASE_INFO_CACHE_TTL_SECONDS", 60)
+    monkeypatch.setattr(release_info, "time", types.SimpleNamespace(monotonic=lambda: 1000.0))
     release_info._CACHE.clear()
     release_info._NOTES_CACHE.clear()
     yield
@@ -91,7 +95,7 @@ def test_tag_is_asked_of_the_sha_that_is_returned(tmp_path, monkeypatch):
 
     monkeypatch.setattr(release_info, "_git_output", fake)
     assert get_release_info(tmp_path).commit == SHA
-    assert calls[1] == ("describe", "--tags", "--exact-match", SHA)
+    assert calls[1] == ("tag", "--points-at", SHA)
 
 
 def test_a_long_malformed_stamp_is_rejected_fast():
@@ -122,7 +126,8 @@ def test_git_answers_are_cached_within_the_ttl(tmp_path, monkeypatch):
 
 class _Shown:
     def __init__(self, stdout="", returncode=0):
-        self.stdout, self.returncode = stdout, returncode
+        self.stdout = stdout.encode("utf-8") if isinstance(stdout, str) else stdout
+        self.returncode = returncode
 
 
 def test_absent_file_is_read_from_the_ref_that_has_it(tmp_path, monkeypatch):
