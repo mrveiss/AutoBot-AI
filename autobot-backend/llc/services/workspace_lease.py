@@ -43,10 +43,10 @@ from llc.models.workspace_lease import LLCWorkspaceLease
 
 logger = logging.getLogger(__name__)
 
-#: How long a workspace is leased for before it can be reclaimed without its holder.
-#: Four hours is under the six-hour run-stall timeout on purpose: a run that stalls is
-#: marked STALLED first and releases its lease through that path, so the deadline here
-#: is the backstop for a holder that vanished without any run at all.
+#: How long a workspace is leased for before it can be reclaimed without its holder: the default for a holder with
+#: no run behind it (a chat session, which renews it while used). A RUN lease is granted longer than the run-stall
+#: timeout instead (``llc.scheduler.run_workspace``, #23221): a lease that expired first would be reclaimed, and the
+#: path granted to another agent, while the run it covers is still working -- the stall sweep must release first.
 LEASE_TTL_SECONDS = env_int("LLC_WORKSPACE_LEASE_TTL_SECONDS", 4 * 60 * 60)
 
 #: The ceiling the fleet hit on 2026-09-16. It bounds live leases, not directories:
@@ -68,6 +68,10 @@ class WorkspaceLeaseHeld(RuntimeError):
 
 class WorkspaceHolderReleased(RuntimeError):
     """Raised when a renewal finds its holder no longer recorded on a live lease: another worker closed it (#23105)."""
+
+
+class WorkspaceFenced(WorkspaceHolderReleased):
+    """Raised when a renewal carries the generation of an earlier grant: the path was granted again since (#23221)."""
 
 
 class WorkspaceCapacityExhausted(RuntimeError):
@@ -176,6 +180,12 @@ def _closed_elsewhere(held: Optional[LLCWorkspaceLease], owner: str, holder: str
     return holder not in (held.holders or [])
 
 
+def _check_generation(held: Optional[LLCWorkspaceLease], generation: Optional[int], holder: str) -> None:
+    """Refuse (``WorkspaceFenced``) a writer carrying another grant's generation than the lease now on the path."""
+    if generation is not None and held is not None and held.generation != generation:
+        raise WorkspaceFenced(f"{holder} holds generation {generation}, the workspace is at {held.generation}")
+
+
 async def acquire_session_workspace(
     session: AsyncSession,
     *,
@@ -185,6 +195,7 @@ async def acquire_session_workspace(
     holder: str,
     now: Optional[datetime] = None,
     renew_only: bool = False,
+    generation: Optional[int] = None,
 ) -> LLCWorkspaceLease:
     """The session's OWN lease on its workspace directory: taken once, then renewed for as long as it is used (#23105).
 
@@ -195,11 +206,16 @@ async def acquire_session_workspace(
     release the lease between the renewal and the record. ``renew_only`` (a heartbeat) never takes a new lease: a
     lease that is gone, another owner's, or without this holder (live or expired) was closed on another worker and
     raises ``WorkspaceHolderReleased``; one that merely expired unreclaimed, holder still on it, is renewed in place.
+    With *generation* (the one the holder was granted, ``lease.generation``) a ``renew_only`` call whose lease is at
+    another generation raises ``WorkspaceFenced``, whatever its owner (#23221). A renewal, a same-owner revival of an
+    unreclaimed lease and a joining holder keep the generation; only a new grant row (``acquire_lease``) bumps it.
     """
     path = session_workspace_path(root, company_id, owner)
     await _serialise_path_acquisition(session, path)
     held = await lease_for_path(session, path, lock=True)
     moment = _now(now)
+    if renew_only:
+        _check_generation(held, generation, holder)
     if renew_only and _closed_elsewhere(held, owner, holder):
         raise WorkspaceHolderReleased(f"{holder} no longer holds the workspace of {owner}")
     if held is not None and held.owner == owner and (held.is_live(moment) or renew_only):
@@ -285,6 +301,14 @@ async def _admit_to_pool(session: AsyncSession, owner: str, moment: datetime) ->
         )
 
 
+async def _next_generation(session: AsyncSession, path: str) -> int:
+    """The generation of the next grant on *path*: its highest so far, released rows included, plus one (#23221)."""
+    highest = await session.execute(
+        select(func.coalesce(func.max(LLCWorkspaceLease.generation), 0)).where(LLCWorkspaceLease.path == path)
+    )
+    return int(highest.scalar() or 0) + 1
+
+
 async def acquire_lease(
     session: AsyncSession,
     *,
@@ -303,8 +327,13 @@ async def acquire_lease(
     situation that blocked the release-pipeline fix -- every slot held by leases
     whose holders were gone -- now resolves itself on the next acquire rather than
     waiting for a person to run a script.
+
+    The path's advisory lock is taken first (#23221): the live check and the insert below are one decision, and a
+    disposal sweep holds the same lock across its own check and delete, so neither interleaves with the other. The
+    new row's ``generation`` is the path's highest plus one, computed under that lock.
     """
     moment = _now(now)
+    await _serialise_path_acquisition(session, path)
     await reclaim_expired(session, now=moment)
 
     held = await lease_for_path(session, path)
@@ -322,10 +351,18 @@ async def acquire_lease(
         branch=branch,
         acquired_at=moment,
         expires_at=moment + timedelta(seconds=ttl_seconds or LEASE_TTL_SECONDS),
+        generation=await _next_generation(session, path),
     )
     session.add(lease)
     await session.flush()
-    logger.info("#16818: workspace %s leased to %s for %s until %s", path, owner, purpose, lease.expires_at)
+    logger.info(
+        "#16818: workspace %s leased to %s for %s until %s (generation %d)",
+        path,
+        owner,
+        purpose,
+        lease.expires_at,
+        lease.generation,
+    )
     return lease
 
 
@@ -397,6 +434,8 @@ __all__ = [
     "RECLAIM_REASON",
     "WORKSPACE_CAP",
     "WorkspaceCapacityExhausted",
+    "WorkspaceFenced",
+    "WorkspaceHolderReleased",
     "WorkspaceLeaseHeld",
     "acquire_lease",
     "CHAT_WORKSPACE_CAP",
