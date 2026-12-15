@@ -48685,9 +48685,11 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
             /** Node Id */
             node_id: string;
+            /** Keys */
+            keys?: string[] | null;
         } & {
             [key: string]: unknown;
         };
@@ -48706,7 +48708,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
             /** Node Id */
             node_id: string;
             /**
@@ -48728,9 +48730,11 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
             /** Node Id */
             node_id: string;
+            /** Keys */
+            keys?: string[] | null;
         } & {
             [key: string]: unknown;
         };
