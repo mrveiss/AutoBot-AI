@@ -4,7 +4,7 @@
 // Author: mrveiss
 
 import { watch } from 'vue'
-import i18n from '@/i18n'
+import i18n, { activeLocale } from '@/i18n'
 
 let currentPageTitle = ''
 
@@ -16,7 +16,7 @@ function renderTitle(): void {
 // The router's first navigation can run before initI18n() has loaded the locale messages, so the
 // title is re-rendered whenever the active locale or its messages change, including a same-locale
 // reload (#23102).
-watch(() => i18n.global.getLocaleMessage(i18n.global.locale.value), renderTitle, { deep: true })
+watch(() => i18n.global.getLocaleMessage(activeLocale()), renderTitle, { deep: true })
 
 /**
  * Set the browser tab title to "<page> - <product name>" (#19982).
