@@ -60,7 +60,7 @@ from .file_counter import (
     _log_incremental_stats,
 )
 from .file_pipeline import _iterate_and_process_files
-from .index_fence import RunSuperseded, bind_run, ensure_lease
+from .index_fence import IndexLeaseLost, bind_run, ensure_lease
 from .indexing_executor import _get_indexing_executor  # noqa: F401
 from .indexing_executor import _run_in_indexing_thread
 from .indexing_phases import _create_progress_updater as _ip_create_progress_updater
@@ -325,7 +325,7 @@ async def scan_codebase(
             source_id,
         )
 
-    except RunSuperseded:
+    except IndexLeaseLost:
         raise
     except Exception as e:
         logger.error("Error scanning codebase: %s", e)
@@ -395,7 +395,7 @@ async def _run_cross_file_rules(task_id: str, root_path: str, source_id: str | N
         if not outcome.ran:
             # #18067: a pass that never ran is not "no findings".
             logger.warning("[Task %s] Cross-file rules did not run: %s", task_id, outcome.reason)
-    except RunSuperseded:
+    except IndexLeaseLost:
         raise
     except Exception as exc:
         logger.warning("[Task %s] Cross-file analysis skipped: %s", task_id, exc)
@@ -472,7 +472,7 @@ async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str
         await record_run_finished(source_id, task_id, STATUS_COMPLETED)
         logger.info("[Task %s] Indexing completed successfully", task_id)
 
-    except RunSuperseded as lost:
+    except IndexLeaseLost as lost:
         await _end_superseded(task_id, str(lost))
     except Exception as e:
         logger.error("[Task %s] Indexing failed: %s", task_id, e, exc_info=True)

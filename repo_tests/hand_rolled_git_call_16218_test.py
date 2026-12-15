@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from repo_tests._hand_rolled_git_detect import CANONICAL_HOME, count_git_spawns, is_skipped
+from repo_tests._hand_rolled_git_detect import CANONICAL_HOME, count_git_spawns
+from repo_tests._isolated_git_detect import is_skipped  # the one skip rule (#18972)
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_file_present, base_table, raised_entries
 from repo_tests._reach import declare

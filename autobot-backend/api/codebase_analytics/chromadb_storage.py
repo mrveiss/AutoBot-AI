@@ -21,7 +21,7 @@ from autobot_shared.runtime_data_paths import chromadb_data_dir
 from autobot_shared.ssot_config import config
 from utils.file_categorization import FILE_CATEGORY_CODE
 
-from .index_fence import RunSuperseded, ensure_lease
+from .index_fence import IndexLeaseLost, ensure_lease
 from .progress_tracker import FILE_HASH_REDIS_PREFIX
 from .storage import (
     get_code_collection_async,
@@ -330,7 +330,7 @@ async def _delete_source_documents(collection, task_id: str, source_id: str):
             logger.info("[Task %s] Deleted %d documents for source %s", task_id, len(ids_to_delete), source_id)
         else:
             logger.info("[Task %s] No existing documents for source %s", task_id, source_id)
-    except RunSuperseded:
+    except IndexLeaseLost:
         raise
     except Exception as del_exc:
         logger.warning("[Task %s] Could not delete source %s docs: %s", task_id, source_id, del_exc)
@@ -372,7 +372,7 @@ async def _recreate_chromadb_collection(task_id: str, source_id: str | None = No
         )
         await _delete_source_documents(collection, task_id, source_id)
         return collection
-    except RunSuperseded:
+    except IndexLeaseLost:
         raise  # a lost claim ends the run superseded, never as a failed init to retry (#22435)
     except Exception as e:
         logger.error("[Task %s] Failed to recreate collection: %s", task_id, e, exc_info=True)
@@ -1038,7 +1038,7 @@ async def _process_batches_parallel(
         results = await asyncio.gather(*parallel_tasks, return_exceptions=True)
 
         for result in results:
-            if isinstance(result, RunSuperseded):
+            if isinstance(result, IndexLeaseLost):
                 raise result
             if isinstance(result, Exception):
                 logger.error("[Task %s] Batch storage error: %s", task_id, result)

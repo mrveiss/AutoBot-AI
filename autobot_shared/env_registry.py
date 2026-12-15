@@ -47,7 +47,6 @@ from autobot_shared import (  # noqa: F401
     env_registry_slm_health,
     env_registry_slm_rollback,
     env_registry_sqlite,
-    env_registry_task_workspace,
     env_registry_terminal,
     env_registry_testing,
     env_registry_tls,

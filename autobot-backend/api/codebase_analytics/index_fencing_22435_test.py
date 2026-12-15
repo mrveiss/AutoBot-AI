@@ -14,7 +14,7 @@ from fastapi import HTTPException
 
 from api.codebase_analytics import chromadb_storage, file_analyzer, index_dedup, problem_storage, scanner
 from api.codebase_analytics.endpoints import indexing
-from api.codebase_analytics.index_fence import RunSuperseded, bind_run, ensure_lease
+from api.codebase_analytics.index_fence import IndexLeaseLost, bind_run, ensure_lease
 from constants.path_constants import PATH
 
 KEY = "source:src-1"
@@ -77,7 +77,7 @@ async def test_a_run_that_lost_its_claim_performs_no_further_write(fenced, monke
     collection = MagicMock(upsert=AsyncMock())
     await _in(fenced, chromadb_storage._upsert_with_stale_retry, collection, ["a"], ["d"], [{}], None, "mine", 1)
     _holder(monkeypatch, "newer")
-    with pytest.raises(RunSuperseded):
+    with pytest.raises(IndexLeaseLost):
         await _in(fenced, chromadb_storage._upsert_with_stale_retry, collection, ["b"], ["d"], [{}], None, "mine", 2)
     assert collection.upsert.await_count == 1
 
@@ -91,7 +91,7 @@ async def test_the_stale_retry_upsert_is_fenced(fenced, monkeypatch):
 
     stale = MagicMock(upsert=AsyncMock(side_effect=go_stale))
     monkeypatch.setattr(chromadb_storage, "get_code_collection_async", AsyncMock(return_value=fresh))
-    with pytest.raises(RunSuperseded):
+    with pytest.raises(IndexLeaseLost):
         await _in(fenced, chromadb_storage._upsert_with_stale_retry, stale, ["a"], ["d"], [{}], None, "mine", 1)
     fresh.upsert.assert_not_awaited()
 
@@ -100,7 +100,7 @@ async def test_a_lost_claim_in_the_parallel_gather_ends_the_run(fenced, monkeypa
     _holder(monkeypatch, "newer")
     collection = MagicMock(upsert=AsyncMock())
     monkeypatch.setattr(chromadb_storage, "_record_batch_progress", AsyncMock(return_value=1))
-    with pytest.raises(RunSuperseded):
+    with pytest.raises(IndexLeaseLost):
         await _in(
             fenced, chromadb_storage._process_batches_parallel,
             collection, ["a", "b"], ["d", "d"], [{}, {}], [0, 1], 1, 2, 2, 2, "mine", None, None, None, None, {},
@@ -111,7 +111,7 @@ async def test_a_lost_claim_in_the_parallel_gather_ends_the_run(fenced, monkeypa
 async def test_source_document_deletion_stops_when_the_claim_is_lost(fenced, monkeypatch):
     collection = MagicMock(get=AsyncMock(return_value={"ids": ["a", "b"]}), delete=AsyncMock())
     _holder(monkeypatch, "newer")
-    with pytest.raises(RunSuperseded):
+    with pytest.raises(IndexLeaseLost):
         await _in(fenced, chromadb_storage._delete_source_documents, collection, "mine", "src-1")
     collection.delete.assert_not_awaited()
 
@@ -122,7 +122,7 @@ async def test_a_lost_claim_during_collection_recreate_is_raised_not_a_failed_in
     client = MagicMock(get_or_create_collection=AsyncMock(return_value=collection))
     monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(return_value=client))
     _holder(monkeypatch, "newer")
-    with pytest.raises(RunSuperseded):
+    with pytest.raises(IndexLeaseLost):
         await _in(fenced, chromadb_storage._recreate_chromadb_collection, "mine", source_id="src-1")
     collection.delete.assert_not_awaited()
 
@@ -131,7 +131,7 @@ async def test_hardcodes_are_not_stored_after_losing_the_claim(fenced, monkeypat
     _holder(monkeypatch, "newer")
     connect = AsyncMock()
     monkeypatch.setattr(chromadb_storage, "get_redis_connection", connect)
-    with pytest.raises(RunSuperseded):
+    with pytest.raises(IndexLeaseLost):
         await _in(fenced, chromadb_storage._store_hardcodes_to_redis, [{"type": "ip"}], "mine", source_id="src-1")
     connect.assert_not_awaited()
 
@@ -140,19 +140,19 @@ async def test_problem_chunk_write_and_its_retry_are_fenced(fenced, monkeypatch)
     collection = MagicMock(upsert=AsyncMock())
     assert await _in(fenced, problem_storage._upsert_problem_chunk, collection, ["a"], ["d"], [{}]) is True
     _holder(monkeypatch, "newer")
-    with pytest.raises(RunSuperseded):
+    with pytest.raises(IndexLeaseLost):
         await _in(fenced, problem_storage._upsert_problem_chunk, collection, ["b"], ["d"], [{}])
     assert collection.upsert.await_count == 1
 
 
 async def test_file_batch_results_re_raise_a_lost_claim():
-    with pytest.raises(RunSuperseded):
-        await file_analyzer._process_batch_results([RunSuperseded(KEY)], [Path("a.py")], Path("."), [])
+    with pytest.raises(IndexLeaseLost):
+        await file_analyzer._process_batch_results([IndexLeaseLost(KEY)], [Path("a.py")], Path("."), [])
 
 
 async def test_scan_codebase_does_not_turn_a_lost_claim_into_a_500(monkeypatch):
-    monkeypatch.setattr(scanner, "_scan_and_process", AsyncMock(side_effect=RunSuperseded(KEY)))
-    with pytest.raises(RunSuperseded):
+    monkeypatch.setattr(scanner, "_scan_and_process", AsyncMock(side_effect=IndexLeaseLost(KEY)))
+    with pytest.raises(IndexLeaseLost):
         await scanner.scan_codebase(root_path=".", redis_client=MagicMock())
     monkeypatch.setattr(scanner, "_scan_and_process", AsyncMock(side_effect=ValueError("x")))
     with pytest.raises(HTTPException):

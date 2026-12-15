@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The per-task git worktree workspace's git timeout (#16218), registered apart from the large backend registry."""
+"""The per-task git worktree workspace's git timeout (#16218); imported by ``env_registry_agent_tools``, so
+``env_registry.py`` (at its size limit) loads it without a line of its own."""
 
 from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 

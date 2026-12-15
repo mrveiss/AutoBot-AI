@@ -29,7 +29,7 @@ from autobot_shared.logging_manager import get_logger
 
 from .chromadb_storage import make_problem_dict
 from .fork_findings import ForkPassOutcome, run_fork_pass
-from .index_fence import RunSuperseded
+from .index_fence import IndexLeaseLost
 
 logger = get_logger(__name__)
 
@@ -98,7 +98,7 @@ async def _persist_to_chromadb(
             source_id=source_id,
             progress_callback=progress_callback,
         )
-    except RunSuperseded:
+    except IndexLeaseLost:
         raise
     except Exception as exc:
         logger.warning("[#6747] Failed to persist cross-file findings: %s", exc)

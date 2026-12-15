@@ -25,7 +25,6 @@ KNOWN GAPS (stated so a clean result is not read as wider than it is):
 from __future__ import annotations
 
 import ast
-from pathlib import PurePosixPath
 
 from tools.lint._subprocess_ast import (
     _ASYNC_SUBPROCESS_CALLS,
@@ -38,14 +37,8 @@ from tools.lint._subprocess_ast import (
 #: The one module allowed to spawn git directly: it IS the canonical call.
 CANONICAL_HOME = "autobot_shared/git_probe.py"
 
-_SKIP_PARTS = frozenset({"node_modules", ".git", ".worktrees", "__pycache__"})
 _STDLIB_MODULES = frozenset({"subprocess", "asyncio"})
 _STARTERS = _SUBPROCESS_CALLS | _ASYNC_SUBPROCESS_CALLS
-
-
-def is_skipped(rel: str) -> bool:
-    """True when a repo-RELATIVE path part is a skipped directory."""
-    return bool(_SKIP_PARTS & set(PurePosixPath(rel).parts[:-1]))
 
 
 def _bindings(tree: ast.Module) -> tuple[set[str], set[str]]:
