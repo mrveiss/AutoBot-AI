@@ -194,6 +194,21 @@ def _covers(line: str, tool: str, rel: str) -> bool:
     return any(rel.startswith(tree) for tree in re.findall(r"\S+/", line))
 
 
+@pytest.mark.parametrize(
+    ("tool", "rel", "expected"),
+    [
+        ("black", "autobot_shared/example.py", True),
+        ("black", "autobot-infrastructure/example.py", False),
+        ("flake8", "autobot-backend/api/example.py", True),
+        ("flake8", "tests/unit/example.py", False),
+    ],
+)
+def test_a_routed_line_covers_what_the_hook_selects_and_not_what_it_excludes(tool, rel, expected):
+    """Contrast: a routed command is judged by the hook's own filters, so an excluded path is not covered (#22600)."""
+    line = f"python3 tools/lint/hook_scope.py {tool} -- python3 -m {tool} --check"
+    assert _covers(line, tool, rel) is expected
+
+
 def _invocation(workflow_text: str, tool: str) -> str | None:
     """The line in _gate-code-quality.yml that actually runs *tool*, if any."""
     for line in workflow_text.splitlines():
