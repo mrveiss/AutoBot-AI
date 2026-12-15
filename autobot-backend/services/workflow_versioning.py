@@ -152,31 +152,11 @@ class WorkflowVersionStore:
             return None
 
         version = await self._next_version(redis, workflow_id)
-        created_at = _utc_now()
-
         record = WorkflowVersion(
-            workflow_id=workflow_id,
-            version=version,
-            data=data,
-            created_at=created_at,
-            notes=notes,
+            workflow_id=workflow_id, version=version, data=data, created_at=_utc_now(), notes=notes
         )
-
-        payload = json.dumps(record.to_dict(), ensure_ascii=False)
-        key = _version_key(workflow_id, version)
-        await redis.set(key, payload)
-        try:
-            await redis.zadd(_list_key(workflow_id), {str(version): float(version)})
-        except BaseException:  # a record the list never learnt of is addressable by get_version: drop it
-            await asyncio.shield(self._drop_orphan(redis, key))
-            raise
-
-        logger.info(
-            "Saved version %d for workflow %s (notes=%r)",
-            version,
-            workflow_id,
-            notes,
-        )
+        await self._write_record(redis, record)
+        logger.info("Saved version %d for workflow %s (notes=%r)", version, workflow_id, notes)
         return version
 
     async def delete_version(self, workflow_id: str, version: int) -> bool:
@@ -195,9 +175,10 @@ class WorkflowVersionStore:
             logger.error("delete_version: Redis unavailable for workflow %s", workflow_id)
             return False
 
-        await self._raise_floor(redis, workflow_id, version)  # before the delete: a number is never reissued
         deleted = await redis.delete(_version_key(workflow_id, version))
         await redis.zrem(_list_key(workflow_id), str(version))
+        if deleted:  # only a version that existed has a number worth reserving
+            await self._raise_floor(redis, workflow_id, version)
 
         if deleted:
             logger.info("Deleted version %d for workflow %s", version, workflow_id)
@@ -374,11 +355,23 @@ class WorkflowVersionStore:
             await redis.set(_floor_key(workflow_id), version)
 
     @staticmethod
-    async def _drop_orphan(redis: Any, key: str) -> None:
+    async def _write_record(redis: Any, record: WorkflowVersion) -> None:
+        """Write the record, then list it; a failure between the two leaves neither behind."""
+        key = _version_key(record.workflow_id, record.version)
+        await redis.set(key, json.dumps(record.to_dict(), ensure_ascii=False))
         try:
-            await redis.delete(key)
+            await redis.zadd(_list_key(record.workflow_id), {str(record.version): float(record.version)})
+        except BaseException:  # the list may or may not have applied it (e.g. a timeout): undo both
+            await asyncio.shield(WorkflowVersionStore._drop_orphan(redis, record))
+            raise
+
+    @staticmethod
+    async def _drop_orphan(redis: Any, record: WorkflowVersion) -> None:
+        try:
+            await redis.delete(_version_key(record.workflow_id, record.version))
+            await redis.zrem(_list_key(record.workflow_id), str(record.version))
         except Exception:
-            logger.error("save_version: could not drop the unlisted record %s", key, exc_info=True)
+            logger.error("save_version: could not drop the unlisted record %s", record.version, exc_info=True)
 
 
 # ---------------------------------------------------------------------------

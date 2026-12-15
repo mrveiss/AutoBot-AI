@@ -194,6 +194,11 @@ async def _run_to_completion(coro: Any) -> Any:
             if task.cancelled():
                 raise
             cancelled = True
+        except Exception:
+            if not cancelled:
+                raise
+            logger.error("workflow_versioning: a compensation failed while its caller was cancelled", exc_info=True)
+            raise asyncio.CancelledError from None
     if cancelled:
         raise asyncio.CancelledError
     return result
@@ -248,7 +253,11 @@ def _refusal_code(state: str) -> str:
 async def _commit_restore(workflow: ActiveWorkflow, candidate: ActiveWorkflow) -> None:
     """Persist the routing and swap the definition in; refuse (409) if a run started meanwhile."""
     _require_unstarted(workflow, "started a run during the restore")  # ...while the history write was in flight
-    await _persist_notifications(workflow.workflow_id, candidate.notification_config)
+    try:
+        await _persist_notifications(workflow.workflow_id, candidate.notification_config)
+    except asyncio.CancelledError:  # the write may have landed: put the live routing back before the lock goes
+        await _rollback_notifications(workflow)
+        raise
     if run_state(workflow) != "not_started":  # ...or while the routing was persisted: put the routing back
         await _rollback_notifications(workflow)
         _require_unstarted(workflow, "started a run during the restore")

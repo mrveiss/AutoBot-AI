@@ -123,8 +123,8 @@ async def test_the_initial_version_is_recorded_under_the_workflow_lock(monkeypat
 class _FakeRedis:
     """Just the commands the real store uses, so numbering and the partial-write compensation run for real."""
 
-    def __init__(self, fail_zadd=False):
-        self.kv, self.zset, self.fail_zadd = {}, {}, fail_zadd
+    def __init__(self, fail_zadd=False, zadd_applies=False):
+        self.kv, self.zset, self.fail_zadd, self.zadd_applies = {}, {}, fail_zadd, zadd_applies
 
     async def set(self, key, value):
         self.kv[key] = value
@@ -137,6 +137,8 @@ class _FakeRedis:
 
     async def zadd(self, key, mapping):
         if self.fail_zadd:
+            if self.zadd_applies:  # a timeout after the server applied it
+                self.zset.setdefault(key, {}).update(mapping)
             raise ConnectionError("down")
         self.zset.setdefault(key, {}).update(mapping)
 
@@ -166,3 +168,63 @@ async def test_a_history_write_that_fails_after_the_record_leaves_no_record(monk
         await WorkflowVersionStore().save_version("wf-x", {})
     assert fake.kv == {}
     assert await WorkflowVersionStore().get_version("wf-x", 1) is None
+
+
+@pytest.mark.asyncio
+async def test_a_zadd_that_applied_before_failing_is_removed_from_the_list_too(monkeypatch):
+    fake = _FakeRedis(fail_zadd=True, zadd_applies=True)
+    monkeypatch.setattr("services.workflow_versioning.get_async_redis_client", AsyncMock(return_value=fake))
+    with pytest.raises(ConnectionError):
+        await WorkflowVersionStore().save_version("wf-x", {})
+    assert fake.zset["workflow:versions:wf-x:list"] == {}
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_during_the_first_routing_write_rolls_the_routing_back(monkeypatch):
+    _, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    entered, writes = asyncio.Event(), []
+
+    async def write(workflow_id, config, strict=False):
+        writes.append(config)
+        if len(writes) == 1:
+            entered.set()
+            await asyncio.Event().wait()  # the candidate write is in flight when the request is cancelled
+
+    monkeypatch.setattr(versioning, "save_notification_config", write)
+    restore = asyncio.create_task(versioning.restore_definition(workflow, _MemoryStore.records["wf-1"][1].data, 1))
+    await entered.wait()
+    restore.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await restore
+    assert writes[-1] is workflow.notification_config  # the live routing was re-persisted
+
+
+@pytest.mark.asyncio
+async def test_a_compensation_that_fails_while_cancelled_still_raises_the_cancellation():
+    gate = asyncio.Event()
+
+    async def failing():
+        await gate.wait()
+        raise RuntimeError("boom")
+
+    async def caller():
+        await versioning._run_to_completion(failing())
+
+    task = asyncio.create_task(caller())
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_version_that_does_not_exist_does_not_raise_the_floor(monkeypatch):
+    fake = _FakeRedis()
+    monkeypatch.setattr("services.workflow_versioning.get_async_redis_client", AsyncMock(return_value=fake))
+    store = WorkflowVersionStore()
+    assert await store.save_version("wf-x", {}) == 1
+    assert not await store.delete_version("wf-x", 99)
+    assert await store.save_version("wf-x", {}) == 2
