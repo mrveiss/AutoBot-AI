@@ -21,7 +21,9 @@ import types
 from pathlib import Path
 from unittest.mock import MagicMock
 
-_BACKEND = Path(__file__).resolve().parents[2]
+from autobot_shared.paths import project_root
+
+_BACKEND = project_root() / "autobot-slm-backend"
 
 #: Imported by ``services/auth.py`` at load time, and stood in for here.
 _STUBS = (

@@ -33,7 +33,7 @@ from autobot_shared.env_registry import REGISTRY  # noqa: E402
 # than growing a third copy of `git ls-files` + a reach floor (#15807).
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "lint"))
 
-from _scan_helpers import enforce_reach, tracked_paths  # noqa: E402
+from _scan_helpers import enforce_reach, project_root, tracked_paths  # noqa: E402
 
 # The expected table comes from the generator itself, so the check and the file
 # it writes cannot drift apart (#16317). pipeline-scripts/ is not a package.
@@ -288,7 +288,7 @@ def main(argv: list[str]) -> int:
     registry_violations: list[str] = _stale_baseline_entries()
     docs_violations: list[str] = []
 
-    repo_root = Path(__file__).resolve().parents[1]
+    repo_root = project_root()
     full_repo = not argv
     if full_repo:
         argv = _discover_python_files(repo_root)

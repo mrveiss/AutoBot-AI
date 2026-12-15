@@ -19,9 +19,10 @@ though it silently breaks on the checkouts where it does not.
 This check loads the test inventory the same way `ansible-inventory --list`
 does and asserts a known key from the canonical group_vars file
 (`role_backend_active`) is present and non-empty for a synthetic host. Run
-from the ansible directory:
+from the ansible directory, under the interpreter at or above the `.python-version` floor with the repository
+root on PYTHONPATH (it imports `autobot_shared.paths`):
 
-    python3 tests/check_test_inventory_group_vars.py
+    PYTHONPATH=<repo root> python3 ci_checks/check_test_inventory_group_vars.py
 """
 
 import json
@@ -31,7 +32,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-ANSIBLE_DIR = Path(__file__).resolve().parents[1]
+from autobot_shared.paths import project_root
+
+ANSIBLE_DIR = project_root() / "autobot-slm-backend" / "ansible"
 INVENTORY = "tests/inventory/test_role_facts.yml"
 KNOWN_HOST = "test-single-host-slm-and-backend"
 KNOWN_KEY = "role_backend_active"
@@ -43,7 +46,7 @@ def main() -> int:
     env = dict(os.environ)
     with tempfile.TemporaryDirectory() as tmp:
         env["ANSIBLE_LOG_PATH"] = str(Path(tmp) / "ansible.log")
-        result = subprocess.run(
+        result = subprocess.run(  # nosec B603 B607  # fixed argv, ansible-inventory from PATH on purpose
             ["ansible-inventory", "--list", "-i", INVENTORY],
             cwd=ANSIBLE_DIR,
             env=env,

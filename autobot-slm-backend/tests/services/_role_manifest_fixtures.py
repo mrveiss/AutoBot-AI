@@ -9,11 +9,11 @@ the manifest-derived role shape; they are declared here once.
 """
 
 import ast
-from pathlib import Path
 
+from autobot_shared.paths import project_root
 from services.manifest_loader import ManifestLoader
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = project_root()
 REGISTRY_SOURCE = REPO_ROOT / "autobot-slm-backend" / "services" / "role_registry.py"
 
 #: The real manifests' sync targets carry these tokens; ``sync_from_manifest`` refuses an unknown one.

@@ -530,4 +530,12 @@ DECLARED_SCOPES = {
         "scripts",
         "tools",
     ),
+    "root-unswallowed-handler-scan": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "pipeline-scripts",
+        "scripts",
+        "tools",
+    ),
 }

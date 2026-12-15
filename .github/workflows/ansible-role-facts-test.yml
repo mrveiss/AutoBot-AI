@@ -128,18 +128,7 @@ jobs:
           spec=$("${RUNNER_TEMP}/ansible-venv/bin/python" -c "import yaml; c = yaml.safe_load(open('autobot-slm-backend/ansible/requirements.yml', encoding='utf-8'))['collections']; print(next(f\"{x['name']}:{x['version']}\" for x in c if x['name'] == 'community.general'))")
           "${RUNNER_TEMP}/ansible-venv/bin/ansible-galaxy" collection install "$spec"
 
-      # A pin nobody re-checks is a different kind of stale, and prepending a
-      # venv to PATH is not proof that nothing shadows it. This asserts the
-      # version of the ansible-playbook that PATH actually resolves to.
-      - name: "Assert CI runs the fleet's ansible-core (#15824)"
-        working-directory: autobot-slm-backend/ansible
-        run: |
-          python3 tests/check_ansible_core_pinned.py
-
-      # #17642: network_subnet is a firewall and pg_hba source. Every definition must
-      # stop the play with its hint when unset or blank -- never fall back to an open
-      # range. Evaluated by the fleet's ansible-core, which the python suite lacks.
-      # #20903: two of this job's lint scripts import autobot_shared, which refuses an
+      # #20903: this job's lint scripts and the two ci_checks import autobot_shared, which refuses an
       # interpreter below the .python-version floor. The venv above is built on the runner's
       # python3 on purpose (the fleet's ansible-core), so the floor interpreter is installed
       # beside it and addressed by path; `update-environment: false` keeps PATH, and so every
@@ -151,6 +140,17 @@ jobs:
           python-version-file: '.python-version'
           update-environment: false
 
+      # A pin nobody re-checks is a different kind of stale, and prepending a
+      # venv to PATH is not proof that nothing shadows it. This asserts the
+      # version of the ansible-playbook that PATH actually resolves to.
+      - name: "Assert CI runs the fleet's ansible-core (#15824)"
+        working-directory: autobot-slm-backend/ansible
+        run: |
+          PYTHONPATH="${GITHUB_WORKSPACE}" "${{ steps.floor.outputs.python-path }}" ci_checks/check_ansible_core_pinned.py
+
+      # #17642: network_subnet is a firewall and pg_hba source. Every definition must
+      # stop the play with its hint when unset or blank -- never fall back to an open
+      # range. Evaluated by the fleet's ansible-core, which the python suite lacks.
       - name: "Every network_subnet/network_gateway definition refuses when unset (#17642)"
         working-directory: autobot-slm-backend/ansible
         run: |
@@ -190,7 +190,7 @@ jobs:
       - name: "Assert test inventory resolves group_vars (#14149)"
         working-directory: autobot-slm-backend/ansible
         run: |
-          python3 tests/check_test_inventory_group_vars.py
+          PYTHONPATH="${GITHUB_WORKSPACE}" "${{ steps.floor.outputs.python-path }}" ci_checks/check_test_inventory_group_vars.py
 
       - name: Run role_*_active facts test (deploy.yml's vars_files codepath, #14678)
         working-directory: autobot-slm-backend/ansible

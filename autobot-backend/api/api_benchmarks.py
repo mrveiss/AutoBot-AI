@@ -11,8 +11,6 @@ Author: mrveiss
 """
 
 import asyncio
-import sys
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -20,10 +18,6 @@ import pytest
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-
-# Add project root to path
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-
 from constants.api_constants import PATH_API_HEALTH
 
 try:

@@ -13,6 +13,13 @@ reembed_consumer, template_loader, hot_reload_manager, main, logging_standardize
 migrate_tests, pki/cli, rag_benchmarks, the three code_analysis analyzers, code_graph/identity, and
 plugin_paths (#18101). What remains is a script that has to know a root BEFORE autobot_shared can be
 imported, or a file that runs where it cannot be.
+
+`WIDENED_ALLOWLIST` below is the second ledger, for what the widened detector (#18101 AC2) found that the first
+one could not see: a climb in a module-level EXPRESSION statement or an `if`/`for` clause (the `sys.path.insert`
+spelling of a bootstrap), and constants of `tests/` and `testkit/` helpers, which are no longer skipped (only real
+test FILENAMES are). Its test helpers were converted, so what is left is genuine bootstraps.
+It is its own table because `ALLOWLIST` refuses any addition against the base;
+it is frozen at `WIDENED_CEILING`, exactly its size, and the same shrink-only rule applies from here on.
 """
 
 from __future__ import annotations
@@ -94,3 +101,66 @@ ALLOWLIST: dict[str, str] = {
     "tools/remote_test_node/run.py::REPO_ROOT": _BOOTSTRAP,
     "tools/schema-split/schema_rules.py::REPO_ROOT": _BARE,
 }
+
+_BOOT_ROOT = (
+    "BOOTSTRAP: the sys.path entry that makes autobot_shared / tools / repo_tests importable for a script run as "
+    "`python <path>`; project_root() lives in that package and needs this import first"
+)
+_BOOT_SIBLING = (
+    "BOOTSTRAP-SIBLING: puts a tree beside the root (tools/lint, pipeline-scripts, scripts/lib) on sys.path so a "
+    "shared helper there can be imported by name; nothing is importable before it, so the depth is the only anchor"
+)
+_BOOT_ORDER = (
+    "BOOTSTRAP: reorders sys.path so the backend / repo-root directories win over a same-named shim, before any "
+    "import that could use project_root(); it imports nothing itself"
+)
+
+#: What the widened detector found. Shrink-only, frozen at `WIDENED_CEILING`.
+WIDENED_ALLOWLIST: dict[str, str] = {
+    "autobot-backend/api/codebase_analytics/indexing_worker.py::for-iter#1": _BOOT_ORDER,
+    "autobot-backend/code_analysis/setup.py::_SSOT_CONSTRAINTS": (
+        "BARE-SCRIPT: setup.py runs during a pip build, where autobot_shared is not importable (the package is "
+        "built from this directory alone); its own depth is the only anchor to constraints/shared.txt"
+    ),
+    "autobot-slm-backend/ansible/tests/check_ssh_key_path_defined.py::sys.path.insert#1": _BOOT_ROOT,
+    "autobot-slm-backend/scripts/sync_deletion_planner.py::for-iter#1": _BOOT_ORDER,
+    "pipeline-scripts/audit_issue_lookup.py::sys.path.insert#1": _BOOT_SIBLING,
+    "pipeline-scripts/branch_sync.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/branch_sync_core.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/check_env_var_registry.py::sys.path.insert#1": _BOOT_SIBLING,
+    "pipeline-scripts/check_hook_exec_bits.py::sys.path.insert#1": _BOOT_SIBLING,
+    "pipeline-scripts/check_requirements_no_conflicting_dupes.py::sys.path.insert#1": _BOOT_SIBLING,
+    "pipeline-scripts/ci_red_cause.py::sys.path.insert#1": _BOOT_SIBLING,
+    "pipeline-scripts/github_api.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/guard_subjects.py::for-iter#1": _BOOT_ROOT,
+    "pipeline-scripts/issue_structure.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/landing_evidence.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/landing_notes.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/marker_suite_report.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/release_sync_main.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/security_scan_gate.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/targeted_imports.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/targeted_tests.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/train_content_gate.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/backfill_relationships.py::sys.path.insert#1": _BOOT_SIBLING,
+    "scripts/check_ansible_file_references.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/check_constraint_drift.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/check_frontend_file_size.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/check_python_file_size.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/check_script_exec_bits.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/check_shell_file_size.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/compile_changelog.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/lift_locale_translations.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/list_untranslated.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/research/safe_clone.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/scope_box_artefact_drift.py::sys.path.insert#1": _BOOT_SIBLING,
+    "scripts/scope_box_artefact_drift.py::sys.path.insert#2": _BOOT_ROOT,
+    "scripts/umbrella_label_drift.py::sys.path.insert#1": _BOOT_SIBLING,
+    "tools/git-hooks/added_js_deps.py::sys.path.insert#1": _BOOT_ROOT,
+    "tools/lint/_comment_syntax.py::if-test#1": _BOOT_ROOT,
+    "tools/lint/_comment_syntax.py::sys.path.insert#1": _BOOT_ROOT,
+    "tools/lint/_scan_helpers.py::sys.path.insert#1": _BOOT_ROOT,
+}
+
+#: Frozen size of `WIDENED_ALLOWLIST`, exactly. Lower it when an entry goes; never raise it.
+WIDENED_CEILING = 40

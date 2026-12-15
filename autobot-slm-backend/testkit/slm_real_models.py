@@ -11,9 +11,10 @@ is installed first; ``load_real_model_schemas`` then binds the real modules.
 
 import ast
 import sys
-from pathlib import Path
 
-_SLM_ROOT = Path(__file__).resolve().parents[1]
+from autobot_shared.paths import project_root
+
+_SLM_ROOT = project_root() / "autobot-slm-backend"
 
 
 def load_real_model_schemas() -> None:
