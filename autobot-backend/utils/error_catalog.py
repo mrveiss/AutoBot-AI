@@ -18,7 +18,7 @@ import yaml
 
 from autobot_shared.error_boundaries import ErrorCategory
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import infrastructure_dir
+from autobot_shared.paths import ProjectRootUndeterminable, infrastructure_dir, project_root
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.path_constants import PATH
 
@@ -454,34 +454,33 @@ class ErrorCatalog:
     def _candidate_paths(self) -> list[Path]:
         """Every location the deployed catalog could occupy, in priority order.
 
-        Two anchors for each, deduplicated. ``PATH.PROJECT_ROOT`` is
-        ``Path(autobot_shared/__file__).parent.parent`` — the repo root in a
-        checkout, and something else wherever ``autobot_shared`` is installed
-        beside the backend rather than above it. On the deployed layout that
-        made ``PATH.STATIC_DIR`` name a directory that does not exist, so the
-        loader reported "not found" about a file that was present, 9794 bytes,
-        written thirteen minutes earlier (#12969).
+        Two anchors for each, deduplicated. ``PATH.PROJECT_ROOT`` is ``Path(autobot_shared/__file__).parent.parent``:
+        the repo root in a checkout, something else wherever ``autobot_shared`` sits beside the backend rather
+        than above it. On the deployed layout ``PATH.STATIC_DIR`` then named a directory that does not exist, so the
+        loader reported "not found" about a file that was there, 9794 bytes, written thirteen minutes earlier (#12969).
 
-        Anchoring the second candidate on THIS module's own location reaches the
-        backend's static dir in any layout that keeps ``utils/`` beside
-        ``static/`` — which is every layout, because they ship together.
+        Anchoring the second candidate on THIS module's own location reaches the backend's static dir in any layout
+        that keeps ``utils/`` beside ``static/`` -- every layout, because they ship together.
 
-        ``PATH.CONFIG_DIR`` said ``infrastructure/shared/config`` while the
-        directory here is ``autobot-infrastructure/shared/config``, so that
-        candidate never resolved; #14892 corrected the constant. The explicit spellings stay: this loader
-        must not depend on it (#20578: ``infrastructure_dir()`` is code_source's copy, never the stale
-        one beside the install), and a deployed layout may use ``infrastructure/``.
+        ``PATH.CONFIG_DIR`` said ``infrastructure/shared/config`` while the directory here is
+        ``autobot-infrastructure/shared/config``, so that candidate never resolved; #14892 corrected the constant.
+        The explicit spellings stay: this loader must not depend on it (#20578: ``infrastructure_dir()`` is
+        code_source's copy, never the stale one beside the install), and a deployed layout may use ``infrastructure/``.
+        The root is ``project_root()``, not this file's depth (#18101); with none, those candidates are skipped.
         """
-        here = Path(__file__).resolve()
-        backend_dir = here.parent.parent
-        install_root = here.parents[2]
         candidates = [
             PATH.STATIC_DIR / CATALOG_FILENAME,
-            backend_dir / "static" / CATALOG_FILENAME,
+            Path(__file__).resolve().parent.parent / "static" / CATALOG_FILENAME,
             PATH.CONFIG_DIR / CATALOG_FILENAME,
-            infrastructure_dir(fallback_root=install_root) / "shared" / "config" / CATALOG_FILENAME,  # #20578
-            install_root / "infrastructure" / "shared" / "config" / CATALOG_FILENAME,
         ]
+        try:
+            root = project_root()
+            candidates += [
+                infrastructure_dir(fallback_root=root) / "shared" / "config" / CATALOG_FILENAME,  # #20578
+                root / "infrastructure" / "shared" / "config" / CATALOG_FILENAME,
+            ]
+        except ProjectRootUndeterminable as exc:
+            logger.warning("error catalog: no project root, root-relative candidates skipped: %s", exc)
         return list(dict.fromkeys(candidates))  # first occurrence wins, order kept
 
     def _resolve_catalog_path(self) -> Path | None:

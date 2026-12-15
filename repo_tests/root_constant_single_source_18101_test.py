@@ -35,7 +35,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_table, base_text
 from repo_tests._reach import declare
-from repo_tests.root_constant_allowlist_18101 import ALLOWLIST
+from repo_tests.root_constant_allowlist_18101 import ALLOWLIST, WIDENED_ALLOWLIST, WIDENED_CEILING
 
 from autobot_shared.isolated_git import isolated_git_env
 from autobot_shared.testfile_names import is_test_filename
@@ -155,6 +155,41 @@ def _module_assignments(body: list[ast.stmt]) -> Iterator[ast.stmt]:
         yield from _module_assignments(_children(stmt))
 
 
+def _bind(depths: dict[str, int], stmt: ast.stmt) -> None:
+    """Record the hops of a name bound to an unjoined `__file__` climb (`_D = Path(__file__).parent`)."""
+    names, value = _targets(stmt)
+    if value is None:
+        return
+    climb, first = _split_join(value)
+    hops = _hops(climb, depths) if first is None else None
+    if hops is not None:
+        depths.update({n: hops for n in names})
+
+
+def _module_walk(source: str) -> Iterator[tuple[ast.stmt, dict[str, int]]]:
+    """Module-level statements with the `__file__`-derived names bound BEFORE each one (name -> hops)."""
+    depths: dict[str, int] = {}
+    for stmt in _module_assignments(parse_cache.parse(source).body):
+        yield stmt, depths
+        _bind(depths, stmt)
+
+
+def module_depths(source: str) -> dict[str, int]:
+    """Every module-level name bound to a `__file__` climb, with its hops (what a function body inherits)."""
+    depths: dict[str, int] = {}
+    for _stmt, depths in _module_walk(source):
+        pass
+    return depths
+
+
+def bound_hops(assigns: list[ast.Assign], seed: dict[str, int]) -> dict[str, int]:
+    """*seed* extended with the names *assigns* bind to a `__file__` climb, in source order."""
+    depths = dict(seed)
+    for stmt in sorted(assigns, key=lambda a: a.lineno):
+        _bind(depths, stmt)
+    return depths
+
+
 def root_constants(source: str, rel: str = "", top_level: frozenset[str] = frozenset()) -> list[str]:
     """Names of module-level constants that derive a root from file depth.
 
@@ -162,18 +197,61 @@ def root_constants(source: str, rel: str = "", top_level: frozenset[str] = froze
     repository root (given *rel*, the file's repo-relative path) and the first joined segment is a
     top-level entry of the tree (*top_level*); otherwise it locates a file beside the module.
     """
-    depths: dict[str, int] = {}
     found: list[str] = []
-    for stmt in _module_assignments(parse_cache.parse(source).body):
+    for stmt, depths in _module_walk(source):
         names, value = _targets(stmt)
-        if value is None:
-            continue
-        if _is_root_constant(value, rel, top_level, depths):
+        if value is not None and _is_root_constant(value, rel, top_level, depths):
             found.extend(names)
-        climb, first = _split_join(value)
-        hops = _hops(climb, depths) if first is None else None
-        if hops is not None:
-            depths.update({n: hops for n in names})
+    return found
+
+
+def is_root_climb(node: ast.AST, rel: str, depths: dict[str, int]) -> bool:
+    """True when this ONE node is a `__file__` climb operation that lands on the repository root.
+
+    Only a climb operation counts (`.parents[N]`, `.parent`, `dirname`), never a bare name bound to one: that
+    alias is judged where it is bound, so `sys.path.insert(0, str(ROOT))` is not a second hit.
+    """
+    if not isinstance(node, (ast.Subscript, ast.Attribute, ast.Call)) or isinstance(_unwrap(node), ast.Name):
+        return False
+    hops = _hops(node, depths)
+    return hops is not None and hops >= 2 and _lands_at_root(rel, hops)
+
+
+def climb_lands_at_root(node: ast.AST, rel: str, depths: dict[str, int]) -> bool:
+    """True when *node* or anything inside it is a root-landing `__file__` climb (see `is_root_climb`)."""
+    return any(is_root_climb(sub, rel, depths) for sub in ast.walk(node))
+
+
+def _dotted(node: ast.AST) -> str:
+    if isinstance(node, ast.Attribute):
+        return f"{_dotted(node.value)}.{node.attr}"
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def _expression_site(stmt: ast.stmt) -> tuple[str, ast.expr] | None:
+    """(label, expression) for a statement whose EXPRESSION, not an assigned value, may carry a climb."""
+    if isinstance(stmt, ast.Expr):
+        value = stmt.value
+        return (_dotted(value.func) if isinstance(value, ast.Call) else "") or "expr", value
+    if isinstance(stmt, (ast.If, ast.While)):
+        return f"{type(stmt).__name__.lower()}-test", stmt.test
+    if isinstance(stmt, (ast.For, ast.AsyncFor)):
+        return "for-iter", stmt.iter
+    return None
+
+
+def statement_climbs(source: str, rel: str) -> list[str]:
+    """Labels of module-level statements whose expression climbs from `__file__` to the repository root.
+
+    The bootstrap spelling `sys.path.insert(0, str(Path(__file__).resolve().parents[N]))` is an expression
+    statement, and `if`/`for` tests and iterators carry the same climb: none of them binds a name, so the
+    constant detector never saw them (#18101 AC2). The label is the callee (`sys.path.insert`) or the clause.
+    """
+    found = []
+    for stmt, depths in _module_walk(source):
+        site = _expression_site(stmt)
+        if site is not None and climb_lands_at_root(site[1], rel, depths):
+            found.append(site[0])
     return found
 
 
@@ -185,18 +263,12 @@ def _top_level_names(root: Path) -> frozenset[str]:
         return frozenset()
 
 
-def _is_test_support(rel: str) -> bool:
-    """A test file by name, or anything under a `tests/` or `testkit/` directory (fixtures, loaders, helpers)."""
-    *dirs, name = rel.split("/")
-    return is_test_filename(name) or bool({"tests", "testkit"} & set(dirs))
-
-
 def _population(root: Path) -> list[str]:
     try:
         tracked = tracked_paths(root, *_ROOTS)
     except EmptyEnumeration:
         return []
-    return [rel for rel in tracked if rel.endswith(".py") and not _is_test_support(rel)]
+    return [rel for rel in tracked if rel.endswith(".py") and not is_test_filename(rel.rsplit("/", 1)[-1])]
 
 
 REACH = declare(
@@ -204,7 +276,7 @@ REACH = declare(
     discover=_population,
     what="non-test tracked python",
     roots=_ROOTS,
-    floor=3876,  # pinned: a guard new in its PR cannot be measured at the base (#19676); 4176 live, mid-window
+    floor=4044,  # pinned: 4344 live once testkit/ and tests/ helpers are in (#18101); window 3744..4344, mid-window
     growth=600,
 )
 
@@ -217,22 +289,34 @@ def _detected() -> frozenset[str]:
         text = (repo_root() / rel).read_text(encoding="utf-8")
         if "__file__" in text:
             found.update(f"{rel}::{name}" for name in root_constants(text, rel, top))
+            found.update(f"{rel}::{label}" for label in statement_climbs(text, rel))
     return frozenset(found)
 
 
 def test_no_new_module_level_depth_root() -> None:
-    new = sorted(_detected() - set(ALLOWLIST))
+    new = sorted(_detected() - set(ALLOWLIST) - set(WIDENED_ALLOWLIST))
     assert not new, (
-        f"#18101 AC2: {new} count a root off their own file depth. Use `autobot_shared.paths.project_root()` "
+        f"#18101 AC2: {new} count a root off their own file depth (a constant, or a statement such as "
+        "`sys.path.insert(0, str(Path(__file__).parents[N]))`). Use `autobot_shared.paths.project_root()` "
         "(or `git_repo_root(Path(__file__).resolve().parent)` for a caller that runs git); an allow-list "
         "entry needs a real reason a standalone script cannot import it, and the list only shrinks."
     )
 
 
 def test_every_allowlist_entry_still_matches_and_says_why() -> None:
-    stale = sorted(set(ALLOWLIST) - _detected())
+    both = {**ALLOWLIST, **WIDENED_ALLOWLIST}
+    assert len(both) == len(ALLOWLIST) + len(WIDENED_ALLOWLIST), "an entry is in both ledgers"
+    stale = sorted(set(both) - _detected())
     assert not stale, f"#18101: allow-list entries that no longer match a depth root; delete them: {stale}"
-    assert all(reason.strip() for reason in ALLOWLIST.values()), "an allow-list entry without a reason"
+    assert all(reason.strip() for reason in both.values()), "an allow-list entry without a reason"
+
+
+def test_the_widened_ledger_is_frozen_at_its_exact_size_and_never_rises_over_the_base() -> None:
+    assert len(WIDENED_ALLOWLIST) <= WIDENED_CEILING, "the widened ledger grew past its ceiling"
+    assert len(WIDENED_ALLOWLIST) == WIDENED_CEILING, f"lower WIDENED_CEILING to {len(WIDENED_ALLOWLIST)}"
+    base = base_table(repo_root(), (_ALLOWLIST_REL,), "WIDENED_ALLOWLIST", absent_as_empty=True)
+    if base:  # the table is introduced by #18101 AC2; once the base has it, nothing may be added
+        assert not sorted(set(WIDENED_ALLOWLIST) - set(base)), "entries added to the widened ledger against the base"
 
 
 def test_the_allowlist_only_shrinks_against_the_base() -> None:
@@ -339,6 +423,92 @@ def test_a_climb_joined_to_a_root_level_name_is_flagged_only_when_it_lands_on_th
     label: str, rel: str, source: str, expected: list[str]
 ) -> None:
     assert root_constants(source, rel, _TOP) == expected, label
+
+
+_STMT_ROOT = "scripts/x.py"  # one directory deep: a two-hop climb lands on the repository root
+
+
+@pytest.mark.parametrize(
+    ("label", "rel", "source", "expected"),
+    [
+        (
+            "known-bad: the sys.path bootstrap",
+            _STMT_ROOT,
+            "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n",
+            ["sys.path.insert"],
+        ),
+        (
+            "known-bad: the .parent.parent spelling",
+            _STMT_ROOT,
+            "sys.path.insert(0, str(Path(__file__).resolve().parent.parent))\n",
+            ["sys.path.insert"],
+        ),
+        (
+            "known-bad: dirname chain",
+            _STMT_ROOT,
+            "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n",
+            ["sys.path.insert"],
+        ),
+        (
+            "known-bad: an if test",
+            _STMT_ROOT,
+            "if str(Path(__file__).resolve().parents[1]) not in sys.path:\n    pass\n",
+            ["if-test"],
+        ),
+        (
+            "known-bad: a for iterator, through an alias of __file__",
+            _STMT_ROOT,
+            "_S = Path(__file__).resolve()\nfor _p in (str(_S.parents[1]),):\n    pass\n",
+            ["for-iter"],
+        ),
+        (
+            "known-bad: inside an if body",
+            _STMT_ROOT,
+            "if True:\n    sys.path.insert(0, str(Path(__file__).parents[1]))\n",
+            ["sys.path.insert"],
+        ),
+        (
+            "known-good: canonical call",
+            _STMT_ROOT,
+            "sys.path.insert(0, str(project_root()))\n",
+            [],
+        ),
+        (
+            "known-good: the module's own directory (one hop)",
+            _STMT_ROOT,
+            "sys.path.insert(0, str(Path(__file__).resolve().parent))\n",
+            [],
+        ),
+        (
+            "known-good: a climb that stops below the root",
+            "autobot-backend/api/x.py",
+            "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n",
+            [],
+        ),
+        (
+            "known-good: a bound alias is judged where it is bound",
+            _STMT_ROOT,
+            "_R = Path(__file__).resolve().parents[1]\nsys.path.insert(0, str(_R))\n",
+            [],
+        ),
+        (
+            "known-good: inside a function",
+            _STMT_ROOT,
+            "def f():\n    sys.path.insert(0, str(Path(__file__).parents[1]))\n",
+            [],
+        ),
+    ],
+)
+def test_the_statement_detector_has_known_bad_and_known_good_controls(
+    label: str, rel: str, source: str, expected: list[str]
+) -> None:
+    assert statement_climbs(source, rel) == expected, label
+
+
+def test_testkit_and_non_test_helpers_are_in_the_population_and_only_test_filenames_are_out() -> None:
+    pop = set(_population(repo_root()))
+    assert "autobot-backend/testkit/tts_worker_template.py" in pop
+    assert not any(is_test_filename(rel.rsplit("/", 1)[-1]) for rel in pop)
 
 
 def test_a_name_bound_to_the_dir_carries_its_hops() -> None:

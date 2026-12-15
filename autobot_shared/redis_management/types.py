@@ -53,7 +53,8 @@ def _base_dir() -> str | None:
 
     try:
         return str(project_root())
-    except ProjectRootUndeterminable:
+    except ProjectRootUndeterminable as exc:
+        logger.warning("redis config: no project root, so the host-absolute candidate is skipped: %s", exc)
         return None
 
 
@@ -66,7 +67,8 @@ def _infrastructure_config_dir() -> str:
 
     try:
         infra = str(infrastructure_dir())
-    except ProjectRootUndeterminable:
+    except ProjectRootUndeterminable as exc:
+        logger.warning("redis config: no project root, falling back to the tree beside this package: %s", exc)
         infra = os.path.join(os.path.dirname(__file__), "..", "..", INFRASTRUCTURE_DIR_NAME)
     return os.path.join(infra, "shared", "config")
 

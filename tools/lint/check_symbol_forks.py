@@ -33,6 +33,10 @@ its detector never saw:
     a module that aliases and subclasses the SAME-NAMED class from
     `autobot_shared` is a binding of it and is not counted (#17312); a same-name
     class with any other base still is. `conftest.py` counts as a test file.
+  - **Pytest hooks.** A module-level `pytest_*` function is a hook implementation:
+    pytest dictates the name, so every plugin that hooks `pytest_configure` or
+    `pytest_sessionfinish` repeats it by protocol (#18101). `fixtures/` directories
+    are test input and out of the population with the tests.
   - **Route handlers.** A function decorated `@router.get(...)` / `@app.post(...)`
     is excluded. Its name is local to its own router, so eight modules each
     defining `test_connection` are eight endpoints, not eight forks. Dropping
@@ -122,12 +126,13 @@ def __getattr__(name: str):
 #: Floor on files successfully PARSED — not on files listed, and never on
 #: findings. "0 new clusters" is meaningless if the sweep collapsed, and a
 #: findings-based floor cannot tell a clean tree from a broken enumeration.
-#: Measured 2026-10-20 (#18559) over the ten FORK_ROOTS: git lists 6,401 python
-#: files and 3,396 survive `in_population` and are parsed. The three original
-#: roots alone parse 3,031, so 3,200 sits MID-window: under the full reach and
-#: above the narrowed one, which means dropping the seven roots added in #18559
-#: fails this floor instead of passing it on the old roots alone.
-MIN_FILES_PARSED = 3200
+#: Re-measured when `repo_tests` joined FORK_ROOTS (#18101 AC4): git lists 9,542 python
+#: files and 4,420 survive `in_population` and are parsed; without `repo_tests` that is
+#: 4,266. 4,340 sits MID-window (the midpoint is 4,343): under the full reach and above
+#: the narrowed one, so dropping the `repo_tests` root fails this floor instead of
+#: passing it on the other ten roots alone. (3,200 stood here for the ten roots at
+#: 3,396 parsed, #18559; the tree has grown since.)
+MIN_FILES_PARSED = 4340
 
 BASELINE = _REPO_ROOT / "repo_tests" / "symbol_fork_baseline.json"
 EXCEPTIONS = _REPO_ROOT / "repo_tests" / "symbol_fork_exceptions.json"
@@ -245,8 +250,10 @@ def write_baseline(names: set[str]) -> None:
             {
                 "_boundary": (
                     "Names bound by a MODULE-LEVEL class/def in >=2 tracked .py files under "
-                    f"{list(shared.FORK_ROOTS)}, excluding {sorted(shared.FORK_EXCLUDED_PARTS)} dirs, test files, "
-                    f"underscore-prefixed names, {sorted(shared.FORK_EXCLUDED_NAMES)} and classes that subclass the "
+                    f"{list(shared.FORK_ROOTS)}, excluding {sorted(shared.FORK_EXCLUDED_PARTS)} dirs, test files and "
+                    "tests/ and fixtures/ directories, "
+                    f"underscore-prefixed names, {sorted(shared.FORK_EXCLUDED_NAMES)}, pytest hook implementations "
+                    f"({shared.FORK_HOOK_PREFIX}*) and classes that subclass the "
                     "same-named class from autobot_shared (a binding, not a second definition); "
                     "test files include conftest.py. "
                     "Methods, differently-named forks and non-Python are NOT seen -- "

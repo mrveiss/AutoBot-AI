@@ -130,7 +130,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ci_dispatch_watchdog import GitHubApi  # noqa: E402
 from drift_cli import base_parser, configure_cli_logging, resolve_credentials  # noqa: E402
 
-from autobot_shared.paths import scrubbed_git_env  # noqa: E402
+from autobot_shared.paths import project_root, scrubbed_git_env  # noqa: E402
 
 # Plain stdlib logging, deliberately (#1082): this runs as a bare CLI, where
 # autobot_shared.logging_manager would pull in config a script does not have.
@@ -559,7 +559,7 @@ EXIT_READ_FAILED = 3
 
 def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     parser = base_parser(__doc__)
-    parser.add_argument("--repo-root", default=str(Path(__file__).resolve().parent.parent))
+    parser.add_argument("--repo-root", default=str(project_root()))
     return parser.parse_args(argv)
 
 

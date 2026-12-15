@@ -23,6 +23,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Optional
 
+from autobot_shared.paths import project_root
+
 logger = logging.getLogger(__name__)
 
 _MODULE_NAME = "autobot_video_providers"
@@ -43,9 +45,8 @@ def _candidate_paths() -> list[Path]:
             candidates.append(Path(plugins_root) / _REL_PATH)
     except Exception:  # pragma: no cover - config optional during smoke
         pass
-    # Repo-relative fallback: api/ -> autobot-backend/ -> repo root -> plugins/
-    repo_root = Path(__file__).resolve().parents[2]
-    candidates.append(repo_root / "plugins" / _REL_PATH)
+    # Project-root fallback: the canonical root, not this file's depth (#18101)
+    candidates.append(project_root() / "plugins" / _REL_PATH)
     candidates.append(Path("plugins") / _REL_PATH)
     return candidates
 

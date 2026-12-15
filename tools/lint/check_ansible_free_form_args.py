@@ -19,6 +19,11 @@ from typing import Iterator, List, Tuple
 
 import yaml
 
+# Run as a bare script, so the sibling helper is found beside this file (#13842, #18101).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _scan_helpers import project_root  # noqa: E402
+
 FREE_FORM = {"shell", "command", "raw", "script"}
 PREFIX = "ansible.builtin."
 #: A tree that yields fewer blocks than this means the walk has stopped finding them.
@@ -76,7 +81,7 @@ def main() -> int:
     if parses("# libpq's own variables\necho hi\n") or not parses("# the libpq variables\necho 'hi'\n"):
         print("control failed: the splitter no longer behaves as this check assumes")
         return 2
-    root = Path(__file__).resolve().parents[2] / "autobot-slm-backend" / "ansible"
+    root = project_root() / "autobot-slm-backend" / "ansible"
     examined, refused = check_tree(root)
     if examined < MIN_BLOCKS:
         print(f"only {examined} free-form blocks found under {root}: this check would be judging almost nothing")
