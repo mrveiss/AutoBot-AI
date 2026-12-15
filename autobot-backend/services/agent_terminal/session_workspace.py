@@ -47,7 +47,6 @@ from user_management.platform_admin import is_platform_admin
 from . import workspace_fence as fence
 from .conversation_owner import ConversationNotOwnedError, verified_conversation_owner
 from .models import REFUSAL_KEY, WORKSPACE_KEY
-from .workspace_fence import CHAT_NOT_YOURS, FENCED_REFUSAL, bind_shell, forget_holder_commands, stop_holder_commands
 
 logger = get_logger(__name__)
 
@@ -204,13 +203,13 @@ async def _chat_company(chat_history_manager: Any, conversation_id: Optional[str
 async def require_chat_owner(chat_history_manager: Any, conversation_id: Optional[str], caller: Optional[str]) -> None:
     """Refuse unless *caller* (the authenticated principal, never a client field) owns the chat (#22605, #17422)."""
     if not conversation_id or not caller:
-        raise WorkspaceUnavailable(CHAT_NOT_YOURS)
+        raise WorkspaceUnavailable(fence.CHAT_NOT_YOURS)
     try:
         owner = await verified_conversation_owner(chat_history_manager, conversation_id)
     except ConversationNotOwnedError:
-        raise WorkspaceUnavailable(CHAT_NOT_YOURS) from None
+        raise WorkspaceUnavailable(fence.CHAT_NOT_YOURS) from None
     if owner != caller:
-        raise WorkspaceUnavailable(CHAT_NOT_YOURS)
+        raise WorkspaceUnavailable(fence.CHAT_NOT_YOURS)
 
 
 async def _take_lease(
@@ -272,7 +271,7 @@ async def _renew_holder(key: WorkspaceKey, root: Path, holder: str) -> None:
             "reassigned" if isinstance(exc, WorkspaceFenced) else "closed on another worker",
         )
         _forget_holder(key, holder)
-        stop_holder_commands(holder)  # a command already running keeps writing: the token cannot stop it (#23221)
+        fence.stop_holder_commands(holder)  # a command already running keeps writing: the token cannot stop it (#23221)
     except WorkspaceUnavailable:  # refused (the detail is logged at DEBUG by _take_lease): the next beat retries
         if key not in _renewal_refused:
             _renewal_refused.add(key)
@@ -299,9 +298,9 @@ async def _confirm_known(key: WorkspaceKey, root: Path, holder: str, known: int)
         return await _take_lease(key[0], key[1], root, holder, renew_only=True, generation=known)
     except WorkspaceFenced:
         _forget_holder(key, holder)
-        stop_holder_commands(holder)
+        fence.stop_holder_commands(holder)
         logger.warning("Workspace of %s was granted again since %s took it; refusing this command", key[1], holder)
-        raise WorkspaceUnavailable(FENCED_REFUSAL) from None
+        raise WorkspaceUnavailable(fence.FENCED_REFUSAL) from None
 
 
 async def _confirm_or_take(key: WorkspaceKey, root: Path, holder: str):
@@ -426,7 +425,7 @@ def shell_in_workspace(
             manager.close_session(pty_session_id)
         pty = manager.create_session(pty_session_id, initial_cwd=workspace_dir, pipefail=True) or None
     if pty and holder:  # recorded, with its instance, so a fence of the holder closes this shell only (#23221)
-        bind_shell(holder, pty_session_id, manager, pty)
+        fence.bind_shell(holder, pty_session_id, manager, pty)
     return pty
 
 
@@ -504,7 +503,7 @@ async def _release_hold(key: WorkspaceKey, holder: str) -> None:
     users = _holders.get(key, set())
     users.discard(holder)
     _generations.pop((key, holder), None)
-    forget_holder_commands(holder)
+    fence.forget_holder_commands(holder)
     if not users:
         _holders.pop(key, None)
         _renewal_refused.discard(key)
