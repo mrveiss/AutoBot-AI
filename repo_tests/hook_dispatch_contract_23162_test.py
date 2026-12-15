@@ -28,6 +28,7 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
 from autobot_shared.testfile_names import is_test_filename
+from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 HOOKS_FILE = "autobot_shared/plugin_sdk/hooks.py"
@@ -39,7 +40,7 @@ def declared_hooks(root: Path) -> tuple[dict[str, str], dict[str, frozenset[str]
     path = root / HOOKS_FILE
     if not path.is_file():
         return {}, {}
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = parse_cache.parse(path.read_text(encoding="utf-8"))
     members: dict[str, str] = {}
     registry: dict[str, frozenset[str]] = {}
     for node in ast.walk(tree):
@@ -93,7 +94,7 @@ def _subscriber_calls(tree: ast.AST):
 
 def scan_source(text: str, rel: str, members: dict[str, str], registry: dict[str, frozenset[str]]):
     """``(dispatch sites, subscriber sites, violations)`` for one file's source."""
-    tree = ast.parse(text)
+    tree = parse_cache.parse(text)
     dispatches, subscribers, violations = [], [], []
     for call in _calls(tree, "call_hook"):
         where, name = f"{rel}:{call.lineno}", hook_name(call.args[0], members)
