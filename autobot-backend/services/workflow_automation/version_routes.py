@@ -23,6 +23,8 @@ from services.workflow_versioning import WorkflowVersionStore
 from . import response_models as rm
 from .command_step import require_command_permission
 from .versioning import (
+    RESTORE_FINISHED_CODE,
+    RESTORE_RUNNING_CODE,
     InvalidSnapshot,
     RestoreRefused,
     VersionStoreUnavailable,
@@ -38,6 +40,11 @@ router = APIRouter(tags=["workflow_automation"])
 _ERR_VERSION_NOT_FOUND = "Workflow version not found"
 _ERR_STORE_UNAVAILABLE = "Workflow version store is unavailable"
 _ERR_SNAPSHOT_INVALID = "That version cannot be restored: its saved definition is incomplete"
+# The 409 text per refusal code; the refusal's own text (it names the workflow id) stays in the log (#17601).
+_REFUSAL_MESSAGES = {
+    RESTORE_RUNNING_CODE: "A restore needs an unstarted workflow; this workflow's run is running",
+    RESTORE_FINISHED_CODE: "A restore needs an unstarted workflow; this workflow's run is finished",
+}
 _MAX_PAGE_SIZE = 200
 
 
@@ -128,7 +135,8 @@ async def restore_workflow_version(
     try:
         new_version = await restore_definition(workflow, snapshot.data, version)
     except RestoreRefused as exc:
-        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)})
+        logger.info("Workflow %s restore of version %s refused: %s", workflow_id, version, exc)
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": _REFUSAL_MESSAGES[exc.code]})
     except InvalidSnapshot:
         logger.warning("Workflow %s version %s holds an invalid snapshot", workflow_id, version, exc_info=True)
         raise HTTPException(status_code=422, detail=_ERR_SNAPSHOT_INVALID)  # the validation text stays in the log

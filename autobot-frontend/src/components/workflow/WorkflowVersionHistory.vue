@@ -43,7 +43,7 @@
           @change="togglePick(v.version)"
         />
         <span>{{ $t('workflow.versions.versionLabel', { version: v.version }) }}</span>
-        <time class="text-autobot-text-secondary" :datetime="v.created_at">{{ formatTime(v.created_at) }}</time>
+        <time class="text-autobot-text-secondary" :datetime="v.created_at">{{ formatDateTime(v.created_at) || v.created_at }}</time>
         <span class="flex-1">{{ v.notes || $t('workflow.versions.noNotes') }}</span>
         <button
           v-if="canRestore"
@@ -133,10 +133,6 @@ const changedFieldNames = computed(() => Object.keys(diff.value?.changed_fields 
 const noChanges = computed(
   () => !!diff.value && STEP_KINDS.every((k) => diff.value![k].length === 0) && changedFieldNames.value.length === 0,
 )
-
-function formatTime(iso: string): string {
-  return formatDateTime(iso) || iso // an unparseable stamp is shown as it came
-}
 
 function stepFields(step: Record<string, unknown>): string {
   return Object.keys((step.changed_fields as Record<string, unknown> | undefined) ?? {})
