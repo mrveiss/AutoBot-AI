@@ -41,7 +41,8 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.slm_credential_actions import (
     ACTIONS,
     INTERNAL_KEY_REALIGN,
-    KEYED_ACTIONS,
+    SLM_SECRET_MIGRATE,
+    SLM_SECRET_REMOTE_COPY_REMOVE,
     SPLIT_DEPLOYMENT_MESSAGE,
     SSH_PASSWORD_DELETE,
     SlmApprovalAction,
@@ -78,6 +79,9 @@ SLM_CALLER = "slm-credential-actions"
 # The SLM's and the updater's calls carry that key and no user, so each handler names its caller with
 # service_opt_in (#16333); without it get_current_user refuses the key and nothing could be proposed or claimed.
 _NOT_RECORDED = "the step could not be recorded; try again"
+
+#: The actions this route files with key NAMES (#22630, #23199); pinned to ``KEYED_ACTIONS`` by its test.
+KEYED = (SLM_SECRET_MIGRATE, SLM_SECRET_REMOTE_COPY_REMOVE)
 
 router = APIRouter(prefix="/internal/slm", dependencies=[Depends(require_internal_api_key), Depends(get_current_user)])
 
@@ -143,7 +147,7 @@ async def _create_proposal(
 
 def _migration_keys(action: SlmApprovalAction, body: CredentialProposal) -> list[str] | None:
     """The key NAMES a proposal carries: only a keyed action's; any other action ignores caller-sent names."""
-    return sorted(set(body.keys)) if action.name in KEYED_ACTIONS and body.keys else None
+    return sorted(set(body.keys)) if action in KEYED and body.keys else None
 
 
 def _proposal_context(action: SlmApprovalAction, body: CredentialProposal) -> dict:

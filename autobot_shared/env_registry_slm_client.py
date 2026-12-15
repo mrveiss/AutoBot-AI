@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Backend-to-SLM client AUTOBOT_* registrations (#22030) and the SLM's backend-copy delete retry (#23200).
 
-Sibling module imported by ``env_registry.py``'s grouped block; it holds no registrations, which stay out of it.
+Sibling module imported by ``env_registry.py``'s grouped block.
 Registration contract (import side effect, ordering): see ``env_registry`` (#16415).
 """
 

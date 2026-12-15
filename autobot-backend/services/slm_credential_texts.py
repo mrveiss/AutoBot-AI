@@ -63,7 +63,7 @@ _LISTED_KEYS = 20
 _TEXTS = {
     SLM_SECRET_MIGRATE.name: ("Move {node} SLM secret(s) into the SLM vault", _MIGRATE_DESCRIPTION),
     SLM_SECRET_REMOTE_COPY_REMOVE.name: (
-        "Forget the possible main-vault copy of {node} deleted SLM secret(s)",
+        "Acknowledge a possible main-vault copy of {node} deleted SLM secret(s)",
         _REMOTE_COPY_DESCRIPTION,
     ),
     SSH_PASSWORD_DELETE.name: ("Delete the stored SSH password of node {node}", _SSH_DESCRIPTION),

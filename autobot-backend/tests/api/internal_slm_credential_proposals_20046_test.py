@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 import auth_service_opt_in
 from autobot_shared import node_proxy
 from autobot_shared.slm_credential_actions import (
+    KEYED_ACTIONS,
     PROPOSAL_PATH,
     SLM_SECRET_MIGRATE,
     SLM_SECRET_REMOTE_COPY_REMOVE,
@@ -192,3 +193,9 @@ def test_a_remote_copy_removal_proposal_without_its_keys_is_refused(world) -> No
     body = {"action": SLM_SECRET_REMOTE_COPY_REMOVE.name, "node_id": batch_id(["hf_token"])}
     assert world.client.post(PROPOSE, json=body, headers=KEY_HEADERS).status_code == 422
     world.service.create_approval.assert_not_awaited()
+
+
+def test_the_route_files_keys_for_exactly_the_shared_keyed_actions(world) -> None:
+    """The route's action objects and the schema's names are one set (#23199)."""
+    route = sys.modules["api.internal_slm_credential_proposals"]  # imported by the fixture
+    assert {action.name for action in route.KEYED} == KEYED_ACTIONS
