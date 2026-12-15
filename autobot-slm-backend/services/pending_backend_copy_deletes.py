@@ -129,7 +129,8 @@ async def _save_pass_run() -> None:
             if not _rerun:
                 return
     finally:
-        _save_pass = None
+        if _save_pass is asyncio.current_task():  # a replacement installed meanwhile is not ours to clear
+            _save_pass = None
 
 
 def _live_save_pass() -> asyncio.Task:

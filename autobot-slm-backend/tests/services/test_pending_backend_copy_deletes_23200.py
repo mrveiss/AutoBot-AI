@@ -279,3 +279,17 @@ def test_a_pass_task_left_by_another_loop_is_replaced_not_awaited(env, monkeypat
 
     env.mod.drain_pending.assert_awaited_once()
     assert env.mod._save_pass is None  # the replacement ran and cleared itself
+
+
+def test_a_finishing_pass_leaves_a_replacement_task_in_place(env, monkeypatch):
+    sentinel = SimpleNamespace(done=lambda: False)
+
+    async def pass_that_is_replaced() -> int:
+        monkeypatch.setattr(env.mod, "_save_pass", sentinel)  # another task took the slot while this one ran
+        return 0
+
+    monkeypatch.setattr(env.mod, "drain_pending", pass_that_is_replaced)
+
+    asyncio.run(env.mod._save_pass_run())
+
+    assert env.mod._save_pass is sentinel
