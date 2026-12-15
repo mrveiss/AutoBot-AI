@@ -16,10 +16,11 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from pathlib import Path
 
-_BACKEND_DIR = Path(__file__).resolve().parents[2]
-_REPO_ROOT = _BACKEND_DIR.parent
+from autobot_shared.paths import project_root
+
+_BACKEND_DIR = project_root() / "autobot-backend"
+_REPO_ROOT = project_root()
 
 _LEAK_SNIPPET = (
     "import sys; "
