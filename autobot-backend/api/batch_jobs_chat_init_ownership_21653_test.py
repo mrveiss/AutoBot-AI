@@ -177,16 +177,20 @@ def _calls(fn) -> set[str]:
 
 def _reached(route) -> set[str]:
     """Every name *route* calls, following calls into helpers of its own module (a route split to stay short)."""
-    seen: set[str] = set()
+    names: set[str] = set()
+    visited: set[object] = set()
     pending = [inspect.unwrap(route)]
     while pending:
         fn = pending.pop()
-        for name in _calls(fn) - seen:
-            seen.add(name)
+        if fn in visited:
+            continue
+        visited.add(fn)
+        for name in _calls(fn):
+            names.add(name)
             helper = fn.__globals__.get(name)
-            if inspect.isfunction(helper) and helper.__module__ == fn.__module__ and name != "list_user_sessions":
+            if inspect.isfunction(helper) and helper.__module__ == fn.__module__:
                 pending.append(inspect.unwrap(helper))
-    return seen
+    return names
 
 
 def test_every_list_route_shares_one_listing():
