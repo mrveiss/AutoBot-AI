@@ -140,15 +140,14 @@ def sanitize_update_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def merge_update_metadata(current: Dict[str, Any], update: Dict[str, Any] | None, *, touch: bool = True) -> None:
-    """Merge a caller's *update* into the stored *current* metadata in place, and stamp ``updated_at``.
+    """Merge a caller's already-sanitized *update* into the stored *current* metadata in place; stamp ``updated_at``.
 
-    #13708 round 4: ``sanitize_fact_content`` ran against *current* (deliberately, to keep the fact's own
-    route), never against the caller's OWN metadata, so a URL-shaped field in it (e.g. a re-fetch updating
-    "source") would merge in unredacted otherwise. ``touch=False`` skips the stamp: ``updated_at`` is how a user
-    edit protects a fact from sync replacement, so a machine-owned flag must not set it (#22384).
+    The caller runs ``sanitize_update_metadata`` first (``update_fact`` does: #13708 round 4, #19517).
+    ``touch=False`` skips the stamp: ``updated_at`` is how a user edit protects a fact from sync replacement,
+    so a machine-owned flag must not set it (#22384).
     """
     if update is not None:
-        current.update(sanitize_update_metadata(update))
+        current.update(update)
     if touch:
         current["updated_at"] = datetime.now(tz=timezone.utc).isoformat()
 

@@ -31,7 +31,12 @@ from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable h
 )
 from knowledge.fact_sharing import FactSharingMixin
 from knowledge.fact_stream import collect_facts, stream_facts
-from knowledge.ingest_sanitize import guard_update, merge_update_metadata, sanitize_fact_content
+from knowledge.ingest_sanitize import (
+    guard_update,
+    merge_update_metadata,
+    sanitize_fact_content,
+    sanitize_update_metadata,
+)
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
@@ -1119,6 +1124,8 @@ class FactsMixin(FactDeleteMixin, FactProjectionMixin, FactSharingMixin):
                 from services.content_fingerprint import compute_fingerprint
 
                 current_metadata["content_fingerprint"] = compute_fingerprint(content)
+            if metadata is not None:
+                metadata = sanitize_update_metadata(metadata)  # #13708 round 4, #19517: redact URLs, drop ownership
             merge_update_metadata(current_metadata, metadata, touch=touch)
             # #15663: durable row first, then projection — an update that only reached Redis is one a restart undoes.
             if not await self._durable_update_or_adopt(

@@ -124,7 +124,13 @@ class TestExecuteKbSearch:
         mock_kb.search.assert_awaited_once_with(
             query="what is autobot",
             top_k=5,
-            filters={"$and": [{"collection": {"$ne": "research"}}, {"verification_status": {"$ne": "rejected"}}]},
+            filters={
+                "$and": [
+                    {"collection": {"$ne": "research"}},
+                    {"verification_status": {"$ne": "rejected"}},
+                    {"superseded_pending": {"$ne": True}},
+                ]
+            },
         )
 
     async def test_multiple_results_mapped_correctly(self, workflow):
