@@ -12,6 +12,8 @@ import ast
 
 from repo_tests._paths import repo_root
 
+from tools.lint import _parse_cache as parse_cache
+
 ROOT = repo_root()
 VERSIONING = ROOT / "autobot-backend/services/workflow_automation/versioning.py"
 PANEL = ROOT / "autobot-frontend/src/components/workflow/WorkflowVersionHistory.vue"
@@ -20,7 +22,7 @@ NOTE_CONSTANTS = ("INITIAL_VERSION_NOTE", "NOTIFICATION_NOTE", "RESTORED_NOTE_PR
 
 def _constants() -> dict:
     found = {}
-    for node in ast.parse(VERSIONING.read_text(encoding="utf-8")).body:
+    for node in parse_cache.parse(VERSIONING.read_text(encoding="utf-8"), str(VERSIONING)).body:
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
             found.update({t.id: node.value.value for t in node.targets if isinstance(t, ast.Name)})
     return found
