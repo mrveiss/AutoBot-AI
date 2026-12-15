@@ -152,6 +152,9 @@ def _read(file: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+_IDENT_RE = re.compile(r"^[A-Za-z_$][\w$]*$")
+
+
 def _method_body(source: str, method: str) -> str:
     """The source text of one class method, brace-counted from its signature
     to its matching close brace -- so a check below can only match a call
@@ -180,7 +183,9 @@ def _sent_names(body_text: str) -> frozenset[str]:
     (`const body = { ... }`, then passed by name -- `setModel`'s shape), and
     any conditional `body["key"] = ...` append (`addText`'s shape). A bare
     identifier shorthand (`{ scope }`) and an explicit `key: value` pair are
-    both counted by the key name.
+    both counted by the key name -- only the key: in `team_id: teamId` the
+    value `teamId` is not a sent name (#23231), and a template literal's
+    `${sessionId}` interpolation is not an object literal at all.
 
     Deliberately whole-body rather than anchored to the call's own argument
     list: the two building styles above put the field names somewhere else
@@ -188,10 +193,30 @@ def _sent_names(body_text: str) -> frozenset[str]:
     guard, not an AST), so it looks at every leaf object literal and bracket
     assignment in the method rather than modelling control flow."""
     names: set[str] = set()
-    for literal in re.findall(r"\{([^{}]*)\}", body_text):
-        names.update(re.findall(r"([A-Za-z_$][\w$]*)\s*(?::|,|$)", literal))
+    for literal in re.findall(r"(?<!\$)\{([^{}]*)\}", body_text):
+        names.update(_literal_keys(literal))
     names.update(re.findall(r"\w+\[[\"']([\w$]+)[\"']\]\s*=(?!=)", body_text))
     return frozenset(names)
+
+
+def _literal_keys(literal: str) -> set[str]:
+    """The keys of one leaf object literal's body: `key: value` gives `key`, a
+    shorthand `scope` gives `scope`; a `...spread` names no key of its own."""
+    keys: set[str] = set()
+    for entry in (part.strip() for part in literal.split(",")):
+        if not entry or entry.startswith("..."):
+            continue
+        key = entry.split(":", 1)[0].strip().strip("\"'") if ":" in entry else entry
+        if _IDENT_RE.match(key):
+            keys.add(key)
+    return keys
+
+
+def _unpinned_names(row: TsRequest, body_text: str) -> frozenset[str]:
+    """What the source sends that its row does not pin -- and so no route check covers (#23231, the #15528 class)."""
+    if row.body_fields is None:  # a caller-supplied free dict: there is no fixed set to hold it to
+        return frozenset()
+    return _sent_names(body_text) - (row.query_params or row.body_fields or frozenset())
 
 
 def _path_literal(body_text: str) -> str | None:
@@ -223,6 +248,11 @@ def test_ts_sdk_request_matches_its_own_source(row: TsRequest) -> None:
         sent = _sent_names(body)
         missing = expected - sent
         assert not missing, f"{row.file}::{row.method} table claims {missing} that its source never sends"
+    unpinned = _unpinned_names(row, body)
+    assert not unpinned, (
+        f"{row.file}::{row.method} sends {sorted(unpinned)} that its row does not pin, so no route check sees them "
+        "-- pin them (the route must then declare them) or stop sending them (#23231)"
+    )
 
 
 @pytest.mark.parametrize(
@@ -318,3 +348,17 @@ def test_a_mutation_the_source_check_should_catch_is_actually_caught() -> None:
     assert literal_path != _normalize_path(
         "/analytics/usage"
     ), "the mutation was supposed to name a path the method's source does not actually send, but it does"
+
+
+def test_a_sent_key_the_row_does_not_pin_is_caught() -> None:
+    """Positive control for #23231: a source that sends a key its row omits -- `limit`, which no session list
+    route declares (the #15528 defect itself) -- is flagged, so the reverse check is not vacuous."""
+    row = TsRequest("sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope"}))
+    planted = '{\n    return this.client.get("/chat/sessions", { scope, limit: pageSize });\n  }'
+    assert _unpinned_names(row, planted) == frozenset({"limit"})
+
+
+def test_a_sent_name_is_the_key_never_the_value_or_an_interpolation() -> None:
+    """``team_id: teamId`` sends ``team_id``, not ``teamId``; a path's ``${sessionId}`` is not a field (#23231)."""
+    body = "{\n    return this.client.get(`/chat/sessions/${sessionId}`, { scope, team_id: teamId, ...extra });\n  }"
+    assert _sent_names(body) == frozenset({"scope", "team_id"})
