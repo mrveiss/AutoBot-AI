@@ -161,9 +161,11 @@ async def start_hot_reload():
         }
 
     except HotReloadOwnedElsewhere as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=safe_http_detail(e, "Another worker owns the hot reload watcher"))
     except HotReloadDisabled as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(
+            status_code=403, detail=safe_http_detail(e, "Hot reload is development-only and not enabled")
+        )
     except Exception as e:
         logger.error("Failed to start hot reload: %s", e)
         raise HTTPException(status_code=500, detail="Failed to start hot reload")
