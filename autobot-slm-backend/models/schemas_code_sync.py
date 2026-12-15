@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 
 class CodeSyncStatusResponse(BaseModel):
-    """Code sync status response."""
+    """``GET /code-sync/status``: fleet drift against the code source, plus that tree's release and notes (#23171)."""
 
     latest_version: str | None = None
     local_version: str | None = None
