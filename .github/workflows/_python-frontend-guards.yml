@@ -57,7 +57,7 @@ jobs:
 
       - name: Lease memory on the shared host (#22975)
         if: ${{ runner.environment == 'self-hosted' }}
-        run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_SHARD_MB"
+        run: bash scripts/ci/mem_lease.sh acquire CI_MEM_LEASE_SHARD_MB
 
       - name: Ratchet base (#19283)
         timeout-minutes: 60

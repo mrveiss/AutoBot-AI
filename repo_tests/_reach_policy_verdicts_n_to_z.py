@@ -98,6 +98,12 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "All tracked Python under seven roots, against all tracked Python in the repository.",
     ),
+    "root-constant-depth-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test Python under six roots (test files and tests/ or testkit/ directories left out), "
+        "against all tracked Python.",
+    ),
     "optimization-taxonomy-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -373,5 +379,15 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Tracked non-test .py, a subset of tracked Python; the test share grows at its own rate, so a "
         "share of all Python would sink with nothing wrong.",
+    ),
+    "hook-dispatch-sites-23162": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "call_hook dispatch sites (file:line), not files; no file enumeration counts them (#23162).",
+    ),
+    "hook-subscriber-sites-23162": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "register_hook subscriber sites (file:line), not files; no file enumeration counts them (#23162).",
     ),
 }

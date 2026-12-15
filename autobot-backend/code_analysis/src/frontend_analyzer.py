@@ -16,11 +16,12 @@ from typing import Any, Dict, List
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from utils.line_index import LineIndex  # #12884
 
 # Add AutoBot root to path for imports
-autobot_root = Path(__file__).parent.parent.parent
+autobot_root = project_root() / "autobot-backend"  # #18101: the canonical resolver, not a depth
 sys.path.insert(0, str(autobot_root))
 
 try:
