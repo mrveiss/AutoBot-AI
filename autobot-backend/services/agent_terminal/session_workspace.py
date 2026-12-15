@@ -383,12 +383,14 @@ async def _release_unrecorded(owner: str, holder: str) -> None:
     """
     try:
         await _release_in_db((None, owner), holder)
-    except Exception:
+    except (Exception, asyncio.CancelledError) as exc:  # a cancelled close is unfinished too: queue it, then re-raise
         logger.exception("Could not release %s of the workspace %s; retrying until it lands", holder, owner)
         _pending_unscoped.setdefault(owner, set()).add(holder)
         retry = _unscoped_retries.get(owner)
         if retry is None or retry.done():
             _unscoped_retries[owner] = asyncio.create_task(_retry_unscoped(owner))
+        if isinstance(exc, asyncio.CancelledError):
+            raise
 
 
 async def _retry_unscoped(owner: str) -> None:
@@ -438,12 +440,14 @@ async def _release_or_retain(key: WorkspaceKey, holder: str) -> None:
     """Release *holder* in the database; on a fault keep it pending and retry, never leave it on the lease."""
     try:
         await _release_in_db(key, holder)
-    except Exception:
+    except (Exception, asyncio.CancelledError) as exc:  # cancelled mid-release: keep it pending, re-raise
         logger.exception("Could not release %s of the workspace %s; retrying until it lands", holder, key[1])
         _pending_release.setdefault(key, set()).add(holder)
         retry = _retries.get(key)
         if retry is None or retry.done():
             _retries[key] = asyncio.create_task(_retry_pending(key))
+        if isinstance(exc, asyncio.CancelledError):
+            raise
 
 
 async def _retry_pending(key: WorkspaceKey) -> None:

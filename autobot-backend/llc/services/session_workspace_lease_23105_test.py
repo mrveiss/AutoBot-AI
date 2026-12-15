@@ -265,6 +265,24 @@ async def test_an_expired_renewal_goes_through_pool_admission_and_is_refused_at_
 
 
 @pytest.mark.asyncio
+async def test_a_first_acquisition_is_serialised_per_path_before_the_lookup(monkeypatch):
+    order = []
+    monkeypatch.setattr(svc, "_serialise_path_acquisition", AsyncMock(side_effect=lambda *a: order.append("lock")))
+    live = _lease("chat:a", _path(), holders=["agent:s-1"], expires_at=NOW + timedelta(minutes=5))
+    db = FakeAsyncSession(results=[FakeResult([live])])
+    db_execute = db.execute
+
+    async def traced(*args, **kwargs):
+        order.append("lookup")
+        return await db_execute(*args, **kwargs)
+
+    db.execute = traced
+    await _renew(db)
+
+    assert order[:2] == ["lock", "lookup"]
+
+
+@pytest.mark.asyncio
 async def test_a_live_renewal_takes_no_pool_lock_and_no_count(monkeypatch):
     live = _lease("chat:a", _path(), holders=["agent:s-1"], expires_at=NOW + timedelta(minutes=5))
     db = FakeAsyncSession(results=[FakeResult([live])])

@@ -546,6 +546,7 @@ async def execute_shell_command_streaming(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=cwd,
+            start_new_session=True,  # the shell leads its own group so cancellation can stop its children too
         )
 
         output_queue: AsyncQueue[CmdOutputChunk] = AsyncQueue()
@@ -562,7 +563,7 @@ async def execute_shell_command_streaming(
     except asyncio.CancelledError:
         if process is not None:  # the command must not outlive the task that was waiting on it
             # Shielded: a second cancel raises here instead of the bare raise below, and the bounded reap still ends.
-            await asyncio.shield(kill_and_reap(process, bounded=True))
+            await asyncio.shield(kill_and_reap(process, bounded=True, process_group=True))
         raise
     except Exception as e:
         logger.error("Error in streaming command execution: %s", e)

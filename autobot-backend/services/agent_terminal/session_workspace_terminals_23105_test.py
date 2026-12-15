@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The user terminal and the overseer run in the chat's or the user's own leased workspace (#23105)."""
 
+import asyncio
 import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -135,7 +136,7 @@ async def test_a_terminal_with_no_shell_does_not_renew_a_lease(leasing, pty_mana
 
     assert await terminal._renew_workspace() is False
     assert leasing.taken.await_count == taken
-    assert leasing.released.await_args.args[2] == "terminal:t-1", "the failed start let go of its hold"
+    assert leasing.released.await_args.args[2] == terminal.workspace_holder, "the failed start let go of its hold"
 
 
 @pytest.mark.asyncio
@@ -160,7 +161,31 @@ async def test_cleaning_up_a_terminal_releases_the_workspace_once_it_is_the_last
 
     await terminal._release_workspace()
 
-    assert leasing.released.await_args.args[1:3] == ("chat:conv-1", "terminal:t-1")
+    assert leasing.released.await_args.args[1:3] == ("chat:conv-1", terminal.workspace_holder)
+
+
+@pytest.mark.asyncio
+async def test_two_connections_of_one_terminal_session_hold_the_workspace_under_separate_holders(leasing, pty_manager):
+    first = _terminal(Chats(COMPANY), conversation_id="conv-1")
+    second = _terminal(Chats(COMPANY), conversation_id="conv-1")
+
+    assert first.workspace_holder != second.workspace_holder
+    assert first.workspace_holder == first.workspace_holder, "stable for the life of one connection"
+    assert first.workspace_holder.startswith("terminal:t-1:")
+
+
+@pytest.mark.asyncio
+async def test_a_release_cancelled_mid_flight_is_kept_pending_and_the_cancel_propagates(leasing):
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    leasing.released.side_effect = asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1")
+    assert session_workspace._pending_release == {(uuid.UUID(COMPANY), "chat:conv-1"): {"agent:s-1"}}
+
+    leasing.released.side_effect = None
+    await asyncio.wait_for(session_workspace._retries[(uuid.UUID(COMPANY), "chat:conv-1")], 5)
+    assert (uuid.UUID(COMPANY), "chat:conv-1") not in session_workspace._pending_release
 
 
 # --- the overseer ------------------------------------------------------------------------------------------------

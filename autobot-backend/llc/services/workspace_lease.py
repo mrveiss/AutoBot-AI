@@ -197,6 +197,7 @@ async def acquire_session_workspace(
     raises ``WorkspaceHolderReleased``; one that merely expired unreclaimed, holder still on it, is renewed in place.
     """
     path = session_workspace_path(root, company_id, owner)
+    await _serialise_path_acquisition(session, path)
     held = await lease_for_path(session, path, lock=True)
     moment = _now(now)
     if renew_only and _closed_elsewhere(held, owner, holder):
@@ -242,6 +243,8 @@ async def release_holder(
 
 #: Advisory-lock keys, one per pool: admission to a pool is count-then-insert, so concurrent admissions are serialised.
 _POOL_LOCK_KEYS = {False: 2310501, True: 2310502}
+#: Advisory-lock namespace for the per-path first-acquisition lock (the two-key form, so it never meets a pool key).
+_PATH_LOCK_NAMESPACE = 2310503
 
 
 async def _serialise_pool_admission(session: AsyncSession, session_pool: bool) -> None:
@@ -254,6 +257,21 @@ async def _serialise_pool_admission(session: AsyncSession, session_pool: bool) -
     if get_bind is None or get_bind().dialect.name != "postgresql":
         return
     await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _POOL_LOCK_KEYS[session_pool]})
+
+
+async def _serialise_path_acquisition(session: AsyncSession, path: str) -> None:
+    """Hold the path's transaction-scoped lock until commit, so a first acquisition is never concurrent with another.
+
+    A path with no lease has no row to lock: two workers opening the same chat would both find none, and the second
+    would then refuse the first's fresh same-owner lease (``WorkspaceLeaseHeld``) or its slot. Queued on this lock, the
+    second looks up after the first commits and joins the lease under the row lock. PostgreSQL only, as above.
+    """
+    get_bind = getattr(session, "get_bind", None)
+    if get_bind is None or get_bind().dialect.name != "postgresql":
+        return
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:path))"), {"ns": _PATH_LOCK_NAMESPACE, "path": path}
+    )
 
 
 async def _admit_to_pool(session: AsyncSession, owner: str, moment: datetime) -> None:

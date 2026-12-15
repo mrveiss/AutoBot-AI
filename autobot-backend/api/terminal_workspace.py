@@ -5,6 +5,7 @@
 """The user terminal's workspace lease: taken at start, renewed while it is used, released at cleanup (#23105)."""
 
 import time
+import uuid
 
 from fastapi import HTTPException, Request
 
@@ -56,6 +57,14 @@ class TerminalWorkspaceMixin:
     chat_history_manager: object
     workspace_dir: str | None = None
     _last_renewal: float = 0.0
+    _workspace_holder: str | None = None
+
+    @property
+    def workspace_holder(self) -> str:
+        """This connection's own holder id: two connections of one session (on other workers) must not share a hold."""
+        if self._workspace_holder is None:
+            self._workspace_holder = f"terminal:{self.session_id}:{uuid.uuid4().hex}"
+        return self._workspace_holder
 
     async def _lease_workspace(self) -> str:
         """The terminal's workspace, leased now: its chat's (the caller must own it), else the user's own (#23105)."""
@@ -65,7 +74,7 @@ class TerminalWorkspaceMixin:
             self.owner,
             self.principal_id,
             self.org_id,
-            f"terminal:{self.session_id}",
+            self.workspace_holder,
         )
 
     async def _renew_workspace(self) -> bool:
@@ -87,7 +96,7 @@ class TerminalWorkspaceMixin:
         """Hand this terminal's hold on the workspace back; a failure is logged and never fails the cleanup."""
         try:
             owner = owner_key(self.conversation_id, self.principal_id)
-            await release_workspace_hold(owner, f"terminal:{self.session_id}")
+            await release_workspace_hold(owner, self.workspace_holder)
         except Exception:
             logger.exception("Could not release the workspace of terminal %s; the lease will expire", self.session_id)
 

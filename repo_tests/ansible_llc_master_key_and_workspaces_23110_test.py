@@ -92,7 +92,7 @@ def _present(line: str, tmp_path) -> bool:
     probe = next(ln.strip() for ln in text.splitlines() if ln.strip().startswith("grep -Eq"))
     secrets = tmp_path / "slm-secrets.env"
     secrets.write_text(line + "\n", encoding="utf-8")
-    return subprocess.run(["bash", "-c", f"{probe} '{secrets}'"], check=False).returncode == 0
+    return subprocess.run(["bash", "-c", f'{probe} "$1"', "probe", str(secrets)], check=False).returncode == 0
 
 
 @pytest.mark.parametrize(
