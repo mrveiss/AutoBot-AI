@@ -9,12 +9,11 @@ The chat-sessions router registers with an empty mount prefix, so these
 paths need nothing beyond that root (#15053).
 
 ``list()`` used to send ``limit`` and ``offset``. ``GET /chat/sessions`` accepts
-neither -- it declares ``scope`` and ``team_id`` and returns the caller's whole
-list -- so FastAPI dropped both and the caller's paging silently did not apply
+neither, so FastAPI dropped both and the caller's paging silently did not apply
 (#15119, the same shape the issue reported for ``knowledge.get_entries`` and the
-two analytics methods). The two parameters the route does take are offered
-instead. ``get()`` gains the route's real ``page``/``per_page``, which the SDK
-could not reach at all.
+two analytics methods). ``list()`` offers the parameters the route does take:
+``scope``, ``team_id`` and the opt-in ``page``/``per_page`` (#22100), absent which
+the whole list comes back. ``get()`` carries the message route's ``page``/``per_page``.
 """
 
 from __future__ import annotations
