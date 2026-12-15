@@ -207,12 +207,21 @@ class ValidateWsOriginTests(unittest.TestCase):
         self._check("https://localhost", "localhost", allowed=["https://localhost"], same_origin=False)  # no raise
 
     def test_forwarded_proto_must_agree_with_origin_scheme(self):
-        for origin, proto in [("https://host", "https"), ("http://host", "http"), ("wss://host", "https"),
-                              ("https://host", "HTTPS, http")]:
+        for origin, proto in [
+            ("https://host", "https"),
+            ("http://host", "http"),
+            ("wss://host", "https"),
+            ("https://host", "HTTPS, http"),
+        ]:
             with self.subTest(origin=origin, proto=proto):
                 self._check(origin, "host", proto=proto)  # no raise
-        for origin, proto in [("http://host", "https"), ("https://host", "http"), ("ws://host", "https"),
-                              ("https://host", "gopher"), ("https://host", ", http")]:
+        for origin, proto in [
+            ("http://host", "https"),
+            ("https://host", "http"),
+            ("ws://host", "https"),
+            ("https://host", "gopher"),
+            ("https://host", ", http"),
+        ]:
             with self.subTest(origin=origin, proto=proto), self.assertRaises(PermissionError):
                 self._check(origin, "host", proto=proto)
 
