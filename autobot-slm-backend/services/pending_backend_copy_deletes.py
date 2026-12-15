@@ -43,6 +43,7 @@ _ERROR_MAX = 255
 #: A backend that cannot be reached or answers badly: the row is kept and the pass moves on to the next copy.
 _TRANSPORT_ERRORS = (vault_client.VaultClientError, aiohttp.ClientError, asyncio.TimeoutError, OSError)
 _save_pass: asyncio.Task | None = None  # the one in-flight pass a bounded save waits on; never a finished one
+_rerun = False  # a save joined the in-flight pass: it drains once more before it ends
 _drain_lock = asyncio.Lock()  # one pass at a time: the post-save drain and the worker must not race on a row
 
 
@@ -115,11 +116,31 @@ async def drain_pending() -> int:
         return [await _attempt(db, row) for row in rows].count(False)
 
 
+async def _save_pass_run() -> None:
+    """Drain, and again while a save joined after the table was read; clear the shared task as the pass ends.
+
+    Nothing awaits between the ``_rerun`` check and the clear, so no save can join a pass that is already ending.
+    """
+    global _rerun, _save_pass
+    try:
+        while True:
+            _rerun = False
+            await drain_pending()
+            if not _rerun:
+                return
+    finally:
+        _save_pass = None
+
+
 def _live_save_pass() -> asyncio.Task:
-    """The in-flight pass a save waits on: a started, unfinished one is shared; a done or failed one is replaced."""
-    global _save_pass
-    if _save_pass is None or _save_pass.done():
-        _save_pass = fire_and_forget(drain_pending(), name="pending-backend-copy-delete-drain")
+    """The pass a save waits on: the live one of this loop (asking it to run once more), else a new one."""
+    global _rerun, _save_pass
+    if _save_pass is not None and (_save_pass.done() or _save_pass.get_loop() is not asyncio.get_running_loop()):
+        _save_pass = None  # finished, failed, or left by another (closed) loop: never reused
+    if _save_pass is None:
+        _save_pass = fire_and_forget(_save_pass_run(), name="pending-backend-copy-delete-drain")
+    else:
+        _rerun = True  # this save's row may be newer than the table read the live pass already made
     return _save_pass
 
 
@@ -127,8 +148,8 @@ async def drain_pending_quietly(bounded: bool = False) -> None:
     """The post-commit step of a save: a failure here is logged, never turned into a failed save.
 
     ``bounded`` (a save) waits at most ``SAVE_DRAIN_BUDGET_SECONDS``; the pass itself keeps running to the end of
-    its current row, and rows not reached stay for the worker. Concurrent saves share one pass (a row recorded
-    after it read the table waits for the worker), so a slow backend never queues passes behind the lock.
+    its current row, and rows not reached stay for the worker. Concurrent saves share one pass, which drains once
+    more when a save joined it after its table read, so a slow backend never queues passes behind the lock.
     """
     try:
         if bounded:

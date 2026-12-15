@@ -234,8 +234,48 @@ def test_concurrent_bounded_saves_share_one_pass_and_a_finished_pass_is_not_reus
 
     async def run() -> None:
         await asyncio.gather(*(env.mod.drain_pending_quietly(bounded=True) for _ in range(3)))
-        assert len(started) == 1  # three saves, one pass
+        assert len(started) == 1  # three saves, one pass (their rows were recorded before it read the table)
         await env.mod.drain_pending_quietly(bounded=True)
         assert len(started) == 2  # the finished pass was replaced, not reused
 
     asyncio.run(run())
+
+
+def test_a_row_recorded_after_the_live_pass_read_the_table_is_drained_by_the_follow_up_pass(env, monkeypatch):
+    reads = []
+
+    async def run() -> None:
+        gate = asyncio.Event()
+        real = env.mod.drain_pending
+
+        async def paused_pass() -> int:
+            reads.append(len(env.table))  # the table read happens first
+            if len(reads) == 1:
+                await gate.wait()  # the first pass is mid-flight, past its (empty) read
+                return 0
+            return await real()
+
+        monkeypatch.setattr(env.mod, "drain_pending", paused_pass)
+        monkeypatch.setattr(env.mod, "_save_pass", None)
+        first = asyncio.create_task(env.mod.drain_pending_quietly(bounded=True))
+        await asyncio.sleep(0.01)
+        _pending(env, uuid.uuid4())  # recorded after the first pass read the (empty) table
+        second = asyncio.create_task(env.mod.drain_pending_quietly(bounded=True))
+        await asyncio.sleep(0.01)
+        gate.set()
+        await asyncio.gather(first, second)
+
+    asyncio.run(run())
+
+    assert reads == [0, 1] and env.table == []  # the follow-up pass saw the new row and deleted it
+
+
+def test_a_pass_task_left_by_another_loop_is_replaced_not_awaited(env, monkeypatch):
+    stale = SimpleNamespace(done=lambda: False, get_loop=lambda: object())  # a live-looking task of a dead loop
+    monkeypatch.setattr(env.mod, "_save_pass", stale)
+    monkeypatch.setattr(env.mod, "drain_pending", AsyncMock(return_value=0))
+
+    asyncio.run(env.mod.drain_pending_quietly(bounded=True))
+
+    env.mod.drain_pending.assert_awaited_once()
+    assert env.mod._save_pass is None  # the replacement ran and cleared itself
