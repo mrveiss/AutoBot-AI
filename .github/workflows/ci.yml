@@ -866,7 +866,7 @@ jobs:
     - name: Lease memory on the shared host (#22975)
       id: mem-lease
       if: ${{ runner.environment == 'self-hosted' }}
-      run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_SHARD_MB"
+      run: bash scripts/ci/mem_lease.sh acquire CI_MEM_LEASE_SHARD_MB
 
     # #19283 review: the base a ratchet compares with. A merge group names its own base; a stack run and a
     # pull request dispatch name the merge base `pr-context` validated, so a raise a pull request's own run missed

@@ -43,9 +43,9 @@ import re
 from pathlib import Path
 
 import pytest
+from repo_tests._auto_tools_loader import load_auto_tool
 
 from autobot_shared.status_enums import CommandRisk, RiskLevel, SecretType, Severity
-from repo_tests._auto_tools_loader import load_auto_tool
 from tools.lint._scan_helpers import TRACKED_PY_FLOOR, tracked_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
