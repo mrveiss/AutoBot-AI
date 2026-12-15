@@ -430,10 +430,47 @@ async def _stream_synthesis_async(text: str, voice_id: str):
         await producer
 
 
+#: What pocket_tts's reader raises for a reference it cannot decode. pocket_tts 3.3.0
+#: ``pocket_tts/data/audio.py:audio_read`` opens a ``.wav`` with stdlib ``wave.open`` (``wave.Error``: no RIFF
+#: header; ``EOFError``: too short for one; ``ValueError``: frames that are not whole 16-bit samples) and any
+#: other format, or a non-16-bit WAV, with ``soundfile.read`` (``LibsndfileError``, matched by name in
+#: ``_read_reference``: soundfile is imported by pocket_tts, not by this module) (#18477).
+_READER_DECODE_ERRORS = (wave.Error, EOFError, ValueError)
+#: The 422 message; fixed text, never the exception's, which names the worker's temp file (#18477).
+UNSUPPORTED_AUDIO_MESSAGE = "Reference audio could not be decoded"
+
+
+class UndecodableReference(Exception):
+    """The reference audio failed inside pocket_tts's own reader: the client's file, answered 422 (#18477)."""
+
+
+def _read_reference(audio_path: str) -> None:
+    """Decode the reference with pocket_tts's own reader, so only a failure HERE is the client's 422 (#18477).
+
+    ``get_state_for_audio_prompt`` reads it again; a reference is seconds long, so the second read is cheap. An
+    error anywhere else (the model, torch, a truncated checkpoint's ``EOFError``, the file system) stays a 500,
+    and so does a missing soundfile (``ImportError``), which is the worker's install, not the client's file.
+    """
+    from pocket_tts.data.audio import audio_read
+
+    try:
+        audio_read(audio_path)
+    except Exception as e:
+        if isinstance(e, _READER_DECODE_ERRORS) or type(e).__name__ == "LibsndfileError":
+            raise UndecodableReference(type(e).__name__) from e
+        raise
+
+
+def _unsupported_audio() -> HTTPException:
+    """The coded 422 for an undecodable reference; the backend's ``TTSClient`` keys on the code (#18477)."""
+    return HTTPException(422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": UNSUPPORTED_AUDIO_MESSAGE})
+
+
 def _run_create_voice(name: str, audio_path: str) -> str:
     """Extract voice embedding and save as .safetensors."""
     from pocket_tts import export_model_state
 
+    _read_reference(audio_path)
     vid = str(uuid.uuid4())[:8]
     voice_state = _model.get_state_for_audio_prompt(audio_path)
     sf_path = VOICES_DIR / f"{vid}.safetensors"
@@ -459,6 +496,7 @@ def _run_clone_synthesis(text: str, audio_path: str) -> bytes:
     so the derived state is used once and dropped. ``/voices/create`` is
     the endpoint for a reusable voice.
     """
+    _read_reference(audio_path)
     voice_state = _model.get_state_for_audio_prompt(audio_path)
     audio = _model.generate_audio(voice_state, text)
     return _to_wav_bytes(audio, _model.sample_rate)
@@ -504,7 +542,8 @@ async def synthesize(
         raise HTTPException(404, detail=str(e)) from e
     except Exception as e:
         logger.error("Synthesis error: %s", e)
-        raise HTTPException(500, detail=f"Synthesis failed: {e}") from e
+        # Type only: the text of a voice-state load failure names the worker's voices directory (#18477).
+        raise HTTPException(500, detail=f"Synthesis failed: {type(e).__name__}") from e
     return StreamingResponse(
         io.BytesIO(wav),
         media_type="audio/wav",
@@ -584,9 +623,13 @@ async def clone_voice(
     loop = asyncio.get_event_loop()
     try:
         wav = await loop.run_in_executor(None, _run_clone_synthesis, text, tmp_path)
+    except UndecodableReference as e:
+        logger.warning("Voice cloning: the reference audio could not be decoded: %s", e.__cause__)
+        raise _unsupported_audio() from e
     except Exception as e:
         logger.error("Voice cloning error: %s", e)
-        raise HTTPException(500, detail=f"Voice cloning failed: {e}") from e
+        # The detail names the failure's type only: its text can carry the worker's temp-file path (#18477).
+        raise HTTPException(500, detail=f"Voice cloning failed: {type(e).__name__}") from e
     finally:
         os.unlink(tmp_path)
     return StreamingResponse(
@@ -615,23 +658,6 @@ async def list_voices() -> JSONResponse:
     return JSONResponse(voices)
 
 
-#: The stdlib WAV reader's decode failures: pocket_tts opens a ``.wav`` reference with ``wave``, which raises
-#: ``wave.Error`` for bytes without a RIFF header and ``EOFError`` for a file too short to hold one (#18477).
-_STDLIB_WAV_DECODE_ERRORS = (wave.Error, EOFError)
-#: The 422 message; fixed text, never the exception's, which names the worker's temp file (#18477).
-UNSUPPORTED_AUDIO_MESSAGE = "Reference audio could not be decoded"
-
-
-def _reference_rejection(e: BaseException) -> Optional[HTTPException]:
-    """The coded 422 when *e* is the reference failing to decode (the client's file), else None (#18477).
-
-    ``LibsndfileError`` is matched by name: soundfile is imported by the TTS library, not by this module.
-    """
-    if isinstance(e, _STDLIB_WAV_DECODE_ERRORS) or type(e).__name__ == "LibsndfileError":
-        return HTTPException(422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": UNSUPPORTED_AUDIO_MESSAGE})
-    return None
-
-
 @app.post("/voices/create")
 async def create_voice(
     name: str = Form(...),
@@ -650,11 +676,11 @@ async def create_voice(
     loop = asyncio.get_event_loop()
     try:
         vid = await loop.run_in_executor(None, _run_create_voice, name, tmp_path)
+    except UndecodableReference as e:
+        logger.warning("Voice creation: the reference audio could not be decoded: %s", e.__cause__)
+        raise _unsupported_audio() from e
     except Exception as e:
         logger.error("Voice creation error: %s", e)
-        rejection = _reference_rejection(e)
-        if rejection is not None:
-            raise rejection from e
         # The detail names the failure's type only: its text can carry the worker's temp-file path (#18477).
         raise HTTPException(500, detail=f"Voice creation failed: {type(e).__name__}") from e
     finally:
