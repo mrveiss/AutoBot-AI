@@ -12,12 +12,12 @@ import uuid
 from fastapi import HTTPException, Request
 
 from autobot_shared.logging_manager import get_logger
+from llc.exceptions import refusal_text_keeping_public_reason
 from services.agent_terminal.session_workspace import (
     GENERIC_REFUSAL,
     HEARTBEAT_INTERVAL_S,
     WorkspaceUnavailable,
     owner_key,
-    refusal_text,
     release_workspace_hold,
     require_chat_owner,
     session_workspace_dir,
@@ -128,7 +128,8 @@ class TerminalWorkspaceMixin:
             self.workspace_dir = await self._lease_workspace()
         except WorkspaceUnavailable as exc:
             self._refusal = FENCED_REFUSAL if str(exc) == FENCED_REFUSAL else GENERIC_REFUSAL  # fixed texts only
-            await self.send_message({"type": "error", "content": refusal_text(exc)})  # fixed text only (#17601)
+            refusal = refusal_text_keeping_public_reason(exc, "command not run")  # a fixed text only (#17601)
+            await self.send_message({"type": "error", "content": refusal})
             return False
         if not self._rejoin_shell():
             self._refusal = GENERIC_REFUSAL

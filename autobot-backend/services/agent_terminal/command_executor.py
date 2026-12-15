@@ -22,6 +22,7 @@ import asyncio
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import TimingConstants
+from llc.exceptions import refusal_text_keeping_public_reason
 
 # Names, not the module: this package is imported first by its own conftest, before `services.pty_command` is bound on
 # the backend conftest's `services` stub, and `from services import pty_command` would then be a MagicMock.
@@ -43,7 +44,6 @@ from .pty_registration import register_pty_with_terminal_manager
 from .session_workspace import (
     WorkspaceUnavailable,
     owner_key,
-    refusal_text,
     release_workspace_hold,
     session_workspace_dir,
     shell_in_workspace,
@@ -191,7 +191,7 @@ class CommandExecutor:
                 f"agent:{session.session_id}",
             )
         except WorkspaceUnavailable as exc:
-            session.metadata[REFUSAL_KEY] = refusal_text(exc)
+            session.metadata[REFUSAL_KEY] = refusal_text_keeping_public_reason(exc, "command not run")
             logger.error("Not running in PTY session %s: %s", pty_session_id, exc)
             return None
         session.metadata[WORKSPACE_KEY] = workspace_dir
@@ -225,7 +225,7 @@ class CommandExecutor:
                 f"agent:{session.session_id}",
             )
         except WorkspaceUnavailable as exc:
-            session.metadata[REFUSAL_KEY] = refusal_text(exc)
+            session.metadata[REFUSAL_KEY] = refusal_text_keeping_public_reason(exc, "command not run")
             return False
         pty = self._alive_pty(session)
         if pty is None:

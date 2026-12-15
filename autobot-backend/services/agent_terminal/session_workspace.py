@@ -27,6 +27,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from constants.path_constants import PATH
+from llc.exceptions import refusal_text_keeping_public_reason
 from llc.services.workspace_lease import (
     LEASE_TTL_SECONDS,
     SESSION_RELEASE_REASON,
@@ -94,8 +95,16 @@ _renewal_refused: set[WorkspaceKey] = set()
 _owner_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
 
 
+_CLIENT_REFUSALS = frozenset({FENCED_REFUSAL, CHAT_NOT_YOURS})
+
+
 class WorkspaceUnavailable(Exception):
-    """The session has no workspace to run commands in; ``str(exc)`` is the reason a client may be told."""
+    """The session has no workspace to run commands in; ``public_detail`` is the reason a client may be told."""
+
+    @property
+    def public_detail(self) -> str:
+        """#21579's ``public_detail``, narrower than the mixin: a known fixed reason, else the generic text (#17601)."""
+        return str(self) if str(self) in _CLIENT_REFUSALS else GENERIC_REFUSAL
 
 
 def _log_release_fault(exc: BaseException, holder: str, owner: object) -> None:
@@ -116,15 +125,6 @@ def _owner_lock(owner: str) -> asyncio.Lock:
     if lock is None:
         lock = _owner_locks[owner] = asyncio.Lock()
     return lock
-
-
-#: The refusals a client is told verbatim: fixed texts that name no deployment detail (#17601).
-_CLIENT_REFUSALS = frozenset({FENCED_REFUSAL, CHAT_NOT_YOURS})
-
-
-def refusal_text(exc: Exception) -> str:
-    """What a client is told when a command was refused: a known fixed reason, else the generic text, never *exc*'s."""
-    return f"command not run: {exc if str(exc) in _CLIENT_REFUSALS else GENERIC_REFUSAL}"
 
 
 def _unavailable(detail: str, quiet: bool = False) -> WorkspaceUnavailable:
@@ -594,7 +594,7 @@ async def stamp_workspace(
             chat_history_manager, conversation_id, caller, principal_id, org_id, holder
         )
     except WorkspaceUnavailable as exc:
-        metadata[REFUSAL_KEY] = refusal_text(exc)
+        metadata[REFUSAL_KEY] = refusal_text_keeping_public_reason(exc, "command not run")
         logger.warning("Agent command workspace refused: %s", exc)
         return None
     return metadata[WORKSPACE_KEY]
