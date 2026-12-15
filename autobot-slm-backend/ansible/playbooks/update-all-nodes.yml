@@ -570,6 +570,13 @@
         tasks_from: secrets_root_key.yml
       tags: [slm, secrets]
 
+    # #23110: the same add-only back-fill for LLC_SECRET_MASTER_KEY, from the role's own task file.
+    - name: "[PLAY 1] SLM | Back-fill LLC_SECRET_MASTER_KEY into the SLM secrets file (#23110)"
+      ansible.builtin.include_role:
+        name: slm_manager
+        tasks_from: llc_secret_master_key.yml
+      tags: [slm, secrets]
+
     # Issue #9225: slm-agent needs autobot_shared in PYTHONPATH
     - name: "[PLAY 1] SLM Agent | Create autobot_shared symlink for agent imports"
       ansible.builtin.import_tasks: ../roles/_shared/tasks/link_autobot_shared.yml

@@ -130,6 +130,14 @@ backend_prometheus_scrape_token: "{{ prometheus_scrape_token | default('') }}"
 # key the SLM does not share.
 autobot_secrets_root_key: ""
 
+# #23110: Company OS secrets master key. Empty here on purpose (never commit a value): the SLM generates it
+# once into slm-secrets.env and the backend reads it back; empty renders nothing and secrets are refused.
+llc_secret_master_key: ""
+
+# #23105: root of the per-session workspaces chat and terminal commands run in. Outside the install root;
+# the env template sets AUTOBOT_WORKSPACES_DIR from it. Change it here, never in code.
+backend_workspaces_dir: "{{ backend_data_dir }}/workspaces"
+
 # #12681: pin an exact claude-code package version (e.g. "2.1.89") for a
 # reproducible provision. Empty takes the current stable-channel build, matching
 # the CLAUDE_CLI_VERSION build arg the backend image already exposes.

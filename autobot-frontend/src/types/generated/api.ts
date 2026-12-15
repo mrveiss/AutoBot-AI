@@ -44365,6 +44365,15 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CapabilityAuditLogResponse */
+        CapabilityAuditLogResponse: {
+            /** Entries */
+            entries: components["schemas"]["CapabilityAuditEntry"][];
+            /** Total */
+            total: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** CaptchaPendingData */
         CaptchaPendingData: {
             /**
@@ -105116,9 +105125,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: components["schemas"]["CapabilityAuditEntry"][];
-                    };
+                    "application/json": components["schemas"]["CapabilityAuditLogResponse"];
                 };
             };
             422: {
