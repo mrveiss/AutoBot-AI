@@ -224,6 +224,7 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
     ),
     ".github/workflows/*.yaml": (
         {
+            "repo_tests/_pr_dispatch.py",
             "repo_tests/python_version_declaration_drift_test.py",
             "repo_tests/workflow_rc_capture_test.py",
         },
