@@ -107,6 +107,7 @@ class TestWarmContainerPool:
             acquired = await pool.acquire()
 
         assert acquired is fresh
+        await pool.stop()
 
     async def test_release_removes_container(self):
         """release() calls remove(force=True) on the container."""

@@ -214,9 +214,11 @@ class WarmContainerPool:
         returns at once, and one mid-create finishes the create and discards the container
         itself (#15638). Cancelling would orphan the worker-thread create. This runs
         before ``stop()`` takes ``_replenish_lock``, so waiting cannot deadlock on it.
+        ``asyncio.wait`` rather than ``gather``: cancelling ``stop()`` must not cancel the
+        replenishes it waits on; ``fire_and_forget`` already logs their failures.
         """
         if self._replenish_tasks:
-            await asyncio.gather(*list(self._replenish_tasks), return_exceptions=True)
+            await asyncio.wait(list(self._replenish_tasks))
 
     async def _try_get_from_pool(self) -> "docker.models.containers.Container":
         """Blocking coroutine that waits for a container from the queue."""
