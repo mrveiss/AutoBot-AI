@@ -98,6 +98,39 @@ The python-suite shards route one by one. The `route` step emits `shard_routes`,
 - **Unset or non-numeric:** every shard of a trusted run stays on the pool.
 - **Guard:** `repo_tests/ci_shard_overflow_23081_test.py` runs the route script itself.
 
+### Heavy runner tiers: `HEAVY_RUNNER_KALI_SHARDS` (#23081, #23210)
+
+The `route` step in `ci.yml` splits a trusted run's python shards over three tiers. Two repository variables set it:
+
+- **`HEAVY_RUNNER_CAPACITY`:** shards 1 to CAPACITY stay on the pool runners; later shards go hosted. Unset or non-numeric means every shard stays on the pools.
+- **`HEAVY_RUNNER_KALI_SHARDS` (K):** shards 1 to K go to the `autobot-kali` label (the second self-hosted host, kali runners), shards K+1 to CAPACITY go to `autobot-heavy`. Unset or non-numeric means 0. K is clamped to the effective pool size, so it never exceeds the pooled shards.
+- Example: CAPACITY 4, K 2 gives 2 shards on the kali runners, 2 on the shared-host pool and the rest hosted.
+
+## Per-host memory pool and shard lease (#23210)
+
+Every shard leases memory from a host-wide pool (`scripts/ci/mem_lease.sh`). The repository variables `CI_MEM_POOL_MB` and `CI_MEM_LEASE_SHARD_MB` are the same on every host, so a host with more RAM overrides them locally, and its shards get more xdist workers (workers = (lease - reserve) / worker size).
+
+Precedence, highest first; a malformed value (non-digits, 0, empty) is skipped with a `::warning::` naming its source:
+
+1. `host.conf` in the pool dir: `$HOME/.ci-mem-pool/host.conf` of the runner user (or `$CI_MEM_POOL_DIR/host.conf`). Plain `KEY=VALUE` lines for `CI_MEM_POOL_MB` and the lease keys `CI_MEM_LEASE_*_MB`; read, never sourced; other keys, blank lines and `#` comments are ignored.
+2. Runner-service environment `CI_HOST_MEM_POOL_MB` and `CI_HOST_MEM_LEASE_<NAME>_MB` (the lease key without its `CI_` prefix, e.g. `CI_HOST_MEM_LEASE_SHARD_MB`; distinct names: the workflow's job-level `CI_MEM_POOL_MB` would shadow a same-named variable).
+3. The workflow value (repository variable or default).
+
+Each lease key is per job: `CI_MEM_LEASE_SHARD_MB` (python shards, what drives the xdist workers) never changes the frontend (`CI_MEM_LEASE_FRONTEND_MB`) or CodeQL (`CI_MEM_LEASE_CODEQL_MB`) lease. The generator writes only the pool and the shard lease; add the other `CI_MEM_LEASE_*_MB` keys by hand if a host needs them. The ledger lives in the runner user's `$HOME`, so runners on one host must share one user and `$HOME` for admission to be host-wide; that one `host.conf` then serves all of them.
+
+**Install it** (once per host, as the runner user, from a checkout of this repository). The generator prints by default and never runs in CI:
+
+```bash
+scripts/ci/mem_pool_host_conf.sh --unit <runner service unit> --workers 2          # review the two keys
+scripts/ci/mem_pool_host_conf.sh --unit <runner service unit> --workers 2 --write  # write host.conf atomically
+```
+
+This is not a step of `scripts/provision-runner-host.sh`: `host.conf` lives in each runner user's `$HOME`, so it is run as that user and not as root, and it is not an apt or package step.
+
+The rule: pool = the unit's `MemoryMax` (capped at `MemTotal`), or `MemTotal` minus `CI_MEMORY_RESERVE_MB` without `--unit` or with no finite limit; lease = N x `PYTEST_WORKER_MB` + `CI_MEMORY_RESERVE_MB`, N clamped to what the pool holds. Both numbers are read from `ci.yml`. It fails and writes nothing on malformed input or a `--unit` that systemd does not report as loaded (a typo never falls back to the whole RAM); stderr says which pool branch it took. In `mem_lease.sh` a malformed workflow value is an error, not a fallback. Re-run it after a RAM or `MemoryMax` change.
+
+**Verify** it: the next job's `Lease memory on the shared host` step prints `memory lease of <MB> MB (host.conf) acquired from a pool of <MB> MB (host.conf)`; `workflow` there means the file was not read, and `host-env` means the `CI_HOST_*` variables won. The guards are `scripts/ci/mem_lease_test.py` and `scripts/ci/mem_pool_host_conf_23210_test.py`.
+
 ## Pre-stack check of one pull request (`pr-precheck.yml`, #23083)
 
 A pull request's own tests used to run first inside a landing stack, where one PR's defect cost every other PR in the stack a 30 to 60 minute run. `pr-precheck.yml` runs only the tests the PR touches, in about ten minutes, before it joins a stack.

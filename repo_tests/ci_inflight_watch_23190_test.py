@@ -180,7 +180,12 @@ def _run_inner(tmp_path, source: str, env_extra: dict):
     env.update(PYTHONPATH=str(_ROOT), **env_extra)
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-p", _PLUGIN, "-p", "no:cacheprovider", "--rootdir", str(tmp_path), "-q"],
-        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120, check=False,
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
 
 

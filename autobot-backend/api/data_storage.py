@@ -40,6 +40,7 @@ from api.schemas_workflows import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.security.path_http import require_contained_relative_path
 from autobot_shared.security.path_validator import validate_relative_path
 from autobot_shared.store_authority import legacy_conversation_transcripts_dir
@@ -55,7 +56,7 @@ logger = get_logger(__name__)
 #: What delete_session removes besides the legacy ``chat_<id>.json``: the route reports each one it finds gone.
 _SESSION_FILE_SUFFIXES = ("_chat.json", "_terminal_transcript.txt", "_terminal.log")
 # Data directory path
-DATA_DIR = Path(__file__).parent.parent.parent / "data"
+DATA_DIR = project_root() / "data"  # #18101: the canonical resolver, not a depth
 
 
 def _safe_data_path(user_segment: str) -> Path:
