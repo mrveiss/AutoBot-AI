@@ -232,6 +232,7 @@ def _terminal(conversation_id="conv-1"):
 
 def test_only_input_that_ends_a_line_is_unthrottled():
     assert text_submits_line("ls\r") and text_submits_line("ls\n") and not text_submits_line("l")
+    assert text_submits_line("\x0f"), "Ctrl+O (operate-and-get-next) makes bash accept the buffered line"
     assert message_submits_line({"type": "input", "text": "ls\r"})
     assert message_submits_line({"type": "terminal_stdin", "content": "yes\n"})
     assert not message_submits_line({"type": "input", "text": "l"}) and not message_submits_line({"type": "input"})
@@ -336,26 +337,31 @@ async def test_restored_history_is_not_typed_into_the_shell_of_a_fenced_holder(l
     plain = _granted_at(leasing, 1)
     session = _agent_session()
     pty = await executor._live_pty(session)
-    pty.write_input.reset_mock()
     _fence_renewals(leasing, plain)
 
     assert await executor.write_restored_history(session, ["header", "entry", "footer"]) is False
     pty.write_input.assert_not_called()
+    pty.output_queue.put.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_restored_history_is_typed_into_the_existing_shell_of_a_current_holder(leasing, pty_manager, monkeypatch):
+async def test_restored_history_is_shown_on_the_existing_shell_of_a_current_holder_never_typed(
+    leasing, pty_manager, monkeypatch
+):
     executor = CommandExecutor(chat_history_manager=Chats(COMPANY))
     _granted_at(leasing, 1)
     session = _agent_session()
     pty = await executor._live_pty(session)
-    pty.write_input.reset_mock()
-    pty.write_input.return_value = True
     pty_manager.get_session.return_value = pty
     monkeypatch.setattr(simple_pty, "simple_pty_manager", pty_manager)
 
     assert await executor.write_restored_history(session, ["header", "entry", "footer"]) is True
-    assert [call.args[0] for call in pty.write_input.call_args_list] == ["header", "entry", "footer"]
+    assert [call.args[0] for call in pty.output_queue.put.call_args_list] == [
+        ("output", "header"),
+        ("output", "entry"),
+        ("output", "footer"),
+    ]
+    pty.write_input.assert_not_called()  # typed text would be run by the shell
     assert leasing.taken.await_args.kwargs["renew_only"] is True, "a confirm, never a take"
 
 

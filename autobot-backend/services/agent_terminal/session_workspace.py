@@ -411,15 +411,15 @@ def shell_in_workspace(
     reused: the directory a command runs in is the one it was resolved to now.
     """
     manager = manager or simple_pty_manager
-    if holder:  # recorded so a fence of the holder can close its shell (#23221)
-        bind_shell(holder, pty_session_id, manager)
     pty = manager.get_session(pty_session_id)
-    if pty and pty.is_alive() and pty.start_cwd == workspace_dir:
-        return pty
-    if pty:
-        logger.warning("PTY session %s is dead or outside its workspace; recreating", pty_session_id)
-        manager.close_session(pty_session_id)
-    return manager.create_session(pty_session_id, initial_cwd=workspace_dir, pipefail=True) or None
+    if not (pty and pty.is_alive() and pty.start_cwd == workspace_dir):
+        if pty:
+            logger.warning("PTY session %s is dead or outside its workspace; recreating", pty_session_id)
+            manager.close_session(pty_session_id)
+        pty = manager.create_session(pty_session_id, initial_cwd=workspace_dir, pipefail=True) or None
+    if pty and holder:  # recorded, with its instance, so a fence of the holder closes this shell only (#23221)
+        bind_shell(holder, pty_session_id, manager, pty)
+    return pty
 
 
 async def shell_for_chat(

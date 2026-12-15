@@ -193,6 +193,16 @@ def _check_renewal(held: Optional[LLCWorkspaceLease], owner: str, holder: str, g
         raise WorkspaceHolderReleased(f"{holder} no longer holds the workspace of {owner}")
 
 
+async def _check_ended_grants(
+    session: AsyncSession, path: str, held: Optional[LLCWorkspaceLease], generation: Optional[int], holder: str
+) -> None:
+    """With no lease live on *path*, a grant later than *generation* that has since ended still fences the holder."""
+    if generation is None or held is not None:
+        return
+    if await _next_generation(session, path) - 1 > generation:
+        raise WorkspaceFenced(f"{holder} holds generation {generation}, the workspace was granted again since")
+
+
 async def _renew_or_grant(
     session: AsyncSession, held: Optional[LLCWorkspaceLease], who: tuple, moment: datetime, renew_only: bool
 ) -> LLCWorkspaceLease:
@@ -233,6 +243,7 @@ async def acquire_session_workspace(
     held = await lease_for_path(session, path, lock=True)
     moment = _now(now)
     if renew_only:
+        await _check_ended_grants(session, path, held, generation, holder)
         _check_renewal(held, owner, holder, generation)
     lease = await _renew_or_grant(session, held, (company_id, owner, path), moment, renew_only)
     if holder not in (lease.holders or []):

@@ -208,11 +208,12 @@ class CommandExecutor:
         return pty
 
     async def write_restored_history(self, session: AgentTerminalSession, chunks: list[str]) -> bool:
-        """Write restored chat-history text into the session's shell, once its workspace grant is confirmed (#23221).
+        """Show restored chat-history text on the session's terminal, once its workspace grant is confirmed (#23221).
 
-        Confirms the hold it already has (``confirm_hold``, generation-carrying, never taking a lease) and writes only
-        into the shell that exists (``_alive_pty``, never creating one): a fenced holder gets nothing typed. False if
-        refused, holding nothing, or with no live shell.
+        Confirms the hold it already has (``confirm_hold``, generation-carrying, never taking a lease) and shows text
+        only for the shell that exists (``_alive_pty``, never creating one): a fenced holder gets nothing shown. The
+        text goes to the terminal's output only, never its input, so nothing in it can run. False if refused, holding
+        nothing, or with no live shell.
         """
         try:
             await confirm_hold(
@@ -226,7 +227,11 @@ class CommandExecutor:
             session.metadata[REFUSAL_KEY] = f"command not run: {exc}"
             return False
         pty = self._alive_pty(session)
-        return pty is not None and all(pty.write_input(chunk) for chunk in chunks)
+        if pty is None:
+            return False
+        for chunk in chunks:  # shown, never typed: the shell's input would run every stored line (#23221)
+            pty.output_queue.put(("output", chunk))
+        return True
 
     def _write_to_pty(self, session: AgentTerminalSession, text: str) -> bool:
         """

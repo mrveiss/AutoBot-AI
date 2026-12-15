@@ -38,10 +38,14 @@ logger = get_logger(__name__)
 #: another agent, while the run is still working.
 RUN_LEASE_MARGIN_SECONDS = env_int_clamped("LLC_RUN_LEASE_MARGIN_SECONDS", 30 * 60, 60, 24 * 60 * 60)
 
+#: How often the stalled-run sweep runs (``llc-stalled-run-sweep`` in ``celery_app``: hourly). The stall timeout only
+#: makes a run eligible; the sweep that acts on it comes up to one interval later, so the deadline must cover it too.
+STALLED_SWEEP_INTERVAL_SECONDS = env_int_clamped("LLC_STALLED_SWEEP_INTERVAL_SECONDS", 60 * 60, 60, 24 * 60 * 60)
+
 
 def run_lease_ttl_seconds() -> int:
-    """How long a run's workspace lease lives: the stall timeout (read now, it is env-backed) plus the margin."""
-    return stall_timeout_seconds() + RUN_LEASE_MARGIN_SECONDS
+    """How long a run's workspace lease lives: the stall timeout (read now), a sweep interval, the margin."""
+    return stall_timeout_seconds() + STALLED_SWEEP_INTERVAL_SECONDS + RUN_LEASE_MARGIN_SECONDS
 
 
 #: Written to a lease released because its run finished. Distinct from the stalled

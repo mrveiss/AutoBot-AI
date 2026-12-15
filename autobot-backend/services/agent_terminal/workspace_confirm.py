@@ -39,10 +39,10 @@ async def confirm_hold(
     if conversation_id:
         await require_chat_owner(chat_history_manager, conversation_id, caller)
     owner = owner_key(conversation_id, principal_id)
-    known = next(((k, g) for (k, h), g in _generations.items() if h == holder and k[1] == owner), None)
-    if known is None:
-        raise _unavailable(f"{holder} holds no workspace of {owner} to confirm")
-    async with _owner_lock(owner):
+    async with _owner_lock(owner):  # read under the lock: a fence and a fresh grant during the wait must be seen
+        known = next(((k, g) for (k, h), g in _generations.items() if h == holder and k[1] == owner), None)
+        if known is None:
+            raise _unavailable(f"{holder} holds no workspace of {owner} to confirm")
         try:
             await _confirm_known(known[0], _workspaces_root(), holder, known[1])
         except WorkspaceHolderReleased:

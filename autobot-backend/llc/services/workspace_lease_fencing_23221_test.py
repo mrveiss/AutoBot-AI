@@ -44,8 +44,13 @@ def _acquire(db, owner="chat:a"):
     return svc.acquire_lease(db, company_id=COMPANY, path=PATH, owner=owner, purpose="p", now=NOW)
 
 
-async def _confirm(held, generation, owner="chat:a", holder="agent:s-1", renew_only=True, monkeypatch=None):
+async def _confirm(
+    held, generation, owner="chat:a", holder="agent:s-1", renew_only=True, monkeypatch=None, highest=None
+):
+    """*highest*: the path's highest generation ever granted, released rows included (default: nothing newer)."""
     monkeypatch.setattr(svc, "lease_for_path", AsyncMock(return_value=held))
+    newest = generation if highest is None else highest
+    monkeypatch.setattr(svc, "_next_generation", AsyncMock(return_value=(newest or 0) + 1))
     return await svc.acquire_session_workspace(
         object(),
         company_id=COMPANY,
@@ -173,6 +178,13 @@ async def test_a_lease_that_is_gone_is_released_not_fenced(monkeypatch):
     with pytest.raises(svc.WorkspaceHolderReleased) as raised:
         await _confirm(None, generation=1, monkeypatch=monkeypatch)
     assert not isinstance(raised.value, svc.WorkspaceFenced)
+
+
+@pytest.mark.asyncio
+async def test_a_holder_is_fenced_when_a_later_grant_on_its_path_has_since_ended(monkeypatch):
+    """No lease is live now, but generation 2 was granted and released since: that is a reassignment, not a close."""
+    with pytest.raises(svc.WorkspaceFenced):
+        await _confirm(None, generation=1, highest=2, monkeypatch=monkeypatch)
 
 
 # --- Q2: acquire_lease serialises on the path before its live check ------------------------------------------

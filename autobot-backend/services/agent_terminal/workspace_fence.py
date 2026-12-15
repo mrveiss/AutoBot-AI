@@ -25,15 +25,17 @@ logger = get_logger(__name__)
 #: Fixed text: never the exception's (#17601).
 FENCED_REFUSAL = "the session workspace was reassigned; retry to rejoin it"
 
-#: holder -> the ``(manager, pty session id)`` shells started for it on THIS worker.
-_shells: dict[str, set[tuple[Any, str]]] = {}
+#: holder -> the ``(manager, pty session id, pty instance)`` shells started for it on THIS worker. The id is reused by
+#: the agent sessions of one conversation, so the instance says whose shell it was.
+_shells: dict[str, set[tuple[Any, str, Any]]] = {}
 #: holder -> the tasks on THIS worker currently running a subprocess command for it.
 _runs: dict[str, set["asyncio.Task[Any]"]] = {}
 
 
-def bind_shell(holder: str, pty_session_id: str, manager: Optional[Any] = None) -> None:
-    """Record that *holder* runs commands in the shell *pty_session_id*, so a fence can close it."""
-    _shells.setdefault(holder, set()).add((manager or simple_pty_manager, pty_session_id))
+def bind_shell(holder: str, pty_session_id: str, manager: Optional[Any] = None, pty: Optional[Any] = None) -> None:
+    """Record that *holder* runs commands in the shell *pty* (default: the one now at *pty_session_id*)."""
+    manager = manager or simple_pty_manager
+    _shells.setdefault(holder, set()).add((manager, pty_session_id, pty or manager.get_session(pty_session_id)))
 
 
 @contextlib.contextmanager
@@ -54,7 +56,7 @@ def tracked_run(holder: str) -> Iterator[None]:
                 _runs.pop(holder, None)
 
 
-def _kill_shell(manager: Any, pty_session_id: str) -> None:
+def _kill_shell(manager: Any, pty_session_id: str, bound: Any = None) -> None:
     """SIGKILL the shell's whole process group, then close the session.
 
     A PTY shell is spawned with ``preexec_fn=os.setsid`` (``services.simple_pty``), so it leads its own group and
@@ -62,6 +64,8 @@ def _kill_shell(manager: Any, pty_session_id: str) -> None:
     ``close_session`` alone only terminates the leader, and a child in the group would keep writing.
     """
     pty = manager.get_session(pty_session_id)
+    if bound is not None and pty is not bound:  # the id now names another holder's shell: this one is already gone
+        return
     if pty is not None and pty.is_alive():  # a dead shell's pid may be reused: never signal it
         if not pty.send_signal(signal.SIGKILL):
             logger.warning("Could not signal the process group of shell %s; closing it anyway", pty_session_id)
@@ -71,8 +75,8 @@ def _kill_shell(manager: Any, pty_session_id: str) -> None:
 def stop_holder_commands(holder: str) -> int:
     """Close every shell and cancel every subprocess run of *holder* on this worker; returns how many were stopped."""
     stopped = 0
-    for manager, pty_session_id in _shells.pop(holder, set()):
-        _kill_shell(manager, pty_session_id)
+    for manager, pty_session_id, pty in _shells.pop(holder, set()):
+        _kill_shell(manager, pty_session_id, pty)
         stopped += 1
     current = asyncio.current_task()
     for task in _runs.pop(holder, set()):

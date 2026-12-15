@@ -577,12 +577,11 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
             await self.send_message({**security_warning_payload(command, risk_level), "timestamp": time.time()})
             return True  # Command was blocked
 
-        # Send to terminal
-        await self.send_to_terminal(text)
-
-        # Log command completion
+        # Last gate before the shell (#23221): a refused line is recorded as refused, not as sent
+        if not await self.send_confirmed_line(text):
+            await self._log_command_to_terminal_logger(command, "refused")
+            return True
         await self._log_command_to_terminal_logger(command, "sent")
-
         return False  # Command was not blocked
 
     def _extract_input_text(self, message: dict) -> str:

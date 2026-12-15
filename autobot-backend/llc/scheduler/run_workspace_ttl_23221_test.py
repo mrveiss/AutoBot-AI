@@ -15,7 +15,17 @@ from llc.services.run_liveness import DEFAULT_STALL_TIMEOUT_SECONDS, stall_timeo
 
 def test_the_run_lease_is_longer_than_the_stall_timeout_by_the_margin():
     assert run_workspace.run_lease_ttl_seconds() > stall_timeout_seconds()
-    assert run_workspace.run_lease_ttl_seconds() == stall_timeout_seconds() + run_workspace.RUN_LEASE_MARGIN_SECONDS
+    assert run_workspace.run_lease_ttl_seconds() == (
+        stall_timeout_seconds() + run_workspace.STALLED_SWEEP_INTERVAL_SECONDS + run_workspace.RUN_LEASE_MARGIN_SECONDS
+    )
+
+
+def test_the_run_lease_covers_one_full_sweep_interval_past_the_stall_timeout():
+    """The sweep runs hourly, so a run stalled just after a sweep is only closed out up to an interval later."""
+    assert run_workspace.STALLED_SWEEP_INTERVAL_SECONDS >= 60 * 60
+    assert (
+        run_workspace.run_lease_ttl_seconds() >= stall_timeout_seconds() + run_workspace.STALLED_SWEEP_INTERVAL_SECONDS
+    )
 
 
 def test_the_margin_is_never_zero():

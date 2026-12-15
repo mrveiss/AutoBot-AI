@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The user terminal's workspace lease: taken at start, renewed while it is used, released at cleanup (#23105)."""
 
+import asyncio
 import time
 import uuid
 
@@ -20,6 +21,7 @@ from services.agent_terminal.session_workspace import (
     session_workspace_dir,
 )
 from services.agent_terminal.workspace_fence import FENCED_REFUSAL, bind_shell
+from services.simple_pty import simple_pty_manager
 from utils.chat_utils import get_chat_history_manager
 
 logger = get_logger(__name__)
@@ -38,9 +40,14 @@ class TerminalInputRefused(HTTPException):
         super().__init__(status_code=409, detail=reason)
 
 
+#: Characters that make the shell accept the buffered line: Enter (CR, LF) and readline's ``operate-and-get-next``
+#: (Ctrl+O, bash's default binding). A custom ``inputrc`` can bind others; those are not enumerable from here.
+LINE_SUBMITTING_CHARS = ("\r", "\n", "\x0f")
+
+
 def text_submits_line(text: object) -> bool:
-    """Whether *text* ends a line (Enter): what makes a shell run something, so what the workspace is confirmed for."""
-    return isinstance(text, str) and ("\r" in text or "\n" in text)
+    """Whether *text* makes the shell accept a line: what runs something, so what the workspace is confirmed for."""
+    return isinstance(text, str) and any(char in text for char in LINE_SUBMITTING_CHARS)
 
 
 def message_submits_line(message: dict) -> bool:
@@ -111,12 +118,42 @@ class TerminalWorkspaceMixin:
         if not submits_line and time.monotonic() - self._last_renewal < HEARTBEAT_INTERVAL_S:
             return True
         try:
-            await self._lease_workspace()
+            self.workspace_dir = await self._lease_workspace()
         except WorkspaceUnavailable as exc:
             self._refusal = FENCED_REFUSAL if str(exc) == FENCED_REFUSAL else GENERIC_REFUSAL  # fixed texts only
             await self.send_message({"type": "error", "content": f"command not run: {exc}"})
             return False
+        if not self._rejoin_shell():
+            self._refusal = GENERIC_REFUSAL
+            await self.send_message({"type": "error", "content": "command not run: the terminal has no shell"})
+            return False
         self._last_renewal = time.monotonic()
+        return True
+
+    def _rejoin_shell(self) -> bool:
+        """After a fence closed this terminal's shell, start a new one in the regranted workspace (#23221).
+
+        Its output reader ended with the old shell's close event, so it is started again. False if no shell can start.
+        """
+        if self.pty_process.is_alive():
+            return True
+        self.pty_process = self._create_shell(simple_pty_manager)
+        if not self.pty_process:
+            return False
+        reader = getattr(self, "pty_output_task", None)
+        if reader is None or reader.done():
+            self.pty_output_task = asyncio.create_task(self._read_pty_output())
+        return True
+
+    async def send_confirmed_line(self, text: str) -> bool:
+        """Write a submitted line after confirming the grant once more, with no await between the check and the write.
+
+        The caller's records (transcript, audit, chat save, block check) await between the first confirmation and
+        here; this one is the last gate before the shell, so a holder reassigned in that gap writes nothing (#23221).
+        """
+        if not await self._renew_workspace(True):
+            return False
+        await self.send_to_terminal(text)
         return True
 
     async def _renew_for_input(self, message: dict) -> bool:
@@ -136,7 +173,8 @@ class TerminalWorkspaceMixin:
     def _create_shell(self, manager) -> object:
         """Start this terminal's shell in its workspace; its hold is recorded so a fence of it closes the shell."""
         pty = manager.create_session(self.session_id, initial_cwd=self.workspace_dir)
-        bind_shell(self.workspace_holder, self.session_id, manager)
+        if pty:
+            bind_shell(self.workspace_holder, self.session_id, manager, pty)
         return pty
 
     async def _release_workspace(self) -> None:

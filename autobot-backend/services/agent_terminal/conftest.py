@@ -57,12 +57,12 @@ async def _no_holders():
 @pytest.fixture
 def pty_manager(monkeypatch):
     """The PTY manager, recording the cwd each shell is started in."""
-    from api import terminal_handlers  # only the tests that start a shell need the terminal API
+    from api import terminal_handlers, terminal_workspace  # only the tests that start a shell need the terminal API
 
     manager = MagicMock()
     manager.get_session.return_value = None
     manager.create_session.return_value = MagicMock()
-    for module in (session_workspace, terminal_handlers):
+    for module in (session_workspace, terminal_handlers, terminal_workspace):
         monkeypatch.setattr(module, "simple_pty_manager", manager)
     return manager
 
