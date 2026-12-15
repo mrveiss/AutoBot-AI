@@ -371,8 +371,9 @@ register_env_var(
             "Longest seconds the in-flight mark of one ChromaDB write is renewed. Past it the mark is left to "
             "lapse (with a warning naming the source, task and age) so a hung write cannot refuse the source for "
             "as long as its process lives. A write still running past this may land after a replacement run has "
-            "claimed the source: the accepted residual, made visible by the warning (#22435). Minimum 60 and never "
-            "below AUTOBOT_CODEBASE_INDEX_WRITE_INFLIGHT_TTL_S. Read by api/codebase_analytics/index_fence.py."
+            "claimed the source: the accepted residual, made visible by the warning (#22435). Minimum 60; the "
+            "effective floor is never below AUTOBOT_CODEBASE_INDEX_WRITE_INFLIGHT_TTL_S (index_fence.py clamps it). "
+            "Read by api/codebase_analytics/index_fence.py."
         ),
         component="analytics",
         range=(INDEX_WRITE_INFLIGHT_MAX_MIN_S, None),

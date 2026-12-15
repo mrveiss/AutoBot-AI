@@ -549,12 +549,12 @@ def _mark_redis(monkeypatch, redis, ttl=0.03, cap=0.1):
 
 async def test_a_hung_write_stops_renewing_its_mark_past_the_cap_and_warns(monkeypatch, caplog):
     redis = _MarkRedis()
-    _mark_redis(monkeypatch, redis)
+    _mark_redis(monkeypatch, redis, cap=0.3)  # wide margins: a loaded shard must not flake the under-cap control
     with caplog.at_level(logging.WARNING):
         async with index_fence.InflightWrite(KEY, "mine") as write:
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.1)
             assert not write._renewer.done() and redis.evals > 1  # control: under the cap it renews
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.4)
             assert write._renewer.done()  # past the cap it stopped, so the mark lapses
             settled = redis.evals
             await asyncio.sleep(0.05)

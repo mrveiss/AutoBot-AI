@@ -284,6 +284,11 @@ async def _acquire(redis, key: str, task_id: str):
     )
 
 
+async def _backoff() -> None:
+    """The pause between the two acquire attempts (``INDEX_CONTENDED_RETRY_S``)."""
+    await asyncio.sleep(INDEX_CONTENDED_RETRY_S)
+
+
 async def _try_set(key: str, task_id: str) -> bool | str | None:
     """Claim the source and record its last owner in one script.
 
@@ -297,7 +302,7 @@ async def _try_set(key: str, task_id: str) -> bool | str | None:
     failure: Exception | None = None
     for attempt in (1, 2):
         if attempt == 2:
-            await asyncio.sleep(INDEX_CONTENDED_RETRY_S)  # a brief backoff: an immediate retry meets the same blip
+            await _backoff()  # a brief backoff: an immediate retry meets the same blip
         try:
             won = await _acquire(redis, key, task_id)
         except Exception as exc:

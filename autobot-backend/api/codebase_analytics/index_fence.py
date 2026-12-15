@@ -188,7 +188,11 @@ class InflightWrite:
         return self._lost(self.key)
 
     async def _renew(self) -> None:
-        """Keep the mark live while the write runs, up to ``INFLIGHT_MAX_S`` (a loop stalled past the TTL is a gap)."""
+        """Keep the mark live while the write runs, up to ``INFLIGHT_MAX_S`` (a loop stalled past the TTL is a gap).
+
+        The cap is checked after each sleep, so a hung write's mark lives at most about
+        ``INFLIGHT_MAX_S + INFLIGHT_TTL_S / 3 + INFLIGHT_TTL_S`` before it lapses.
+        """
         key, member, ttl, started = inflight_key(self.key), self._member, INFLIGHT_TTL_S * 1000, time.monotonic()
         while True:
             await asyncio.sleep(INFLIGHT_TTL_S / 3)
@@ -213,6 +217,11 @@ class InflightWrite:
                 await asyncio.shield(cleanup)
             except asyncio.CancelledError:
                 cancelled = True
+            except Exception:
+                if cancelled:  # the cancel outranks a cleanup error, which is logged instead of replacing it
+                    logger.warning("In-flight cleanup of task %s on %s failed", self.task_id, self.key, exc_info=True)
+                    raise asyncio.CancelledError
+                raise
         if cancelled:
             raise asyncio.CancelledError
 

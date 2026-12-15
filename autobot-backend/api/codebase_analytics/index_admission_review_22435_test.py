@@ -334,6 +334,7 @@ async def test_the_second_acquire_attempt_waits_the_contended_retry_delay(monkey
     redis, sleeps = MagicMock(), []
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=redis))
     monkeypatch.setattr(index_dedup, "_acquire", AsyncMock(side_effect=[ConnectionError("blip"), 1]))
-    monkeypatch.setattr(index_dedup.asyncio, "sleep", AsyncMock(side_effect=lambda s: sleeps.append(s)))
+    backoff = AsyncMock(side_effect=lambda: sleeps.append(index_dedup.INDEX_CONTENDED_RETRY_S))
+    monkeypatch.setattr(index_dedup, "_backoff", backoff)
     assert await index_dedup._try_set("source:atlas", "mine") is True
     assert sleeps == [index_dedup.INDEX_CONTENDED_RETRY_S]  # one backoff, only between the two attempts
