@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""Backend-to-SLM client AUTOBOT_* environment variable registrations (#22030).
+"""Backend-to-SLM client AUTOBOT_* registrations (#22030) and the SLM's backend-copy delete retry (#23200).
 
 Sibling module imported by ``env_registry.py``'s grouped block; it holds no registrations, which stay out of it.
 Registration contract (import side effect, ordering): see ``env_registry`` (#16415).
@@ -35,5 +35,19 @@ register_env_var(
         ),
         component="backend",
         range=(0, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="SLM_PENDING_COPY_DELETE_INTERVAL_SECONDS",
+        type=int,
+        default=60,
+        description=(
+            "Seconds between retries of main-backend key-copy deletes a committed LLM-settings save left "
+            "pending (slm_pending_backend_copy_deletes, #23200)."
+        ),
+        component="slm",
+        range=(5, 86400),
     )
 )
