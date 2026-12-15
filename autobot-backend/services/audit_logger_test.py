@@ -78,6 +78,12 @@ class TestAuditEntry:
         entry.sanitize()
         assert sorted(entry.details) == sorted(kept)
 
+    def test_sanitize_drops_a_quantity_named_field_that_is_not_a_number(self) -> None:
+        """A count-named key carrying a string may be a credential in disguise, so it is dropped (#17336)."""
+        entry = AuditEntry(operation="auth.login", details={"key_count": "v", "keyword": "v"})
+        entry.sanitize()
+        assert entry.details == {"keyword": "v"}
+
     def test_event_roundtrip(self) -> None:
         """An entry recorded as a canonical event reads back as the same entry (D3 field mapping)."""
         entry = AuditEntry(

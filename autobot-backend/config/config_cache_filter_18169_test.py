@@ -43,9 +43,9 @@ _RETIRED_MASKED_KEYS = [
     "authorization_header",
     "oauth_client",
 ]
-# Ordinary settings BROAD would have masked on a cache round trip (the regression this test pins).
 # One placeholder for every masked value: no secret-shaped literal sits beside a credential key (#18169).
 _SAMPLE_VALUE = "placeholder-value"
+# Ordinary settings BROAD would have masked on a cache round trip (the regression this test pins).
 _ORDINARY_KEYS = ["ssl_cert_path", "keybindings", "seed", "primary_key", "bypass_proxy", "salt_master", "dsn_name"]
 
 
