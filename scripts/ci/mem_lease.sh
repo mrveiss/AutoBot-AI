@@ -7,9 +7,11 @@
 # and oversubscribed the slice (kernel OOM kills, exit 137). A heavy job takes a lease of the MB it needs before
 # the heavy work and drops it after; a lease is admitted only while the sum of all leases fits CI_MEM_POOL_MB.
 #
-#   mem_lease.sh acquire <MB>   queue, wait for room, record the lease, export CI_MEM_LEASED_MB to $GITHUB_ENV
+#   mem_lease.sh acquire <VAR>  queue, wait for room, record the lease, export CI_MEM_LEASED_MB to $GITHUB_ENV
 #   mem_lease.sh release        drop this runner's lease and waiter row (idempotent)
 #
+# <VAR> names the lease size variable (CI_MEM_LEASE_SHARD_MB, CI_MEM_LEASE_FRONTEND_MB, ...); a bare whole number of MB
+# is taken literally (manual use).
 # The ledger is $CI_MEM_POOL_DIR/ledger, guarded by flock on $CI_MEM_POOL_DIR/lock, one row per line:
 #   lease <runner> <MB> <epoch> <owner> <GITHUB_RUN_ID>/<GITHUB_JOB>     a granted lease
 #   waiting <runner> <MB> <epoch> <owner>                                a queued request (epoch = when it queued)
@@ -18,9 +20,20 @@
 # a crashed job's lease frees at once. The max ages are the backstop. Admission is FIFO: a request is admitted only
 # when it is the OLDEST live waiter and fits, so a large request is never starved by a stream of small ones.
 # A runner runs one job at a time, so a new acquire first drops any lease the same runner still holds.
+# Pool and lease size are per host (#23210): repository variables cannot differ per host, so a host may override
+# them locally. Highest precedence first, and a malformed value (non-digits, 0, empty) falls through with a warning:
+#   1. $CI_MEM_POOL_DIR/host.conf: plain KEY=VALUE lines for CI_MEM_POOL_MB and any CI_MEM_LEASE_*_MB (read, never
+#      sourced; other keys, blank lines and # comments are ignored; the last line of a key wins). One file serves every
+#      runner that shares the pool dir.
+#   2. Runner-service env CI_HOST_MEM_POOL_MB and CI_HOST_<VAR minus its CI_ prefix>, e.g. CI_HOST_MEM_LEASE_SHARD_MB
+#      (distinct names: the workflow's job-level CI_MEM_POOL_MB would shadow a same-named runner-service variable).
+#   3. The workflow value: the CI_MEM_POOL_MB env, and for the lease the env variable <VAR> names.
+# A lease override is per job: the key and variable are named by <VAR>, so a CI_MEM_LEASE_SHARD_MB override never
+# changes the frontend or CodeQL lease. A literal `acquire <MB>` takes no override.
 # Settings (set by the workflow; repository variables override them there):
 #   CI_MEM_POOL_MB, CI_MEM_LEASE_POLL_S, CI_MEM_LEASE_TIMEOUT_S, CI_MEM_LEASE_MAX_AGE_S
-#   CI_MEM_POOL_DIR (default $HOME/.ci-mem-pool), RUNNER_NAME, GITHUB_RUN_ID, GITHUB_JOB, GITHUB_ENV
+#   CI_MEM_POOL_DIR (default $HOME/.ci-mem-pool), CI_HOST_MEM_POOL_MB, CI_HOST_MEM_LEASE_*_MB,
+#   RUNNER_NAME, GITHUB_RUN_ID, GITHUB_JOB, GITHUB_ENV
 # Test hooks: PROC_ROOT (default /proc), CI_MEM_OWNER_COMM (default Runner.Worker).
 # A lease's age counts from its admission, and its job's timeout-minutes bounds the time after admission (the per-step
 # bounds do not bound their sum). CI_MEM_LEASE_MAX_AGE_S is therefore at least the longest heavy job's timeout, or the
@@ -119,6 +132,47 @@ try_admit() {
   return 1
 }
 
+# A whole number of MB above zero, short enough for shell arithmetic.
+valid_mb() { [[ "$1" =~ ^[0-9]{1,9}$ ]] && (( 10#$1 > 0 )); }
+
+trim() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  printf '%s' "${s%"${s##*[![:space:]]}"}"
+}
+
+# The value of KEY in host.conf (last line wins); status 1 when the file or the key is absent. Never sourced.
+host_conf_value() {
+  local file="$pool_dir/host.conf" k v found=1
+  [[ -f "$file" ]] || return 1
+  if [[ ! -r "$file" ]]; then
+    echo "::warning::ignoring $file: it exists but cannot be read" >&2
+    return 1
+  fi
+  while IFS='=' read -r k v || [[ -n "$k" ]]; do
+    [[ "$(trim "$k")" == "$1" ]] && { host_val="$(trim "$v")"; found=0; }
+  done <"$file"
+  return "$found"
+}
+
+# Prints "<MB> <source>" for one setting: host.conf, then the CI_HOST_* env var, then the workflow value.
+# A host value that is present but malformed is warned about and skipped. Every value is printed as plain decimal
+# (`08192` is 8192, never an octal or an arithmetic error). The workflow value has nothing after it, so a malformed or
+# zero one is an error (exit 1 of the calling substitution, which the caller's assignment propagates).
+pick_mb() {
+  local key="$1" host_env="$2" fallback="$3" host_val=""
+  if host_conf_value "$key"; then
+    valid_mb "$host_val" && { printf '%s host.conf' "$((10#$host_val))"; return 0; }
+    echo "::warning::ignoring malformed $key='$host_val' in $pool_dir/host.conf" >&2
+  fi
+  if [[ -n "${!host_env+x}" ]]; then
+    valid_mb "${!host_env}" && { printf '%s host-env' "$((10#${!host_env}))"; return 0; }
+    echo "::warning::ignoring malformed $host_env='${!host_env}' from the runner environment" >&2
+  fi
+  valid_mb "$fallback" || { echo "::error::$key is '$fallback', not a positive whole number of MB" >&2; exit 1; }
+  printf '%s workflow' "$((10#$fallback))"
+}
+
 locked() { ( flock 9; "$@" ) 9>"$lockfile"; }
 
 # Field-literal, string-typed matches on the encoded runner name: it may contain `.`, which a grep pattern reads
@@ -147,16 +201,33 @@ wait_for_room() {
     (( rc == 1 )) || exit "$rc"
     if (( $(now_us) - t0 >= CI_MEM_LEASE_TIMEOUT_S * 1000000 )); then
       locked drop_own || true
-      echo "::error::no ${mb} MB memory lease within ${CI_MEM_LEASE_TIMEOUT_S}s (pool ${CI_MEM_POOL_MB} MB); ledger: $([[ -f "$ledger" ]] && tr '\n' ';' <"$ledger")" >&2
+      echo "::error::no ${mb} MB memory lease within ${CI_MEM_LEASE_TIMEOUT_S}s" \
+        "(pool ${CI_MEM_POOL_MB} MB from ${pool_src}); ledger: $([[ -f "$ledger" ]] && tr '\n' ';' <"$ledger")" >&2
       exit 1
     fi
     sleep "$CI_MEM_LEASE_POLL_S"
   done
 }
 
+# Sets lease_mb and lease_src for the acquire argument: a whole number is literal, else the name of a lease variable.
+resolve_lease() {
+  local arg="$1" picked
+  if valid_mb "$arg"; then
+    lease_mb="$((10#$arg))" lease_src=literal
+    return 0
+  fi
+  [[ "$arg" =~ ^CI_MEM_LEASE_[A-Z0-9_]+_MB$ ]] || {
+    echo "::error::'$arg' is neither a positive whole number of MB nor a CI_MEM_LEASE_<NAME>_MB variable name" >&2
+    exit 2
+  }
+  picked="$(pick_mb "$arg" "CI_HOST_${arg#CI_}" "${!arg:-}")"
+  lease_mb="${picked%% *}" lease_src="${picked##* }"
+}
+
 acquire() {
-  local mb="${1:?usage: mem_lease.sh acquire <MB>}" start t0
-  [[ "$mb" =~ ^[0-9]+$ ]] || { echo "::error::lease size '$mb' is not a whole number of MB" >&2; exit 1; }
+  local start t0 mb lease_src lease_mb
+  resolve_lease "${1:?usage: mem_lease.sh acquire <CI_MEM_LEASE_..._MB>}"
+  mb="$lease_mb"
   [[ -n "${EPOCHREALTIME:-}" ]] || { echo "::error::mem_lease.sh acquire needs bash 5 (EPOCHREALTIME)" >&2; exit 2; }
   if (( mb > CI_MEM_POOL_MB )); then
     echo "::error::lease of ${mb} MB exceeds the whole pool of ${CI_MEM_POOL_MB} MB" >&2
@@ -164,8 +235,16 @@ acquire() {
   fi
   start="$(date +%s)" t0="$(now_us)"
   wait_for_room "$mb" "$start" "$t0"
-  echo "::notice::memory lease of ${mb} MB acquired after waiting $(( ($(now_us) - t0) / 1000000 ))s"
+  echo "::notice::memory lease of ${mb} MB (${lease_src}) acquired from a pool of ${CI_MEM_POOL_MB} MB (${pool_src})" \
+    "after waiting $(( ($(now_us) - t0) / 1000000 ))s"
   echo "CI_MEM_LEASED_MB=${mb}" >>"${GITHUB_ENV:-/dev/null}"
+}
+
+# The pool size for this host; the later checks read it back through CI_MEM_POOL_MB.
+resolve_pool() {
+  local picked
+  picked="$(pick_mb CI_MEM_POOL_MB CI_HOST_MEM_POOL_MB "$CI_MEM_POOL_MB")"
+  CI_MEM_POOL_MB="${picked%% *}" pool_src="${picked##* }"
 }
 
 main() {
@@ -177,9 +256,9 @@ main() {
   me="$(encode "$RUNNER_NAME")"
   mkdir -p "$pool_dir"
   case "${1:-}" in
-    acquire) owner="$(owner_token)"; acquire "${2:-}" ;;
+    acquire) owner="$(owner_token)"; resolve_pool; acquire "${2:-}" ;;
     release) release ;;
-    *) echo "usage: mem_lease.sh acquire <MB> | release" >&2; exit 2 ;;
+    *) echo "usage: mem_lease.sh acquire <CI_MEM_LEASE_..._MB> | release" >&2; exit 2 ;;
   esac
 }
 

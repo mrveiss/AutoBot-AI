@@ -19,8 +19,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+import chat_workflow.limits as limits
 from autobot_shared.logging_manager import get_logger
-from chat_workflow import limits
 from chat_workflow.thought_markers import mask_code_regions, unwrap_invented_tags
 from chat_workflow.tool_call_grammar import (
     TOOL_CALL_COMPLETE_RE,

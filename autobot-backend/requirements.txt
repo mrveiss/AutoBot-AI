@@ -107,6 +107,9 @@ structlog  # Structured logging for service auth
 llama-index  # Migrated from 0.13.x; floor aligned to 0.14.19 (#2642)
 llama-index-core  # Explicit core pin matching ecosystem (#2642)
 llama-index-llms-ollama  # Ollama LLM integration
+llama-index-llms-openai  # OpenAI LLM for the knowledge base provider; version from constraints/shared.txt (#23131)
+llama-index-llms-anthropic  # Anthropic LLM for the knowledge base provider; version from constraints/shared.txt (#23131)
+llama-index-embeddings-openai  # OpenAI embeddings for the knowledge base provider; version from constraints/shared.txt (#23131)
 llama-index-embeddings-ollama  # Ollama embeddings
 llama-index-vector-stores-chroma  # ChromaDB vector store
 # LangChain 1.x ecosystem — migrated from 0.3.x to fix SSRF CVE (#1572)
