@@ -35,6 +35,9 @@
     - name: Read the encryption key (#19864)
       ansible.builtin.include_tasks: ../roles/backend/tasks/read_encryption_key.yml
 
+    - name: Read the Company OS secrets master key (#23110)
+      ansible.builtin.include_tasks: ../roles/backend/tasks/read_llc_secret_master_key.yml
+
     # #20941: backend.env.j2 renders AUTOBOT_SECRETS_ROOT_KEY unconditionally; without this read it
     # is written empty. Same read (and fail-on-empty) as the backend role.
     - name: Read the secrets root key (#14758, #20941)
@@ -53,6 +56,9 @@
         - "{{ backend_log_dir }}"
         - "{{ backend_data_dir }}"
         - "{{ backend_data_dir }}/conversation_files"
+
+    - name: Ensure the session workspaces root (#23105)
+      ansible.builtin.include_tasks: ../roles/backend/tasks/ensure_workspaces_dir.yml
 
     # #15502: an existing deployment keeps its embedding model; only a fresh install takes the default.
     - name: Keep the deployed embedding model (#15502)
