@@ -186,6 +186,36 @@ def _check_generation(held: Optional[LLCWorkspaceLease], generation: Optional[in
         raise WorkspaceFenced(f"{holder} holds generation {generation}, the workspace is at {held.generation}")
 
 
+def _check_renewal(held: Optional[LLCWorkspaceLease], owner: str, holder: str, generation: Optional[int]) -> None:
+    """A renewal's refusals, in order: another grant (``WorkspaceFenced``), then a hold closed elsewhere."""
+    _check_generation(held, generation, holder)
+    if _closed_elsewhere(held, owner, holder):
+        raise WorkspaceHolderReleased(f"{holder} no longer holds the workspace of {owner}")
+
+
+async def _renew_or_grant(
+    session: AsyncSession, held: Optional[LLCWorkspaceLease], who: tuple, moment: datetime, renew_only: bool
+) -> LLCWorkspaceLease:
+    """Renew the owner's own lease in place (the generation is kept), else take a new one via ``acquire_lease``."""
+    company_id, owner, path = who
+    if held is not None and held.owner == owner and (held.is_live(moment) or renew_only):
+        if not held.is_live(moment):  # expired -> live takes a slot again: admission applies, as for a new lease
+            await _admit_to_pool(session, owner, moment)
+        held.expires_at = moment + timedelta(seconds=LEASE_TTL_SECONDS)
+        return held
+    return await acquire_lease(
+        session, company_id=company_id, path=path, owner=owner, purpose=SESSION_PURPOSE, now=moment
+    )
+
+
+# The session's OWN lease on its workspace (#23105): ``acquire_lease`` does the taking, so capacity and the live-path
+# rule apply unchanged, and a path held live by anyone else raises ``WorkspaceLeaseHeld``. A lease this owner already
+# holds is renewed, not re-taken. *holder* is recorded in the same transaction under the row lock. ``renew_only`` (a
+# heartbeat or confirm) never takes a new lease: one that is gone, another owner's, or without this holder raises
+# ``WorkspaceHolderReleased``; one merely expired unreclaimed, holder still on it, is renewed in place. With
+# *generation* (``lease.generation`` as granted) a renewal at another generation raises ``WorkspaceFenced``,
+# whatever the owner (#23221). Renewal, same-owner revival and a joining holder keep the generation; only
+# ``acquire_lease`` bumps it.
 async def acquire_session_workspace(
     session: AsyncSession,
     *,
@@ -197,36 +227,14 @@ async def acquire_session_workspace(
     renew_only: bool = False,
     generation: Optional[int] = None,
 ) -> LLCWorkspaceLease:
-    """The session's OWN lease on its workspace directory: taken once, then renewed for as long as it is used (#23105).
-
-    ``acquire_lease`` does the taking, so capacity and the live-path rule apply unchanged. A path held live by
-    anyone else raises ``WorkspaceLeaseHeld``: another run's lease is never borrowed. A lease this owner already
-    holds is renewed, not re-taken. It carries no heartbeat run (the column is optional): a chat is not a run.
-    *holder* is recorded on the lease in the same transaction, under the row lock, so a close elsewhere cannot
-    release the lease between the renewal and the record. ``renew_only`` (a heartbeat) never takes a new lease: a
-    lease that is gone, another owner's, or without this holder (live or expired) was closed on another worker and
-    raises ``WorkspaceHolderReleased``; one that merely expired unreclaimed, holder still on it, is renewed in place.
-    With *generation* (the one the holder was granted, ``lease.generation``) a ``renew_only`` call whose lease is at
-    another generation raises ``WorkspaceFenced``, whatever its owner (#23221). A renewal, a same-owner revival of an
-    unreclaimed lease and a joining holder keep the generation; only a new grant row (``acquire_lease``) bumps it.
-    """
+    """The session's own lease on its workspace directory, taken once and renewed while used (#23105, #23221)."""
     path = session_workspace_path(root, company_id, owner)
     await _serialise_path_acquisition(session, path)
     held = await lease_for_path(session, path, lock=True)
     moment = _now(now)
     if renew_only:
-        _check_generation(held, generation, holder)
-    if renew_only and _closed_elsewhere(held, owner, holder):
-        raise WorkspaceHolderReleased(f"{holder} no longer holds the workspace of {owner}")
-    if held is not None and held.owner == owner and (held.is_live(moment) or renew_only):
-        if not held.is_live(moment):  # expired -> live takes a slot again: admission applies, as for a new lease
-            await _admit_to_pool(session, owner, moment)
-        held.expires_at = moment + timedelta(seconds=LEASE_TTL_SECONDS)
-        lease = held
-    else:
-        lease = await acquire_lease(
-            session, company_id=company_id, path=path, owner=owner, purpose=SESSION_PURPOSE, now=now
-        )
+        _check_renewal(held, owner, holder, generation)
+    lease = await _renew_or_grant(session, held, (company_id, owner, path), moment, renew_only)
     if holder not in (lease.holders or []):
         lease.holders = [*(lease.holders or []), holder]
     return lease
@@ -309,6 +317,37 @@ async def _next_generation(session: AsyncSession, path: str) -> int:
     return int(highest.scalar() or 0) + 1
 
 
+async def _take_slot(session: AsyncSession, path: str, owner: str, moment: datetime) -> None:
+    """Under the path lock: reclaim what expired, refuse a live holder of *path*, then admit *owner* to its pool.
+
+    Reclaiming before counting is what makes the ceiling self-clearing: the situation that blocked the
+    release-pipeline fix (every slot held by leases whose holders were gone) resolves on the next acquire.
+    """
+    await reclaim_expired(session, now=moment)
+    held = await lease_for_path(session, path)
+    if held is not None and held.is_live(moment):
+        raise WorkspaceLeaseHeld(f"{path} is leased to {held.owner!r} until {held.expires_at.isoformat()}")
+    await _admit_to_pool(session, owner, moment)
+
+
+async def _persist_grant(session: AsyncSession, lease: LLCWorkspaceLease) -> LLCWorkspaceLease:
+    """Insert the new grant row and log it."""
+    session.add(lease)
+    await session.flush()
+    logger.info(
+        "#16818: workspace %s leased to %s for %s until %s (generation %d)",
+        lease.path,
+        lease.owner,
+        lease.purpose,
+        lease.expires_at,
+        lease.generation,
+    )
+    return lease
+
+
+# The path's advisory lock is taken first (#23221): the live check and the insert are one decision, and a disposal
+# sweep holds the same lock across its own check and delete, so neither interleaves with the other. The new row's
+# ``generation`` is the path's highest plus one, computed under that lock.
 async def acquire_lease(
     session: AsyncSession,
     *,
@@ -321,27 +360,10 @@ async def acquire_lease(
     ttl_seconds: Optional[int] = None,
     now: Optional[datetime] = None,
 ) -> LLCWorkspaceLease:
-    """Take a lease on *path* for *owner*, reclaiming anything expired first.
-
-    Reclaiming before counting is what makes the ceiling self-clearing: the exact
-    situation that blocked the release-pipeline fix -- every slot held by leases
-    whose holders were gone -- now resolves itself on the next acquire rather than
-    waiting for a person to run a script.
-
-    The path's advisory lock is taken first (#23221): the live check and the insert below are one decision, and a
-    disposal sweep holds the same lock across its own check and delete, so neither interleaves with the other. The
-    new row's ``generation`` is the path's highest plus one, computed under that lock.
-    """
+    """Take a lease on *path* for *owner*, reclaiming anything expired first (#16818, #23221)."""
     moment = _now(now)
     await _serialise_path_acquisition(session, path)
-    await reclaim_expired(session, now=moment)
-
-    held = await lease_for_path(session, path)
-    if held is not None and held.is_live(moment):
-        raise WorkspaceLeaseHeld(f"{path} is leased to {held.owner!r} until {held.expires_at.isoformat()}")
-
-    await _admit_to_pool(session, owner, moment)
-
+    await _take_slot(session, path, owner, moment)
     lease = LLCWorkspaceLease(
         company_id=company_id,
         path=path,
@@ -353,17 +375,7 @@ async def acquire_lease(
         expires_at=moment + timedelta(seconds=ttl_seconds or LEASE_TTL_SECONDS),
         generation=await _next_generation(session, path),
     )
-    session.add(lease)
-    await session.flush()
-    logger.info(
-        "#16818: workspace %s leased to %s for %s until %s (generation %d)",
-        path,
-        owner,
-        purpose,
-        lease.expires_at,
-        lease.generation,
-    )
-    return lease
+    return await _persist_grant(session, lease)
 
 
 def release_lease(lease: LLCWorkspaceLease, reason: str, now: Optional[datetime] = None) -> LLCWorkspaceLease:

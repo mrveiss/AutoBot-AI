@@ -75,9 +75,8 @@ async def acquire_run_workspace(
     each other's work, and that is precisely what the lease exists to prevent --
     dispatching anyway would make the lease a record of the conflict rather than a
     guard against it. The wake is re-queued by the caller, and the lease's own expiry
-    is what guarantees a held workspace cannot wedge the agent for ever.
-
-    An agent with no configured workspace leases nothing and dispatches as before.
+    is what guarantees a held workspace cannot wedge the agent for ever. An agent with
+    no configured workspace leases nothing and dispatches as before.
     """
     path = workspace_dir(agent, context)
     if not path:
