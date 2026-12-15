@@ -99,6 +99,7 @@ class AgentTerminalService(InterpretationOwnershipMixin):
         metadata: Metadata | None = None,
         owner: str | None = None,
         tenant_id: str | None = None,
+        principal_id: str | None = None,
     ) -> AgentTerminalSession:
         """Create a session; `owner` (#14989) stamps the WebSocket ownership gate, `tenant_id` (#16975) is JWT-only."""
         return await self.session_manager.create_session(
@@ -109,6 +110,7 @@ class AgentTerminalService(InterpretationOwnershipMixin):
             metadata=metadata,
             owner=owner,
             tenant_id=tenant_id,
+            principal_id=principal_id,
         )
 
     async def get_session(self, session_id: str) -> AgentTerminalSession | None:
@@ -172,10 +174,7 @@ class AgentTerminalService(InterpretationOwnershipMixin):
 
     def _assess_command(self, command: str) -> tuple:
         """Assess command risk and interactivity (Issue #281: extracted)."""
-        executor = SecureCommandExecutor(
-            policy=self.security_policy,
-            use_docker_sandbox=False,
-        )
+        executor = SecureCommandExecutor(policy=self.security_policy, use_docker_sandbox=False)
 
         risk, reasons = executor.assess_command_risk(command)
         is_interactive, interactive_reasons = is_interactive_command(command)

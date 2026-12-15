@@ -31,6 +31,12 @@ _STUBS = [
     "services.provision_progress",
     "services.unit_names",
     "services.sync_restart",  # #20743
+    "services.ansible_utils",  # #23144
+    "services.git_failure",  # #23144
+    "services.playbook_code_source_gate",  # #23144
+    "services.playbook_output_stream",  # #23144
+    "services.process_group",  # #23144
+    "services.rollback_target",  # #23144
 ]
 
 

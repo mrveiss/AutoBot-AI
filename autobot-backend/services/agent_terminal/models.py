@@ -28,6 +28,13 @@ class AgentSessionState(Enum):
     AWAITING_APPROVAL = "awaiting_approval"  # Waiting for command approval
 
 
+#: Session metadata keys the server sets: the resolved working directory (an internal path) and the reason there is
+#: none. They never reach an API client (``to_info_dict``) (#23105).
+WORKSPACE_KEY = "workspace_dir"
+REFUSAL_KEY = "workspace_refusal"
+INTERNAL_METADATA_KEYS = frozenset({WORKSPACE_KEY, REFUSAL_KEY})
+
+
 @dataclass
 class AgentTerminalSession:
     """Represents an agent terminal session"""
@@ -40,6 +47,7 @@ class AgentTerminalSession:
     # caller-supplied value), captured at creation -- it cannot be recovered
     # afterwards. None when undetermined; presence then reports UNKNOWN_TENANT.
     tenant_id: str | None = None
+    principal_id: str | None = None  # the creator's stable user id: keys a no-chat session's workspace (#23105)
     host: str = "main"  # Target host (main, frontend, npu-worker, etc.)
     state: AgentSessionState = AgentSessionState.AGENT_CONTROL
     created_at: float = field(default_factory=time.time)
@@ -253,7 +261,7 @@ class AgentTerminalSession:
             "uptime": time.time() - self.created_at,
             "command_count": len(self.command_history),
             "pending_approval": self.pending_approval,
-            "metadata": self.metadata,
+            "metadata": {k: v for k, v in self.metadata.items() if k not in INTERNAL_METADATA_KEYS},
             "pty_alive": pty_alive,
         }
 
@@ -265,6 +273,7 @@ class AgentTerminalSession:
             "agent_role": self.agent_role.value,
             "conversation_id": self.conversation_id,
             "tenant_id": self.tenant_id,  # #16975/#16978: lost on reload otherwise
+            "principal_id": self.principal_id,
             "host": self.host,
             "state": self.state.value,
             "created_at": self.created_at,
