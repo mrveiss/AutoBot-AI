@@ -431,7 +431,9 @@ async def test_a_failed_group_signal_is_logged_by_session_and_the_shell_is_still
 
     stop_holder_commands("h")
 
-    assert "sess-9" in logged.warning.call_args.args[1]
+    # the failed signal is its own warning, naming the shell; the stop summary that follows it is another
+    signal_warnings = [c.args[1:] for c in logged.warning.call_args_list if c.args[0].startswith("Could not signal")]
+    assert signal_warnings == [("sess-9",)]
     manager.close_session.assert_called_once_with("sess-9")
 
 
