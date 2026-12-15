@@ -26,13 +26,14 @@ import ast
 import re
 from pathlib import PurePosixPath
 
-from autobot_shared.regex_whitespace import NOT_WS, WS
+from autobot_shared.cli_option_regex import GIT_VALUED_FLAGS, option_run
+from autobot_shared.regex_whitespace import WS
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 HELPER_MODULE = "autobot_shared.isolated_git"
 _VERBS = frozenset({"init", "commit"})
-_SHELL_GIT = re.compile(rf"\bgit{WS}+(?:-{NOT_WS}+{WS}+)*(?:init|commit)\b")
+_SHELL_GIT = re.compile(rf"\bgit{WS}+{option_run(GIT_VALUED_FLAGS)}(?:init|commit)\b")
 _SKIP_PARTS = frozenset({"node_modules", ".git", ".worktrees", "__pycache__"})
 
 

@@ -21,6 +21,7 @@ from typing import Any, Dict, FrozenSet, List
 
 import redis.asyncio as async_redis
 
+import chat_workflow.limits as limits
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY
 from autobot_shared.env_utils import env_int
@@ -28,7 +29,6 @@ from autobot_shared.error_boundaries import error_boundary, get_error_boundary_m
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client as get_redis_manager
 from browser_tool_prompt import render_tool_name_reminder_lines
-from chat_workflow import limits
 from chat_workflow.generation_timing import log_generation_timing
 from chat_workflow.invalid_call_abort import abort_message, should_abort
 from chat_workflow.persisted_metadata import persisted_metadata
@@ -45,6 +45,7 @@ from chat_workflow.step_collapse import render_history
 from chat_workflow.step_guidance import latest_step_guidance, return_code_line
 from chat_workflow.step_outcome import executed_count, not_run_note
 from chat_workflow.stream_identity import (
+    stamp_lightweight,
     stream_identity_marker,
     streamed_prose_identity,
     streamed_prose_model,
@@ -839,10 +840,10 @@ class ChatWorkflowManager(
         streaming_msg.set_metadata("message_type", "llm_response_chunk")
 
     def _handle_tool_call_done(self, chunk_data: Dict[str, Any], llm_response: str):
-        """Handle completion when tool call is done. Issue #620."""
+        """Tool call done (#620); the final chunk's usage rides out (#22123), model blank: the segment marker has it."""
         if chunk_data.get("done", False):
             self._log_stream_completion(llm_response)
-            return (None, llm_response, True, False)
+            return (usage_marker(chunk_data, ""), llm_response, True, False)
         return None
 
     def _process_chunk_with_transitions(
@@ -2641,11 +2642,9 @@ before summarizing.
         Run a single loop iteration. Yields (llm_response, should_continue) at end.
 
         Issue #375: Uses LLMIterationContext to reduce parameter count from 12 to 4.
-        Issue #11612: Sets the lightweight_mode_used ContextVar here — the single
-        seam both the legacy continuation loop (_run_llm_iterations) and the
-        LangGraph path (graph.py::_run_llm_iteration_plan) call through — instead of
-        in the outer _execute_llm_continuation_loop wrapper, which the graph
-        path bypasses entirely (causing the cost badge to always read False).
+        Issue #11612: Sets the lightweight_mode_used ContextVar here, per iteration, instead of in the outer
+        _execute_llm_continuation_loop wrapper. Its callers are ``_run_llm_iterations`` (the legacy fallback turn and
+        the internal-subagent delegation); the graph's own iteration is ``_run_llm_iteration_plan_only`` (#23119).
         """
         logger.info(
             "[ChatWorkflowManager] Continuation iteration %d/%d",
@@ -2987,6 +2986,7 @@ before summarizing.
         for entry in tool_entries:
             stamp_model(entry, model)
         stamp_usage(surviving_reply(final_entry, tool_entries), streamed_prose_usage(iter_messages))  # #21880
+        stamp_lightweight(surviving_reply(final_entry, tool_entries), iter_messages)  # #23204
         return entries, consumed, final_entry
 
     def _build_persist_batch(
