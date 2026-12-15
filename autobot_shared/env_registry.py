@@ -17,7 +17,6 @@ from autobot_shared import env_registry_backend_services  # noqa: F401
 from autobot_shared import env_registry_host_binding  # noqa: F401
 from autobot_shared import env_registry_knowledge  # noqa: F401
 from autobot_shared import env_registry_llm_fallback  # noqa: F401
-from autobot_shared import env_registry_release  # noqa: F401
 from autobot_shared import (  # noqa: F401
     env_registry_admin_files,
     env_registry_agent_tools,
