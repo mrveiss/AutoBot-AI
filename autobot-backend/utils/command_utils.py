@@ -519,6 +519,7 @@ async def _setup_stream_tasks(
 async def execute_shell_command_streaming(
     command: str,
     on_output: Callable[[CmdOutputChunk], None] | None = None,
+    cwd: str | None = None,
 ) -> AsyncGenerator[CmdOutputChunk, None]:
     """
     Execute a shell command with streaming output.
@@ -529,6 +530,7 @@ async def execute_shell_command_streaming(
     Args:
         command: Shell command to execute
         on_output: Optional callback for each output chunk
+        cwd: Directory to run in (None: the process's own; a caller acting for a chat must pass its workspace)
 
     Yields:
         CmdOutputChunk objects with content and type (stdout/stderr)
@@ -537,11 +539,15 @@ async def execute_shell_command_streaming(
         async for chunk in execute_shell_command_streaming("apt update"):
             logger.debug("[%s] %s", chunk.chunk_type, chunk.content)
     """
+    process = None
+    finished = False  # streaming ended; returncode cannot say so, a backgrounded child outlives its shell
     try:
         process = await asyncio.create_subprocess_shell(
             command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            cwd=cwd,
+            start_new_session=True,  # the shell leads its own group so cancellation can stop its children too
         )
 
         output_queue: AsyncQueue[CmdOutputChunk] = AsyncQueue()
@@ -553,8 +559,16 @@ async def execute_shell_command_streaming(
 
         await process.wait()
         await completion_task
+        finished = True
         yield _create_final_chunk(process.returncode, on_output)
 
+    except (asyncio.CancelledError, GeneratorExit):  # a cancel, or a consumer that stopped reading early
+        # The command must not outlive the task that was waiting on it; a consumer stopping after the final
+        # chunk leaves the group as a normal completion would.
+        if process is not None and not finished:
+            # Shielded: a second cancel raises here instead of the bare raise below, and the bounded reap still ends.
+            await asyncio.shield(kill_and_reap(process, bounded=True, process_group=True))
+        raise
     except Exception as e:
         logger.error("Error in streaming command execution: %s", e)
         yield _create_error_chunk(e, on_output)

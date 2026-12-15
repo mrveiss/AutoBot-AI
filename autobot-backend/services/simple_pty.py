@@ -17,7 +17,6 @@ import time
 
 from autobot_shared.fd_poll import poll_readable, seconds_to_poll_timeout_ms
 from autobot_shared.logging_manager import get_logger
-from constants.path_constants import PATH
 from constants.threshold_constants import TimingConstants
 
 logger = get_logger(__name__)
@@ -120,6 +119,7 @@ class SimplePTY:
         self.use_login_shell = use_login_shell
         self.custom_ps1 = custom_ps1
         self.pipefail = pipefail
+        self.start_cwd: str | None = None  # the directory the shell was started in (#23105)
         self.master_fd: int | None = None
         self.process: subprocess.Popen[bytes] | None = None
         self.output_queue: queue.Queue[tuple[str, str]] = queue.Queue()
@@ -198,7 +198,7 @@ class SimplePTY:
                 stdout=slave_fd,
                 stderr=slave_fd,
                 env=env,
-                cwd=initial_cwd or str(PATH.PROJECT_ROOT),
+                cwd=initial_cwd,
                 preexec_fn=os.setsid,
             )
         )
@@ -208,7 +208,11 @@ class SimplePTY:
         self.running = True
 
     def start(self, initial_cwd: str | None = None):
-        """Start the PTY. Ref: #1088."""
+        """Start the PTY in ``initial_cwd``; no directory means no shell, never the installation root (#23105)."""
+        if not initial_cwd:
+            logger.error("Refusing to start PTY %s: no working directory was given", self.session_id)
+            return False
+        self.start_cwd = initial_cwd
         try:
             self.master_fd, slave_fd = pty.openpty()
 
