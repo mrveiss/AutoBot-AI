@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 const { clearStoredAuth, orgId } = vi.hoisted(() => ({ clearStoredAuth: vi.fn(), orgId: { value: 'co-7' } }));
 
 vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => ({ logout: vi.fn() }) }));
-vi.mock('@/utils/orgContext', () => ({ getSelectedCompanyId: () => orgId.value }));
+vi.mock('@/utils/orgContext', () => ({ getRequestCompanyId: () => orgId.value }));
 vi.mock('@/utils/authToken', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/authToken')>()),
   readStoredAuthToken: () => 'live-jwt',

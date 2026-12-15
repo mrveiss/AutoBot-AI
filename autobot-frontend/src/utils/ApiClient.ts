@@ -5,7 +5,7 @@ import type { paths } from '@/types/generated/api';
 import appConfig from '@/config/AppConfig.js';
 import { createLogger } from '@/utils/debugUtils';
 import { getApiBase, getBackendUrl } from '@/config/ssot-config';
-import { getSelectedCompanyId } from '@/utils/orgContext';
+import { getRequestCompanyId } from '@/utils/orgContext';
 import { clearStoredAuth, readStoredAuthToken } from '@/utils/authToken';
 import { CircuitBreakerError, runWithCircuitBreaker } from '@/utils/apiCircuitBreaker';
 import { monitorApiCall } from '@/utils/apiCallMonitor';
@@ -263,10 +263,10 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
     }
   }
 
-  // Inject the selected company as org/tenant context (#10750 A5). Omitted
-  // when no company is selected, so non-LLC requests are unaffected.
+  // Inject the selected company as org/tenant context (#10750 A5), only where orgContext.isCompanySurface says
+  // so (never the personal /chat, #23167). Omitted when no company applies, so other requests are unaffected.
   protected decorateHeaders(headers: Record<string, string>): void {
-    const orgId = getSelectedCompanyId();
+    const orgId = getRequestCompanyId();
     if (orgId && !headers['X-Organization-Id']) {
       headers['X-Organization-Id'] = orgId;
     }

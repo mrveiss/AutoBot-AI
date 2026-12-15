@@ -590,7 +590,8 @@
       "sendFailed": "Nachricht konnte nicht gesendet werden: {error}",
       "sendFailedAfterRetries": "Nachricht konnte nach {attempts} Versuchen nicht gesendet werden: {error}. Bitte überprüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
       "invalidFormatDetail": "Ungültiges Nachrichtenformat: {error}. Bitte überprüfen Sie Ihre Eingabe und versuchen Sie es erneut.",
-      "networkFailedRetry": "Netzwerkverbindung fehlgeschlagen. Bitte überprüfen Sie Ihre Internetverbindung und versuchen Sie es erneut."
+      "networkFailedRetry": "Netzwerkverbindung fehlgeschlagen. Bitte überprüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.",
+      "otherCompany": "Dieser Chat gehört zu einem anderen Unternehmen und wurde geschlossen. Wechseln Sie zu diesem Unternehmen, um ihn zu öffnen."
     },
     "tabs": {
       "files": "Dateien",
@@ -4635,7 +4636,8 @@
       "tooLarge": "Die Unternehmensdaten sind zu groß zum Senden. Kürzen Sie die Mission und versuchen Sie es erneut."
     },
     "ceoChat": {
-      "selectCompany": "Wählen Sie ein Unternehmen, um Threads anzuzeigen."
+      "selectCompany": "Wählen Sie ein Unternehmen, um Threads anzuzeigen.",
+      "sessionTitle": "CEO-Chat · {company}"
     },
     "dashboard": {
       "title": "Unternehmens-Dashboard",

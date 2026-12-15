@@ -342,6 +342,7 @@ async def _post_usage(redis, monkeypatch, user, **body_fields):
     from api.schemas_analytics import UsageRecordEndpointRequest
 
     monkeypatch.setattr(usage, "get_cost_tracker", lambda: _tracker(redis))
+    monkeypatch.setattr(usage, "named_user_principal", AsyncMock(side_effect=lambda uid: (uid, "")))  # no user table
     body = UsageRecordEndpointRequest(provider="p", model="m", input_tokens=1_000_000, output_tokens=0, **body_fields)
     return await usage.record_usage_event(body, current_user=user)
 
