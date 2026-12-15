@@ -97,11 +97,17 @@ def _marker_commit(root: Path) -> str | None:
     return marker if _SHA.match(marker) else None
 
 
+_PRE_RANK = {"dev": 0, "alpha": 1, "a": 1, "beta": 2, "b": 2, "rc": 3}
+
+
 def _version_order(version: str) -> tuple:
-    """Sort key: numeric core, a release above its pre-releases, then pre-release numbers, then the text."""
+    """Sort key: numeric core, a release above its pre-releases, the pre-release label (alpha < beta < rc), its
+    numbers, then the text."""
     core, _, pre = version.partition("-")
     nums = tuple(int(part) for part in core.split("."))
-    return nums, not pre, tuple(int(part) for part in re.findall(r"\d+", pre)), version
+    label = re.match(r"[a-z]*", pre.lower()).group()
+    rank = _PRE_RANK.get(label, len(_PRE_RANK))
+    return nums, not pre, rank, tuple(int(part) for part in re.findall(r"\d+", pre)), version
 
 
 def _release_tag_at(root: Path, sha: str) -> str | None:
@@ -122,13 +128,23 @@ def _lookup_release(root: Path | None, commit: str | None = None, own_root: bool
     resolved = root or project_root()
     if own_root and not _owns_worktree(resolved):
         return ReleaseInfo(version=None, commit=None)
-    head = commit if commit and _SHA.match(commit) else _git_output(resolved, "rev-parse", "HEAD")
+    if commit and not _SHA.match(commit):
+        logger.debug("release_info: %r is not a commit sha; no release is bound to it", commit)
+        return ReleaseInfo(version=None, commit=None)
+    head = commit or _git_output(resolved, "rev-parse", "HEAD")
     if head and _SHA.match(head):
         tag = _release_tag_at(resolved, head)
         return ReleaseInfo(version=tag, commit=head, from_tag=tag is not None)
     # Git cannot answer (no .git, or it failed): only now may the operator stamp speak, for its own tree.
     stamped = _configured_version() if root is None else None
     return ReleaseInfo(version=stamped, commit=_marker_commit(resolved))
+
+
+def _store(cache: dict, key: tuple, value: object, now: float) -> None:
+    """Cache ``value`` for the TTL, first dropping expired entries: a key per commit must not grow without bound."""
+    for stale in [k for k, (expires, _) in cache.items() if expires <= now]:
+        del cache[stale]
+    cache[key] = (now + RELEASE_INFO_CACHE_TTL_SECONDS, value)
 
 
 def get_release_info(root: Path | None = None, *, commit: str | None = None, own_root: bool = False) -> ReleaseInfo:
@@ -147,7 +163,7 @@ def get_release_info(root: Path | None = None, *, commit: str | None = None, own
     if hit and hit[0] > now:
         return hit[1]
     info = _lookup_release(root, commit, own_root)
-    _CACHE[key] = (now + RELEASE_INFO_CACHE_TTL_SECONDS, info)
+    _store(_CACHE, key, info, now)
     return info
 
 
@@ -201,7 +217,7 @@ def _read_ref_notes(version: str, root: Path, commit: str | None = None) -> str 
     if hit and hit[0] > now:
         return hit[1]
     notes = _lookup_ref_notes(version, root, commit)
-    _NOTES_CACHE[key] = (now + RELEASE_INFO_CACHE_TTL_SECONDS, notes)
+    _store(_NOTES_CACHE, key, notes, now)
     return notes
 
 

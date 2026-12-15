@@ -112,3 +112,21 @@ def test_the_release_is_resolved_at_the_given_sha(tmp_path, monkeypatch):
     assert ("rev-parse", "HEAD") not in calls and ("tag", "--points-at", OTHER) in calls
     assert shown[0] == ["show", f"{OTHER}:changelog/v0.2.0.md"]
     assert notes == "notes at the sha"
+
+
+def test_a_release_candidate_outranks_a_beta_on_one_commit():
+    assert max(["1.2.0-beta.2", "1.2.0-rc.1", "1.2.0-alpha.9"], key=release_info._version_order) == "1.2.0-rc.1"
+    assert max(["1.2.0-rc.1", "1.2.0"], key=release_info._version_order) == "1.2.0"
+
+
+@pytest.mark.parametrize("commit", ["HEAD", "ABCDEF0123456789" * 2 + "ABCDEF01", "12ab", "--all"])
+def test_a_commit_that_is_not_a_sha_binds_no_release(tmp_path, commit):
+    assert get_release_info(tmp_path, commit=commit) == release_info.ReleaseInfo(version=None, commit=None)
+
+
+def test_expired_cache_entries_are_dropped_on_write(tmp_path, monkeypatch):
+    release_info._CACHE[("old", "", False)] = (999.0, release_info.ReleaseInfo(version=None, commit=None))
+    unreleased = release_info.ReleaseInfo(version=None, commit=None)
+    monkeypatch.setattr(release_info, "_lookup_release", lambda *args: unreleased)
+    get_release_info(tmp_path)
+    assert ("old", "", False) not in release_info._CACHE
