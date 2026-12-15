@@ -86,6 +86,7 @@ class TestWarmContainerPool:
         # Pool was pre-filled; acquire should not create a new one synchronously
         # (replenish runs as a background task)
         assert client.containers.run.call_count == 0
+        await pool.stop()
 
     async def test_acquire_cold_start_when_pool_empty(self):
         """acquire() falls back to a fresh container when the pool is empty."""
@@ -106,6 +107,7 @@ class TestWarmContainerPool:
             acquired = await pool.acquire()
 
         assert acquired is fresh
+        await pool.stop()
 
     async def test_release_removes_container(self):
         """release() calls remove(force=True) on the container."""
@@ -119,6 +121,7 @@ class TestWarmContainerPool:
         await pool.release(acquired)
 
         container.remove.assert_called_once_with(force=True)
+        await pool.stop()
 
     async def test_release_tolerates_remove_error(self):
         """release() does not raise if remove() fails."""
@@ -134,6 +137,7 @@ class TestWarmContainerPool:
 
         # Should not raise
         await pool.release(acquired)
+        await pool.stop()
 
     async def test_stop_destroys_all_containers(self):
         """stop() removes every container remaining in the pool."""
@@ -177,6 +181,22 @@ class TestWarmContainerPool:
         await pool.acquire()  # drains pool, triggers background replenish
         await eventually(lambda: pool.available == 1)  # the background replenish, not the clock
         assert pool.available == 1  # replenished
+        await pool.stop()
+
+    async def test_stop_leaves_no_pending_replenish_task(self):
+        """stop() awaits the replenish acquire() spawned; none is left pending or tracked (#23232)."""
+        client = MagicMock()
+        client.containers.run.side_effect = [_make_container("c1"), _make_container("c2")]
+        pool = WarmContainerPool(docker_client=client, image="python:3.10-slim", pool_size=1)
+        await pool.start()
+        await pool.acquire()  # spawns the background replenish
+        spawned = set(pool._replenish_tasks)
+        assert spawned
+
+        await pool.stop()
+
+        assert all(t.done() for t in spawned)
+        assert not pool._replenish_tasks
 
     async def test_replenish_noop_when_pool_full(self):
         """_replenish() does not over-create when pool is already full."""
@@ -274,6 +294,7 @@ class TestDockerBackendWithPool:
         assert "hello pooled" in result.stdout
         # exec_run was used, not a fresh containers.run for the task itself
         warm_container.exec_run.assert_called_once()
+        await backend.cleanup()
 
     async def test_pooled_execute_falls_back_when_pool_not_warmed(self, mock_docker):
         """When the pool has no containers for the image, cold-start runs."""
