@@ -29,6 +29,8 @@ DEFAULT_LLM_PROVIDER = LLMProvider.OLLAMA.value
 class ChatGraphSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
 
+    # Ollama keep_alive sent with chat-model requests (#22809); unset = the server default.
+    llm_keep_alive: str | None = Field(default=None, alias="AUTOBOT_LLM_KEEP_ALIVE")
     # Chat-graph planner node (#21023): off by default, no behaviour change.
     chat_planner_enabled: bool = Field(default=False, alias="AUTOBOT_CHAT_PLANNER_ENABLED")
     # Turns shorter than this skip the planner LLM call (up to the planner timeout per turn) (#21023).

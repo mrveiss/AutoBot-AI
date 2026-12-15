@@ -310,6 +310,7 @@ import { useToolApproval, type PendingToolApproval } from '@/composables/useTool
 import MultiModelChat from './MultiModelChat.vue'
 // GH#8990: context window usage indicator
 import { useContextWindow } from '@/composables/chat/useContextWindow'
+import { closeOpenChatIfCompanyTagged } from '@/stores/chatSurfaceSession'
 // GH#9043: context overflow protection — auto-summarize on overflow
 import { useContextOverflowProtection } from '@/composables/chat/useContextOverflowProtection'
 
@@ -1071,16 +1072,15 @@ const initializeChatInterface = async () => {
         // pushed (empty placeholders are skipped).
         const backendIds = new Set<string>((sessions as Array<{ id: string }>).map(s => s.id))
         await controller.pushLocalOnlySessions(backendIds)
-        // #16274: same rule as the Promise.race guard above — this await does
-        // real network I/O, and a component that unmounted while it was in
-        // flight must not write to the store below.
+        // #16274: same rule as the Promise.race guard above — this await does real network I/O;
+        // a component unmounted meanwhile must not write to the store below.
         if (isUnmounted) return
-        // Issue #4352: intentional_empty=true means the backend confirmed 0 sessions
-        // is correct (user deleted all). Pass this through so syncSessionsWithBackend
-        // can bypass the #4328 defensive guard and clear local sessions as intended.
+        // Issue #4352: intentional_empty=true = backend confirmed 0 sessions (user deleted all);
+        // syncSessionsWithBackend then bypasses the #4328 defensive guard and clears local sessions.
         const intentionalEmpty = Boolean(data.chat_sessions.intentional_empty)
         // Backend JSON boundary: raw session objects match ChatSession at runtime
         store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty)
+        closeOpenChatIfCompanyTagged(store, sessions) // #23167: a company chat is not a personal one
       } else if (data.chat_sessions?.error) {
         // Handled below by the fallback loadChatSessions() retry — debug only.
         logger.debug('Chat sessions unavailable from backend:', data.chat_sessions.error)

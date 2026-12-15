@@ -43,15 +43,15 @@ _STUB_MODULE_NAMES = (
     "services.hf_token_validator",
     "services.system_secrets_vault",
     "services.playbook_executor",
+    "services.slm_secret_migration",  # api/secrets.py imports the approved-migration service (#22630)
+    "services.slm_approval_client",  # ...and the approval client's refusal type
     "services.api_key_pepper",  # api/secrets.py imports HMAC_PEPPER_KEY + invalidate_pepper_cache (#16299)
     "autobot_shared",
     "autobot_shared.auth",
     "autobot_shared.auth.permissions",
-    # #22630: the route writes SSO provider secrets through the user-management session and vault.
+    # #22630: the route catches the main backend vault client's error when it removes an earlier copy.
     "user_management",
-    "user_management.database",
     "user_management.services",
-    "user_management.services.sso_secrets",
     "user_management.services.vault_client",
 )
 
