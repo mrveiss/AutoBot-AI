@@ -31,3 +31,30 @@ async def test_every_task_is_cancelled_before_any_is_awaited_and_a_failed_one_is
     assert first.cancelled() and last.cancelled()
     assert "first stopped" in caplog.text and "last stopped" in caplog.text
     assert "Background task failed before shutdown: dead stopped" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_later_tasks_are_cancelled_before_the_first_one_finishes_unwinding() -> None:
+    order: list[str] = []
+    release = asyncio.Event()
+
+    async def _slow_to_stop() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            order.append("first unwinding")
+            await release.wait()  # still unwinding: a per-task cancel would not have reached the second yet
+
+    async def _second() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            order.append("second cancelled")
+            release.set()
+
+    first, second = asyncio.create_task(_slow_to_stop()), asyncio.create_task(_second())
+    await asyncio.sleep(0)
+    # Per-task cancel-then-await would wait on the first forever: bounded, so a regression fails instead of hanging.
+    await asyncio.wait_for(cancel_and_wait((first, "first stopped"), (second, "second stopped")), timeout=5)
+
+    assert order == ["first unwinding", "second cancelled"] and first.done() and second.cancelled()

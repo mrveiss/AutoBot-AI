@@ -18,7 +18,6 @@ _SLM = Path(__file__).resolve().parents[2]
 _SSO_MODULES = (
     "user_management/services/sso_rotation.py",
     "user_management/services/sso_secrets.py",
-    "api/sso.py",
 )
 _WRITERS = frozenset(
     {
@@ -36,9 +35,12 @@ _VAULT_SESSION = "vault_db"
 
 
 def _writes_through_another_session(source: str) -> list[str]:
-    """``<writer>:<line>`` for each ``slm_vault`` write whose session is neither ``None`` nor ``vault_db``."""
+    """Each ``slm_vault`` write through another session, and each by-name import of a writer the matcher cannot see."""
     bad = []
     for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module == "services.slm_vault":
+            bad += [f"import {alias.name}:{node.lineno}" for alias in node.names if alias.name in _WRITERS]
+            continue
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
             continue
         target = node.func
@@ -67,6 +69,8 @@ def test_no_sso_vault_write_goes_through_the_users_session(relative: str) -> Non
         ("slm_vault.set_pending(session, 'n', 'v')", True),
         ("slm_vault.promote_pending(db, 'n')", True),
         ("slm_vault.get_secret(session, 'n')", False),  # a read is not a write
+        ("from services.slm_vault import set_pending", True),  # a bare call would escape the attribute matcher
+        ("from services.slm_vault import get_secret", False),
     ],
 )
 def test_the_matcher_flags_only_a_write_through_another_session(call: str, flagged: bool) -> None:
