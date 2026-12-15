@@ -132,7 +132,8 @@ describe('ChatController', () => {
         addMessage: vi.fn(() => 'user-msg-1'),
         updateMessage: vi.fn(),
         setTyping: vi.fn(),
-        sessions: [],
+        sessions: [{ id: 'session-1' }],
+        currentSession: { id: 'session-1' }, // listed: the send reuses it (#23167)
         currentSessionId: 'session-1',
         activeChatContext: context,
         settings: { autoSave: false, persistHistory: true }
@@ -267,8 +268,8 @@ describe('ChatController', () => {
         addMessage: vi.fn(() => 'user-msg-1'),
         updateMessage: vi.fn(),
         setTyping: vi.fn(),
-        sessions: [],
-        currentSession: null,
+        sessions: [{ id: 'session-1' }],
+        currentSession: { id: 'session-1' }, // listed: the send reuses it, minting none (#23167)
         currentSessionId: 'session-1',
         activeChatContext: {},
         settings: { autoSave: false, persistHistory: true }
