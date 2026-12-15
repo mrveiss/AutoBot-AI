@@ -21,6 +21,7 @@ const m = vi.hoisted(() => ({
   store: {
     currentSessionId: 'sess-1' as string | null,
     unlisted: '', // an open-chat id the list lacks (#23167: a company chat restored on /chat)
+    sessions: [] as { id: string }[], // read by expectDraftAdoption when a send starts with no listed chat
     get currentSession() {
       const id = this.currentSessionId
       return id && id !== this.unlisted ? { id } : undefined
@@ -38,8 +39,13 @@ vi.mock('@/utils/conversationFileUpload', () => ({
   usesCanonicalRoute: (overseer: boolean, ids: readonly string[]) => !overseer || ids.length > 0,
 }))
 
+vi.mock('../useChatKnowledge', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../useChatKnowledge')>()
+  return { ...mod, cancelDraftAdoption: vi.fn(mod.cancelDraftAdoption) }
+})
+
 import { useComposerSend } from '../useComposerSend'
-import { resetChatKnowledgeState, useChatKnowledge } from '../useChatKnowledge'
+import { cancelDraftAdoption, resetChatKnowledgeState, useChatKnowledge } from '../useChatKnowledge'
 
 interface Harness {
   text: Ref<string>
@@ -235,5 +241,15 @@ describe('sendMessage, Overseer route (#690)', () => {
     expect(m.createNewSession).toHaveBeenCalledTimes(1)
     expect(m.addMessage).toHaveBeenCalledWith(expect.objectContaining({ content: 'hello' }), 'sess-new')
     expect(submit).toHaveBeenCalledWith('hello')
+  })
+
+  it('a failed send from an unlisted chat cancels the draft adoption it started (#23167)', async () => {
+    m.store.currentSessionId = m.store.unlisted = 'restored-company-chat'
+    m.createNewSession.mockRejectedValue(new Error('backend down'))
+    vi.mocked(cancelDraftAdoption).mockClear()
+    const h1 = setup(true)
+    await h1.api.sendMessage()
+    expect(cancelDraftAdoption).toHaveBeenCalledTimes(1)
+    expect(h1.text.value).toBe('hello') // the draft comes back
   })
 })

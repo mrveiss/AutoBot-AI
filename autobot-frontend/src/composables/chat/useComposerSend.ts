@@ -101,7 +101,7 @@ export function useComposerSend(deps: ComposerSendDeps) {
       deps.restoreFiles(filesChat, files) // ahead of a file that finished uploading meanwhile
     } finally {
       isSending.value = false
-      if (!store.currentSessionId) cancelDraftAdoption() // no chat was created, failed or not
+      if (!store.currentSession) cancelDraftAdoption() // no chat was created, failed or not
     }
   }
 
