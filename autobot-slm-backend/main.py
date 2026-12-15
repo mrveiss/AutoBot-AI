@@ -362,6 +362,7 @@ async def _ensure_local_node() -> None:
     from sqlalchemy import select
 
     from models.database import Node, NodeRole, NodeStatus
+    from services.vnc_proxy_target import forget_node_origins
 
     _SLM_NODE_ID = settings.slm_node_id  # #9956: env-driven, not hardcoded
     _SLM_ROLES = ["slm-backend", "slm-frontend", "slm-database", "slm-monitoring"]
@@ -391,15 +392,14 @@ async def _ensure_local_node() -> None:
         if existing:
             # Heal stale IP — happens when slm-secrets.env has a wrong IP from
             # a previous install (e.g. wrong interface selected) and was corrected.
-            if existing.ip_address != local_ip:
-                logger.info(
-                    "Updating SLM manager IP: %s -> %s (slm-secrets.env changed)",
-                    existing.ip_address,
-                    local_ip,
-                )
+            ip_changed = existing.ip_address != local_ip
+            if ip_changed:
+                logger.info("Updating SLM manager IP: %s -> %s", existing.ip_address, local_ip)
                 existing.ip_address = local_ip
             await heal_existing_slm_node_roles(session, existing, _SLM_NODE_ID, _SLM_ROLES)
             await session.commit()
+            if ip_changed:
+                forget_node_origins()  # #22144: drop the VNC egress origins cached for the old address
             return
 
         node = Node(
@@ -548,7 +548,7 @@ install_middleware(app, cors_origins=settings.cors_origins)  # the whole stack, 
 #   auth_router     — login, /me, refresh, JWKS consumer; authentication entry points
 #   sso_router      — SSO provider list; accessed before credentials are available
 #   sso_auth_router — OAuth callback; must complete before a token exists
-#   websocket_router — out of scope (#10198); has separate async auth handling
+#   websocket_router — out of scope (#10198); per-handler auth; also carries ws/vnc/{id}, which self-authorizes (#22144)
 #   scim_router     — authenticated per route by _require_scim_bearer (all 11 carry it), not by this gate;
 #       declared here because that is what this list tracks, and it was absent before #14339 added the check below
 #   performance_metrics_router — prometheus scrape surface; a scraper cannot

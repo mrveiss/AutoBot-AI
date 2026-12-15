@@ -15,6 +15,7 @@ from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import LEGACY_PLACEHOLDERS, REDACTED_PLACEHOLDER, redact_nested
+from services.config_merge import merge_into_persisted
 from services.config_service import ConfigService
 from services.config_write_lock import CONFIG_WRITE_LOCK
 
@@ -148,7 +149,10 @@ def _apply_system(entity_id: str, snapshot: Dict[str, Any], before: Dict[str, An
     if entity_id == "backend":
         ConfigService.update_backend_settings(_merged_live(ConfigService.get_backend_settings(), snapshot, before))
     elif entity_id in _FULL_CONFIG_IDS:
-        ConfigService.save_full_config(_merged_live(ConfigService.get_full_config(), snapshot, before))
+        # Base = persisted file overlaid with the live view (#22794): sections get_full_config() omits survive.
+        # merge=False: a deleted key must leave the file, which a merged save would restore from disk
+        base = merge_into_persisted(ConfigService.get_full_config())
+        ConfigService.save_full_config(_merged_live(base, snapshot, before), merge=False)
     else:
         raise UnsupportedRollbackTarget(f"no live config writer for system/{entity_id}")
     ConfigService.clear_cache()

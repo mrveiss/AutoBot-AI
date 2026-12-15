@@ -140,9 +140,6 @@ autobot_backend_host: "{{ infrastructure.hosts.backend if infrastructure is defi
 autobot_backend_port: 8001
 autobot_backend_protocol: http
 
-# noVNC proxy port (used by /tools/novnc/ location)
-novnc_port: 6080
-
 # ==========================================================
 # Grafana Configuration
 # Issue #853: Support both local and external Grafana

@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING, Any, Dict, Mapping
 
 from langchain_core.runnables import RunnableConfig
 
+import chat_workflow.plan_runner as plan_runner
 from autobot_shared.logging_manager import get_logger
-from chat_workflow import plan_runner
 
 if TYPE_CHECKING:
     from chat_workflow.graph import ChatState
