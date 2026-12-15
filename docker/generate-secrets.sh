@@ -124,6 +124,9 @@ ensure_secret SECRET_KEY
 # The canonical envelope secret store is unreachable without this, and every
 # consumer degrades silently, so its absence looked like "no such secret".
 ensure_secret AUTOBOT_SECRETS_ROOT_KEY b64_32
+# #23110: the Company OS secrets master key; same rule, an existing value is never replaced (rotating it makes
+# every stored company secret undecryptable).
+ensure_secret LLC_SECRET_MASTER_KEY b64_32
 # #16275: generated so a deployment need not keep the guessable template
 # default. Hex, because the DB password is interpolated into SLM_DATABASE_URL
 # and must need no URL escaping.

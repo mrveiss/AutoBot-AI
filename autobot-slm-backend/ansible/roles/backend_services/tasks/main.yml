@@ -101,6 +101,11 @@
   ansible.builtin.include_tasks: ../../backend/tasks/read_encryption_key.yml
   tags: ['backend', 'config']
 
+# #23110: backend.env.j2 renders the master key too; this render must read it first.
+- name: "Backend | Read the Company OS secrets master key (#23110)"
+  ansible.builtin.include_tasks: ../../backend/tasks/read_llc_secret_master_key.yml
+  tags: ['backend', 'config']
+
 # #20941: backend.env.j2 renders AUTOBOT_SECRETS_ROOT_KEY unconditionally; without this read it is
 # written empty. Same read (and fail-on-empty) as the backend role.
 - name: "Backend | Read the secrets root key (#14758, #20941)"
