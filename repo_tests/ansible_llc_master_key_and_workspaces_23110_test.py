@@ -160,7 +160,7 @@ def test_the_backend_env_carries_the_key_only_when_there_is_one_and_never_a_defa
     template = _text("roles/backend/templates/backend.env.j2")
     assert (
         "{% if llc_secret_master_key | default('') | length > 0 %}" in template
-        and f"{KEY}={{{{ llc_secret_master_key }}}}" in template
+        and f"{KEY}={{{{ llc_secret_master_key | quote }}}}" in template  # quoted: EnvironmentFile keeps whitespace
     )
     assert 'llc_secret_master_key: ""' in _text("roles/backend/defaults/main.yml")
 
