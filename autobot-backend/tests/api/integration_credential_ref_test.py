@@ -145,6 +145,21 @@ def test_valid_ref_hands_api_key_secret_and_token_to_the_cloud_integration(h):
     assert h.created == [("cloud", CLOUD_JSON)]
 
 
+def test_the_cloud_projection_keeps_only_present_credential_fields(h):
+    """Absent credential fields stay absent (never ``None`` keys); non-credential keys are dropped (#22637)."""
+    h.coordinator.stored = {"api_key": "k", "region": "eu", "ignored": "x"}
+    h.hold(_secret(KIND_CLOUD))
+    assert h.cloud(ref()).status_code == 200
+    assert h.created == [("cloud", {"api_key": "k"})]
+
+
+def test_a_non_string_cloud_credential_field_is_403(h):
+    h.coordinator.stored = {**CLOUD_JSON, "password": 7}
+    h.hold(_secret(KIND_CLOUD))
+    assert h.cloud(ref()).status_code == 403
+    assert h.created == []
+
+
 def test_a_secret_of_another_company_is_403(h):
     h.hold(_secret(), company=OTHER_COMPANY)
     assert h.cicd(ref()).status_code == 403
