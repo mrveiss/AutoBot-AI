@@ -209,7 +209,7 @@ vi.mock('@/composables/useOverseerAgent', () => ({
     progressPercentage: { value: 0 },
     connect: vi.fn(),
     disconnect: vi.fn(),
-    submitQuery: vi.fn(),
+    submitQuery: vi.fn(() => true),
     cancel: vi.fn(),
     getStatus: vi.fn(),
   }),
