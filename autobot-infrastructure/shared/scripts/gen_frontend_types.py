@@ -76,7 +76,14 @@ def _is_optional(annotation: object) -> bool:
     return get_origin(annotation) in _UNION_ORIGINS and type(None) in get_args(annotation)
 
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+# A bare script: the repository root goes on sys.path once, then every path comes from the canonical resolver.
+_BOOTSTRAP_ROOT = Path(__file__).resolve().parents[3]
+if str(_BOOTSTRAP_ROOT) not in sys.path:
+    sys.path.insert(0, str(_BOOTSTRAP_ROOT))
+
+from autobot_shared.paths import project_root  # noqa: E402
+
+REPO_ROOT = project_root()
 OUTPUT_PATH = REPO_ROOT / "autobot-frontend" / "src" / "types" / "_generated" / "workflow.ts"
 # #22750: the constant mirrors are rendered from the checkout this script lives in, fixed at import.
 _CONSTANTS_SCRIPT = Path(__file__).resolve().parent / "gen_frontend_constants.py"

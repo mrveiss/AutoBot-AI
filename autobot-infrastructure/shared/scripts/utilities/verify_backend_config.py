@@ -38,10 +38,11 @@ for _entry in (str(_REPO_ROOT), str(_BACKEND_DIR)):
 
 from autobot_shared.logging_manager import get_logger, setup_logging  # noqa: E402
 from autobot_shared.network_constants import ServiceURLs  # noqa: E402
+from autobot_shared.paths import project_root  # noqa: E402
 
 logger = get_logger(__name__)
 
-REGISTRY_FILE = _BACKEND_DIR / "initialization" / "router_registry" / "feature_routers.py"
+REGISTRY_FILE = project_root() / "autobot-backend" / "initialization" / "router_registry" / "feature_routers.py"
 REGISTRY_CONSTANT = "FEATURE_ROUTER_CONFIGS"
 WORKFLOW_MODULE = "api.workflow"
 EXPECTED_PREFIX = "/workflow"
@@ -173,7 +174,7 @@ def check_registry_entry(results: CheckResults) -> Optional[Tuple[str, str]]:
 def check_router_module(results: CheckResults, module_path: str) -> None:
     """Assert the module the registry names exists on disk."""
     name = "router module"
-    module_file = _BACKEND_DIR.joinpath(*module_path.split(".")).with_suffix(".py")
+    module_file = (project_root() / "autobot-backend").joinpath(*module_path.split(".")).with_suffix(".py")
     if module_file.is_file():
         results.record_pass(name, f"{module_path} resolves to {module_file.name}")
     else:

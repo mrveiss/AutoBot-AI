@@ -185,10 +185,8 @@ ROOTS_ALLOWLIST: dict[str, str] = {
     "migrate_sessions_user_attribution.py::sys.path.insert#1": _BOOT_ROOT,
     "autobot-infrastructure/autobot-backend/scripts/migrations/"
     "migrate_sessions_user_attribution.py::sys.path.insert#2": _BOOT_ROOT,
-    "autobot-infrastructure/autobot-backend/scripts/migrations/"
-    "validate_migration.py::sys.path.insert#1": _BOOT_ROOT,
-    "autobot-infrastructure/autobot-backend/scripts/migrations/"
-    "validate_migration.py::sys.path.insert#2": _BOOT_ROOT,
+    "autobot-infrastructure/autobot-backend/scripts/migrations/" "validate_migration.py::sys.path.insert#1": _BOOT_ROOT,
+    "autobot-infrastructure/autobot-backend/scripts/migrations/" "validate_migration.py::sys.path.insert#2": _BOOT_ROOT,
     "autobot-infrastructure/shared/mcp/servers/prometheus-mcp/server.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/ai-ml/model_reference_validator.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/analysis/analyze_redis_db0.py::_REPO_ROOT": _BOOT_ROOT,
@@ -207,7 +205,7 @@ ROOTS_ALLOWLIST: dict[str, str] = {
     "autobot-infrastructure/shared/scripts/deployment_rollback.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/diagnose_backend.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/export_service_keys.py::_BACKEND_DIR": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/gen_frontend_types.py::REPO_ROOT": _BARE,
+    "autobot-infrastructure/shared/scripts/gen_frontend_types.py::_BOOTSTRAP_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/generate-env-files.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/generate_service_keys.py::PROJECT_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/hooks/function_length_checker.py::sys.path.insert#1": _BOOT_ROOT,

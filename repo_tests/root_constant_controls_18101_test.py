@@ -9,8 +9,15 @@ Moved out of ``root_constant_single_source_18101_test.py`` so that file stays un
 
 from __future__ import annotations
 
+import ast
+
 import pytest
+from repo_tests import root_constant_allowlist_18101 as allow
+from repo_tests._paths import repo_root
+from repo_tests.root_constant_allowlist_18101 import ROOTS_ALLOWLIST, WIDENED_ALLOWLIST
 from repo_tests.root_constant_single_source_18101_test import root_constants
+
+from tools.lint import _parse_cache as parse_cache
 
 
 @pytest.mark.parametrize(
@@ -51,3 +58,140 @@ from repo_tests.root_constant_single_source_18101_test import root_constants
 )
 def test_the_detector_has_flagged_and_unflagged_controls(label: str, source: str, expected: list[str]) -> None:
     assert root_constants(source) == expected, label
+
+
+# --- A bootstrap constant is only ever read to put a directory on sys.path (#18101 part B) -----------------------
+#
+# A ledgered `_BOOT_*` constant exists because the script cannot import `autobot_shared` yet. Once it can, every
+# other path is `project_root()`. So the constant may be read in exactly two ways: (a) a `sys.path` mutation (insert,
+# append, `+=`, slice or whole assignment, an `if ... not in sys.path` test, or the iterable of a `for` whose body
+# only mutates `sys.path`), or (b) deriving another name that is itself read only that way.
+
+_BOOT_TAGS = ("_BOOT_ROOT", "_BOOT_SIBLING", "_BOOT_ORDER")
+
+
+def _dotted(node: ast.AST) -> str:
+    if isinstance(node, ast.Attribute):
+        return f"{_dotted(node.value)}.{node.attr}"
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def _is_path_test(test: ast.expr) -> bool:
+    return isinstance(test, ast.Compare) and any(
+        isinstance(op, (ast.In, ast.NotIn)) and _dotted(c) == "sys.path" for op, c in zip(test.ops, test.comparators)
+    )
+
+
+def _mutates_path_only(body: list[ast.stmt]) -> bool:
+    for stmt in body:
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+            ok = _dotted(stmt.value.func).startswith("sys.path.")
+        elif isinstance(stmt, ast.If):
+            ok = _is_path_test(stmt.test) and _mutates_path_only(stmt.body) and _mutates_path_only(stmt.orelse)
+        else:
+            ok = _writes_path(stmt)
+        if not ok:
+            return False
+    return True
+
+
+def _writes_path(stmt: ast.stmt) -> bool:
+    targets = [stmt.target] if isinstance(stmt, ast.AugAssign) else getattr(stmt, "targets", [])
+    return bool(targets) and all(_dotted(t.value if isinstance(t, ast.Subscript) else t) == "sys.path" for t in targets)
+
+
+def _allowed_read(chain: list[ast.AST], child_of: dict[int, ast.AST]) -> bool:
+    """True when this read sits inside a `sys.path` mutation or test, or a `for` that only mutates it."""
+    for node in chain:
+        if isinstance(node, ast.Call) and _dotted(node.func).startswith("sys.path."):
+            return True
+        if isinstance(node, ast.Compare) and _is_path_test(node):
+            return True
+        if isinstance(node, (ast.AugAssign, ast.Assign)) and _writes_path(node):
+            return True
+        if isinstance(node, ast.For) and _mutates_path_only(node.body):
+            return True
+    return False
+
+
+def bootstrap_misreads(source: str, name: str) -> list[int]:
+    """Line numbers where *name* (or a name derived from it) is read for anything but a `sys.path` mutation."""
+    tree = parse_cache.parse(source)
+    parent = {id(c): p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
+    tainted = {name}
+    grew = True
+    while grew:  # (b): `x = f(tainted)` makes x tainted; x is then judged by the same rule
+        grew = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
+                reads = {n.id for n in ast.walk(node.value) if isinstance(n, ast.Name)}
+                new = {t.id for t in node.targets} - tainted
+                if reads & tainted and new:
+                    tainted |= new
+                    grew = True
+    bad = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in tainted and isinstance(node.ctx, ast.Load):
+            chain, cur = [], node
+            while id(cur) in parent:
+                cur = parent[id(cur)]
+                chain.append(cur)
+            derivation = next((c for c in chain if isinstance(c, ast.Assign)), None)
+            if derivation is not None and all(isinstance(t, ast.Name) for t in derivation.targets):
+                if not _writes_path(derivation):
+                    continue
+            if not _allowed_read(chain, parent):
+                bad.append(node.lineno)
+    return sorted(set(bad))
+
+
+def _tagged_constants() -> list[tuple[str, str]]:
+    ledgers = {**WIDENED_ALLOWLIST, **ROOTS_ALLOWLIST}
+    tags = {globals_tag: getattr(allow, globals_tag) for globals_tag in _BOOT_TAGS}
+    out = []
+    for key, reason in ledgers.items():
+        rel, _, name = key.partition("::")
+        if "#" not in name and reason in tags.values():
+            out.append((rel, name))
+    return sorted(out)
+
+
+def test_the_tagged_bootstrap_constants_are_only_read_to_mutate_sys_path() -> None:
+    assert _tagged_constants(), "the guard found no tagged constant to check; it would pass vacuously"
+    misread = {}
+    for rel, name in _tagged_constants():
+        lines = bootstrap_misreads((repo_root() / rel).read_text(encoding="utf-8"), name)
+        if lines:
+            misread[f"{rel}::{name}"] = lines
+    assert not misread, (
+        f"#18101: a bootstrap constant is read for something other than a sys.path mutation (file::name -> lines): "
+        f"{misread}. Once autobot_shared is importable, use `project_root()` for the path."
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "source", "expected"),
+    [
+        (
+            "bad: the constant is used for a file path",
+            "R = Path(__file__).parents[2]\nsys.path.insert(0, str(R))\nF = R / 'x'\nopen(F)\n",
+            [4],
+        ),
+        ("bad: read inside a function", "R = 1\ndef f():\n    return open(R)\n", [3]),
+        ("good: insert only", "R = 1\nsys.path.insert(0, str(R))\n", []),
+        ("good: derived for the insert", "R = 1\nB = R / 'b'\nsys.path.insert(0, str(B))\n", []),
+        ("bad: derived, then used as a path", "R = 1\nB = R / 'b'\nF = B / 'c'\nopen(F)\n", [4]),
+        ("good: guarded insert", "R = 1\nif str(R) not in sys.path:\n    sys.path.insert(0, str(R))\n", []),
+        (
+            "good: for over the roots, body only mutates sys.path",
+            "R = 1\nfor r in (R / 'b', R):\n    if str(r) not in sys.path:\n        sys.path.insert(0, str(r))\n",
+            [],
+        ),
+        ("bad: for whose body does more", "R = 1\nfor r in (R,):\n    sys.path.insert(0, str(r))\n    use(r)\n", [2]),
+        ("good: += and slice assignment", "R = 1\nsys.path += [str(R)]\nsys.path[:0] = [str(R)]\n", []),
+    ],
+)
+def test_the_bootstrap_read_detector_has_known_bad_and_known_good_controls(
+    label: str, source: str, expected: list[int]
+) -> None:
+    assert bootstrap_misreads(source, "R") == expected, label
