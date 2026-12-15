@@ -17,6 +17,7 @@ failure carries its exception class name only.
 from fastapi import Request
 
 from auth_middleware import get_auth_middleware
+from auth_revocation import resolve_human_user_via
 from autobot_shared.logging_manager import get_logger
 from middleware.proxy_utils import get_client_ip
 from security.secrets_store_reader import secret_log_ref
@@ -44,10 +45,14 @@ SECRET_OPERATIONS = {
 }
 
 
-def _actor(request: Request) -> str | None:
-    """The authenticated user id, or ``None`` when it cannot be resolved."""
+async def _actor(request: Request) -> str | None:
+    """The authenticated user id through the revocation gate, or ``None`` when it cannot be resolved (#23098).
+
+    A token the gate refuses (revoked, a device token, an epoch store that cannot answer) is no actor: the record
+    is unattributed, never named after it.
+    """
     try:
-        user = get_auth_middleware().get_user_from_request(request)
+        user = await resolve_human_user_via(get_auth_middleware(), request)
     except Exception as exc:  # noqa: BLE001 -- an actor lookup must not fail the operation
         logger.warning("[Secrets Audit] actor lookup failed: %s", type(exc).__name__)
         return None
@@ -84,9 +89,9 @@ def _pending(request: Request) -> dict[str, AuditEvent]:
     return pending
 
 
-def _user_id(request: Request, actor: str | None) -> str | None:
+async def _user_id(request: Request, actor: str | None) -> str | None:
     """The caller's resolved id, else the one remembered for this request, else a session lookup."""
-    return actor or getattr(request.state, "audit_actor", None) or _actor(request)
+    return actor or getattr(request.state, "audit_actor", None) or await _actor(request)
 
 
 async def _secret_event(
@@ -104,7 +109,7 @@ async def _secret_event(
     return (await get_audit_logger()).event(
         SECRET_OPERATIONS[operation],
         result,
-        user_id=_user_id(request, actor),
+        user_id=await _user_id(request, actor),
         ip_address=get_client_ip(request) or "unknown",
         resource=secret_log_ref(secret_id) if secret_id else None,
         details=details,
@@ -150,7 +155,7 @@ async def _record_plain(
         recorded = await audit_log(
             SECRET_OPERATIONS[operation],
             result,
-            user_id=_user_id(request, actor),
+            user_id=await _user_id(request, actor),
             ip_address=get_client_ip(request) or "unknown",
             resource=secret_log_ref(secret_id) if secret_id else None,
             details=details,

@@ -52,6 +52,29 @@ export interface UseApiResourceOptions {
   abortPrior?: boolean
 }
 
+/**
+ * Typed outcome of one `refresh()` call (#11802). `refresh()` never rejects, so
+ * callers that ignore the result are unaffected; callers that must tell a
+ * completed fetch from a failed or abandoned one inspect it.
+ *
+ *   - `{ ok: true }`                          fetch completed and was committed
+ *                                             (including a result with zero items)
+ *   - `{ ok: false, aborted: true, error: null }`  aborted, superseded or disposed;
+ *                                             not a failure and not a result
+ *   - `{ ok: false, aborted: false, error }`  real failure (also in `error.value`)
+ */
+export type ApiResourceOutcome =
+  | { ok: true }
+  | { ok: false; aborted: true; error: null }
+  | { ok: false; aborted: false; error: Error }
+
+const OUTCOME_OK: ApiResourceOutcome = { ok: true }
+const OUTCOME_ABORTED: ApiResourceOutcome = {
+  ok: false,
+  aborted: true,
+  error: null,
+}
+
 export interface UseApiResourceReturn<T> {
   /** The latest successful result, or `null` before the first success. */
   data: Ref<T | null>
@@ -59,8 +82,11 @@ export interface UseApiResourceReturn<T> {
   error: Ref<Error | null>
   /** True while a `refresh()` call is in flight. */
   isLoading: Ref<boolean>
-  /** Invoke the fetcher. Resolves after state has been updated. */
-  refresh: () => Promise<void>
+  /**
+   * Invoke the fetcher. Resolves (never rejects) after state has been updated,
+   * with an `ApiResourceOutcome` describing how the call ended (#11802).
+   */
+  refresh: () => Promise<ApiResourceOutcome>
   /**
    * Abort the current in-flight request (if any) and immediately clear
    * `isLoading`. Safe to call when no request is in flight. Advances the
@@ -105,7 +131,7 @@ export function useApiResource<T>(
   // Tracks the AbortController for the current in-flight request.
   let currentController: AbortController | null = null
 
-  const refresh = async (): Promise<void> => {
+  const refresh = async (): Promise<ApiResourceOutcome> => {
     // Abort the previous in-flight request before starting a new one.
     if (abortPrior && currentController !== null) {
       currentController.abort()
@@ -134,15 +160,20 @@ export function useApiResource<T>(
             )
           : await (fetcher as () => Promise<T>)()
 
-      if (disposed || callId !== latestCallId) return
+      if (disposed || callId !== latestCallId) return OUTCOME_ABORTED
       data.value = result
+      return OUTCOME_OK
     } catch (e) {
       // AbortError means this call was superseded — not a real failure.
       // Guard by name only: DOMException is not an Error subclass in jsdom,
       // and some fetch polyfills throw plain Error objects with name='AbortError'.
-      if (e != null && (e as { name?: unknown }).name === 'AbortError') return
-      if (disposed || callId !== latestCallId) return
-      error.value = e instanceof Error ? e : new Error(String(e))
+      if (e != null && (e as { name?: unknown }).name === 'AbortError') {
+        return OUTCOME_ABORTED
+      }
+      if (disposed || callId !== latestCallId) return OUTCOME_ABORTED
+      const failure = e instanceof Error ? e : new Error(String(e))
+      error.value = failure
+      return { ok: false, aborted: false, error: failure }
     } finally {
       // Only clear the loading state for the call that is still current.
       if (!disposed && callId === latestCallId) {

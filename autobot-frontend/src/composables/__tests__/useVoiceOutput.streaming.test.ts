@@ -31,7 +31,7 @@ vi.mock('@autobot/ui', async (importOriginal) => ({
 vi.mock('@/composables/useVoiceProfiles', () => ({
   useVoiceProfiles: () => ({
     voices: ref([{ id: 'v1' }]),
-    fetchVoices: vi.fn(),
+    fetchVoices: vi.fn().mockResolvedValue({ ok: true }),
     effectiveVoiceId: ref('v1'),
   }),
 }))
