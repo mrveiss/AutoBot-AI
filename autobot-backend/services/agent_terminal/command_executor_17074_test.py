@@ -15,16 +15,38 @@ prompt, and a line typed ahead waits until the running command returns.
 
 import asyncio
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 
 import services.simple_pty as simple_pty_module
 from services.agent_terminal import command_executor as executor_module
+from services.agent_terminal import session_workspace
 from services.agent_terminal.command_executor import TIMED_OUT_RETURN_CODE, TRUNCATED_NOTE, CommandExecutor
 from services.agent_terminal.models import AgentTerminalSession
 from services.agent_terminal.service import AgentTerminalService
+from services.agent_terminal.session_workspace import WorkspaceUnavailable
 from services.command_approval_manager import AgentRole
-from tests.helpers._fake_pty_shell import FakeManager, FakeShell
+from tests.helpers._fake_pty_shell import WORKSPACE, FakeManager, FakeShell, bounded
+
+
+class _CurrentManager:
+    """Whatever manager the test has installed as ``simple_pty_manager`` NOW, read per call."""
+
+    def __getattr__(self, name):
+        return getattr(simple_pty_module.simple_pty_manager, name)
+
+
+@pytest.fixture(autouse=True)
+def _session_in_its_workspace(monkeypatch):
+    """These tests are about the executor, not workspaces: the session resolves to the fake shell's workspace.
+
+    Workspace resolution has its own tests (#23105: session_workspace_23105_test). A session with neither a chat nor
+    an authenticated user is refused there on purpose, and production never builds one: every session comes from a
+    chat (conversation id) or an authenticated request (principal id).
+    """
+    monkeypatch.setattr(executor_module, "session_workspace_dir", AsyncMock(return_value=WORKSPACE))
+    monkeypatch.setattr(session_workspace, "simple_pty_manager", _CurrentManager())
 
 
 @pytest.fixture
@@ -200,8 +222,8 @@ async def test_two_commands_in_one_session_never_overlap(monkeypatch):
     assert executor._exec_lock(session.session_id).locked()
 
     _release(shell, "sleep 5")
-    assert (await first)["status"] == "success"
-    assert (await second)["status"] == "success"
+    assert (await bounded(first))["status"] == "success"
+    assert (await bounded(second))["status"] == "success"
     assert not executor._exec_lock(session.session_id).locked()
 
 
@@ -229,7 +251,7 @@ async def test_the_handle_names_the_running_command_and_cancel_stops_it_not_the_
     # the waiter's command is held, so it is still the running one here; the test decides when it ends
     assert session.has_running_task() and session.running_command_task is not handle
     _release(shell, "echo next")
-    assert (await asyncio.wait_for(waiter, 5))["status"] == "success"
+    assert (await bounded(waiter))["status"] == "success"
     assert not session.has_running_task()
     holder.cancel()
 
@@ -244,14 +266,14 @@ async def test_a_command_that_cannot_get_the_lock_in_time_reports_session_busy(m
 
     holder = asyncio.ensure_future(executor.execute_in_pty(session, "sleep 999", timeout=30.0))
     await _until(lambda: _typed(shell, "sleep 999"))
-    result = await executor.execute_in_pty(session, "echo late")
+    result = await bounded(executor.execute_in_pty(session, "echo late"))
 
     assert result["status"] == "error" and "session busy" in result["stderr"]
     assert not _typed(shell, "echo late")
     assert executor._exec_lock(session.session_id).locked(), "the holder still holds it"
     holder.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await holder
+        await bounded(holder)
     assert not executor._exec_lock(session.session_id).locked()
 
 
@@ -269,7 +291,7 @@ async def test_different_sessions_do_not_block_each_other(monkeypatch):
 
     hung = asyncio.ensure_future(executor.execute_in_pty(_session("s-slow", "pty-slow"), "sleep 999", timeout=30.0))
     await _until(lambda: _typed(slow_shell, "sleep 999"))
-    result = await asyncio.wait_for(executor.execute_in_pty(_session("s-fast", "pty-fast"), "echo x"), 5)
+    result = await bounded(executor.execute_in_pty(_session("s-fast", "pty-fast"), "echo x"))
 
     assert result["status"] == "success"
     hung.cancel()
@@ -339,8 +361,8 @@ async def test_a_command_waiting_when_its_session_closes_does_not_run(monkeypatc
 
     assert await service.close_session("s-1") is True
     with pytest.raises(asyncio.CancelledError):
-        await holder
-    result = await asyncio.wait_for(waiter, 5)
+        await bounded(holder)
+    result = await bounded(waiter)
 
     assert result["status"] == "error" and "session closed" in result["stderr"]
     assert not _typed(shell, "echo late")
@@ -414,3 +436,20 @@ async def test_a_multi_line_stdin_detached_command_is_sliced_by_its_wrapped_echo
     assert echo_lengths == [command.count("\n") + 2] == [4]
     assert result["stdout"] == "first\nsecond"
     assert result["stdin_detached"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_refused_command_returns_an_error_promptly_and_types_nothing(monkeypatch):
+    """A session with no workspace is refused fail-closed, and the caller gets that answer, never a wait (#22605)."""
+    shell = FakeShell(results={"ls": ("a.txt", 0)})
+    monkeypatch.setattr(simple_pty_module, "simple_pty_manager", FakeManager(shell))
+    refusal = WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
+    monkeypatch.setattr(executor_module, "session_workspace_dir", AsyncMock(side_effect=refusal))
+    session = AgentTerminalSession(
+        session_id="s-1", agent_id="agent-1", agent_role=AgentRole.CHAT_AGENT, pty_session_id="pty-1"
+    )
+
+    result = await bounded(CommandExecutor().execute_in_pty(session, "ls", timeout=30.0))
+
+    assert result["status"] == "error" and "no workspace" in result["stderr"]
+    assert not shell.writes, "a refused command must not reach the shell"

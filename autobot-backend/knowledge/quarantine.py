@@ -29,7 +29,11 @@ read the quarantine collection.
 
 The same filter carries the store-side half of the serving predicate
 (#18820): ``knowledge.serving.SERVING_TRUST_WHERE`` is AND-ed in, so every
-call site that already excludes quarantined facts also excludes rejected ones.
+call site that already excludes quarantined facts also excludes rejected ones, and
+``SUPERSEDED_WHERE`` likewise withholds facts whose removal awaits approval (#22384).
+Opt-out asymmetry for superseded facts: ``get_all_facts(include_quarantined=True)`` and
+backup/export still see them; ``KB.search(include_quarantined=True)`` does not (only
+``include_unservable=True`` does).
 ``KB.search`` applies ``knowledge.serving.is_servable`` to every result whatever the
 ``where`` (a reader that must see withheld facts passes ``include_unservable=True``).
 """
@@ -44,6 +48,7 @@ from autobot_shared.ssot_config import config
 from knowledge.fact_redis_codec import _decode_redis_hash
 from knowledge.serving import (
     SERVING_TRUST_WHERE,
+    SUPERSEDED_WHERE,
     _fact_field,
     is_servable,
     is_servable_unquarantined,
@@ -73,7 +78,7 @@ EXPORT_AUDIT_ACTOR = "system:export"
 # to import and share; no per-call construction needed.
 _NOT_QUARANTINED_WHERE: dict = {"collection": {"$ne": config.research_quarantine_collection}}
 
-RESEARCH_QUARANTINE_FILTER: dict = {"$and": [_NOT_QUARANTINED_WHERE, SERVING_TRUST_WHERE]}
+RESEARCH_QUARANTINE_FILTER: dict = {"$and": [_NOT_QUARANTINED_WHERE, SERVING_TRUST_WHERE, SUPERSEDED_WHERE]}
 
 
 def without_quarantine(caller_where: dict | None = None) -> dict:

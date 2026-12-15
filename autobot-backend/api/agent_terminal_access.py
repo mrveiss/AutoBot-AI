@@ -129,7 +129,9 @@ async def create_session_for_caller(service: AgentTerminalService, user: Mapping
     refusal answers the same 404 as a missing session.
     """
     try:
-        return await service.create_session(owner=user.get("username"), tenant_id=user.get("org_id"), **fields)
+        return await service.create_session(
+            owner=user.get("username"), tenant_id=user.get("org_id"), principal_id=user.get("user_id"), **fields
+        )
     except ConversationNotOwnedError:
         raise HTTPException(status_code=404, detail=ERR_SESSION_NOT_FOUND) from None
 
