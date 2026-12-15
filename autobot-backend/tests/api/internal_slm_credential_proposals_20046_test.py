@@ -25,6 +25,7 @@ from autobot_shared import node_proxy
 from autobot_shared.slm_credential_actions import (
     PROPOSAL_PATH,
     SLM_SECRET_MIGRATE,
+    SLM_SECRET_REMOTE_COPY_REMOVE,
     SSH_PASSWORD_DELETE,
     batch_id,
     claim_path,
@@ -167,3 +168,27 @@ def test_a_claim_for_another_key_set_is_refused_before_the_gate(world) -> None:
     other = {**_MIGRATION, "keys": [*_KEYS, "extra_key"]}
     assert world.client.post(CLAIM, json=other, headers=KEY_HEADERS).status_code == 422
     world.claim.assert_not_awaited()
+
+
+_REMOTE_COPY = {"action": SLM_SECRET_REMOTE_COPY_REMOVE.name, "node_id": batch_id(["hf_token"]), "keys": ["hf_token"]}
+
+
+def test_the_slm_files_a_remote_copy_removal_proposal_naming_the_deleted_key(world) -> None:
+    """#23199 option B: the deleted key's NAME travels in ``keys``; the approval asks a human, it deletes nothing."""
+    response = world.client.post(PROPOSE, json=_REMOTE_COPY, headers=KEY_HEADERS)
+
+    assert response.status_code == 201 and response.json()["created"] is True
+    created = world.service.create_approval.await_args.kwargs
+    assert created["context"] == {
+        "action": SLM_SECRET_REMOTE_COPY_REMOVE.name,
+        "node_id": batch_id(["hf_token"]),
+        "credential_kind": "slm_secret_remote_copy",
+        "keys": ["hf_token"],
+    }
+    assert "hf_token" in created["description"] and "nothing is deleted" in created["description"]
+
+
+def test_a_remote_copy_removal_proposal_without_its_keys_is_refused(world) -> None:
+    body = {"action": SLM_SECRET_REMOTE_COPY_REMOVE.name, "node_id": batch_id(["hf_token"])}
+    assert world.client.post(PROPOSE, json=body, headers=KEY_HEADERS).status_code == 422
+    world.service.create_approval.assert_not_awaited()

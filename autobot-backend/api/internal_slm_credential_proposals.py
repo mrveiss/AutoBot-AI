@@ -41,7 +41,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.slm_credential_actions import (
     ACTIONS,
     INTERNAL_KEY_REALIGN,
-    SLM_SECRET_MIGRATE,
+    KEYED_ACTIONS,
     SPLIT_DEPLOYMENT_MESSAGE,
     SSH_PASSWORD_DELETE,
     SlmApprovalAction,
@@ -65,6 +65,7 @@ from services.slm_credential_texts import (
     record_realign_step,
 )
 from services.slm_internal_key_realign_action import register_internal_key_realign_action
+from services.slm_remote_copy_action import register_remote_copy_remove_action
 from services.slm_secret_migrate_action import register_secret_migrate_action
 from services.slm_ssh_password_action import register_ssh_password_action
 
@@ -84,6 +85,7 @@ router = APIRouter(prefix="/internal/slm", dependencies=[Depends(require_interna
 register_ssh_password_action()
 register_internal_key_realign_action()
 register_secret_migrate_action()
+register_remote_copy_remove_action()
 
 
 async def _open_approval(service: ApprovalGateService, action: SlmApprovalAction, node_id: str) -> Approval | None:
@@ -140,12 +142,12 @@ async def _create_proposal(
 
 
 def _migration_keys(action: SlmApprovalAction, body: CredentialProposal) -> list[str] | None:
-    """The key NAMES a proposal carries: only a migration's; any other action ignores caller-sent names."""
-    return sorted(set(body.keys)) if action is SLM_SECRET_MIGRATE and body.keys else None
+    """The key NAMES a proposal carries: only a keyed action's; any other action ignores caller-sent names."""
+    return sorted(set(body.keys)) if action.name in KEYED_ACTIONS and body.keys else None
 
 
 def _proposal_context(action: SlmApprovalAction, body: CredentialProposal) -> dict:
-    """The approval's context; a migration also carries the key NAMES it covers (never values)."""
+    """The approval's context; a keyed action also carries the key NAMES it covers (never values)."""
     context = {"action": action.name, "node_id": body.node_id, "credential_kind": action.credential_kind}
     keys = _migration_keys(action, body)
     if keys:

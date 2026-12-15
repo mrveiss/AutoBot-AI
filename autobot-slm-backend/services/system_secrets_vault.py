@@ -46,6 +46,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.slm_credential_actions import SLM_SECRET_REMOTE_COPY_REMOVE
 from services import slm_vault
 from user_management.services import vault_client
 from user_management.services.sso_secret_names import SSO_SECRET_TYPE
@@ -213,9 +214,9 @@ async def delete_vault_copy(key: str) -> bool:
     return False
 
 
-#: The approval action that asks a person to remove a possible main-vault copy of a deleted secret (#23199).
-#: Key NAMES only, never a value. The backend must register it (``autobot_shared.slm_credential_actions``).
-REMOTE_COPY_REMOVE_ACTION = "slm_secret_remote_copy_remove"
+#: The approval action that asks a person to acknowledge a possible main-vault copy of a deleted secret (#23199).
+#: Key NAMES only, never a value; both services read it from ``autobot_shared.slm_credential_actions``.
+REMOTE_COPY_REMOVE_ACTION = SLM_SECRET_REMOTE_COPY_REMOVE.name
 
 
 async def propose_remote_copy_removal(key: str) -> dict:
