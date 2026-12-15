@@ -38,9 +38,12 @@ from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOTS = (
+    ".github",
     "autobot-backend",
+    "autobot-infrastructure",
     "autobot-slm-backend",
     "autobot_shared",
+    "debug",
     "pipeline-scripts",
     "repo_tests",
     "scripts",
@@ -533,6 +536,15 @@ _CONVERTED = {
     "autobot-slm-backend/services/service_orchestrator.py": lambda f: f.resolve().parents[2],
     "autobot-slm-backend/tests/_bi_dashboard_loader.py": lambda f: f.resolve().parents[2],
     "autobot-slm-backend/tests/api/_real_auth_import.py": lambda f: f.resolve().parents[3],
+    "autobot-infrastructure/shared/scripts/claude_md_reindex_cli.py": lambda f: f.resolve().parents[3],
+    "autobot-infrastructure/shared/scripts/populate_knowledge_base.py": lambda f: f.resolve().parents[3],
+    "autobot-infrastructure/shared/scripts/phase_validation_system.py": lambda f: f.resolve().parents[3],
+    "autobot-infrastructure/shared/scripts/generate_service_keys.py": lambda f: f.resolve().parents[3],
+    "autobot-infrastructure/shared/scripts/security/mtls-migrate.py": lambda f: f.resolve().parents[4],
+    "autobot-infrastructure/shared/scripts/monitoring/monitoring_backends.py": lambda f: f.resolve().parents[4],
+    "autobot-infrastructure/shared/scripts/utilities/validate_chat_knowledge.py": lambda f: f.resolve().parents[4],
+    "autobot-infrastructure/shared/scripts/utilities/verify_ssh_manager.py": lambda f: f.resolve().parents[4],
+    "debug/capture_output.py": lambda f: f.resolve().parent.parent,
 }
 
 

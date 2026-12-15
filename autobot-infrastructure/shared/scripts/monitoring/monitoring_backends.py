@@ -19,11 +19,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-# `project_root` is also the DATA root for the performance backend's logs/ and reports/ (#15643).
-project_root = Path(__file__).resolve().parents[4]
-backend_root = Path(__file__).resolve().parents[4] / "autobot-backend"
+# The repository root is the import root for `autobot_shared`; the canonical `project_root()` is also the
+# DATA root for the performance backend's logs/ and reports/ (#15643).
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+backend_root = _REPO_ROOT / "autobot-backend"
 sys.path.insert(0, str(backend_root))
-sys.path.insert(0, str(project_root))
+sys.path.insert(0, str(_REPO_ROOT))
+
+from autobot_shared.paths import project_root  # noqa: E402
 
 BACKEND_PERFORMANCE = "performance"
 BACKEND_HARDWARE = "hardware"
@@ -69,8 +72,8 @@ def _performance_backend() -> MonitoringBackend:
         collect=collect_metrics,
         dashboard=get_performance_dashboard,
         add_alert_callback=add_alert_callback,
-        log_file=project_root / "logs" / "monitoring" / "monitoring.log",
-        report_dir=project_root / "reports" / "performance",
+        log_file=project_root() / "logs" / "monitoring" / "monitoring.log",
+        report_dir=project_root() / "reports" / "performance",
         report_prefix="performance_benchmark",
         task_prefix="monitor",
     )

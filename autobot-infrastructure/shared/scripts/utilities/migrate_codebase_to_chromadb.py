@@ -18,10 +18,6 @@ from pathlib import Path
 
 import chromadb
 
-# Add project root to path
-project_root = Path(__file__).parent.parent.parent
-
-
 # Runs from any directory with no PYTHONPATH: put the repository root on the path for
 # `autobot_shared` (#18289).
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -37,6 +33,7 @@ if str(_BACKEND_ROOT) not in sys.path:
     sys.path.append(str(_BACKEND_ROOT))
 
 from api.source_scope import require_source_id  # noqa: E402
+from autobot_shared.paths import project_root  # noqa: E402
 from autobot_shared.redis_client import require_redis_client  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -81,7 +78,7 @@ class CodebaseChromaDBMigration:
     def connect_chromadb(self):
         """Connect to ChromaDB and create/get autobot_code collection"""
         try:
-            chroma_path = project_root / "data" / "chromadb"
+            chroma_path = project_root() / "autobot-infrastructure" / "shared" / "data" / "chromadb"
             chroma_path.mkdir(parents=True, exist_ok=True)
 
             self.chroma_client = chromadb.PersistentClient(path=str(chroma_path))

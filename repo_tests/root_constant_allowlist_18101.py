@@ -164,3 +164,112 @@ WIDENED_ALLOWLIST: dict[str, str] = {
 
 #: Frozen size of `WIDENED_ALLOWLIST`, exactly. Lower it when an entry goes; never raise it.
 WIDENED_CEILING = 40
+
+#: The third table: what the same detectors found once `.github/`, `autobot-infrastructure/` and `debug/` joined
+#: their `_ROOTS` (#18101 part B). Every entry is a bare script that must place a root before `autobot_shared`
+#: can be imported (the reasons above say which kind); a script that could import first was converted instead.
+#: It is its own table so that `WIDENED_ALLOWLIST` keeps its frozen size and base-compare; this one is frozen
+#: at `ROOTS_CEILING`, exactly its size, and the same shrink-only rule applies from here on.
+ROOTS_ALLOWLIST: dict[str, str] = {
+    ".github/actions/upsert-pr-comment/upsert_pr_comment.py::sys.path.insert#1": _BOOT_SIBLING,
+    "autobot-infrastructure/autobot-backend/scripts/migrations/"
+    "backfill_activity_user_ids.py::sys.path.insert#1": _BOOT_ROOT,
+    "autobot-infrastructure/autobot-backend/scripts/migrations/"
+    "backfill_activity_user_ids.py::sys.path.insert#2": _BOOT_ROOT,
+    "autobot-infrastructure/autobot-backend/scripts/migrations/"
+    "cleanup_orphaned_sessions.py::sys.path.insert#1": _BOOT_ROOT,
+    "autobot-infrastructure/autobot-backend/scripts/migrations/"
+    "cleanup_orphaned_sessions.py::sys.path.insert#2": _BOOT_ROOT,
+    "autobot-infrastructure/autobot-backend/scripts/migrations/migrate_secrets_ownership.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/autobot-backend/scripts/migrations/"
+    "migrate_sessions_user_attribution.py::sys.path.insert#1": _BOOT_ROOT,
+    "autobot-infrastructure/autobot-backend/scripts/migrations/"
+    "migrate_sessions_user_attribution.py::sys.path.insert#2": _BOOT_ROOT,
+    "autobot-infrastructure/autobot-backend/scripts/migrations/"
+    "validate_migration.py::sys.path.insert#1": _BOOT_ROOT,
+    "autobot-infrastructure/autobot-backend/scripts/migrations/"
+    "validate_migration.py::sys.path.insert#2": _BOOT_ROOT,
+    "autobot-infrastructure/shared/mcp/servers/prometheus-mcp/server.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/ai-ml/model_reference_validator.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/analysis/analyze_redis_db0.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/analysis/check_all_redis_dbs.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/analysis/check_redis_db.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/analysis/debug_circuit_breaker.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/analysis/demo_secure_web_research.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/analysis/main.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/analysis/npu_performance_measurement.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/apply_memory_optimizations.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/automated_testing_procedure.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/debug/frontend_analysis_lib.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/demo/demo_codebase_indexing.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/deployment_registry.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/deployment_rollback.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/diagnose_backend.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/export_service_keys.py::_BACKEND_DIR": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/gen_frontend_types.py::REPO_ROOT": _BARE,
+    "autobot-infrastructure/shared/scripts/generate-env-files.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/generate_service_keys.py::PROJECT_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/hooks/function_length_checker.py::sys.path.insert#1": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/identity_config_utility.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/kb_dimension_utility.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/kb_wipe_cli.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/logging/log_forwarder.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/migrate_redis_databases.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/migrations/migrate_category_indexes.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/migrations/migrate_config_users.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/migrations/migrate_sessions_608.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/monitor_services.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/monitoring/monitoring_backends.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/monitoring/start_monitoring.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/monitoring_system.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/performance_dashboard.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/post_install_self_check.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/profile_api_endpoints.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/profile_backend.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/profile_startup.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/secrets_manager.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/security/backfill_session_ownership.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/security/mtls-migrate.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/security/seed_enforcement_mode.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/seq_log_forwarder.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/setup/knowledge/fresh_kb_setup.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/startup_coordinator.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/startup_timing_analysis.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/trace_backend.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/demo_workflow_system.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/diagnose_backend_timeout.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/generate-password-hashes.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/index_all_man_pages.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/index_documentation.py::_ENTRY_POINT": _BARE,
+    "autobot-infrastructure/shared/scripts/utilities/ingest_man_pages.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/init_memory_graph_redis.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/integrate_system_knowledge.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/manage_classification.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/manage_system_knowledge.py::_BACKEND_DIR": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/migrate_codebase_to_chromadb.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/migrate_config_imports.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/migrate_encryption.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/migrate_redis_to_chromadb.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/optimize_gpu_usage.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/quick_test_os_context.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/settings_diagnostic_utility.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/test-authentication-security.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/validate-security-config.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/validate_chat_knowledge.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/vectorize_existing_docs.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/verify_backend_config.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/verify_ssh_manager.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/validate-env-files.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/validate_configuration.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/validate_timeout_config.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/validation_dashboard_generator.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/verify-service-auth.py::PROJECT_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/verify_knowledge_consistency.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/tests/fixtures/mocks.py::_BACKEND": _BOOT_ROOT,
+    "autobot-infrastructure/shared/tools/index_documentation.py::_ENTRY_POINT": _BARE,
+    "debug/capture_output.py::sys.path.insert#1": _BOOT_ROOT,
+}
+
+#: Frozen size of `ROOTS_ALLOWLIST`, exactly. Lower it when an entry goes; never raise it.
+ROOTS_CEILING = 90

@@ -22,6 +22,8 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
 
+from autobot_shared.paths import project_root  # noqa: E402
+
 # Set up logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -113,9 +115,9 @@ def test_frontend_components():
         # Relative to the repository root, not the caller's directory; the frontend is
         # ``autobot-frontend/`` (it was ``autobot-vue/``) and ``useToast`` is TypeScript (#18289).
         components_to_check = [
-            str(_REPO_ROOT / "autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue"),
-            str(_REPO_ROOT / "autobot-frontend/src/components/terminal/SSHTerminal.vue"),
-            str(_REPO_ROOT / "autobot-frontend/src/composables/useToast.ts"),
+            str(project_root() / "autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue"),
+            str(project_root() / "autobot-frontend/src/components/terminal/SSHTerminal.vue"),
+            str(project_root() / "autobot-frontend/src/composables/useToast.ts"),
         ]
 
         for component_path in components_to_check:

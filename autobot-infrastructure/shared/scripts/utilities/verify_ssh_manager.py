@@ -48,6 +48,7 @@ for _entry in (_REPO_ROOT, _BACKEND_DIR):
         sys.path.insert(0, str(_entry))
 
 from autobot_shared.logging_manager import get_logger, setup_logging  # noqa: E402
+from autobot_shared.paths import project_root  # noqa: E402
 from autobot_shared.ssot_config import config  # noqa: E402
 
 logger = get_logger(__name__)
@@ -160,7 +161,7 @@ def check_key_material() -> CheckResult:
 
 def _check_paths(name: str, relatives: tuple[str, ...]) -> CheckResult:
     """Check every repo-relative path in `relatives` exists."""
-    missing = [rel for rel in relatives if not (_REPO_ROOT / rel).exists()]
+    missing = [rel for rel in relatives if not (project_root() / rel).exists()]
     if missing:
         return CheckResult(name, FAILED, f"missing: {', '.join(missing)}")
     return CheckResult(name, PASSED, f"all {len(relatives)} path(s) present")

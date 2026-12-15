@@ -80,7 +80,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 OUTPUT_PATH = REPO_ROOT / "autobot-frontend" / "src" / "types" / "_generated" / "workflow.ts"
 # #22750: the constant mirrors are rendered from the checkout this script lives in, fixed at import.
 _CONSTANTS_SCRIPT = Path(__file__).resolve().parent / "gen_frontend_constants.py"
-_CONSTANTS_ROOT = REPO_ROOT
 
 
 # ---------------------------------------------------------------------------
@@ -485,7 +484,7 @@ def generate() -> str:
 def _constant_outputs() -> Dict[Path, str]:
     """The files ``gen_frontend_constants.py`` emits (#22750), keyed by absolute path."""
     module = _load_module_from_path(_CONSTANTS_SCRIPT, "gen_frontend_constants")
-    return {_CONSTANTS_ROOT / rel: text for rel, text in module.render_outputs(_CONSTANTS_ROOT).items()}
+    return {REPO_ROOT / rel: text for rel, text in module.render_outputs(REPO_ROOT).items()}
 
 
 def _drifted(outputs: Dict[Path, str]) -> List[Path]:
