@@ -238,6 +238,20 @@ register_env_var(
     )
 )
 
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_KEEP_ALIVE",
+        type=str,
+        default=None,
+        description=(
+            "Ollama keep_alive (idle time before the model unloads, e.g. '10m') sent as a top-level field with "
+            "every chat-model request. Unset: the Ollama server's own default applies and the field is left out "
+            "(#22809)."
+        ),
+        component="chat",
+    )
+)
+
 # --- config registry Redis tier (#22450) ---
 register_env_var(
     EnvVarSpec(

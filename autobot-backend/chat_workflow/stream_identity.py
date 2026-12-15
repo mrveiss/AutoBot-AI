@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 from async_chat_workflow import WorkflowMessage
+from llm_shared.usage import ollama_usage
 
 _MARKER_TYPE = "segment_complete"
 USAGE_COMPLETED_TYPE = "usage"
@@ -117,14 +118,9 @@ def usage_marker(chunk: dict, model: str) -> WorkflowMessage | None:
     Ollama's ``prompt_eval_count`` / ``eval_count`` are mapped as ``llm_shared/providers/ollama_provider.py`` maps
     them. None when the chunk reports neither: nothing is invented.
     """
-    prompt, completion = chunk.get("prompt_eval_count"), chunk.get("eval_count")
-    if prompt is None and completion is None:
+    usage = ollama_usage(chunk)
+    if usage is None:
         return None
-    usage = {
-        "prompt_tokens": int(prompt or 0),
-        "completion_tokens": int(completion or 0),
-        "total_tokens": int(prompt or 0) + int(completion or 0),
-    }
     return WorkflowMessage(
         type=_MARKER_TYPE,
         content="",

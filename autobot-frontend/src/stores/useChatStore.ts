@@ -1,6 +1,6 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { generateChatId, generateMessageId } from '@/utils/ChatIdGenerator.js'
 import { createLogger } from '@/utils/debugUtils'
@@ -10,6 +10,7 @@ import { buildVncClientUrl, type VncClientHost } from '@/config/vnc-client'
 import apiClient from '@/utils/ApiClient'
 import type { SecretType } from '@/types/secretKind'
 import { refreshExistingCompany } from './chatSessionCompany'
+import { chatStoreSerializer, currentSurfaceKey, initialCurrentSessionId, writeSurfaceSession } from './chatSurfaceSession'
 import { usePendingApproval } from './chatPendingApproval'
 import { debugPersistenceState as debugPersistenceStateCheck } from './chatPersistenceDebug'
 
@@ -89,7 +90,9 @@ export interface ChatSettings {
 export const useChatStore = defineStore('chat', () => {
   // State
   const sessions = ref<ChatSession[]>([])
-  const currentSessionId = ref<string | null>(null)
+  const currentSessionId = ref<string | null>(initialCurrentSessionId())
+  // #23167: remembered under the surface the page is on, written at the change (never deferred past a route switch)
+  watch(currentSessionId, (id) => writeSurfaceSession(currentSurfaceKey(), id), { flush: 'sync' })
   const isTyping = ref(false)
   // #11690: extra request-context merged into every send (e.g. { company_id }
   // when the CEO-chat route is active). Empty by default so the general /chat
@@ -140,7 +143,7 @@ export const useChatStore = defineStore('chat', () => {
   )
 
   // Actions
-  function createNewSession(title?: string, sessionId?: string): string {
+  function createNewSession(title?: string, sessionId?: string, originSurface?: string): string {
     // MVA-164: Accept optional client-minted UUID; generate only if not provided
     const finalSessionId = sessionId || generateChatId()
     const newSession: ChatSession = {
@@ -150,6 +153,15 @@ export const useChatStore = defineStore('chat', () => {
       createdAt: new Date(),
       updatedAt: new Date(),
       isActive: true
+    }
+
+    // #23167: the page moved on while the backend created it. Remember it under the surface that asked and leave
+    // the open chat of the page now shown alone (the watcher would write it into the destination's slot).
+    if (originSurface !== undefined && originSurface !== currentSurfaceKey()) {
+      newSession.isActive = false
+      sessions.value.unshift(newSession)
+      writeSurfaceSession(originSurface, finalSessionId)
+      return finalSessionId
     }
 
     // Deactivate other sessions
@@ -175,6 +187,7 @@ export const useChatStore = defineStore('chat', () => {
    * backend is unreachable, and says so rather than pretending it succeeded.
    */
   async function createServerSession(title?: string): Promise<{ id: string; authoritative: boolean }> {
+    const surface = currentSurfaceKey() // #23167: the surface that asked, whatever page the reply finds
     try {
       // ApiClient returns the parsed body directly (Promise<T>), not an
       // axios-style { data } envelope — the backend's own DataResponse wrapper
@@ -185,7 +198,7 @@ export const useChatStore = defineStore('chat', () => {
       )
       const serverId = body?.data?.session_id ?? body?.data?.id
       if (serverId) {
-        return { id: createNewSession(title, serverId), authoritative: true }
+        return { id: createNewSession(title, serverId, surface), authoritative: true }
       }
       logger.warn('Session create returned no id; falling back to a local session')
     } catch (error: unknown) {
@@ -193,7 +206,7 @@ export const useChatStore = defineStore('chat', () => {
     }
     // Local fallback: usable offline, but this session is NOT synchronized to
     // other clients until it is reconciled with the backend.
-    return { id: createNewSession(title), authoritative: false }
+    return { id: createNewSession(title, undefined, surface), authoritative: false }
   }
 
   function switchToSession(sessionId: string) {
@@ -1102,42 +1115,8 @@ export const useChatStore = defineStore('chat', () => {
   persist: {
     key: 'autobot-chat-store',
     storage: localStorage,
-    pick: ['currentSessionId', 'sidebarCollapsed', 'sessions'],
-    serializer: {
-      deserialize: (value: string) => {
-        try {
-          const parsed = JSON.parse(value)
-          // Reconstruct sessions with empty messages (discarding persisted message bodies)
-          if (parsed.sessions && Array.isArray(parsed.sessions)) {
-            parsed.sessions = parsed.sessions.map((session: Record<string, unknown>) => ({
-              id: session.id,
-              title: session.title,
-              messages: [],
-              createdAt: session.createdAt ? new Date(session.createdAt as string) : undefined,
-              updatedAt: session.updatedAt ? new Date(session.updatedAt as string) : undefined,
-              isActive: false
-            }))
-          }
-          return parsed
-        } catch {
-          return {}
-        }
-      },
-      serialize: (value: Record<string, unknown>) => {
-        const copy = { ...value }
-        // MVA-164: Strip message bodies before persisting
-        if (copy.sessions && Array.isArray(copy.sessions)) {
-          copy.sessions = (copy.sessions as Array<Record<string, unknown>>).map(session => ({
-            id: session.id,
-            title: session.title,
-            createdAt: session.createdAt,
-            updatedAt: session.updatedAt,
-            isActive: session.isActive
-            // Explicitly exclude: messages, owner, collaborators, activities, sessionSecrets, desktopSession
-          }))
-        }
-        return JSON.stringify(copy)
-      }
-    }
+    // The open chat is not here: it is kept per surface (chatSurfaceSession.ts, #23167).
+    pick: ['sidebarCollapsed', 'sessions'],
+    serializer: chatStoreSerializer
   }
 })

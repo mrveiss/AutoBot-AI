@@ -65,7 +65,6 @@ _api_was_absent = _LIFETIME.claim("api")
 if _api_was_absent:
     _LIFETIME.install("api", _api_mod)
 
-
 # ---------------------------------------------------------------------------
 # Warning modules the xdist controller must still be able to import (#13312)
 # ---------------------------------------------------------------------------
@@ -190,6 +189,7 @@ for _m in [
     "models.database",
     "models.schemas",
     "models.self_model",  # #22277: Core tables; api/self_model.py and the store read it
+    "models.slm_vault_secret",  # #22630: slm_vault.py imports it at module scope
 ]:
     _stub(_m)
 
@@ -238,7 +238,6 @@ _rm_mod = _ilu.module_from_spec(_rm_spec)
 _rm_spec.loader.exec_module(_rm_mod)
 _rm_mod.load_real_model_schemas()
 del _rm_spec, _rm_mod
-
 
 # ── services ──────────────────────────────────────────────────────────────────
 # The services.* modules api/code_sync.py and api/setup_wizard.py import are
@@ -553,34 +552,30 @@ except Exception:  # noqa: BLE001 — any import failure means "genuinely absent
     # Legacy `multipart` shim re-exports `from python_multipart import __all__` (#10023).
     _pm_mod.__all__ = []  # type: ignore[attr-defined]
     sys.modules.setdefault("python_multipart", _pm_mod)
-
 # ── user_management ───────────────────────────────────────────────────────────
-for _m in [
-    "user_management",
-    "user_management.database",
-    "user_management.models",
-    "user_management.models.api_key",
-    "user_management.models.user",
-    "user_management.schemas",
-    "user_management.schemas.api_key",
-    "user_management.schemas.mfa",
-    "user_management.schemas.sso",
-    "user_management.schemas.user",
-    "user_management.services",
-    "user_management.services.api_key_service",
-    "user_management.services.base_service",
-    "user_management.services.mfa_service",
-    "user_management.services.sso_service",
-    # user_management/services/__init__.py is executed for real when pytest
-    # imports test modules inside that package (user_management/services/
-    # sso_e2e_test.py, sso_secrets_test.py); its from-imports must resolve via
-    # sys.modules or the whole package fails to collect (#11794).
-    "user_management.services.organization_service",
-    "user_management.services.team_service",
-    "user_management.services.user_service",
-]:
+# #22630: the parents are real packages over their dirs, not MagicMocks (pytest reads `pytest_plugins` off them).
+for _m in ("user_management", "user_management.services"):
+    if _LIFETIME.claim(_m):  # a foreign package under the name fails loudly (#23021)
+        _LIFETIME.install(_m, types.ModuleType(_m))
+    sys.modules[_m].__path__ = [str(_SLM_ROOT.joinpath(*_m.split(".")))]
+_UM_STUBS = (
+    "database models models.api_key models.user schemas schemas.api_key schemas.mfa schemas.sso schemas.user services"
+    " services.api_key_service services.base_service services.mfa_service services.sso_service"
+    " services.organization_service services.team_service services.user_service"  # #11794: services/__init__ imports
+)
+for _m in ("user_management", *(f"user_management.{_c}" for _c in _UM_STUBS.split())):
     _stub(_m)
-
+# pytest returns the package above, so services/__init__ never runs: bind its __all__ from the stubbed children.
+_ums = sys.modules["user_management.services"]
+_ums.BaseService, _ums.TenantContext = _ums.base_service.BaseService, _ums.base_service.TenantContext
+_ums.OrganizationService, _ums.TeamService = (
+    _ums.organization_service.OrganizationService,
+    _ums.team_service.TeamService,
+)
+_ums.UserService = _ums.user_service.UserService
+_vc = types.ModuleType("user_management.services.vault_client")  # real one loads aiohttp + SSOT config (#22630)
+_vc.VaultClientError = type("VaultClientError", (Exception,), {})
+_LIFETIME.install(_vc.__name__, _vc)
 
 # ── stub lifetime (#16069) ───────────────────────────────────────────────────
 # Held for the whole process, these stubs made a later `import sqlalchemy` (or
