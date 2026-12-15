@@ -21,7 +21,7 @@ from __future__ import annotations
 KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/a2a/a2a_test.py": 713,
     "autobot-backend/advanced_rag_optimizer.py": 1087,
-    "autobot-backend/agent_loop/loop.py": 2042,
+    "autobot-backend/agent_loop/loop.py": 2036,
     "autobot-backend/agent_loop/types.py": 669,
     "autobot-backend/agents/agent_orchestration/distributed_management.py": 649,
     "autobot-backend/agents/agent_orchestration/distributed_management_test.py": 731,
@@ -473,7 +473,7 @@ KNOWN_LARGE: dict[str, int] = {
     "pipeline-scripts/ci_dispatch_watchdog.py": 1229,  # #13439: supersession split to ci_run_supersession.py
     "pipeline-scripts/detect-hardcoded-values_test.py": 653,
     "repo_tests/ci_dispatch_watchdog_test.py": 1273,
-    "repo_tests/enum_union_guard_test.py": 801,
+    "repo_tests/enum_union_guard_test.py": 797,
     "repo_tests/sync_deletions_ansible_wiring_16310_test.py": 674,  # #16310
     "repo_tests/sys_modules_leak_guard.py": 1145,
     "scripts/audit_api_wiring.py": 842,  # #16816 moved reporting out; #12363 -40 (arg parser split)

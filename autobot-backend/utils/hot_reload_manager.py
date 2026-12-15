@@ -23,15 +23,15 @@ from watchdog.observers import Observer
 
 from autobot_shared.async_compat import fire_and_forget_threadsafe
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import shared_cache_path
+from autobot_shared.paths import project_root, shared_cache_path
 from autobot_shared.ssot_config import config
 from services.backend_restart import BackendRestart, schedule_backend_restart
 
 logger = get_logger(__name__)
 
 # Issue #380: Module-level constants to avoid repeated Path computation
-_SRC_ROOT = Path(__file__).parent.parent  # the backend root (historically src/)
-_PROJECT_ROOT = _SRC_ROOT.parent  # project root
+_PROJECT_ROOT = project_root()  # #18101: the canonical resolver, not a depth
+_SRC_ROOT = _PROJECT_ROOT / "autobot-backend"  # the backend root (historically src/)
 
 
 class HotReloadDisabled(RuntimeError):

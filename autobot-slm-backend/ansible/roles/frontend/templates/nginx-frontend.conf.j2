@@ -366,15 +366,6 @@ server {
         proxy_ssl_verify off;
     }
 
-    # VNC proxy for desktop access
-    location /tools/novnc/ {
-        proxy_pass http://{{ backend_host | default(ansible_host) }}:6080/;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
-    }
-
     # Health check
     location /health {
         access_log off;

@@ -69,6 +69,18 @@ async def _audit_log(*args, **kwargs):
 # ---------------------------------------------------------------------------
 
 
+#: The stated result of a voice call the AI line holds (#23111): voice has no card to answer, so the call did not run.
+VOICE_NOT_RUN_NEEDS_APPROVAL = (
+    "It was not run: it needs approval, and a voice session cannot answer an approval card; ask in chat."
+)
+
+
+def _line_refusal(verdict: Any) -> "RealtimeToolResult":
+    """The stated result of a call the AI line did not let run; a hold also says nothing ran (#23111)."""
+    held = f" {VOICE_NOT_RUN_NEEDS_APPROVAL}" if verdict.outcome is Outcome.HOLD else ""
+    return RealtimeToolResult(content=f"{verdict.message}.{held}", is_error=True)
+
+
 @dataclass
 class RealtimeTool:
     """OpenAI Realtime function-tool schema entry."""
@@ -332,7 +344,7 @@ class RealtimeMCPBridge:
             surface="realtime_voice",
         )
         if verdict.outcome is not Outcome.RUN:
-            return RealtimeToolResult(content=verdict.message, is_error=True)
+            return _line_refusal(verdict)
 
         start = time.monotonic()
         try:
