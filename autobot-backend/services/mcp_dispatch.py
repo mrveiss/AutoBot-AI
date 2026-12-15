@@ -25,6 +25,7 @@ Cache TTL and RBAC filtering added in #2598.
 
 import time
 import uuid
+from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 
@@ -400,6 +401,26 @@ class MCPDispatcher:
             "bridge": "external",
         }
 
+    @staticmethod
+    def _resolve_bridge_url(endpoint: str) -> str:
+        """Resolve a registry bridge endpoint against the backend origin (#18355).
+
+        Registry entries carry a relative path (``/api/<bridge>/mcp/<tool>``) and the
+        shared HTTP client has no base URL, so the in-process fallback must anchor it
+        here, in this one place. An absolute endpoint is accepted only when it already
+        points at the backend origin; anything else is refused (the registry never
+        emits one, and a foreign origin would turn a tool call into an SSRF primitive).
+        The result is still posted with ``guard_egress=EGRESS_POLICY``.
+        """
+        backend = urlsplit(config.backend_url)
+        target = urlsplit(endpoint)
+        if target.scheme or target.netloc:
+            if (target.scheme, target.netloc) != (backend.scheme, backend.netloc):
+                raise ValueError("bridge endpoint is not on the backend origin")
+            return endpoint
+        path = "/" + endpoint.lstrip("/")
+        return urlunsplit((backend.scheme, backend.netloc, backend.path.rstrip("/") + path, "", ""))
+
     async def _call_bridge(
         self,
         tool_name: str,
@@ -422,7 +443,7 @@ class MCPDispatcher:
         Args:
             tool_name: Name of the tool being called.
             bridge: Bridge identifier (for logging/result metadata).
-            endpoint: Full URL path of the tool's bridge endpoint.
+            endpoint: Registry path of the tool's bridge endpoint (relative to the backend origin).
             arguments: Arguments to pass to the bridge.
             role: Caller role, forwarded to MCPExternalBridge's allowed_roles check.
             user_id: Verified caller identity, forwarded to MCPExternalBridge's audit row (#20709).
@@ -446,8 +467,8 @@ class MCPDispatcher:
 
         try:
             http_client = get_http_client()
-            async with await http_client.post(  # see #18355: endpoint is a relative path
-                endpoint,
+            async with await http_client.post(  # #18355: registry endpoints are relative; resolved here
+                self._resolve_bridge_url(endpoint),
                 json={"arguments": arguments},
                 timeout=aiohttp.ClientTimeout(total=30),
                 guard_egress=EGRESS_POLICY,

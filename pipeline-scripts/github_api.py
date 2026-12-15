@@ -45,11 +45,15 @@ SECONDARY_LIMIT_WAIT_SECONDS = 60.0
 
 # Transient-failure backoff (#22800): a 502/503/504, or a transport failure with no answer at all, on an
 # idempotent method is retried TRANSIENT_RETRIES times, waiting BACKOFF * 2**n (capped) between attempts.
-# POST is never retried here: a 502 may arrive after GitHub acted, and a repeat would duplicate the write.
+# POST is not retried here unless the caller says the write is safe to repeat (``idempotent=True``, #22977):
+# a 502 may arrive after GitHub acted, and a repeat of most writes would duplicate it.
 TRANSIENT_RETRIES = env_int_clamped("AUTOBOT_GITHUB_API_TRANSIENT_RETRIES", 3, 0, 10)
 TRANSIENT_BACKOFF_SECONDS = env_float_clamped("AUTOBOT_GITHUB_API_TRANSIENT_BACKOFF_SECONDS", 1.0, 0.0, 30.0)
 TRANSIENT_BACKOFF_MAX_SECONDS = 30.0
 TRANSIENT_STATUSES = frozenset({NO_RESPONSE_STATUS, 502, 503, 504})
+# Commit statuses are paged: a SHA whose newest page holds other contexts must not read as "no verdict" (#22979).
+COMMIT_STATUS_PAGE = 100
+COMMIT_STATUS_MAX_PAGES = 10  # 1,000 statuses; more is refused, never guessed
 IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "PUT", "PATCH", "DELETE"})
 
 # The author_association values that mean a maintainer of the repository (#19520, #19522).
@@ -117,12 +121,13 @@ def rate_limit_wait(status: int, body: Any, headers: Any, now: float) -> Optiona
     return SECONDARY_LIMIT_WAIT_SECONDS
 
 
-def transient_wait(method: str, status: int, attempt: int) -> Optional[float]:
+def transient_wait(method: str, status: int, attempt: int, idempotent: bool = False) -> Optional[float]:
     """Seconds to wait before retry number ``attempt`` (from 0) of a transient failure, else None.
 
-    None when the answer is not transient, the method is not idempotent, or the budget is spent.
+    None when the answer is not transient, the call is not idempotent (by method, or ``idempotent``
+    from a caller whose write is safe to repeat), or the budget is spent.
     """
-    if status not in TRANSIENT_STATUSES or method.upper() not in IDEMPOTENT_METHODS:
+    if status not in TRANSIENT_STATUSES or not (idempotent or method.upper() in IDEMPOTENT_METHODS):
         return None
     if attempt >= TRANSIENT_RETRIES:
         return None
@@ -156,7 +161,9 @@ class GitHubApi:
         # secondary-rate-limit ``Retry-After`` without a second transport.
         self.last_headers: Dict[str, str] = {}
 
-    def request(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Tuple[int, Any]:
+    def request(
+        self, method: str, path: str, payload: Optional[Dict[str, Any]] = None, idempotent: bool = False
+    ) -> Tuple[int, Any]:
         """
         Issue a request and return ``(status_code, decoded_body)``.
 
@@ -177,7 +184,7 @@ class GitHubApi:
             wait = rate_limit_wait(status, body, headers, time.time())
             if wait is not None and rate_retries < RATE_LIMIT_RETRIES:
                 rate_retries += 1
-            elif (wait := transient_wait(method, status, transient_retries)) is not None:
+            elif (wait := transient_wait(method, status, transient_retries, idempotent)) is not None:
                 transient_retries += 1
             else:
                 return status, body
@@ -291,6 +298,28 @@ class GitHubApi:
         remaining = core.get("remaining")
         return int(remaining) if isinstance(remaining, int) else -1
 
+    def commit_statuses(self, sha: str) -> List[Dict[str, Any]]:
+        """Every commit status on one SHA, newest first, across all pages. Raises on an API error rather than
+        returning ``[]``: a page that cannot be read must never look like an absent verdict."""
+        found: List[Dict[str, Any]] = []
+        for page in range(1, COMMIT_STATUS_MAX_PAGES + 1):
+            status, body = self.request(
+                "GET", f"/repos/{self.repository}/commits/{sha}/statuses?per_page={COMMIT_STATUS_PAGE}&page={page}"
+            )
+            if status != 200 or not isinstance(body, list):
+                raise WatchdogApiError(f"cannot read the statuses of {sha[:12]} (HTTP {status}): {body}")
+            found.extend(body)
+            if len(body) < COMMIT_STATUS_PAGE:
+                return found
+        raise WatchdogApiError(f"the statuses of {sha[:12]} exceed {COMMIT_STATUS_MAX_PAGES} pages: refusing a guess")
+
+    def commit_date(self, sha: str) -> str:
+        """The committer date (ISO 8601, UTC) of one commit."""
+        status, body = self.request("GET", f"/repos/{self.repository}/commits/{sha}")
+        if status != 200 or not isinstance(body, dict):
+            raise WatchdogApiError(f"cannot read commit {sha[:12]} (HTTP {status}): {body}")
+        return str(((body.get("commit") or {}).get("committer") or {}).get("date") or "")
+
     def set_status(self, sha: str, state: str, context: str, description: str, target_url: str) -> int:
         payload: Dict[str, Any] = {
             "state": state,
@@ -299,7 +328,8 @@ class GitHubApi:
         }
         if target_url:
             payload["target_url"] = target_url
-        status, _ = self.request("POST", f"/repos/{self.repository}/statuses/{sha}", payload)
+        # A status is last-wins per context, so a repeat after a lost answer only adds an entry (#22977).
+        status, _ = self.request("POST", f"/repos/{self.repository}/statuses/{sha}", payload, idempotent=True)
         return status
 
 

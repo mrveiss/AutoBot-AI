@@ -84,7 +84,7 @@ try:
     # utils.gpu_vector_search (for GPUBackend and _check_faiss_flags)
     _gpu_mod = types.ModuleType("utils.gpu_vector_search")
     _gpu_mod.FAISS_AVAILABLE = False
-    _gpu_mod.FAISS_GPU_AVAILABLE = False
+    _gpu_mod.faiss_gpu_available = lambda: False
     _gpu_mod.VectorSearchConfig = MagicMock()
     _gpu_mod.get_hybrid_vector_search = AsyncMock()
     _install_stub("utils", types.ModuleType("utils"))

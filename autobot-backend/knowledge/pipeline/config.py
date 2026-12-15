@@ -13,6 +13,7 @@ import re
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE
 
 logger = get_logger(__name__)
 
@@ -96,7 +97,7 @@ AUDIO_KNOWLEDGE_PIPELINE = {
     "batch_size": 5,
     "extract": [
         # transcribe_audio runs first; its output feeds subsequent extract tasks
-        {"task": "transcribe_audio", "params": {"whisper_model": "base"}},
+        {"task": "transcribe_audio", "params": {"whisper_model": SPEECH_TO_TEXT_SIZE}},
         {"task": "classify_document", "params": {}},
         {"task": "chunk_text", "params": {"max_tokens": 512, "overlap": 50}},
         {"task": "extract_metadata", "params": {}},

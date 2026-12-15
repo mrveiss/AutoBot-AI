@@ -406,6 +406,12 @@ class LLMIterationContext:
     # field, not a `context` key, for the reason auth_role is: `context` is copied from the request.
     # A call whose fingerprint is absent is still held; nothing in here ever lifts line 3.
     approved_fingerprints: frozenset = frozenset()
+    # #21843: the subset of those yeses given on a card that displayed the verifier's flag. Only a yes in here
+    # lifts a verifier flag; server-side only, for the reason `approved_fingerprints` is.
+    flag_seen_fingerprints: frozenset = frozenset()
+    # #21843: the verifier's plan-time reading per call fingerprint ({"flagged", "reason", "label"}), carried in the
+    # graph state. The dispatch seam reuses it, so one call gets one reading; only a call never planned is read there.
+    verifier_verdicts: dict = field(default_factory=dict)
     # #22283: the one call whose fingerprint was just consumed, as (fingerprint, params object): the same call's
     # second enforcement on its way to run (an MCP-registry tool is enforced at the seam and again at dispatch)
     # runs once without asking again. Server-side only; a fresh context per resume starts with none.

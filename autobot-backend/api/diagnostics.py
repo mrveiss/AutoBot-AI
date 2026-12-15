@@ -87,7 +87,7 @@ async def analyze_failure(request: FailureAnalysisRequest):
             )
             raise HTTPException(
                 status_code=500,
-                detail=f"Analysis failed: {report.error_message}",
+                detail=f"Analysis failed for task {request.task_id}",  # error_message is logged, never sent (#22947)
             )
 
         return FailureAnalysisResponse(data=report.to_dict())

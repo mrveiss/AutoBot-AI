@@ -20,6 +20,7 @@ from autobot_shared.tool_timeouts import (
     TOOL_CALL_TIMEOUT_MS,
     TOOL_GROUP_TIMEOUT_MS,
     clamp_group_timeout,
+    tool_timeout_message,
 )
 from autobot_shared.tracing import tool_span
 from code_intelligence.code_generation.diff import DiffGenerator
@@ -348,7 +349,7 @@ class ParallelToolExecutor:
             )
             return result, True, None
         except asyncio.TimeoutError:
-            error = f"Tool {call.tool_name} timed out after {self.config.per_call_timeout_ms}ms"
+            error = tool_timeout_message(call.tool_name, self.config.per_call_timeout_ms)
             logger.warning(error)
             return None, False, error
         except Exception as e:

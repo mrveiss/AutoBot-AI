@@ -13,6 +13,7 @@ waiting lock in ``pg_stat_activity``, not by a sleep.
 
 import asyncio
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -38,6 +39,14 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.migration_gate, requires_postgres
 _POLL_ATTEMPTS = 200
 _POLL_INTERVAL_SECONDS = 0.05
 _RACE_ROUNDS = 5
+
+
+@pytest.fixture(autouse=True)
+def _membership_epoch_store(monkeypatch):
+    """A deactivation bumps the team-membership epoch (#20443); that store is not what is under test either."""
+    from autobot_shared import membership_epoch  # noqa: PLC0415
+
+    monkeypatch.setattr(membership_epoch, "bump_membership_epoch", AsyncMock(return_value="e"))
 
 
 @pytest.fixture(autouse=True)

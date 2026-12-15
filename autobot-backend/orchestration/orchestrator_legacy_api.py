@@ -18,6 +18,7 @@ from typing import Any, Dict
 from autobot_shared.logging_manager import get_logger
 from autobot_types import TaskComplexity
 from constants.threshold_constants import LLMDefaults
+from llm_shared.response_failure import response_failed
 from task_execution_tracker import Priority, TaskType, get_task_tracker
 
 logger = get_logger(__name__)
@@ -147,4 +148,6 @@ class _DeprecatedRequestMixin:
             max_tokens=LLMDefaults.ENRICHED_MAX_TOKENS,
             context=context,
         )
+        if response_failed(response, what="Orchestrator simple request"):
+            raise RuntimeError("LLM call returned an error response")
         return {"type": "simple_response", "content": response.content, "sources": [{"type": "llm", "model": model}]}

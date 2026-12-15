@@ -80,6 +80,12 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #21048: the knowledge-wipe preview and proposal are called by an administrator over HTTP; there is no
     # UI for it yet. The operator script raises the same proposal directly through the same service.
     "/api/admin/knowledge-wipe": "an administrator, over HTTP (no UI yet)",
+    # #20744: the field-seal site listing and the re-seal proposal are called once by an administrator after rotating
+    # the root key. The POST only creates a PENDING approval; nothing is rewritten until a human approves it.
+    "/api/admin/field-seal": (
+        "administrator over HTTP after rotating AUTOBOT_SECRETS_ROOT_KEY; POST creates a PENDING approval (#17038); "
+        "no UI yet -> #23054"
+    ),
     # #22033: the stale code-sync file listing and proposal are an explicit admin trigger per node (owner decision D4);
     # there is no UI for it yet. The removal itself is the backend's approved-action executor calling the SLM.
     "/api/code-sync/stale-files": "an administrator, over HTTP (no UI yet)",
@@ -112,10 +118,16 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #22277: the main backend's SLM client (autobot-backend/services/slm_self_model.py) posts observations and reads
     # entities with f"{SELF_MODEL_PATH}/..." -- the vault client's shape above, so the detector sees no literal.
     "/api/nodes/self-model": "the main backend's SLM client (services/slm_self_model.py), over HTTP",
+    # #22630: moving a legacy system secret into the SLM vault is an admin's explicit run after a human approval in
+    # the Approvals inbox; the SLM secrets page links to it in the frontend half of the same group.
+    "/api/secrets/migration": "an SLM administrator, over HTTP (no UI yet; the frontend half of #22630)",
     # #22613: the knowledge-base backup scheduler's health (#3294) is read by an administrator over HTTP; no screen
     # calls it. It only looked wired while the removed main-GUI `deleteBackup` (`/system/backup/${id}`) matched its
     # shape. The SLM's backup screens use the unrelated `/stateful/backups`, so there is no SLM equivalent to rewire.
     "/api/system/backup/status": "an administrator, over HTTP (no UI yet)",
+    # #18395: the SLM backend (services/legacy_email_approval.py) reads and spends the legacy-email rewrite approval
+    # with APPROVAL_PATH_TEMPLATE.format(...) and APPROVAL_CLAIM_PATH_TEMPLATE.format(...): constants, no literal.
+    "/api/internal/slm/legacy-email-approvals": "the SLM backend's rewrite service (services/legacy_email_approval.py)",
 }
 
 

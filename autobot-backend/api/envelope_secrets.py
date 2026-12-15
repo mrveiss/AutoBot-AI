@@ -29,7 +29,15 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api._service_principal_refusal import validated_service
+from api.envelope_secrets_audit import audit_secret_write, audited_rotate
 from api.envelope_secrets_delete import delete_as_service, delete_as_user
+from api.schemas_envelope_secrets import (  # noqa: F401 -- re-exported: tests and clients import them from here
+    DependentOut,
+    RegisterDependencyBody,
+    SecretAccessOut,
+    SecretDependenciesOut,
+    VaultAccessOut,
+)
 from api.secrets_delete_outcome import CREATE_REFUSALS, creation_status, fixed_secret_error_for, invalid_request_error
 from auth_middleware import resolve_human_user, verify_internal_api_key
 from autobot_shared.http_refusal import fixed_refusal
@@ -182,63 +190,10 @@ class SecretValue(BaseModel):
     value: str
 
 
-class VaultAccessOut(BaseModel):
-    vault: str
-    kind: str
-    id: str | None
-    members: list[str]
-
-
-class SecretAccessOut(BaseModel):
-    secret_id: str
-    owner_vault: str
-    grants: list[VaultAccessOut]
-    effective_users: list[str]
-
-    @classmethod
-    def of(cls, report) -> "SecretAccessOut":
-        return cls(
-            secret_id=report.secret_id,
-            owner_vault=report.owner_vault,
-            grants=[VaultAccessOut(vault=g.vault, kind=g.kind, id=g.id, members=g.members) for g in report.grants],
-            effective_users=report.effective_users,
-        )
-
-
-class RegisterDependencyBody(BaseModel):
-    """(#10088 Task 8.2) A consumer that depends on the secret."""
-
-    dependent_kind: str
-    dependent_id: str
-    company_id: uuid.UUID | None = None
-
-
-class DependentOut(BaseModel):
-    dependent_kind: str
-    dependent_id: str
-    company_id: str | None
-
-    @classmethod
-    def of_one(cls, dep) -> "DependentOut":
-        return cls(
-            dependent_kind=dep.dependent_kind,
-            dependent_id=dep.dependent_id,
-            company_id=str(dep.company_id) if dep.company_id else None,
-        )
-
-
-class SecretDependenciesOut(BaseModel):
-    secret_id: str
-    dependents: list[DependentOut]
-
-    @classmethod
-    def of(cls, secret_id: uuid.UUID, deps) -> "SecretDependenciesOut":
-        return cls(secret_id=str(secret_id), dependents=[DependentOut.of_one(d) for d in deps])
-
-
 @router.post("", response_model=SecretMetadata, status_code=status.HTTP_201_CREATED)
 async def create_secret(
     body: CreateSecretBody,
+    request: Request,
     response: Response,
     who: tuple[uuid.UUID, set[str]] = Depends(principal),
     session: AsyncSession = Depends(get_session),
@@ -258,6 +213,7 @@ async def create_secret(
         await session.commit()
     except CREATE_REFUSALS as exc:
         raise _mapped(exc)
+    await audit_secret_write(request, "CREATE", secret, actor=str(user_id))
     response.status_code = creation_status(secret)
     return SecretMetadata.of(secret)
 
@@ -280,6 +236,7 @@ async def list_secrets(
 @router.post("/system", response_model=SecretMetadata, status_code=status.HTTP_201_CREATED)
 async def service_create_system_secret(
     body: CreateSecretBody,
+    request: Request,
     response: Response,
     service_id: str = Depends(service_principal),
     session: AsyncSession = Depends(get_session),
@@ -300,6 +257,7 @@ async def service_create_system_secret(
         await session.commit()
     except CREATE_REFUSALS as exc:
         raise _mapped(exc)
+    await audit_secret_write(request, "CREATE", secret, service=service_id)
     response.status_code = creation_status(secret)
     return SecretMetadata.of(secret)
 
@@ -336,17 +294,23 @@ async def service_read_system_secret(
 async def service_rotate_system_secret(
     secret_id: uuid.UUID,
     body: RotateBody,
+    request: Request,
     service_id: str = Depends(service_principal),
     session: AsyncSession = Depends(get_session),
     coordinator: SecretsCoordinator = Depends(get_coordinator),
 ) -> SecretMetadata:
     """Rotate a system-vault secret value (re-seal with new DEK) via service identity."""
     logger.info("service CRUD: rotate system secret", extra={"service_id": service_id})
-    try:
-        secret = await coordinator.service_rotate(
+
+    async def rotate() -> Secret:
+        rotated = await coordinator.service_rotate(
             session, secret_id=secret_id, new_plaintext=body.value.encode("utf-8"), vault=_SYSTEM_VAULT
         )
         await session.commit()
+        return rotated
+
+    try:
+        secret = await audited_rotate(request, secret_id, rotate, service=service_id)
     except (SecretAccessError, SecretNotFoundError, ValueError) as exc:
         raise _mapped(exc)
     return SecretMetadata.of(secret)
@@ -504,16 +468,22 @@ async def unregister_secret_dependency(
 async def rotate_secret(
     secret_id: uuid.UUID,
     body: RotateBody,
+    request: Request,
     who: tuple[uuid.UUID, set[str]] = Depends(principal),
     session: AsyncSession = Depends(get_session),
     coordinator: SecretsCoordinator = Depends(get_coordinator),
 ) -> SecretMetadata:
     user_id, perms = who
-    try:
-        secret = await coordinator.rotate(
+
+    async def rotate() -> Secret:
+        rotated = await coordinator.rotate(
             session, user_id=user_id, permissions=perms, secret_id=secret_id, new_plaintext=body.value.encode("utf-8")
         )
         await session.commit()
+        return rotated
+
+    try:
+        secret = await audited_rotate(request, secret_id, rotate, actor=str(user_id))
     except (SecretAccessError, SecretNotFoundError, ValueError) as exc:
         raise _mapped(exc)
     return SecretMetadata.of(secret)

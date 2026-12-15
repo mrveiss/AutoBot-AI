@@ -47,6 +47,9 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+#: ``Approval.context`` key that marks an approval as spent; the one definition every single-use claim shares.
+CONSUMED_KEY = "consumed_at"
+
 #: The one event published after an approved action ran (#21946). Payload: ``approval_id``, ``outcome``, ``reason``.
 COMPLETION_EVENT = "approval_action_completed"
 OUTCOME_DONE = "done"

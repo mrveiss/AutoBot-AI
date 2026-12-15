@@ -10,7 +10,7 @@ Issue #11639: State moved to Redis so all uvicorn workers share visibility.
 Fallback to in-process dicts when Redis is unavailable (single-worker dev mode).
 """
 
-import asyncio
+import inspect
 import json
 import os
 import time
@@ -1157,7 +1157,7 @@ class TakeoverManager:
 
         for handler in handlers:
             try:
-                if asyncio.iscoroutinefunction(handler):
+                if inspect.iscoroutinefunction(handler):
                     await handler(request)
                 else:
                     handler(request)
@@ -1204,7 +1204,7 @@ class TakeoverManager:
         """Notify registered callbacks of state changes"""
         for callback in self.state_change_callbacks:
             try:
-                if asyncio.iscoroutinefunction(callback):
+                if inspect.iscoroutinefunction(callback):
                     await callback(event_type, identifier)
                 else:
                     callback(event_type, identifier)

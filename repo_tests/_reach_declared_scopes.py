@@ -21,6 +21,14 @@ from __future__ import annotations
 DECLARED_SCOPES = {
     "locale-english-copies": ("autobot-frontend",),
     "env-alias-registry-gap": ("autobot_shared",),
+    "import-cycle-population": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "tools",
+        "scripts",
+        "repo_tests",
+    ),
     "edge-configs-proxying-api-20046": ("autobot-infrastructure", "autobot-slm-backend", "docker"),
     "inline-lazy-singleton": (
         ".claude",
@@ -92,6 +100,10 @@ DECLARED_SCOPES = {
         "scripts/deployment",
     ),
     "ci-requirements-one-install-workflows": (".github/workflows",),
+    "ci-sidepiece-every-job-workflows": (".github/workflows",),
+    "ci-trusted-sidepiece-all-workflows": (".github/workflows",),
+    "ci-sparse-checkout-cone-mode": (".github/workflows", ".github/actions"),
+    "ci-pool-setup-action-builtin-cache": (".github/workflows", ".github/actions"),
     "no_partial_key_mask_18221.sources": ("autobot_shared", "autobot-backend", "autobot-slm-backend"),
     "analytics-callers-scope-to-source-20513": ("autobot-frontend/src",),
     "autobot-has-no-pro-tier-in-user-text": ("autobot-frontend/src", "autobot-slm-frontend/src"),
@@ -113,6 +125,7 @@ DECLARED_SCOPES = {
         "libs/autobot-ui/index.ts",
     ),
     "audit-writer-single-source": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
+    "double-load-static-sources": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),  # #22946
     "audit-integrity-wording": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "container-hardening-inline": (
         "autobot-backend",
@@ -149,6 +162,16 @@ DECLARED_SCOPES = {
     "unconnected-code-routes": ("autobot-backend", "autobot-slm-backend"),
     "unconnected-code-frontend": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "unconnected-code-stores": ("autobot-backend", "autobot-slm-backend", "autobot_shared", "autobot-infrastructure"),
+    "compose-file-secret-readers": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+        "docker",
+    ),
     "compose-nodes-restated-default": ("autobot-slm-backend", "autobot-infrastructure", "docker", "docker-compose.yml"),
     "chat-history-async-calls-awaited": ("autobot-backend/api",),
     "chat-single-delete-implementation": ("autobot-backend/api",),
@@ -477,6 +500,13 @@ DECLARED_SCOPES = {
     "one-after-commit-queue-21107": ("autobot-backend", "autobot_shared"),
     "one-done-path": ("autobot-backend",),
     "scheduled-workflows-derived-for-failure-report-21592": (".github/workflows",),
+    "asyncio-subprocess-kill-through-reap": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+    ),
     "schema-packages-manifests": (
         "autobot-backend",
         "autobot-browser-worker",

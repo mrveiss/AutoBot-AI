@@ -138,9 +138,11 @@ class LiveEventService {
         reject(err)
         return
       }
+      const socket = this.ws
       const timeout = setTimeout(() => {
+        if (this.ws !== socket) return // #23167: a newer attempt owns the service; this deadline is not its
         this._handleError(new Error('Connection timeout'))
-        this.ws?.close()
+        socket?.close()
         reject(new Error('Connection timeout'))
       }, 5000)
       this.ws.onopen = () => {
@@ -476,7 +478,7 @@ class LiveEventService {
       this.ws.onmessage = null
       this.ws.onerror = null
       this.ws.onclose = null
-      if (this.ws.readyState === WebSocket.OPEN) {
+      if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) { // #23167: an abandoned handshake must not open beside its replacement
         this.ws.close(1000, 'cleanup')
       }
       this.ws = null
