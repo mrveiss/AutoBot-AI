@@ -81,8 +81,8 @@ _retries: dict[WorkspaceKey, "asyncio.Task[None]"] = {}
 #: retries them. Keyed on the owner alone: no ``(None, owner)`` key enters any map above.
 _pending_unscoped: dict[str, set[str]] = {}
 _unscoped_retries: dict[str, "asyncio.Task[None]"] = {}
-#: keys whose last renewal was refused (pool full) and already warned about: one warning per refusal run, cleared by
-#: the next successful renewal, so a full pool does not log a traceback on every beat for every holder.
+#: keys whose last heartbeat renewal was refused and already warned about: one warning per refusal run, cleared by the
+#: next successful renewal or take, or when the key's last holder goes, so a refusal does not log on every beat.
 _renewal_refused: set[WorkspaceKey] = set()
 #: owner -> the ONE lock every mutation of that owner's state takes (a take, a release, a renewal, a retry, whichever
 #: company): a holder re-taken while its release is in flight must not be released from under its new shell.
@@ -105,9 +105,12 @@ def _owner_lock(owner: str) -> asyncio.Lock:
     return lock
 
 
-def _unavailable(detail: str) -> WorkspaceUnavailable:
-    """A refusal for a deployment matter: the client gets the generic text, the log the detail."""
-    logger.warning("Session workspace refused: %s", detail)
+def _unavailable(detail: str, quiet: bool = False) -> WorkspaceUnavailable:
+    """A refusal for a deployment matter: the client gets the generic text, the log the detail.
+
+    *quiet* (a heartbeat renewal, which repeats every beat) logs the detail at DEBUG; the beat warns once itself.
+    """
+    (logger.debug if quiet else logger.warning)("Session workspace refused: %s", detail)
     return WorkspaceUnavailable(GENERIC_REFUSAL)
 
 
@@ -201,12 +204,12 @@ async def _take_lease(company: uuid.UUID, owner: str, root: Path, holder: str, r
                 await db.commit()
             return lease
         except WorkspaceLeaseHeld:
-            raise _unavailable(f"the session workspace of {owner} is leased to another holder") from None
+            raise _unavailable(f"the session workspace of {owner} is leased to another holder", renew_only) from None
         except WorkspaceCapacityExhausted:
-            raise _unavailable("every session workspace slot is held by a live lease") from None
+            raise _unavailable("every session workspace slot is held by a live lease", renew_only) from None
         except IntegrityError:
             logger.info("Concurrent first lease for %s (attempt %d); retrying", owner, attempt)
-    raise _unavailable(f"the session workspace of {owner} could not be leased")
+    raise _unavailable(f"the session workspace of {owner} could not be leased", renew_only)
 
 
 def _forget_holder(key: WorkspaceKey, holder: str) -> None:
@@ -233,10 +236,10 @@ async def _renew_holder(key: WorkspaceKey, root: Path, holder: str) -> None:
     except WorkspaceHolderReleased:
         logger.info("Workspace holder %s of %s was closed on another worker; no longer renewing it", holder, owner)
         _forget_holder(key, holder)
-    except (WorkspaceUnavailable, WorkspaceCapacityExhausted):  # the pool is full: refused, the next beat retries
+    except WorkspaceUnavailable:  # refused (the detail is logged at DEBUG by _take_lease): the next beat retries
         if key not in _renewal_refused:
             _renewal_refused.add(key)
-            logger.warning("Workspace lease of %s was not renewed (no slot free); retrying each beat", owner)
+            logger.warning("Workspace lease of %s was not renewed; retrying each beat until it is", owner)
     except Exception:  # a DB or other fault must not end the beat: the next one retries
         logger.exception("Could not renew or settle the workspace lease of %s; the next beat retries", owner)
 
@@ -278,6 +281,7 @@ async def _leased_directory(company: uuid.UUID, owner: str, holder: str) -> str:
     key: WorkspaceKey = (company, owner)
     async with _owner_lock(owner):
         directory = await _prepared_directory(key, root, holder)
+        _renewal_refused.discard(key)
         _holders.setdefault(key, set()).add(holder)
         _pending_release.get(key, set()).discard(holder)  # taken again: active, no longer a release to retry
         _unqueue_unscoped(key[1], holder)
@@ -416,6 +420,7 @@ async def _release_hold(key: WorkspaceKey, holder: str) -> None:
     users.discard(holder)
     if not users:
         _holders.pop(key, None)
+        _renewal_refused.discard(key)
         beat = _heartbeats.pop(key, None)
         if beat:
             beat.cancel()

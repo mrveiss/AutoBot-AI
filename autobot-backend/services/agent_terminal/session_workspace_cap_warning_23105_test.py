@@ -46,8 +46,19 @@ async def test_two_beats_at_the_cap_warn_once_and_never_log_a_traceback(monkeypa
 @pytest.mark.asyncio
 async def test_a_success_then_the_cap_again_warns_again(monkeypatch, caplog):
     caplog.set_level(logging.WARNING)
-    await _beat_once(monkeypatch, sw.WorkspaceCapacityExhausted("full"))
+    await _beat_once(monkeypatch, sw.WorkspaceUnavailable("full"))
     await _beat_once(monkeypatch, [None])
-    await _beat_once(monkeypatch, sw.WorkspaceCapacityExhausted("full"))
+    await _beat_once(monkeypatch, sw.WorkspaceUnavailable("full"))
+
+    assert len(_warnings(caplog)) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_released_then_retaken_key_warns_again_on_its_first_refusal(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setattr(sw, "_release_in_db", AsyncMock())
+    await _beat_once(monkeypatch, sw.WorkspaceUnavailable("full"))
+    await sw._release_hold(KEY, "agent:s-1")
+    await _beat_once(monkeypatch, sw.WorkspaceUnavailable("full"))
 
     assert len(_warnings(caplog)) == 2
