@@ -326,10 +326,12 @@ async def lifespan(app: FastAPI):
     if local_admin_socket is not None:
         await local_admin_socket.stop()
         logger.info("Local self-update admin socket stopped")
-    await cancel_and_wait(self_heartbeat_task, "Self-managed node heartbeat stopped")
-    await cancel_and_wait(version_checker_task, "Version checker stopped")
-    await cancel_and_wait(a2a_card_task, "A2A card refresh task stopped")
-    await cancel_and_wait(copy_delete_task, "Pending backend-copy delete worker stopped")
+    await cancel_and_wait(
+        (self_heartbeat_task, "Self-managed node heartbeat stopped"),
+        (version_checker_task, "Version checker stopped"),
+        (a2a_card_task, "A2A card refresh task stopped"),
+        (copy_delete_task, "Pending backend-copy delete worker stopped"),
+    )
     stop_schedule_executor()
     logger.info("Schedule executor stopped")
     stop_security_posture_auditor()
