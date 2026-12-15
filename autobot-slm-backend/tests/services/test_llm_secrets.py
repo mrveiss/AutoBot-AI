@@ -322,6 +322,10 @@ class TestDeleteProviderApiKey:
         )
         removed.assert_not_awaited()
         assert deferred == [copy_id] and stored == {"name": "openai", "keep": "me"}
+        # audited as scheduled now; the drain audits ``delete`` when the external call actually runs (#23200)
+        assert [(e["operation"], e["actor"], e["store"]) for e in slm.audit] == [
+            ("delete-scheduled", "admin-2", "main-backend")
+        ]
 
     @pytest.mark.asyncio
     async def test_a_malformed_backend_copy_id_is_no_copy_and_makes_no_backend_call(self, slm, uvc, monkeypatch):

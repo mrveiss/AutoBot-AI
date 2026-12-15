@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_int_clamped
 from models.pending_backend_copy_delete import PendingBackendCopyDelete
+from services import slm_vault
 from user_management.services import vault_client
 
 logger = logging.getLogger(__name__)
@@ -68,10 +69,22 @@ async def _fail(db: AsyncSession, row: PendingBackendCopyDelete, exc: Exception)
     logger.warning("pending backend-copy delete failed (attempt %d): %s", row.attempts, row.last_error)
 
 
+def _audit_name(provider_name: str) -> str:
+    """The vault name the provider's key is audited under: the one ``llm_secrets`` saved it as (#23200)."""
+    from user_management.services.llm_secrets import _vault_name  # local: it imports the vault client as well
+
+    return _vault_name(provider_name)
+
+
 async def _attempt(db: AsyncSession, row: PendingBackendCopyDelete) -> bool:
-    """Delete one copy and clear its row; on a backend failure keep the row. Returns whether it is gone."""
+    """Delete one copy, audit it ``delete``, and clear its row; on a failure of either keep the row (retried).
+
+    The save audited this delete as ``delete-scheduled``; this is the entry that says it actually happened.
+    """
     try:
         await vault_client.delete_backend_copy(uuid.UUID(row.copy_id))
+        who = row.actor or slm_vault.SERVICE_ACTOR
+        await slm_vault.record_legacy_delete(_audit_name(row.provider_name), who, store="main-backend")
     except vault_client.VaultClientError as exc:
         await _fail(db, row, exc)
         return False

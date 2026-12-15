@@ -79,7 +79,10 @@ def env(monkeypatch):
     monkeypatch.setattr(mod, "_remove", _remove)
     monkeypatch.setattr(mod, "_new", lambda c, p, a: _Row(copy_id=c, provider_name=p, actor=a, attempts=0))
     monkeypatch.setitem(sys.modules, "services.database", SimpleNamespace(db_service=SimpleNamespace(session=_session)))
-    return SimpleNamespace(mod=mod, client=client, backend=backend, table=table, db=db)
+    audited = AsyncMock()  # the vault's audit entry for the delete (#23200): ``delete`` once it actually ran
+    monkeypatch.setattr(mod, "slm_vault", SimpleNamespace(record_legacy_delete=audited, SERVICE_ACTOR="slm-backend"))
+    monkeypatch.setattr(mod, "_audit_name", lambda provider: f"llm:provider:{provider}:api_key")
+    return SimpleNamespace(mod=mod, client=client, backend=backend, table=table, db=db, audited=audited)
 
 
 def _pending(env, copy_id: uuid.UUID) -> _Row:
@@ -115,6 +118,16 @@ def test_drain_deletes_the_copy_and_clears_its_row(env):
 
     env.backend.assert_awaited_once_with(copy_id)
     assert left == 0 and env.table == []
+    env.audited.assert_awaited_once_with("llm:provider:gone:api_key", "admin", store="main-backend")
+
+
+def test_a_delete_whose_audit_cannot_be_stored_keeps_its_row_and_is_retried(env):
+    copy_id = uuid.uuid4()
+    row = _pending(env, copy_id)
+    env.audited.side_effect = env.client.VaultClientError("audit store down")
+
+    assert asyncio.run(env.mod.drain_pending()) == 1
+    assert env.table == [row] and row.attempts == 1
 
 
 def test_a_failed_delete_leaves_a_durable_row_with_the_error_type_only(env):

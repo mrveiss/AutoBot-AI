@@ -73,7 +73,7 @@ PHASE_INTENT = "intent"
 NAME_MAX_LENGTH = 255
 OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE, OP_REWRAP = "set", "rotate", "delete", "migrate", "rewrap"
 OP_PENDING, OP_PROMOTE, OP_ROTATION_ABORT = "pending", "promote", "rotation-abort"
-OP_REMOTE_COPY_POSSIBLE = "remote-copy-possible"
+OP_REMOTE_COPY_POSSIBLE, OP_DELETE_SCHEDULED = "remote-copy-possible", "delete-scheduled"
 #: Advisory lock id ordering writes (shared) against the rotation marker (``rewrap_secret``/``abort``: exclusive).
 ROTATION_LOCK_ID = 23198
 #: The reserved row marking a root-key rotation in progress (#23198): no secret, only the target KEK's fingerprint.
@@ -560,13 +560,13 @@ async def rewrap_secret(
         return True
 
 
-async def record_legacy_delete(name: str, actor: str) -> None:
-    """Audit an admin's delete of a legacy-only secret (no vault entry), the same entry a vault delete writes.
+async def record_legacy_delete(name: str, actor: str, *, operation: str = OP_DELETE, store: str = "legacy") -> None:
+    """Audit an admin's delete of a secret held outside the vault, the same entry a vault delete writes.
 
-    The entry carries ``store="legacy"`` so the trail says which store held it. Raises ``SlmVaultError`` when
-    it cannot be stored; the caller then does not commit the delete.
+    ``store`` says which store held it (``legacy``, or ``main-backend``); *operation* is ``OP_DELETE_SCHEDULED``
+    when the external delete only runs after the save commits (#23200). ``SlmVaultError`` if it cannot be stored.
     """
-    await _audit(name, OP_DELETE, actor, store="legacy")
+    await _audit(name, operation, actor, store=store)
 
 
 async def record_remote_copy_possible(name: str, actor: str, *, proposal: str) -> None:
