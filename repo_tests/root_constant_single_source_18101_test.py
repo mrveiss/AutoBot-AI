@@ -167,21 +167,24 @@ def _is_root_constant(value: ast.expr, rel: str, top_level: frozenset[str], dept
 
 
 def _children(stmt: ast.stmt) -> list[ast.stmt]:
-    """Statements nested directly inside *stmt*'s `body`/`orelse`/`finalbody`/`except` blocks."""
+    """Statements nested directly inside *stmt*'s `body`/`orelse`/`finalbody`/`except`/`case` blocks."""
     out: list[ast.stmt] = []
-    for field in ("body", "handlers", "orelse", "finalbody"):
+    for field in ("body", "handlers", "orelse", "finalbody", "cases"):
         for inner in getattr(stmt, field, None) or []:
-            out.extend(inner.body if isinstance(inner, ast.ExceptHandler) else [inner])
+            out.extend(inner.body if isinstance(inner, (ast.ExceptHandler, ast.match_case)) else [inner])
     return out
 
 
-def _module_assignments(body: list[ast.stmt]) -> Iterator[ast.stmt]:
-    """Statements at module level, including those nested in `try`/`if`/`with`/loops; never def or class bodies."""
+def _module_assignments(body: list[ast.stmt], *, into_classes: bool = False) -> Iterator[ast.stmt]:
+    """Statements at this level, nested `try`/`if`/`with`/loop/`match` included; never defs, classes only if asked."""
     for stmt in body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if isinstance(stmt, ast.ClassDef):
+            yield from _module_assignments(stmt.body, into_classes=True) if into_classes else ()
             continue
         yield stmt
-        yield from _module_assignments(_children(stmt))
+        yield from _module_assignments(_children(stmt), into_classes=into_classes)
 
 
 def _bind(depths: dict[str, int], stmt: ast.stmt) -> None:
@@ -211,7 +214,7 @@ def module_depths(source: str) -> dict[str, int]:
     return depths
 
 
-def bound_hops(assigns: list[ast.Assign], seed: dict[str, int]) -> dict[str, int]:
+def bound_hops(assigns: list[ast.stmt], seed: dict[str, int]) -> dict[str, int]:
     """*seed* extended with the names *assigns* bind to a `__file__` climb, in source order."""
     depths = dict(seed)
     for stmt in sorted(assigns, key=lambda a: a.lineno):

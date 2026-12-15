@@ -9,12 +9,9 @@ tree, `git_repo_root(start)` for callers that go on to run `git ls-files`. A fun
 body is `Path(__file__).resolve().parents[N]` is the same answer re-derived, and it is the
 fragile form: the depth encodes the file's position, so moving the file silently moves "root".
 
-The detector is name-agnostic. The census behind #18101 found six names for the one concept, and
-a name-keyed detector would have missed the seventh.
-
-Exemptions are a ledger, not a waiver. Each carries a reason; each is re-derived from the tree
-by the detector itself, so an entry that no longer matches (the file converted, moved, or its
-resolver deleted) fails here instead of lingering as an unexplained exemption.
+The detector is name-agnostic: the #18101 census found six names for the one concept. Exemptions
+are a ledger, not a waiver: each carries a reason and is re-derived from the tree by the detector,
+so an entry that no longer matches (converted, moved, resolver deleted) fails here.
 """
 
 from __future__ import annotations
@@ -226,7 +223,7 @@ def _function_climbs(fn: ast.FunctionDef | ast.AsyncFunctionDef, rel: str, seed:
     if _climbs_in([n for p in (fn.args, *fn.decorator_list) for n in ast.walk(p)], rel, seed):
         return True
     depths = dict(seed)
-    for stmt in _module_assignments(fn.body):
+    for stmt in _module_assignments(fn.body, into_classes=True):
         if _climbs_in(_stmt_nodes(stmt), rel, depths):
             return True
         depths = bound_hops([stmt], depths)
@@ -305,6 +302,18 @@ def body_climbs(source: str, rel: str) -> list[str]:
             "scripts/c.py",
             "def f():\n    here = Path(__file__).parent\n    result = here.parent\n    here = Path(__file__)\n"
             "    return result\n",
+            ["f"],
+        ),
+        (
+            "known-bad: a climb inside a match arm",
+            "scripts/c.py",
+            "def f(x):\n    match x:\n        case 1:\n            return Path(__file__).resolve().parents[1]\n",
+            ["f"],
+        ),
+        (
+            "known-bad: a climb in a function-local class body",
+            "scripts/c.py",
+            "def f():\n    class C:\n        R = Path(__file__).resolve().parents[1]\n    return C\n",
             ["f"],
         ),
         (
