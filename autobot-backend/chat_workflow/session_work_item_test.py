@@ -208,7 +208,7 @@ class TestBindingAuthorisationIsRecheckedPerTurn:
                 },
             ),
             patch(
-                "chat_workflow.tiered_context_sources._is_platform_admin",
+                "user_management.platform_admin.is_platform_admin",
                 new_callable=AsyncMock,
                 return_value=is_admin,
             ),

@@ -33,6 +33,7 @@ from autobot_shared.plugin_sdk.lifecycle import RestartRequired, enable_attribut
 from autobot_shared.plugin_sdk.loader import validate_plugin_config
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from plugin_capability_audit_models import CapabilityAuditEntry, CapabilityAuditLogResponse
 from plugin_config_store import load_plugin_config as _load_plugin_config
 from plugin_config_store import save_plugin_config as _save_plugin_config
 from plugin_enable_state import decide_plugin_enabled, plugin_decision_message, require_enabled
@@ -136,20 +137,6 @@ class ApproveCapabilitiesRequest(BaseModel):
         ...,
         description="List of capability strings to approve (e.g. ['kb:read', 'llm:call'])",
     )
-
-
-class CapabilityAuditEntry(BaseModel):
-    """Single capability audit log entry.
-
-    Issue #9049.
-    """
-
-    timestamp: str
-    plugin_name: str
-    capability: str
-    granted: bool
-    operation: str
-    metadata: str
 
 
 @router.post(
@@ -392,12 +379,12 @@ async def disable_plugin(
     return {"status": "success", "message": plugin_decision_message(plugin_name, False, loaded)}
 
 
-@router.get("/plugins/audit")
+@router.get("/plugins/audit", response_model=CapabilityAuditLogResponse)
 @with_error_handling(error_code_prefix="PLUGIN_AUDIT_GET")
 async def get_capability_audit_log(
     limit: int = 100,
     admin_check: bool = Depends(check_admin_permission),
-) -> Dict[str, List[CapabilityAuditEntry]]:
+) -> CapabilityAuditLogResponse:
     """
     Fetch capability audit log from Redis.
 
@@ -440,7 +427,7 @@ async def get_capability_audit_log(
             )
         )
 
-    return {"entries": audit_entries, "total": len(audit_entries)}
+    return CapabilityAuditLogResponse(entries=audit_entries, total=len(audit_entries))
 
 
 @router.get("/plugins/{plugin_name}")
