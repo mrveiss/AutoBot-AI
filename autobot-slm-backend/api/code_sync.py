@@ -79,6 +79,7 @@ from models.database import FleetSyncJob as FleetSyncJobModel
 from models.database import FleetSyncNodeState as FleetSyncNodeStateModel
 from models.database import Node, NodeCodeSource, NodeRole, RoleStatus, Setting, UpdateSchedule
 from models.enrollment_skip import EnrollmentSkip
+from models.schemas_code_sync import MarkSyncedRequest, MarkSyncedResponse
 from models.schemas import (
     CodeSyncRefreshResponse,
     CodeSyncStatusResponse,
@@ -3568,20 +3569,6 @@ async def _advance_node_version_if_fully_synced(component: str) -> None:
         await _update_fleet_node_version(node_id)
     except Exception as exc:  # noqa: BLE001 - best-effort side effect, never break the caller
         logger.warning("drift resolve %s: could not advance node code_version: %s", component, exc)
-
-
-class MarkSyncedRequest(BaseModel):
-    """Request to mark a node as synced without running rsync."""
-
-    version: str | None = None  # commit hash; defaults to slm_agent_latest_commit
-
-
-class MarkSyncedResponse(BaseModel):
-    """Response for mark-synced endpoint."""
-
-    success: bool
-    node_id: str
-    version: str
 
 
 @router.post("/nodes/{node_id}/mark-synced", response_model=MarkSyncedResponse)
