@@ -44,6 +44,7 @@ async def test_the_later_tasks_are_cancelled_before_the_first_one_finishes_unwin
         finally:
             order.append("first unwinding")
             await release.wait()  # still unwinding: a per-task cancel would not have reached the second yet
+            order.append("first released")  # missing if a timeout had to interrupt the wait instead
 
     async def _second() -> None:
         try:
@@ -54,7 +55,9 @@ async def test_the_later_tasks_are_cancelled_before_the_first_one_finishes_unwin
 
     first, second = asyncio.create_task(_slow_to_stop()), asyncio.create_task(_second())
     await asyncio.sleep(0)
-    # Per-task cancel-then-await would wait on the first forever: bounded, so a regression fails instead of hanging.
+    # Per-task cancel-then-await would block on the first until the bound interrupts it: "first released" is then
+    # never recorded, so the regression fails rather than passing after a stall.
     await asyncio.wait_for(cancel_and_wait((first, "first stopped"), (second, "second stopped")), timeout=5)
 
-    assert order == ["first unwinding", "second cancelled"] and first.done() and second.cancelled()
+    assert order == ["first unwinding", "second cancelled", "first released"]
+    assert first.cancelled() and second.cancelled()

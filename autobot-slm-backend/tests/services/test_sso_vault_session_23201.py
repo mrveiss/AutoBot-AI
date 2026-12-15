@@ -39,7 +39,10 @@ def _writes_through_another_session(source: str) -> list[str]:
     bad = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom) and node.module == "services.slm_vault":
-            bad += [f"import {alias.name}:{node.lineno}" for alias in node.names if alias.name in _WRITERS]
+            bad += [f"import {alias.name}:{node.lineno}" for alias in node.names if alias.name in _WRITERS | {"*"}]
+            continue
+        if isinstance(node, ast.ImportFrom) and node.module == "services":  # an alias hides it from the matcher
+            bad += [f"alias {a.asname}:{node.lineno}" for a in node.names if a.name == "slm_vault" and a.asname]
             continue
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
             continue
@@ -71,6 +74,9 @@ def test_no_sso_vault_write_goes_through_the_users_session(relative: str) -> Non
         ("slm_vault.get_secret(session, 'n')", False),  # a read is not a write
         ("from services.slm_vault import set_pending", True),  # a bare call would escape the attribute matcher
         ("from services.slm_vault import get_secret", False),
+        ("from services.slm_vault import *", True),
+        ("from services import slm_vault as vault", True),
+        ("from services import slm_vault", False),
     ],
 )
 def test_the_matcher_flags_only_a_write_through_another_session(call: str, flagged: bool) -> None:
