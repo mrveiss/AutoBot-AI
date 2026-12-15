@@ -1,7 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 """Registry for AUTOBOT_* env vars: type-safe access; ``check_env_var_registry`` requires each one. Closes GH#7081.
-
 New vars go in an ``env_registry_<component>.py`` sibling imported above (#14236, #18391); this file is at its limit."""
 
 from __future__ import annotations
