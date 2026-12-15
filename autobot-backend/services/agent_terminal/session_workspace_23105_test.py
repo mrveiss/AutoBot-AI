@@ -205,7 +205,7 @@ async def test_creating_a_terminal_session_for_another_users_chat_is_a_403(monke
     with pytest.raises(HTTPException) as refused:
         await require_terminal_chat_owner(MagicMock(), "conv-1", ALICE)
 
-    assert refused.value.status_code == 403
+    assert refused.value.status_code == 403 and refused.value.detail == terminal_workspace_module.CHAT_NOT_YOURS
     await require_terminal_chat_owner(MagicMock(), None, ALICE)  # no chat named: nothing to verify here
 
 

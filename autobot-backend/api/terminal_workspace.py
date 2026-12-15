@@ -21,6 +21,9 @@ from utils.chat_utils import get_chat_history_manager
 
 logger = get_logger(__name__)
 
+#: The one 403 detail a client sees when its terminal's chat cannot be verified as its own (#23105, #17601).
+CHAT_NOT_YOURS = "the chat could not be verified as yours"
+
 #: Messages that use the shell, so renew its workspace lease; renewal runs at most once per interval.
 WORKSPACE_USING_MESSAGES = frozenset({"input", "terminal_stdin"})
 
@@ -32,8 +35,9 @@ async def require_terminal_chat_owner(http_request: Request, conversation_id: st
         return
     try:
         await require_chat_owner(get_chat_history_manager(http_request), conversation_id, owner)
-    except WorkspaceUnavailable as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except WorkspaceUnavailable as exc:  # the reason is logged; the client gets one fixed refusal (#17601)
+        logger.warning("Terminal chat %s refused for its caller: %s", conversation_id, exc)
+        raise HTTPException(status_code=403, detail=CHAT_NOT_YOURS) from None
 
 
 def terminal_principal(config: dict) -> dict:
