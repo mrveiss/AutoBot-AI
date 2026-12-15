@@ -22,7 +22,13 @@ from fastapi.testclient import TestClient
 
 import auth_service_opt_in
 from autobot_shared import node_proxy
-from autobot_shared.slm_credential_actions import PROPOSAL_PATH, SSH_PASSWORD_DELETE, claim_path
+from autobot_shared.slm_credential_actions import (
+    PROPOSAL_PATH,
+    SLM_SECRET_MIGRATE,
+    SSH_PASSWORD_DELETE,
+    batch_id,
+    claim_path,
+)
 from testkit.fake_async_session import FakeAsyncSession
 
 KEY = "k" * 40  # pragma: allowlist secret
@@ -112,3 +118,52 @@ def test_propose_is_refused_with_a_clear_message_when_slm_and_backend_are_split(
         response = world.client.post(PROPOSE, json=NODE, headers=KEY_HEADERS)
     assert response.status_code == 409 and response.json()["detail"] == SPLIT_DEPLOYMENT_MESSAGE
     world.service.create_approval.assert_not_awaited()
+
+
+_KEYS = ["hf_token", "sso:provider:0b9c1c1e-0000-4000-8000-000000000001:client_secret"]  # pragma: allowlist secret
+_MIGRATION = {"action": SLM_SECRET_MIGRATE.name, "node_id": batch_id(_KEYS), "keys": _KEYS}
+
+
+def test_the_slm_proposes_moving_n_secrets_in_one_approval_naming_keys_and_never_a_value(world) -> None:
+    """#22630: one approval covers N key NAMES (an SSO key too), carried in ``keys``, not in ``node_id``."""
+    response = world.client.post(PROPOSE, json=_MIGRATION, headers=KEY_HEADERS)
+
+    assert response.status_code == 201 and response.json()["created"] is True
+    created = world.service.create_approval.await_args.kwargs
+    assert created["context"] == {
+        "action": SLM_SECRET_MIGRATE.name,
+        "node_id": batch_id(_KEYS),
+        "credential_kind": "slm_system_secret",
+        "keys": sorted(_KEYS),
+    }
+    assert "2 SLM secret(s)" in created["title"] and "hf_token" in created["description"]
+    assert created["requested_by_agent"] == f"slm-vault:{batch_id(_KEYS)}"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"action": SLM_SECRET_MIGRATE.name, "node_id": "hf_token"},
+        {**_MIGRATION, "node_id": batch_id(["other"])},
+        {**_MIGRATION, "keys": ["has space"]},
+        {"action": SSH_PASSWORD_DELETE.name, "node_id": "node-a", "keys": ["hf_token"]},
+    ],
+    ids=["no-keys", "digest-mismatch", "bad-key-name", "keys-on-another-action"],
+)
+def test_a_migration_proposal_must_name_its_keys_and_match_their_digest(world, body) -> None:
+    assert world.client.post(PROPOSE, json=body, headers=KEY_HEADERS).status_code == 422
+    world.service.create_approval.assert_not_awaited()
+
+
+def test_the_real_gate_admits_the_slm_key_to_the_migration_claim_route_and_hands_the_claim_to_the_stubbed_service(
+    world,
+) -> None:
+    response = world.client.post(CLAIM, json=_MIGRATION, headers=KEY_HEADERS)
+    assert response.status_code == 200 and response.json()["node_id"] == batch_id(_KEYS)
+    world.claim.assert_awaited_once()
+
+
+def test_a_claim_for_another_key_set_is_refused_before_the_gate(world) -> None:
+    other = {**_MIGRATION, "keys": [*_KEYS, "extra_key"]}
+    assert world.client.post(CLAIM, json=other, headers=KEY_HEADERS).status_code == 422
+    world.claim.assert_not_awaited()
