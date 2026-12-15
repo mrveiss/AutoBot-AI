@@ -239,10 +239,39 @@ def test_the_worker_template_answers_an_undecodable_reference_with_422_not_500()
     )
     text = template.read_text(encoding="utf-8")
     body = text.split("async def create_voice", 1)[1].split("@app.delete", 1)[0]
-    assert 'type(e).__name__ == "LibsndfileError"' in body and "HTTPException(" in body
-    assert body.index('"code": UNSUPPORTED_AUDIO_CODE') < body.index("HTTPException(500")  # the 4xx branch is first
+    assert body.index("_reference_rejection(e)") < body.index("HTTPException(500")  # the 4xx branch is first
+    assert "{e}" not in body  # no exception text in a detail: it names the worker's temp file (#18477)
     # The worker cannot import the backend, so it holds its own copy of the code: pin the two equal (#18477).
     assert f'\nUNSUPPORTED_AUDIO_CODE = "{UNSUPPORTED_AUDIO_CODE}"\n' in text
+
+
+def _worker_reference_rejection():
+    """The worker's own ``_reference_rejection``, executed out of its template (#21363)."""
+    from testkit.tts_worker_template import load_tts_worker_template
+
+    return load_tts_worker_template({"_reference_rejection"})["_reference_rejection"]
+
+
+def test_the_worker_answers_garbage_bytes_named_wav_with_the_coded_422(tmp_path):
+    """The backend always sends ``ref.wav``; pocket_tts reads it with ``wave``, which raises ``wave.Error`` (#18477)."""
+    reject = _worker_reference_rejection()
+    for garbage in (b"this is not audio at all, not even close", b"x"):  # no RIFF header; too short for one
+        ref = tmp_path / "ref.wav"
+        ref.write_bytes(garbage)
+        with pytest.raises((wave.Error, EOFError)) as caught:
+            wave.open(str(ref), "rb")
+        rejection = reject(caught.value)
+        assert rejection is not None and rejection.status_code == 422, garbage
+        assert rejection.detail["code"] == UNSUPPORTED_AUDIO_CODE
+        assert str(tmp_path) not in rejection.detail["message"]  # the temp-file path never leaves the worker
+
+
+def test_the_worker_rejection_covers_libsndfile_and_leaves_other_failures_to_the_500():
+    reject = _worker_reference_rejection()
+    libsndfile_error = type("LibsndfileError", (RuntimeError,), {})
+    assert reject(libsndfile_error("Error opening '/tmp/x.m4a': Format not recognised")).status_code == 422
+    for other in (RuntimeError("model crashed"), OSError("disk full"), ValueError("bad name")):
+        assert reject(other) is None, other
 
 
 _CODED_422 = json.dumps({"detail": {"code": UNSUPPORTED_AUDIO_CODE, "message": "Format not recognised"}})

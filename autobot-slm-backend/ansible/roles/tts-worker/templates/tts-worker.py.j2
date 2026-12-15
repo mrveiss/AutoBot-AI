@@ -16,6 +16,7 @@ import logging
 import os
 import threading
 import uuid
+import wave
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -614,6 +615,23 @@ async def list_voices() -> JSONResponse:
     return JSONResponse(voices)
 
 
+#: The stdlib WAV reader's decode failures: pocket_tts opens a ``.wav`` reference with ``wave``, which raises
+#: ``wave.Error`` for bytes without a RIFF header and ``EOFError`` for a file too short to hold one (#18477).
+_STDLIB_WAV_DECODE_ERRORS = (wave.Error, EOFError)
+#: The 422 message; fixed text, never the exception's, which names the worker's temp file (#18477).
+UNSUPPORTED_AUDIO_MESSAGE = "Reference audio could not be decoded"
+
+
+def _reference_rejection(e: BaseException) -> Optional[HTTPException]:
+    """The coded 422 when *e* is the reference failing to decode (the client's file), else None (#18477).
+
+    ``LibsndfileError`` is matched by name: soundfile is imported by the TTS library, not by this module.
+    """
+    if isinstance(e, _STDLIB_WAV_DECODE_ERRORS) or type(e).__name__ == "LibsndfileError":
+        return HTTPException(422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": UNSUPPORTED_AUDIO_MESSAGE})
+    return None
+
+
 @app.post("/voices/create")
 async def create_voice(
     name: str = Form(...),
@@ -634,11 +652,11 @@ async def create_voice(
         vid = await loop.run_in_executor(None, _run_create_voice, name, tmp_path)
     except Exception as e:
         logger.error("Voice creation error: %s", e)
-        if type(e).__name__ == "LibsndfileError":  # #18477: the reference could not be decoded: the client's file
-            raise HTTPException(
-                422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": f"Reference audio could not be decoded: {e}"}
-            ) from e
-        raise HTTPException(500, detail=f"Voice creation failed: {e}") from e
+        rejection = _reference_rejection(e)
+        if rejection is not None:
+            raise rejection from e
+        # The detail names the failure's type only: its text can carry the worker's temp-file path (#18477).
+        raise HTTPException(500, detail=f"Voice creation failed: {type(e).__name__}") from e
     finally:
         os.unlink(tmp_path)
     return JSONResponse({"id": vid, "name": name})
