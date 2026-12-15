@@ -252,6 +252,7 @@ DECLARED_SCOPES = {
         "pipeline-scripts/",
     ),
     "endpoint-getsource-assertion-scan": ("autobot-backend", "autobot-slm-backend"),
+    "exception-text-to-client-scan": ("autobot-backend",),
     "ansible-concept-forks-17856-scan": ("autobot-slm-backend/ansible",),
     "ansible-status-queries-check-mode-sweep": ("autobot-slm-backend/ansible",),
     "defined-twice-18094-scan": (
@@ -518,5 +519,15 @@ DECLARED_SCOPES = {
         "constraints",
         "pyproject.toml",
         "requirements",
+    ),
+    "hook-dispatch-sites-23162": ("autobot-backend", "autobot_shared"),
+    "hook-subscriber-sites-23162": ("plugins",),
+    "root-constant-depth-scan": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "pipeline-scripts",
+        "scripts",
+        "tools",
     ),
 }
