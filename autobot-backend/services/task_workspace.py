@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Iterator, Optional
 
 from autobot_shared.after_commit import defer_until_commit
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import utc_timestamp
@@ -54,6 +55,10 @@ _MAX_WORKTREES_PER_AGENT = 5
 # when the truth is yes, which costs a whole session's work and never looks like
 # a mistake while it is happening.
 _WORKSPACE_BASE_REF = os.environ.get("AUTOBOT_WORKSPACE_BASE_REF") or "origin/main"
+# #16218: `git worktree add`/`remove` check out or delete a whole tree, which on a large repository outlasts
+# run_git's probe timeout (AUTOBOT_GIT_PROBE_TIMEOUT_SECONDS). Bounded, never unbounded: a hung git must not
+# hold an allocation forever. Registered in env_registry_task_workspace.
+_WORKTREE_GIT_TIMEOUT_SECONDS = env_int_clamped("AUTOBOT_WORKSPACE_GIT_TIMEOUT_SECONDS", 600, 30, 3600)
 
 
 @contextmanager
@@ -224,6 +229,7 @@ def release_workspace(
         run_git(
             ["worktree", "remove", "--force", str(workspace_dir)],
             cwd=str(root),
+            timeout=_WORKTREE_GIT_TIMEOUT_SECONDS,
             check=True,
         )
         # Best-effort branch deletion — ignore failures (e.g. branch pushed / not
@@ -396,37 +402,51 @@ def _fetched_base_ref(root: Path) -> str | None:
 
 
 def _git_add_worktree(root: Path, workspace_dir: Path, branch: str) -> None:
-    """Run git worktree add, handling pre-existing branch/directory gracefully."""
+    """Run git worktree add, handling pre-existing branch/directory gracefully.
+
+    A timeout (``_WORKTREE_GIT_TIMEOUT_SECONDS``) is logged and re-raised like a failure: the allocation
+    fails, and whatever git left behind is the same partial state a failed ``add`` leaves (#16218).
+    """
     base_ref = _fetched_base_ref(root)
     add_argv = ["worktree", "add", "-b", branch, str(workspace_dir)]
     if base_ref is not None:
         add_argv.append(base_ref)
     try:
-        run_git(add_argv, cwd=str(root), check=True)
+        run_git(add_argv, cwd=str(root), timeout=_WORKTREE_GIT_TIMEOUT_SECONDS, check=True)
+    except subprocess.TimeoutExpired:
+        logger.error("git worktree add timed out after %ss for branch=%s", _WORKTREE_GIT_TIMEOUT_SECONDS, branch)
+        raise
     except subprocess.CalledProcessError as exc:
-        stderr = exc.stderr or ""
+        if "already exists" not in (exc.stderr or ""):
+            logger.error("git worktree add failed for branch=%s: %s", branch, exc.stderr or "")
+            raise
         # Branch already exists from a previous partial allocation — reuse it
-        if "already exists" in stderr:
-            try:
-                run_git(
-                    ["worktree", "add", str(workspace_dir), branch],
-                    cwd=str(root),
-                    check=True,
-                )
-            except subprocess.CalledProcessError as exc2:
-                stderr2 = exc2.stderr or ""
-                # Worktree dir is already registered in git — treat as resumed
-                if "already checked out" in stderr2 and workspace_dir.exists():
-                    logger.info(
-                        "Worktree for branch=%s already registered at %s — resuming",
-                        branch,
-                        workspace_dir,
-                    )
-                else:
-                    logger.error("git worktree add failed for branch=%s: %s", branch, stderr2)
-                    raise
+        _git_add_existing_branch(root, workspace_dir, branch)
+
+
+def _git_add_existing_branch(root: Path, workspace_dir: Path, branch: str) -> None:
+    """``git worktree add`` onto a branch that already exists; an already-registered worktree is resumed."""
+    try:
+        run_git(
+            ["worktree", "add", str(workspace_dir), branch],
+            cwd=str(root),
+            timeout=_WORKTREE_GIT_TIMEOUT_SECONDS,
+            check=True,
+        )
+    except subprocess.TimeoutExpired:
+        logger.error("git worktree add timed out after %ss for branch=%s", _WORKTREE_GIT_TIMEOUT_SECONDS, branch)
+        raise
+    except subprocess.CalledProcessError as exc2:
+        stderr2 = exc2.stderr or ""
+        # Worktree dir is already registered in git — treat as resumed
+        if "already checked out" in stderr2 and workspace_dir.exists():
+            logger.info(
+                "Worktree for branch=%s already registered at %s — resuming",
+                branch,
+                workspace_dir,
+            )
         else:
-            logger.error("git worktree add failed for branch=%s: %s", branch, stderr)
+            logger.error("git worktree add failed for branch=%s: %s", branch, stderr2)
             raise
 
 

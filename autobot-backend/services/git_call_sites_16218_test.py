@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+import services.task_workspace as task_workspace
 from api.analytics_precommit import get_file_content, get_staged_files
 from autobot_shared.isolated_git import isolated_git_env
 from code_intelligence.code_evolution_miner import _run_git as miner_run_git
@@ -88,3 +89,43 @@ def test_release_workspace_removes_the_worktree_and_branch(repo):
 
     assert not workspace.exists()
     assert _git(repo, "branch", "--list", "task-t16218") == ""
+
+
+@pytest.mark.parametrize("existing_branch", [False, True])
+def test_a_worktree_add_that_times_out_fails_the_allocation_with_its_own_timeout(repo, monkeypatch, existing_branch):
+    """`git worktree add` gets the workspace timeout, not the probe's, and a timeout is raised, not swallowed."""
+    seen: list[float] = []
+
+    def fake_run_git(argv, *, timeout=None, **kwargs):
+        seen.append(timeout)
+        if existing_branch and len(seen) == 1:
+            raise subprocess.CalledProcessError(255, ["git", *argv], stderr="a branch named 'x' already exists")
+        raise subprocess.TimeoutExpired(["git", *argv], timeout)
+
+    monkeypatch.setattr(task_workspace, "run_git", fake_run_git)
+    monkeypatch.setattr(task_workspace, "_fetched_base_ref", lambda root: None)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        task_workspace._git_add_worktree(repo, repo / ".task-workspaces" / "task-t", "task-t")
+    assert seen == [task_workspace._WORKTREE_GIT_TIMEOUT_SECONDS] * (2 if existing_branch else 1)
+
+
+def test_the_miners_run_git_hands_git_exactly_its_git_env_rule(monkeypatch, tmp_path):
+    """``_run_git`` no longer passes ``git_env()`` itself; what ``run_git`` applies must equal it.
+
+    ``co_change_test`` pins the rule on ``git_env()``; this pins that the call really gets it.
+    """
+    import autobot_shared.git_probe as git_probe
+    from code_intelligence.code_evolution_miner import git_env
+
+    seen: list[dict] = []
+
+    def capture(argv, **kwargs):
+        seen.append(kwargs["env"])
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setenv("GIT_DIR", "/somewhere/else")
+    monkeypatch.setattr(git_probe.subprocess, "run", capture)
+    miner_run_git(str(tmp_path), "log", "-1")
+
+    assert seen == [git_env()] and "GIT_DIR" not in seen[0]

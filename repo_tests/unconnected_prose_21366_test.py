@@ -5,24 +5,31 @@
 """A path quoted in a message is not a call site (#21366): the contrast fixtures for `_unconnected_prose`.
 
 `POST /api/knowledge_base/index/code` was "connected" by an operator hint that names it, while no product
-code called it. `blank_mentions` is what the caller scan reads instead of the raw source.
+code called it. `blank_mentions` is what the caller scan reads instead of the raw source, so every case
+here goes through the gate's own caller scan, `_unconnected_routes.other_callers`, on a one-file tree.
 """
 
 from __future__ import annotations
 
+import functools
+
 import pytest
 from repo_tests._paths import repo_root
+from repo_tests._unconnected_common import Tree
 from repo_tests._unconnected_prose import blank_mentions
-from repo_tests._unconnected_routes import load_script
+from repo_tests._unconnected_routes import Audit, other_callers
 
 _PATH = "/api/knowledge_base/index/code"
 
 
+@functools.lru_cache(maxsize=1)
+def _audit() -> Audit:
+    return Audit(repo_root())
+
+
 def _callers(rel: str, source: str) -> set[str]:
-    """The `/api/` paths the caller scan would read from *source* once mentions are blanked."""
-    audit = load_script(repo_root(), "audit_api_wiring")
-    body = blank_mentions(rel, source)
-    return set(audit.FE_API_RE.findall(body)) | set(audit.URL_BASE_API_RE.findall(body))
+    """The `/api/` paths the unconnected-route gate reads as called by *source*, the only file in the tree."""
+    return set(other_callers(Tree.of_files({rel: source}), _audit()))
 
 
 @pytest.mark.parametrize(

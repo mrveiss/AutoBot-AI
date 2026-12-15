@@ -90,12 +90,12 @@ class PatternLifecycle:
 
 
 def git_env() -> dict:
-    """The canonical scrub, narrowed to every ``GIT_`` name (#13882, #13983).
+    """The environment every ``_run_git`` call gets: the canonical scrub, narrowed to every ``GIT_`` name (#13882).
 
-    Why any scrub at all, and why wholesale beats a hand-written denylist, is
-    recorded once in :func:`autobot_shared.paths.scrubbed_git_env` — which this
-    composes since #15783 rather than repeating (the previous copy of that
-    reasoning lived here, and a fifth author still re-derived it).
+    Since #16218 ``_run_git`` goes through :func:`autobot_shared.git_probe.run_git`, whose strict default applies
+    exactly this, so nothing here passes it to a subprocess any more. It stays as this module's named rule: the
+    reasoning ``autobot_shared.paths.scrubbed_git_env`` records cites it, ``co_change_test`` pins the rule, and
+    ``services/git_call_sites_16218_test`` pins it against what ``run_git`` applies, so the two cannot drift apart.
 
     Narrowing further is safe *here* specifically: every caller is read-only and
     local — ``_run_git`` passes ``-C`` and runs ``log``/``show`` against a path
@@ -103,10 +103,6 @@ def git_env() -> dict:
     ``GIT_SSH_*`` or credential variable is load-bearing.
     """
     return strict_git_env()
-
-
-#: Back-compat alias — this module's own call site and the tests both import it.
-_git_env = git_env
 
 
 class GitCommandError(RuntimeError):
