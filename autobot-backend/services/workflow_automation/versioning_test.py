@@ -10,6 +10,7 @@ The routes are driven through ``TestClient`` with only ``get_current_user`` and 
 stood in for, as ``workflow_ownership_test`` does.
 """
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock
@@ -444,3 +445,55 @@ async def test_a_rollback_never_clobbers_a_newer_notification_edit(monkeypatch):
     monkeypatch.setattr(versioning, "save_notification_config", write)
     assert client.post("/workflow_versions/wf-1/restore/1").status_code == 409
     assert calls[-1] is newer  # the rollback re-persisted the live config, not the stale pre-restore copy
+
+
+@pytest.mark.asyncio
+async def test_a_notification_edit_waits_for_a_restore_in_flight(monkeypatch):
+    _, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    gate, entered, order = asyncio.Event(), asyncio.Event(), []
+
+    async def write(workflow_id, config, strict=False):
+        order.append("restore" if strict else "edit")
+        if strict:
+            entered.set()
+            await gate.wait()
+
+    monkeypatch.setattr(versioning, "save_notification_config", write)
+    monkeypatch.setattr(routes, "save_notification_config", write)
+    restore = asyncio.create_task(versioning.restore_definition(workflow, _MemoryStore.records["wf-1"][1].data, 1))
+    await entered.wait()
+    edit = asyncio.create_task(routes._apply_notification_edit("wf-1", routes.NotificationConfigRequest(), OWNER))
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert order == ["restore"] and not edit.done()  # the edit is parked on the workflow lock
+    gate.set()
+    await asyncio.gather(restore, edit)
+    assert order == ["restore", "edit"]
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_restore_deletes_its_unapplied_version(monkeypatch):
+    _, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    entered = asyncio.Event()
+
+    async def write(workflow_id, config, strict=False):
+        entered.set()
+        await asyncio.Event().wait()  # never returns: the request is cancelled here
+
+    monkeypatch.setattr(versioning, "save_notification_config", write)
+    restore = asyncio.create_task(versioning.restore_definition(workflow, _MemoryStore.records["wf-1"][1].data, 1))
+    await entered.wait()
+    restore.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await restore
+    assert sorted(_MemoryStore.records["wf-1"]) == [1, 2]
+    assert not versioning.workflow_lock("wf-1").locked()
+
+
+def test_a_lock_is_evicted_only_when_free():
+    lock = versioning.workflow_lock("wf-evict")
+    assert versioning.workflow_lock("wf-evict") is lock
+    versioning.evict_workflow_lock("wf-evict")
+    assert versioning.workflow_lock("wf-evict") is not lock

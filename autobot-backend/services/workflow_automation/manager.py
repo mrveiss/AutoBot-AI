@@ -30,7 +30,7 @@ from .models import (
     WorkflowStep,
 )
 from .templates import AutomationStepTemplateManager
-from .versioning import record_version
+from .versioning import evict_workflow_lock, record_version
 from .workflow_ownership import is_owner_or_admin
 
 logger = get_logger(__name__)
@@ -284,6 +284,7 @@ class WorkflowAutomationManager:
         while len(self.completed_workflows) > self.MAX_COMPLETED_HISTORY:
             oldest_key = next(iter(self.completed_workflows))
             del self.completed_workflows[oldest_key]
+            evict_workflow_lock(oldest_key)  # the workflow is gone for good (#20711)
         logger.info("Archived workflow %s to completed history", workflow_id)
 
     def get_completed_workflows(self, user: dict | None) -> List[Metadata]:

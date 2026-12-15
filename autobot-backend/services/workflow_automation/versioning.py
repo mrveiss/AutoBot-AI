@@ -151,8 +151,8 @@ async def restore_definition(workflow: ActiveWorkflow, data: Dict[str, Any], fro
             raise VersionStoreUnavailable("version history is unavailable")
         try:
             await _commit_restore(workflow, candidate)
-        except Exception:
-            await _discard_version(workflow.workflow_id, new_version)
+        except BaseException:  # incl. CancelledError: the unapplied row goes either way
+            await asyncio.shield(_discard_version(workflow.workflow_id, new_version))
             raise
     logger.info("Restored workflow %s to version %d as version %d", workflow.workflow_id, from_version, new_version)
     return new_version
@@ -160,7 +160,17 @@ async def restore_definition(workflow: ActiveWorkflow, data: Dict[str, Any], fro
 
 def workflow_lock(workflow_id: str) -> asyncio.Lock:
     """The per-workflow lock serialising a restore with a notification-config edit (#20711)."""
-    return _WORKFLOW_LOCKS.setdefault(workflow_id, asyncio.Lock())
+    lock = _WORKFLOW_LOCKS.get(workflow_id)
+    if lock is None:
+        lock = _WORKFLOW_LOCKS[workflow_id] = asyncio.Lock()
+    return lock
+
+
+def evict_workflow_lock(workflow_id: str) -> None:
+    """Drop the lock of a workflow that was removed for good; a lock still held is kept."""
+    lock = _WORKFLOW_LOCKS.get(workflow_id)
+    if lock is not None and not lock.locked():
+        del _WORKFLOW_LOCKS[workflow_id]
 
 
 def _require_restorable(workflow: ActiveWorkflow) -> None:
