@@ -39,6 +39,17 @@ describe('useWorkflowVersions', () => {
     expect(v.errorKey.value).toBe('workflow.versions.errors.generic')
   })
 
+  it('a failed Load more keeps the rows and total already shown and sets only the error', async () => {
+    mockCall.mockResolvedValueOnce({ versions: [{ version: 2 }, { version: 1 }], total: 4, restorable: true })
+    const v = useWorkflowVersions()
+    await v.loadVersions('wf1')
+    mockCall.mockRejectedValueOnce(new HttpError(500))
+    expect(await v.loadVersions('wf1', 2)).toBe(false)
+    expect(v.versions.value.map((x) => x.version)).toEqual([2, 1])
+    expect(v.total.value).toBe(4)
+    expect(v.errorKey.value).toBe('workflow.versions.errors.generic')
+  })
+
   it('loads a diff between two versions', async () => {
     mockCall.mockResolvedValue({ from_version: 1, to_version: 2, added: [], removed: [], modified: [], changed_fields: {} })
     const v = useWorkflowVersions()

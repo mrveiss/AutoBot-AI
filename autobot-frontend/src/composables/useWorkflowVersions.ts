@@ -84,9 +84,11 @@ export function useWorkflowVersions() {
     )
     if (mine !== generation) return false
     if (!res) {
-      versions.value = []
-      total.value = 0
-      restorable.value = true
+      if (offset === 0) {
+        versions.value = [] // a failed Load more keeps the rows and total already shown
+        total.value = 0
+        restorable.value = true
+      }
       return false
     }
     const shown = new Set(versions.value.map((v) => v.version))
@@ -120,7 +122,7 @@ export function useWorkflowVersions() {
     )
     if (res) return res.new_version // the restore happened on the server whichever workflow is shown now
     // A coded 409 is the backend saying the workflow can no longer be restored: stop offering it.
-    if (mine === generation && errorKey.value === `${ERR}running` || errorKey.value === `${ERR}finished`) restorable.value = false
+    if (mine === generation && (errorKey.value === `${ERR}running` || errorKey.value === `${ERR}finished`)) restorable.value = false
     return null
   }
 

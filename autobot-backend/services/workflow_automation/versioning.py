@@ -20,6 +20,7 @@ at that position. A finished workflow is refused too, since its step results bel
 definition.
 """
 
+import asyncio
 from dataclasses import replace
 from typing import Any, Dict, List
 
@@ -46,6 +47,8 @@ _STEP_FIELDS = (
     "step_config",
 )
 
+
+_WORKFLOW_LOCKS: Dict[str, asyncio.Lock] = {}
 
 RESTORE_RUNNING_CODE = "WORKFLOW_RESTORE_RUNNING"
 RESTORE_FINISHED_CODE = "WORKFLOW_RESTORE_FINISHED"
@@ -134,32 +137,78 @@ async def restore_definition(workflow: ActiveWorkflow, data: Dict[str, Any], fro
 
     Order matters: the new version is written before the live workflow changes, so a failed
     history write, or a failed durable write of the notification routing, leaves the workflow exactly
-    as it was. A version written before the post-write
-    re-check fails stays in the append-only history; it is just never applied to the workflow.
+    as it was. A restore that is refused or fails after its version was written deletes that row
+    again, so the history shows applied restores only (a gap in the numbering is expected).
+    Runs under the workflow's lock, the same one a notification-config edit takes.
     """
+    async with workflow_lock(workflow.workflow_id):
+        _require_restorable(workflow)
+        candidate = _candidate(workflow, data)
+        new_version = await WorkflowVersionStore().save_version(
+            workflow.workflow_id, definition_snapshot(candidate), notes=f"restored from version {from_version}"
+        )
+        if new_version is None:
+            raise VersionStoreUnavailable("version history is unavailable")
+        try:
+            await _commit_restore(workflow, candidate)
+        except Exception:
+            await _discard_version(workflow.workflow_id, new_version)
+            raise
+    logger.info("Restored workflow %s to version %d as version %d", workflow.workflow_id, from_version, new_version)
+    return new_version
+
+
+def workflow_lock(workflow_id: str) -> asyncio.Lock:
+    """The per-workflow lock serialising a restore with a notification-config edit (#20711)."""
+    return _WORKFLOW_LOCKS.setdefault(workflow_id, asyncio.Lock())
+
+
+def _require_restorable(workflow: ActiveWorkflow) -> None:
     state = run_state(workflow)
     if state != "not_started":
         code = RESTORE_FINISHED_CODE if state == "finished" else RESTORE_RUNNING_CODE
         message = f"workflow {workflow.workflow_id} run is {state}; a restore needs an unstarted workflow"
         raise RestoreRefused(message, code)
-    candidate = _candidate(workflow, data)
-    new_version = await WorkflowVersionStore().save_version(
-        workflow.workflow_id, definition_snapshot(candidate), notes=f"restored from version {from_version}"
-    )
-    if new_version is None:
-        raise VersionStoreUnavailable("version history is unavailable")
-    _require_unstarted(
-        workflow, "started a run during the restore"
-    )  # a run may have started while the history write was in flight
-    previous = workflow.notification_config
+
+
+async def _commit_restore(workflow: ActiveWorkflow, candidate: ActiveWorkflow) -> None:
+    """Persist the routing and swap the definition in; refuse (409) if a run started meanwhile."""
+    _require_unstarted(workflow, "started a run during the restore")  # ...while the history write was in flight
     await _persist_notifications(workflow.workflow_id, candidate.notification_config)
     if run_state(workflow) != "not_started":  # ...or while the routing was persisted: put the routing back
-        await _persist_notifications(workflow.workflow_id, previous)
+        await _rollback_notifications(workflow)
         _require_unstarted(workflow, "started a run during the restore")
     for field in ("name", "description", "automation_mode", "steps", "current_step_index", "notification_config"):
         setattr(workflow, field, getattr(candidate, field))
-    logger.info("Restored workflow %s to version %d as version %d", workflow.workflow_id, from_version, new_version)
-    return new_version
+
+
+async def _rollback_notifications(workflow: ActiveWorkflow) -> None:
+    """Re-persist the workflow's CURRENT routing, so a newer edit is never overwritten by a stale copy.
+
+    A failed rollback is logged loudly and not raised: the caller still answers 409.
+    """
+    try:
+        await _persist_notifications(workflow.workflow_id, workflow.notification_config)
+    except Exception:
+        logger.error(
+            "workflow_versioning: rollback of notification routing FAILED for %s; the restore candidate's "
+            "routing may still be stored",
+            workflow.workflow_id,
+            exc_info=True,
+        )
+
+
+async def _discard_version(workflow_id: str, version: int) -> None:
+    """Delete the history row this request wrote for a restore that never applied."""
+    try:
+        removed = await WorkflowVersionStore().delete_version(workflow_id, version)
+    except Exception:
+        removed = False
+        logger.error(
+            "workflow_versioning: could not delete unapplied version %d of %s", version, workflow_id, exc_info=True
+        )
+    if not removed:
+        logger.error("workflow_versioning: unapplied restore version %d of %s remains in history", version, workflow_id)
 
 
 def _require_unstarted(workflow: ActiveWorkflow, what: str) -> None:

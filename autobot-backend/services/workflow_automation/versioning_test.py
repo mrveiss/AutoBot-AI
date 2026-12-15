@@ -10,6 +10,7 @@ The routes are driven through ``TestClient`` with only ``get_current_user`` and 
 stood in for, as ``workflow_ownership_test`` does.
 """
 
+import logging
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
@@ -43,6 +44,9 @@ class _MemoryStore(WorkflowVersionStore):
 
     async def get_version(self, workflow_id, version, *, strict=False):
         return self.records.get(workflow_id, {}).get(version)
+
+    async def delete_version(self, workflow_id, version):
+        return self.records.get(workflow_id, {}).pop(version, None) is not None
 
     async def list_versions(self, workflow_id, *, strict=False):
         found = self.records.get(workflow_id, {})
@@ -368,3 +372,75 @@ async def test_an_unreachable_history_is_503_on_the_reads_not_an_empty_list(monk
     assert client.get("/workflow_versions/wf-1").status_code == 503
     assert client.get("/workflow_versions/wf-1/diff", params={"from_version": 1, "to_version": 2}).status_code == 503
     assert client.post("/workflow_versions/wf-1/restore/1").status_code == 503
+
+
+# ---- restore compensation, rollback failure and rollback clobber (#20711) --------------------
+
+
+def _start_during_routing_write(workflow, side_effect=None):
+    """A routing write that starts a run while it is in flight (the 409 after-write path)."""
+    calls = []
+
+    async def write(workflow_id, config, strict=False):
+        calls.append(config)
+        if len(calls) == 1:
+            workflow.started_at = datetime.now(timezone.utc)
+            if side_effect:
+                side_effect()
+
+    return calls, write
+
+
+@pytest.mark.asyncio
+async def test_a_409_after_the_history_write_deletes_the_unapplied_version(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    _, write = _start_during_routing_write(workflow)
+    monkeypatch.setattr(versioning, "save_notification_config", write)
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 409
+    assert sorted(_MemoryStore.records["wf-1"]) == [1, 2]  # version 3 was written, then removed
+
+
+@pytest.mark.asyncio
+async def test_a_failed_routing_write_also_deletes_the_unapplied_version(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    monkeypatch.setattr(versioning, "save_notification_config", AsyncMock(side_effect=ConnectionError("down")))
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 503
+    assert sorted(_MemoryStore.records["wf-1"]) == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_rollback_write_is_logged_and_the_409_still_answers(monkeypatch, caplog):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    started = {"n": 0}
+
+    async def write(workflow_id, config, strict=False):
+        started["n"] += 1
+        if started["n"] == 1:
+            workflow.started_at = datetime.now(timezone.utc)
+        else:
+            raise ConnectionError("down")
+
+    monkeypatch.setattr(versioning, "save_notification_config", write)
+    with caplog.at_level(logging.ERROR):
+        response = client.post("/workflow_versions/wf-1/restore/1")
+    assert response.status_code == 409
+    assert any("rollback of notification routing FAILED" in r.getMessage() for r in caplog.records)
+    assert sorted(_MemoryStore.records["wf-1"]) == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_never_clobbers_a_newer_notification_edit(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    newer = object()
+
+    def newer_edit():
+        workflow.notification_config = newer
+
+    calls, write = _start_during_routing_write(workflow, newer_edit)
+    monkeypatch.setattr(versioning, "save_notification_config", write)
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 409
+    assert calls[-1] is newer  # the rollback re-persisted the live config, not the stale pre-restore copy
