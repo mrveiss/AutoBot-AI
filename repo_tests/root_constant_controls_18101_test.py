@@ -231,6 +231,7 @@ def test_the_tagged_bootstrap_constants_are_only_read_to_mutate_sys_path() -> No
         ("bad: assigned read call", "R = 1\ndata = open(R).read()\n", [2]),
         ("bad: pure method then side effect", "R = 1\nx = R.joinpath('a').unlink()\n", [2]),
         ("good: an annotated Path(R) derivation", "R = 1\nB: Path = Path(R)\nsys.path.insert(0, str(B))\n", []),
+        ("bad: an annotated derivation read as data", "R = 1\nB: Path = Path(R)\nopen(B)\n", [3]),
         ("good: a Path(R) derivation is still allowed", "R = 1\nB = Path(R)\nsys.path.insert(0, str(B))\n", []),
         ("good: runpy.run_path(<const>) is a read", "E = 1\nrunpy.run_path(str(E), run_name='__main__')\n", []),
         ("good: += and slice assignment", "R = 1\nsys.path += [str(R)]\nsys.path[:0] = [str(R)]\n", []),
