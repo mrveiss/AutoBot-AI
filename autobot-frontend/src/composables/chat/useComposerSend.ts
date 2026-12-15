@@ -81,8 +81,9 @@ export function useComposerSend(deps: ComposerSendDeps) {
     await controller.sendMessage(message, options)
   }
 
-  async function sendMessage(): Promise<void> {
-    if (!canSend.value) return
+  /** True once the turn was dispatched; false when it could not start or failed (the draft is then restored). */
+  async function sendMessage(): Promise<boolean> {
+    if (!canSend.value) return false
     unlockAudio() // Issue #1146: TTS needs an AudioContext unlocked from a user gesture
     const message = deps.messageText.value.trim()
     const files = [...deps.attachedFiles.value]
@@ -95,10 +96,12 @@ export function useComposerSend(deps: ComposerSendDeps) {
     if (!store.currentSession) expectDraftAdoption() // this send creates the chat the draft choice belongs to
     try {
       await dispatch(message, sendOptionsFor(attachmentIds), attachmentIds)
+      return true
     } catch (error) {
       logger.error('Failed to send message:', error)
       deps.messageText.value = message
       deps.restoreFiles(filesChat, files) // ahead of a file that finished uploading meanwhile
+      return false
     } finally {
       isSending.value = false
       if (!store.currentSession) cancelDraftAdoption() // no chat was created, failed or not

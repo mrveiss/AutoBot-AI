@@ -237,7 +237,7 @@ describe('sendMessage, Overseer route (#690)', () => {
     m.store.currentSessionId = m.store.unlisted = 'restored-company-chat'
     const submit = vi.fn().mockResolvedValue(true)
     const h1 = setup(true, submit)
-    await h1.api.sendMessage()
+    expect(await h1.api.sendMessage()).toBe(true)
     expect(m.createNewSession).toHaveBeenCalledTimes(1)
     expect(m.addMessage).toHaveBeenCalledWith(expect.objectContaining({ content: 'hello' }), 'sess-new')
     expect(submit).toHaveBeenCalledWith('hello')
@@ -248,7 +248,7 @@ describe('sendMessage, Overseer route (#690)', () => {
     m.createNewSession.mockRejectedValue(new Error('backend down'))
     vi.mocked(cancelDraftAdoption).mockClear()
     const h1 = setup(true)
-    await h1.api.sendMessage()
+    expect(await h1.api.sendMessage()).toBe(false) // a failed send is told apart from a sent one
     expect(cancelDraftAdoption).toHaveBeenCalledTimes(1)
     expect(h1.text.value).toBe('hello') // the draft comes back
   })
