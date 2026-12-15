@@ -22,6 +22,8 @@ first.
 import ast
 from pathlib import Path, PurePosixPath
 
+from autobot_shared.paths import project_root
+
 
 def module_path_from_rel_path(rel_path: str) -> str:
     """Convert a project-relative source path into a dotted module path.
@@ -90,10 +92,6 @@ def import_from_targets(node: ast.ImportFrom, module_path: str | None) -> list[s
     return [f"{base}.{n}" for n in names] or [base]
 
 
-# Repo root: this file is autobot_shared/code_graph/identity.py.
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-
 def compute_node_id(name: str, module_path: str, parent_class: str | None = None) -> str:
     """Compute the canonical id for a function/class/method node.
 
@@ -128,6 +126,6 @@ def project_relative_path(path: str) -> str:
     if not candidate.is_absolute():
         return path
     try:
-        return str(candidate.resolve().relative_to(_PROJECT_ROOT))
+        return str(candidate.resolve().relative_to(project_root()))
     except ValueError:
         return path

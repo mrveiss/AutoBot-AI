@@ -46,7 +46,7 @@ def test_heavy_job_acquires_first_and_releases_always(workflow, name, var, defau
     acquire = steps[names.index(_ACQUIRE)]
     release = steps[names.index(_RELEASE)]
     assert acquire["if"] == _SELF_HOSTED
-    assert acquire["run"] == f'bash scripts/ci/mem_lease.sh acquire "${var}"'
+    assert acquire["run"] == f"bash scripts/ci/mem_lease.sh acquire {var}"
     assert release["if"] == "${{ always() && runner.environment == 'self-hosted' }}"
     assert release["run"] == "bash scripts/ci/mem_lease.sh release"
     assert names.index(_ACQUIRE) < names.index(_RELEASE)

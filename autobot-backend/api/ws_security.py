@@ -7,8 +7,9 @@
 WebSockets are exempt from the browser same-origin/CORS policy, so a malicious
 page can open an authenticated socket using the victim's ambient cookies
 (Cross-Site WebSocket Hijacking — CSWSH). :func:`validate_ws_origin` rejects a
-cross-origin handshake by checking the ``Origin`` header against the same CORS
-allowlist the HTTP layer uses.
+cross-origin handshake: an ``Origin`` is accepted when it is the same origin as the
+handshake's ``Host`` (the browser's own page, behind the edge proxy), or when it is on
+the same CORS allowlist the HTTP layer uses (#23205).
 
 Originally added inline to ``api/task_workspace_ws.py`` (#11051); extracted here
 so every authenticated WS endpoint can reuse one audited implementation (#11088).
@@ -19,6 +20,7 @@ from __future__ import annotations
 import logging
 import os
 from typing import TYPE_CHECKING, Awaitable, Callable
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, WebSocket
 
@@ -32,14 +34,77 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 logger = logging.getLogger(__name__)
 
 
-def validate_ws_origin(websocket: WebSocket) -> None:
+_DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
+_SCHEME_FAMILY = {"http": "http", "ws": "http", "https": "https", "wss": "https"}
+
+
+def _host_port(authority: str, scheme: str) -> "tuple[str, int] | None":
+    """Lower-cased host and port of *authority*; a missing port is *scheme*'s default. None if unparseable or port 0."""
+    try:
+        parts = urlsplit(f"//{authority}")
+        if parts.username is not None or parts.path or parts.query or parts.fragment or not parts.hostname:
+            return None
+        port = parts.port if parts.port is not None else _DEFAULT_PORTS[scheme]
+        if port == 0:  # no browser page is served from port 0, so it never names an origin
+            return None
+        return parts.hostname, port
+    except ValueError:  # bad port / malformed IPv6 literal
+        return None
+
+
+def _proto_agrees(scheme: str, forwarded_proto: str) -> bool:
+    """True when *forwarded_proto* is absent or its first entry names the Origin *scheme*'s http/https family."""
+    if not forwarded_proto.strip():
+        return True
+    proto = forwarded_proto.split(",")[0].strip().lower()
+    return _SCHEME_FAMILY.get(proto) == _SCHEME_FAMILY[scheme]
+
+
+def _is_same_origin(origin: str, host_header: str, forwarded_proto: str = "") -> bool:
+    """True when *origin*'s host:port equals the handshake ``Host`` (scheme-default ports normalised).
+
+    The edge proxy forwards ``Host $host``, which carries no port, so a non-default-port
+    origin never matches and falls back to the allowlist. Because the port is gone, the
+    proxy's ``X-Forwarded-Proto`` (when present) must agree with the Origin's scheme family.
+    Unparseable, ``null`` or host-less values are never same-origin.
+    """
+    if not host_header or not host_header.strip():
+        return False
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
+    if parts.scheme not in _DEFAULT_PORTS or parts.path or parts.query or parts.fragment:
+        return False
+    if not _proto_agrees(parts.scheme, forwarded_proto):
+        return False
+    origin_hp = _host_port(parts.netloc, parts.scheme)
+    return origin_hp is not None and origin_hp == _host_port(host_header.strip(), parts.scheme)
+
+
+def validate_ws_origin(websocket: WebSocket, *, same_origin: bool = True) -> None:
     """Reject cross-origin (CSWSH) WebSocket handshakes — ``Origin`` check only.
 
-    When an ``Origin`` header is present (browser client) it MUST be on the CORS
-    allowlist; non-browser clients (native apps, server-to-server, CLI) omit
-    ``Origin`` and are not subject to CSWSH, so they are allowed through here.
-    Authentication/authorisation is decided separately by each endpoint's own
+    When an ``Origin`` header is present (browser client) it MUST be the same origin as the
+    handshake's ``Host`` or be on the CORS allowlist; non-browser clients (native apps,
+    server-to-server, CLI) omit ``Origin`` and are not subject to CSWSH, so they are allowed
+    through here. Authentication/authorisation is decided separately by each endpoint's own
     auth logic — this only closes the cross-origin hijacking vector.
+
+    ``same_origin=False`` makes the allowlist the only way in. An endpoint that does NOT
+    authenticate afterwards must pass it: a DNS-rebound page is same-origin with its own
+    ``Host``, so the same-origin rule is safe only where a credential is also required (#23205).
+    It is safe there because the WS credential is never ambient: :func:`_resolve_ws_user` reads a
+    bearer token from the subprotocol or the query, else an ``Authorization``/``X-Session-ID``/dev
+    header, never a cookie, and a browser WebSocket cannot set those headers. Allowlist-only callers:
+    ``startup_websocket``, the ``process_management`` log stream (gated only by the SLM nginx
+    ``auth_request``), and ``live_events`` while auth is off (``same_origin=_auth_required()``).
+
+    Same-origin compares host:port, host lower-cased and scheme-default ports normalised; a missing,
+    unparseable or ``null`` Origin/Host, port 0 or a fragment never matches. The edge nginx forwards
+    ``Host $host``, which drops the port, so only default-port origins match by Host (any other port
+    must be allowlisted, #23207), and ``X-Forwarded-Proto``, when present, must agree with the Origin
+    scheme family. A config failure admits nothing cross-origin.
 
     Fail-closed: a disallowed or unresolvable ``Origin`` raises ``PermissionError``.
     Callers close the socket with policy-violation code ``1008``.
@@ -47,6 +112,9 @@ def validate_ws_origin(websocket: WebSocket) -> None:
     origin = websocket.headers.get("origin", "")
     if not origin:
         return  # non-browser client (no Origin) — not subject to CSWSH
+    headers = websocket.headers
+    if same_origin and _is_same_origin(origin, headers.get("host", ""), headers.get("x-forwarded-proto", "")):
+        return  # the page's own origin: not cross-site (#23205)
     try:
         from config.manager import get_config_manager  # noqa: PLC0415
 
@@ -57,7 +125,7 @@ def validate_ws_origin(websocket: WebSocket) -> None:
         raise PermissionError(f"Cross-origin WebSocket handshake rejected: {origin}")
 
 
-async def enforce_ws_origin(websocket: WebSocket) -> bool:
+async def enforce_ws_origin(websocket: WebSocket, *, same_origin: bool = True) -> bool:
     """Validate the Origin and, on rejection, close the socket with ``1008``.
 
     Convenience wrapper for the common pattern: call before ``accept_websocket(websocket)``
@@ -67,7 +135,7 @@ async def enforce_ws_origin(websocket: WebSocket) -> bool:
     after having closed the socket for a cross-origin violation.
     """
     try:
-        validate_ws_origin(websocket)
+        validate_ws_origin(websocket, same_origin=same_origin)
         return True
     except PermissionError as exc:
         logger.warning("Rejected WebSocket handshake: %s", exc)
@@ -89,8 +157,8 @@ async def _resolve_ws_user(websocket: WebSocket) -> "dict | None":
     ``Authorization`` header, an ``X-Session-ID`` session header or a dev-mode
     header (not the internal-service key, which is not a user: #16333);
     ``get_user_from_request`` already resolves those for HTTP requests, and
-    a WebSocket exposes the same ``headers``/``cookies`` interface
-    (``authenticate_ws_admin`` relies on the same fact). Trying each in turn
+    a WebSocket exposes the same ``headers`` interface
+    (``authenticate_ws_admin`` relies on the same fact; no cookie is read). Trying each in turn
     is a union of the accepted checks -- more ways to prove identity, not a
     looser standard for any one of them (#11016 documents the identical
     query-only lockout for the admin workspace shell).
@@ -136,12 +204,12 @@ async def enforce_ws_authentication(websocket: WebSocket) -> "dict | None":
 
 
 async def authenticate_ws_admin(websocket: WebSocket) -> bool:
-    """Fail-closed auth+authz for admin WS endpoints: a valid human user (JWT/session/
-    cookie) AND admin role — matching the REST ``Depends(check_admin_permission)``.
+    """Fail-closed auth+authz for admin WS endpoints: a valid human user (JWT, session
+    or dev header) AND admin role — matching the REST ``Depends(check_admin_permission)``.
     The internal service key is not an admin (#16333).
 
-    A WebSocket exposes the same ``headers``/``cookies`` interface as a Request,
-    so the standard auth middleware resolves the caller. Any error → deny.
+    A WebSocket exposes the same ``headers`` interface as a Request (headers, subprotocol
+    and query only; no cookie is read), so the standard auth middleware resolves the caller. Any error → deny.
 
     Originally added inline to ``api/task_workspace_ws.py`` (#11051); extracted
     here so every admin WS endpoint reuses one audited implementation (#12178).
@@ -302,7 +370,7 @@ async def enforce_ws_desktop_auth(websocket: WebSocket) -> "dict | None":
     """The desktop surface's guard: a device credential must hold BOTH desktop capabilities.
 
     The RFB proxy carries framebuffer and input on one stream —
-    ``api.vnc_proxy._forward_client_to_vnc`` forwards the client's KeyEvent and
+    ``autobot_shared.vnc_relay.forward_client_to_upstream`` forwards the client's KeyEvent and
     PointerEvent frames verbatim — so opening that socket grants input as
     inseparably as it grants view. Requiring view alone would be a view-only
     grant that is not view-only. Separating the two needs RFB message-level
