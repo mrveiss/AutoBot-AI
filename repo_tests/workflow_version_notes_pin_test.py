@@ -9,9 +9,10 @@ constant without the panel (or the reverse) would silently show the raw English 
 """
 
 import ast
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from repo_tests._paths import repo_root
+
+ROOT = repo_root()
 VERSIONING = ROOT / "autobot-backend/services/workflow_automation/versioning.py"
 PANEL = ROOT / "autobot-frontend/src/components/workflow/WorkflowVersionHistory.vue"
 NOTE_CONSTANTS = ("INITIAL_VERSION_NOTE", "NOTIFICATION_NOTE", "RESTORED_NOTE_PREFIX")
