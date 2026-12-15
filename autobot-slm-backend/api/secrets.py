@@ -39,7 +39,13 @@ from services.database import get_db
 from services.hf_token_validator import probe_hf_token
 from services.slm_approval_client import ApprovalRefused
 from services.slm_secret_migration import apply_migration, propose_migration
-from services.system_secrets_vault import IRREDUCIBLE_KEYS, SECRET_TYPE, delete_vault_copy, retrieve_secret
+from services.system_secrets_vault import (
+    IRREDUCIBLE_KEYS,
+    SECRET_TYPE,
+    delete_vault_copy,
+    propose_remote_copy_removal,
+    retrieve_secret,
+)
 from user_management.services.vault_client import VaultClientError
 
 logger = logging.getLogger(__name__)
@@ -353,22 +359,41 @@ async def delete_secret(
         await db.rollback()
         raise slm_vault.refusal_http(exc) from exc
     await _delete_legacy_row(db, key, _actor_of(user), audited=in_vault)
-    await _drop_earlier_copy(db, key)
+    await _drop_earlier_copy(db, key, _actor_of(user))
     await db.commit()
     _drop_pepper_cache_for(key)
     logger.info("System secret deleted: %s", key)
 
 
-async def _drop_earlier_copy(db: AsyncSession, key: str) -> None:
+async def _drop_earlier_copy(db: AsyncSession, key: str, actor: str) -> None:
     """Remove the main backend's earlier copy before the delete commits; one that stays readable fails the delete.
 
-    A retry then finishes the removal, so the deleted secret cannot resurrect through the fallback read.
+    A retry then finishes the removal, so the deleted secret cannot resurrect through the fallback read. Without
+    backend credentials the copy cannot even be looked for: the delete still goes ahead (a standalone SLM could
+    never delete otherwise), but a possible remote copy is proposed to a human and audited (#23199, #17038).
     """
     try:
-        await delete_vault_copy(key)
+        unchecked = await delete_vault_copy(key)
     except VaultClientError as exc:
         await db.rollback()
         raise slm_vault.earlier_copy_refusal(exc) from exc
+    if unchecked is True:
+        await _record_possible_remote_copy(db, key, actor)
+
+
+async def _record_possible_remote_copy(db: AsyncSession, key: str, actor: str) -> None:
+    """File the approval-queue proposal to remove the possible copy (best effort) and audit it before the commit."""
+    try:
+        await propose_remote_copy_removal(key)
+        proposal = "filed"
+    except ApprovalRefused as exc:  # no queue on a standalone SLM: the audit entry is then the durable record
+        logger.warning("Remote-copy removal proposal for a deleted secret was not filed: %s", exc.reason)
+        proposal = "unavailable"
+    try:
+        await slm_vault.record_remote_copy_possible(key, actor, proposal=proposal)
+    except slm_vault.SlmVaultError as exc:
+        await db.rollback()
+        raise slm_vault.refusal_http(exc) from exc
 
 
 async def _delete_legacy_row(db: AsyncSession, key: str, actor: str, *, audited: bool) -> None:

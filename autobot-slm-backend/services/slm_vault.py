@@ -78,6 +78,7 @@ PHASE_INTENT = "intent"
 NAME_MAX_LENGTH = 255
 OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE, OP_REWRAP = "set", "rotate", "delete", "migrate", "rewrap"
 OP_PENDING, OP_PROMOTE, OP_ROTATION_ABORT = "pending", "promote", "rotation-abort"
+OP_REMOTE_COPY_POSSIBLE = "remote-copy-possible"
 #: Name of the one reserved row that marks a root-key rotation in progress (#23198); it holds no secret, only the
 #: fingerprint of the KEK the pass is rewrapping to. Durable and in the vault's own table, so every worker sees it.
 ROTATION_MARKER = "slm-vault:rotation-in-progress"
@@ -521,6 +522,16 @@ async def record_legacy_delete(name: str, actor: str) -> None:
     it cannot be stored; the caller then does not commit the delete.
     """
     await _audit(name, OP_DELETE, actor, store="legacy")
+
+
+async def record_remote_copy_possible(name: str, actor: str, *, proposal: str) -> None:
+    """Audit that deleting *name* without backend credentials may have left a main-backend copy (#23199).
+
+    *proposal* says what became of the approval-queue proposal to remove it (``filed`` or ``unavailable``). The
+    trail is what a human cleans up from; raises ``SlmVaultError`` when it cannot be stored, so the delete is not
+    committed with the possible copy unrecorded.
+    """
+    await _audit(name, OP_REMOTE_COPY_POSSIBLE, actor, store="main-backend", proposal=proposal)
 
 
 async def update_metadata(

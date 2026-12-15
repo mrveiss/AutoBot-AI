@@ -522,3 +522,42 @@ class TestMainVaultFallbackLookup:
 
             monkeypatch.setattr(_real_vc, "vault_read", vanished)
             assert await ssv.retrieve_secret(async_session, "hf_token") is None  # the item 404
+
+
+class TestDeleteVaultCopyWithoutCredentials:
+    """#23199: a delete that cannot look for the main-backend copy says so, instead of silently skipping it."""
+
+    @pytest.mark.asyncio
+    async def test_unconfigured_node_reports_a_possible_copy(self, monkeypatch):
+        with _real_modules_swapped():
+            monkeypatch.setattr(_real_vc, "is_configured", lambda: False)
+            assert await ssv.delete_vault_copy("hf_token") is True
+
+    @pytest.mark.asyncio
+    async def test_the_auth_bootstrap_key_never_has_a_copy(self, monkeypatch):
+        with _real_modules_swapped():
+            monkeypatch.setattr(_real_vc, "is_configured", lambda: False)
+            assert await ssv.delete_vault_copy("autobot_internal_api_key") is False
+
+    @pytest.mark.asyncio
+    async def test_a_consulted_backend_reports_no_possible_copy(self, fake_vault):
+        with _real_modules_swapped():
+            assert await ssv.delete_vault_copy("never_existed") is False
+
+    @pytest.mark.asyncio
+    async def test_the_removal_proposal_names_the_key_and_never_a_value(self, monkeypatch):
+        import sys
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+
+        post = AsyncMock(return_value=MagicMock(status_code=201, json=lambda: {"approval_id": "a"}))
+        client = types.ModuleType("services.slm_approval_client")
+        client.ApprovalRefused, client.post_to_queue = type("ApprovalRefused", (Exception,), {}), post
+        monkeypatch.setitem(sys.modules, "services.slm_approval_client", client)
+        _slm_double._make_packages_importable(monkeypatch)  # the local import needs the real autobot_shared package
+        with _real_modules_swapped():
+            await ssv.propose_remote_copy_removal("hf_token")
+
+        path, body = post.await_args.args
+        assert body["action"] == ssv.REMOTE_COPY_REMOVE_ACTION and body["keys"] == ["hf_token"]
+        assert set(body) == {"action", "node_id", "keys"}

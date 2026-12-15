@@ -189,8 +189,12 @@ async def _fallback_vault_read(key: str) -> str | None:
         raise slm_vault.SlmVaultError(f"the fallback vault read failed ({type(exc).__name__})") from exc
 
 
-async def delete_vault_copy(key: str) -> None:
+async def delete_vault_copy(key: str) -> bool:
     """Delete *key*'s earlier main-backend copy, if any; raises ``VaultClientError`` when it cannot be removed.
+
+    Returns ``True`` when no copy could be LOOKED for because this node holds no backend credentials: one may
+    remain, and the caller must record that and propose its removal to a human (#23199, #17038). ``False`` when
+    the backend was consulted (a copy was removed, or none exists) or the key never has one.
 
     Called whenever the legacy row is deleted (``api/secrets.py``) so a
     revoked/deleted secret can never resurrect through the vault-fallback
@@ -198,14 +202,37 @@ async def delete_vault_copy(key: str) -> None:
     ``SSOSecretsManager.delete_secrets`` deleting both copies (#10153).
     """
     if key in IRREDUCIBLE_KEYS:
-        return  # never touches the vault for the auth-bootstrap key
+        return False  # never touches the vault for the auth-bootstrap key
 
     if not vault_client.is_configured():
-        return
+        return True
     # an SSO key's earlier copy carries the SSO type, not the system one (#22630)
     vault_id = await _find_vault_id_by_name(key, expected_type=_vault_kind(key)[0])
     if vault_id is not None and await vault_client.delete_backend_copy(vault_id):
         logger.info("system-secrets-vault: deleted vault copy key=%s", key)
+    return False
+
+
+#: The approval action that asks a person to remove a possible main-vault copy of a deleted secret (#23199).
+#: Key NAMES only, never a value. The backend must register it (``autobot_shared.slm_credential_actions``).
+REMOTE_COPY_REMOVE_ACTION = "slm_secret_remote_copy_remove"
+
+
+async def propose_remote_copy_removal(key: str) -> dict:
+    """Ask the backend's approval queue to propose that a human removes *key*'s possible main-vault copy.
+
+    The SLM never deletes the remote copy itself (#17038). Returns ``approval_id``, ``status`` and ``created``;
+    raises ``ApprovalRefused`` when the queue cannot be reached or refuses the proposal.
+    """
+    # Local: the approval client builds its HTTP stack from config at import, which this module's unit tests lack.
+    from autobot_shared.slm_credential_actions import PROPOSAL_PATH, batch_id
+    from services.slm_approval_client import ApprovalRefused, post_to_queue
+
+    body = {"action": REMOTE_COPY_REMOVE_ACTION, "node_id": batch_id([key]), "keys": [key]}
+    response = await post_to_queue(PROPOSAL_PATH, body)
+    if response.status_code not in (200, 201):
+        raise ApprovalRefused(503, f"the approval queue answered HTTP {response.status_code}")
+    return response.json()
 
 
 async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None = None) -> bool:

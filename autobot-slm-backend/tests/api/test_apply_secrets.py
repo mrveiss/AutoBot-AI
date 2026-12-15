@@ -417,3 +417,64 @@ def test_a_create_that_loses_a_concurrent_race_is_a_409_and_rolled_back(vault_ro
 
     assert refused.value.status_code == 409 and db.commits == 0 and db.rollbacks >= 1
     assert race.await_args.kwargs["create_only"] is True
+
+
+class _Refused(Exception):
+    """A real ``ApprovalRefused`` stand-in: the route catches it, so a MagicMock class would never match."""
+
+    def __init__(self, status_code: int, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _delete_without_credentials(vault_routes, monkeypatch, *, proposal):
+    """Delete a key whose main-backend copy could not be looked for; *proposal* is the queue's AsyncMock."""
+    monkeypatch.setattr(_secrets_mod, "delete_vault_copy", AsyncMock(return_value=True))
+    monkeypatch.setattr(_secrets_mod, "propose_remote_copy_removal", proposal)
+    monkeypatch.setattr(_secrets_mod, "ApprovalRefused", _Refused)
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    db.commit = AsyncMock()
+    _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
+    return db
+
+
+def test_a_delete_without_backend_credentials_files_a_removal_proposal_and_audits_the_possible_copy(
+    vault_routes, monkeypatch
+):
+    proposal = AsyncMock(return_value={"approval_id": "a", "status": "pending", "created": True})
+    db = _delete_without_credentials(vault_routes, monkeypatch, proposal=proposal)
+
+    proposal.assert_awaited_once_with(_KEY)
+    db.commit.assert_awaited()
+    assert vault_routes.names() == []
+    trail = [e for e in vault_routes.audit if e["operation"] == "remote-copy-possible"]
+    assert len(trail) == 1 and trail[0]["resource"] == _KEY and trail[0]["proposal"] == "filed"
+    assert "first-value-0123" not in repr(vault_routes.audit)
+
+
+def test_a_standalone_delete_still_succeeds_when_no_approval_queue_exists_and_the_audit_keeps_the_record(
+    vault_routes, monkeypatch
+):
+    proposal = AsyncMock(side_effect=_Refused(503, "the queue cannot be reached"))
+    db = _delete_without_credentials(vault_routes, monkeypatch, proposal=proposal)
+
+    db.commit.assert_awaited()
+    assert vault_routes.names() == []
+    trail = [e for e in vault_routes.audit if e["operation"] == "remote-copy-possible"]
+    assert len(trail) == 1 and trail[0]["proposal"] == "unavailable"
+
+
+def test_a_delete_that_could_consult_the_backend_files_no_proposal_and_records_no_possible_copy(
+    vault_routes, monkeypatch
+):
+    proposal = AsyncMock()
+    monkeypatch.setattr(_secrets_mod, "propose_remote_copy_removal", proposal)
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    monkeypatch.setattr(_secrets_mod, "delete_vault_copy", AsyncMock(return_value=False))
+
+    _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
+
+    proposal.assert_not_awaited()
+    assert [e["operation"] for e in vault_routes.audit] == ["set", "delete"]
