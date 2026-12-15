@@ -90,6 +90,12 @@ def _make_client(
 
 
 @pytest.fixture(autouse=True)
+def _master_key(monkeypatch):
+    """A disposable master key: the service guard (#23110) refuses with 503 without one, before authorisation runs."""
+    monkeypatch.setenv("LLC_SECRET_MASTER_KEY", "disposable-key-for-the-idor-tests")
+
+
+@pytest.fixture(autouse=True)
 def _stop_patches():
     yield
     patch.stopall()

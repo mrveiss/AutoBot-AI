@@ -44397,6 +44397,15 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CapabilityAuditLogResponse */
+        CapabilityAuditLogResponse: {
+            /** Entries */
+            entries: components["schemas"]["CapabilityAuditEntry"][];
+            /** Total */
+            total: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** CaptchaPendingData */
         CaptchaPendingData: {
             /**
@@ -73458,6 +73467,10 @@ export interface components {
             team_id?: string | null;
             /** Intentional Empty */
             intentional_empty?: boolean | null;
+            /** Page */
+            page?: number | null;
+            /** Per Page */
+            per_page?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -82687,6 +82700,8 @@ export interface operations {
             query?: {
                 scope?: string | null;
                 team_id?: string | null;
+                page?: number | null;
+                per_page?: number | null;
             };
             header?: never;
             path?: never;
@@ -105162,9 +105177,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: components["schemas"]["CapabilityAuditEntry"][];
-                    };
+                    "application/json": components["schemas"]["CapabilityAuditLogResponse"];
                 };
             };
             422: {
