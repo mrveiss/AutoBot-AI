@@ -48,6 +48,7 @@ from .session_workspace import (
     shell_in_workspace,
 )
 from .utils import is_interactive_command
+from .workspace_confirm import confirm_hold
 
 logger = get_logger(__name__)
 
@@ -209,13 +210,23 @@ class CommandExecutor:
     async def write_restored_history(self, session: AgentTerminalSession, chunks: list[str]) -> bool:
         """Write restored chat-history text into the session's shell, once its workspace grant is confirmed (#23221).
 
-        The same confirm-and-renew a command start does (``_live_pty``): a holder of an earlier grant gets nothing
-        typed into a shell that now sits in a workspace another grant covers. False if refused or no shell.
+        Confirms the hold it already has (``confirm_hold``, generation-carrying, never taking a lease) and writes only
+        into the shell that exists (``_alive_pty``, never creating one): a fenced holder gets nothing typed. False if
+        refused, holding nothing, or with no live shell.
         """
-        pty = await self._live_pty(session)
-        if pty is None:
+        try:
+            await confirm_hold(
+                self.chat_history_manager,
+                session.conversation_id,
+                session.owner,
+                session.principal_id,
+                f"agent:{session.session_id}",
+            )
+        except WorkspaceUnavailable as exc:
+            session.metadata[REFUSAL_KEY] = f"command not run: {exc}"
             return False
-        return all(pty.write_input(chunk) for chunk in chunks)
+        pty = self._alive_pty(session)
+        return pty is not None and all(pty.write_input(chunk) for chunk in chunks)
 
     def _write_to_pty(self, session: AgentTerminalSession, text: str) -> bool:
         """

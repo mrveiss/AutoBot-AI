@@ -1,0 +1,45 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Confirming a workspace hold this worker already has, without ever taking one (#23221)."""
+
+from typing import Any, Optional
+
+from llc.services.workspace_lease import WorkspaceHolderReleased
+
+from .session_workspace import (
+    _confirm_known,
+    _generations,
+    _owner_lock,
+    _unavailable,
+    _workspaces_root,
+    owner_key,
+    require_chat_owner,
+)
+
+
+async def confirm_hold(
+    chat_history_manager: Any,
+    conversation_id: Optional[str],
+    caller: Optional[str],
+    principal_id: Optional[str],
+    holder: str,
+) -> None:
+    """Confirm a hold this worker already has, never taking one: ``WorkspaceUnavailable`` if it has none or lost it.
+
+    For writes that must not create a lease or a shell (restored history, #23221). Carries the generation, so a fenced
+    holder gets the fixed refusal and its commands are stopped.
+    """
+    if conversation_id:
+        await require_chat_owner(chat_history_manager, conversation_id, caller)
+    owner = owner_key(conversation_id, principal_id)
+    known = next(((k, g) for (k, h), g in _generations.items() if h == holder and k[1] == owner), None)
+    if known is None:
+        raise _unavailable(f"{holder} holds no workspace of {owner} to confirm")
+    async with _owner_lock(owner):
+        try:
+            await _confirm_known(known[0], _workspaces_root(), holder, known[1])
+        except WorkspaceHolderReleased:
+            _generations.pop((known[0], holder), None)
+            raise _unavailable(f"the hold of {holder} on {owner} was closed on another worker") from None

@@ -62,8 +62,9 @@ def _kill_shell(manager: Any, pty_session_id: str) -> None:
     ``close_session`` alone only terminates the leader, and a child in the group would keep writing.
     """
     pty = manager.get_session(pty_session_id)
-    if pty is not None:
-        pty.send_signal(signal.SIGKILL)
+    if pty is not None and pty.is_alive():  # a dead shell's pid may be reused: never signal it
+        if not pty.send_signal(signal.SIGKILL):
+            logger.warning("Could not signal the process group of shell %s; closing it anyway", pty_session_id)
     manager.close_session(pty_session_id)
 
 

@@ -478,7 +478,11 @@ class SimplePTY:
             return False
 
         try:
-            os.killpg(os.getpgid(self.process.pid), sig)
+            pgid = os.getpgid(self.process.pid)
+            if pgid == os.getpgrp():  # never the backend's own group (#23221)
+                logger.error("Refusing to signal PTY %s: its group is the backend's own", self.session_id)
+                return False
+            os.killpg(pgid, sig)
             return True
         except Exception as e:
             logger.error("Error sending signal: %s", e)

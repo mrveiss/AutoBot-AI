@@ -20,6 +20,7 @@ from api.terminal_handlers import TerminalManager, TerminalWebSocket
 from api.terminal_workspace import message_submits_line, text_submits_line
 from autobot_shared.eventually import eventually
 from llc.services.workspace_lease import WorkspaceFenced, WorkspaceHolderReleased
+from services import simple_pty
 from services.agent_terminal import session_workspace, workspace_fence
 from services.agent_terminal.command_executor import CommandExecutor
 from services.agent_terminal.models import REFUSAL_KEY, AgentTerminalSession
@@ -343,16 +344,137 @@ async def test_restored_history_is_not_typed_into_the_shell_of_a_fenced_holder(l
 
 
 @pytest.mark.asyncio
-async def test_restored_history_is_typed_into_the_shell_of_a_current_holder(leasing, pty_manager):
+async def test_restored_history_is_typed_into_the_existing_shell_of_a_current_holder(leasing, pty_manager, monkeypatch):
     executor = CommandExecutor(chat_history_manager=Chats(COMPANY))
     _granted_at(leasing, 1)
     session = _agent_session()
     pty = await executor._live_pty(session)
     pty.write_input.reset_mock()
     pty.write_input.return_value = True
+    pty_manager.get_session.return_value = pty
+    monkeypatch.setattr(simple_pty, "simple_pty_manager", pty_manager)
 
     assert await executor.write_restored_history(session, ["header", "entry", "footer"]) is True
     assert [call.args[0] for call in pty.write_input.call_args_list] == ["header", "entry", "footer"]
+    assert leasing.taken.await_args.kwargs["renew_only"] is True, "a confirm, never a take"
+
+
+@pytest.mark.asyncio
+async def test_restored_history_creates_neither_a_lease_nor_a_shell(leasing, pty_manager):
+    executor = CommandExecutor(chat_history_manager=Chats(COMPANY))
+
+    assert await executor.write_restored_history(_agent_session(), ["header"]) is False
+
+    leasing.taken.assert_not_awaited()
+    pty_manager.create_session.assert_not_called()
+
+
+# --- a fence at command start stops the stale commands ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_fence_at_command_start_stops_the_stale_shell_and_runs_and_the_next_command_starts_clean(leasing):
+    plain = await _first_command(leasing)
+    manager = MagicMock()
+    manager.get_session.return_value = None
+    session_workspace.shell_in_workspace("conv-1", "/ws", manager, "agent:s-1")
+
+    async def _stale_run():
+        with tracked_run("agent:s-1"):
+            await asyncio.sleep(60)
+
+    run = asyncio.ensure_future(_stale_run())
+    await eventually(lambda: "agent:s-1" in workspace_fence._runs)
+    _fence_renewals(leasing, plain)
+
+    with pytest.raises(WorkspaceUnavailable):
+        await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+
+    manager.close_session.assert_called_with("conv-1")
+    assert "agent:s-1" not in workspace_fence._shells and "agent:s-1" not in workspace_fence._runs
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert "agent:s-1" not in session_workspace._holders.get((uuid.UUID(COMPANY), "chat:conv-1"), set())
+
+    _granted_at(leasing, 6)
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    session_workspace.shell_in_workspace("conv-1", "/ws", manager, "agent:s-1")
+    assert manager.create_session.call_count == 2, "the retake starts a NEW shell, the stale one was closed"
+
+
+# --- the group kill is guarded -------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_no_signal_is_sent_to_a_shell_that_is_not_alive():
+    pty = MagicMock()
+    pty.is_alive.return_value = False
+    manager = MagicMock()
+    manager.get_session.return_value = pty
+    workspace_fence.bind_shell("h", "dead", manager)
+
+    stop_holder_commands("h")
+
+    pty.send_signal.assert_not_called()
+    manager.close_session.assert_called_once_with("dead")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_group_signal_is_logged_by_session_and_the_shell_is_still_closed(monkeypatch):
+    pty = MagicMock()
+    pty.send_signal.return_value = False
+    manager = MagicMock()
+    manager.get_session.return_value = pty
+    logged = MagicMock()
+    monkeypatch.setattr(workspace_fence, "logger", logged)
+    workspace_fence.bind_shell("h", "sess-9", manager)
+
+    stop_holder_commands("h")
+
+    assert "sess-9" in logged.warning.call_args.args[1]
+    manager.close_session.assert_called_once_with("sess-9")
+
+
+def _spawned(monkeypatch):
+    """A ``SimplePTY`` whose bash spawn is a mock: nothing real is started."""
+    popen = MagicMock()
+    monkeypatch.setattr(simple_pty.subprocess, "Popen", popen)
+    monkeypatch.setattr(simple_pty.os, "close", MagicMock())
+    shell = simple_pty.SimplePTY("s")
+    shell._spawn_bash_process(5, {}, "/ws")
+    return shell, popen
+
+
+def test_the_shell_is_spawned_as_its_own_session_leader(monkeypatch):
+    _, popen = _spawned(monkeypatch)
+
+    assert popen.call_args.kwargs["preexec_fn"] is simple_pty.os.setsid
+
+
+def test_send_signal_signals_the_childs_own_process_group(monkeypatch):
+    shell, popen = _spawned(monkeypatch)
+    popen.return_value.pid = 4242
+    killpg = MagicMock()
+    monkeypatch.setattr(simple_pty.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(simple_pty.os, "getpgrp", lambda: 1)
+    monkeypatch.setattr(simple_pty.os, "killpg", killpg)
+
+    assert shell.send_signal(signal.SIGKILL) is True
+    killpg.assert_called_once_with(4242, signal.SIGKILL)
+
+
+def test_send_signal_refuses_the_backends_own_process_group(monkeypatch):
+    shell, popen = _spawned(monkeypatch)
+    popen.return_value.pid = 4242
+    killpg, logged = MagicMock(), MagicMock()
+    monkeypatch.setattr(simple_pty.os, "getpgid", lambda pid: 77)
+    monkeypatch.setattr(simple_pty.os, "getpgrp", lambda: 77)
+    monkeypatch.setattr(simple_pty.os, "killpg", killpg)
+    monkeypatch.setattr(simple_pty, "logger", logged)
+
+    assert shell.send_signal(signal.SIGKILL) is False
+    killpg.assert_not_called()
+    logged.error.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -369,15 +491,6 @@ async def test_a_fenced_holders_whole_process_group_is_signalled_before_its_shel
     assert stop_holder_commands("agent:s-1") == 1
 
     assert order == [("signal", signal.SIGKILL), ("close", "conv-1")]
-
-
-def test_a_pty_shell_leads_its_own_process_group_so_the_group_kill_cannot_reach_the_backend():
-    import inspect
-
-    from services import simple_pty
-
-    assert "preexec_fn=os.setsid" in inspect.getsource(simple_pty)
-    assert "os.killpg(os.getpgid(self.process.pid), sig)" in inspect.getsource(simple_pty.SimplePTY.send_signal)
 
 
 @pytest.mark.asyncio

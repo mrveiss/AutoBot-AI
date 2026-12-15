@@ -281,6 +281,21 @@ async def _beat(key: WorkspaceKey, root: Path) -> None:
             await _renew_holder(key, root, holder)
 
 
+async def _confirm_known(key: WorkspaceKey, root: Path, holder: str, known: int):
+    """Confirm *holder*'s grant at generation *known*; a fence stops what it still runs and forgets the hold (#23221).
+
+    The stale commands are stopped here, not left to the next beat: the next command takes afresh and gets a new shell,
+    never the one a stale command is still writing in. ``WorkspaceHolderReleased`` (closed elsewhere) propagates.
+    """
+    try:
+        return await _take_lease(key[0], key[1], root, holder, renew_only=True, generation=known)
+    except WorkspaceFenced:
+        _forget_holder(key, holder)
+        stop_holder_commands(holder)
+        logger.warning("Workspace of %s was granted again since %s took it; refusing this command", key[1], holder)
+        raise WorkspaceUnavailable(FENCED_REFUSAL) from None
+
+
 async def _confirm_or_take(key: WorkspaceKey, root: Path, holder: str):
     """Confirm-and-renew the holder's grant at the generation it was given, else take the lease afresh (#23221).
 
@@ -292,11 +307,7 @@ async def _confirm_or_take(key: WorkspaceKey, root: Path, holder: str):
     if known is None:
         return await _take_lease(key[0], key[1], root, holder)
     try:
-        return await _take_lease(key[0], key[1], root, holder, renew_only=True, generation=known)
-    except WorkspaceFenced:
-        _generations.pop((key, holder), None)
-        logger.warning("Workspace of %s was granted again since %s took it; refusing this command", key[1], holder)
-        raise WorkspaceUnavailable(FENCED_REFUSAL) from None
+        return await _confirm_known(key, root, holder, known)
     except WorkspaceHolderReleased:
         _generations.pop((key, holder), None)
         return await _take_lease(key[0], key[1], root, holder)
