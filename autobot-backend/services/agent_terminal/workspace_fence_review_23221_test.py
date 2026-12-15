@@ -83,8 +83,10 @@ async def test_the_last_gate_writes_the_line_while_the_grant_stands(leasing, pty
     terminal.pty_process.write_input.assert_called_once_with("ls\r")
 
 
-def test_a_fence_stops_only_the_shell_instance_its_holder_started():
+@pytest.mark.asyncio
+async def test_a_fence_stops_only_the_shell_instance_its_holder_started():
     """Agent sessions of one conversation share a PTY id: the id now names another holder's shell, so it is left."""
+    # stop_holder_commands reads asyncio.current_task(): its callers are all coroutines, so it runs on a loop
     stale, current = MagicMock(), MagicMock()
     manager = MagicMock()
     manager.get_session.return_value = current
@@ -96,7 +98,9 @@ def test_a_fence_stops_only_the_shell_instance_its_holder_started():
     manager.close_session.assert_not_called()
 
 
-def test_a_fence_still_closes_the_shell_instance_it_started():
+@pytest.mark.asyncio
+async def test_a_fence_still_closes_the_shell_instance_it_started():
+    # stop_holder_commands reads asyncio.current_task(): its callers are all coroutines, so it runs on a loop
     pty = MagicMock()
     manager = MagicMock()
     manager.get_session.return_value = pty
