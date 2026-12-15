@@ -9,6 +9,8 @@
 # so no second condition has to stay the exact complement of this one.
 python:
   - '**/*.py'
+  # #22600: stub files are black/isort hook scope, and ci_lint_scope_22600_test's tripwire must run when one lands.
+  - '**/*.pyi'
   - '**/requirements*.txt'
   - 'requirements-ci/**'
   - 'pyproject.toml'

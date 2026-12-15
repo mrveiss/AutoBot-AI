@@ -26,7 +26,6 @@ _CI = _ROOT / ".github/workflows/ci.yml"
 AGGREGATE_ID = "audit"
 AGGREGATE_NAME = "Code Quality Audit"
 LEGS = ("format-lint", "type-check", "audits", "codeql-ceiling")
-CHECKED_TREES = ("autobot-backend/", "autobot-slm-backend/", "autobot_shared/")
 UNSTABLE_KEY = re.compile(r"run_id|run_number|github\.sha|github\.ref|date|timestamp", re.IGNORECASE)
 
 
@@ -124,7 +123,7 @@ def test_each_file_level_check_runs_over_the_whole_tree_on_every_run() -> None:
     for tool in ("black", "isort", "flake8", "autoflake"):
         (tree,) = _tool_steps("format-lint", tool)
         assert "if" not in tree, f"{tool}: the whole-tree step has no scope condition"
-        assert all(root in tree["run"] for root in CHECKED_TREES), f"{tool}: whole tree names every root"
+        assert f"hook_scope.py {tool} --" in tree["run"], f"{tool}: the whole scope is the hook's (#22600)"
 
 
 def test_the_type_checks_run_on_every_run() -> None:
