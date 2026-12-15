@@ -23,6 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
+from knowledge.fact_content_hash import FactContentHashMixin
 from knowledge.fact_delete import FactDeleteMixin
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable here
@@ -366,7 +367,7 @@ def _apply_provenance_defaults(metadata: Dict[str, Any]) -> None:
             metadata[field] = default
 
 
-class FactsMixin(FactDeleteMixin, FactProjectionMixin, FactSharingMixin):
+class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, FactSharingMixin):
     """
     Facts management mixin for knowledge base.
 
@@ -1074,23 +1075,6 @@ class FactsMixin(FactDeleteMixin, FactProjectionMixin, FactSharingMixin):
             logger.debug("Synced metadata-only update to ChromaDB for fact %s", fact_id)
         except Exception as exc:
             logger.warning("Could not sync metadata-only update to ChromaDB for fact %s: %s", fact_id, exc)
-
-    async def _refresh_content_hash(self, fact_id: str, old_content: str, new_content: str) -> None:
-        """Refresh content_hash dedup key when content changes. Issue #1375.
-
-        #17030: old_content is the fact's *currently stored* content, which is
-        REDACTED for any fact that ever held a credential -- the key that was
-        actually set when the fact was created hashed the raw, pre-redaction
-        submission instead, so old_hash below can miss it and leave the true
-        old key orphaned. Raw old content is never retained anywhere to
-        recompute the real key from; see that issue for why this needs a
-        design decision rather than a fix here.
-        """
-        if old_content:
-            old_hash = fact_dedup_key(old_content)
-            await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % old_hash)
-        new_hash = fact_dedup_key(new_content)
-        await asyncio.to_thread(self.redis_client.set, "content_hash:%s" % new_hash, fact_id)
 
     @invalidates_fact_rows
     async def update_fact(
