@@ -129,8 +129,8 @@ export class ChatController {
       // #6746: ensure session exists BEFORE addMessage. addMessage no longer
       // creates a session as a side effect (that was a major churn source —
       // see #6745). Order: session-first, then attach message.
-      // #21357: keep the id creation returned; a concurrent send may have selected another chat by now
-      originSessionId = this.chatStore.currentSessionId ?? (await this.createNewSession())
+      // #21357: keep the id creation returned. #23167: a restored id the list lacks (a company chat) gets a new chat
+      originSessionId = this.chatStore.currentSession?.id ?? (await this.createNewSession())
       this._activeStreams.begin(originSessionId) // before the POST: a switch away and back mid-request keeps the indicator
       registered = true
       const userMessageId = this.chatStore.addMessage({
