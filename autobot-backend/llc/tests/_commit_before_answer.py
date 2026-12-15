@@ -28,12 +28,13 @@ from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 
 from autobot_shared.api_routing.router_routes import effective_routes
+from autobot_shared.paths import project_root
 from autobot_shared.testfile_names import is_test_filename
 from llc.deps import get_session
 from user_management.database import get_async_session
 
-LLC_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = LLC_ROOT.parents[1]
+LLC_ROOT = project_root() / "autobot-backend" / "llc"
+REPO_ROOT = project_root()
 API_DIR = LLC_ROOT / "api"
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _DECORATOR_NAMES = frozenset(name.lower() for name in WRITE_METHODS)
