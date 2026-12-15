@@ -110,7 +110,6 @@ all:
         backend_nginx_port: 8443     # nginx external TLS port (LAN-facing)
         backend_protocol: "http"     # uvicorn no longer terminates TLS
         terminal_port: 7681
-        novnc_port: 6080
         vnc_port: 5900
         python_version: "3.14"
         fastapi_workers: 4

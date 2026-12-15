@@ -19,6 +19,7 @@ from functools import cache
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.constant_time import secure_compare
 from services.vault_bound_key import resolve_vault_bound
 
 logger = get_logger(__name__)
@@ -47,7 +48,7 @@ def rotating_openai_llm_class() -> type:
     class RotatingOpenAI(OpenAI):
         def _follow_key(self) -> None:
             key = current_key(OPENAI_KEY_ENV, "openai_api_key")
-            if key and key != self.api_key:
+            if key and not secure_compare(key, self.api_key):
                 self.api_key = key
                 self._client = None
                 self._aclient = None
@@ -71,7 +72,7 @@ def rotating_openai_embedding_class() -> type:
     class RotatingOpenAIEmbedding(OpenAIEmbedding):
         def _follow_key(self) -> None:
             key = current_key(OPENAI_KEY_ENV, "openai_api_key")
-            if key and key != self.api_key:
+            if key and not secure_compare(key, self.api_key):
                 self.api_key = key
                 self._client = None
                 self._aclient = None
@@ -102,7 +103,11 @@ def rotating_anthropic_llm_class() -> type:
     class RotatingAnthropic(Anthropic):
         def _follow_key(self) -> None:
             key = current_key(ANTHROPIC_KEY_ENV, "anthropic_api_key")
-            if not key or not isinstance(self._client, anthropic.Anthropic) or key == self._client.api_key:
+            if (
+                not key
+                or not isinstance(self._client, anthropic.Anthropic)
+                or secure_compare(key, self._client.api_key)
+            ):
                 return
             self._client = self._client.copy(api_key=key)
             self._aclient = self._aclient.copy(api_key=key)

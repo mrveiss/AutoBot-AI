@@ -74,9 +74,10 @@ def test_every_accepted_llm_provider_configures(provider, vault, restore_setting
     assert Settings._llm is not None
 
 
-@pytest.mark.parametrize("provider", ["ollama", "openai"])
-def test_every_accepted_embedding_provider_configures(provider, vault, restore_settings):
-    KnowledgeBaseCore._configure_embedding_provider(None, provider, "m", "http://localhost:1", None)
+# OpenAIEmbedding validates the name against its model enum at construction; ollama takes any name.
+@pytest.mark.parametrize(("provider", "model"), [("ollama", "m"), ("openai", "text-embedding-3-small")])
+def test_every_accepted_embedding_provider_configures(provider, model, vault, restore_settings):
+    KnowledgeBaseCore._configure_embedding_provider(None, provider, model, "http://localhost:1", None)
     assert Settings._embed_model is not None
 
 
