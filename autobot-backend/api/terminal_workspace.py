@@ -128,6 +128,11 @@ class TerminalWorkspaceMixin:
         if not await self._renew_workspace(text_submits_line(text)):
             raise TerminalInputRefused(self._refusal)
 
+    async def send_gated_input(self, text: str) -> None:
+        """REST input, gated like the socket's: confirmed first, written only if the hold still stands."""
+        await self._require_workspace_for_input(text)
+        await self.send_to_terminal(text)
+
     def _create_shell(self, manager) -> object:
         """Start this terminal's shell in its workspace; its hold is recorded so a fence of it closes the shell."""
         pty = manager.create_session(self.session_id, initial_cwd=self.workspace_dir)
