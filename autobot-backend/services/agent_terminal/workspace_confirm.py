@@ -2,7 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Confirming a workspace hold this worker already has, without ever taking one (#23221)."""
+"""Confirming a workspace hold this worker already has, without ever taking one (#23221).
+
+Part of ``session_workspace``, split out only to keep that module under the file-size ceiling: it reads the
+same per-worker state (``_generations``, ``_owner_lock``) under the same lock invariant, so it imports those
+names directly rather than through a public accessor that would exist for this one caller.
+"""
 
 from typing import Any, Optional
 
