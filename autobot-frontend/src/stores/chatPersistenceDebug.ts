@@ -6,6 +6,7 @@
 /** Debug check that the chat store and its localStorage copy agree; split out of useChatStore (#21357 size ceiling). */
 
 import { createLogger } from '@/utils/debugUtils'
+import { PERSONAL_SESSION_KEY, currentSurfaceKey, readSurfaceSession } from './chatSurfaceSession'
 
 const logger = createLogger('ChatStorePersistence')
 
@@ -18,7 +19,9 @@ export function debugPersistenceState(sessions: { id: string }[], currentSession
       logger.debug(`  Store sessions: ${sessions.length}`)
       logger.debug(`  Persisted sessions: ${parsed.sessions?.length || 0}`)
       logger.debug(`  Store currentSessionId: ${currentSessionId}`)
-      logger.debug(`  Persisted currentSessionId: ${parsed.currentSessionId}`)
+      // #23167: the open chat is persisted per surface, not in the shared blob
+      logger.debug(`  Persisted personal currentSessionId: ${readSurfaceSession(PERSONAL_SESSION_KEY)}`)
+      logger.debug(`  Persisted current-surface currentSessionId: ${readSurfaceSession(currentSurfaceKey())}`)
 
       // Check for specific session IDs
       const storeIds = sessions.map(s => s.id)
