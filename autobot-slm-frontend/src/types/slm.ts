@@ -185,16 +185,16 @@ export interface NodeEvent {
 }
 
 /**
- * Available update information
+ * Available update information: the version half of GET /code-sync/status (CodeSyncStatusResponse in
+ * models/schemas.py). `release_version` is null when the code source HEAD is not a release tag, and
+ * `release_notes` is that release's changelog section (#23171). CodeSyncStatus extends this.
  */
 export interface UpdateInfo {
-  id: string
-  version: string
-  description: string
-  severity: UpdateSeverity
-  available_at: string
-  release_notes?: string
-  affected_roles?: NodeRole[]
+  latest_version: string | null
+  local_version: string | null
+  release_version?: string | null
+  release_notes?: string | null
+  has_update: boolean
 }
 
 /**
