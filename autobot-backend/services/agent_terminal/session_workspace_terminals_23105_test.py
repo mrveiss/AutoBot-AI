@@ -176,7 +176,8 @@ async def test_two_connections_of_one_terminal_session_hold_the_workspace_under_
 
 
 @pytest.mark.asyncio
-async def test_a_release_cancelled_mid_flight_is_kept_pending_and_the_cancel_propagates(leasing):
+async def test_a_release_cancelled_mid_flight_is_kept_pending_and_the_cancel_propagates(leasing, monkeypatch):
+    monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)  # the retry's wait, not the 60 s default
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
     leasing.released.side_effect = asyncio.CancelledError
 
@@ -185,8 +186,12 @@ async def test_a_release_cancelled_mid_flight_is_kept_pending_and_the_cancel_pro
     assert session_workspace._pending_release == {(uuid.UUID(COMPANY), "chat:conv-1"): {"agent:s-1"}}
 
     leasing.released.side_effect = None
-    await asyncio.wait_for(session_workspace._retries[(uuid.UUID(COMPANY), "chat:conv-1")], 5)
-    assert (uuid.UUID(COMPANY), "chat:conv-1") not in session_workspace._pending_release
+    key = (uuid.UUID(COMPANY), "chat:conv-1")
+    retry = session_workspace._retries[key]
+    await asyncio.wait_for(retry, 5)
+    assert retry.done() and not retry.cancelled()  # it finished because the release landed, not by a timeout
+    assert leasing.released.await_count == 2  # the cancelled attempt, then exactly one successful retry
+    assert key not in session_workspace._pending_release and key not in session_workspace._retries
 
 
 # --- the overseer ------------------------------------------------------------------------------------------------
