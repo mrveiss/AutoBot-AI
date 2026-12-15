@@ -201,12 +201,20 @@ def _sent_names(body_text: str) -> frozenset[str]:
 
 def _literal_keys(literal: str) -> set[str]:
     """The keys of one leaf object literal's body: `key: value` gives `key`, a
-    shorthand `scope` gives `scope`; a `...spread` names no key of its own."""
+    shorthand `scope` gives `scope`, a quoted `"x-y": v` gives `x-y` (never
+    dropped, so it cannot slip past the row); a `...spread` names no key.
+    Commas inside a value's call or array (`key: fn(a, b)`) do not split it."""
     keys: set[str] = set()
+    while re.search(r"\([^()]*\)|\[[^\[\]]*\]", literal):
+        literal = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", "_", literal)
     for entry in (part.strip() for part in literal.split(",")):
         if not entry or entry.startswith("..."):
             continue
-        key = entry.split(":", 1)[0].strip().strip("\"'") if ":" in entry else entry
+        quoted = re.match(r"""^(["'])(.+?)\1\s*:""", entry)
+        if quoted:
+            keys.add(quoted.group(2))
+            continue
+        key = entry.split(":", 1)[0].strip() if ":" in entry else entry
         if _IDENT_RE.match(key):
             keys.add(key)
     return keys
@@ -362,3 +370,10 @@ def test_a_sent_name_is_the_key_never_the_value_or_an_interpolation() -> None:
     """``team_id: teamId`` sends ``team_id``, not ``teamId``; a path's ``${sessionId}`` is not a field (#23231)."""
     body = "{\n    return this.client.get(`/chat/sessions/${sessionId}`, { scope, team_id: teamId, ...extra });\n  }"
     assert _sent_names(body) == frozenset({"scope", "team_id"})
+
+
+def test_a_quoted_key_is_counted_and_a_call_value_adds_no_key() -> None:
+    """A quoted ``"x-trace"`` key is a sent name (dropping it would let it escape the row); ``fn(a, b)``'s comma is
+    inside the value, so ``b`` is not one (#23231)."""
+    body = '{\n    return this.client.post("/x", { "x-trace": id, when: stamp(a, b), ids: [c, d] });\n  }'
+    assert _sent_names(body) == frozenset({"x-trace", "when", "ids"})
