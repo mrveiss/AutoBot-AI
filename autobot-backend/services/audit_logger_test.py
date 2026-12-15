@@ -72,7 +72,9 @@ class TestAuditEntry:
             "db_password", "refresh_token", "client_secret", "Set-Cookie", "x_authorization",
         ]  # fmt: skip
         kept = ["auth_method", "authenticated", "author", "key_count", "keyword", "bypass_reason", "username"]
-        entry = AuditEntry(operation="auth.login", details={k: "v" for k in dropped + kept})
+        details = {k: "v" for k in dropped + kept}
+        details["key_count"] = 3  # a quantity-named field keeps a real number only (#17336)
+        entry = AuditEntry(operation="auth.login", details=details)
         entry.sanitize()
         assert sorted(entry.details) == sorted(kept)
 

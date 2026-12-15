@@ -11,7 +11,6 @@ does not mean free to drift: every header in them must still be a credential to 
 
 from __future__ import annotations
 
-import ast
 from typing import Dict
 
 import pytest
@@ -20,6 +19,7 @@ from repo_tests._redaction_export_lists import string_collection_assigned_to
 from repo_tests.redaction_concept_census_test import _VOCABULARY_BASELINE, declares_key_name_vocabulary
 
 from autobot_shared.secret_redaction import MatchPolicy, is_credential_field
+from tools.lint import _parse_cache as parse_cache
 
 REPO_ROOT = repo_root()
 
@@ -54,14 +54,14 @@ _HIDE = frozenset(["password", "secret", "key", "token"])
 
 def _header_cases():
     for rel, name in _EXACT_HEADER_LISTS:
-        tree = ast.parse((REPO_ROOT / rel).read_text(encoding="utf-8"))
+        tree = parse_cache.parse((REPO_ROOT / rel).read_text(encoding="utf-8"))
         for header in sorted(string_collection_assigned_to(tree, name)):
             yield pytest.param(rel, header, id=f"{rel.rsplit('/', 1)[-1]}:{header}")
 
 
 def _incompatible_headers(source: str, name: str) -> list:
     """Headers a planted list carries that neither the matcher nor ``_EXACT_ONLY_HEADERS`` accounts for."""
-    found = string_collection_assigned_to(ast.parse(source), name)
+    found = string_collection_assigned_to(parse_cache.parse(source), name)
     return sorted(h for h in found if h not in _EXACT_ONLY_HEADERS and not is_credential_field(h, MatchPolicy.BROAD))
 
 

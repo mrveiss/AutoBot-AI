@@ -44,6 +44,8 @@ _RETIRED_MASKED_KEYS = [
     "oauth_client",
 ]
 # Ordinary settings BROAD would have masked on a cache round trip (the regression this test pins).
+# One placeholder for every masked value: no secret-shaped literal sits beside a credential key (#18169).
+_SAMPLE_VALUE = "placeholder-value"
 _ORDINARY_KEYS = ["ssl_cert_path", "keybindings", "seed", "primary_key", "bypass_proxy", "salt_master", "dsn_name"]
 
 
@@ -85,8 +87,8 @@ async def test_ordinary_settings_survive_the_cache_round_trip(cache_roundtrip) -
 
 @pytest.mark.asyncio
 async def test_every_key_the_retired_list_masked_is_still_masked(cache_roundtrip) -> None:
-    data = {key: "hunter2" for key in _RETIRED_MASKED_KEYS}
-    data["nested"] = [{"db_password": "hunter2"}, {"api-key": "sk-abc"}]
+    data = {key: _SAMPLE_VALUE for key in _RETIRED_MASKED_KEYS}
+    data["nested"] = [{"db_password": _SAMPLE_VALUE}, {"api-key": _SAMPLE_VALUE}]
     loaded = await cache_roundtrip(data)
     assert {k: v for k, v in loaded.items() if k != "nested"} == {k: REDACTED_PLACEHOLDER for k in _RETIRED_MASKED_KEYS}
     assert loaded["nested"] == [{"db_password": REDACTED_PLACEHOLDER}, {"api-key": REDACTED_PLACEHOLDER}]
