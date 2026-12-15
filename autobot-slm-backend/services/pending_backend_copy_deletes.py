@@ -31,7 +31,7 @@ from user_management.services import vault_client
 
 logger = logging.getLogger(__name__)
 
-#: Seconds between retry passes; registered in ``env_registry_slm`` (#23200).
+#: Seconds between retry passes; registered in ``env_registry_slm_pending_delete`` (#23200).
 RETRY_INTERVAL_SECONDS = env_int_clamped("SLM_PENDING_COPY_DELETE_INTERVAL_SECONDS", 60, min_v=5, max_v=86400)
 _ERROR_MAX = 255
 _drain_lock = asyncio.Lock()  # one pass at a time: the post-save drain and the worker must not race on a row
