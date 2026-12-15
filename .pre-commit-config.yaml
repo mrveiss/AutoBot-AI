@@ -48,13 +48,12 @@ repos:
 
   # Python code formatting with Black
   - repo: https://github.com/psf/black
-    rev: 26.3.1
+    rev: 26.10.1
     hooks:
       - id: black
         # The hook runs on the changed files repo-wide (excluding autobot-infrastructure/); the gate
-        # checks autobot-backend/ autobot-slm-backend/ autobot_shared/ only, the code CI owns. The
-        # arguments match (--line-length=120), so a file in both sets is formatted the same way by
-        # either. A file outside the three package dirs is formatted by the hook alone (#21839).
+        # runs black over exactly this hook's file set (tools/lint/hook_scope.py black, #22600) with
+        # the same arguments (--line-length=120), so the hook and the gate format a file the same way.
         args: [--line-length=120]
         language_version: python3.14
         exclude: ^autobot-infrastructure/
@@ -65,8 +64,8 @@ repos:
     hooks:
       - id: isort
         # The hook runs on the changed files repo-wide (excluding autobot-infrastructure/); the gate
-        # checks autobot-backend/ autobot-slm-backend/ autobot_shared/ only, the code CI owns. The
-        # arguments match, so a file in both sets is sorted the same way by either.
+        # runs isort over exactly this hook's file set (tools/lint/hook_scope.py isort, #22600) with
+        # the same arguments, so the hook and the gate sort a file the same way.
         # Same invocation as _gate-code-quality.yml: read pyproject.toml (profile, src_paths,
         # known_first_party) so a single changed file classifies imports as the gate does (#16796).
         args: [--settings-path=., --line-length=120]
