@@ -79,7 +79,7 @@ describe('WorkflowVersionHistory', () => {
       { path: { workflow_id: 'wf1' }, query: { from_version: 1, to_version: 2 } },
     )
     expect(w.find('[data-test="added"]').text()).toContain('new step')
-    expect(w.find('[data-test="changed-fields"]').text()).toContain('name')
+    expect(w.find('[data-test="changed-fields"]').text()).toContain('Name')
   })
 
   it('restores only after confirmation and reloads the list', async () => {

@@ -17,7 +17,9 @@ import { useWorkflowVersions, versionErrorKey } from '@/composables/useWorkflowV
 const BASE = '/api/workflow-automation/workflow_versions/{workflow_id}'
 
 describe('useWorkflowVersions', () => {
-  beforeEach(() => mockCall.mockReset())
+  beforeEach(() => {
+    mockCall.mockReset()
+  })
 
   it('lists versions newest first through the typed route', async () => {
     mockCall.mockResolvedValue({ versions: [{ version: 2 }, { version: 1 }], total: 2, restorable: false })

@@ -104,7 +104,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { EmptyState } from '@autobot/ui'
+import { EmptyState, formatDateTime } from '@autobot/ui'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { useUserStore } from '@/stores/useUserStore'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
@@ -135,8 +135,7 @@ const noChanges = computed(
 )
 
 function formatTime(iso: string): string {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
+  return formatDateTime(iso) || iso // an unparseable stamp is shown as it came
 }
 
 function stepFields(step: Record<string, unknown>): string {

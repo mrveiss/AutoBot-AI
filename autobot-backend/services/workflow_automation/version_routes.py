@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from auth_middleware import get_current_user
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import QueryDefaults
 from services.workflow_versioning import WorkflowVersionStore
 
 from . import response_models as rm
@@ -35,7 +36,7 @@ logger = get_logger(__name__)
 router = APIRouter(tags=["workflow_automation"])
 
 _ERR_VERSION_NOT_FOUND = "Workflow version not found"
-_DEFAULT_PAGE_SIZE = 50
+_ERR_STORE_UNAVAILABLE = "Workflow version store is unavailable"
 _MAX_PAGE_SIZE = 200
 
 
@@ -44,8 +45,9 @@ def _storage_503() -> Iterator[None]:
     """An unreachable version store is 503, never an empty list or a 404 (confirmed absence)."""
     try:
         yield
-    except VersionStoreUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
+    except VersionStoreUnavailable:
+        logger.exception("Workflow version store unavailable")
+        raise HTTPException(status_code=503, detail=_ERR_STORE_UNAVAILABLE)
 
 
 def _workflow(workflow_id: str, current_user: dict):
@@ -62,7 +64,7 @@ def _workflow(workflow_id: str, current_user: dict):
 )
 async def list_workflow_versions(
     workflow_id: str,
-    limit: int = Query(default=_DEFAULT_PAGE_SIZE, ge=1, le=_MAX_PAGE_SIZE),
+    limit: int = Query(default=QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=_MAX_PAGE_SIZE),
     offset: int = Query(default=0, ge=0),
     current_user: dict = Depends(get_current_user),
 ):
@@ -128,6 +130,7 @@ async def restore_workflow_version(
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)})
     except InvalidSnapshot as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    except VersionStoreUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
+    except VersionStoreUnavailable:
+        logger.exception("Workflow version store unavailable during restore")
+        raise HTTPException(status_code=503, detail=_ERR_STORE_UNAVAILABLE)
     return {"success": True, "workflow_id": workflow_id, "restored_from": version, "new_version": new_version}

@@ -476,11 +476,14 @@ async def test_a_notification_edit_waits_for_a_restore_in_flight(monkeypatch):
 async def test_a_cancelled_restore_deletes_its_unapplied_version(monkeypatch):
     _, workflow = _client(monkeypatch, OWNER)
     await _two_versions(workflow)
-    entered = asyncio.Event()
+    entered, writes = asyncio.Event(), []
 
     async def write(workflow_id, config, strict=False):
+        writes.append(config)
+        if len(writes) > 1:
+            return  # the cancel's own rollback of the routing must be able to finish
         entered.set()
-        await asyncio.Event().wait()  # never returns: the request is cancelled here
+        await asyncio.Event().wait()  # the first write never returns: the request is cancelled here
 
     monkeypatch.setattr(versioning, "save_notification_config", write)
     restore = asyncio.create_task(versioning.restore_definition(workflow, _MemoryStore.records["wf-1"][1].data, 1))
