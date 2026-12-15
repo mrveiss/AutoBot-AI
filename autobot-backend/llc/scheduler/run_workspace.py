@@ -21,7 +21,9 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from llc.services.run_liveness import stall_timeout_seconds
 from llc.services.workspace_lease import (
     WorkspaceCapacityExhausted,
     WorkspaceLeaseHeld,
@@ -30,6 +32,17 @@ from llc.services.workspace_lease import (
 )
 
 logger = get_logger(__name__)
+
+#: How much longer than the run-stall timeout a run's lease lives (#23221). Nothing renews a run lease, so its
+#: deadline must come after the stall sweep's: a lease that expired first would be reclaimed, and its path granted to
+#: another agent, while the run is still working.
+RUN_LEASE_MARGIN_SECONDS = env_int_clamped("LLC_RUN_LEASE_MARGIN_SECONDS", 30 * 60, 60, 24 * 60 * 60)
+
+
+def run_lease_ttl_seconds() -> int:
+    """How long a run's workspace lease lives: the stall timeout (read now, it is env-backed) plus the margin."""
+    return stall_timeout_seconds() + RUN_LEASE_MARGIN_SECONDS
+
 
 #: Written to a lease released because its run finished. Distinct from the stalled
 #: sweep's reason and from an expiry reclaim.
@@ -77,6 +90,7 @@ async def acquire_run_workspace(
             owner=agent_id,
             purpose=f"heartbeat run for agent {agent_id}",
             heartbeat_run_id=run_id,
+            ttl_seconds=run_lease_ttl_seconds(),
         )
         return True
     except (WorkspaceLeaseHeld, WorkspaceCapacityExhausted) as exc:
