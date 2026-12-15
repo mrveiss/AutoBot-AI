@@ -20,7 +20,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api import code_sync as cs
+import api.code_sync as cs
 from autobot_shared import node_proxy
 from autobot_shared.logging_manager import get_logger
 from models.rollback_schemas import (

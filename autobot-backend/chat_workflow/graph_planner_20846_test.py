@@ -93,18 +93,29 @@ async def test_flag_off_calls_nothing(fake):
     assert fake.calls == []
 
 
-async def test_complete_step_is_called_after_the_inline_tool_pass(fake):
+async def _dispatched(state, history):
+    """Run ``execute_tools`` down the one remaining branch (#23119 retired the inline pass): calls are dispatched."""
+    with (
+        patch.object(graph, "dispatch_approved_calls", AsyncMock(return_value=(history, False))),
+        patch.object(graph, "_build_llm_iteration_context", MagicMock()),
+        patch.object(graph, "emit_tool_call_hook", AsyncMock()),
+        patch.object(graph, "emit_tool_complete_hook", AsyncMock()),
+    ):
+        return await graph.execute_tools(state, _config())
+
+
+async def test_complete_step_is_called_after_the_tool_pass(fake):
     state = _state(plan_id="P", current_step_id="id1", plan_progress={"block": "b", "done": 0, "total": 3})
     fake.started = True
-    state["tool_calls"] = [{"tool": "t", "status": "success"}]
-    out = await graph.execute_tools(state, _config())
+    state["tool_calls"] = [{"name": "t", "params": {}}]
+    out = await _dispatched(state, [{"tool": "t", "status": "success"}])
     assert ("complete_step", "id1") in fake.calls and ("start_step", "id2") in fake.calls
     assert out["current_step_id"] == "id2" and out["plan_progress"]["done"] == 1
 
 
 async def test_a_turn_with_no_plan_gets_no_plan_keys(fake):
-    state = _state(tool_calls=[{"tool": "t", "status": "success"}])
-    out = await graph.execute_tools(state, _config())
+    state = _state(tool_calls=[{"name": "t", "params": {}}])
+    out = await _dispatched(state, [{"tool": "t", "status": "success"}])
     assert "plan_id" not in out and fake.calls == []
 
 
@@ -138,15 +149,9 @@ async def test_step_advance_slices_only_this_passs_entries_on_the_dispatch_branc
         current_step_id="id1",
         plan_progress={"block": "b", "done": 0, "total": 3},
         execution_history=[old],
-        tool_calls=[{"name": "t", "params": {}}],  # pre-execution shape: takes the dispatch branch
+        tool_calls=[{"name": "t", "params": {}}],  # pre-execution shape, the only one since #23119
     )
     fake.started = True
-    with (
-        patch.object(graph, "dispatch_approved_calls", AsyncMock(return_value=([old, new], False))),
-        patch.object(graph, "_build_llm_iteration_context", MagicMock()),
-        patch.object(graph, "emit_tool_call_hook", AsyncMock()),
-        patch.object(graph, "emit_tool_complete_hook", AsyncMock()),
-    ):
-        out = await graph.execute_tools(state, _config())
+    out = await _dispatched(state, [old, new])
     assert ("complete_step", "id1") in fake.calls  # the old error entry did not fail the step
     assert out["current_step_id"] == "id2" and out["plan_progress"]["done"] == 1

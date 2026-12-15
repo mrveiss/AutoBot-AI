@@ -103,7 +103,11 @@ ldap3>=2.9.1
 llama-index>=0.14.26,<0.15.0
 llama-index-core>=0.14.26,<0.15.0
 llama-index-embeddings-ollama>=0.11.0,<1.0.0
+# openai/anthropic integrations the knowledge base imports when those providers are selected (#23131); floors are the releases that accept llama-index-core 0.14.x
+llama-index-embeddings-openai>=0.8.0,<1.0.0
+llama-index-llms-anthropic>=0.13.1,<1.0.0
 llama-index-llms-ollama>=0.12.0,<1.0.0
+llama-index-llms-openai>=0.9.1,<1.0.0
 llama-index-vector-stores-chroma>=0.7.0,<1.0.0
 markdownify>=1.2.4
 mcp>=2.3.0

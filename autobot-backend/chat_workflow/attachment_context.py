@@ -42,12 +42,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List
 
+import chat_workflow.attachment_extract as attachment_extract
+import chat_workflow.attachment_floor as attachment_floor
+import chat_workflow.attachment_guards as attachment_guards
+import chat_workflow.limits as limits
 from autobot_shared.ai_lines import ATTACHMENT_TURN_KEY, VERIFIED_ATTACHMENT_ACCESS_KEY, VERIFIED_USER_KEY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_rules import frame_untrusted_block, sanitize_injected
 from autobot_shared.store_authority import system_of_record
 from chat_history.message_schema import ATTACHMENT_NOTICE_TYPE
-from chat_workflow import attachment_extract, attachment_floor, attachment_guards, limits
 from chat_workflow.session_role import overlay_verified_identity
 
 logger = get_logger(__name__)
