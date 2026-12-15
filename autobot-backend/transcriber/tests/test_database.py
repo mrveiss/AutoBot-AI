@@ -210,18 +210,27 @@ async def test_failed_setup_closes_conn_and_retry_succeeds(tmp_path, monkeypatch
 @pytest.mark.asyncio
 async def test_close_failure_does_not_mask_setup_error(tmp_path, monkeypatch):
     d = Database(str(tmp_path / "mask.db"))
+    leaked = []
+    real_close = aiosqlite.Connection.close
 
     async def boom(self):
         raise RuntimeError("migration failed")
 
     async def bad_close(self):
+        leaked.append(self)
         raise OSError("close failed")
 
     monkeypatch.setattr(Database, "_run_migrations", boom)
     monkeypatch.setattr(aiosqlite.Connection, "close", bad_close)
-    with pytest.raises(RuntimeError, match="migration failed"):
-        await d.connect()
-    assert d._conn is None
+    try:
+        with pytest.raises(RuntimeError, match="migration failed"):
+            await d.connect()
+        assert d._conn is None
+    finally:
+        # The patched close never closed the real connection; its worker thread is non-daemon (#13861).
+        for conn in leaked:
+            await real_close(conn)
+        await d.close()
 
 
 @pytest.mark.asyncio
