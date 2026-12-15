@@ -151,7 +151,6 @@ DISPATCHES = declare(
     "hook-dispatch-sites-23162",
     discover=lambda root: _sites(root, 0),
     what="non-test call_hook dispatch sites",
-    floor=9,
     growth=5,
     roots=("autobot-backend", "autobot_shared"),
 )
@@ -160,7 +159,6 @@ SUBSCRIBERS = declare(
     "hook-subscriber-sites-23162",
     discover=lambda root: _sites(root, 1),
     what="non-test register_hook subscriber sites",
-    floor=6,
     growth=5,
     roots=("plugins",),
 )

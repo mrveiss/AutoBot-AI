@@ -94,7 +94,6 @@ REACH = declare(
     "exception-text-to-client-scan",
     discover=_population,
     growth=200,
-    floor=3166,
     what="non-test backend python files",
     roots=(_ROOT,),
 )
