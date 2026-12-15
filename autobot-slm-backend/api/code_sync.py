@@ -67,6 +67,7 @@ from autobot_shared.cron_expression import INVALID_CRON_ERROR_CODE, validate_cro
 from autobot_shared.db_url import assemble_postgres_url
 from autobot_shared.env_utils import env_float, env_int, env_int_clamped
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
+from autobot_shared.release_info import read_release
 from autobot_shared.secret_redaction import redact_mapping
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port
@@ -101,6 +102,7 @@ from models.schemas import (
     ScheduleRunResponse,
     ScheduleUpdate,
 )
+from models.schemas_code_sync import MarkSyncedRequest, MarkSyncedResponse
 from services.ansible_utils import ansible_run_failure, parse_unreachable_hosts, summarize_playbook_failure
 from services.auth import get_current_user
 from services.code_distributor import get_code_distributor
@@ -814,6 +816,7 @@ async def get_sync_status(
             )
         )
     outdated_nodes = outdated_result.scalar() or 0
+    await db.rollback()  # #23171: every read is done; hand the pooled connection back before the slow git probes
 
     # Check if local repo has updates
     has_update = local_version is not None and latest_version is not None and local_version != latest_version
@@ -826,9 +829,13 @@ async def get_sync_status(
     # #12776: the self-update restarts this backend, so the log has the verdict; #19770: liveness reads it.
     verdict = _read_last_self_update_verdict(run_alive=deploy_activity.in_progress)
 
+    release, release_notes = await read_release(Path(tracker.repo_path), commit=local_version, own_root=True)  # #23171
+
     return CodeSyncStatusResponse(
         latest_version=latest_version,
         local_version=local_version,
+        release_version=release.version,
+        release_notes=release_notes,
         last_fetch=tracker.last_fetch,
         has_update=has_update,
         outdated_nodes=outdated_nodes,
@@ -3563,20 +3570,6 @@ async def _advance_node_version_if_fully_synced(component: str) -> None:
         await _update_fleet_node_version(node_id)
     except Exception as exc:  # noqa: BLE001 - best-effort side effect, never break the caller
         logger.warning("drift resolve %s: could not advance node code_version: %s", component, exc)
-
-
-class MarkSyncedRequest(BaseModel):
-    """Request to mark a node as synced without running rsync."""
-
-    version: str | None = None  # commit hash; defaults to slm_agent_latest_commit
-
-
-class MarkSyncedResponse(BaseModel):
-    """Response for mark-synced endpoint."""
-
-    success: bool
-    node_id: str
-    version: str
 
 
 @router.post("/nodes/{node_id}/mark-synced", response_model=MarkSyncedResponse)
