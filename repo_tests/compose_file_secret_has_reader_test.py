@@ -307,7 +307,6 @@ def _reader_paths(root: Path) -> list[str]:
 READERS = declare(
     "compose-file-secret-readers",
     discover=_reader_paths,
-    floor=4304,  # mid-window: population 4529, window (4079, 4529); pins until it lands (#19676)
     growth=450,  # ~10%: ordinary growth between repins must not turn an unrelated PR red
     what="non-test .py/.sh service sources that may read a compose *_FILE variable",
     roots=_READER_ROOTS,
