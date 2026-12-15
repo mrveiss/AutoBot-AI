@@ -31,6 +31,7 @@ from llc.services.workspace_lease import (
     LEASE_TTL_SECONDS,
     SESSION_RELEASE_REASON,
     WorkspaceCapacityExhausted,
+    WorkspaceFenced,
     WorkspaceHolderReleased,
     WorkspaceLeaseHeld,
     acquire_session_workspace,
@@ -44,6 +45,7 @@ from user_management.platform_admin import is_platform_admin
 
 from .conversation_owner import ConversationNotOwnedError, verified_conversation_owner
 from .models import REFUSAL_KEY, WORKSPACE_KEY
+from .workspace_fence import FENCED_REFUSAL, bind_shell, forget_holder_commands, stop_holder_commands
 
 logger = get_logger(__name__)
 
@@ -72,6 +74,9 @@ WorkspaceKey = tuple[Optional[uuid.UUID], str]
 #: released is decided by the holders recorded on the lease itself, which every worker shares.
 _holders: dict[WorkspaceKey, set[str]] = {}
 _heartbeats: dict[WorkspaceKey, "asyncio.Task[None]"] = {}
+#: (key, holder) -> the generation of the grant this worker's holder was given (#23221): carried on every confirm and
+#: renewal, so a holder of an earlier grant is refused (``WorkspaceFenced``) once the path was granted again.
+_generations: dict[tuple[WorkspaceKey, str], int] = {}
 
 #: key -> holders this worker let go of whose database release failed: retried until it lands, never renewed. A
 #: holder left on the lease would keep the slot occupied after the last live holder closed.
@@ -200,14 +205,23 @@ async def require_chat_owner(chat_history_manager: Any, conversation_id: Optiona
         raise WorkspaceUnavailable("the chat could not be verified as yours")
 
 
-async def _take_lease(company: uuid.UUID, owner: str, root: Path, holder: str, renew_only: bool = False):
-    """The owner's lease, taken or renewed. Two first acquires racing hit the live-path unique index (migration
-    097) on one insert; that one retries, and then renews the lease the other took."""
+async def _take_lease(
+    company: uuid.UUID, owner: str, root: Path, holder: str, renew_only: bool = False, generation: Optional[int] = None
+):
+    """The owner's lease, taken or renewed (a *generation* is checked on a renewal, #23221). Two first acquires racing
+    hit the live-path unique index (migration 097) on one insert; that one retries, and then renews the lease the
+    other took."""
     for attempt in (1, 2):
         try:
             async with get_async_session_factory()() as db:
                 lease = await acquire_session_workspace(
-                    db, company_id=company, owner=owner, root=root, holder=holder, renew_only=renew_only
+                    db,
+                    company_id=company,
+                    owner=owner,
+                    root=root,
+                    holder=holder,
+                    renew_only=renew_only,
+                    generation=generation,
                 )
                 await db.commit()
             return lease
@@ -222,6 +236,7 @@ async def _take_lease(company: uuid.UUID, owner: str, root: Path, holder: str, r
 
 def _forget_holder(key: WorkspaceKey, holder: str) -> None:
     """Drop a holder this worker no longer has; the workspace's beat ends with its last holder."""
+    _generations.pop((key, holder), None)
     users = _holders.get(key)
     if users is None:
         return
@@ -237,13 +252,19 @@ async def _renew_holder(key: WorkspaceKey, root: Path, holder: str) -> None:
     company, owner = key
     try:
         async with _owner_lock(owner):
-            await _take_lease(company, owner, root, holder, renew_only=True)
+            await _take_lease(company, owner, root, holder, renew_only=True, generation=_generations.get((key, holder)))
             _renewal_refused.discard(key)
             if holder not in _holders.get(key, ()):
                 await _release_in_db(key, holder)  # released mid-beat: undo the holder the renewal re-added
-    except WorkspaceHolderReleased:
-        logger.info("Workspace holder %s of %s was closed on another worker; no longer renewing it", holder, owner)
+    except WorkspaceHolderReleased as exc:  # closed on another worker, or (``WorkspaceFenced``) granted again since
+        logger.info(
+            "Workspace holder %s of %s was %s; no longer renewing it",
+            holder,
+            owner,
+            "reassigned" if isinstance(exc, WorkspaceFenced) else "closed on another worker",
+        )
         _forget_holder(key, holder)
+        stop_holder_commands(holder)  # a command already running keeps writing: the token cannot stop it (#23221)
     except WorkspaceUnavailable:  # refused (the detail is logged at DEBUG by _take_lease): the next beat retries
         if key not in _renewal_refused:
             _renewal_refused.add(key)
@@ -260,15 +281,46 @@ async def _beat(key: WorkspaceKey, root: Path) -> None:
             await _renew_holder(key, root, holder)
 
 
+async def _confirm_or_take(key: WorkspaceKey, root: Path, holder: str):
+    """Confirm-and-renew the holder's grant at the generation it was given, else take the lease afresh (#23221).
+
+    A holder this worker knows is confirmed with ``renew_only`` and its generation: a lease granted again since
+    refuses it (``WorkspaceUnavailable`` with the fixed text), and the next call, its hold forgotten, takes afresh. A
+    hold closed elsewhere is simply taken again, as before the token.
+    """
+    known = _generations.get((key, holder))
+    if known is None:
+        return await _take_lease(key[0], key[1], root, holder)
+    try:
+        return await _take_lease(key[0], key[1], root, holder, renew_only=True, generation=known)
+    except WorkspaceFenced:
+        _generations.pop((key, holder), None)
+        logger.warning("Workspace of %s was granted again since %s took it; refusing this command", key[1], holder)
+        raise WorkspaceUnavailable(FENCED_REFUSAL) from None
+    except WorkspaceHolderReleased:
+        _generations.pop((key, holder), None)
+        return await _take_lease(key[0], key[1], root, holder)
+
+
 async def _prepared_directory(key: WorkspaceKey, root: Path, holder: str) -> str:
     """The leased directory, prepared; a failed preparation lets go of a hold only this call took."""
-    lease = await _take_lease(key[0], key[1], root, holder)
+    lease = await _confirm_or_take(key, root, holder)
+    _generations[(key, holder)] = lease.generation
     try:
         return _session_directory(lease.path, root)
     except WorkspaceUnavailable:
         if holder not in _holders.get(key, ()):  # a hold already live (a renewal) is kept
+            _generations.pop((key, holder), None)
             await _release_or_retain(key, holder)
         raise
+
+
+def granted_generation(owner: str, holder: str, company: Optional[uuid.UUID] = None) -> Optional[int]:
+    """The generation of the grant *holder* holds on *owner*'s workspace on this worker, or None if it holds none."""
+    for (key, held_by), generation in _generations.items():
+        if held_by == holder and key[1] == owner and company in (None, key[0]):
+            return generation
+    return None
 
 
 def _unqueue_unscoped(owner: str, holder: str) -> None:
@@ -339,13 +391,17 @@ async def session_workspace_dir(
     return await user_workspace(principal_id, org_id, holder)
 
 
-def shell_in_workspace(pty_session_id: str, workspace_dir: str, manager: Any = None) -> Any:
+def shell_in_workspace(
+    pty_session_id: str, workspace_dir: str, manager: Any = None, holder: Optional[str] = None
+) -> Any:
     """The session's shell if it is alive and was started in *workspace_dir*, else a new one there (None if it fails).
 
     A shell started anywhere else (the installation root, before #23105; another company's workspace) is closed, never
     reused: the directory a command runs in is the one it was resolved to now.
     """
     manager = manager or simple_pty_manager
+    if holder:  # recorded so a fence of the holder can close its shell (#23221)
+        bind_shell(holder, pty_session_id, manager)
     pty = manager.get_session(pty_session_id)
     if pty and pty.is_alive() and pty.start_cwd == workspace_dir:
         return pty
@@ -361,7 +417,7 @@ async def shell_for_chat(
     """The chat's shell in its leased workspace; ``WorkspaceUnavailable`` if the caller or chat has none."""
     holder = f"shell:{pty_session_id}"
     workspace_dir = await conversation_workspace(chat_history_manager, conversation_id, caller, holder)
-    pty = shell_in_workspace(pty_session_id, workspace_dir, manager)
+    pty = shell_in_workspace(pty_session_id, workspace_dir, manager, holder)
     if pty is None:
         await release_workspace_hold(workspace_owner(conversation_id), holder)
         raise _unavailable("the shell could not be started in the session workspace")
@@ -428,6 +484,8 @@ async def _release_hold(key: WorkspaceKey, holder: str) -> None:
     """Let go of *holder*'s hold on one workspace (the caller holds the owner's lock); its beat ends with its last."""
     users = _holders.get(key, set())
     users.discard(holder)
+    _generations.pop((key, holder), None)
+    forget_holder_commands(holder)
     if not users:
         _holders.pop(key, None)
         _renewal_refused.discard(key)
@@ -490,6 +548,7 @@ async def cancel_background_tasks() -> None:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
     _heartbeats.clear()
+    _generations.clear()
     _retries.clear()
     _unscoped_retries.clear()
     _pending_unscoped.clear()

@@ -1,0 +1,74 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""What a worker does once a holder of a session workspace is fenced or released (#23221).
+
+The fencing token (``llc.services.workspace_lease``) refuses a stale holder at the next confirm-and-renew, i.e. at
+the start of a command. A command already running when its worker stalled keeps writing: its writes are kernel
+writes and no token check can see them. The heartbeat's renewal is where this worker learns the holder is gone, so it
+stops what that holder is running here: its PTY shells are closed, and the in-flight subprocess runs it registered
+are cancelled (``execute_shell_command_streaming`` then kills the whole process group, ``finished`` flag permitting).
+"""
+
+import asyncio
+import contextlib
+from typing import Any, Iterator, Optional
+
+from autobot_shared.logging_manager import get_logger
+from services.simple_pty import simple_pty_manager
+
+logger = get_logger(__name__)
+
+#: What a client is told when its command was refused because its grant of the workspace is no longer the current one.
+#: Fixed text: never the exception's (#17601).
+FENCED_REFUSAL = "the session workspace was reassigned; retry to rejoin it"
+
+#: holder -> the ``(manager, pty session id)`` shells started for it on THIS worker.
+_shells: dict[str, set[tuple[Any, str]]] = {}
+#: holder -> the tasks on THIS worker currently running a subprocess command for it.
+_runs: dict[str, set["asyncio.Task[Any]"]] = {}
+
+
+def bind_shell(holder: str, pty_session_id: str, manager: Optional[Any] = None) -> None:
+    """Record that *holder* runs commands in the shell *pty_session_id*, so a fence can close it."""
+    _shells.setdefault(holder, set()).add((manager or simple_pty_manager, pty_session_id))
+
+
+@contextlib.contextmanager
+def tracked_run(holder: str) -> Iterator[None]:
+    """Register the current task as running a subprocess command for *holder*, for the length of the block."""
+    task = asyncio.current_task()
+    if task is None:
+        yield
+        return
+    _runs.setdefault(holder, set()).add(task)
+    try:
+        yield
+    finally:
+        tasks = _runs.get(holder)
+        if tasks is not None:
+            tasks.discard(task)
+            if not tasks:
+                _runs.pop(holder, None)
+
+
+def stop_holder_commands(holder: str) -> int:
+    """Close every shell and cancel every subprocess run of *holder* on this worker; returns how many were stopped."""
+    stopped = 0
+    for manager, pty_session_id in _shells.pop(holder, set()):
+        manager.close_session(pty_session_id)
+        stopped += 1
+    current = asyncio.current_task()
+    for task in _runs.pop(holder, set()):
+        if task is not current and not task.done():
+            task.cancel()
+            stopped += 1
+    if stopped:
+        logger.warning("Stopped %d command(s) of %s: its hold on the session workspace ended", stopped, holder)
+    return stopped
+
+
+def forget_holder_commands(holder: str) -> None:
+    """*holder* closed cleanly: drop its shell records without stopping anything."""
+    _shells.pop(holder, None)

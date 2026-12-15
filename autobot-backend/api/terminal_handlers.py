@@ -131,7 +131,7 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
             return
         try:
             self.workspace_dir = await self._lease_workspace()
-            self.pty_process = simple_pty_manager.create_session(self.session_id, initial_cwd=self.workspace_dir)
+            self.pty_process = self._create_shell(simple_pty_manager)
         except Exception as e:
             logger.error("Could not initialize PTY process: %s", e)
             self.pty_process = None
@@ -488,7 +488,7 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
         try:
             message_type = message.get("type", "unknown")
             logger.info(f"[HANDLE MSG] Session {self.session_id}, Type: {message_type}, Message: {str(message)[:100]}")
-            if message_type in WORKSPACE_USING_MESSAGES and not await self._renew_workspace():
+            if message_type in WORKSPACE_USING_MESSAGES and not await self._renew_for_input(message):
                 return
 
             # Log all messages for security tracking
@@ -1055,6 +1055,8 @@ class TerminalManager:
                 terminal = self.active_connections[session_id]
 
         if terminal:
+            if not await terminal._renew_for_input({"text": text}):  # REST input is gated like the socket's
+                return False
             await terminal.send_to_terminal(text)
             # Re-acquire lock for stats update
             async with self._lock:

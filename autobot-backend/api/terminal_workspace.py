@@ -18,6 +18,7 @@ from services.agent_terminal.session_workspace import (
     require_chat_owner,
     session_workspace_dir,
 )
+from services.agent_terminal.workspace_fence import bind_shell
 from utils.chat_utils import get_chat_history_manager
 
 logger = get_logger(__name__)
@@ -27,6 +28,16 @@ CHAT_NOT_YOURS = "the chat could not be verified as yours"
 
 #: Messages that use the shell, so renew its workspace lease; renewal runs at most once per interval.
 WORKSPACE_USING_MESSAGES = frozenset({"input", "terminal_stdin"})
+
+
+def text_submits_line(text: object) -> bool:
+    """Whether *text* ends a line (Enter): what makes a shell run something, so what the workspace is confirmed for."""
+    return isinstance(text, str) and ("\r" in text or "\n" in text)
+
+
+def message_submits_line(message: dict) -> bool:
+    """Whether a terminal websocket *message* submits a line (``input`` carries ``text`` or ``content``)."""
+    return text_submits_line(message.get("text") or message.get("content", ""))
 
 
 async def require_terminal_chat_owner(http_request: Request, conversation_id: str | None, owner: str | None) -> None:
@@ -77,12 +88,17 @@ class TerminalWorkspaceMixin:
             self.workspace_holder,
         )
 
-    async def _renew_workspace(self) -> bool:
-        """Renew the lease while the terminal is used, at most once per interval; False if it can no longer be."""
+    async def _renew_workspace(self, submits_line: bool = False) -> bool:
+        """Confirm the workspace grant while the terminal is used; False if it can no longer be (#23105, #23221).
+
+        Input that submits a line is confirmed every time, at the generation this holder was granted: that is what
+        starts a command, and a holder of an earlier grant is refused with the fixed reassigned message. Every other
+        keystroke renews at most once per interval, so a keystroke costs no database round trip.
+        """
         if not self.pty_process:  # no shell, so no use of the workspace to keep alive
             await self.send_message({"type": "error", "content": "command not run: the terminal has no shell"})
             return False
-        if time.monotonic() - self._last_renewal < HEARTBEAT_INTERVAL_S:
+        if not submits_line and time.monotonic() - self._last_renewal < HEARTBEAT_INTERVAL_S:
             return True
         try:
             await self._lease_workspace()
@@ -91,6 +107,16 @@ class TerminalWorkspaceMixin:
             return False
         self._last_renewal = time.monotonic()
         return True
+
+    async def _renew_for_input(self, message: dict) -> bool:
+        """Confirm the workspace for one input message: unthrottled when it submits a line (#23221)."""
+        return await self._renew_workspace(message_submits_line(message))
+
+    def _create_shell(self, manager) -> object:
+        """Start this terminal's shell in its workspace; its hold is recorded so a fence of it closes the shell."""
+        pty = manager.create_session(self.session_id, initial_cwd=self.workspace_dir)
+        bind_shell(self.workspace_holder, self.session_id, manager)
+        return pty
 
     async def _release_workspace(self) -> None:
         """Hand this terminal's hold on the workspace back; a failure is logged and never fails the cleanup."""

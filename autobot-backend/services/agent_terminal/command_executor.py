@@ -194,7 +194,7 @@ class CommandExecutor:
             return None
         session.metadata[WORKSPACE_KEY] = workspace_dir
         session.metadata.pop(REFUSAL_KEY, None)
-        pty = shell_in_workspace(pty_session_id, workspace_dir)
+        pty = shell_in_workspace(pty_session_id, workspace_dir, holder=f"agent:{session.session_id}")
         if pty is None:
             logger.error("Failed to create PTY session %s", pty_session_id)
             await release_workspace_hold(
@@ -205,6 +205,17 @@ class CommandExecutor:
         if session.conversation_id:  # as at creation: the owner gate and the logging linkage read this entry
             register_pty_with_terminal_manager(pty_session_id, session.conversation_id, session.owner)
         return pty
+
+    async def write_restored_history(self, session: AgentTerminalSession, chunks: list[str]) -> bool:
+        """Write restored chat-history text into the session's shell, once its workspace grant is confirmed (#23221).
+
+        The same confirm-and-renew a command start does (``_live_pty``): a holder of an earlier grant gets nothing
+        typed into a shell that now sits in a workspace another grant covers. False if refused or no shell.
+        """
+        pty = await self._live_pty(session)
+        if pty is None:
+            return False
+        return all(pty.write_input(chunk) for chunk in chunks)
 
     def _write_to_pty(self, session: AgentTerminalSession, text: str) -> bool:
         """
