@@ -238,3 +238,4 @@ def test_the_black_hook_and_gate_run_black_with_the_same_arguments_over_the_same
     hook = _black_hook_text()
     assert f"args: [{line_length}]" in hook, f"black hook args differ from the gate's {line_length}"
     assert "exclude: ^autobot-infrastructure/" in hook
+    assert "hook_scope.py black" in hook, "the black hook comment no longer says the gate runs over its file set"
