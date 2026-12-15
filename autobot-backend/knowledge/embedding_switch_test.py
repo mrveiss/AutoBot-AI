@@ -294,7 +294,8 @@ async def test_a_failure_after_the_record_is_written_reports_a_warning_not_a_fai
     monkeypatch.setattr(binding, "rebind", _boom)
     status = await _run(env)
     assert len(_overrides(env)) == 1
-    assert status["state"] == "completed_with_warnings" and "rebind blew up" in status["reason"]
+    assert status["state"] == "completed_with_warnings" and "RuntimeError" in status["reason"]
+    assert "rebind blew up" not in status["reason"]
 
 
 async def test_a_build_past_its_deadline_fails_without_switching(env, monkeypatch):
@@ -560,3 +561,38 @@ async def test_a_failed_release_cannot_mask_the_start_error(env, monkeypatch, ca
     with pytest.raises(ValueError, match="the real error"):
         await sw.start_switch(_kb(), MODEL)
     assert "could not release its claim" in caplog.text
+
+
+LEAK = "host.internal:6379"
+
+
+async def test_a_build_failure_reason_never_carries_the_exception_message(env, monkeypatch, caplog):
+    async def _boom(*a, **k):
+        raise ConnectionError(f"cannot reach {LEAK}")
+
+    monkeypatch.setattr(sw, "_converge", _boom)
+    status = await _run(env)
+    assert status["state"] == "failed" and "ConnectionError" in status["reason"]
+    assert LEAK not in status["reason"] and LEAK not in str(await sw.switch_status())
+    assert LEAK in caplog.text
+
+
+async def test_a_cutover_failure_reason_never_carries_the_exception_message(env, monkeypatch):
+    def _boom(model, collection):
+        raise OSError(f"write to {LEAK} failed")
+
+    monkeypatch.setattr(sw, "set_embedding_model_override", _boom)
+    status = await _run(env)
+    assert status["state"] == "failed" and "cutover did not happen" in status["reason"]
+    assert LEAK not in status["reason"]
+
+
+async def test_an_unavailable_registry_refusal_is_generic_and_logged(env, monkeypatch, caplog):
+    async def _down(owner, stale_s):
+        raise work_claims.ClaimUnavailable(f"redis at {LEAK} refused")
+
+    monkeypatch.setattr(sw.lock, "acquire", _down)
+    with pytest.raises(sw.SwitchRefused) as err:
+        await sw.start_switch(_kb(), MODEL)
+    assert str(err.value) == "the claim registry is not available" and LEAK not in str(err.value)
+    assert LEAK in caplog.text

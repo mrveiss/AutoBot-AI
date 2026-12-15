@@ -30,13 +30,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
 from autobot_shared.http_refusal import fixed_refusal
+from autobot_shared.logging_manager import get_logger
 from llc.deps import SESSION_DEP
 from llc.models.secret import LLCSecret
 from llc.services.authz import NotAuthorisedError, require_company_admin
-from llc.services.secret import SecretNotFound, SecretService
+from llc.services.secret import MasterKeyNotConfigured, SecretNotFound, SecretService
 from user_management.services import TenantContext
 
 from ._common import actor_id
+
+logger = get_logger(__name__)
+
+#: What the GUI shows when the deployment has no secrets master key (#23110).
+MASTER_KEY_REFUSAL = "Company secrets are unavailable: this deployment has no secrets master key provisioned."
 
 router = APIRouter(prefix="/secrets", tags=["llc-secrets"])
 
@@ -80,7 +86,18 @@ class SecretValueResponse(BaseModel):
 
 
 def _get_service() -> SecretService:
-    return SecretService()
+    """The secrets service, or 503 with a stated reason when the deployment has no master key (#23110).
+
+    A 500 from deep inside ``set`` told the operator nothing and the GUI nothing to show; the reason names no key,
+    value or variable, only that the deployment must provision one.
+    """
+    service = SecretService()
+    try:
+        service.require_master_key()
+    except MasterKeyNotConfigured:
+        logger.error("Company secrets refused: the deployment has no secrets master key")
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MASTER_KEY_REFUSAL) from None
+    return service
 
 
 def _check_company_access(

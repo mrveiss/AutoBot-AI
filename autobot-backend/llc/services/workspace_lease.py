@@ -31,10 +31,11 @@ disagree with them (AC5).
 
 import logging
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional, Sequence
-from uuid import UUID
+from uuid import UUID, uuid5
 
-from sqlalchemy import func, select
+from sqlalchemy import func, not_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_int
@@ -52,11 +53,21 @@ LEASE_TTL_SECONDS = env_int("LLC_WORKSPACE_LEASE_TTL_SECONDS", 4 * 60 * 60)
 #: a directory whose lease was reclaimed no longer occupies one of these.
 WORKSPACE_CAP = env_int("LLC_WORKSPACE_CAP", 15)
 
+#: The ceiling on live chat and user-terminal leases (#23105): a pool of its own, so sessions and heartbeat runs
+#: never starve each other. ``WORKSPACE_CAP`` above bounds run leases only.
+CHAT_WORKSPACE_CAP = env_int("LLC_CHAT_WORKSPACE_CAP", 50)
+#: Owner prefixes that mark a lease as a session's (chat or user terminal) rather than a run's.
+SESSION_OWNER_PREFIXES = ("chat:", "user:")
+
 RECLAIM_REASON = "lease expired: reclaimed by the workspace sweep (#16818)"
 
 
 class WorkspaceLeaseHeld(RuntimeError):
     """Raised when a path already carries a live lease."""
+
+
+class WorkspaceHolderReleased(RuntimeError):
+    """Raised when a renewal finds its holder no longer recorded on a live lease: another worker closed it (#23105)."""
 
 
 class WorkspaceCapacityExhausted(RuntimeError):
@@ -100,10 +111,18 @@ def expired_lease_select(now: Optional[datetime] = None):
     )
 
 
+def is_session_owner(owner: str) -> bool:
+    """Whether *owner* names a chat or user-terminal session rather than a run."""
+    return owner.startswith(SESSION_OWNER_PREFIXES)
+
+
 async def live_lease_count(
-    session: AsyncSession, company_id: Optional[UUID] = None, now: Optional[datetime] = None
+    session: AsyncSession,
+    company_id: Optional[UUID] = None,
+    now: Optional[datetime] = None,
+    session_pool: Optional[bool] = None,
 ) -> int:
-    """How many workspace slots are currently held."""
+    """How many workspace slots are currently held; ``session_pool`` narrows to chat leases (True) or runs (False)."""
     query = (
         select(func.count())
         .select_from(LLCWorkspaceLease)
@@ -114,22 +133,156 @@ async def live_lease_count(
     )
     if company_id is not None:
         query = query.where(LLCWorkspaceLease.company_id == company_id)
+    if session_pool is not None:
+        in_pool = or_(*(LLCWorkspaceLease.owner.like(f"{prefix}%") for prefix in SESSION_OWNER_PREFIXES))
+        query = query.where(in_pool if session_pool else not_(in_pool))
     return int((await session.execute(query)).scalar_one())
 
 
-async def lease_for_path(session: AsyncSession, path: str) -> Optional[LLCWorkspaceLease]:
-    """The lease currently held on *path*, or None.
+async def lease_for_path(session: AsyncSession, path: str, lock: bool = False) -> Optional[LLCWorkspaceLease]:
+    """The lease currently held on *path*, or None; ``lock`` takes the row lock, so a holder change cannot interleave.
 
     Only unreleased rows: a released lease is history, and treating history as a
     holder is what would make a path un-leasable for ever.
     """
-    result = await session.execute(
-        select(LLCWorkspaceLease).where(
-            LLCWorkspaceLease.path == path,
-            LLCWorkspaceLease.released_at.is_(None),
-        )
-    )
+    query = select(LLCWorkspaceLease).where(LLCWorkspaceLease.path == path, LLCWorkspaceLease.released_at.is_(None))
+    result = await session.execute(query.with_for_update() if lock else query)
     return result.scalars().first()
+
+
+#: Written to a chat session's lease when the session closes.
+SESSION_RELEASE_REASON = "chat session closed: workspace released (#23105)"
+SESSION_PURPOSE = "chat session workspace (#23105)"
+
+
+def session_workspace_path(root: Path, company_id: UUID, owner: str) -> str:
+    """The directory a session's workspace lease is on: ``<root>/<company>/<id derived from the owner>``.
+
+    Session-scoped, not company-scoped: a lease is one holder per path, so two concurrent chats of one company
+    sharing a directory would collide on it, and one chat's close would release the other's workspace. The name is
+    derived from the owner, so it is stable across the session and never carries caller-chosen characters.
+    """
+    return str(root / str(company_id) / str(uuid5(company_id, owner)))
+
+
+def _closed_elsewhere(held: Optional[LLCWorkspaceLease], owner: str, holder: str) -> bool:
+    """Whether *holder*'s hold was ended by another worker: no lease, another owner's, released, or without it.
+
+    Live or expired alike: an expired lease nobody has reclaimed still lists exactly the holders that did not close, so
+    a closed holder must not be restored by a late heartbeat.
+    """
+    if held is None or held.owner != owner or held.released_at is not None:
+        return True
+    return holder not in (held.holders or [])
+
+
+async def acquire_session_workspace(
+    session: AsyncSession,
+    *,
+    company_id: UUID,
+    owner: str,
+    root: Path,
+    holder: str,
+    now: Optional[datetime] = None,
+    renew_only: bool = False,
+) -> LLCWorkspaceLease:
+    """The session's OWN lease on its workspace directory: taken once, then renewed for as long as it is used (#23105).
+
+    ``acquire_lease`` does the taking, so capacity and the live-path rule apply unchanged. A path held live by
+    anyone else raises ``WorkspaceLeaseHeld``: another run's lease is never borrowed. A lease this owner already
+    holds is renewed, not re-taken. It carries no heartbeat run (the column is optional): a chat is not a run.
+    *holder* is recorded on the lease in the same transaction, under the row lock, so a close elsewhere cannot
+    release the lease between the renewal and the record. ``renew_only`` (a heartbeat) never takes a new lease: a
+    lease that is gone, another owner's, or without this holder (live or expired) was closed on another worker and
+    raises ``WorkspaceHolderReleased``; one that merely expired unreclaimed, holder still on it, is renewed in place.
+    """
+    path = session_workspace_path(root, company_id, owner)
+    await _serialise_path_acquisition(session, path)
+    held = await lease_for_path(session, path, lock=True)
+    moment = _now(now)
+    if renew_only and _closed_elsewhere(held, owner, holder):
+        raise WorkspaceHolderReleased(f"{holder} no longer holds the workspace of {owner}")
+    if held is not None and held.owner == owner and (held.is_live(moment) or renew_only):
+        if not held.is_live(moment):  # expired -> live takes a slot again: admission applies, as for a new lease
+            await _admit_to_pool(session, owner, moment)
+        held.expires_at = moment + timedelta(seconds=LEASE_TTL_SECONDS)
+        lease = held
+    else:
+        lease = await acquire_lease(
+            session, company_id=company_id, path=path, owner=owner, purpose=SESSION_PURPOSE, now=now
+        )
+    if holder not in (lease.holders or []):
+        lease.holders = [*(lease.holders or []), holder]
+    return lease
+
+
+async def release_holder(
+    session: AsyncSession,
+    owner: str,
+    holder: str,
+    reason: str,
+    now: Optional[datetime] = None,
+    company_id: Optional[UUID] = None,
+) -> list[LLCWorkspaceLease]:
+    """*holder* has let go of *owner*'s workspace; the lease is released only when no holder, on any worker, is left.
+
+    Under the row lock, so two closes cannot each see the other still holding it and both keep the lease. With
+    *company_id* only that company's lease of the owner is touched (one owner can hold one per company, #23133).
+    """
+    query = select(LLCWorkspaceLease).where(LLCWorkspaceLease.owner == owner, LLCWorkspaceLease.released_at.is_(None))
+    if company_id is not None:
+        query = query.where(LLCWorkspaceLease.company_id == company_id)
+    result = await session.execute(query.with_for_update())
+    released = []
+    for lease in result.scalars().all():
+        lease.holders = [h for h in (lease.holders or []) if h != holder]
+        if not lease.holders:
+            released.append(release_lease(lease, reason, now=now))
+    return released
+
+
+#: Advisory-lock keys, one per pool: admission to a pool is count-then-insert, so concurrent admissions are serialised.
+_POOL_LOCK_KEYS = {False: 2310501, True: 2310502}
+#: Advisory-lock namespace for the per-path first-acquisition lock (the two-key form, so it never meets a pool key).
+_PATH_LOCK_NAMESPACE = 2310503
+
+
+async def _serialise_pool_admission(session: AsyncSession, session_pool: bool) -> None:
+    """Hold the pool's transaction-scoped lock until commit, so a second admission counts the first one's slot.
+
+    Without it, two admissions under Read Committed both count 49 of 50 and both insert. PostgreSQL only: other
+    dialects (the single-writer test databases) have no advisory locks and no concurrent writers.
+    """
+    get_bind = getattr(session, "get_bind", None)
+    if get_bind is None or get_bind().dialect.name != "postgresql":
+        return
+    await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _POOL_LOCK_KEYS[session_pool]})
+
+
+async def _serialise_path_acquisition(session: AsyncSession, path: str) -> None:
+    """Hold the path's transaction-scoped lock until commit, so a first acquisition is never concurrent with another.
+
+    A path with no lease has no row to lock: two workers opening the same chat would both find none, and the second
+    would then refuse the first's fresh same-owner lease (``WorkspaceLeaseHeld``) or its slot. Queued on this lock, the
+    second looks up after the first commits and joins the lease under the row lock. PostgreSQL only, as above.
+    """
+    get_bind = getattr(session, "get_bind", None)
+    if get_bind is None or get_bind().dialect.name != "postgresql":
+        return
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:path))"), {"ns": _PATH_LOCK_NAMESPACE, "path": path}
+    )
+
+
+async def _admit_to_pool(session: AsyncSession, owner: str, moment: datetime) -> None:
+    """Take the owner's pool lock, count its live leases, and refuse (``WorkspaceCapacityExhausted``) at the cap."""
+    in_session_pool = is_session_owner(owner)
+    cap = CHAT_WORKSPACE_CAP if in_session_pool else WORKSPACE_CAP
+    await _serialise_pool_admission(session, in_session_pool)
+    if await live_lease_count(session, now=moment, session_pool=in_session_pool) >= cap:
+        raise WorkspaceCapacityExhausted(
+            f"all {cap} workspace slots are held by live leases; none has expired, so none can be reclaimed"
+        )
 
 
 async def acquire_lease(
@@ -158,11 +311,7 @@ async def acquire_lease(
     if held is not None and held.is_live(moment):
         raise WorkspaceLeaseHeld(f"{path} is leased to {held.owner!r} until {held.expires_at.isoformat()}")
 
-    if await live_lease_count(session, now=moment) >= WORKSPACE_CAP:
-        raise WorkspaceCapacityExhausted(
-            f"all {WORKSPACE_CAP} workspace slots are held by live leases; "
-            "none has expired, so none can be reclaimed"
-        )
+    await _admit_to_pool(session, owner, moment)
 
     lease = LLCWorkspaceLease(
         company_id=company_id,
@@ -250,6 +399,14 @@ __all__ = [
     "WorkspaceCapacityExhausted",
     "WorkspaceLeaseHeld",
     "acquire_lease",
+    "CHAT_WORKSPACE_CAP",
+    "SESSION_OWNER_PREFIXES",
+    "SESSION_PURPOSE",
+    "is_session_owner",
+    "SESSION_RELEASE_REASON",
+    "acquire_session_workspace",
+    "release_holder",
+    "session_workspace_path",
     "expired_lease_select",
     "lease_for_path",
     "live_lease_count",
