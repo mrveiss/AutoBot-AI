@@ -11,6 +11,7 @@ from fastapi import HTTPException, Request
 
 from autobot_shared.logging_manager import get_logger
 from services.agent_terminal.session_workspace import (
+    GENERIC_REFUSAL,
     HEARTBEAT_INTERVAL_S,
     WorkspaceUnavailable,
     owner_key,
@@ -18,7 +19,7 @@ from services.agent_terminal.session_workspace import (
     require_chat_owner,
     session_workspace_dir,
 )
-from services.agent_terminal.workspace_fence import bind_shell
+from services.agent_terminal.workspace_fence import FENCED_REFUSAL, bind_shell
 from utils.chat_utils import get_chat_history_manager
 
 logger = get_logger(__name__)
@@ -28,6 +29,13 @@ CHAT_NOT_YOURS = "the chat could not be verified as yours"
 
 #: Messages that use the shell, so renew its workspace lease; renewal runs at most once per interval.
 WORKSPACE_USING_MESSAGES = frozenset({"input", "terminal_stdin"})
+
+
+class TerminalInputRefused(HTTPException):
+    """REST input refused: the terminal's workspace grant cannot be confirmed. 409 with a fixed text only (#17601)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(status_code=409, detail=reason)
 
 
 def text_submits_line(text: object) -> bool:
@@ -69,6 +77,7 @@ class TerminalWorkspaceMixin:
     workspace_dir: str | None = None
     _last_renewal: float = 0.0
     _workspace_holder: str | None = None
+    _refusal: str = GENERIC_REFUSAL
 
     @property
     def workspace_holder(self) -> str:
@@ -96,6 +105,7 @@ class TerminalWorkspaceMixin:
         keystroke renews at most once per interval, so a keystroke costs no database round trip.
         """
         if not self.pty_process:  # no shell, so no use of the workspace to keep alive
+            self._refusal = GENERIC_REFUSAL
             await self.send_message({"type": "error", "content": "command not run: the terminal has no shell"})
             return False
         if not submits_line and time.monotonic() - self._last_renewal < HEARTBEAT_INTERVAL_S:
@@ -103,6 +113,7 @@ class TerminalWorkspaceMixin:
         try:
             await self._lease_workspace()
         except WorkspaceUnavailable as exc:
+            self._refusal = FENCED_REFUSAL if str(exc) == FENCED_REFUSAL else GENERIC_REFUSAL  # fixed texts only
             await self.send_message({"type": "error", "content": f"command not run: {exc}"})
             return False
         self._last_renewal = time.monotonic()
@@ -111,6 +122,11 @@ class TerminalWorkspaceMixin:
     async def _renew_for_input(self, message: dict) -> bool:
         """Confirm the workspace for one input message: unthrottled when it submits a line (#23221)."""
         return await self._renew_workspace(message_submits_line(message))
+
+    async def _require_workspace_for_input(self, text: str) -> None:
+        """REST input's gate: the socket's confirm, but a refusal raises ``TerminalInputRefused`` for the route."""
+        if not await self._renew_workspace(text_submits_line(text)):
+            raise TerminalInputRefused(self._refusal)
 
     def _create_shell(self, manager) -> object:
         """Start this terminal's shell in its workspace; its hold is recorded so a fence of it closes the shell."""

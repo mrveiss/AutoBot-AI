@@ -13,6 +13,7 @@ are cancelled (``execute_shell_command_streaming`` then kills the whole process 
 
 import asyncio
 import contextlib
+import signal
 from typing import Any, Iterator, Optional
 
 from autobot_shared.logging_manager import get_logger
@@ -53,11 +54,24 @@ def tracked_run(holder: str) -> Iterator[None]:
                 _runs.pop(holder, None)
 
 
+def _kill_shell(manager: Any, pty_session_id: str) -> None:
+    """SIGKILL the shell's whole process group, then close the session.
+
+    A PTY shell is spawned with ``preexec_fn=os.setsid`` (``services.simple_pty``), so it leads its own group and
+    ``SimplePTY.send_signal`` signals that group (``os.killpg``): the commands it started die with it.
+    ``close_session`` alone only terminates the leader, and a child in the group would keep writing.
+    """
+    pty = manager.get_session(pty_session_id)
+    if pty is not None:
+        pty.send_signal(signal.SIGKILL)
+    manager.close_session(pty_session_id)
+
+
 def stop_holder_commands(holder: str) -> int:
     """Close every shell and cancel every subprocess run of *holder* on this worker; returns how many were stopped."""
     stopped = 0
     for manager, pty_session_id in _shells.pop(holder, set()):
-        manager.close_session(pty_session_id)
+        _kill_shell(manager, pty_session_id)
         stopped += 1
     current = asyncio.current_task()
     for task in _runs.pop(holder, set()):

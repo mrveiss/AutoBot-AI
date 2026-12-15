@@ -1055,8 +1055,7 @@ class TerminalManager:
                 terminal = self.active_connections[session_id]
 
         if terminal:
-            if not await terminal._renew_for_input({"text": text}):  # REST input is gated like the socket's
-                return False
+            await terminal._require_workspace_for_input(text)  # REST input is gated like the socket's
             await terminal.send_to_terminal(text)
             # Re-acquire lock for stats update
             async with self._lock:

@@ -5,11 +5,13 @@
 """A holder of an earlier grant of the session workspace is refused, and what it still runs is stopped (#23221)."""
 
 import asyncio
+import signal
 import time
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 
 from agents.overseer import step_executor_agent as overseer_module
 from agents.overseer.step_executor_agent import StepExecutorAgent
@@ -21,7 +23,7 @@ from llc.services.workspace_lease import WorkspaceFenced, WorkspaceHolderRelease
 from services.agent_terminal import session_workspace, workspace_fence
 from services.agent_terminal.command_executor import CommandExecutor
 from services.agent_terminal.models import REFUSAL_KEY, AgentTerminalSession
-from services.agent_terminal.session_workspace import WorkspaceUnavailable, granted_generation
+from services.agent_terminal.session_workspace import GENERIC_REFUSAL, WorkspaceUnavailable, granted_generation
 from services.agent_terminal.workspace_fence import FENCED_REFUSAL, stop_holder_commands, tracked_run
 from services.command_approval_manager import AgentRole
 from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats
@@ -274,7 +276,8 @@ async def test_rest_terminal_input_is_gated_like_the_socket(leasing, pty_manager
     _fence_renewals(leasing, plain)
     terminal._last_renewal = time.monotonic()
 
-    assert await manager.send_input("t-1", "ls\n") is False
+    with pytest.raises(HTTPException):
+        await manager.send_input("t-1", "ls\n")
     terminal.pty_process.write_input.assert_not_called()
 
     assert await manager.send_input("t-1", "l") is True, "a keystroke inside the interval keeps the throttle"
@@ -350,3 +353,74 @@ async def test_restored_history_is_typed_into_the_shell_of_a_current_holder(leas
 
     assert await executor.write_restored_history(session, ["header", "entry", "footer"]) is True
     assert [call.args[0] for call in pty.write_input.call_args_list] == ["header", "entry", "footer"]
+
+
+@pytest.mark.asyncio
+async def test_a_fenced_holders_whole_process_group_is_signalled_before_its_shell_is_closed():
+    """``SimplePTY.send_signal`` is ``os.killpg`` on the shell's own group (spawned with ``setsid``): children die too."""
+    pty = MagicMock()
+    manager = MagicMock()
+    manager.get_session.return_value = pty
+    order = []
+    pty.send_signal.side_effect = lambda sig: order.append(("signal", sig))
+    manager.close_session.side_effect = lambda sid: order.append(("close", sid))
+    workspace_fence.bind_shell("agent:s-1", "conv-1", manager)
+
+    assert stop_holder_commands("agent:s-1") == 1
+
+    assert order == [("signal", signal.SIGKILL), ("close", "conv-1")]
+
+
+def test_a_pty_shell_leads_its_own_process_group_so_the_group_kill_cannot_reach_the_backend():
+    import inspect
+
+    from services import simple_pty
+
+    assert "preexec_fn=os.setsid" in inspect.getsource(simple_pty)
+    assert "os.killpg(os.getpgid(self.process.pid), sig)" in inspect.getsource(simple_pty.SimplePTY.send_signal)
+
+
+@pytest.mark.asyncio
+async def test_a_shell_already_gone_is_just_closed_with_no_signal_sent():
+    pty = MagicMock()
+    manager = MagicMock()
+    manager.get_session.return_value = None
+    workspace_fence.bind_shell("h", "gone", manager)
+
+    stop_holder_commands("h")
+
+    manager.close_session.assert_called_once_with("gone")
+    pty.send_signal.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_rest_input_from_a_fenced_holder_answers_409_with_the_fixed_message(leasing, pty_manager):
+    terminal = _terminal()
+    plain = _granted_at(leasing, 1)
+    await terminal._init_pty_process()
+    manager = TerminalManager()
+    manager.active_connections["t-1"] = terminal
+    _fence_renewals(leasing, plain)
+    terminal._last_renewal = time.monotonic()
+
+    with pytest.raises(HTTPException) as refused:
+        await manager.send_input("t-1", "ls\n")
+
+    assert refused.value.status_code == 409 and refused.value.detail == FENCED_REFUSAL
+    assert EXCEPTION_DETAIL not in str(refused.value.detail)
+    terminal.pty_process.write_input.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_rest_input_refused_for_another_reason_is_a_409_with_the_generic_text(leasing, pty_manager):
+    terminal = _terminal()
+    await terminal._init_pty_process()
+    terminal.chat_history_manager = Chats(COMPANY, owner="bob")  # no longer the chat's owner
+    terminal._last_renewal = time.monotonic()
+    manager = TerminalManager()
+    manager.active_connections["t-1"] = terminal
+
+    with pytest.raises(HTTPException) as refused:
+        await manager.send_input("t-1", "ls\n")
+
+    assert refused.value.status_code == 409 and refused.value.detail == GENERIC_REFUSAL
