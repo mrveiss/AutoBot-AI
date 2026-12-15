@@ -53,10 +53,6 @@ def load(path: Path) -> Dict[Any, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
-def workflow_files() -> List[Path]:
-    return sorted(REPO_ROOT.glob(WORKFLOW_GLOB))
-
-
 def filter_files() -> List[Path]:
     return sorted(REPO_ROOT.glob(FILTER_GLOB))
 

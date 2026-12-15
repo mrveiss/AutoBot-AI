@@ -311,15 +311,6 @@
       ],
       "reason": "Same name, different concept: an evidence verdict over shard artifacts and a required-status split of a PR's contexts.",
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
-      "symbol": "workflow_files",
-      "canonical": "pipeline-scripts/scheduled_failure_report.py:workflow_files",
-      "sites": [
-        "repo_tests/_pr_dispatch.py:workflow_files"
-      ],
-      "reason": "Different contract, not consolidable inside this change: the failure report takes a directory and globs *.yml and *.yaml, the dispatch helper takes no argument and sweeps its declared WORKFLOW_GLOB (*.yml only). Its six importers call it with no argument, so a rename or a switch to the directory form needs those test files edited; recorded for that follow-up (#18101).",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
     }
   ]
 }

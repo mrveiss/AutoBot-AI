@@ -16,6 +16,9 @@ bool, and wrong-node cleanup stayed dead for eleven days behind a green check.
 Installing the pin is not enough on its own -- a shadowing binary earlier on PATH
 puts the job straight back where it was. So this asserts the *resolved*
 interpreter, not the one the install step asked for.
+
+Run under the interpreter at or above the `.python-version` floor with the repository root on PYTHONPATH (it
+imports `autobot_shared.paths`); the workflow addresses that interpreter by path.
 """
 
 import os
@@ -25,14 +28,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_PIN_FILE = _REPO_ROOT / "constraints" / "ansible-core.txt"
+from autobot_shared.paths import project_root
+
+_PIN_FILE = project_root() / "constraints" / "ansible-core.txt"
 
 _PIN_RE = re.compile(r"^ansible-core==([0-9][0-9A-Za-z.\-]*)\s*$")
 _VERSION_RE = re.compile(r"\[core ([0-9][0-9A-Za-z.\-]*)\]")
 
 
-def read_pin() -> str:
+def read_ansible_core_pin() -> str:
     """Return the pinned ansible-core version from the single source."""
     if not _PIN_FILE.is_file():
         raise SystemExit(f"MISSING PIN FILE: {_PIN_FILE}")
@@ -45,7 +49,7 @@ def read_pin() -> str:
     raise SystemExit(f"NO PIN IN {_PIN_FILE}\n  Expected a line of the form 'ansible-core==<version>'.")
 
 
-def resolve_interpreter() -> Path:
+def resolve_ansible_playbook() -> Path:
     """Return the ansible-playbook PATH actually resolves to."""
     found = shutil.which("ansible-playbook")
     if not found:
@@ -61,7 +65,7 @@ def installed_version(interpreter: Path) -> str:
     # an unwritable log is a hard error on `--version` alone. The version is a
     # property of the binary, not of the run, so logging is disabled for it.
     env = {**os.environ, "ANSIBLE_LOG_PATH": os.devnull}
-    completed = subprocess.run(
+    completed = subprocess.run(  # nosec B603  # fixed argv: the resolved ansible-playbook, no shell
         [str(interpreter), "--version"],
         capture_output=True,
         text=True,
@@ -80,8 +84,8 @@ def installed_version(interpreter: Path) -> str:
 
 
 def main() -> int:
-    pinned = read_pin()
-    interpreter = resolve_interpreter()
+    pinned = read_ansible_core_pin()
+    interpreter = resolve_ansible_playbook()
     running = installed_version(interpreter)
 
     print(f"pin ({_PIN_FILE.name}): ansible-core=={pinned}")

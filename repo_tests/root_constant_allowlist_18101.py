@@ -17,9 +17,9 @@ imported, or a file that runs where it cannot be.
 `WIDENED_ALLOWLIST` below is the second ledger, for what the widened detector (#18101 AC2) found that the first
 one could not see: a climb in a module-level EXPRESSION statement or an `if`/`for` clause (the `sys.path.insert`
 spelling of a bootstrap), and constants of `tests/` and `testkit/` helpers, which are no longer skipped (only real
-test FILENAMES are). Its test helpers were converted, so what is left is genuine bootstraps and the two files named
-`_NAMING_BLOCKED`. It is its own table because `ALLOWLIST` refuses any addition against the base; it is frozen at
-`WIDENED_CEILING`, exactly its size, and the same shrink-only rule applies from here on.
+test FILENAMES are). Its test helpers were converted, so what is left is genuine bootstraps.
+It is its own table because `ALLOWLIST` refuses any addition against the base;
+it is frozen at `WIDENED_CEILING`, exactly its size, and the same shrink-only rule applies from here on.
 """
 
 from __future__ import annotations
@@ -115,12 +115,6 @@ _BOOT_ORDER = (
     "import that could use project_root(); it imports nothing itself"
 )
 
-_NAMING_BLOCKED = (
-    "BLOCKED (#18101): a test-tree helper that is not named test_*.py, so the repo's name-tests-test pre-commit hook "
-    "rejects any edit to it (its exclude list does not cover this name); converting it needs that hook's exclude "
-    "extended or the file renamed (with its workflow references), both outside this change"
-)
-
 #: What the widened detector found. Shrink-only, frozen at `WIDENED_CEILING`.
 WIDENED_ALLOWLIST: dict[str, str] = {
     "autobot-backend/api/codebase_analytics/indexing_worker.py::for-iter": _BOOT_ORDER,
@@ -161,9 +155,7 @@ WIDENED_ALLOWLIST: dict[str, str] = {
     "tools/lint/_comment_syntax.py::if-test": _BOOT_ROOT,
     "tools/lint/_comment_syntax.py::sys.path.insert": _BOOT_ROOT,
     "tools/lint/_scan_helpers.py::sys.path.insert": _BOOT_ROOT,
-    "autobot-slm-backend/ansible/tests/check_ansible_core_pinned.py::_REPO_ROOT": _NAMING_BLOCKED,
-    "autobot-slm-backend/ansible/tests/check_test_inventory_group_vars.py::ANSIBLE_DIR": _NAMING_BLOCKED,
 }
 
 #: Frozen size of `WIDENED_ALLOWLIST`, exactly. Lower it when an entry goes; never raise it.
-WIDENED_CEILING = 40
+WIDENED_CEILING = 38
