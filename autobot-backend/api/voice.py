@@ -185,6 +185,12 @@ async def _play_on_server(request: Request, text: str) -> str:
     both *reported*, not raised: the caller still receives the synthesized audio
     and can play it itself. Raising here would put the boot accident back in
     charge of the response, which is the whole defect (#17779).
+
+    DELIBERATE RESERVE (#17783): this calls ``speak_text`` (pyttsx3, on-device) and not
+    ``VoiceInterface.speak_with_fallback`` (nor ``listen_with_fallback``, which has no caller either).
+    The fallback chain ends in gTTS, which sends the text to a third party outside the guarded
+    fetch and its egress policy, so wiring it here would let a failed local engine silently
+    egress what the user asked to be spoken. The chain stays until its online backend goes through the guard.
     """
     voice_interface = getattr(request.app.state, "voice_interface", None)
     if voice_interface is None:
@@ -453,9 +459,9 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
 
     * the silence-hallucination filter (#13104), which the media pipeline does
       not apply and must not start applying by accident;
-    * a confidence floor of 0.0 for empty text, where the media pipeline uses
-      0.5 -- two different promises about what "no words" means;
-    * this route's result field names.
+    * this route's result field names. Its 0.0 confidence floor for empty text
+      is no longer a difference: the media pipeline has used the same 0.0 since
+      #18236 removed its 0.5 (#17780).
 
     Those differences are why the consolidation shares the inference and not the
     result: collapsing them would have changed one feature's contract to match

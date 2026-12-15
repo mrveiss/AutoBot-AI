@@ -10,10 +10,15 @@ natural language processing, and text-to-speech components.
 Extracted from voice_processing_system.py as part of Issue #381 god class refactoring.
 """
 
+import asyncio
+import math
+import wave
 from typing import Any, Dict, List
 
+import aiohttp
 import numpy as np
 
+from autobot_shared.audio_wav import scale_wav_volume
 from autobot_shared.logging_manager import get_logger
 from memory import TaskPriority  # canonical enum (#10626)
 from memory import MemoryManager
@@ -27,6 +32,27 @@ from .tts_engine import TextToSpeechEngine
 from .types import VoiceCommand
 
 logger = get_logger(__name__)
+
+# Voice settings neither the TTS worker contract nor post-processing can apply; only the offline engine does
+# (#17783, #23136). ``volume`` is not here: it is a linear gain applied to the worker's WAV.
+_OFFLINE_ONLY_SETTINGS = frozenset({"rate"})
+
+
+def _requested_volume(settings: Dict[str, Any]) -> float | None:
+    """The ``volume`` setting as a gain clamped to the offline engine's 0..1 range; None means leave audio as is.
+
+    An absent, unparsable or non-finite value is None (logged), so a bad setting never fails or inverts a reply.
+    """
+    if "volume" not in settings:
+        return None
+    try:
+        volume = float(settings["volume"])
+    except (TypeError, ValueError, OverflowError):
+        volume = math.nan
+    if not math.isfinite(volume):
+        logger.warning("Ignoring voice volume %r: not a finite number", settings["volume"])
+        return None
+    return min(1.0, max(0.0, volume))
 
 
 class VoiceProcessingSystem:
@@ -282,17 +308,59 @@ class VoiceProcessingSystem:
         return next_steps
 
     async def synthesize_response(self, text: str, voice_settings: Dict[str, Any] | None = None) -> bytes:
-        """Generate spoken response"""
+        """Generate spoken response through the canonical TTS client (#17783).
 
-        synthesis_request = SpeechSynthesisRequest(
+        The offline pyttsx3 engine is the fallback only when the TTS worker cannot be reached or fails server-side;
+        a refused request (bad reference audio, 4xx) propagates instead of becoming a different voice,
+        so there is one synthesis path and the second backend no longer answers first.
+        ``volume`` is applied to the worker's audio as a gain. The worker cannot change speaking rate (#23136), so a
+        ``rate`` request tries the offline engine first, which honours it; when that yields no audio the worker
+        still speaks, at its own rate, and says so.
+        """
+        settings = voice_settings or {}
+        unsupported = sorted(_OFFLINE_ONLY_SETTINGS.intersection(settings))
+        if unsupported:
+            audio = await self._synthesize_offline(text, settings)
+            if audio:
+                return audio
+            logger.warning("Offline engine produced no audio; the TTS worker speaks without %s (#23136)", unsupported)
+        audio = await self._synthesize_on_worker(text, settings)
+        if audio is not None:
+            return audio
+        return b"" if unsupported else await self._synthesize_offline(text, settings)
+
+    async def _synthesize_on_worker(self, text: str, settings: Dict[str, Any]) -> bytes | None:
+        """Worker synthesis; None when the worker cannot be reached or fails server-side (a refusal propagates)."""
+        from services.tts_client import (  # noqa: PLC0415 -- keeps the worker client off package import
+            TTSWorkerUnavailable,
+            get_tts_client,
+        )
+
+        try:
+            audio = await get_tts_client().synthesize(text, voice_id=settings.get("voice_id", ""))
+        except (TTSWorkerUnavailable, OSError, asyncio.TimeoutError, aiohttp.ClientError) as exc:
+            logger.warning("TTS worker synthesis failed: %s", exc)
+            return None
+        volume = _requested_volume(settings)
+        if not audio or volume is None or volume == 1.0:
+            return audio
+        try:
+            return await asyncio.to_thread(scale_wav_volume, audio, volume)
+        except (ValueError, wave.Error, EOFError) as exc:
+            # The offline engine applies volume itself, so unscalable worker audio falls back rather than failing.
+            logger.warning("Worker audio cannot take the volume setting: %s", exc)
+            return None
+
+    async def _synthesize_offline(self, text: str, settings: Dict[str, Any]) -> bytes:
+        """Synthesize through the offline engine, which applies ``rate`` and ``volume`` itself."""
+        request = SpeechSynthesisRequest(
             text=text,
-            voice_settings=voice_settings or {},
+            voice_settings=settings,
             output_format="wav",
             priority=TaskPriority.MEDIUM,
             metadata={"response_type": "voice_command_feedback"},
         )
-
-        return await self.tts_engine.synthesize_speech(synthesis_request)
+        return await self.tts_engine.synthesize_speech(request)
 
     def get_command_history(self, limit: int | None = None) -> List[Dict[str, Any]]:
         """Get recent voice command history"""

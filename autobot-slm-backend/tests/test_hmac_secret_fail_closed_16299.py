@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import importlib.util
 import logging
+import secrets
 import sys
 import types
 from pathlib import Path
@@ -142,6 +143,9 @@ def svc(monkeypatch):
         m = types.ModuleType(name)
         m.__dict__.update(vars(mod))
         monkeypatch.setitem(sys.modules, name, m)
+    # ``from services import slm_vault`` binds this attribute (the real vault needs a database to import)
+    slm = types.SimpleNamespace(SlmVaultError=_SlmVaultError)
+    monkeypatch.setattr(sys.modules["services"], "slm_vault", slm, raising=False)
     pepper = _load("_api_key_pepper_19120", "services/api_key_pepper.py", monkeypatch)
     pepper.invalidate_pepper_cache()
     monkeypatch.setitem(sys.modules, "services.api_key_pepper", pepper)
@@ -306,6 +310,52 @@ def test_resolution_is_cached_until_invalidated_and_warns_once(svc, caplog):
     store.rows[pepper.HMAC_PEPPER_KEY] = "s1"  # pragma: allowlist secret
     pepper.invalidate_pepper_cache()
     assert _resolve(pepper) == "s1" and store.sessions_opened == 2
+
+
+class _SlmVaultError(Exception):
+    pass
+
+
+def _unreadable_vault(monkeypatch):
+    """The fallback read fails with SlmVaultError."""
+
+    async def refuse(session, key):
+        raise _SlmVaultError("the fallback vault read failed")
+
+    monkeypatch.setattr(sys.modules["services.system_secrets_vault"], "retrieve_secret", refuse)
+
+
+def test_validate_key_answers_none_once_when_the_pepper_is_unreadable(svc, monkeypatch, caplog):
+    mod, cfg, store, _ = svc
+    cfg.hmac_api_key_secret = generated = secrets.token_hex(16)
+    _unreadable_vault(monkeypatch)
+    with caplog.at_level(logging.WARNING):
+        assert asyncio.run(_service(mod, {}, store).validate_key("abot_x")) is None
+    assert caplog.text.count("the pepper cannot be read") == 1
+    assert generated not in caplog.text
+
+
+def test_create_key_still_raises_when_the_pepper_is_unreadable(svc, monkeypatch):
+    mod, _, store, _ = svc
+    _unreadable_vault(monkeypatch)
+    with pytest.raises(_SlmVaultError):
+        asyncio.run(_service(mod, {}, store).create_key(None, "n", []))
+
+
+def test_failed_fallback_read_never_imports_the_env_pepper(svc, monkeypatch):
+    _, cfg, store, pepper = svc
+    cfg.hmac_api_key_secret = secrets.token_hex(16)
+    _unreadable_vault(monkeypatch)
+    inserted = []
+
+    async def spy(db, value):
+        inserted.append(value)
+        return True
+
+    monkeypatch.setattr(pepper, "_insert_env_value", spy)
+    with pytest.raises(_SlmVaultError):
+        _resolve(pepper)
+    assert inserted == [] and store.rows == {}
 
 
 def test_no_old_format_verifier_remains_in_the_service():

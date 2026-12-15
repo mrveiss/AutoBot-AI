@@ -4,7 +4,7 @@
 // Author: mrveiss
 
 /**
- * Knowledge-cleanup proposals on the main backend (#20992, umbrella #17038).
+ * Knowledge-cleanup proposals on the main backend (#20992, #22629, umbrella #17038).
  *
  * Both surfaces report read-only and only ever PROPOSE a removal as an approval-gate request; the
  * decision is made in the existing Approvals inbox. Nothing here deletes or rewrites anything.
@@ -61,6 +61,11 @@ export function useKnowledgeCleanupApi() {
     return client.post<CleanupProposalResult>(`${CONNECTOR_BASE}/cleanup-requests`, { connector_id: connectorId })
   }
 
+  /** Copying the legacy store's credentials into the vault is only PROPOSED; one open proposal per store (#22629). */
+  function proposeConnectorVaultImport(): Promise<CleanupProposalResult> {
+    return client.post<CleanupProposalResult>(`${CONNECTOR_BASE}/vault-import-requests`)
+  }
+
   function getEmptyCollections(): Promise<EmptyCollectionsReport> {
     return client.get<EmptyCollectionsReport>(EMPTY_COLLECTIONS_BASE)
   }
@@ -72,6 +77,7 @@ export function useKnowledgeCleanupApi() {
   return {
     scanConnectorCredentials,
     proposeConnectorCredentialStrip,
+    proposeConnectorVaultImport,
     getEmptyCollections,
     proposeEmptyCollectionDelete,
   }

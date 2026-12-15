@@ -18,6 +18,7 @@ import aiohttp
 
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
+from chat_workflow.stream_identity import is_stream_marker
 from chat_workflow.tool_call_args import clean_reply_text
 from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, normalize_tool_call_brackets
 from chat_workflow.tool_call_loop import FINAL_ANSWER_INSTRUCTION
@@ -87,7 +88,7 @@ async def run_final_pass(state, config) -> dict:
         kept = [{"type": "response", "content": NO_ANSWER_FALLBACK, "metadata": {"iteration": iteration}}]
     messages = [*messages[:before], *kept]
     for message in kept:
-        if stream_cb:
+        if stream_cb and not is_stream_marker(message):  # #23204: the id marker is stored, never streamed
             stream_cb(message)
     session_id = state.get("session_id")
     await _emit_planned_agent_complete_hook(session_id, iteration, reply)
