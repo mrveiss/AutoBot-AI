@@ -284,7 +284,9 @@ async def test_a_malformed_snapshot_is_422_and_changes_nothing(monkeypatch):
     client, workflow = _client(monkeypatch, OWNER)
     await _two_versions(workflow)
     _MemoryStore.records["wf-1"][1].data = {"name": "x", "steps": [{"description": "no id"}]}
-    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 422
+    refused = client.post("/workflow_versions/wf-1/restore/1")
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == version_routes._ERR_SNAPSHOT_INVALID  # fixed text, never the validation error
     assert workflow.name == "deploy v2"
 
 

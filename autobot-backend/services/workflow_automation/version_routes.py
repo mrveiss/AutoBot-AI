@@ -37,6 +37,7 @@ router = APIRouter(tags=["workflow_automation"])
 
 _ERR_VERSION_NOT_FOUND = "Workflow version not found"
 _ERR_STORE_UNAVAILABLE = "Workflow version store is unavailable"
+_ERR_SNAPSHOT_INVALID = "That version cannot be restored: its saved definition is incomplete"
 _MAX_PAGE_SIZE = 200
 
 
@@ -128,8 +129,9 @@ async def restore_workflow_version(
         new_version = await restore_definition(workflow, snapshot.data, version)
     except RestoreRefused as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)})
-    except InvalidSnapshot as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+    except InvalidSnapshot:
+        logger.warning("Workflow %s version %s holds an invalid snapshot", workflow_id, version, exc_info=True)
+        raise HTTPException(status_code=422, detail=_ERR_SNAPSHOT_INVALID)  # the validation text stays in the log
     except VersionStoreUnavailable:
         logger.exception("Workflow version store unavailable during restore")
         raise HTTPException(status_code=503, detail=_ERR_STORE_UNAVAILABLE)
