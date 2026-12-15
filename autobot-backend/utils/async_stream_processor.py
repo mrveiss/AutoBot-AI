@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from llm_shared import streaming
+from llm_shared.usage import ollama_usage
 
 logger = get_logger(__name__)
 
@@ -56,6 +57,7 @@ class StreamProcessor:
         self.chunk_count = 0
         self.accumulated_content = ""
         self.start_time = None
+        self.usage: Dict[str, int] | None = None  # the token counts the provider's final chunk reported (#22123)
 
     async def process_chunk(self, chunk_data: str) -> Tuple[bool, str | None]:
         """
@@ -100,6 +102,7 @@ class OllamaStreamProcessor(StreamProcessor):
             if chunk_json.get("done", False):
                 logger.info("🎯 Ollama stream completion signal received (done=true)")
                 self.expecting_done = True
+                self.usage = ollama_usage(chunk_json)  # the done chunk is the only one that carries the counts
                 return True, None  # Natural completion
 
             # Extract content from message
@@ -381,6 +384,7 @@ async def process_llm_stream(
     provider: str = "ollama",
     max_chunks: int = 1000,
     max_buffer_size: int = 10 * 1024 * 1024,  # 10MB default
+    usage_sink: Dict[str, int] | None = None,
 ) -> Tuple[str, bool, float | None]:
     """
     Process LLM streaming response using completion signals instead of timeouts.
@@ -393,6 +397,7 @@ async def process_llm_stream(
         provider: LLM provider name
         max_chunks: Maximum chunks to process (safety limit)
         max_buffer_size: Maximum buffer size in bytes (default 10MB)
+        usage_sink: When given, filled with the token counts the final chunk reported (#22123)
 
     Returns:
         Tuple of (accumulated_content, completed_successfully, time_to_first_token_seconds)
@@ -422,6 +427,8 @@ async def process_llm_stream(
     accumulated_content = "".join(content_parts)
     processing_time = asyncio.get_running_loop().time() - processor.start_time
     completed_successfully = _determine_stream_completion(completion_signal)
+    if usage_sink is not None and processor.usage:
+        usage_sink.update(processor.usage)
 
     _log_stream_completion(
         chunk_count,

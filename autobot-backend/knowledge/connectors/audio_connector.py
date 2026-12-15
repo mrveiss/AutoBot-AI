@@ -21,8 +21,9 @@ Supported source types
 
 Configuration keys (all under ConnectorConfig.config):
   sources (list[str]):        File paths or URLs to ingest.
-  whisper_model (str):        Whisper model size. Default "base". Only the size the pinned pipeline
-                              loads uses it; any other size runs on CPU Whisper with that model.
+  whisper_model (str):        Whisper model size, case and surrounding spaces ignored. Default: the size
+                              the pinned pipeline loads, which uses it; any other size runs on CPU
+                              Whisper with that model.
   language (str|None):        ISO-639-1 hint, e.g. "en".  None = auto-detect.
   npu_timeout (float):        Seconds to wait for pipeline transcription (key name kept
                               for existing configs). Default 120.
@@ -39,7 +40,7 @@ from typing import List
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
-from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE, whisper_size
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector
 from knowledge.connectors.models import (
@@ -111,8 +112,8 @@ async def _source_peak_rms(audio_path: str, timeout: float) -> float | None:
         return None
 
 
-#: The Whisper size the pinned pipeline loads, derived from the SSOT model id (``openai/whisper-base`` -> ``base``).
-_PINNED_WHISPER_SIZE = SPEECH_TO_TEXT_MODEL.rsplit("whisper-", 1)[-1]
+#: The Whisper size the pinned pipeline loads (the SSOT model's size).
+_PINNED_WHISPER_SIZE = SPEECH_TO_TEXT_SIZE
 
 
 async def _transcribe_with_pipeline(
@@ -287,7 +288,7 @@ class AudioConnector(AbstractConnector):
         super().__init__(config)
         cfg = config.config
         self._sources: List[str] = cfg.get("sources", [])
-        self._whisper_model: str = cfg.get("whisper_model", "base")
+        self._whisper_model: str = whisper_size(cfg.get("whisper_model"))
         self._language: str | None = cfg.get("language") or None
         self._npu_timeout: float = float(cfg.get("npu_timeout", 120.0))
 
