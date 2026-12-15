@@ -435,7 +435,7 @@ import { BaseButton } from '@autobot/ui'
  *   useCodebaseExport      - Report/section export (pre-existing)
  */
 import Icon from '@/components/ui/Icon.vue'
-import { ref, computed, onMounted, onUnmounted, type Ref } from 'vue'
+import { ref, onMounted, onUnmounted, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
@@ -448,6 +448,7 @@ import type { PatternAnalysisReport } from '@/composables/usePatternAnalysis'
 import { useIndexingJob } from '@/composables/analytics/useIndexingJob'
 import { useDashboardLoaders } from '@/composables/analytics/useDashboardLoaders'
 import { useSourceRegistry } from '@/composables/analytics/useSourceRegistry'
+import { useProjectRepoLabels } from '@/composables/analytics/useProjectRepoLabels'
 import { useAnalyticsDataFetchers } from '@/composables/analytics/useAnalyticsDataFetchers'
 import { openProjectPage } from '@/composables/analytics/openProjectPage'
 import { clearDuplicateResults } from '@/composables/analytics/duplicatePayload'
@@ -455,7 +456,6 @@ import { useCodeIntelAnalysis } from '@/composables/analytics/useCodeIntelAnalys
 import { useAnalyticsDebug } from '@/composables/analytics/useAnalyticsDebug'
 import { useProjectSubTabs } from '@/composables/analytics/useProjectSubTabs'
 import { createLogger } from '@/utils/debugUtils'
-import { useApiClient } from '@/plugins/api'
 // Issue #1133: Code Source Registry Components
 import CodebaseOverviewPanel from '@/components/analytics/CodebaseOverviewPanel.vue'
 import CodebaseDependenciesPanel from '@/components/analytics/CodebaseDependenciesPanel.vue'
@@ -482,29 +482,6 @@ import CodebaseOwnershipPanel from '@/components/analytics/panels/CodebaseOwners
 import CodebaseChartsSection from '@/components/analytics/panels/CodebaseChartsSection.vue'
 
 const logger = createLogger('CodebaseAnalytics')
-
-// GH#11129: map code_source_id → LLC project name for source labelling.
-const api = useApiClient()
-const codeSourceProjectMap = ref<Record<string, string>>({})
-
-async function loadProjectRepoMap(): Promise<void> {
-  try {
-    const items = await api.get<{ id: string; name: string; code_source_id: string | null }[]>(
-      '/api/llc/projects/with-repos',
-    )
-    const map: Record<string, string> = {}
-    for (const item of items) {
-      if (item.code_source_id) map[item.code_source_id] = item.name
-    }
-    codeSourceProjectMap.value = map
-  } catch (err) {
-    logger.warn('Failed to load project repo map', err)
-  }
-}
-
-const selectedSourceProject = computed(() =>
-  selectedSource.value ? (codeSourceProjectMap.value[selectedSource.value.id] ?? null) : null,
-)
 
 // i18n + routing
 const { t } = useI18n()
@@ -548,6 +525,8 @@ const {
   addToKnowledgeBase,
   STORAGE_KEY_PATH,
 } = useSourceRegistry({ t, showToast, notify })
+// GH#11129: the Company OS project name labelling each source
+const { codeSourceProjectMap, selectedSourceProject, loadProjectRepoMap } = useProjectRepoLabels(selectedSource)
 
 const analyzing = ref(false)
 

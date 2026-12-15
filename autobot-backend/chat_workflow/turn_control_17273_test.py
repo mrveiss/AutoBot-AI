@@ -353,8 +353,9 @@ _RAN = {
 
 
 def _stored(mgr: ChatWorkflowManager) -> list:
-    mgr._persist_workflow_messages.assert_awaited_once()
-    return mgr._persist_workflow_messages.await_args.args[1]
+    """Every entry handed to the one persistence path, in the order stored (approvals first, #22123)."""
+    mgr._persist_workflow_messages.assert_awaited()
+    return [m for call in mgr._persist_workflow_messages.await_args_list for m in call.args[1]]
 
 
 @pytest.mark.asyncio
@@ -369,7 +370,8 @@ async def test_a_disconnect_after_a_command_ran_stores_the_approval_the_result_a
     await _first_chunk_then_close(mgr, "s-22018-d", fake)
 
     stored = _stored(mgr)
-    assert mgr._persist_workflow_messages.await_args.args[2] == [], "no completed answer is claimed"
+    responses = mgr._persist_workflow_messages.await_args.args[2]
+    assert [r for r in responses if r] == [], "no non-empty prose is claimed as a completed answer ([''] is padding)"
     assert stored[0].content == "Approved and run: touch /tmp/x (exit code 0)"
     assert [m.content for m in stored[1:3]] == ["touch ran", "exit 0"]
     assert stored[-1].type == "error" and stored[-1].content.startswith("This turn did not finish")

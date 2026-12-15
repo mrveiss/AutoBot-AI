@@ -23,6 +23,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Awaitable, Callable
 
+from fastapi import HTTPException
+
 from api.secrets_audit import secret_name_of
 from api.secrets_system_vault import system_vault_secret_name
 from autobot_shared.logging_manager import get_logger
@@ -34,6 +36,23 @@ logger = get_logger(__name__)
 ListLegacy = Callable[[str | None], list[dict]]  # SecretsManager.list_secrets: metadata only, chat-scoped
 VaultName = Callable[[str], Awaitable[str | None]]
 ConnectorName = Callable[[str, str], Awaitable[str | None]]
+
+
+def update_outcome_for(exc: HTTPException) -> tuple[str, str]:
+    """The (result, reason) a refused rotating UPDATE is recorded as (#22190).
+
+    Not the delete mapping: a 409 on an update is a conflict, not "has dependents". 404 is ``failed``/``not_found``,
+    a 5xx refusal of the store is ``denied`` for the 503 (nothing was changed) and ``failed`` for any other 5xx, and
+    every other refusal is ``denied``.
+    """
+    code = exc.status_code
+    if code == 404:
+        return "failed", "not_found"
+    if code == 409:
+        return "denied", "conflict"
+    if code == 503:
+        return "denied", "http_503"
+    return ("failed" if code >= 500 else "denied"), f"http_{code}"
 
 
 def _connector_name_sync(secret_id: str, owner_id: str) -> str | None:

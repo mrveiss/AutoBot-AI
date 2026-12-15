@@ -921,7 +921,8 @@
       "sendFailed": "Failed to send message: {error}",
       "sendFailedAfterRetries": "Failed to send message after {attempts} attempts: {error}. Please check your connection and try again.",
       "invalidFormatDetail": "Invalid message format: {error}. Please check your input and try again.",
-      "networkFailedRetry": "Network connection failed. Please check your internet connection and try again."
+      "networkFailedRetry": "Network connection failed. Please check your internet connection and try again.",
+      "otherCompany": "This chat belongs to another company and has been closed. Switch to that company to open it."
     },
     "tabs": {
       "chat": "Chat",
@@ -9091,7 +9092,8 @@
       "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
-      "selectCompany": "Select a company to view threads."
+      "selectCompany": "Select a company to view threads.",
+      "sessionTitle": "CEO · {company}"
     },
     "dashboard": {
       "title": "Company Dashboard",
