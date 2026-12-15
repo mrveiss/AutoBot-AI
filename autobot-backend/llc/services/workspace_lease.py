@@ -229,7 +229,7 @@ async def acquire_session_workspace(
 ) -> LLCWorkspaceLease:
     """The session's own lease on its workspace directory, taken once and renewed while used (#23105, #23221)."""
     path = session_workspace_path(root, company_id, owner)
-    await _serialise_path_acquisition(session, path)
+    await lock_workspace_path(session, path)
     held = await lease_for_path(session, path, lock=True)
     moment = _now(now)
     if renew_only:
@@ -283,7 +283,7 @@ async def _serialise_pool_admission(session: AsyncSession, session_pool: bool) -
     await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _POOL_LOCK_KEYS[session_pool]})
 
 
-async def _serialise_path_acquisition(session: AsyncSession, path: str) -> None:
+async def lock_workspace_path(session: AsyncSession, path: str) -> None:
     """Hold the path's transaction-scoped lock until commit, so a first acquisition is never concurrent with another.
 
     A path with no lease has no row to lock: two workers opening the same chat would both find none, and the second
@@ -362,7 +362,7 @@ async def acquire_lease(
 ) -> LLCWorkspaceLease:
     """Take a lease on *path* for *owner*, reclaiming anything expired first (#16818, #23221)."""
     moment = _now(now)
-    await _serialise_path_acquisition(session, path)
+    await lock_workspace_path(session, path)
     await _take_slot(session, path, owner, moment)
     lease = LLCWorkspaceLease(
         company_id=company_id,
@@ -460,6 +460,7 @@ __all__ = [
     "session_workspace_path",
     "expired_lease_select",
     "lease_for_path",
+    "lock_workspace_path",
     "live_lease_count",
     "live_lease_select",
     "reclaim_expired",

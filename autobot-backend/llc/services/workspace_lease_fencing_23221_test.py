@@ -181,7 +181,7 @@ async def test_a_lease_that_is_gone_is_released_not_fenced(monkeypatch):
 @pytest.mark.asyncio
 async def test_acquire_lease_takes_the_path_lock_before_reclaiming_or_looking_the_path_up(monkeypatch):
     order = []
-    monkeypatch.setattr(svc, "_serialise_path_acquisition", AsyncMock(side_effect=lambda *a: order.append("lock")))
+    monkeypatch.setattr(svc, "lock_workspace_path", AsyncMock(side_effect=lambda *a: order.append("lock")))
     monkeypatch.setattr(svc, "reclaim_expired", AsyncMock(side_effect=lambda *a, **k: order.append("reclaim") or []))
     monkeypatch.setattr(svc, "lease_for_path", AsyncMock(side_effect=lambda *a, **k: order.append("check")))
     monkeypatch.setattr(svc, "_admit_to_pool", AsyncMock())
@@ -190,4 +190,4 @@ async def test_acquire_lease_takes_the_path_lock_before_reclaiming_or_looking_th
     await _acquire(FakeAsyncSession())
 
     assert order == ["lock", "reclaim", "check"]
-    svc._serialise_path_acquisition.assert_awaited_once_with(svc._serialise_path_acquisition.await_args.args[0], PATH)
+    svc.lock_workspace_path.assert_awaited_once_with(svc.lock_workspace_path.await_args.args[0], PATH)

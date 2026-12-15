@@ -45,7 +45,7 @@ from autobot_shared.worker_loop import run_in_worker_loop
 from llc.models.enums import ApprovalStatus, ApprovalType
 from llc.services.approval import ApprovalService
 from llc.services.workspace_disposal import DisposalVerdict, dispose_workspace, work_landed
-from llc.services.workspace_lease import _serialise_path_acquisition, lease_for_path, reclaim_expired
+from llc.services.workspace_lease import lease_for_path, lock_workspace_path, reclaim_expired
 from models.approval import Approval
 from user_management.database import get_async_session_factory
 from utils.celery_reliability import (
@@ -248,7 +248,7 @@ async def _lock_approved_paths(session, entries: list[dict]) -> None:
     sweeps, so no two holders can wait on each other.
     """
     for path in sorted({entry["path"] for entry in entries if entry.get("path")}):
-        await _serialise_path_acquisition(session, path)
+        await lock_workspace_path(session, path)
 
 
 async def _execute_approved(session) -> tuple[int, int]:
@@ -326,6 +326,16 @@ def proposed_company(proposed: list[dict]) -> uuid.UUID | None:
     return uuid.UUID(ids.pop()) if len(ids) == 1 else None
 
 
+async def _publish_proposal(approval) -> None:
+    """Announce a committed proposal; a failure is logged with its traceback and never starves the execution."""
+    try:
+        await ApprovalService().publish_requested(approval)
+    except Exception:
+        logger.exception(
+            "#16818: could not publish the disposal proposal %s; execution of approved ones goes on", approval.id
+        )
+
+
 async def _async_sweep() -> dict:
     """Reclaim expired leases, act on approved proposals, propose the newly reclaimed."""
     factory = get_async_session_factory()
@@ -340,7 +350,7 @@ async def _async_sweep() -> dict:
         if approval is not None:
             # After the commit, per publish_requested's own contract. Subscribers to
             # llc:approval_requested are the only route a human hears about a proposal.
-            await ApprovalService().publish_requested(approval)
+            await _publish_proposal(approval)
         disposed, refused = await _execute_approved(session)
         await session.commit()
 

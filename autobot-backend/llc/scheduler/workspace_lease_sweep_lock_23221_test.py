@@ -41,7 +41,7 @@ def _wire(monkeypatch, approvals, events):
         return DisposalCheck(DisposalVerdict.LANDED, "on a remote")
 
     monkeypatch.setattr(sweep, "_approved_proposals", _approved)
-    monkeypatch.setattr(sweep, "_serialise_path_acquisition", _lock)
+    monkeypatch.setattr(sweep, "lock_workspace_path", _lock)
     monkeypatch.setattr(sweep, "lease_for_path", _lease)
     monkeypatch.setattr(sweep, "dispose_workspace", _dispose)
 
