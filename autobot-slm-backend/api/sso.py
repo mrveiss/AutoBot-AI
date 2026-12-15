@@ -319,6 +319,20 @@ async def rotate_secret_kek(
     )
 
 
+async def _promote_committed_rotation(provider_id: uuid.UUID, field: str, actor_id: str | None) -> str:
+    """Promote the pending value after the provider commit; a refusal answers 503 and a retry promotes it (#23201)."""
+    from user_management.services.sso_rotation import SSORotationError, promote_rotation
+
+    try:
+        return await promote_rotation(provider_id=provider_id, field=field, actor_id=actor_id)
+    except SSORotationError as exc:
+        logger.error("Value rotation committed but not promoted: provider=%s field=%s", provider_id, field)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="the rotation was recorded but the new value is not yet active; retry the rotation",
+        ) from exc
+
+
 @router.post("/{provider_id}/rotate-value", response_model=SSORotationResponse)
 async def rotate_secret_value(
     provider_id: uuid.UUID,
@@ -345,10 +359,13 @@ async def rotate_secret_value(
         )
         await db.commit()
     except SSORotationError as exc:
+        await db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:
+        await db.rollback()  # the provider save failed: the pending value is not promoted, the status is unchanged
         logger.error("Value rotation failed: provider=%s field=%s: %s", provider_id, body.field, type(exc).__name__)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="rotation failed") from exc
+    result["vault_id"] = await _promote_committed_rotation(provider_id, body.field, actor_id)
     return SSORotationResponse(
         provider_id=provider_id,
         field=body.field,

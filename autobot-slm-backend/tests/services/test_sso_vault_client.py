@@ -466,7 +466,8 @@ class TestRotateValue:
     """#22630: a value rotation re-seals the entry in the SLM's own vault, addressed by its canonical name."""
 
     @pytest.mark.asyncio
-    async def test_rotate_value_reseals_the_slm_vault_entry_and_returns_result(self, monkeypatch):
+    async def test_rotate_value_stages_the_value_pending_and_the_old_one_stays_active(self, monkeypatch):
+        """#23201: until the provider commit, the vault still serves the previous credential."""
         slm = _install_vault(monkeypatch)
         pid = uuid.uuid4()
         name = f"sso:provider:{pid}:client_secret"
@@ -481,12 +482,49 @@ class TestRotateValue:
                 session, provider_id=pid, field="client_secret", new_value="new-super-secret", actor_id="admin-2"
             )
 
-        assert result["action"] == "rotate_value" and result["operation"] == "rotate"
-        assert result["vault_id"] == slm.rows[name].secret_id
+        assert result["action"] == "rotate_value" and result["operation"] == "pending"
         assert "rotated_at" in result
+        assert await slm.module.get_secret(None, name) == "old-secret"
+        assert await slm.module.get_secret(None, slm.module.pending_name(name)) == "new-super-secret"
+
+    @pytest.mark.asyncio
+    async def test_a_failed_provider_save_leaves_current_unchanged_and_nothing_rotated(self, monkeypatch):
+        slm = _install_vault(monkeypatch)
+        pid = uuid.uuid4()
+        name = f"sso:provider:{pid}:client_secret"
+        await slm.module.set_secret(None, name, "old-secret", secret_type=_TYPE_SSO, actor="admin")
+        monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
+        session = _make_session_with_provider(_mock_provider(pid, {}))
+        audit = AsyncMock()
+
+        with patch.object(_sso_rotation_mod, "_update_provider_config", new=AsyncMock(side_effect=RuntimeError("db"))):
+            with patch.object(_sso_rotation_mod, "_write_audit", new=audit), pytest.raises(RuntimeError):
+                await _sso_rotation_mod.rotate_value(
+                    session, provider_id=pid, field="client_secret", new_value="new-super-secret"
+                )
+
+        audit.assert_not_awaited()  # no rotate_value row, and the route promotes only after a successful commit
+        assert await slm.module.get_secret(None, name) == "old-secret"
+
+    @pytest.mark.asyncio
+    async def test_promote_rotation_makes_the_pending_value_current_and_is_idempotent(self, monkeypatch):
+        slm = _install_vault(monkeypatch)
+        pid = uuid.uuid4()
+        name = f"sso:provider:{pid}:client_secret"
+        await slm.module.set_secret(None, name, "old-secret", secret_type=_TYPE_SSO, actor="admin")
+        monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
+        session = _make_session_with_provider(_mock_provider(pid, {}))
+        with _rotation_stubs():
+            await _sso_rotation_mod.rotate_value(
+                session, provider_id=pid, field="client_secret", new_value="new-super-secret", actor_id="admin-2"
+            )
+
+        vault_id = await _sso_rotation_mod.promote_rotation(provider_id=pid, field="client_secret", actor_id="admin-2")
+
+        assert vault_id == slm.rows[name].secret_id
+        assert await slm.module.get_secret(None, name) == "new-super-secret"
         assert slm.names() == [name]
-        assert await slm.module.get_secret(None, name) == "new-super-secret"  # the consumer resolves the rotated value
-        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin", "set"), ("admin-2", "rotate")]
+        assert await _sso_rotation_mod.promote_rotation(provider_id=pid, field="client_secret") == vault_id  # a retry
         assert "new-super-secret" not in repr(slm.audit)
 
     @pytest.mark.asyncio

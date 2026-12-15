@@ -246,26 +246,25 @@ async def rotate_value(
     new_value: str,
     actor_id: str | None = None,
 ) -> dict[str, Any]:
-    """Re-seal an SSO secret in the SLM vault with a new plaintext value (operator-supplied rotation).
+    """Stage a new SSO secret value as PENDING in the SLM vault and record the rotation on the provider (#23201).
 
-    The entry is addressed by its canonical name, rotated in place and audited by the vault with the
-    actor; the rotation is timestamped in the provider config. Consumers resolve on use, so the new
-    value is served at once.
+    Two-phase: the vault and the users database cannot share a transaction, so the new value is written as a
+    pending version beside the active one (which keeps being served) and the provider update is added to
+    *session* without committing. The caller commits *session* and only then calls :func:`promote_rotation`.
+    A failed provider save leaves the active credential and the rotation status as they were; the pending
+    value stays for a retry, which replaces it.
     """
     _require_secret_field(field)
     await _load_provider(session, provider_id)
 
     name = sso_vault_name(provider_id, field)
     try:
-        operation = await slm_vault.set_secret(
+        operation = await slm_vault.set_pending(
             None, name, new_value, secret_type=SSO_SECRET_TYPE, actor=actor_id or slm_vault.SERVICE_ACTOR
         )
     except slm_vault.SlmVaultError as exc:
         raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: {exc}") from exc
 
-    entry = await slm_vault.get_entry(None, name)
-    if entry is None:  # a concurrent delete landed between the write and this read
-        raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: entry vanished")
     now_iso = utc_timestamp()
     await _update_provider_config(session, provider_id, {_rotated_at_key(field): now_iso})
     await _write_audit(
@@ -275,5 +274,24 @@ async def rotate_value(
         actor_id=actor_id,
         details={"field": field, "vault_name": name, "rotated_at": now_iso},
     )
-    logger.info("SSO value rotation complete: provider=%s field=%s", provider_id, field)
-    return {"vault_id": str(entry.secret_id), "rotated_at": now_iso, "action": "rotate_value", "operation": operation}
+    logger.info("SSO value rotation staged: provider=%s field=%s", provider_id, field)
+    return {"vault_id": None, "rotated_at": now_iso, "action": "rotate_value", "operation": operation}
+
+
+async def promote_rotation(*, provider_id: uuid.UUID, field: str, actor_id: str | None = None) -> str:
+    """Make the pending value :func:`rotate_value` staged current, once the provider commit has landed.
+
+    Returns the active vault entry's id. Idempotent: with nothing pending (an earlier promotion landed) it
+    returns the current entry's id. ``SSORotationError`` when the vault refuses or the entry is absent.
+    """
+    _require_secret_field(field)
+    name = sso_vault_name(provider_id, field)
+    try:
+        vault_id = await slm_vault.promote_pending(None, name, actor=actor_id or slm_vault.SERVICE_ACTOR)
+        entry = None if vault_id else await slm_vault.get_entry(None, name)
+    except slm_vault.SlmVaultError as exc:
+        raise SSORotationError(f"value rotation could not be promoted for provider {provider_id}/{field}") from exc
+    if vault_id is None and entry is None:
+        raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: nothing pending")
+    logger.info("SSO value rotation promoted: provider=%s field=%s", provider_id, field)
+    return vault_id or str(entry.secret_id)
