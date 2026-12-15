@@ -212,11 +212,11 @@ jobs:
           # 30 minutes there and the timeout cancelled main's verdict. The nightly scheduled-precommit
           # run keeps the repo-wide sweep.
           scope="$(scripts/ci/precommit_scope.sh)"
-          # shellcheck disable=SC2086  # $scope is two or three known flags
           # #22600: findings are FATAL, but not in this step. The exit code is kept for the step that fails on it,
           # after the tree restore and the could-not-run check below have run, so a failure still names the
           # more specific cause first and a fixer's rewrite never leaks into an enforcing step.
           rc=0
+          # shellcheck disable=SC2086  # $scope is two or three known flags; it must split into separate words
           pre-commit run $scope --show-diff-on-failure > precommit-output.txt 2>&1 || rc=$?
           cat precommit-output.txt
           echo "$rc" > precommit-exit-code.txt
