@@ -72,13 +72,36 @@ def test_a_write_after_the_cutover_succeeds_and_the_entry_opens_under_the_new_ke
     assert vault.module.ROTATION_MARKER not in vault.rows  # the cutover removed the marker (#23198)
 
 
-def test_an_abandoned_rotation_is_lifted_by_abort_and_audited(vault):
-    _rotating(vault)
-    assert _run(vault.module.abort_rotation(None, actor="admin-3")) is True
-    assert _run(vault.module.abort_rotation(None, actor="admin-3")) is False
+async def _mark(vault, new_root):
+    """Mark a rotation the way the first rewrap does, without moving any entry."""
+    async with vault.module._scoped(None) as session:
+        await vault.module._mark_rotation(session, vault.module._new_kek(new_root))
+
+
+def test_abort_is_refused_while_an_entry_is_sealed_under_the_new_key_and_lists_it(vault):
+    new_root = _rotating(vault)
+    with pytest.raises(vault.module.SlmVaultRotationNotAbortable) as refused:
+        _run(vault.module.abort_rotation(None, new_root, actor="admin-3"))
+    assert refused.value.names == [KEY] and KEY in str(refused.value)
+    assert vault.module.ROTATION_MARKER in vault.rows  # the block stays
+
+
+def test_abort_lifts_a_rotation_marked_before_any_entry_moved_and_audits_it(vault):
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
+    new_root = _new_root()
+    _run(_mark(vault, new_root))
+    assert _run(vault.module.abort_rotation(None, new_root, actor="admin-3")) is True
+    assert _run(vault.module.abort_rotation(None, new_root, actor="admin-3")) is False
     _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"))
-    assert vault.audit[-2]["operation"] == "rotation-abort"
-    assert _run(vault.module.get_secret(None, KEY)) == SECOND
+    assert [e["operation"] for e in vault.audit][-2:] == ["rotation-abort", "rotate"]
+
+
+def test_abort_refuses_a_key_the_marker_does_not_name(vault):
+    new_root = _new_root()
+    _run(_mark(vault, new_root))
+    with pytest.raises(vault.module.SlmVaultError):
+        _run(vault.module.abort_rotation(None, _new_root(), actor="admin-3"))
+    assert vault.module.ROTATION_MARKER in vault.rows
 
 
 def test_the_marker_name_is_reserved_for_every_entry_api_and_maps_to_422(vault):
