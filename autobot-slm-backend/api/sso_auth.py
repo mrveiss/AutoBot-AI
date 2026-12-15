@@ -25,6 +25,7 @@ from autobot_shared.proxy_utils import get_client_ip
 from autobot_shared.rate_limiter import RateLimiter
 from config import settings
 from models.schemas import TokenResponse
+from services import slm_vault
 from services.auth import ADMIN_ONLY_DETAIL, auth_service
 from services.sso_exchange_code import (
     ExchangeCodeUnavailableError,
@@ -269,6 +270,8 @@ async def initiate_sso_login(
     except SSOServiceError as e:
         logger.error("Failed to initiate SSO login: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
+    except slm_vault.SlmVaultError as e:  # the provider's secret exists but the vault cannot open it
+        raise slm_vault.refusal_http(e) from e
 
 
 @router.get("/callback")
@@ -314,7 +317,8 @@ async def oauth_callback(
         await _audit_sso_login(audit_db, user, provider_id_str, client_ip)
 
         return await _redirect_with_session_code(user)
-    except (SSOAuthenticationError, SSOProviderNotFoundError) as e:
+    except (SSOAuthenticationError, SSOProviderNotFoundError, slm_vault.SlmVaultError) as e:
+        # a vault refusal (the provider's secret exists but cannot be opened) fails like any other login failure
         logger.error("OAuth callback failed: %s", e)
         try:
             await create_audit_log(
@@ -400,6 +404,8 @@ async def ldap_login(
         raise fixed_refusal(status.HTTP_401_UNAUTHORIZED) from e
     except SSOProviderNotFoundError as e:
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
+    except slm_vault.SlmVaultError as e:  # the provider's secret exists but the vault cannot open it
+        raise slm_vault.refusal_http(e) from e
 
 
 @router.get("/saml/slo")
