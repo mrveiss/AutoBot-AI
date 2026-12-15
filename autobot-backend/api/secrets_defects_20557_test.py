@@ -133,7 +133,7 @@ def real_audit(client_and_vault, monkeypatch):  # noqa: F811
     vault = _VaultWithDependents([])
     monkeypatch.setattr(secrets_system_vault, "_coordinator_or_none", lambda: vault)
     monkeypatch.setattr(secrets_module, "audit_secret_op", secrets_audit.audit_secret_op)
-    monkeypatch.setattr(secrets_audit, "_actor", lambda _r: "admin")
+    monkeypatch.setattr(secrets_audit, "_actor", AsyncMock(return_value="admin"))
     return client, vault
 
 
@@ -250,7 +250,7 @@ def test_every_record_of_a_delete_names_the_resolved_actor(real_audit, monkeypat
     client, _ = real_audit
     record = AsyncMock(return_value=True)
     monkeypatch.setattr(audit_store, "record_committed", record)
-    monkeypatch.setattr(secrets_audit, "_actor", lambda _r: None)  # the second lookup comes back empty
+    monkeypatch.setattr(secrets_audit, "_actor", AsyncMock(return_value=None))  # the second lookup comes back empty
 
     assert client.delete(f"/api/secrets/{_SECRET_ID}").status_code == 200
 

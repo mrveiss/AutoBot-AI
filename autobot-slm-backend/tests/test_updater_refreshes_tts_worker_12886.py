@@ -72,8 +72,10 @@ def _task_renders_worker_template(task: dict) -> bool:
 def _tasks_rendering_worker_template(parsed_tasks) -> list[str]:
     """Names of tasks that render the worker template.
 
-    The subject is a task, not a byte range: a comment, ``when:`` string or
-    variable default that merely names the template is not a rendering (#16064).
+    The guard's subject is a task, not a byte range, and that distinction was
+    the defect (#16064): the old guard matched the template's name anywhere in
+    ``read_text()``, so a comment, ``when:`` string or variable default that
+    merely names the template failed it although none of them renders it.
     Handles tasks nested in ``block:``/``rescue:``/``always:`` at any depth (the
     walk visits every mapping). Does NOT follow ``include_tasks``/``import_tasks``
     into other files; the include test above covers the sibling file.

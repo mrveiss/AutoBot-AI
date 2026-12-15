@@ -2527,6 +2527,8 @@
   "chat.modelPicker.label": "النموذج",
   "chat.modelPicker.auto": "تلقائي (النموذج الافتراضي)",
   "chat.modelPicker.title": "اختر النموذج والمزوّد لهذه المحادثة",
+  "chat.modelPicker.unavailable": "غير متاح",
+  "chat.modelPicker.error": "قائمة النماذج غير متاحة",
   "advancedControl": {
     "title": "التحكم المتقدم",
     "subtitle": "الموافقة على طلبات الاستحواذ وإدارة جلسات التحكم البشري النشطة",
