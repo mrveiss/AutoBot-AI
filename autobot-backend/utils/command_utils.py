@@ -561,7 +561,8 @@ async def execute_shell_command_streaming(
 
     except asyncio.CancelledError:
         if process is not None:  # the command must not outlive the task that was waiting on it
-            await kill_and_reap(process, bounded=True)
+            # Shielded: a second cancel raises here instead of the bare raise below, and the bounded reap still ends.
+            await asyncio.shield(kill_and_reap(process, bounded=True))
         raise
     except Exception as e:
         logger.error("Error in streaming command execution: %s", e)

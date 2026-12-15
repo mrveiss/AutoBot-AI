@@ -102,7 +102,7 @@ def test_creating_a_session_stores_an_owned_config_and_returns_its_websocket_url
     assert body["ssh_keys"] is None  # the response model emits the unset field as null
     assert stored["owner"] == build_owner_metadata(USER).get("owner")
     assert stored["conversation_id"] == "c1"
-    assert owned.await_args.args[1] == "c1", "the route checks the chat's owner before it links the terminal"
+    assert owned.await_args.args[1:] == ("c1", stored["owner"]), "the route checks THIS caller owns the chat it links"
 
 
 def test_creating_a_session_can_load_ssh_keys_and_a_failure_to_load_them_names_no_cause(client, term) -> None:
