@@ -13,7 +13,6 @@ one function with a documented trust hierarchy.
 import logging
 import os
 import ssl
-from pathlib import Path
 from typing import Optional
 
 from autobot_shared.logging_manager import get_logger
@@ -64,13 +63,22 @@ def tls_verify_enabled() -> bool:
     return os.environ.get("AUTOBOT_SKIP_TLS_VERIFY", "").lower() != "true"
 
 
-def _project_ca_fallback() -> str:
-    """``<project_root>/<AUTOBOT_TLS_CERT_DIR>/ca/ca-cert.pem``, with the one default (#19317)."""
-    from autobot_shared.env_registry_tls import DEFAULT_TLS_CERT_DIR
+def _project_ca_fallback() -> Optional[str]:
+    """``<project_root>/<AUTOBOT_TLS_CERT_DIR>/ca/ca-cert.pem``, with the one default (#19317).
 
-    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    None, logged, when no project root is determinable: the fallback step is then skipped, as it is when the
+    file is absent, rather than naming a path counted off this file's depth (#18101).
+    """
+    from autobot_shared.env_registry_tls import DEFAULT_TLS_CERT_DIR
+    from autobot_shared.paths import ProjectRootUndeterminable, project_root
+
+    try:
+        root = project_root()
+    except ProjectRootUndeterminable as exc:
+        get_logger(__name__).warning("tls: no project root, so the project CA fallback is skipped: %s", exc)
+        return None
     cert_dir = os.environ.get("AUTOBOT_TLS_CERT_DIR", DEFAULT_TLS_CERT_DIR)
-    return os.path.join(project_root, cert_dir, "ca", "ca-cert.pem")
+    return os.path.join(root, cert_dir, "ca", "ca-cert.pem")
 
 
 def get_internal_tls_context(
@@ -126,7 +134,7 @@ def get_internal_tls_context(
 
     # 4. AutoBot project CA fallback (single-host installs with self-signed certs)
     _fallback_ca = _project_ca_fallback()
-    if os.path.isfile(_fallback_ca):
+    if _fallback_ca and os.path.isfile(_fallback_ca):
         ctx.load_verify_locations(_fallback_ca)
         if client_cert and client_key:
             ctx.load_cert_chain(client_cert, client_key)
@@ -158,7 +166,12 @@ def resolve_redis_mtls_paths() -> tuple[str, str, str]:
     Explicit ``tls_ca_path`` / ``tls_cert_path`` / ``tls_key_path`` settings win;
     when any is missing, all three fall back to the legacy ``<cert_dir>`` layout
     under the project root. The one resolver for celery and the checkpointer.
+
+    Raises:
+        ProjectRootUndeterminable: the legacy layout is needed and no project root can be placed; there is no
+            honest path to return, so it is not guessed (#18101).
     """
+    from autobot_shared.paths import project_root
     from autobot_shared.ssot_config import config as ssot_config
 
     ca = ssot_config.misc.tls_ca_path
@@ -166,7 +179,7 @@ def resolve_redis_mtls_paths() -> tuple[str, str, str]:
     key = ssot_config.misc.tls_key_path
     if ca and cert and key:
         return ca, cert, key
-    root = Path(__file__).resolve().parent.parent / ssot_config.tls.cert_dir
+    root = project_root() / ssot_config.tls.cert_dir
     return (
         str(root / "ca" / "ca-cert.pem"),
         str(root / "main-host" / "server-cert.pem"),

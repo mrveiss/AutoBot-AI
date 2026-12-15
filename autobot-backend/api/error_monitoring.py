@@ -11,8 +11,6 @@ Provides endpoints for monitoring system errors and error boundary statistics.
 
 import asyncio
 import json
-import os
-import sys
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
@@ -40,10 +38,6 @@ from type_defs.common import Metadata
 from utils.error_metrics import get_metrics_collector
 
 config = get_config_manager()
-
-# Add project root to path for imports
-# Add project root to path for imports
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 logger = get_logger(__name__)
 

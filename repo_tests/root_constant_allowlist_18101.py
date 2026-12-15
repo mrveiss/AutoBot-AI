@@ -16,9 +16,10 @@ imported, or a file that runs where it cannot be.
 
 `WIDENED_ALLOWLIST` below is the second ledger, for what the widened detector (#18101 AC2) found that the first
 one could not see: a climb in a module-level EXPRESSION statement or an `if`/`for` clause (the `sys.path.insert`
-spelling of a bootstrap), and the constants of `tests/` and `testkit/` helper files, which are no longer skipped
-(only real test FILENAMES are). It is its own table because `ALLOWLIST` refuses any addition against the base;
-it is frozen at `WIDENED_CEILING`, exactly its size, and the same shrink-only rule applies from here on.
+spelling of a bootstrap), and constants of `tests/` and `testkit/` helpers, which are no longer skipped (only real
+test FILENAMES are). Its test helpers were converted, so what is left is genuine bootstraps and the two files named
+`_NAMING_BLOCKED`. It is its own table because `ALLOWLIST` refuses any addition against the base; it is frozen at
+`WIDENED_CEILING`, exactly its size, and the same shrink-only rule applies from here on.
 """
 
 from __future__ import annotations
@@ -113,30 +114,16 @@ _BOOT_ORDER = (
     "BOOTSTRAP: reorders sys.path so the backend / repo-root directories win over a same-named shim, before any "
     "import that could use project_root(); it imports nothing itself"
 )
-_LEGACY_INSERT = (
-    "DEFERRED (#18101): a module-level sys.path insert of the repo root for autobot_shared imports, left over from "
-    "when the module ran as a script; the file is outside the PR (A) file set, so it is ledgered here and deleted "
-    "with its removal"
-)
-_DEFERRED_LINT = (
-    "DEFERRED (#18101): redundant (_scan_helpers, imported on the next line, already puts the repo root on "
-    "sys.path), but the file is outside the PR (A) file set; delete this entry with the line"
-)
-_TEST_SUPPORT = (
-    "TEST-SUPPORT (#18101): a helper under tests/ or testkit/ that counts a root off its own depth, newly in the "
-    "population now that only real test filenames are skipped; the file is outside the PR (A) file set, so it is "
-    "ledgered here and converts to project_root() in the follow-up"
+
+_NAMING_BLOCKED = (
+    "BLOCKED (#18101): a test-tree helper that is not named test_*.py, so the repo's name-tests-test pre-commit hook "
+    "rejects any edit to it (its exclude list does not cover this name); converting it needs that hook's exclude "
+    "extended or the file renamed (with its workflow references), both outside this change"
 )
 
 #: What the widened detector found. Shrink-only, frozen at `WIDENED_CEILING`.
 WIDENED_ALLOWLIST: dict[str, str] = {
-    "autobot-backend/api/api_benchmarks.py::sys.path.insert": _LEGACY_INSERT,
     "autobot-backend/api/codebase_analytics/indexing_worker.py::for-iter": _BOOT_ORDER,
-    "autobot-backend/api/error_monitoring.py::sys.path.insert": _LEGACY_INSERT,
-    "autobot-backend/api/log_forwarding.py::sys.path.insert": _LEGACY_INSERT,
-    "autobot-backend/knowledge_sync_incremental.py::sys.path.insert": _LEGACY_INSERT,
-    "autobot-backend/protocols/agent_communication.py::sys.path.insert": _LEGACY_INSERT,
-    "autobot-backend/utils/error_boundary_examples.py::sys.path.insert": _LEGACY_INSERT,
     "autobot-slm-backend/ansible/tests/check_ssh_key_path_defined.py::sys.path.insert": _BOOT_ROOT,
     "autobot-slm-backend/scripts/sync_deletion_planner.py::for-iter": _BOOT_ORDER,
     "pipeline-scripts/audit_issue_lookup.py::sys.path.insert": _BOOT_ROOT,
@@ -174,29 +161,9 @@ WIDENED_ALLOWLIST: dict[str, str] = {
     "tools/lint/_comment_syntax.py::if-test": _BOOT_ROOT,
     "tools/lint/_comment_syntax.py::sys.path.insert": _BOOT_ROOT,
     "tools/lint/_scan_helpers.py::sys.path.insert": _BOOT_ROOT,
-    "tools/lint/check_no_shell_placeholder_paths.py::sys.path.insert": _DEFERRED_LINT,
-    # constants of tests/ and testkit/ helper files
-    "autobot-backend/llc/tests/_commit_before_answer.py::LLC_ROOT": _TEST_SUPPORT,
-    "autobot-backend/llc/tests/_commit_before_answer.py::REPO_ROOT": _TEST_SUPPORT,
-    "autobot-backend/testkit/data_tree_isolation.py::_BACKEND_ROOT": _TEST_SUPPORT,
-    "autobot-backend/testkit/data_tree_isolation.py::_REPO_ROOT": _TEST_SUPPORT,
-    "autobot-backend/testkit/real_llm_service.py::_BACKEND": _TEST_SUPPORT,
-    "autobot-backend/tests/company_os_e2e/_stack.py::BACKEND_ROOT": _TEST_SUPPORT,
-    "autobot-backend/tests/company_os_e2e/_stack.py::REPO_ROOT": _TEST_SUPPORT,
-    "autobot-backend/tests/helpers/_fresh_interpreter.py::_BACKEND_DIR": _TEST_SUPPORT,
-    "autobot-backend/tests/helpers/_fresh_interpreter.py::_REPO_ROOT": _TEST_SUPPORT,
-    "autobot-slm-backend/ansible/tests/check_ansible_core_pinned.py::_REPO_ROOT": _TEST_SUPPORT,
-    "autobot-slm-backend/ansible/tests/check_test_inventory_group_vars.py::ANSIBLE_DIR": _TEST_SUPPORT,
-    "autobot-slm-backend/testkit/slm_real_models.py::_SLM_ROOT": _TEST_SUPPORT,
-    "autobot-slm-backend/tests/_bi_dashboard_loader.py::_SLM_ROOT": _TEST_SUPPORT,
-    "autobot-slm-backend/tests/_secrets_route_loader.py::_BACKEND_ROOT": _TEST_SUPPORT,
-    "autobot-slm-backend/tests/api/_code_sync_import.py::_BACKEND_ROOT": _TEST_SUPPORT,
-    "autobot-slm-backend/tests/api/_health_import.py::_BACKEND_ROOT": _TEST_SUPPORT,
-    "autobot-slm-backend/tests/api/_real_audit_actions.py::_PATH": _TEST_SUPPORT,
-    "autobot-slm-backend/tests/api/_real_auth_import.py::_BACKEND": _TEST_SUPPORT,
-    "autobot-slm-backend/tests/api/_real_orm_import.py::SLM_ROOT": _TEST_SUPPORT,
-    "autobot-slm-backend/tests/services/_role_manifest_fixtures.py::REPO_ROOT": _TEST_SUPPORT,
+    "autobot-slm-backend/ansible/tests/check_ansible_core_pinned.py::_REPO_ROOT": _NAMING_BLOCKED,
+    "autobot-slm-backend/ansible/tests/check_test_inventory_group_vars.py::ANSIBLE_DIR": _NAMING_BLOCKED,
 }
 
 #: Frozen size of `WIDENED_ALLOWLIST`, exactly. Lower it when an entry goes; never raise it.
-WIDENED_CEILING = 65
+WIDENED_CEILING = 40

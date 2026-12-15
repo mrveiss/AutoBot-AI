@@ -17,6 +17,8 @@ from typing import Any, Dict, Iterator, List, Set
 import yaml
 from repo_tests._paths import repo_root
 
+from tools.lint.check_composite_action_step_keys import action_files  # noqa: F401  # the one listing (#18101)
+
 REPO_ROOT = repo_root()
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 ACTIONS = REPO_ROOT / ".github" / "actions"
@@ -57,10 +59,6 @@ def workflow_files() -> List[Path]:
 
 def filter_files() -> List[Path]:
     return sorted(REPO_ROOT.glob(FILTER_GLOB))
-
-
-def action_files() -> List[Path]:
-    return sorted(ACTIONS.glob("*/action.yml"))
 
 
 def triggers(doc: Dict[Any, Any]) -> Dict[str, Any]:

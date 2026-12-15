@@ -70,15 +70,6 @@ NAMED_EXEMPT: dict[tuple[str, str], str] = {
     ("tools/lint/check_extension_import_boundaries.py", "_repo_root"): _BARE_SCRIPT,
 }
 
-_BODY_DEFERRED = (
-    "DEFERRED (#18101): counts the root off its own depth inside this function; convertible to project_root(), but "
-    "the file is outside the PR (A) file set. Delete the entry with the conversion"
-)
-_BODY_TEST_SUPPORT = (
-    "TEST-SUPPORT (#18101): a helper under tests/ that counts the root off its own depth inside this function; "
-    "outside the PR (A) file set, converts to project_root() in the follow-up"
-)
-
 #: (path, function name) -> why a function may still climb from `__file__` to the root inside its BODY (an
 #: assignment, a return value or a default; see `body_climbs`). Shrink-only, counted in `_EXEMPT_CEILING`.
 BODY_EXEMPT: dict[tuple[str, str], str] = {
@@ -86,23 +77,14 @@ BODY_EXEMPT: dict[tuple[str, str], str] = {
         "BARE-SCRIPT: stdlib-only dependency checker that imports nothing from the repo except its sibling "
         "report module, so it never has autobot_shared on sys.path; its own depth is the only anchor (--root overrides)"
     ),
-    ("autobot-backend/benchmarks/benchmark_belief_state.py", "_bootstrap"): _BODY_DEFERRED,
-    ("autobot-backend/benchmarks/benchmark_belief_state.py", "main"): _BODY_DEFERRED,
-    ("autobot-backend/knowledge/bulk.py", "_get_backup_dir"): _BODY_DEFERRED,
-    ("autobot-backend/operator_dashboard/gmail_service.py", "__init__"): _BODY_DEFERRED,
-    ("autobot-backend/prompt_manager.py", "__init__"): _BODY_DEFERRED,
-    ("autobot-backend/services/knowledge/synthesis_schema_loader.py", "load_synthesis_schema"): _BODY_DEFERRED,
-    ("autobot-backend/services/permission_matcher.py", "_load_rules"): _BODY_DEFERRED,
-    ("autobot-slm-backend/services/service_orchestrator.py", "_load_env"): _BODY_DEFERRED,
-    ("autobot_shared/redis_management/config.py", "__post_init__"): _BODY_DEFERRED,
-    ("autobot_shared/tls.py", "_project_ca_fallback"): _BODY_DEFERRED,
-    ("autobot_shared/tls.py", "resolve_redis_mtls_paths"): _BODY_DEFERRED,
-    ("autobot-slm-backend/tests/_bi_dashboard_loader.py", "_stub_monitoring"): _BODY_TEST_SUPPORT,
-    ("autobot-slm-backend/tests/api/_real_auth_import.py", "load_real_auth"): _BODY_TEST_SUPPORT,
+    ("autobot-backend/benchmarks/benchmark_belief_state.py", "_bootstrap"): (
+        "BOOTSTRAP: run only by main(), as a bare script, to put the repo root on sys.path so autobot_shared "
+        "becomes importable; project_root() lives there and needs that import first (its main() uses it afterwards)"
+    ),
 }
 
 #: Frozen total of the three ledgers (path-level, named and body), exactly their sum. Lower it when an entry goes.
-_EXEMPT_CEILING = 16
+_EXEMPT_CEILING = 4
 
 
 def _mentions_file(node: ast.AST) -> bool:
@@ -454,6 +436,16 @@ _CONVERTED = {
     "tools/lint/check_no_blocking_io_in_async.py": lambda f: f.resolve().parents[2],
     "tools/lint/check_no_root_clutter.py": lambda f: f.resolve().parents[2],
     "tools/lint/check_response_models.py": lambda f: f.resolve().parents[2],
+    "autobot-backend/knowledge/bulk.py": lambda f: f.resolve().parents[2],
+    "autobot-backend/operator_dashboard/gmail_service.py": lambda f: f.resolve().parents[2],
+    "autobot-backend/prompt_manager.py": lambda f: f.resolve().parents[1],
+    "autobot-backend/services/knowledge/synthesis_schema_loader.py": lambda f: f.resolve().parents[3],
+    "autobot-backend/services/permission_matcher.py": lambda f: f.resolve().parents[2],
+    "autobot-slm-backend/services/service_orchestrator.py": lambda f: f.resolve().parents[2],
+    "autobot_shared/redis_management/config.py": lambda f: f.resolve().parents[2],
+    "autobot_shared/tls.py": lambda f: f.resolve().parents[1],
+    "autobot-slm-backend/tests/_bi_dashboard_loader.py": lambda f: f.resolve().parents[2],
+    "autobot-slm-backend/tests/api/_real_auth_import.py": lambda f: f.resolve().parents[3],
 }
 
 

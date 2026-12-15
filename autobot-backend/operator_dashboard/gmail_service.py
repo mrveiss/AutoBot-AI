@@ -23,6 +23,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from services.gateway.egress_governor import (
     EGRESS_DENIED_ERROR,
     EGRESS_PLATFORM_GMAIL,
@@ -59,10 +60,10 @@ class GmailService:
             ValueError: If credentials are invalid or expired
         """
         # Default paths relative to project root
-        project_root = Path(__file__).parent.parent.parent
-        self.token_path = Path(token_path or os.getenv("GMAIL_TOKEN_PATH") or (project_root / "gmail_token.json"))
+        root = project_root()
+        self.token_path = Path(token_path or os.getenv("GMAIL_TOKEN_PATH") or (root / "gmail_token.json"))
         self.credentials_path = Path(
-            credentials_path or os.getenv("GMAIL_CREDENTIALS_PATH") or (project_root / "credentials.json")
+            credentials_path or os.getenv("GMAIL_CREDENTIALS_PATH") or (root / "credentials.json")
         )
 
         self._credentials: Credentials | None = None

@@ -73,6 +73,21 @@ LEDGER: dict[str, tuple[str, str]] = {
         "returns None (no checkout plugin root) so only the install's own plugins_path stays a trusted root; "
         "a missing root can only shrink the trusted set, never name a phantom one (#18101)",
     ),
+    "autobot-backend/services/permission_matcher.py::_load_rules": (
+        "DEGRADES-LOGGED",
+        "the broad handler already wrapped the whole rules load: logs an error and loads no rules; the project "
+        "root only resolves a relative rules-file name, and no path is substituted",
+    ),
+    "autobot_shared/redis_management/config.py::_legacy_tls_root": (
+        "DEGRADES-LOGGED",
+        "logs a warning and returns None, so the legacy cert_dir paths are not derived and any explicit "
+        "AUTOBOT_TLS_*_PATH values stand; never-raises for a client-config build",
+    ),
+    "autobot_shared/tls.py::_project_ca_fallback": (
+        "DEGRADES-LOGGED",
+        "logs a warning and returns None, so the project-CA fallback step is skipped exactly as if the file were "
+        "absent; the remaining trust steps (loopback, system store) still apply",
+    ),
     "autobot-backend/utils/error_catalog.py::_candidate_paths": (
         "DEGRADES-LOGGED",
         "logs a warning and skips the root-relative candidates; the three module-anchored candidates and the "

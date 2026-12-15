@@ -84,15 +84,6 @@
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
     },
     {
-      "symbol": "action_files",
-      "canonical": "tools/lint/check_composite_action_step_keys.py:action_files",
-      "sites": [
-        "repo_tests/_pr_dispatch.py:action_files"
-      ],
-      "reason": "Two one-line globs for composite action.yml files: the guard's own (repo root argument) and the dispatch test's (its fixed ACTIONS dir). Consolidation into one listing helper is not attempted here; tracked in #18101.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
       "symbol": "build_graph",
       "canonical": "autobot_shared/api_routing/mount_graph.py:build_graph",
       "sites": [
@@ -170,15 +161,6 @@
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
     },
     {
-      "symbol": "imported_names",
-      "canonical": "pipeline-scripts/targeted_imports.py:imported_names",
-      "sites": [
-        "repo_tests/_import_hermeticity_scope.py:imported_names"
-      ],
-      "reason": "Two import extractors with different outputs: targeted_imports adds `<pkg>.<name>` for from-imports of listed packages, the hermeticity scope resolves relative imports against an Entry. A shared extractor is not attempted here; tracked in #18101.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
       "symbol": "is_test_file",
       "canonical": "pipeline-scripts/targeted_imports.py:is_test_file",
       "sites": [
@@ -194,25 +176,6 @@
         "repo_tests/_pr_dispatch.py:load"
       ],
       "reason": "Same name, different concept: a workflow YAML reader for the dispatch test and a locale-code JSON loader.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
-      "symbol": "load_script",
-      "canonical": "repo_tests/_release_sync_fakes.py:load_script",
-      "sites": [
-        "repo_tests/_unconnected_routes.py:load_script"
-      ],
-      "reason": "Two test loaders of a script as a module: one fixed to release_sync_main, one taking a name and restoring sys.path and sys.modules. A single loader is not attempted here; tracked in #18101.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
-      "symbol": "module_name",
-      "canonical": "autobot_shared/api_routing/mount_graph.py:module_name",
-      "sites": [
-        "repo_tests/_import_hermeticity_scope.py:module_name",
-        "repo_tests/_unconnected_modules.py:module_name"
-      ],
-      "reason": "Three path-to-dotted-name helpers over different roots (mount graph, hermeticity scope, unconnected modules). A single helper is not attempted here; tracked in #18101.",
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
     },
     {
@@ -240,15 +203,6 @@
         "repo_tests/_import_hermeticity_scope.py:plan"
       ],
       "reason": "Same name, different concept: a hermeticity-sweep selection for a pull request diff and a checklist-edge drift report.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
-      "symbol": "pythonpath_roots",
-      "canonical": "pipeline-scripts/targeted_imports.py:pythonpath_roots",
-      "sites": [
-        "repo_tests/cross_module_symbol_binding.py:pythonpath_roots"
-      ],
-      "reason": "Two readers of pytest.ini's `pythonpath`: targeted_imports parses ini text, cross_module_symbol_binding reorders the live entries to match the real sys.path. A shared reader is not attempted here; tracked in #18101.",
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
     },
     {
@@ -364,7 +318,7 @@
       "sites": [
         "repo_tests/_pr_dispatch.py:workflow_files"
       ],
-      "reason": "Two one-line globs for workflow files: the failure report takes a directory and both extensions, the dispatch test uses its fixed WORKFLOW_GLOB. A shared listing is not attempted here; tracked in #18101.",
+      "reason": "Different contract, not consolidable inside this change: the failure report takes a directory and globs *.yml and *.yaml, the dispatch helper takes no argument and sweeps its declared WORKFLOW_GLOB (*.yml only). Its six importers call it with no argument, so a rename or a switch to the directory form needs those test files edited; recorded for that follow-up (#18101).",
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
     }
   ]

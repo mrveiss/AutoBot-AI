@@ -20,6 +20,7 @@ from io import StringIO
 from typing import TYPE_CHECKING, Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.security.path_validator import require_path_string
 from autobot_shared.time_utils import parse_utc_iso
 from constants.threshold_constants import CategoryDefaults
@@ -1457,10 +1458,7 @@ class BulkOperationsMixin:
         """
         if backup_dir is not None:
             return require_path_string(backup_dir, context="create_backup(backup_dir)")
-        from pathlib import Path
-
-        project_root = Path(__file__).parent.parent.parent
-        return str(project_root / "backups" / "knowledge")
+        return str(project_root() / "backups" / "knowledge")
 
     def _resolve_backup_path(self, backup_file: str) -> str | None:
         return resolve_backup_name(self._get_backup_dir(None), backup_file)
