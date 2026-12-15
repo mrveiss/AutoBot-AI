@@ -318,3 +318,20 @@ def open_unbound_legacy(key: bytes, raw: bytes) -> bytes:
     if len(raw) < _NONCE_LEN + 16:
         raise DecryptionError("legacy sealed value is too short")
     return _open_bytes(key, raw[:_NONCE_LEN], raw[_NONCE_LEN:], None)
+
+
+def des_ecb_encrypt_protocol(key8: bytes, data: bytes) -> bytes:
+    """Single-DES ECB encrypt for a wire protocol that mandates it (RFB VNC auth, #22144).
+
+    NOT an AEAD seal and never for data at rest: classic VNC authentication
+    (RFC 6143 7.2.2) is a DES-ECB challenge-response, so the primitive is fixed
+    by the protocol. It lives here because this module is the one place ciphers
+    are imported (#17981). ``key8`` is the 8-byte DES key; ``data`` a multiple of 8 bytes.
+    """
+    if len(key8) != 8:
+        raise ValueError(f"DES key must be 8 bytes, got {len(key8)}")
+    from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES  # noqa: PLC0415
+    from cryptography.hazmat.primitives.ciphers import Cipher, modes  # noqa: PLC0415
+
+    encryptor = Cipher(TripleDES(key8 * 3), modes.ECB()).encryptor()  # nosec B305  # protocol-mandated DES-ECB
+    return encryptor.update(data) + encryptor.finalize()

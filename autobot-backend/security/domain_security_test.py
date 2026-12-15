@@ -21,9 +21,12 @@ Test matrix:
 - Case-insensitivity
 """
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from autobot_shared.config_file_loading import SOURCE_FILE, load_config_file
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import PATH
 from security.domain_security import DomainSecurityConfig, DomainSecurityManager
 
 logger = get_logger(__name__)
@@ -326,3 +329,14 @@ class TestCompilePatternsDefaultConfig:
     def test_default_blacklist_adult_keyword_mid_domain(self):
         """*adult* matches any domain containing 'adult'."""
         assert self.mgr._check_blacklist("someadultsite.com")["blocked"] is True
+
+
+class TestDefaultConfigPathResolves:
+    """#22623: the default path goes through PATH.get_config_path, not the working directory."""
+
+    def test_default_path_is_the_canonical_resolver_path_and_exists(self):
+        cfg = DomainSecurityConfig()
+        assert cfg.config_path == str(PATH.get_config_path("security", "domain_security.yaml"))
+        assert Path(cfg.config_path).is_absolute()
+        loaded = load_config_file(cfg.config_path, dict, "Domain security")
+        assert loaded.source == SOURCE_FILE
