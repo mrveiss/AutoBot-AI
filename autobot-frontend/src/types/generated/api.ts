@@ -73415,6 +73415,10 @@ export interface components {
             team_id?: string | null;
             /** Intentional Empty */
             intentional_empty?: boolean | null;
+            /** Page */
+            page?: number | null;
+            /** Per Page */
+            per_page?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -82644,6 +82648,8 @@ export interface operations {
             query?: {
                 scope?: string | null;
                 team_id?: string | null;
+                page?: number | null;
+                per_page?: number | null;
             };
             header?: never;
             path?: never;
