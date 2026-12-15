@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import logging
 import uuid
 from contextlib import asynccontextmanager
@@ -76,6 +77,13 @@ PHASE_INTENT = "intent"
 #: The width of ``slm_vault_secrets.name`` (``models/slm_vault_secret.py``); a longer name cannot be stored.
 NAME_MAX_LENGTH = 255
 OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE, OP_REWRAP = "set", "rotate", "delete", "migrate", "rewrap"
+OP_PENDING, OP_PROMOTE, OP_ROTATION_ABORT = "pending", "promote", "rotation-abort"
+#: Name of the one reserved row that marks a root-key rotation in progress (#23198); it holds no secret, only the
+#: fingerprint of the KEK the pass is rewrapping to. Durable and in the vault's own table, so every worker sees it.
+ROTATION_MARKER = "slm-vault:rotation-in-progress"
+ROTATION_MARKER_TYPE = "vault-marker"
+#: Appended to an entry's name for a value written but not yet promoted to current (#23201).
+PENDING_SUFFIX = ":pending"
 
 
 class SlmVaultError(VaultClientError):
@@ -94,6 +102,14 @@ class SlmVaultUnavailable(SlmVaultError):
     """The vault's root key is not usable, so nothing can be sealed or opened."""
 
 
+class SlmVaultRotationInProgress(SlmVaultError):
+    """A root-key rotation is between its rewrap pass and the cutover, so a write would be sealed under the old key."""
+
+
+ROTATION_IN_PROGRESS_DETAIL = (
+    "The SLM secrets vault is refusing writes while a root-key rotation is in progress; "
+    "retry after the cutover to the new root key"
+)
 ROOT_KEY_UNUSABLE_DETAIL = (
     "The SLM secrets vault root key is not set or not usable; set it in the SLM's environment and retry"
 )
@@ -101,6 +117,8 @@ ROOT_KEY_UNUSABLE_DETAIL = (
 
 def refusal_detail(exc: SlmVaultError) -> str:
     """What an API tells an admin about a vault refusal: an unusable root key is named, never its value."""
+    if isinstance(exc, SlmVaultRotationInProgress):
+        return ROTATION_IN_PROGRESS_DETAIL
     return ROOT_KEY_UNUSABLE_DETAIL if isinstance(exc, SlmVaultUnavailable) else "The SLM secrets vault is unavailable"
 
 
@@ -222,7 +240,8 @@ async def _find(db: AsyncSession, name: str, *, lock: bool = False) -> SlmVaultS
 
 
 async def _list(db: AsyncSession) -> list[SlmVaultSecret]:
-    return list((await db.execute(select(SlmVaultSecret).order_by(SlmVaultSecret.name))).scalars().all())
+    query = select(SlmVaultSecret).where(SlmVaultSecret.name != ROTATION_MARKER).order_by(SlmVaultSecret.name)
+    return list((await db.execute(query)).scalars().all())
 
 
 def _add(db: AsyncSession, row: SlmVaultSecret) -> None:
@@ -289,6 +308,61 @@ async def list_secrets(db: AsyncSession | None) -> list[SlmVaultSecret]:
         return await _list(session)
 
 
+def _kek_fingerprint(kek: bytes) -> str:
+    return hashlib.sha256(kek).hexdigest()
+
+
+async def refuse_during_rotation(session: AsyncSession) -> None:
+    """Raise ``SlmVaultRotationInProgress`` while a rotation's target key is not yet the loaded root key (#23198).
+
+    The marker names the KEK the rewrap pass moves entries to. Until this process runs with that key a fresh
+    DEK sealed under ``_kek()`` would be stranded at the cutover, so writes wait; once the loaded key matches
+    the marker the cutover has happened and the marker no longer blocks.
+    """
+    marker = await _find(session, ROTATION_MARKER)
+    if marker is not None and marker.sealed_value.get("target_kek_sha256") != _kek_fingerprint(_kek()):
+        raise SlmVaultRotationInProgress("a root-key rotation is in progress")
+
+
+async def _mark_rotation(session: AsyncSession, new_kek: bytes) -> None:
+    """Record (idempotently) that entries are being rewrapped to *new_kek*, so writes are refused until cutover."""
+    payload = {"target_kek_sha256": _kek_fingerprint(new_kek)}
+    marker = await _find(session, ROTATION_MARKER, lock=True)
+    if marker is None:
+        marker = SlmVaultSecret(
+            secret_id=str(uuid.uuid4()),
+            name=ROTATION_MARKER,
+            secret_type=ROTATION_MARKER_TYPE,
+            sealed_value=payload,
+            wrapped_dek={},
+        )
+        _add(session, marker)
+    else:
+        marker.sealed_value = payload
+    await session.flush()
+
+
+async def abort_rotation(db: AsyncSession | None, *, actor: str = SERVICE_ACTOR) -> bool:
+    """Lift the write block of a rotation that is abandoned before cutover; ``False`` when none is marked.
+
+    Only the marker goes: every entry stays readable under the key it was last sealed with, so the operator
+    reverts to the old root key and no stored value is touched. Audited (``rotation-abort``).
+    """
+    async with _scoped(db) as session:
+        marker = await _find(session, ROTATION_MARKER, lock=True)
+        if marker is None:
+            return False
+        await _remove(session, marker)
+        await session.flush()
+        await _audit(ROTATION_MARKER, OP_ROTATION_ABORT, actor)
+        return True
+
+
+def _refuse_reserved(name: str) -> None:
+    if name == ROTATION_MARKER:
+        raise SlmVaultError("this name is reserved by the vault")
+
+
 async def _row_for_write(
     session: AsyncSession, name: str, secret_type: str, create_only: bool
 ) -> tuple[SlmVaultSecret, str]:
@@ -321,7 +395,9 @@ async def set_secret(
     new entry; a rotation keeps the type the entry already has. *create_only* never replaces a stored value:
     an entry found there raises ``SlmVaultEntryExists`` (a write that landed after the caller's own check).
     """
+    _refuse_reserved(name)
     async with _scoped(db) as session:
+        await refuse_during_rotation(session)
         row, verb = await _row_for_write(session, name, secret_type, create_only)
         row.category = category or row.category or "system"
         row.description = description if description is not None else row.description
@@ -333,7 +409,9 @@ async def set_secret(
 
 async def delete_secret(db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR) -> bool:
     """Remove *name*; ``False`` when it was not there (nothing is audited then)."""
+    _refuse_reserved(name)
     async with _scoped(db) as session:
+        await refuse_during_rotation(session)
         row = await _find(session, name)
         if row is None:
             return False
@@ -341,6 +419,41 @@ async def delete_secret(db: AsyncSession | None, name: str, *, actor: str = SERV
         await session.flush()
         await _audit(name, OP_DELETE, actor)
         return True
+
+
+def pending_name(name: str) -> str:
+    """The entry that holds *name*'s next value until it is promoted."""
+    return f"{name}{PENDING_SUFFIX}"
+
+
+async def set_pending(
+    db: AsyncSession | None, name: str, value: str, *, secret_type: str, actor: str = SERVICE_ACTOR
+) -> str:
+    """Store *value* as *name*'s PENDING next value (#23201); the active value is untouched and still served.
+
+    A retry replaces the earlier pending value. :func:`promote_pending` makes it current. Audited (``pending``).
+    """
+    return await set_secret(db, pending_name(name), value, secret_type=secret_type, actor=actor, operation=OP_PENDING)
+
+
+async def promote_pending(db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR) -> str | None:
+    """Make *name*'s pending value current and drop the pending entry, in one commit; returns the active ``secret_id``.
+
+    ``None`` when nothing is pending (an earlier promotion already landed), so a retry is idempotent. The
+    previous value is replaced only here, never when the pending one is written. Audited (``promote``).
+    """
+    async with _scoped(db) as session:
+        await refuse_during_rotation(session)
+        pending = await _find(session, pending_name(name), lock=True)
+        if pending is None:
+            return None
+        row, _ = await _row_for_write(session, name, pending.secret_type, False)
+        row.category = row.category or pending.category or "system"
+        _seal_into(row, _open(pending))
+        await _remove(session, pending)
+        await session.flush()
+        await _audit(name, OP_PROMOTE, actor)
+        return row.secret_id
 
 
 def _new_kek(new_root_key_b64: str) -> bytes:
@@ -376,12 +489,18 @@ async def rewrap_secret(
     The entry opens again only once the process runs with the new root key, so the operator rewraps every
     entry, then switches the key; rewrapping all entries in one pass is tracked in #22658 (this is its
     per-entry primitive). Audited (``rewrap``).
+
+    The first rewrap marks the rotation (``ROTATION_MARKER``): ``set_secret``, ``delete_secret`` and
+    ``promote_pending`` are refused (``SlmVaultRotationInProgress``, HTTP 503 at the APIs) until this process
+    runs with the new root key, which ends the block; ``abort_rotation`` lifts it for a rotation abandoned
+    before cutover (#23198).
     """
     new_kek = _new_kek(new_root_key_b64)
     async with _scoped(db) as session:
         row = await _find(session, name, lock=True)  # a concurrent rotation re-keys the row: wait, then read it
         if row is None:
             return False
+        await _mark_rotation(session, new_kek)  # from here until the cutover, ordinary writes are refused (#23198)
         if _already_under(row, new_kek):
             return True
         try:
