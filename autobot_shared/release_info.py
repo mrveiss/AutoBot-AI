@@ -23,6 +23,7 @@ import asyncio
 import codecs
 import re
 import subprocess  # nosec B404  # only the exception type
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +49,8 @@ _SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:-(?:rc|beta)(?:\.?\d+(?:\.\d+)*)?)?$")
 RELEASE_INFO_CACHE_TTL_SECONDS = env_int("AUTOBOT_RELEASE_INFO_CACHE_TTL_SECONDS", 30)
 _CACHE: dict[tuple[str, str, bool], tuple[float, ReleaseInfo]] = {}
 _NOTES_CACHE: dict[tuple[str, str, str], tuple[float, str | None]] = {}
+# The version routes reach the caches from worker threads: one lock makes each prune-and-insert atomic.
+_CACHE_LOCK = threading.Lock()
 _SHA = re.compile(r"^[0-9a-f]{7,64}$")
 
 
@@ -144,9 +147,10 @@ def _lookup_release(root: Path | None, commit: str | None = None, own_root: bool
 
 def _store(cache: dict, key: tuple, value: object, now: float) -> None:
     """Cache ``value`` for the TTL, first dropping expired entries: a key per commit must not grow without bound."""
-    for stale in [k for k, (expires, _) in cache.items() if expires <= now]:
-        del cache[stale]
-    cache[key] = (now + RELEASE_INFO_CACHE_TTL_SECONDS, value)
+    with _CACHE_LOCK:
+        for stale in [k for k, (expires, _) in cache.items() if expires <= now]:
+            del cache[stale]
+        cache[key] = (now + RELEASE_INFO_CACHE_TTL_SECONDS, value)
 
 
 def get_release_info(root: Path | None = None, *, commit: str | None = None, own_root: bool = False) -> ReleaseInfo:

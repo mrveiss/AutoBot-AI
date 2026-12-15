@@ -5,6 +5,7 @@
 """#23171: release tag choice, strict notes decoding, worktree-root and commit binding."""
 
 import asyncio
+import threading
 import types
 
 import pytest
@@ -130,3 +131,15 @@ def test_expired_cache_entries_are_dropped_on_write(tmp_path, monkeypatch):
     monkeypatch.setattr(release_info, "_lookup_release", lambda *args: unreleased)
     get_release_info(tmp_path)
     assert ("old", "", False) not in release_info._CACHE
+
+
+def test_a_cache_write_waits_for_the_lock_so_threads_never_prune_the_same_key_twice() -> None:
+    """Two worker threads pruning at once raised KeyError (#23171 review): the prune-and-insert holds one lock."""
+    cache: dict = {}
+    with release_info._CACHE_LOCK:
+        writer = threading.Thread(target=release_info._store, args=(cache, ("k",), "v", 0.0))
+        writer.start()
+        writer.join(timeout=0.2)
+        assert writer.is_alive() and cache == {}
+    writer.join(timeout=5)
+    assert not writer.is_alive() and cache[("k",)][1] == "v"
