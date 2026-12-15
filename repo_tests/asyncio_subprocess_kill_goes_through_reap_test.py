@@ -214,9 +214,16 @@ _ALLOWED_ROWS = (
     (
         "autobot-backend/services/simple_pty.py",
         "SimplePTY.send_signal",
-        "os.killpg(os.getpgid(self.process.pid), sig)",
+        "os.killpg(pgid, sig)",
         1,
         _USER_SIGNAL,
+    ),
+    (
+        "autobot-backend/services/agent_terminal/workspace_fence.py",
+        "_kill_shell",
+        "if not pty.send_signal(signal.SIGKILL):",
+        1,
+        _PTY,
     ),
     ("autobot-backend/services/simple_pty.py", "SimplePTY.cleanup", "self.process.terminate()", 1, _PTY),
     ("autobot-backend/services/simple_pty.py", "SimplePTY.cleanup", "self.process.kill()", 1, _PTY),

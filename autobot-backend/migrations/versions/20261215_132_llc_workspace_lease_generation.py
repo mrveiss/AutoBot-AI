@@ -42,7 +42,11 @@ def upgrade() -> None:
     if not has_table(_TABLE):
         return
     if not has_column(_TABLE, "generation"):
-        op.add_column(_TABLE, sa.Column("generation", sa.BigInteger(), server_default=sa.text("0"), nullable=False))
+        # the literal table name: the probe ladder (migrations/baseline.py) reads add_column's first argument
+        op.add_column(
+            "llc_workspace_leases",
+            sa.Column("generation", sa.BigInteger(), server_default=sa.text("0"), nullable=False),
+        )
     if not has_index(_TABLE, _INDEX):
         op.create_index(_INDEX, _TABLE, ["path", "generation"], unique=True, postgresql_where=sa.text("generation > 0"))
 
