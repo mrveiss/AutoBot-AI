@@ -17,8 +17,8 @@ non-trivial strongly connected component that is not in ``BASELINE``.
   fails in BOTH directions -- a new cycle, and a stale entry -- and is keyed by the sorted member set,
   so a member change fails too.
 * **Reach.** A clean result must not mean "did not look": the population, every tree and the edge
-  count carry floors below: a fraction of the tracked Python files, and an edge floor derived from the
-  base commit (#19676).
+  count carry floors below: a fraction of the tracked Python files, and an edge floor the owner pinned
+  mid-window (#23154) rather than derive from the base commit (#19676).
 * **Mutation proofs** are the fixture tests: a planted two-module cycle fails, a planted facade cycle
   that is not in the baseline fails, and each edge kind the resolver must see is planted once.
 """
@@ -99,13 +99,15 @@ def _edges(root: Path) -> list[tuple[str, str, str]]:
     ]
 
 
-#: Parsed import edges, not paths. Measured 2026-12-13: 29502 across both runtimes (an edge reached through both
-#: counts once per runtime). The floor is computed from the base commit (#19676); growth 3000 brackets ordinary
-#: work adding edges. A collapsed sweep (parser or resolver) falls below the base-derived floor and fails.
+#: Parsed import edges, not paths. Measured 2026-12-14: 29593 across both runtimes (an edge reached through both
+#: counts once per runtime). Pinned mid-window by design (PINNED_BY_DESIGN, owner decision on #23154): 29593 - 0 skips
+#: - growth/2 = 28093, with growth 3000 above it for ordinary work. A collapsed sweep (parser or resolver) falls
+#: below the floor and fails.
 EDGES_REACH = declare(
     "import-cycle-edges",
     discover=_edges,
     what="module-level file edges",
+    floor=28093,
     growth=3000,
 )
 
