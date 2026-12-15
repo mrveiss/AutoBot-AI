@@ -5659,6 +5659,8 @@
   "chat.modelPicker.label": "Modelo",
   "chat.modelPicker.auto": "Automático (modelo predeterminado)",
   "chat.modelPicker.title": "Elige el modelo y el proveedor para esta conversación",
+  "chat.modelPicker.unavailable": "no disponible",
+  "chat.modelPicker.error": "Lista de modelos no disponible",
   "budgetPolicies": {
     "title": "Políticas de presupuesto",
     "subtitle": "Gestione umbrales de gasto y reglas de pausa automática para agentes",
