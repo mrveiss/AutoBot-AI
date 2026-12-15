@@ -4,7 +4,8 @@
 # Author: mrveiss
 """The user an agent request runs for (#16665).
 
-Read from ``request.metadata["user_id"]``, which the dispatching layer stamps -- never from
+Read from the producer-only ``request.user_id`` field (#16968): a trusted local producer sets it and
+it never crosses the wire, so a deserialized request carries none. Never ``request.metadata`` or
 ``request.payload``, which a caller or an LLM tool call controls. None means no user, and every
 KB read then returns nothing.
 """
@@ -13,5 +14,6 @@ from typing import Any
 
 
 def request_user_id(request: Any) -> str | None:
-    """The dispatcher-stamped user of an agent *request*, or None."""
-    return (getattr(request, "metadata", None) or {}).get("user_id")
+    """The producer-stamped user of an agent *request*, or None."""
+    user_id = getattr(request, "user_id", None)
+    return user_id if isinstance(user_id, str) and user_id else None
