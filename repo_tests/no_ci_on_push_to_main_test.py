@@ -27,7 +27,6 @@ POST_MERGE_AUTOMATION: Dict[str, str] = {
     "release-eligible.yml": "publishes release eligibility from the stack run that verified the pushed tree",
     "ci-image-mirror.yml": "mirrors the CI base images to the registry; publishes, tests nothing",
     "autoresearch-image.yml": "builds and publishes the experiment image",
-    "pages.yml": "publishes the documentation site",
     "wiki.yml": "publishes the generated wiki (its build check also runs from the stack's fan-out)",
     "release.yml": "release plumbing: push to the release branch",
     "image-sign.yml": "signs release images on a version tag",
