@@ -38,7 +38,7 @@ from .models import (
 from .persistence import load_notification_config, save_notification_config
 from .read_routes import router as read_router
 from .version_routes import router as version_router
-from .versioning import definition_snapshot, record_version, workflow_lock
+from .versioning import definition_snapshot, hold_workflow_lock, record_version
 from .workflow_ownership import caller_id, find_workflow
 from .ws_endpoint import serve_workflow_socket
 
@@ -483,7 +483,7 @@ def _notification_config_from(
 async def _apply_notification_edit(workflow_id: str, request: NotificationConfigRequest, current_user: dict):
     """Set, persist and version a workflow's notification config under its lock; returns the workflow."""
     wf = _find_workflow(workflow_id, current_user)
-    async with workflow_lock(workflow_id):  # serialised with a version restore (#20711)
+    async with hold_workflow_lock(workflow_id):  # serialised with a version restore (#20711)
         wf.notification_config = _notification_config_from(request, workflow_id, current_user)
         definition = definition_snapshot(wf)  # this edit's own definition, taken before any await (#20711)
         await save_notification_config(workflow_id, wf.notification_config)

@@ -497,3 +497,31 @@ def test_a_lock_is_evicted_only_when_free():
     assert versioning.workflow_lock("wf-evict") is lock
     versioning.evict_workflow_lock("wf-evict")
     assert versioning.workflow_lock("wf-evict") is not lock
+
+
+@pytest.mark.asyncio
+async def test_a_held_or_awaited_lock_survives_eviction():
+    lock = versioning.workflow_lock("wf-held")
+    released = asyncio.Event()
+    waiter_queued = asyncio.Event()
+
+    async def holder():
+        async with versioning.hold_workflow_lock("wf-held"):
+            await released.wait()
+
+    async def waiter():
+        waiter_queued.set()
+        async with versioning.hold_workflow_lock("wf-held"):
+            versioning.evict_workflow_lock("wf-held")  # held: kept
+            assert versioning.workflow_lock("wf-held") is lock
+
+    first = asyncio.create_task(holder())
+    await asyncio.sleep(0)
+    second = asyncio.create_task(waiter())
+    await waiter_queued.wait()
+    versioning.evict_workflow_lock("wf-held")  # held and awaited: kept
+    released.set()
+    await asyncio.gather(first, second)
+    assert versioning.workflow_lock("wf-held") is lock
+    versioning.evict_workflow_lock("wf-held")  # no users left: evicted
+    assert versioning.workflow_lock("wf-held") is not lock

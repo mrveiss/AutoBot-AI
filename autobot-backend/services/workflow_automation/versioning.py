@@ -21,8 +21,9 @@ definition.
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import replace
-from typing import Any, Dict, List
+from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from services.notification_service import NotificationConfig
@@ -49,6 +50,9 @@ _STEP_FIELDS = (
 
 
 _WORKFLOW_LOCKS: Dict[str, asyncio.Lock] = {}
+# Holders plus queued waiters per lock; eviction waits for zero, since locked() is
+# briefly False while a released lock hands over to its first waiter (#20711).
+_LOCK_USERS: Dict[str, int] = {}
 
 RESTORE_RUNNING_CODE = "WORKFLOW_RESTORE_RUNNING"
 RESTORE_FINISHED_CODE = "WORKFLOW_RESTORE_FINISHED"
@@ -141,7 +145,7 @@ async def restore_definition(workflow: ActiveWorkflow, data: Dict[str, Any], fro
     again, so the history shows applied restores only (a gap in the numbering is expected).
     Runs under the workflow's lock, the same one a notification-config edit takes.
     """
-    async with workflow_lock(workflow.workflow_id):
+    async with hold_workflow_lock(workflow.workflow_id):
         _require_restorable(workflow)
         candidate = _candidate(workflow, data)
         new_version = await WorkflowVersionStore().save_version(
@@ -166,11 +170,25 @@ def workflow_lock(workflow_id: str) -> asyncio.Lock:
     return lock
 
 
+@asynccontextmanager
+async def hold_workflow_lock(workflow_id: str) -> AsyncIterator[None]:
+    """Hold the workflow's lock, counted as a user from queueing until release (#20711)."""
+    _LOCK_USERS[workflow_id] = _LOCK_USERS.get(workflow_id, 0) + 1
+    try:
+        async with workflow_lock(workflow_id):
+            yield
+    finally:
+        remaining = _LOCK_USERS[workflow_id] - 1
+        if remaining:
+            _LOCK_USERS[workflow_id] = remaining
+        else:
+            del _LOCK_USERS[workflow_id]
+
+
 def evict_workflow_lock(workflow_id: str) -> None:
-    """Drop the lock of a workflow that was removed for good; a lock still held is kept."""
-    lock = _WORKFLOW_LOCKS.get(workflow_id)
-    if lock is not None and not lock.locked():
-        del _WORKFLOW_LOCKS[workflow_id]
+    """Drop the lock of a workflow removed for good; a lock held or awaited is kept."""
+    if _LOCK_USERS.get(workflow_id, 0) == 0:
+        _WORKFLOW_LOCKS.pop(workflow_id, None)
 
 
 def _require_restorable(workflow: ActiveWorkflow) -> None:
