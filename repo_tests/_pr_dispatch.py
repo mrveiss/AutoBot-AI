@@ -17,15 +17,18 @@ from typing import Any, Dict, Iterator, List, Set
 import yaml
 from repo_tests._paths import repo_root
 
+from tools.lint.check_composite_action_step_keys import action_files  # noqa: F401  # the one listing (#18101)
+
 REPO_ROOT = repo_root()
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 ACTIONS = REPO_ROOT / ".github" / "actions"
 FILTERS = REPO_ROOT / ".github" / "filters"
 
-#: The two repo-relative globs the dispatch guards sweep. Declared HERE, as full paths, so the #15900 sweep sees a
+#: The repo-relative globs the dispatch guards sweep. Declared HERE, as full paths, so the #15900 sweep sees a
 #: read of `.github/` rather than a root-relative `*.yml`; the record is GLOB_RUN_BY_A_DEDICATED_WORKFLOW
-#: (actionlint.yml runs the guards).
-WORKFLOW_GLOB = ".github/workflows/*.yml"
+#: (actionlint.yml runs the guards). Workflows are `.yml` AND `.yaml`, the same pair `workflow_files` globs, so a
+#: count taken from these equals the file set the tests assert on.
+WORKFLOW_GLOBS = (".github/workflows/*.yml", ".github/workflows/*.yaml")
 FILTER_GLOB = ".github/filters/*.yml"
 
 #: The pins every dispatched run carries. The names are the PR coordinator's (dev-skills scripts/pr-coordinator,
@@ -51,16 +54,8 @@ def load(path: Path) -> Dict[Any, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
-def workflow_files() -> List[Path]:
-    return sorted(REPO_ROOT.glob(WORKFLOW_GLOB))
-
-
 def filter_files() -> List[Path]:
     return sorted(REPO_ROOT.glob(FILTER_GLOB))
-
-
-def action_files() -> List[Path]:
-    return sorted(ACTIONS.glob("*/action.yml"))
 
 
 def triggers(doc: Dict[Any, Any]) -> Dict[str, Any]:

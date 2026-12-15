@@ -58,7 +58,8 @@ def _env_file_values() -> Dict[str, str]:
 
     try:
         env_file = project_root() / ".env"
-    except ProjectRootUndeterminable:
+    except ProjectRootUndeterminable as exc:
+        logger.warning("redis overrides: no project root, so no .env overrides are read: %s", exc)
         return {}
     return parse_env_file(env_file) if env_file.is_file() else {}
 

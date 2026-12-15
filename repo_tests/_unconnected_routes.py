@@ -143,7 +143,7 @@ def covered_by(path: str, prefixes: tuple[str, ...]) -> bool:
 _UNREGISTERED_MOUNT = ""
 
 
-def load_script(root: Path, name: str) -> ModuleType:
+def load_repo_script_module(root: Path, name: str) -> ModuleType:
     """``scripts/<name>.py`` as a module, leaving ``sys.path`` and ``sys.modules`` as they were.
 
     The audit script prepends its own directory to ``sys.path`` and imports ``dead_surface``;
@@ -176,8 +176,8 @@ class Audit:
     def __init__(self, root: Path, scripts_root: Path | None = None) -> None:
         """*root* is the tree being judged; *scripts_root* (default *root*) is where the scripts live."""
         self.root = root
-        self.mod = load_script(scripts_root or root, "audit_api_wiring")
-        self.dead = load_script(scripts_root or root, "dead_surface")
+        self.mod = load_repo_script_module(scripts_root or root, "audit_api_wiring")
+        self.dead = load_repo_script_module(scripts_root or root, "dead_surface")
         self.external = tuple(self.dead._AGENT_FACING_PREFIXES + self.dead._MACHINE_FACING_PREFIXES)
         self.declared = tuple(EXTERNAL_CALLER_PREFIXES)
 

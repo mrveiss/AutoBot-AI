@@ -353,14 +353,14 @@ def resolve_git_repo_root() -> str:
     Resolve the real git repository root robustly for dev and deployed layouts.
 
     Issue #10730: In the deployed layout autobot-backend is a standalone rsync
-    dir under /opt/autobot, so ``parents[4]`` resolves to /opt/autobot which is
+    dir under /opt/autobot, so the project root is /opt/autobot which is
     NOT a git repo.  The actual repository lives in the sibling code_source dir.
 
     Strategy (first match wins):
     1. Walk up from this file looking for a directory containing `.git`.
     2. If no git repo found walking up, look for a sibling/child ``code_source``
        directory that itself contains ``.git`` (deployed layout).
-    3. Fall back to ``parents[4]`` so dev checkouts keep working unchanged.
+    3. Fall back to the canonical project root so dev checkouts keep working unchanged (#18101).
 
     Returns:
         str: Absolute path to the resolved project root.
@@ -375,8 +375,8 @@ def resolve_git_repo_root() -> str:
 
     # No .git found walking up — check for deployed-layout sibling code_source
     # The walk exhausted all parents; the last ``parent`` is the filesystem root.
-    # Re-anchor from the hard-coded parents[4] candidate and look around it.
-    candidate = Path(__file__).resolve().parents[4]
+    # Re-anchor from the canonical project root and look around it.
+    candidate = project_root()
     for probe in (
         candidate / "code_source",  # /opt/autobot/code_source
         candidate.parent / "code_source",  # one level higher, just in case
@@ -385,8 +385,8 @@ def resolve_git_repo_root() -> str:
             logger.debug("resolve_git_repo_root: found git root via code_source probe: %s", probe)
             return str(probe)
 
-    # Final fallback: original parents[4] (works in dev checkout)
-    logger.debug("resolve_git_repo_root: falling back to parents[4]: %s", candidate)
+    # Final fallback: the project root itself (works in dev checkout)
+    logger.debug("resolve_git_repo_root: falling back to the project root: %s", candidate)
     return str(candidate)
 
 
