@@ -158,8 +158,8 @@ class SSOService(BaseService):
         }
         return templates.get(provider_type, {})
 
-    async def create_provider(self, data: SSOProviderCreate) -> SSOProvider:
-        """Create a new SSO provider with encrypted credential storage."""
+    async def create_provider(self, data: SSOProviderCreate, *, actor: str | None = None) -> SSOProvider:
+        """Create a new SSO provider with encrypted credential storage; *actor* is the signed-in administrator."""
         # Create provider with placeholder ID for secret key generation
         provider = SSOProvider(
             provider_type=data.provider_type,
@@ -177,7 +177,7 @@ class SSOService(BaseService):
 
         # Store sensitive secrets separately and sanitize config
         secrets_mgr = SSOSecretsManager(self.session)
-        provider.config = await secrets_mgr.store_secrets(provider.id, data.config)
+        provider.config = await secrets_mgr.store_secrets(provider.id, data.config, actor=actor)
         await self.session.flush()
 
         logger.info("Created SSO provider: %s (%s)", provider.name, provider.provider_type)
@@ -204,17 +204,17 @@ class SSOService(BaseService):
             raise SSOProviderNotFoundError(f"SSO provider {provider_id} not found")
         return provider
 
-    async def update_provider(self, provider_id: uuid.UUID, data: SSOProviderUpdate) -> SSOProvider:
-        """Update an existing SSO provider with secure credential handling."""
+    async def update_provider(
+        self, provider_id: uuid.UUID, data: SSOProviderUpdate, *, actor: str | None = None
+    ) -> SSOProvider:
+        """Update an existing SSO provider with secure credential handling; *actor* is the signed-in admin."""
         provider = await self.get_provider(provider_id)
         update_data = data.model_dump(exclude_unset=True)
 
         # Handle config updates specially to extract/update secrets
         if "config" in update_data:
             secrets_mgr = SSOSecretsManager(self.session)
-            # Update secrets and get sanitized config
-            sanitized_config = await secrets_mgr.store_secrets(provider_id, update_data["config"])
-            update_data["config"] = sanitized_config
+            update_data["config"] = await secrets_mgr.store_secrets(provider_id, update_data["config"], actor=actor)
 
         for field, value in update_data.items():
             setattr(provider, field, value)
@@ -222,13 +222,13 @@ class SSOService(BaseService):
         logger.info("Updated SSO provider: %s", provider_id)
         return provider
 
-    async def delete_provider(self, provider_id: uuid.UUID) -> None:
-        """Delete an SSO provider and its encrypted secrets."""
+    async def delete_provider(self, provider_id: uuid.UUID, *, actor: str | None = None) -> None:
+        """Delete an SSO provider and its encrypted secrets; *actor* is the signed-in administrator."""
         provider = await self.get_provider(provider_id)
 
         # Delete associated secrets first
         secrets_mgr = SSOSecretsManager(self.session)
-        await secrets_mgr.delete_secrets(provider_id)
+        await secrets_mgr.delete_secrets(provider_id, actor=actor)
 
         await self.session.delete(provider)
         await self.session.flush()

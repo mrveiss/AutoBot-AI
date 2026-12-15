@@ -25,6 +25,8 @@ from typing import Dict, Tuple
 
 from tool_base import ConsoleLogToolBase
 
+from autobot_shared.paths import project_root as canonical_project_root
+
 _DEV_LOGGER_JS_CODE = """/**
  * Development Logger Utility
  * Provides environment-aware logging that only outputs in development mode.
@@ -516,8 +518,7 @@ if __name__ == "__main__":
     # If run directly without arguments, use AutoBot defaults
     if len(sys.argv) == 1:
         # Default to AutoBot frontend directory - use project-relative path
-        # This script is in tools/code-analysis-suite/auto-tools/, so project root is 3 levels up
-        project_root = str(Path(__file__).parent.parent.parent.parent)
+        project_root = str(canonical_project_root())  # #18101: the canonical resolver, not a depth
         target_dir = "autobot-frontend/src"
 
         print("🚀 AutoBot Development Logging Conversion Agent")  # noqa: print

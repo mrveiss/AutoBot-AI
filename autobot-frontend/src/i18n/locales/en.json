@@ -921,7 +921,8 @@
       "sendFailed": "Failed to send message: {error}",
       "sendFailedAfterRetries": "Failed to send message after {attempts} attempts: {error}. Please check your connection and try again.",
       "invalidFormatDetail": "Invalid message format: {error}. Please check your input and try again.",
-      "networkFailedRetry": "Network connection failed. Please check your internet connection and try again."
+      "networkFailedRetry": "Network connection failed. Please check your internet connection and try again.",
+      "otherCompany": "This chat belongs to another company and has been closed. Switch to that company to open it."
     },
     "tabs": {
       "chat": "Chat",
@@ -3823,6 +3824,9 @@
         "typeForgejoDesc": "Index issues, pull requests, and files from Forgejo",
         "gitToken": "Personal Access Token",
         "gitTokenHint": "Token with read access to repositories and issues.",
+        "credentialKeepHint": "Leave blank to keep the stored credential",
+        "dbConnectionStringPlaceholder": "postgresql://<user>:<password>@<host>:5432/<database>",
+        "tokenPlaceholder": "Paste a personal access token",
         "gitlabUrl": "GitLab URL",
         "gitlabProjectIds": "Project IDs (optional)",
         "gitlabProjectIdsHint": "Comma-separated project IDs or paths. Leave blank to sync all accessible projects.",
@@ -3844,6 +3848,8 @@
         "includePatterns": "Include Patterns",
         "excludePatterns": "Exclude Patterns",
         "commaSeparatedGlob": "Comma-separated glob patterns",
+        "includePatternsHint": "Comma-separated glob patterns. Leave empty to index the default text files; ** means all files.",
+        "excludePatternsHint": "Comma-separated glob patterns. Leave empty to use the default excludes (dependency folders, minified files).",
         "maxFileSize": "Max File Size (MB)",
         "urls": "URLs",
         "oneUrlPerLine": "One URL per line",
@@ -9084,7 +9090,8 @@
       "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
-      "selectCompany": "Select a company to view threads."
+      "selectCompany": "Select a company to view threads.",
+      "sessionTitle": "CEO · {company}"
     },
     "dashboard": {
       "title": "Company Dashboard",
@@ -10814,6 +10821,8 @@
   "chat.modelPicker.label": "Model",
   "chat.modelPicker.auto": "Auto (default model)",
   "chat.modelPicker.title": "Choose the model and provider for this conversation",
+  "chat.modelPicker.unavailable": "unavailable",
+  "chat.modelPicker.error": "Model list unavailable",
   "budgetPolicies": {
     "title": "Budget Policies",
     "subtitle": "Manage spend thresholds and auto-pause rules for agents",

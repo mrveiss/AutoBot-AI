@@ -99,7 +99,7 @@ jobs:
 
       - name: Lease memory on the shared host (#22975)
         if: ${{ runner.environment == 'self-hosted' }}
-        run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_CODEQL_MB"
+        run: bash scripts/ci/mem_lease.sh acquire CI_MEM_LEASE_CODEQL_MB
 
       - name: Size CodeQL to the runner's memory limit
         timeout-minutes: 30

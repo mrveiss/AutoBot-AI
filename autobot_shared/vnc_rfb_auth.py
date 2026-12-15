@@ -34,10 +34,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
-from cryptography.hazmat.primitives.ciphers import Cipher, modes
-
 from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.secrets_envelope import des_ecb_encrypt_protocol
 
 # Default cap on a server-supplied failure-reason string; callers with a wider text
 # allowance (the RFB client's VNC_MAX_TEXT_BYTES) pass their own via max_reason_bytes.
@@ -84,9 +82,8 @@ def encrypt_challenge(password: bytes, challenge: bytes) -> bytes:
     if len(challenge) != 16:
         raise ValueError(f"VNC challenge must be 16 bytes, got {len(challenge)}")
     key = vnc_des_key(password)
-    cipher = Cipher(TripleDES(key * 3), modes.ECB())  # nosec B305  # RFB VNC auth mandates DES-ECB (RFC 6143 7.2.2)
-    encryptor = cipher.encryptor()
-    return encryptor.update(challenge) + encryptor.finalize()
+    # RFB VNC auth mandates DES-ECB (RFC 6143 7.2.2); the primitive lives in the one crypto core.
+    return des_ecb_encrypt_protocol(key, challenge)
 
 
 def _parse_version(raw: bytes) -> tuple[int, int]:
