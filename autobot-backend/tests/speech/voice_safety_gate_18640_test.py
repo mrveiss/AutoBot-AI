@@ -90,6 +90,15 @@ def test_a_matched_command_name_resolves_to_the_enum_member():
     assert (command, confidence) == (VoiceCommand.NAVIGATION, 1.0)
 
 
+@pytest.mark.parametrize("name", ["NAVIGATION", "Navigation", " navigation "])
+def test_a_differently_cased_command_name_still_resolves_to_the_enum_member(name):
+    """#23113 AC1: the lookup is case-normalised to the enum's own (lowercase) casing."""
+    nlp = NaturalLanguageProcessor()
+    nlp.command_patterns = {name: {"patterns": [r"\bgo to\b"]}}
+    command, confidence = asyncio.run(nlp._classify_command_type("go to settings"))
+    assert (command, confidence) == (VoiceCommand.NAVIGATION, 1.0)
+
+
 def test_contrast_an_unknown_command_name_is_no_command_not_a_raised_error():
     nlp = NaturalLanguageProcessor()
     nlp.command_patterns = {"not_a_command": {"patterns": [r"\bgo to\b"]}}
