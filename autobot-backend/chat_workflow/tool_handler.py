@@ -1349,8 +1349,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             force_approval=force_approval,
             person_approved=person_approved,
         )
-
-        return result
+        return {**result, COMMAND_APPROVED_KEY: person_approved}  # the record of the run says who approved it (#22018)
 
     async def _persist_approval_request(
         self, approval_msg: WorkflowMessage, session_id: str, terminal_session_id: str
@@ -1792,7 +1791,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             WorkflowMessage for interpretation
             Tuple of (exec_result, additional_text) as final item
         """
-        exec_result = _create_execution_result(command, host, result, approved=False)
+        exec_result = _create_execution_result(command, host, result, approved=bool(result.get(COMMAND_APPROVED_KEY)))
 
         interpretation = ""
         async for msg in self._interpret_command_results(

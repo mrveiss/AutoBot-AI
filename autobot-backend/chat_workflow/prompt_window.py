@@ -15,9 +15,9 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+import chat_workflow.limits as limits
 from autobot_shared.chat_model_context import chat_context_options, sent_num_ctx
 from autobot_shared.logging_manager import get_logger
-from chat_workflow import limits
 
 logger = get_logger(__name__)
 

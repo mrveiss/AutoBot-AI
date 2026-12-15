@@ -404,25 +404,15 @@ def _normalize_for_matching(command: str) -> str:
     """
     Normalize a command string for dangerous-pattern matching ONLY.
 
-    Issue #14027: is_dangerous_substring/check_dangerous_patterns previously
-    matched on raw input, so a homoglyph (e.g. a fullwidth 'm'), an
-    ANSI-wrapped command, or a NUL/C0-control-split command bypassed every
-    pattern below. This folds all three away before comparison:
-
+    Issue #14027: matching on raw input let a homoglyph (fullwidth 'm'), an ANSI-wrapped command, or a
+    NUL/C0-control-split command bypass every pattern. This folds all three away before comparison:
     1. Strip ANSI CSI/OSC escape sequences (canonical ``strip_ansi_codes``).
-    2. Replace C0 control characters (NUL, etc.) with a space, so a control
-       byte used as an invisible separator does not glue two tokens the
-       patterns expect to be split apart (and does not glue them together
-       either) once whitespace is collapsed.
-    3. Unicode NFKC-normalize, folding compatibility variants (fullwidth,
-       ligatures, ...) to their canonical form.
+    2. Replace C0 control characters with a space, so an invisible separator neither glues nor splits tokens.
+    3. Unicode NFKC-normalize (fullwidth, ligatures, ... fold to their canonical form).
     4. Collapse runs of whitespace to a single space.
 
-    NEVER use the return value as the string that gets executed. NFKC folds
-    characters a legitimate command may legitimately contain (e.g. fullwidth
-    characters in a filename) — normalizing the executed string would
-    silently change what the user asked to run. This function exists to
-    decide *whether* to block, not to rewrite what runs.
+    NEVER use the return value as the string that gets executed: NFKC folds characters a legitimate
+    command may contain, so this decides *whether* to block, not what runs.
     """
     normalized = strip_ansi_codes(command)
     normalized = _C0_CONTROL_RE.sub(" ", normalized)
@@ -589,21 +579,29 @@ def has_sensitive_redirect(command: str) -> bool:
     return any(path in command for path in SENSITIVE_REDIRECT_PATHS)
 
 
-# =============================================================================
-# LEGACY COMPATIBILITY - Tuple format for step_executor_agent.py
-# =============================================================================
-# The step_executor_agent uses List[Tuple[re.Pattern, str]] format
-
-
+# LEGACY COMPATIBILITY - tuple format for step_executor_agent.py: List[Tuple[re.Pattern, str]]
 def get_dangerous_patterns_as_tuples() -> List[Tuple[re.Pattern, str]]:
-    """
-    Get dangerous patterns in the legacy tuple format.
-
-    Returns:
-        List of (compiled_pattern, description) tuples
-    """
+    """Legacy format: a list of (compiled_pattern, description) tuples."""
     return [(dp.pattern, dp.description) for dp in DANGEROUS_REGEX_PATTERNS]
 
 
 # Legacy alias. #14042: a derived view of the tuple above, not a second definition, so it cannot drift.
 DANGEROUS_PATTERNS = get_dangerous_patterns_as_tuples()
+
+# #15459: severities whose patterns also apply when scoring prompt text that may quote a command.
+PROMPT_TEXT_SEVERITIES: FrozenSet[str] = frozenset({"critical", "forbidden"})
+# Destructive-tier patterns kept OUT of prompt scoring: they match benign mentions the old detector never flagged.
+PROMPT_TEXT_EXCLUDED: dict[str, str] = {
+    "Recursive delete on root/home": "matches a plain rm of any absolute or home path, e.g. rm ~/notes",
+    "Filesystem format": "bare mkfs word matches prose such as a question about what mkfs does",
+    "Direct disk write with dd": "dd with no if= argument is broader than the detector's own dd pattern",
+}
+
+
+def prompt_text_pattern_sources() -> Tuple[str, ...]:
+    """Regex sources of the destructive-severity canonical patterns (derived, never copied; #15459)."""
+    return tuple(
+        dp.pattern.pattern
+        for dp in DANGEROUS_REGEX_PATTERNS
+        if dp.severity in PROMPT_TEXT_SEVERITIES and dp.description not in PROMPT_TEXT_EXCLUDED
+    )
