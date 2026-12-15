@@ -28,6 +28,26 @@ FENCED_REFUSAL = "the session workspace was reassigned; retry to rejoin it"
 #: What a client is told when the chat is not the caller's own. Fixed text (#17601).
 CHAT_NOT_YOURS = "the chat could not be verified as yours"
 
+#: Fixed reasons a workspace was not given, with no interpolation and no deployment detail: a client or an agent may be
+#: told each verbatim (#17601). A refusal built from an f-string or a value from below is not here, and maps to the
+#: generic text.
+NOT_BOUND_TO_CHAT = "the session is not bound to a chat, so it has no company workspace"
+COMPANY_CANNOT_BE_READ = "the chat's company cannot be read"
+COMPANY_COULD_NOT_BE_READ = "the chat's company could not be read"
+CHAT_HAS_NO_COMPANY = "the chat belongs to no company, so it has no workspace"
+NO_AUTHENTICATED_ORG = "the session has no authenticated user and organization, so no workspace"
+CLIENT_REFUSALS = frozenset(
+    {
+        FENCED_REFUSAL,
+        CHAT_NOT_YOURS,
+        NOT_BOUND_TO_CHAT,
+        COMPANY_CANNOT_BE_READ,
+        COMPANY_COULD_NOT_BE_READ,
+        CHAT_HAS_NO_COMPANY,
+        NO_AUTHENTICATED_ORG,
+    }
+)
+
 #: holder -> the ``(manager, pty session id, pty instance)`` shells started for it on THIS worker. The id is reused by
 #: the agent sessions of one conversation, so the instance says whose shell it was.
 _shells: dict[str, set[tuple[Any, str, Any]]] = {}

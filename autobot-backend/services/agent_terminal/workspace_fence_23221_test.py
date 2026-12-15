@@ -24,8 +24,8 @@ from services import simple_pty
 from services.agent_terminal import session_workspace, workspace_fence
 from services.agent_terminal.command_executor import CommandExecutor
 from services.agent_terminal.models import REFUSAL_KEY, AgentTerminalSession
-from services.agent_terminal.session_workspace import GENERIC_REFUSAL, WorkspaceUnavailable, granted_generation
-from services.agent_terminal.workspace_fence import FENCED_REFUSAL, stop_holder_commands, tracked_run
+from services.agent_terminal.session_workspace import WorkspaceUnavailable, granted_generation
+from services.agent_terminal.workspace_fence import CHAT_NOT_YOURS, FENCED_REFUSAL, stop_holder_commands, tracked_run
 from services.command_approval_manager import AgentRole
 from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats
 
@@ -533,7 +533,7 @@ async def test_rest_input_from_a_fenced_holder_answers_409_with_the_fixed_messag
 
 
 @pytest.mark.asyncio
-async def test_rest_input_refused_for_another_reason_is_a_409_with_the_generic_text(leasing, pty_manager):
+async def test_rest_input_of_a_chat_no_longer_the_callers_is_a_409_with_the_fixed_not_yours_text(leasing, pty_manager):
     terminal = _terminal()
     await terminal._init_pty_process()
     terminal.chat_history_manager = Chats(COMPANY, owner="bob")  # no longer the chat's owner
@@ -544,4 +544,4 @@ async def test_rest_input_refused_for_another_reason_is_a_409_with_the_generic_t
     with pytest.raises(HTTPException) as refused:
         await manager.send_input("t-1", "ls\n")
 
-    assert refused.value.status_code == 409 and refused.value.detail == GENERIC_REFUSAL
+    assert refused.value.status_code == 409 and refused.value.detail == CHAT_NOT_YOURS

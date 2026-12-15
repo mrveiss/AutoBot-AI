@@ -22,7 +22,7 @@ from services.agent_terminal.session_workspace import (
     require_chat_owner,
     session_workspace_dir,
 )
-from services.agent_terminal.workspace_fence import CHAT_NOT_YOURS, FENCED_REFUSAL, bind_shell
+from services.agent_terminal.workspace_fence import CHAT_NOT_YOURS, bind_shell
 from services.simple_pty import simple_pty_manager
 from utils.chat_utils import get_chat_history_manager
 
@@ -127,7 +127,7 @@ class TerminalWorkspaceMixin:
         try:
             self.workspace_dir = await self._lease_workspace()
         except WorkspaceUnavailable as exc:
-            self._refusal = FENCED_REFUSAL if str(exc) == FENCED_REFUSAL else GENERIC_REFUSAL  # fixed texts only
+            self._refusal = exc.public_detail  # a fixed text only (#17601): the socket and the REST 409 agree
             refusal = refusal_text_keeping_public_reason(exc, "command not run")  # a fixed text only (#17601)
             await self.send_message({"type": "error", "content": refusal})
             return False

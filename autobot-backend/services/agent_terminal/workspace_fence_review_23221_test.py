@@ -140,3 +140,12 @@ async def test_a_failed_write_makes_the_last_gate_false_and_the_line_is_logged_r
 def test_ctrl_o_ends_the_buffered_command_like_enter_does():
     assert TerminalWebSocket.first_submitted_line("ls -l\x0f") == "ls -l"
     assert TerminalWebSocket.first_submitted_line(" ls\r\nx") == "ls"
+
+
+def test_public_detail_is_a_whitelist_fixed_reasons_pass_and_anything_else_is_generic():
+    from services.agent_terminal.session_workspace import GENERIC_REFUSAL, WorkspaceUnavailable
+    from services.agent_terminal.workspace_fence import CLIENT_REFUSALS
+
+    for reason in CLIENT_REFUSALS:
+        assert WorkspaceUnavailable(reason).public_detail == reason
+    assert WorkspaceUnavailable("the session workspace of chat:x is leased to /srv/y").public_detail == GENERIC_REFUSAL

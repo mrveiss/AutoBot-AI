@@ -44,6 +44,7 @@ from services.simple_pty import simple_pty_manager
 from user_management.database import get_async_session_factory
 from user_management.platform_admin import is_platform_admin
 
+from . import workspace_fence as fence
 from .conversation_owner import ConversationNotOwnedError, verified_conversation_owner
 from .models import REFUSAL_KEY, WORKSPACE_KEY
 from .workspace_fence import CHAT_NOT_YOURS, FENCED_REFUSAL, bind_shell, forget_holder_commands, stop_holder_commands
@@ -95,16 +96,14 @@ _renewal_refused: set[WorkspaceKey] = set()
 _owner_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
 
 
-_CLIENT_REFUSALS = frozenset({FENCED_REFUSAL, CHAT_NOT_YOURS})
-
-
 class WorkspaceUnavailable(Exception):
     """The session has no workspace to run commands in; ``public_detail`` is the reason a client may be told."""
 
     @property
     def public_detail(self) -> str:
-        """#21579's ``public_detail``, narrower than the mixin: a known fixed reason, else the generic text (#17601)."""
-        return str(self) if str(self) in _CLIENT_REFUSALS else GENERIC_REFUSAL
+        """A whitelist, deliberately narrower than ``PublicMessageMixin``'s ``str(self)`` (#21579, #17601): only a
+        reason in ``fence.CLIENT_REFUSALS`` is told verbatim, any other maps to the generic text."""
+        return str(self) if str(self) in fence.CLIENT_REFUSALS else GENERIC_REFUSAL
 
 
 def _log_release_fault(exc: BaseException, holder: str, owner: object) -> None:
@@ -190,15 +189,15 @@ def _session_directory(leased_path: str, root: Path) -> str:
 
 async def _chat_company(chat_history_manager: Any, conversation_id: Optional[str]):
     if not conversation_id:
-        raise WorkspaceUnavailable("the session is not bound to a chat, so it has no company workspace")
+        raise WorkspaceUnavailable(fence.NOT_BOUND_TO_CHAT)
     if not chat_history_manager:
-        raise WorkspaceUnavailable("the chat's company cannot be read")
+        raise WorkspaceUnavailable(fence.COMPANY_CANNOT_BE_READ)
     try:
         company = parse_uuid(await chat_history_manager.get_session_company(conversation_id))
     except SessionOwnerUnreadable:
-        raise WorkspaceUnavailable("the chat's company could not be read") from None
+        raise WorkspaceUnavailable(fence.COMPANY_COULD_NOT_BE_READ) from None
     if company is None:
-        raise WorkspaceUnavailable("the chat belongs to no company, so it has no workspace")
+        raise WorkspaceUnavailable(fence.CHAT_HAS_NO_COMPANY)
     return company
 
 
@@ -388,12 +387,12 @@ async def user_workspace(principal_id: Optional[str], org_id: Any, holder: str) 
     organisation gets the company workspace; their organisation-less admin directory is not migrated.
     """
     if not principal_id:
-        raise WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
+        raise WorkspaceUnavailable(fence.NO_AUTHENTICATED_ORG)
     company = parse_uuid(org_id)
     if company is None and await is_platform_admin(None, principal_id):
         company = ADMIN_WORKSPACE_COMPANY
     if company is None:
-        raise WorkspaceUnavailable("the session has no authenticated user and organization, so no workspace")
+        raise WorkspaceUnavailable(fence.NO_AUTHENTICATED_ORG)
     return await _leased_directory(company, user_owner(str(principal_id)), holder)
 
 
