@@ -1,0 +1,17 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# #23105: the ONE home of the session-workspaces root's creation, included by the full role run and
+# the builtin updater's env_only render, so both leave AUTOBOT_WORKSPACES_DIR pointing at a directory
+# the backend user owns (0700). Chat and terminal commands run in per-session directories under it.
+---
+- name: "Backend | Create the session workspaces root (#23105)"
+  ansible.builtin.file:
+    path: "{{ backend_workspaces_dir | default(backend_data_dir ~ '/workspaces') }}"
+    state: directory
+    mode: "0700"
+    owner: "{{ backend_user }}"
+    group: "{{ backend_group }}"
+  tags: ['backend', 'config', 'env']

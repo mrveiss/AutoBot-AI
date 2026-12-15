@@ -54,6 +54,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_vnc,
     env_registry_voice,
     env_registry_worker_loop,
+    env_registry_workspaces,
 )
 from autobot_shared.env_registry_core import REGISTRY, EnvVarSpec, register_env_var
 
@@ -238,17 +239,7 @@ register_env_var(
     )
 )
 
-# --- auth -------------------------------------------------------------------
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_INTERNAL_API_KEY",
-        type=str,
-        default="",
-        description="Shared secret used to authenticate internal service-to-service calls.",
-        component="auth",
-    )
-)
+# --- auth: env_registry_security.py ---
 
 # --- kb (knowledge base) ----------------------------------------------------
 

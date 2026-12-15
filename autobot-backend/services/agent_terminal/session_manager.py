@@ -22,6 +22,7 @@ from .conversation_owner import ConversationNotOwnedError, conversation_owner, v
 from .decision_session import release_with_retry
 from .models import AgentTerminalSession
 from .pending_claim import drop_pending_slot, hold_pending_slot
+from .pty_registration import register_pty_with_terminal_manager
 from .redis_usability import usable_redis
 from .session_state import (
     APPROVAL_PENDING_SESSION_TTL,
@@ -37,6 +38,7 @@ from .session_state import (
     session_is_closed,
     session_key,
 )
+from .session_workspace import owner_key, release_workspace_hold, shell_in_workspace, stamp_workspace
 
 logger = get_logger(__name__)
 
@@ -65,7 +67,7 @@ class SessionManager:
         self.sessions: Dict[str, AgentTerminalSession] = {}
         self._sessions_lock = asyncio.Lock()  # Protect concurrent session access
 
-    def _create_or_reuse_pty_session(self, pty_session_id: str, session_id: str) -> str | None:
+    def _create_or_reuse_pty_session(self, pty_session_id: str, session_id: str, workspace_dir: str) -> str | None:
         """
         Create a new PTY session or reuse an existing alive one.
 
@@ -74,90 +76,61 @@ class SessionManager:
         Args:
             pty_session_id: Desired PTY session ID
             session_id: Agent session ID for logging
+            workspace_dir: The chat's company workspace the shell starts in (#23105)
 
         Returns:
             PTY session ID if successful, None otherwise
         """
-        from constants.path_constants import PATH
-        from services.simple_pty import simple_pty_manager
-
-        existing_pty = simple_pty_manager.get_session(pty_session_id)
-
-        if not existing_pty or not existing_pty.is_alive():
-            if existing_pty and not existing_pty.is_alive():
-                logger.warning(
-                    f"PTY session {pty_session_id} exists but is dead " f"(killed during restart). Recreating..."
-                )
-                simple_pty_manager.close_session(pty_session_id)
-
-            pty = simple_pty_manager.create_session(pty_session_id, initial_cwd=str(PATH.PROJECT_ROOT), pipefail=True)
-            if pty:
-                logger.info(f"Created PTY session {pty_session_id} for agent terminal {session_id}")
-                return pty_session_id
-            else:
-                logger.warning(f"Failed to create PTY session for agent terminal {session_id}")
-                return None
-        else:
-            logger.info(f"Reusing existing ALIVE PTY session {pty_session_id} " f"for agent terminal {session_id}")
-            return pty_session_id
-
-    def _register_pty_with_terminal_manager(self, pty_session_id: str, conversation_id: str, owner: str | None) -> None:
-        """
-        Register PTY session with terminal session_manager for WebSocket logging.
-
-        Issue #281: Extracted helper for PTY registration.
-        Issue #14989: stamps `owner` -- the authenticated creator's username --
-        so api.terminal._lookup_terminal_session (#14960) recognises the
-        session's creator as its owner. Without this, this writer's own
-        connections were denied by the ownership gate: this session_configs
-        entry is the same in-process dict api.terminal.terminal_websocket
-        reads, and an entry with no "owner" key is unowned by construction.
-
-        Args:
-            pty_session_id: PTY session ID to register
-            conversation_id: Conversation ID for logging linkage
-            owner: Authenticated creator's username, or None if unresolved
-        """
-        try:
-            from api.terminal import session_manager
-
-            session_manager.session_configs[pty_session_id] = {
-                "security_level": "standard",
-                "conversation_id": conversation_id,
-                "owner": owner,
-            }
-            logger.info(
-                f"Registered PTY session {pty_session_id} with " f"conversation_id {conversation_id} for logging"
-            )
-        except Exception as e:
-            logger.error(f"Failed to register PTY session with session_manager: {e}")
+        if shell_in_workspace(pty_session_id, workspace_dir) is None:
+            logger.warning(f"Failed to create PTY session for agent terminal {session_id}")
+            return None
+        logger.info(f"PTY session {pty_session_id} ready in its workspace for agent terminal {session_id}")
+        return pty_session_id
 
     async def _setup_pty_for_session(
         self,
         session_id: str,
         conversation_id: str | None,
         owner: str | None = None,
+        metadata: Metadata | None = None,
+        principal_id: str | None = None,
+        tenant_id: str | None = None,
     ) -> str | None:
         """Helper for create_session. Ref: #1088.
 
-        Creates or reuses a PTY session and registers it for WebSocket logging.
+        Creates or reuses a PTY session in the session's leased workspace (#23105: its chat's, else its user's own)
+        and registers it for WebSocket logging. With no workspace, no PTY is created and ``metadata`` carries why.
 
         Args:
             session_id: Agent session ID
             conversation_id: Optional conversation ID for logging linkage
             owner: Authenticated creator's username (#14989/#14960)
+            metadata: The session's metadata; the resolved workspace or the refusal reason is written into it
+            principal_id: The authenticated creator's stable id; tenant_id: their org (a session with no chat)
 
         Returns:
             PTY session ID if successful, None otherwise
         """
         try:
+            workspace_dir = await stamp_workspace(
+                self.chat_history_manager,
+                conversation_id,
+                (owner, principal_id, tenant_id),
+                f"agent:{session_id}",
+                metadata if metadata is not None else {},
+            )
+            if workspace_dir is None:
+                return None
             desired_pty_id = conversation_id or session_id
-            pty_session_id = self._create_or_reuse_pty_session(desired_pty_id, session_id)
+            pty_session_id = self._create_or_reuse_pty_session(desired_pty_id, session_id, workspace_dir)
             if pty_session_id and conversation_id:
-                self._register_pty_with_terminal_manager(pty_session_id, conversation_id, owner)
+                register_pty_with_terminal_manager(pty_session_id, conversation_id, owner)
+            if not pty_session_id:  # no shell, so no use of the workspace: let go of it
+                await self._release_workspace(session_id, owner_key(conversation_id, principal_id))
             return pty_session_id
         except Exception as e:
             logger.error("Error creating PTY session: %s", e)
+            await self._release_workspace(session_id, owner_key(conversation_id, principal_id))
             return None
 
     async def create_session(
@@ -169,6 +142,7 @@ class SessionManager:
         metadata: Metadata | None = None,
         owner: str | None = None,
         tenant_id: str | None = None,
+        principal_id: str | None = None,
     ) -> AgentTerminalSession:
         """
         Create a new agent terminal session with PTY integration.
@@ -186,6 +160,7 @@ class SessionManager:
                 An explicit owner must also own ``conversation_id`` (#17422).
             tenant_id: The creator's org_id, from the JWT claim only (#16975).
                 None if it could not be determined -- never guessed here.
+            principal_id: The creator's stable user id (the workspace of a session with no chat is keyed on it, #23105).
 
         Returns:
             Created session
@@ -195,7 +170,10 @@ class SessionManager:
         """
         session_id = str(uuid.uuid4())
         owner = await self._owner_for(conversation_id, owner)
-        pty_session_id = await self._setup_pty_for_session(session_id, conversation_id, owner)
+        metadata = dict(metadata or {})
+        pty_session_id = await self._setup_pty_for_session(
+            session_id, conversation_id, owner, metadata, principal_id, tenant_id
+        )
 
         session = AgentTerminalSession(
             session_id=session_id,
@@ -203,8 +181,9 @@ class SessionManager:
             agent_role=agent_role,
             conversation_id=conversation_id,
             tenant_id=tenant_id,
+            principal_id=principal_id,
             host=host,
-            metadata=metadata or {},
+            metadata=metadata,
             pty_session_id=pty_session_id,
             owner=owner,  # #17053: the one record the REST ownership checks read
         )
@@ -383,14 +362,44 @@ class SessionManager:
             True if the session is closed
         """
         redis_closed = usable_redis(self.redis_client)
+        workspace_owner_key = await self._workspace_to_release(session_id, redis_closed)
         if redis_closed and not await self._close_in_store(session_id):
             return False
         async with self._sessions_lock:
             cached = self.sessions.pop(session_id, None)
         if cached is None and not redis_closed:
             return False
+        await self._release_workspace(session_id, workspace_owner_key)
         logger.info("Closed agent terminal session %s", session_id)
         return True
+
+    async def _workspace_to_release(self, session_id: str, redis_closed: bool) -> str | None:
+        """The workspace owner key this close lets go of: the cached session's, else the store record's.
+
+        A session another worker cached is closed through the store; its record, read before it is removed, still
+        names the chat or user. An unreadable record is logged and leaves the lease to expire, never fails the close.
+        """
+        cached = self.sessions.get(session_id)
+        if cached is None and not redis_closed:
+            return None
+        try:
+            record = cached.to_persist_dict() if cached else (await read_record(self.redis_client, session_id)) or {}
+        except Exception:
+            logger.exception("Could not read session %s to release its workspace; the lease will expire", session_id)
+            return None
+        key = owner_key(record.get("conversation_id"), record.get("principal_id"))
+        return None if key == "user:" else key
+
+    async def _release_workspace(self, session_id: str, owner: str | None) -> None:
+        """Hand the workspace back; a failure is logged and never fails or skips the close (idempotent)."""
+        if not owner:
+            return
+        try:
+            await release_workspace_hold(owner, f"agent:{session_id}")
+        except Exception:
+            logger.exception(
+                "Could not release the workspace %s of session %s; its lease will expire", owner, session_id
+            )
 
     async def _close_in_store(self, session_id: str) -> bool:
         """Tombstone the session in Redis; ``False`` if the store did not take it."""
