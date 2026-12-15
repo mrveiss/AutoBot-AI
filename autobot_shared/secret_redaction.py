@@ -32,7 +32,7 @@ Canonical redactor (#17336, #17337)
 This is THE module that decides whether a name is a credential (the vocabulary and matcher
 live in its sibling ``secret_redaction_vocabulary``, re-exported here): one shared
 vocabulary (:data:`CREDENTIAL_SUFFIXES` + :data:`AUTHORIZATION_TERMS` +
-:data:`BROAD_ONLY_STEMS`) and two explicitly named matching policies,
+:data:`BROAD_ONLY_STEMS`) and four explicitly named matching policies,
 :class:`MatchPolicy`.  ``PRECISE`` (suffix) keeps diagnostics readable and is for
 config ``__repr__``, URL query params and exported templates; ``BROAD``
 (substring over separator-stripped names) favours recall and is for log lines,
@@ -149,7 +149,7 @@ def is_credential_entry(
 
     Under a quantity-shaped name (``max_tokens``, ``token_count``) a value that
     is NOT a real int/float -- a JWT, ``sk-...``, a digit string (a PIN), a bool,
-    a list, a dict -- is masked by both policies. Only ``exempt_counts=True`` leaves a
+    a list, a dict -- is masked under every policy. Only ``exempt_counts=True`` leaves a
     real int/float unmasked; exactly two callers pass it: the template export (it must
     round-trip ``max_tokens`` as a number) and ``redact_nested`` for the API config
     readout of GET /config and /current (main returned those unredacted, and the

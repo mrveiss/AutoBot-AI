@@ -11,12 +11,14 @@ threshold, allows content below threshold, and handles edge cases correctly.
 No stubbing is needed: every module below imports for real (#13361).
 """
 
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 import knowledge.facts as facts_module
 from knowledge.facts import FactsMixin
+from knowledge.serving import STORE_CHROMA, clear_superseded
 from tests.helpers.fake_kb import FactsFakeKB
 
 # #13361: a block of eleven ``sys.modules.setdefault`` stubs used to sit here —
@@ -264,6 +266,38 @@ class TestStoreFact:
 
         assert result["status"] == "duplicate"
         assert result["fact_id"] == "hash-matched-id"
+
+    async def _store_exact_duplicate_of(self, metadata: dict):
+        """store_fact of content whose exact hash names ``old-1``, whose stored hash holds *metadata*."""
+        kb = self._make_kb(chroma_distance=1.0)
+        kb.redis_client.get = MagicMock(return_value=b"old-1")
+        kb.redis_client.hgetall = MagicMock(return_value={b"content": b"x", b"metadata": json.dumps(metadata).encode()})
+        kb.update_fact = AsyncMock(return_value={"status": "success"})
+        persist = AsyncMock()
+        with (
+            patch.object(
+                facts_module, "_generate_embedding_with_npu_fallback", new=AsyncMock(return_value=[0.1] * 768)
+            ),
+            patch("knowledge.facts.asyncio.to_thread", side_effect=lambda f, *a, **k: f(*a, **k)),
+            patch("autobot_shared.ssot_config.config", self._make_config_mock()),
+            patch("knowledge.fact_store.persist_fact", new=persist),
+        ):
+            result = await kb.store_fact("Exact same content", metadata={})
+        return result, kb, persist
+
+    @pytest.mark.asyncio
+    async def test_exact_duplicate_of_a_superseded_fact_serves_it_again(self):
+        """#22617: the duplicate answer stands, and the fact's pending-removal mark is cleared."""
+        result, kb, persist = await self._store_exact_duplicate_of({"superseded_pending": "True"})
+        assert result["status"] == "duplicate" and result["fact_id"] == "old-1"
+        kb.update_fact.assert_awaited_once_with("old-1", metadata=clear_superseded(STORE_CHROMA), touch=False)
+        persist.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_exact_duplicate_of_a_live_fact_does_not_rewrite_it(self):
+        result, kb, _ = await self._store_exact_duplicate_of({"category": "docs"})
+        assert result["status"] == "duplicate"
+        kb.update_fact.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_empty_kb_no_false_positive(self):

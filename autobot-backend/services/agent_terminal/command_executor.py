@@ -21,7 +21,6 @@ import asyncio
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
-from constants.path_constants import PATH
 from constants.threshold_constants import TimingConstants
 
 # Names, not the module: this package is imported first by its own conftest, before `services.pty_command` is bound on
@@ -39,7 +38,15 @@ from services.pty_command import (  # noqa: F401
 )
 from type_defs.common import Metadata
 
-from .models import AgentTerminalSession
+from .models import REFUSAL_KEY, WORKSPACE_KEY, AgentTerminalSession
+from .pty_registration import register_pty_with_terminal_manager
+from .session_workspace import (
+    WorkspaceUnavailable,
+    owner_key,
+    release_workspace_hold,
+    session_workspace_dir,
+    shell_in_workspace,
+)
 from .utils import is_interactive_command
 
 logger = get_logger(__name__)
@@ -154,27 +161,50 @@ class CommandExecutor:
         logger.info(f"[CANCEL] ✅ Command cancellation complete for " f"session {session.session_id}")
         return True
 
-    def _live_pty(self, session: AgentTerminalSession):
-        """The session's PTY, recreated if stale (e.g. after a backend restart); None if unavailable."""
+    def _alive_pty(self, session: AgentTerminalSession):
+        """The session's PTY if it exists and is alive; never recreates one."""
         if not session.pty_session_id:
             logger.warning("No PTY session ID available for writing")
             return None
         from services.simple_pty import simple_pty_manager
 
         pty = simple_pty_manager.get_session(session.pty_session_id)
-        if pty and pty.is_alive():
-            return pty
-        logger.warning(
-            f"[PTY_WRITE] PTY session {session.pty_session_id} not alive (exists={pty is not None}), recreating..."
-        )
-        new_pty = simple_pty_manager.create_session(
-            session.pty_session_id, initial_cwd=str(PATH.PROJECT_ROOT), pipefail=True
-        )
-        if not new_pty:
-            logger.error(f"Failed to recreate PTY session {session.pty_session_id}")
+        return pty if pty and pty.is_alive() else None
+
+    async def _live_pty(self, session: AgentTerminalSession):
+        """The session's PTY in its workspace, as leased and re-resolved now (#23105); None if unavailable.
+
+        Every command renews the lease. A shell that is dead, or was started anywhere else, is replaced. A session
+        whose setup produced no shell (no workspace, or no PTY capacity then) resolves its workspace afresh and
+        starts one when it now can; it stays refused while resolution still fails.
+        """
+        pty_session_id = session.pty_session_id or session.conversation_id or session.session_id
+        try:
+            workspace_dir = await session_workspace_dir(
+                self.chat_history_manager,
+                session.conversation_id,
+                session.owner,
+                session.principal_id,
+                session.tenant_id,
+                f"agent:{session.session_id}",
+            )
+        except WorkspaceUnavailable as exc:
+            session.metadata[REFUSAL_KEY] = f"command not run: {exc}"
+            logger.error("Not running in PTY session %s: %s", pty_session_id, exc)
             return None
-        logger.info("Recreated PTY session %s", session.pty_session_id)
-        return new_pty
+        session.metadata[WORKSPACE_KEY] = workspace_dir
+        session.metadata.pop(REFUSAL_KEY, None)
+        pty = shell_in_workspace(pty_session_id, workspace_dir)
+        if pty is None:
+            logger.error("Failed to create PTY session %s", pty_session_id)
+            await release_workspace_hold(
+                owner_key(session.conversation_id, session.principal_id), f"agent:{session.session_id}"
+            )
+            return None
+        session.pty_session_id = pty_session_id
+        if session.conversation_id:  # as at creation: the owner gate and the logging linkage read this entry
+            register_pty_with_terminal_manager(pty_session_id, session.conversation_id, session.owner)
+        return pty
 
     def _write_to_pty(self, session: AgentTerminalSession, text: str) -> bool:
         """
@@ -189,7 +219,7 @@ class CommandExecutor:
             True if written successfully
         """
         try:
-            pty = self._live_pty(session)
+            pty = self._alive_pty(session)
             if pty is None:
                 return False
             success = pty.write_input(text)
@@ -395,13 +425,13 @@ class CommandExecutor:
 
         marker = new_marker()
         try:
-            pty = self._live_pty(session)
+            pty = await self._live_pty(session)
         except Exception as e:
             logger.error("Error preparing PTY: %s", e)
             pty = None
         start = pty.transcript_position() if pty else 0
         if pty is None or not pty.write_input(typed_input(typed, marker)):
-            return self._build_pty_error_result("Failed to write command to PTY")
+            return self._build_pty_error_result(session.metadata.get(REFUSAL_KEY) or "Failed to write command to PTY")
         return await self._collect_typed_result(session, command, typed, (pty, start, marker), timeout)
 
     async def _collect_typed_result(

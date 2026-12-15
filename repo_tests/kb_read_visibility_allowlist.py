@@ -242,6 +242,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "NOT_USER_FACING: the executor of a human-approved removal reads the fact to check protection "
         "before deleting it; the content is never returned (#20028)"
     ),
+    ("autobot-backend/knowledge_sync_removal_proposals.py", "_set_mark"): (
+        "NOT_USER_FACING: withholds or releases a fact of a removal proposal (#22384); the fact is read to check "
+        "its flag and protection, and its content is never returned"
+    ),
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_get_document"): _MCP_NON_PRIVATE,
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_search"): _MCP_NON_PRIVATE,
     ("autobot-backend/npu_cpu_fallback.py", "cpu_search"): _T2,

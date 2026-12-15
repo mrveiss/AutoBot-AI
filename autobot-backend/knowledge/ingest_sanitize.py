@@ -24,6 +24,7 @@ wrote it, whether sanitizing changed the text, and which rules matched.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Dict, Tuple
 
 from autobot_shared.auth.permissions import is_admin_role
@@ -136,6 +137,19 @@ def sanitize_fact_content(content: str, metadata: Dict[str, Any] | None) -> Tupl
 def sanitize_update_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
     """A caller's ``update_fact`` metadata, URL-redacted and without ownership the caller may not set (#19517)."""
     return redact_url_metadata_fields(guard_caller_metadata(metadata, stamp=False))
+
+
+def merge_update_metadata(current: Dict[str, Any], update: Dict[str, Any] | None, *, touch: bool = True) -> None:
+    """Merge a caller's already-sanitized *update* into the stored *current* metadata in place; stamp ``updated_at``.
+
+    The caller runs ``sanitize_update_metadata`` first (``update_fact`` does: #13708 round 4, #19517).
+    ``touch=False`` skips the stamp: ``updated_at`` is how a user edit protects a fact from sync replacement,
+    so a machine-owned flag must not set it (#22384).
+    """
+    if update is not None:
+        current.update(update)
+    if touch:
+        current["updated_at"] = datetime.now(tz=timezone.utc).isoformat()
 
 
 async def guard_update(kb: Any, fact_id: str, stored: Dict[str, Any]) -> Dict[str, Any]:

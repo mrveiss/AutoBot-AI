@@ -77,8 +77,8 @@ def _require_live_backend(request) -> None:
 async def test_sessions_list(base_url: str) -> None:
     """SDK can list chat sessions against the running backend.
 
-    No ``limit``: ``GET /chat/sessions`` is not paginated and declares no such
-    parameter, so the SDK stopped offering one (#15119).
+    No arguments: without ``page``/``per_page`` the route returns the whole list
+    (#22100); ``limit`` was never a parameter of it, so the SDK stopped sending one (#15119).
     """
     from autobot_sdk import AutoBot
 
