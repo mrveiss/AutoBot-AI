@@ -94,7 +94,7 @@
       <div v-if="changedFieldNames.length" data-test="changed-fields">
         <strong>{{ $t('workflow.versions.changedFields') }}</strong>
         <ul>
-          <li v-for="name in changedFieldNames" :key="name">{{ name }}</li>
+          <li v-for="name in changedFieldNames" :key="name">{{ fieldLabel(name) }}</li>
         </ul>
       </div>
     </div>
@@ -115,7 +115,7 @@ const emit = defineEmits<{ (e: 'restored', payload: { workflowId: string; versio
 
 const STEP_KINDS = ['added', 'removed', 'modified'] as const
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const { confirm } = useConfirmDialog()
 const userStore = useUserStore()
 const { versions, total, restorable, diff, loading, busy, errorKey, loadVersions, loadDiff, restoreVersion, reset } =
@@ -140,7 +140,15 @@ function formatTime(iso: string): string {
 }
 
 function stepFields(step: Record<string, unknown>): string {
-  return Object.keys((step.changed_fields as Record<string, unknown> | undefined) ?? {}).join(', ')
+  return Object.keys((step.changed_fields as Record<string, unknown> | undefined) ?? {})
+    .map(fieldLabel)
+    .join(', ')
+}
+
+/** A definition field's translated label; a key the UI does not know yet is shown as it is. */
+function fieldLabel(key: string): string {
+  const path = `workflow.versions.fields.${key}`
+  return te(path) ? t(path) : key
 }
 
 function stepLabel(step: Record<string, unknown>): string {

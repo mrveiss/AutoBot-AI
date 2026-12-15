@@ -522,6 +522,5 @@ async def test_a_held_or_awaited_lock_survives_eviction():
     versioning.evict_workflow_lock("wf-held")  # held and awaited: kept
     released.set()
     await asyncio.gather(first, second)
-    assert versioning.workflow_lock("wf-held") is lock
-    versioning.evict_workflow_lock("wf-held")  # no users left: evicted
-    assert versioning.workflow_lock("wf-held") is not lock
+    assert versioning.workflow_lock("wf-held") is not lock  # the eviction asked for while held ran at the last release
+    assert "wf-held" not in versioning._EVICT_PENDING

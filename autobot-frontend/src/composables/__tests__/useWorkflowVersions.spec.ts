@@ -85,6 +85,34 @@ describe('useWorkflowVersions', () => {
     }
   })
 
+  it('restarts from the newest page when the history changed between pages', async () => {
+    mockCall.mockResolvedValueOnce({ versions: [{ version: 51 }, { version: 50 }], total: 51, restorable: true })
+    const v = useWorkflowVersions()
+    await v.loadVersions('wf1')
+    mockCall.mockResolvedValueOnce({ versions: [{ version: 1 }], total: 52, restorable: true }) // offset page, new total
+    mockCall.mockResolvedValueOnce({ versions: [{ version: 52 }, { version: 51 }], total: 52, restorable: true })
+    expect(await v.loadVersions('wf1', 2)).toBe(true)
+    expect(mockCall).toHaveBeenLastCalledWith('get', BASE, { path: { workflow_id: 'wf1' }, query: { limit: 50, offset: 0 } })
+    expect(v.versions.value.map((x) => x.version)).toEqual([52, 51])
+    expect(v.total.value).toBe(52)
+  })
+
+  it('a list response that arrives after a coded refusal does not re-enable restore or clear the hint', async () => {
+    mockCall.mockResolvedValueOnce({ versions: [{ version: 2 }], total: 2, restorable: true })
+    const v = useWorkflowVersions()
+    await v.loadVersions('wf1')
+    mockCall.mockRejectedValueOnce(
+      new HttpError(409, '', { detail: { code: 'WORKFLOW_RESTORE_RUNNING', message: 'x' } }),
+    )
+    await v.restoreVersion('wf1', 2)
+    mockCall.mockResolvedValueOnce({ versions: [{ version: 1 }], total: 2, restorable: true })
+    await v.loadVersions('wf1', 1)
+    expect(v.restorable.value).toBe(false)
+    expect(v.errorKey.value).toBe('workflow.versions.errors.running')
+    v.reset()
+    expect(v.restorable.value).toBe(true)
+  })
+
   it('maps the refusal statuses to translated keys', () => {
     const coded = (code: string) => new HttpError(409, '', { detail: { code, message: 'any text' } })
     expect(versionErrorKey(coded('WORKFLOW_RESTORE_RUNNING'))).toBe('workflow.versions.errors.running')

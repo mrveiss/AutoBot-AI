@@ -53,6 +53,12 @@ _WORKFLOW_LOCKS: Dict[str, asyncio.Lock] = {}
 # Holders plus queued waiters per lock; eviction waits for zero, since locked() is
 # briefly False while a released lock hands over to its first waiter (#20711).
 _LOCK_USERS: Dict[str, int] = {}
+# Workflows whose lock eviction was requested while it was in use; the last user to release drops it.
+_EVICT_PENDING: set[str] = set()
+
+# A failed routing rollback is retried this many times before it is given up on and logged.
+ROLLBACK_ATTEMPTS = 3
+ROLLBACK_RETRY_DELAY_SECONDS = 0.1
 
 RESTORE_RUNNING_CODE = "WORKFLOW_RESTORE_RUNNING"
 RESTORE_FINISHED_CODE = "WORKFLOW_RESTORE_FINISHED"
@@ -148,18 +154,49 @@ async def restore_definition(workflow: ActiveWorkflow, data: Dict[str, Any], fro
     async with hold_workflow_lock(workflow.workflow_id):
         _require_restorable(workflow)
         candidate = _candidate(workflow, data)
-        new_version = await WorkflowVersionStore().save_version(
-            workflow.workflow_id, definition_snapshot(candidate), notes=f"restored from version {from_version}"
-        )
-        if new_version is None:
-            raise VersionStoreUnavailable("version history is unavailable")
+        new_version = await _save_restore_version(workflow, candidate, from_version)
         try:
             await _commit_restore(workflow, candidate)
         except BaseException:  # incl. CancelledError: the unapplied row goes either way
-            await asyncio.shield(_discard_version(workflow.workflow_id, new_version))
+            await _run_to_completion(_discard_version(workflow.workflow_id, new_version))
             raise
     logger.info("Restored workflow %s to version %d as version %d", workflow.workflow_id, from_version, new_version)
     return new_version
+
+
+async def _save_restore_version(workflow: ActiveWorkflow, candidate: ActiveWorkflow, from_version: int) -> int:
+    """Write the restore's history row; any outage of the history store is a ``VersionStoreUnavailable``."""
+    try:
+        new_version = await WorkflowVersionStore().save_version(
+            workflow.workflow_id, definition_snapshot(candidate), notes=f"restored from version {from_version}"
+        )
+    except Exception as exc:
+        logger.warning("workflow_versioning: history write failed for %s", workflow.workflow_id, exc_info=True)
+        raise VersionStoreUnavailable("version history is unavailable") from exc
+    if new_version is None:
+        raise VersionStoreUnavailable("version history is unavailable")
+    return new_version
+
+
+async def _run_to_completion(coro: Any) -> Any:
+    """Run *coro* to its end even if this task is cancelled meanwhile, then re-raise the cancellation.
+
+    A compensation must finish before the workflow lock is released; ``asyncio.shield`` alone lets the
+    lock go while the compensation is still running.
+    """
+    task = asyncio.ensure_future(coro)
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError:
+            if task.cancelled():
+                raise
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
 
 
 def workflow_lock(workflow_id: str) -> asyncio.Lock:
@@ -183,20 +220,29 @@ async def hold_workflow_lock(workflow_id: str) -> AsyncIterator[None]:
             _LOCK_USERS[workflow_id] = remaining
         else:
             del _LOCK_USERS[workflow_id]
+            if workflow_id in _EVICT_PENDING:
+                _EVICT_PENDING.discard(workflow_id)
+                _WORKFLOW_LOCKS.pop(workflow_id, None)
 
 
 def evict_workflow_lock(workflow_id: str) -> None:
-    """Drop the lock of a workflow removed for good; a lock held or awaited is kept."""
+    """Drop the lock of a workflow removed for good; a lock held or awaited goes when its last user leaves."""
     if _LOCK_USERS.get(workflow_id, 0) == 0:
         _WORKFLOW_LOCKS.pop(workflow_id, None)
+    else:
+        _EVICT_PENDING.add(workflow_id)
 
 
 def _require_restorable(workflow: ActiveWorkflow) -> None:
     state = run_state(workflow)
     if state != "not_started":
-        code = RESTORE_FINISHED_CODE if state == "finished" else RESTORE_RUNNING_CODE
         message = f"workflow {workflow.workflow_id} run is {state}; a restore needs an unstarted workflow"
-        raise RestoreRefused(message, code)
+        raise RestoreRefused(message, _refusal_code(state))
+
+
+def _refusal_code(state: str) -> str:
+    """The coded 409 for a run state that is not ``not_started``."""
+    return RESTORE_FINISHED_CODE if state == "finished" else RESTORE_RUNNING_CODE
 
 
 async def _commit_restore(workflow: ActiveWorkflow, candidate: ActiveWorkflow) -> None:
@@ -213,17 +259,27 @@ async def _commit_restore(workflow: ActiveWorkflow, candidate: ActiveWorkflow) -
 async def _rollback_notifications(workflow: ActiveWorkflow) -> None:
     """Re-persist the workflow's CURRENT routing, so a newer edit is never overwritten by a stale copy.
 
-    A failed rollback is logged loudly and not raised: the caller still answers 409.
+    Retried a few times and run to the end even when the restore is cancelled, so the candidate's routing
+    is not left published. A rollback that still fails is logged loudly and not raised: the caller answers 409.
     """
-    try:
-        await _persist_notifications(workflow.workflow_id, workflow.notification_config)
-    except Exception:
-        logger.error(
-            "workflow_versioning: rollback of notification routing FAILED for %s; the restore candidate's "
-            "routing may still be stored",
-            workflow.workflow_id,
-            exc_info=True,
-        )
+    await _run_to_completion(_rollback_with_retries(workflow))
+
+
+async def _rollback_with_retries(workflow: ActiveWorkflow) -> None:
+    for attempt in range(1, ROLLBACK_ATTEMPTS + 1):
+        try:
+            await _persist_notifications(workflow.workflow_id, workflow.notification_config)
+            return
+        except Exception:
+            if attempt == ROLLBACK_ATTEMPTS:
+                logger.error(
+                    "workflow_versioning: rollback of notification routing FAILED for %s; the restore "
+                    "candidate's routing may still be stored",
+                    workflow.workflow_id,
+                    exc_info=True,
+                )
+                return
+            await asyncio.sleep(ROLLBACK_RETRY_DELAY_SECONDS)
 
 
 async def _discard_version(workflow_id: str, version: int) -> None:
@@ -242,7 +298,7 @@ async def _discard_version(workflow_id: str, version: int) -> None:
 def _require_unstarted(workflow: ActiveWorkflow, what: str) -> None:
     """Refuse the restore (409) when *workflow* has left the not-started state."""
     if run_state(workflow) != "not_started":
-        raise RestoreRefused(f"workflow {workflow.workflow_id} {what}", RESTORE_RUNNING_CODE)
+        raise RestoreRefused(f"workflow {workflow.workflow_id} {what}", _refusal_code(run_state(workflow)))
 
 
 async def _persist_notifications(workflow_id: str, config: NotificationConfig | None) -> None:

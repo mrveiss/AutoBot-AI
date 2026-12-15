@@ -37,6 +37,7 @@ Usage:
     deleted = await store.delete_version("wf-abc123", version=1)
 """
 
+import asyncio
 import dataclasses
 import functools
 import json
@@ -63,6 +64,11 @@ class VersionStoreUnavailable(Exception):
 def _list_key(workflow_id: str) -> str:
     """Sorted-set key that tracks all version numbers for *workflow_id*."""
     return f"{_KEY_PREFIX}:{workflow_id}:list"
+
+
+def _floor_key(workflow_id: str) -> str:
+    """Highest version number ever deleted; numbers at or below it are never handed out again."""
+    return f"{_KEY_PREFIX}:{workflow_id}:floor"
 
 
 def _version_key(workflow_id: str, version: int) -> str:
@@ -157,8 +163,13 @@ class WorkflowVersionStore:
         )
 
         payload = json.dumps(record.to_dict(), ensure_ascii=False)
-        await redis.set(_version_key(workflow_id, version), payload)
-        await redis.zadd(_list_key(workflow_id), {str(version): float(version)})
+        key = _version_key(workflow_id, version)
+        await redis.set(key, payload)
+        try:
+            await redis.zadd(_list_key(workflow_id), {str(version): float(version)})
+        except BaseException:  # a record the list never learnt of is addressable by get_version: drop it
+            await asyncio.shield(self._drop_orphan(redis, key))
+            raise
 
         logger.info(
             "Saved version %d for workflow %s (notes=%r)",
@@ -184,6 +195,7 @@ class WorkflowVersionStore:
             logger.error("delete_version: Redis unavailable for workflow %s", workflow_id)
             return False
 
+        await self._raise_floor(redis, workflow_id, version)  # before the delete: a number is never reissued
         deleted = await redis.delete(_version_key(workflow_id, version))
         await redis.zrem(_list_key(workflow_id), str(version))
 
@@ -348,11 +360,25 @@ class WorkflowVersionStore:
 
     @staticmethod
     async def _next_version(redis: Any, workflow_id: str) -> int:
-        """Return version = max existing version + 1, starting at 1 (#2145)."""
+        """Return one above the highest version that exists or ever existed, starting at 1 (#2145, #20711)."""
         members = await redis.zrevrange(_list_key(workflow_id), 0, 0)
-        if not members:
-            return 1
-        return int(members[0]) + 1
+        highest = int(members[0]) if members else 0
+        floor = await redis.get(_floor_key(workflow_id))
+        return max(highest, int(floor) if floor else 0) + 1
+
+    @staticmethod
+    async def _raise_floor(redis: Any, workflow_id: str, version: int) -> None:
+        """Remember that *version* was used, so deleting the newest row never lets its number be reissued."""
+        floor = await redis.get(_floor_key(workflow_id))
+        if not floor or int(floor) < version:
+            await redis.set(_floor_key(workflow_id), version)
+
+    @staticmethod
+    async def _drop_orphan(redis: Any, key: str) -> None:
+        try:
+            await redis.delete(key)
+        except Exception:
+            logger.error("save_version: could not drop the unlisted record %s", key, exc_info=True)
 
 
 # ---------------------------------------------------------------------------

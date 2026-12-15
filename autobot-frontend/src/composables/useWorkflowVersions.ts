@@ -57,6 +57,9 @@ export function useWorkflowVersions() {
   // Bumped whenever the selection changes: a request that finishes after that is obsolete and
   // must not write its rows, error or loading state over the newly selected workflow's (#20711).
   let generation = 0
+  // The error key of a coded 409 refusal, kept for the selection: a list response that was already
+  // in flight must not re-enable Restore or wipe the hint (#20711).
+  let refusalKey: string | null = null
 
   async function guarded<T>(flag: { value: boolean }, label: string, run: () => Promise<T>): Promise<T | null> {
     const mine = generation
@@ -91,10 +94,14 @@ export function useWorkflowVersions() {
       }
       return false
     }
+    // The history changed since the first page (a version was added or removed): offsets no longer
+    // line up, so start over from the newest instead of stalling on a short page.
+    if (offset > 0 && res.total !== total.value) return loadVersions(workflowId, 0)
     const shown = new Set(versions.value.map((v) => v.version))
     versions.value = offset > 0 ? [...versions.value, ...res.versions.filter((v) => !shown.has(v.version))] : res.versions
     total.value = res.total
-    restorable.value = res.restorable
+    restorable.value = res.restorable && refusalKey === null
+    if (refusalKey) errorKey.value = refusalKey
     return true
   }
 
@@ -122,12 +129,17 @@ export function useWorkflowVersions() {
     )
     if (res) return res.new_version // the restore happened on the server whichever workflow is shown now
     // A coded 409 is the backend saying the workflow can no longer be restored: stop offering it.
-    if (mine === generation && (errorKey.value === `${ERR}running` || errorKey.value === `${ERR}finished`)) restorable.value = false
+    if (mine === generation && (errorKey.value === `${ERR}running` || errorKey.value === `${ERR}finished`)) {
+      refusalKey = errorKey.value
+      restorable.value = false
+    }
     return null
   }
 
   function reset(): void {
     generation += 1 // obsolete every request still in flight
+    refusalKey = null
+    restorable.value = true
     loading.value = false
     busy.value = false
     versions.value = []

@@ -110,7 +110,11 @@ export function useRunnerSelection(deps: RunnerSelectionDeps) {
    */
   async function handleRestored(payload: { workflowId: string }): Promise<void> {
     const reloading = deps.reload?.();
-    if (deps.currentWorkflow.value?.workflow_id === payload.workflowId) await fetchStatus(payload.workflowId);
+    if (deps.currentWorkflow.value?.workflow_id === payload.workflowId) {
+      // A failed read is not "nothing to show": the restore stands, so say only the refresh failed.
+      const status = await fetchStatus(payload.workflowId);
+      if (!status) deps.showToast(deps.t('workflow.builder.restoreRefreshFailed'), 'warning');
+    }
     await reloading;
   }
 
