@@ -329,12 +329,17 @@ async def refuse_during_rotation(session: AsyncSession) -> None:
     """Raise ``SlmVaultRotationInProgress`` while a rotation's target key is not yet the loaded root key (#23198).
 
     The marker names the KEK the rewrap pass moves entries to. Until this process runs with that key a fresh
-    DEK sealed under ``_kek()`` would be stranded at the cutover, so writes wait; once the loaded key matches
-    the marker the cutover has happened and the marker no longer blocks.
+    DEK sealed under ``_kek()`` would be stranded at the cutover, so writes wait. Once the loaded key matches
+    the marker the cutover has happened: the marker is deleted in the writer's own transaction. It is a row with
+    no secret, so no credential data goes with it. A later revert to the old root key is then NOT blocked by the
+    vault: entries rewrapped to the new key do not open under the old one, which is the operator's to avoid.
     """
     marker = await _find(session, ROTATION_MARKER)
-    if marker is not None and marker.sealed_value.get("target_kek_sha256") != _kek_fingerprint(_kek()):
+    if marker is None:
+        return
+    if marker.sealed_value.get("target_kek_sha256") != _kek_fingerprint(_kek()):
         raise SlmVaultRotationInProgress("a root-key rotation is in progress")
+    await _remove(session, marker)  # the cutover happened; the marker has done its job
 
 
 async def _mark_rotation(session: AsyncSession, new_kek: bytes) -> None:

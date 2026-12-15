@@ -69,6 +69,7 @@ def test_a_write_after_the_cutover_succeeds_and_the_entry_opens_under_the_new_ke
     monkeypatch.setenv(ROOT_KEY_ENV, new_root)  # the cutover: the process now runs with the new root key
     _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"))
     assert _run(vault.module.get_secret(None, KEY)) == SECOND
+    assert vault.module.ROTATION_MARKER not in vault.rows  # the cutover removed the marker (#23198)
 
 
 def test_an_abandoned_rotation_is_lifted_by_abort_and_audited(vault):
