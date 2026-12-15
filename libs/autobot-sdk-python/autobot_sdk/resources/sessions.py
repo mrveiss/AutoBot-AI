@@ -36,15 +36,22 @@ class SessionsResource:
     def __init__(self, client: AutoBotClient) -> None:
         self._c = client
 
-    async def list(self, scope: str | None = None, team_id: str | None = None) -> DataResponse[SessionList]:
+    async def list(
+        self,
+        scope: str | None = None,
+        team_id: str | None = None,
+        page: int | None = None,
+        per_page: int | None = None,
+    ) -> DataResponse[SessionList]:
         """Chat sessions visible to the caller.
 
         ``scope`` is ``"user"`` (the route's default), ``"org"``, ``"team"`` or
-        ``"shared"``; ``team_id`` is required when ``scope="team"``. The route
-        is not paginated, which is why there is no ``limit`` or ``offset`` here
-        (#15119).
+        ``"shared"``; ``team_id`` is required when ``scope="team"``. Paging is
+        opt-in (#22100): with neither ``page`` nor ``per_page`` the full list
+        comes back, as before; with either, ``sessions`` is one page and the
+        response echoes ``page`` / ``per_page``.
         """
-        raw = await self._c.get("/chat/sessions", scope=scope, team_id=team_id)
+        raw = await self._c.get("/chat/sessions", scope=scope, team_id=team_id, page=page, per_page=per_page)
         return DataResponse[SessionList].model_validate(raw)
 
     async def get(
