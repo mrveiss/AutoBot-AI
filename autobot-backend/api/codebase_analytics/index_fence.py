@@ -191,7 +191,7 @@ class InflightWrite:
         """Keep the mark live while the write runs, up to ``INFLIGHT_MAX_S`` (a loop stalled past the TTL is a gap).
 
         The cap is checked after each sleep, so a hung write's mark lives at most about
-        ``INFLIGHT_MAX_S + INFLIGHT_TTL_S / 3 + INFLIGHT_TTL_S`` before it lapses.
+        ``INFLIGHT_MAX_S + INFLIGHT_TTL_S / 3 + INFLIGHT_TTL_S`` (plus one renewal's Redis latency) before it lapses.
         """
         key, member, ttl, started = inflight_key(self.key), self._member, INFLIGHT_TTL_S * 1000, time.monotonic()
         while True:
