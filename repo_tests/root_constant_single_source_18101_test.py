@@ -181,7 +181,7 @@ def _module_assignments(body: list[ast.stmt], *, into_classes: bool = False) -> 
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         if isinstance(stmt, ast.ClassDef):
-            yield from _module_assignments(stmt.body, into_classes=True) if into_classes else ()
+            yield from ([stmt, *_module_assignments(stmt.body, into_classes=True)] if into_classes else ())
             continue
         yield stmt
         yield from _module_assignments(_children(stmt), into_classes=into_classes)

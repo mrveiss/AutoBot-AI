@@ -316,6 +316,7 @@ def body_climbs(source: str, rel: str) -> list[str]:
             "def f():\n    class C:\n        R = Path(__file__).resolve().parents[1]\n    return C\n",
             ["f"],
         ),
+        ("known-bad: class base", "scripts/c.py", "def f():\n    class C(Path(__file__).parents[1]): ...\n", ["f"]),
         (
             "known-good: lands below the root (the module's own package)",
             "autobot-backend/utils/c.py",
