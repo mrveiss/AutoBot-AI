@@ -276,6 +276,8 @@ class CICDIntegrationTester:
         env.update(stage.environment_vars)
         env["AUTOBOT_PIPELINE_ID"] = self.pipeline_id
         env["AUTOBOT_STAGE_NAME"] = stage.name
+        # Resolved outside the try: an undeterminable root propagates instead of reading as a stage failure (#18101).
+        cwd = str(project_root())
 
         try:
             # Execute stage command
@@ -290,7 +292,7 @@ class CICDIntegrationTester:
                 # #14517: a non-existent cwd makes subprocess.run raise before the
                 # stage command ever starts, which this except block then reported
                 # as an ordinary stage failure.
-                cwd=str(project_root()),
+                cwd=cwd,
             )
 
             end_time = datetime.now()

@@ -77,8 +77,9 @@ class CodebaseChromaDBMigration:
 
     def connect_chromadb(self):
         """Connect to ChromaDB and create/get autobot_code collection"""
+        # Resolved outside the try: an undeterminable root propagates instead of reading as a failed connection.
+        chroma_path = project_root() / "autobot-infrastructure" / "shared" / "data" / "chromadb"
         try:
-            chroma_path = project_root() / "autobot-infrastructure" / "shared" / "data" / "chromadb"
             chroma_path.mkdir(parents=True, exist_ok=True)
 
             self.chroma_client = chromadb.PersistentClient(path=str(chroma_path))

@@ -107,18 +107,19 @@ async def test_chat_knowledge_components():
 def test_frontend_components():
     """Test frontend component compilation"""
     logger.info("🧪 Testing Frontend Components")
+    # Relative to the repository root, not the caller's directory; the frontend is
+    # ``autobot-frontend/`` (it was ``autobot-vue/``) and ``useToast`` is TypeScript (#18289).
+    # Resolved outside the try: an undeterminable root propagates instead of reading as a failed check.
+    root = project_root()
+    components_to_check = [
+        str(root / "autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue"),
+        str(root / "autobot-frontend/src/components/terminal/SSHTerminal.vue"),
+        str(root / "autobot-frontend/src/composables/useToast.ts"),
+    ]
 
     try:
         # Check if Vue components exist and have correct structure
         import os
-
-        # Relative to the repository root, not the caller's directory; the frontend is
-        # ``autobot-frontend/`` (it was ``autobot-vue/``) and ``useToast`` is TypeScript (#18289).
-        components_to_check = [
-            str(project_root() / "autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue"),
-            str(project_root() / "autobot-frontend/src/components/terminal/SSHTerminal.vue"),
-            str(project_root() / "autobot-frontend/src/composables/useToast.ts"),
-        ]
 
         for component_path in components_to_check:
             if os.path.exists(component_path):

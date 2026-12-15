@@ -77,7 +77,6 @@ VERDICTS = frozenset(
         "NARROWS-SAFELY",  # the thing that needed a root is dropped, and dropping only shrinks trust or reach
         "DEGRADES-LOGGED",  # carries on without the root-relative part and logs a warning
         "FALLBACK-LOGGED",  # last-resort fallback, logged; no canonical answer exists to use instead
-        "FAILS-LOGGED",  # the operation is reported as failed, with the cause logged; no path is substituted
         "SILENT-BY-DESIGN",  # no root is a legitimate "not here" answer for this question; nothing to report
     }
 )
@@ -113,26 +112,6 @@ LEDGER: dict[str, tuple[str, str]] = {
         "tree without the install fallback): logged at debug here, and the first handler already warned that no "
         "root was found; the AUTOBOT_CODE_SOURCE candidates are LOST in that case when the install base is also "
         "undeterminable",
-    ),
-    "autobot-infrastructure/shared/scripts/utilities/migrate_codebase_to_chromadb.py::connect_chromadb": (
-        "FAILS-LOGGED",
-        "the broad handler logs the cause and returns False, so the migration stops at the connection step; "
-        "no data path is substituted for an undeterminable root",
-    ),
-    "autobot-infrastructure/shared/scripts/utilities/validate_chat_knowledge.py::test_frontend_components": (
-        "FAILS-LOGGED",
-        "the broad handler logs the cause and returns False, so the validation run reports the check as failed; "
-        "no component path is substituted for an undeterminable root",
-    ),
-    "autobot-infrastructure/shared/tests/ci_cd_integration.py::execute_pipeline_stage": (
-        "FAILS-LOGGED",
-        "the broad handler logs the cause and returns a FAIL PipelineResult carrying the error text, so a bad "
-        "project root fails the stage visibly and no working directory is guessed",
-    ),
-    "debug/debug_terminal_detailed.py::test_system_command_agent_direct": (
-        "FAILS-LOGGED",
-        "the broad handler logs the cause and returns False, so the direct test reports failure; the root only "
-        "puts the backend on sys.path, and no path is substituted for an undeterminable root",
     ),
     "autobot_shared/paths.py::_root_or": (
         "RERAISES-UNLESS-NAMED",
