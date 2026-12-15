@@ -109,9 +109,9 @@ jobs:
         # requirement specifiers and environment markers with it, and
         # check_requirements_ci_drift.py compares constraint semantics with it.
         # Both degrade rather than crash without it -- and degrading silently is
-        # the failure this branch exists to remove, so it is installed. pyyaml: tools/lint/hook_scope.py reads
+        # the failure this branch exists to remove, so it is installed. pyyaml (held to constraints/shared.txt, the one declaration): tools/lint/hook_scope.py reads
         # .pre-commit-config.yaml with it (#22600).
-        "$QUALITY_VENV/bin/python" -m pip install packaging pyyaml
+        "$QUALITY_VENV/bin/python" -m pip install -c constraints/shared.txt packaging pyyaml
 
     - name: Put the tool virtualenv on PATH
       run: echo "$RUNNER_TEMP/quality-venv/bin" >> "$GITHUB_PATH"
@@ -339,9 +339,9 @@ jobs:
         # requirement specifiers and environment markers with it, and
         # check_requirements_ci_drift.py compares constraint semantics with it.
         # Both degrade rather than crash without it -- and degrading silently is
-        # the failure this branch exists to remove, so it is installed. pyyaml: tools/lint/hook_scope.py reads
+        # the failure this branch exists to remove, so it is installed. pyyaml (held to constraints/shared.txt, the one declaration): tools/lint/hook_scope.py reads
         # .pre-commit-config.yaml with it (#22600).
-        "$QUALITY_VENV/bin/python" -m pip install packaging pyyaml
+        "$QUALITY_VENV/bin/python" -m pip install -c constraints/shared.txt packaging pyyaml
 
     - name: Put the tool virtualenv on PATH
       run: echo "$RUNNER_TEMP/quality-venv/bin" >> "$GITHUB_PATH"

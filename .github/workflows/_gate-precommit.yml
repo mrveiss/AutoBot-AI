@@ -252,7 +252,7 @@ jobs:
           # missing file is a step that never ran to its end: fail closed, never read as zero.
           rc="$(cat precommit-exit-code.txt)"
           if [ "$rc" != "0" ]; then
-            echo "::error::pre-commit hooks reported findings (exit $rc); the log is in the run step above. Run 'pre-commit run --all-files' locally."
+            echo "::error::pre-commit hooks reported findings (exit $rc); the findings are in the log of the pre-commit step above. Reproduce locally with all files selected."
             exit 1
           fi
 
