@@ -81,6 +81,9 @@ _retries: dict[WorkspaceKey, "asyncio.Task[None]"] = {}
 #: retries them. Keyed on the owner alone: no ``(None, owner)`` key enters any map above.
 _pending_unscoped: dict[str, set[str]] = {}
 _unscoped_retries: dict[str, "asyncio.Task[None]"] = {}
+#: keys whose last renewal was refused (pool full) and already warned about: one warning per refusal run, cleared by
+#: the next successful renewal, so a full pool does not log a traceback on every beat for every holder.
+_renewal_refused: set[WorkspaceKey] = set()
 #: owner -> the ONE lock every mutation of that owner's state takes (a take, a release, a renewal, a retry, whichever
 #: company): a holder re-taken while its release is in flight must not be released from under its new shell.
 _owner_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
@@ -214,6 +217,7 @@ def _forget_holder(key: WorkspaceKey, holder: str) -> None:
     users.discard(holder)
     if not users:
         _holders.pop(key, None)
+        _renewal_refused.discard(key)
         _heartbeats.pop(key, None)  # the beat is the caller, or ends with its loop: never cancel it from here
 
 
@@ -223,11 +227,16 @@ async def _renew_holder(key: WorkspaceKey, root: Path, holder: str) -> None:
     try:
         async with _owner_lock(owner):
             await _take_lease(company, owner, root, holder, renew_only=True)
+            _renewal_refused.discard(key)
             if holder not in _holders.get(key, ()):
                 await _release_in_db(key, holder)  # released mid-beat: undo the holder the renewal re-added
     except WorkspaceHolderReleased:
         logger.info("Workspace holder %s of %s was closed on another worker; no longer renewing it", holder, owner)
         _forget_holder(key, holder)
+    except (WorkspaceUnavailable, WorkspaceCapacityExhausted):  # the pool is full: refused, the next beat retries
+        if key not in _renewal_refused:
+            _renewal_refused.add(key)
+            logger.warning("Workspace lease of %s was not renewed (no slot free); retrying each beat", owner)
     except Exception:  # a DB or other fault must not end the beat: the next one retries
         logger.exception("Could not renew or settle the workspace lease of %s; the next beat retries", owner)
 
@@ -467,6 +476,7 @@ async def cancel_background_tasks() -> None:
     _retries.clear()
     _unscoped_retries.clear()
     _pending_unscoped.clear()
+    _renewal_refused.clear()
 
 
 async def stamp_workspace(
