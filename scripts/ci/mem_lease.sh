@@ -212,12 +212,14 @@ wait_for_room() {
 # Sets lease_mb and lease_src for the acquire argument: a whole number is literal, else the name of a lease variable.
 resolve_lease() {
   local arg="$1" picked
-  if [[ "$arg" =~ ^[0-9]{1,9}$ ]]; then
+  if valid_mb "$arg"; then
     lease_mb="$((10#$arg))" lease_src=literal
     return 0
   fi
-  [[ "$arg" =~ ^CI_MEM_LEASE_[A-Z0-9_]+_MB$ ]] || { echo "::error::'$arg' is neither a whole number of MB nor a" \
-    "CI_MEM_LEASE_<NAME>_MB variable name" >&2; exit 2; }
+  [[ "$arg" =~ ^CI_MEM_LEASE_[A-Z0-9_]+_MB$ ]] || {
+    echo "::error::'$arg' is neither a positive whole number of MB nor a CI_MEM_LEASE_<NAME>_MB variable name" >&2
+    exit 2
+  }
   picked="$(pick_mb "$arg" "CI_HOST_${arg#CI_}" "${!arg:-}")"
   lease_mb="${picked%% *}" lease_src="${picked##* }"
 }

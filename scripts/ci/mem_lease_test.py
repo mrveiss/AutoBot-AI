@@ -371,7 +371,7 @@ def test_the_host_env_name_drops_the_ci_prefix(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "name", ["CI_MEM_POOL_MB", "CI_MEM_LEASE_MB", "ci_mem_lease_shard_mb", "CI_MEM_LEASE_X_MB; ls", "abc"]
+    "name", ["CI_MEM_POOL_MB", "CI_MEM_LEASE_MB", "ci_mem_lease_shard_mb", "CI_MEM_LEASE_X_MB; ls", "abc", "0", "000"]
 )
 def test_a_bad_lease_name_is_a_usage_error(tmp_path, name):
     done = _host_run(tmp_path, ["acquire", name])
