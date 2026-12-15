@@ -36,8 +36,10 @@ import { formatFleetDateTime } from '@/composables/useTimezone'
 import { getCommitHashDisplay, getCommitUrl } from '@/utils/commitHashUtils'
 import ScheduleModal from '@/components/ScheduleModal.vue'
 import CodeSourceModal from '@/components/CodeSourceModal.vue'
+import CodeSourceCard from '@/components/CodeSourceCard.vue'
 import FullTreeDriftPanel from '@/components/FullTreeDriftPanel.vue' // #16310
 import CodeRollbackPanel from '@/components/CodeRollbackPanel.vue' // #20214
+import ReleaseNotesPanel from '@/components/ReleaseNotesPanel.vue' // #23171
 import UpdateProgressPanel from '@/components/UpdateProgressPanel.vue' // #20254
 import { useCodeSource } from '@/composables/useCodeSource'
 
@@ -286,11 +288,6 @@ const someSelected = computed(() => {
 })
 
 const selectedCount = computed(() => selectedNodes.value.size)
-
-// Formatted commit hash with full hash for tooltip (Issue #866)
-const codeSourceCommit = computed(() => {
-  return getCommitHashDisplay(codeSourceData.value?.last_known_commit)
-})
 
 // =============================================================================
 // Methods
@@ -886,6 +883,11 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <ReleaseNotesPanel
+      :release-version="codeSync.status.value?.release_version"
+      :release-notes="codeSync.status.value?.release_notes"
+    />
+
     <!-- PRIMARY CTA: One-click update everything (#9971) -->
     <div class="card p-5 mb-6">
       <div class="flex items-start justify-between gap-4">
@@ -1238,50 +1240,11 @@ onUnmounted(() => {
     </div>
 
     <!-- Code Source Card (Issue #779) -->
-    <div class="card p-5 mb-6">
-      <div class="flex items-center justify-between mb-4">
-        <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('codeSyncView.codeSource') }}</h2>
-        <button
-          @click="showCodeSourceModal = true"
-          class="btn btn-primary text-sm"
-        >
-          {{ codeSourceData ? $t('codeSyncView.edit') : $t('codeSyncView.configure') }}
-        </button>
-      </div>
-
-      <div v-if="codeSourceData" class="flex items-center justify-between">
-        <div>
-          <p class="font-medium text-autobot-text-primary">{{ codeSourceData.hostname || codeSourceData.node_id }}</p>
-          <p class="text-sm text-autobot-text-tertiary">{{ codeSourceData.repo_path }} ({{ codeSourceData.branch }})</p>
-          <p class="text-sm text-autobot-text-tertiary">
-            {{ $t('codeSyncView.lastCommit') }}
-            <a
-              v-if="getCommitUrl(codeSourceCommit.full)"
-              :href="getCommitUrl(codeSourceCommit.full)!"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="font-mono text-autobot-primary hover:text-autobot-primary-dark hover:underline"
-              :title="codeSourceCommit.full || $t('codeSyncView.viewCommitOnGithub')"
-            >
-              {{ codeSourceCommit.display }}
-            </a>
-            <span
-              v-else
-              class="font-mono cursor-help"
-              :title="codeSourceCommit.full || $t('codeSyncView.fullCommitHashUnavailable')"
-            >
-              {{ codeSourceCommit.display }}
-            </span>
-          </p>
-        </div>
-        <button @click="handleRemoveCodeSource" class="btn btn-error text-sm">
-          {{ $t('codeSyncView.remove') }}
-        </button>
-      </div>
-      <div v-else class="text-autobot-text-tertiary">
-        {{ $t('codeSyncView.noCodeSourceConfigured') }}
-      </div>
-    </div>
+    <CodeSourceCard
+      :code-source="codeSourceData"
+      @configure="showCodeSourceModal = true"
+      @remove="handleRemoveCodeSource"
+    />
 
     <!-- Deployed-vs-Source File Drift (Issue #2834) -->
     <div class="card p-5 mb-6">
