@@ -19,6 +19,7 @@ from queue import Queue
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.sqlite_connection import apply_sqlite_pragmas
 
 # Import shared database helpers (Issue #292 - Eliminate duplicate code)
 from constants.threshold_constants import TimingConstants
@@ -89,15 +90,7 @@ class SQLiteConnectionPool:
             check_same_thread=False,  # Allow connection sharing between threads
         )
 
-        # Enable optimizations
-        conn.execute("PRAGMA journal_mode=WAL")  # Write-Ahead Logging
-        conn.execute("PRAGMA synchronous=NORMAL")  # Faster writes
-        conn.execute("PRAGMA cache_size=10000")  # Larger cache
-        conn.execute("PRAGMA temp_store=MEMORY")  # Use memory for temp tables
-        conn.execute("PRAGMA mmap_size=268435456")  # 256MB memory-mapped I/O
-
-        # Enable foreign keys
-        conn.execute("PRAGMA foreign_keys=ON")
+        apply_sqlite_pragmas(conn)  # the one canonical pragma set (#22328)
 
         conn.row_factory = sqlite3.Row  # Enable column access by name
 
