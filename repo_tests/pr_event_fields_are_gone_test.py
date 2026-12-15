@@ -16,8 +16,9 @@ from __future__ import annotations
 import re
 
 import pytest
-from repo_tests._pr_dispatch import action_files, load, strings, workflow_files
+from repo_tests._pr_dispatch import WORKFLOWS, action_files, load, strings
 from repo_tests.ci_trusted_sidepiece_all_workflows_test import _RUNS_ON, _norm
+from scheduled_failure_report import workflow_files
 
 from tools.lint._comment_syntax import code_lines
 
@@ -51,7 +52,7 @@ _TRUST_EXPRESSION = _norm(_RUNS_ON)
 
 def _scan() -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
-    for path in [*workflow_files(), *action_files()]:
+    for path in [*workflow_files(WORKFLOWS), *action_files()]:
         hits = sorted({name for s in strings(load(path)) if _norm(s) != _TRUST_EXPRESSION for name in findings(s)})
         if hits:
             found[path.parent.name + "/" + path.name] = hits
@@ -59,8 +60,8 @@ def _scan() -> dict[str, list[str]]:
 
 
 def test_the_population_is_every_workflow_and_action() -> None:
-    assert len(workflow_files()) > 60 and len(action_files()) > 8
-    assert sum(1 for p in workflow_files() for _ in strings(load(p))) > 5000, "the scan read almost nothing"
+    assert len(workflow_files(WORKFLOWS)) > 60 and len(action_files()) > 8
+    assert sum(1 for p in workflow_files(WORKFLOWS) for _ in strings(load(p))) > 5000, "the scan read almost nothing"
 
 
 def test_no_pull_request_only_field_is_left() -> None:

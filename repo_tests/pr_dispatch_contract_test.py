@@ -33,8 +33,8 @@ from repo_tests._pr_dispatch import (
     filter_files,
     load,
     satellite_keys,
-    workflow_files,
 )
+from scheduled_failure_report import workflow_files
 
 #: Pins a coordinator-dispatched workflow keeps optional on purpose (#22843: ci.yml runs on a stack tip, no pull request).
 STACK_OPTIONAL = {"ci.yml": {"pr_number"}}
@@ -48,7 +48,7 @@ FANOUT_BASE_LISTS = re.compile(r'(main_only|main_or_release|release_only)="([^"]
 
 
 def _declaring_pins() -> Set[str]:
-    return {p.name for p in workflow_files() if set(PINS) <= set(dispatch_inputs(load(p)))}
+    return {p.name for p in workflow_files(WORKFLOWS) if set(PINS) <= set(dispatch_inputs(load(p)))}
 
 
 def pin_problems(doc: Dict[Any, Any], *, required: bool, optional: Set[str] = frozenset()) -> List[str]:
@@ -84,7 +84,7 @@ def test_the_coordinator_dispatches_six_workflows_with_required_pins() -> None:
 def test_every_satellite_declares_the_pins_and_the_filter_keys_are_the_satellite_files() -> None:
     keys = satellite_keys()
     assert len(keys) >= 25, f"the filter files hold {len(keys)} keys; the parse found almost nothing"
-    files = {p.stem: p for p in workflow_files()}
+    files = {p.stem: p for p in workflow_files(WORKFLOWS)}
     assert not (keys - set(files)), f"filter keys with no workflow file: {sorted(keys - set(files))}"
     assert {
         n: pin_problems(load(files[k]), required=False)
@@ -268,7 +268,7 @@ def test_control_a_step_reading_the_context_before_pr_context_is_caught() -> Non
 
 def test_control_a_filter_key_without_a_file_and_a_file_without_a_key_are_both_visible() -> None:
     keys = satellite_keys()
-    files = {p.stem for p in workflow_files()}
+    files = {p.stem for p in workflow_files(WORKFLOWS)}
     assert "no-such-workflow" not in files and ("no-such-workflow" in (keys | {"no-such-workflow"}) - files)
     assert (
         files - keys

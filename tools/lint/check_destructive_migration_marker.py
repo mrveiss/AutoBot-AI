@@ -48,7 +48,7 @@ from pathlib import Path
 # module is loaded (script, pre-commit entry, importlib from the test).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _scan_helpers import enforce_reach  # noqa: E402
+from _scan_helpers import enforce_reach, project_root  # noqa: E402
 
 #: Revision at which the data-safety statement became the convention.
 FLOOR = "20260822_082"
@@ -339,7 +339,7 @@ def check(path: Path, repo_root: Path | None = None) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = project_root()
     versions = repo_root / "autobot-backend" / "migrations" / "versions"
     args = sys.argv[1:] if argv is None else argv
     if args:

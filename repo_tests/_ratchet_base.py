@@ -195,6 +195,21 @@ def added_entries(current: frozenset[str], base: Any) -> list[str]:
     return sorted(current - set(base))
 
 
+def keys_added_over_base(root: Path, rel: str, name: str, current: Any) -> list[str]:
+    """Keys of *current* that *rel*'s ``name`` table at the base lacks (#18101).
+
+    A base without the file or without the table is that ledger being introduced, so nothing counts as
+    added; a base that has the table, even empty, freezes it: every new key is an addition.
+    """
+    if base_text(root, rel) is None:
+        return []
+    try:
+        base = base_table(root, (rel,), name)
+    except BaseHasNoTable:
+        return []
+    return sorted(set(current) - set(base))
+
+
 def raised_known_entries(now: dict[str, int], base: dict[str, int]) -> dict[str, tuple[int, int]]:
     """Entries the base already had that rose, ``{key: (base value, now)}``; a key the base lacks is ignored.
 

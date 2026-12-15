@@ -6926,6 +6926,10 @@ export interface components {
             process_divergence: {
                 [key: string]: string;
             };
+            /** Release Notes */
+            release_notes?: string | null;
+            /** Release Version */
+            release_version?: string | null;
             /** Self Update Detail */
             self_update_detail?: string | null;
             /**

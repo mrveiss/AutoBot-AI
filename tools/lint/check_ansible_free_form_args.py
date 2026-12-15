@@ -76,6 +76,8 @@ def main() -> int:
     if parses("# libpq's own variables\necho hi\n") or not parses("# the libpq variables\necho 'hi'\n"):
         print("control failed: the splitter no longer behaves as this check assumes")
         return 2
+    # Stdlib-only anchor on purpose: the workflow runs this under the ansible-core venv interpreter, which is below
+    # the autobot_shared Python floor, so importing autobot_shared (via _scan_helpers) would refuse to start (#18101).
     root = Path(__file__).resolve().parents[2] / "autobot-slm-backend" / "ansible"
     examined, refused = check_tree(root)
     if examined < MIN_BLOCKS:
