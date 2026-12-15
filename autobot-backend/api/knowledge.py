@@ -1413,7 +1413,7 @@ async def upload_audio_file(
         title:         Optional display title.
         category:      Knowledge category (default "audio").
         tags:          JSON array of tag strings.
-        whisper_model: Whisper model size (default "base").
+        whisper_model: Whisper model size (default: the pinned pipeline size).
         language:      ISO-639-1 language hint (optional).
     """
     import os as _os
@@ -1442,7 +1442,7 @@ async def upload_audio_file(
 
     title = form.get("title", "") or filename
     category = form.get("category", "audio")
-    whisper_model = form.get("whisper_model", "base")
+    whisper_model = form.get("whisper_model") or ""  # blank: the connector picks the pinned size (#18477)
     language = form.get("language") or None
     tags = _parse_upload_tags(form.get("tags", "[]"))
 
