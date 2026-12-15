@@ -39,8 +39,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.time_utils import utc_timestamp
+from services import slm_vault
+from user_management.models.sso import SSOProvider
+from user_management.services import vault_client
+from user_management.services.sso_secret_names import SENSITIVE_FIELDS, SSO_SECRET_TYPE, sso_vault_name
 
 logger = logging.getLogger(__name__)
+
 
 # ---------------------------------------------------------------------------
 # Module-level constant: max secret age before a staleness warning is emitted.
@@ -130,14 +135,24 @@ async def _write_audit(
         logger.warning("SSO rotation audit write failed: %s", type(exc).__name__)
 
 
-async def _update_provider_config(session: AsyncSession, provider_id: uuid.UUID, updates: dict[str, Any]) -> None:
-    """Merge *updates* into the provider's config JSONB and flush."""
-    from user_management.models.sso import SSOProvider
+def _require_secret_field(field: str) -> None:
+    """``SSORotationError`` unless *field* is one an SSO provider keeps a secret in (never creates an orphan entry)."""
+    if field not in SENSITIVE_FIELDS:
+        raise SSORotationError(f"{field!r} is not an SSO secret field")
 
+
+async def _load_provider(session: AsyncSession, provider_id: uuid.UUID) -> Any:
+    """The provider row; ``SSORotationError`` when it does not exist."""
     row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
     provider = row.scalar_one_or_none()
     if provider is None:
         raise SSORotationError(f"SSO provider {provider_id} not found")
+    return provider
+
+
+async def _update_provider_config(session: AsyncSession, provider_id: uuid.UUID, updates: dict[str, Any]) -> None:
+    """Merge *updates* into the provider's config JSONB and flush."""
+    provider = await _load_provider(session, provider_id)
     provider.config = {**provider.config, **updates}
     await session.flush()
 
@@ -154,19 +169,34 @@ def check_staleness(provider_id: uuid.UUID, config: dict[str, Any], fields: list
         rotated_at = config.get(_rotated_at_key(field))
         stale = _is_stale(rotated_at)
         if stale:
-            logger.warning(
-                "SSO secret stale: provider=%s field=%s last_rotated=%s max_age_days=%d",
-                provider_id,
-                field,
-                rotated_at,
-                SSO_SECRET_MAX_AGE_DAYS,
-            )
+            logger.warning("SSO secret stale: provider=%s field=%s last_rotated=%s", provider_id, field, rotated_at)
         report[field] = {
             "stale": stale,
             "last_rotated_at": rotated_at,
             "max_age_days": SSO_SECRET_MAX_AGE_DAYS,
         }
     return report
+
+
+async def _backend_vault_id(session: AsyncSession, provider_id: uuid.UUID, field: str) -> uuid.UUID:
+    """The main-backend vault id a provider's field is held under; ``SSORotationError`` when it holds none."""
+    provider = await _load_provider(session, provider_id)
+    stored = provider.config.get(_vault_id_key(field))
+    copy_id = vault_client.copy_id_or_none(stored, label=f"provider={provider_id} field={field}")
+    if copy_id is None:
+        raise SSORotationError(
+            f"field {field!r} has no usable vault_id in config for provider {provider_id}: "
+            "it is not held in the main backend's vault"
+        )
+    return copy_id
+
+
+async def _slm_located(name: str) -> dict[str, Any]:
+    """Where a just-rewrapped SLM vault entry is held; the route answers with its id, as rotate_value does."""
+    entry = await slm_vault.get_entry(None, name)
+    if entry is None:  # the entry went between the rewrap and this read
+        raise SSORotationError(f"KEK rotation: vault entry {name} vanished after the rewrap")
+    return {"vault_id": str(entry.secret_id), "vault_name": name}
 
 
 async def rotate_kek(
@@ -182,37 +212,30 @@ async def rotate_kek(
     The sealed plaintext is unchanged (key-hygiene rotation only).
     Returns metadata from the vault response.
     """
-    from user_management.models.sso import SSOProvider
-    from user_management.services.vault_client import VaultClientError, vault_rewrap_kek
 
-    row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
-    provider = row.scalar_one_or_none()
-    if provider is None:
-        raise SSORotationError(f"SSO provider {provider_id} not found")
-
-    vault_id_str = provider.config.get(_vault_id_key(field))
-    if not vault_id_str:
-        raise SSORotationError(
-            f"field {field!r} has no vault_id in config for provider {provider_id}; " "run migrate_to_vault first"
-        )
-    vault_id = uuid.UUID(vault_id_str)
-
+    name = sso_vault_name(provider_id, field)
     try:
-        meta = await vault_rewrap_kek(vault_id, new_root_key_b64)
-    except VaultClientError as exc:
+        if await slm_vault.rewrap_secret(None, name, new_root_key_b64, actor=actor_id or slm_vault.SERVICE_ACTOR):
+            located = await _slm_located(name)
+            return await _finish_rewrap(session, provider_id, field, actor_id, located)
+        # Not in the SLM vault: an entry saved by an earlier version, held under an id in the main backend.
+        vault_id = await _backend_vault_id(session, provider_id, field)
+        meta = await vault_client.vault_rewrap_kek(vault_id, new_root_key_b64)
+    except (vault_client.VaultClientError, slm_vault.SlmVaultError) as exc:
         raise SSORotationError(f"KEK rotation failed for provider {provider_id} field {field}: {exc}") from exc
+    return await _finish_rewrap(session, provider_id, field, actor_id, {"vault_id": str(vault_id), **meta})
 
+
+async def _finish_rewrap(
+    session: AsyncSession, provider_id: uuid.UUID, field: str, actor_id: str | None, located: dict[str, Any]
+) -> dict[str, Any]:
+    """Timestamp and audit a completed rewrap; *located* says where the entry is held."""
     now_iso = utc_timestamp()
     await _update_provider_config(session, provider_id, {_rotated_at_key(field): now_iso})
-    await _write_audit(
-        session,
-        provider_id=provider_id,
-        action="rotate_kek",
-        actor_id=actor_id,
-        details={"field": field, "vault_id": str(vault_id), "rotated_at": now_iso},
-    )
-    logger.info("SSO KEK rotation complete: provider=%s field=%s vault_id=%s", provider_id, field, vault_id)
-    return {"vault_id": str(vault_id), "rotated_at": now_iso, "action": "rotate_kek", **meta}
+    details = {"field": field, "rotated_at": now_iso, **{k: v for k, v in located.items() if k.startswith("vault_")}}
+    await _write_audit(session, provider_id=provider_id, action="rotate_kek", actor_id=actor_id, details=details)
+    logger.info("SSO KEK rotation complete: provider=%s field=%s", provider_id, field)
+    return {"rotated_at": now_iso, "action": "rotate_kek", **located}
 
 
 async def rotate_value(
@@ -223,31 +246,26 @@ async def rotate_value(
     new_value: str,
     actor_id: str | None = None,
 ) -> dict[str, Any]:
-    """Re-seal a vault secret with a new plaintext value (operator-supplied rotation).
+    """Re-seal an SSO secret in the SLM vault with a new plaintext value (operator-supplied rotation).
 
-    Updates the vault entry and timestamps the rotation in the provider config.
-    Returns metadata from the vault response.
+    The entry is addressed by its canonical name, rotated in place and audited by the vault with the
+    actor; the rotation is timestamped in the provider config. Consumers resolve on use, so the new
+    value is served at once.
     """
-    from user_management.models.sso import SSOProvider
-    from user_management.services.vault_client import VaultClientError, vault_rotate
+    _require_secret_field(field)
+    await _load_provider(session, provider_id)
 
-    row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
-    provider = row.scalar_one_or_none()
-    if provider is None:
-        raise SSORotationError(f"SSO provider {provider_id} not found")
-
-    vault_id_str = provider.config.get(_vault_id_key(field))
-    if not vault_id_str:
-        raise SSORotationError(
-            f"field {field!r} has no vault_id in config for provider {provider_id}; " "run migrate_to_vault first"
-        )
-    vault_id = uuid.UUID(vault_id_str)
-
+    name = sso_vault_name(provider_id, field)
     try:
-        meta = await vault_rotate(vault_id, new_value)
-    except VaultClientError as exc:
+        operation = await slm_vault.set_secret(
+            None, name, new_value, secret_type=SSO_SECRET_TYPE, actor=actor_id or slm_vault.SERVICE_ACTOR
+        )
+    except slm_vault.SlmVaultError as exc:
         raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: {exc}") from exc
 
+    entry = await slm_vault.get_entry(None, name)
+    if entry is None:  # a concurrent delete landed between the write and this read
+        raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: entry vanished")
     now_iso = utc_timestamp()
     await _update_provider_config(session, provider_id, {_rotated_at_key(field): now_iso})
     await _write_audit(
@@ -255,7 +273,7 @@ async def rotate_value(
         provider_id=provider_id,
         action="rotate_value",
         actor_id=actor_id,
-        details={"field": field, "vault_id": str(vault_id), "rotated_at": now_iso},
+        details={"field": field, "vault_name": name, "rotated_at": now_iso},
     )
-    logger.info("SSO value rotation complete: provider=%s field=%s vault_id=%s", provider_id, field, vault_id)
-    return {"vault_id": str(vault_id), "rotated_at": now_iso, "action": "rotate_value", **meta}
+    logger.info("SSO value rotation complete: provider=%s field=%s", provider_id, field)
+    return {"vault_id": str(entry.secret_id), "rotated_at": now_iso, "action": "rotate_value", "operation": operation}

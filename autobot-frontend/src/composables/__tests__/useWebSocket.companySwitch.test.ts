@@ -9,6 +9,7 @@ import { effectScope, nextTick, type EffectScope } from 'vue'
 import { useWebSocket } from '../useWebSocket'
 import { useLlcCompanyStore } from '@/stores/useLlcCompanyStore'
 import { MockWebSocket } from '../../test/mocks/websocket-mock'
+import { navigateTo } from '@/test/utils/navigate'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
 let scope: EffectScope
@@ -17,6 +18,7 @@ describe('useWebSocket company switch (#21997)', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     setActivePinia(createPinia())
+    navigateTo('/llc/dashboard') // company_id rides a socket only on the Company OS surface (#23167)
     MockWebSocket.mockImplementation()
     MockWebSocket.clearInstances()
   })
@@ -26,6 +28,7 @@ describe('useWebSocket company switch (#21997)', () => {
     MockWebSocket.restoreImplementation()
     MockWebSocket.clearInstances()
     vi.useRealTimers()
+    navigateTo('/')
   })
 
   it('reconnects under the newly selected company', async () => {
