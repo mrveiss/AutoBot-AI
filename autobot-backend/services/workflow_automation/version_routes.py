@@ -10,7 +10,8 @@ under the same prefix and use the same ``get_current_user`` dependency and the s
 Versions are append-only: a restore writes a NEW version equal to the restored one.
 """
 
-from typing import Any, Dict, List
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
@@ -38,6 +39,15 @@ _DEFAULT_PAGE_SIZE = 50
 _MAX_PAGE_SIZE = 200
 
 
+@contextmanager
+def _storage_503() -> Iterator[None]:
+    """An unreachable version store is 503, never an empty list or a 404 (confirmed absence)."""
+    try:
+        yield
+    except VersionStoreUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
 def _workflow(workflow_id: str, current_user: dict):
     """The workflow, or 404/403 (owner or admin only)."""
     from .routes import get_workflow_manager  # here: routes.py includes this router
@@ -58,7 +68,8 @@ async def list_workflow_versions(
 ):
     """Versions of a workflow, newest first, without their payloads."""
     workflow = _workflow(workflow_id, current_user)
-    versions: List[Dict[str, Any]] = await WorkflowVersionStore().list_versions(workflow_id)
+    with _storage_503():
+        versions: List[Dict[str, Any]] = await WorkflowVersionStore().list_versions(workflow_id, strict=True)
     return {
         "success": True,
         "workflow_id": workflow_id,
@@ -81,7 +92,8 @@ async def diff_workflow_versions(
 ):
     """Structured diff of two versions: added, removed and modified steps, plus changed fields."""
     _workflow(workflow_id, current_user)
-    diff = await WorkflowVersionStore().diff_versions(workflow_id, from_version, to_version)
+    with _storage_503():
+        diff = await WorkflowVersionStore().diff_versions(workflow_id, from_version, to_version, strict=True)
     if diff is None:
         raise HTTPException(status_code=404, detail=_ERR_VERSION_NOT_FOUND)
     return {"success": True, "workflow_id": workflow_id, "from_version": from_version, "to_version": to_version, **diff}
@@ -106,7 +118,8 @@ async def restore_workflow_version(
     # whether or not the workflow exists, so the route does not reveal which workflow ids are real.
     require_command_permission(current_user)  # the snapshot carries shell commands, as create does
     workflow = _workflow(workflow_id, current_user)
-    snapshot = await WorkflowVersionStore().get_version(workflow_id, version)
+    with _storage_503():
+        snapshot = await WorkflowVersionStore().get_version(workflow_id, version, strict=True)
     if snapshot is None:
         raise HTTPException(status_code=404, detail=_ERR_VERSION_NOT_FOUND)
     try:

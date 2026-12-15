@@ -4837,6 +4837,7 @@
       "restored": "Restored as version {version}.",
       "restoredReloadFailed": "Restored as version {version}, but the history list could not be refreshed. Use Reload history to see the change.",
       "reloadHistory": "Reload history",
+      "loadMore": "Load more versions ({shown} of {total})",
       "restoreBlocked": "Only a workflow that has not run can be restored.",
       "stepFieldsChanged": "changed: {fields}",
       "errors": {

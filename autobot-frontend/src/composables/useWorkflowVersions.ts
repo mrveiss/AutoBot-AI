@@ -54,40 +54,50 @@ export function useWorkflowVersions() {
   const busy = ref(false)
   const errorKey = ref<string | null>(null)
 
+  // Bumped whenever the selection changes: a request that finishes after that is obsolete and
+  // must not write its rows, error or loading state over the newly selected workflow's (#20711).
+  let generation = 0
+
   async function guarded<T>(flag: { value: boolean }, label: string, run: () => Promise<T>): Promise<T | null> {
+    const mine = generation
     flag.value = true
     errorKey.value = null
     try {
       return await run()
     } catch (err) {
-      errorKey.value = versionErrorKey(err)
+      if (mine === generation) errorKey.value = versionErrorKey(err)
       logger.error(`Workflow versions: ${label} failed`, err)
       return null
     } finally {
-      flag.value = false
+      if (mine === generation) flag.value = false
     }
   }
 
+  /** Load a page of versions; `offset > 0` appends the next page to the rows already shown. */
   async function loadVersions(workflowId: string, offset = 0): Promise<boolean> {
+    const mine = generation
     const res = await guarded(loading, 'list', () =>
       apiClient.call('get', '/api/workflow-automation/workflow_versions/{workflow_id}', {
         path: { workflow_id: workflowId },
         query: { limit: VERSION_PAGE_SIZE, offset },
       }),
     )
+    if (mine !== generation) return false
     if (!res) {
       versions.value = []
       total.value = 0
       restorable.value = true
       return false
     }
-    versions.value = res.versions
+    const shown = new Set(versions.value.map((v) => v.version))
+    versions.value = offset > 0 ? [...versions.value, ...res.versions.filter((v) => !shown.has(v.version))] : res.versions
     total.value = res.total
     restorable.value = res.restorable
     return true
   }
 
   async function loadDiff(workflowId: string, fromVersion: number, toVersion: number): Promise<boolean> {
+    const mine = generation
     diff.value = null
     const res = await guarded(busy, 'diff', () =>
       apiClient.call('get', '/api/workflow-automation/workflow_versions/{workflow_id}/diff', {
@@ -95,24 +105,29 @@ export function useWorkflowVersions() {
         query: { from_version: fromVersion, to_version: toVersion },
       }),
     )
+    if (mine !== generation) return false
     diff.value = res
     return res !== null
   }
 
   /** Restore a version (admin only). Resolves the new version number, or null on failure. */
   async function restoreVersion(workflowId: string, version: number): Promise<number | null> {
+    const mine = generation
     const res = await guarded(busy, 'restore', () =>
       apiClient.call('post', '/api/workflow-automation/workflow_versions/{workflow_id}/restore/{version}', {
         path: { workflow_id: workflowId, version },
       }),
     )
-    if (res) return res.new_version
+    if (res) return res.new_version // the restore happened on the server whichever workflow is shown now
     // A coded 409 is the backend saying the workflow can no longer be restored: stop offering it.
-    if (errorKey.value === `${ERR}running` || errorKey.value === `${ERR}finished`) restorable.value = false
+    if (mine === generation && errorKey.value === `${ERR}running` || errorKey.value === `${ERR}finished`) restorable.value = false
     return null
   }
 
   function reset(): void {
+    generation += 1 // obsolete every request still in flight
+    loading.value = false
+    busy.value = false
     versions.value = []
     total.value = 0
     diff.value = null

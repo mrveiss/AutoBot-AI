@@ -25,7 +25,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from services.notification_service import NotificationConfig
-from services.workflow_versioning import WorkflowVersionStore
+from services.workflow_versioning import VersionStoreUnavailable, WorkflowVersionStore
 
 from .models import ActiveWorkflow, AutomationMode, WorkflowStep
 from .persistence import save_notification_config
@@ -63,15 +63,15 @@ class InvalidSnapshot(ValueError):
     """A stored version cannot be turned back into a workflow definition."""
 
 
-class VersionStoreUnavailable(Exception):
-    """The version history could not be written (the route answers 503)."""
-
-
 def run_state(workflow: ActiveWorkflow) -> str:
-    """``not_started``, ``running`` (started, not finished; paused counts) or ``finished``."""
-    if workflow.started_at is None:
-        return "not_started"
-    return "finished" if workflow.completed_at is not None else "running"
+    """``not_started``, ``running`` (started, not finished; paused counts) or ``finished``.
+
+    Completion wins over a missing start: a plan rejected before execution is cancelled with
+    ``completed_at`` set and ``started_at`` still None, and it is finished, not restorable.
+    """
+    if workflow.completed_at is not None:
+        return "finished"
+    return "not_started" if workflow.started_at is None else "running"
 
 
 def definition_snapshot(workflow: ActiveWorkflow) -> Dict[str, Any]:
@@ -85,15 +85,16 @@ def definition_snapshot(workflow: ActiveWorkflow) -> Dict[str, Any]:
     }
 
 
-async def record_version(workflow: ActiveWorkflow, notes: str) -> int | None:
-    """Save the workflow's current definition as its next version; the one save hook (#20711).
+async def record_version(workflow: ActiveWorkflow, notes: str, definition: Dict[str, Any] | None = None) -> int | None:
+    """Save a workflow definition as its next version; the one save hook (#20711).
 
+    *definition* is a snapshot the caller captured before an await, so a concurrent edit of the
+    same workflow cannot leak into this edit's version; omitted, the current definition is taken.
     Best effort, as at creation: a history write that fails is logged and never fails the edit.
     """
     try:
-        return await WorkflowVersionStore().save_version(
-            workflow.workflow_id, definition_snapshot(workflow), notes=notes
-        )
+        snapshot = definition if definition is not None else definition_snapshot(workflow)
+        return await WorkflowVersionStore().save_version(workflow.workflow_id, snapshot, notes=notes)
     except Exception:
         logger.warning("workflow_versioning: could not record version for %s", workflow.workflow_id, exc_info=True)
         return None
@@ -132,7 +133,8 @@ async def restore_definition(workflow: ActiveWorkflow, data: Dict[str, Any], fro
     """Apply snapshot *data* to *workflow* and record it as a new version; returns that version.
 
     Order matters: the new version is written before the live workflow changes, so a failed
-    history write leaves the workflow exactly as it was. A version written before the post-write
+    history write, or a failed durable write of the notification routing, leaves the workflow exactly
+    as it was. A version written before the post-write
     re-check fails stays in the append-only history; it is just never applied to the workflow.
     """
     state = run_state(workflow)
@@ -146,10 +148,30 @@ async def restore_definition(workflow: ActiveWorkflow, data: Dict[str, Any], fro
     )
     if new_version is None:
         raise VersionStoreUnavailable("version history is unavailable")
-    if run_state(workflow) != "not_started":  # a run started while the history write was in flight
-        raise RestoreRefused(f"workflow {workflow.workflow_id} started a run during the restore", RESTORE_RUNNING_CODE)
+    _require_unstarted(
+        workflow, "started a run during the restore"
+    )  # a run may have started while the history write was in flight
+    previous = workflow.notification_config
+    await _persist_notifications(workflow.workflow_id, candidate.notification_config)
+    if run_state(workflow) != "not_started":  # ...or while the routing was persisted: put the routing back
+        await _persist_notifications(workflow.workflow_id, previous)
+        _require_unstarted(workflow, "started a run during the restore")
     for field in ("name", "description", "automation_mode", "steps", "current_step_index", "notification_config"):
         setattr(workflow, field, getattr(candidate, field))
-    await save_notification_config(workflow.workflow_id, workflow.notification_config)
     logger.info("Restored workflow %s to version %d as version %d", workflow.workflow_id, from_version, new_version)
     return new_version
+
+
+def _require_unstarted(workflow: ActiveWorkflow, what: str) -> None:
+    """Refuse the restore (409) when *workflow* has left the not-started state."""
+    if run_state(workflow) != "not_started":
+        raise RestoreRefused(f"workflow {workflow.workflow_id} {what}", RESTORE_RUNNING_CODE)
+
+
+async def _persist_notifications(workflow_id: str, config: NotificationConfig | None) -> None:
+    """Write the routing durably; any failure is an unavailable store (503), before the live commit."""
+    try:
+        await save_notification_config(workflow_id, config, strict=True)
+    except Exception as exc:
+        logger.warning("workflow_versioning: notification routing not persisted for %s", workflow_id, exc_info=True)
+        raise VersionStoreUnavailable("notification routing could not be persisted") from exc

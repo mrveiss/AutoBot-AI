@@ -59,6 +59,17 @@
       </li>
     </ul>
 
+    <button
+      v-if="versions.length < total"
+      type="button"
+      class="px-3 py-1"
+      data-test="load-more"
+      :disabled="loading"
+      @click="loadMore"
+    >
+      {{ $t('workflow.versions.loadMore', { shown: versions.length, total }) }}
+    </button>
+
     <button v-if="versions.length" type="button" class="px-3 py-1" :disabled="picked.length !== 2 || busy" @click="compare">
       {{ $t('workflow.versions.compare') }}
     </button>
@@ -107,7 +118,7 @@ const STEP_KINDS = ['added', 'removed', 'modified'] as const
 const { t } = useI18n()
 const { confirm } = useConfirmDialog()
 const userStore = useUserStore()
-const { versions, restorable, diff, loading, busy, errorKey, loadVersions, loadDiff, restoreVersion, reset } =
+const { versions, total, restorable, diff, loading, busy, errorKey, loadVersions, loadDiff, restoreVersion, reset } =
   useWorkflowVersions()
 
 /** Restore carries shell commands, so the backend needs an administrator (409/403 stay the backstop). */
@@ -152,6 +163,10 @@ function togglePick(version: number): void {
   else picked.value = [...picked.value, version].slice(-2)
 }
 
+async function loadMore(): Promise<void> {
+  await loadVersions(workflowId.value, versions.value.length)
+}
+
 async function compare(): Promise<void> {
   const [from, to] = [...picked.value].sort((a, b) => a - b)
   await loadDiff(workflowId.value, from, to)
@@ -159,7 +174,9 @@ async function compare(): Promise<void> {
 
 // The restore itself succeeded; if only the history refresh failed, say so instead of the generic request error.
 async function announceRestore(id: string, created: number): Promise<void> {
-  if (await loadVersions(id)) {
+  const loaded = await loadVersions(id)
+  if (workflowId.value !== id) return // selection changed while reloading: leave the new panel alone
+  if (loaded) {
     statusMessage.value = t('workflow.versions.restored', { version: created })
     return
   }
@@ -186,7 +203,9 @@ async function restore(version: number): Promise<void> {
   const created = await restoreVersion(id, version)
   if (created === null) return
   emit('restored', { workflowId: id, version: created })
+  if (workflowId.value !== id) return // another workflow was selected meanwhile: its panel is not ours to refresh
   await announceRestore(id, created)
+  if (workflowId.value !== id) return
   await nextTick()
   selectEl.value?.focus() // the restored row is gone from under the button; keep focus in the panel
 }

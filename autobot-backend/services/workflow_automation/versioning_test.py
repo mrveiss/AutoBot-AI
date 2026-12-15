@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from auth_middleware import get_current_user
-from services.workflow_versioning import WorkflowVersion, WorkflowVersionStore
+from services.workflow_versioning import VersionStoreUnavailable, WorkflowVersion, WorkflowVersionStore
 
 from . import routes, version_routes, versioning
 from .models import ActiveWorkflow, AutomationMode, WorkflowStep
@@ -41,10 +41,10 @@ class _MemoryStore(WorkflowVersionStore):
         mine[number] = WorkflowVersion(workflow_id, number, data, datetime.now(timezone.utc).isoformat(), notes)
         return number
 
-    async def get_version(self, workflow_id, version):
+    async def get_version(self, workflow_id, version, *, strict=False):
         return self.records.get(workflow_id, {}).get(version)
 
-    async def list_versions(self, workflow_id):
+    async def list_versions(self, workflow_id, *, strict=False):
         found = self.records.get(workflow_id, {})
         return [
             {"workflow_id": workflow_id, "version": n, "created_at": v.created_at, "notes": v.notes}
@@ -323,3 +323,48 @@ async def test_an_old_format_snapshot_restores_with_defaults_and_diffs_without_r
     assert all(s.step_type == "command_execution" and s.step_config is None for s in workflow.steps)
     noise = {"status", "started_at", "completed_at", "risk_tier"}
     assert not any(noise & set(m["changed_fields"]) for m in diff["modified"])
+    assert diff["modified"] == []  # legacy-absent estimated_duration/step_type are defaults, not edits
+
+
+@pytest.mark.asyncio
+async def test_a_workflow_cancelled_before_it_started_is_finished_not_restorable(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    workflow.completed_at = datetime.now(timezone.utc)  # plan rejected: completed, never started
+    assert client.get("/workflow_versions/wf-1").json()["restorable"] is False
+    response = client.post("/workflow_versions/wf-1/restore/1")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "WORKFLOW_RESTORE_FINISHED"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_routing_write_is_503_and_leaves_the_workflow_unchanged(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    monkeypatch.setattr(versioning, "save_notification_config", AsyncMock(side_effect=ConnectionError("down")))
+    workflow.name = "edited"
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 503
+    assert workflow.name == "edited"
+
+
+@pytest.mark.asyncio
+async def test_a_notification_edit_records_the_definition_captured_before_its_await(monkeypatch):
+    workflow = _workflow()
+    captured = definition_snapshot(workflow)
+    workflow.name = "a later edit"
+    await record_version(workflow, "edit", captured)
+    assert _MemoryStore.records["wf-1"][1].data["name"] == "deploy"
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_history_is_503_on_the_reads_not_an_empty_list(monkeypatch):
+    client, _ = _client(monkeypatch, OWNER)
+
+    async def down(self, *args, **kwargs):
+        raise VersionStoreUnavailable("version history is unavailable")
+
+    monkeypatch.setattr(_MemoryStore, "list_versions", down)
+    monkeypatch.setattr(_MemoryStore, "get_version", down)
+    assert client.get("/workflow_versions/wf-1").status_code == 503
+    assert client.get("/workflow_versions/wf-1/diff", params={"from_version": 1, "to_version": 2}).status_code == 503
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 503

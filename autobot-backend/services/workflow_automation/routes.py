@@ -38,7 +38,7 @@ from .models import (
 from .persistence import load_notification_config, save_notification_config
 from .read_routes import router as read_router
 from .version_routes import router as version_router
-from .versioning import record_version
+from .versioning import definition_snapshot, record_version
 from .workflow_ownership import caller_id, find_workflow
 from .ws_endpoint import serve_workflow_socket
 
@@ -496,8 +496,9 @@ async def update_notification_config(
                 slack_webhook_url=request.slack_webhook_url,
                 webhook_url=request.webhook_url,
             )
+        definition = definition_snapshot(wf)  # this edit's own definition, taken before any await (#20711)
         await save_notification_config(workflow_id, wf.notification_config)
-        await record_version(wf, "notification config updated")  # #20711: every edit saves a version
+        await record_version(wf, "notification config updated", definition)  # #20711: every edit saves a version
         config_dict = None
         if wf.notification_config is not None:
             config_dict = asdict(wf.notification_config)

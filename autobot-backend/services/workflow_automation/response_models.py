@@ -156,7 +156,7 @@ START_ERRORS = _errors(401, 403, 404, 500)
 CONTROL_ERRORS = _errors(401, 403, 404, 409, 500)
 STATUS_ERRORS = _errors(401, 403, 404, 500)
 LIST_ERRORS = _errors(401, 403, 500)
-VERSION_ERRORS = _errors(401, 403, 404, 500)
+VERSION_ERRORS = _errors(401, 403, 404, 503, 500)
 VERSION_RESTORE_ERRORS = {
     **_errors(401, 403, 404, 422, 503, 500),
     409: {"model": WorkflowRestoreRefusedResponse},

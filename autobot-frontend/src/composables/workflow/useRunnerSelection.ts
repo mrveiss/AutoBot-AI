@@ -29,6 +29,8 @@ export interface RunnerSelectionDeps {
    * tells the user; this only refuses. Omitted = always agrees.
    */
   companyAgrees?: () => boolean;
+  /** Reload the workflow lists (the builder's refresh-all). */
+  reload?: () => Promise<unknown>;
 }
 
 export function useRunnerSelection(deps: RunnerSelectionDeps) {
@@ -101,5 +103,16 @@ export function useRunnerSelection(deps: RunnerSelectionDeps) {
     else deps.showToast(deps.t('workflow.builder.started'), 'success');
   }
 
-  return { selectWorkflow, handleViewWorkflow, handleStartWorkflow };
+  /**
+   * A version was restored (#20711): reload the lists, and re-read the workflow when the runner has it
+   * selected, since the lists and `currentWorkflow` are separate refs. `readStatus` keeps another
+   * workflow the user selected during the read.
+   */
+  async function handleRestored(payload: { workflowId: string }): Promise<void> {
+    const reloading = deps.reload?.();
+    if (deps.currentWorkflow.value?.workflow_id === payload.workflowId) await fetchStatus(payload.workflowId);
+    await reloading;
+  }
+
+  return { selectWorkflow, handleViewWorkflow, handleStartWorkflow, handleRestored };
 }
