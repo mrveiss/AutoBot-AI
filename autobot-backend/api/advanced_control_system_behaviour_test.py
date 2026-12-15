@@ -209,7 +209,8 @@ def test_a_failing_health_is_streamed_as_the_unhealthy_frame_without_its_cause(w
     with client.websocket_connect(f"{BASE}/ws/monitoring") as socket:
         frame = socket.receive_json()
 
-    assert frame == {"type": "system_health", "data": {"status": "unhealthy", "error": "Internal server error"}}
+    # The frame is the REST body (AdvancedControlHealthResponse): status only, every count unknown, no error text (#22957).
+    assert frame == {"type": "system_health", "data": {"status": "unhealthy"}}
 
 
 def test_a_failure_while_streaming_sends_a_fixed_error_frame_and_closes(ws, client, monkeypatch) -> None:
