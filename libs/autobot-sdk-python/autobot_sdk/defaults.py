@@ -41,10 +41,10 @@ DEFAULT_PAGE_SIZE: int = 50
 #: argument here would be dropped exactly as ``max_results`` was, which is the
 #: defect #15119 removed. The client half lands when the server half does.
 #:
-#: What ``/knowledge_base/entries`` and ``/chat/sessions`` do is unchanged and was
-#: never the whole story: the first is cursor-paginated, the second is not
-#: paginated at all, which is why the ``offset=`` both used to be called with was
-#: dropped by FastAPI (#15119).
+#: ``/knowledge_base/entries`` and ``/chat/sessions`` never took ``offset``: the
+#: first is cursor-paginated, the second pages by an opt-in ``page``/``per_page``
+#: (#22100), so the ``offset=`` both used to be called with was dropped by
+#: FastAPI (#15119).
 #:
 #: ``sdk_defaults_match_ssot_test.py`` pins this to ``QueryDefaults``;
 #: ``sdk_request_body_test.py`` pins the claim above to the route that carries it,
