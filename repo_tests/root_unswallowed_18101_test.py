@@ -272,7 +272,7 @@ REACH = declare(
     discover=_population,
     what="non-test tracked python",
     roots=_ROOTS,
-    floor=4240,  # mid-window: population 4540, window (3940, 4540); new guard, pins until it lands (#19676)
+    floor=4240,
     growth=600,
 )
 
