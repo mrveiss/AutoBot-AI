@@ -42,6 +42,7 @@ SAVE_DRAIN_BUDGET_SECONDS = env_int_clamped("SLM_PENDING_COPY_DELETE_SAVE_BUDGET
 _ERROR_MAX = 255
 #: A backend that cannot be reached or answers badly: the row is kept and the pass moves on to the next copy.
 _TRANSPORT_ERRORS = (vault_client.VaultClientError, aiohttp.ClientError, asyncio.TimeoutError, OSError)
+_save_pass: asyncio.Task | None = None  # the one in-flight pass a bounded save waits on; never a finished one
 _drain_lock = asyncio.Lock()  # one pass at a time: the post-save drain and the worker must not race on a row
 
 
@@ -114,17 +115,25 @@ async def drain_pending() -> int:
         return [await _attempt(db, row) for row in rows].count(False)
 
 
+def _live_save_pass() -> asyncio.Task:
+    """The in-flight pass a save waits on: a started, unfinished one is shared; a done or failed one is replaced."""
+    global _save_pass
+    if _save_pass is None or _save_pass.done():
+        _save_pass = fire_and_forget(drain_pending(), name="pending-backend-copy-delete-drain")
+    return _save_pass
+
+
 async def drain_pending_quietly(bounded: bool = False) -> None:
     """The post-commit step of a save: a failure here is logged, never turned into a failed save.
 
     ``bounded`` (a save) waits at most ``SAVE_DRAIN_BUDGET_SECONDS``; the pass itself keeps running to the end of
-    its current row, and rows not reached stay for the worker.
+    its current row, and rows not reached stay for the worker. Concurrent saves share one pass (a row recorded
+    after it read the table waits for the worker), so a slow backend never queues passes behind the lock.
     """
     try:
         if bounded:
             # shielded: running out of time stops the WAIT, never a delete between its audit and its row's removal
-            pass_ = fire_and_forget(drain_pending(), name="pending-backend-copy-delete-drain")
-            await asyncio.wait_for(asyncio.shield(pass_), SAVE_DRAIN_BUDGET_SECONDS)
+            await asyncio.wait_for(asyncio.shield(_live_save_pass()), SAVE_DRAIN_BUDGET_SECONDS)
         else:
             await drain_pending()
     except asyncio.TimeoutError:

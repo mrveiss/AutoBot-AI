@@ -219,3 +219,23 @@ def test_a_save_waits_only_its_budget_for_the_post_commit_pass(env, monkeypatch)
     monkeypatch.setattr(env.mod, "SAVE_DRAIN_BUDGET_SECONDS", 0.01)
 
     asyncio.run(env.mod.drain_pending_quietly(bounded=True))  # returns once the budget is spent, never raises
+
+
+def test_concurrent_bounded_saves_share_one_pass_and_a_finished_pass_is_not_reused(env, monkeypatch):
+    started = []
+
+    async def slow_pass() -> int:
+        started.append(1)
+        await asyncio.sleep(0.05)
+        return 0
+
+    monkeypatch.setattr(env.mod, "drain_pending", slow_pass)
+    monkeypatch.setattr(env.mod, "_save_pass", None)
+
+    async def run() -> None:
+        await asyncio.gather(*(env.mod.drain_pending_quietly(bounded=True) for _ in range(3)))
+        assert len(started) == 1  # three saves, one pass
+        await env.mod.drain_pending_quietly(bounded=True)
+        assert len(started) == 2  # the finished pass was replaced, not reused
+
+    asyncio.run(run())
