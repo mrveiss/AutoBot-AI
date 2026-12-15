@@ -105,7 +105,11 @@ _PURE_METHODS = {"resolve", "absolute", "joinpath", "as_posix"}
 
 
 def _pure_call(call: ast.Call) -> bool:
-    """A path wrapper that only builds a value: it does not act on the filesystem."""
+    """A path wrapper that only builds a value: it does not act on the filesystem.
+
+    The method allowance matches on the method name alone, on any receiver: it relies on the
+    tainted name being a path, which is what every ledgered bootstrap constant is.
+    """
     name = _dotted(call.func)
     return name in _PURE_WRAPPERS or name.startswith("os.path.") or name.rpartition(".")[2] in _PURE_METHODS
 
@@ -124,15 +128,24 @@ def _allowed_read(chain: list[ast.AST]) -> bool:
     return False
 
 
+def _derivation_targets(node: ast.AST) -> list[str] | None:
+    """The names an `x = ...` or `x: T = ...` binds, or None when it is not a plain-name binding."""
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+        return [node.target.id]
+    if isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
+        return [t.id for t in node.targets]
+    return None
+
+
 def _tainted(tree: ast.AST, name: str) -> set[str]:
     """*name* plus every name assigned from an expression that reads a tainted name (to a fixed point)."""
     tainted, grew = {name}, True
     while grew:  # (b): `x = f(tainted)` makes x tainted; x is then judged by the same rule
         grew = False
         for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
+            if (targets := _derivation_targets(node)) is not None:
                 reads = {n.id for n in ast.walk(node.value) if isinstance(n, ast.Name)}
-                new = {t.id for t in node.targets} - tainted
+                new = set(targets) - tainted
                 if reads & tainted and new:
                     tainted |= new
                     grew = True
@@ -141,7 +154,7 @@ def _tainted(tree: ast.AST, name: str) -> set[str]:
 
 def _pure_derivation(node: ast.AST) -> bool:
     """`x = <pure path expression>`: judged where x is read, not here. A side-effect call is not pure."""
-    if not (isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets)):
+    if _derivation_targets(node) is None:
         return False
     calls = [n for n in ast.walk(node.value) if isinstance(n, ast.Call)]
     return not _writes_path(node) and all(_pure_call(c) for c in calls)
@@ -159,9 +172,8 @@ def bootstrap_misreads(source: str, name: str) -> list[int]:
             while id(cur) in parent:
                 cur = parent[id(cur)]
                 chain.append(cur)
-            if next((c for c in chain if isinstance(c, ast.Assign)), None) is not None and _pure_derivation(
-                next(c for c in chain if isinstance(c, ast.Assign))
-            ):
+            assign = next((c for c in chain if isinstance(c, (ast.Assign, ast.AnnAssign))), None)
+            if assign is not None and _pure_derivation(assign):
                 continue
             if not _allowed_read(chain):
                 bad.append(node.lineno)
@@ -217,6 +229,8 @@ def test_the_tagged_bootstrap_constants_are_only_read_to_mutate_sys_path() -> No
         ("bad: for whose body does more", "R = 1\nfor r in (R,):\n    sys.path.insert(0, str(r))\n    use(r)\n", [2]),
         ("bad: assigned side-effect call", "R = 1\n_ = shutil.rmtree(R)\n", [2]),
         ("bad: assigned read call", "R = 1\ndata = open(R).read()\n", [2]),
+        ("bad: pure method then side effect", "R = 1\nx = R.joinpath('a').unlink()\n", [2]),
+        ("good: an annotated Path(R) derivation", "R = 1\nB: Path = Path(R)\nsys.path.insert(0, str(B))\n", []),
         ("good: a Path(R) derivation is still allowed", "R = 1\nB = Path(R)\nsys.path.insert(0, str(B))\n", []),
         ("good: runpy.run_path(<const>) is a read", "E = 1\nrunpy.run_path(str(E), run_name='__main__')\n", []),
         ("good: += and slice assignment", "R = 1\nsys.path += [str(R)]\nsys.path[:0] = [str(R)]\n", []),
