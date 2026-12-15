@@ -248,7 +248,7 @@ async def _rotation_step(step: Any, body: RotationKey, db: AsyncSession, user: d
     try:
         done = await step(db, body.new_root_key, actor=_actor_of(user))
         await db.commit()
-    except slm_vault.SlmVaultRotationNotAbortable as exc:
+    except (slm_vault.SlmVaultRotationNotAbortable, slm_vault.SlmVaultRotationNotFinishable) as exc:
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except slm_vault.SlmVaultError as exc:

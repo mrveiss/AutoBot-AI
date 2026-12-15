@@ -85,6 +85,7 @@ def test_a_worker_still_on_the_old_key_stays_refused_after_the_cutover(vault, mo
 
 def test_finish_removes_the_marker_audits_it_and_needs_the_marked_key(vault):
     new_root = _rotating(vault)
+    os.environ[ROOT_KEY_ENV] = new_root  # this process has cut over (the fixture's monkeypatch restores it)
     with pytest.raises(vault.module.SlmVaultBadRotationKey):
         _run(vault.module.finish_rotation(None, _new_root(), actor="admin-3"))
     assert vault.module.ROTATION_MARKER in vault.rows

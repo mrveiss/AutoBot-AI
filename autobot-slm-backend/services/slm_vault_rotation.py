@@ -128,13 +128,20 @@ async def finish_rotation(
     """End a completed rotation by removing its marker; ``False`` when none is marked. Audited (``rotation-finish``).
 
     The operator calls it once every worker runs with the new root key: until then a worker still on the old key
-    stays refused. Only a key matching the marker may finish it, so a stale or wrong key cannot.
+    stays refused. Refused (``SlmVaultBadRotationKey``) unless the key matches the marker, (``SlmVaultRotationKeyNot
+    Loaded``) unless THIS process runs with it, and (``SlmVaultRotationNotFinishable``, listing them) while any entry
+    is not sealed under it.
     """
     new_kek = _new_kek(new_root_key_b64)
     async with slm_vault._scoped(db) as session:
         marker = await _locked_marker(session, new_kek)
         if marker is None:
             return False
+        if _kek_fingerprint(slm_vault._kek()) != _kek_fingerprint(new_kek):
+            raise slm_vault.SlmVaultRotationKeyNotLoaded("the loaded root key is not the new one")
+        stale = sorted(row.name for row in await slm_vault._list(session) if not _already_under(row, new_kek))
+        if stale:
+            raise slm_vault.SlmVaultRotationNotFinishable(stale)
         await _drop_marker(session, marker, slm_vault.OP_ROTATION_FINISH, actor)
         return True
 
@@ -181,8 +188,9 @@ async def rewrap_secret(
     Idempotent: an entry already under the new key is left as is (nothing audited), so a retry succeeds. It opens
     only once the process runs with the new root key: rewrap every entry, then switch (#22658 is the bulk pass).
     The first rewrap marks the rotation (``ROTATION_MARKER``): ``set_secret``, ``delete_secret`` and
-    ``promote_pending`` are refused (503 at the APIs) until the cutover; ``abort_rotation`` lifts it only while no
-    entry has been rewrapped (#23198). Audited (``rewrap``).
+    ``promote_pending`` are refused (503 at the APIs) for a process on the old key until ``finish_rotation``
+    removes the marker; ``abort_rotation`` lifts it only while no entry has been rewrapped (#23198). Audited
+    (``rewrap``).
     """
     new_kek = _new_kek(new_root_key_b64)
     async with slm_vault._scoped(db) as session:

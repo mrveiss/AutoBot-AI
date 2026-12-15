@@ -25,7 +25,7 @@ Audit action: ``AuditAction.CONFIG_UPDATE`` (``config.update``), resource type `
 
 Root-key rotation (the write block between the rewrap pass and the cutover, #23198) lives in
 ``services.slm_vault_rotation``; this module keeps its marker name, its exceptions and the public
-``rewrap_secret`` / ``abort_rotation`` entry points.
+``rewrap_secret`` / ``abort_rotation`` / ``finish_rotation`` entry points.
 
 Rows are reached through ``_find`` / ``_list`` / ``_add`` / ``_remove`` only, which is the one seam a
 test replaces to run the real envelope without a database.
@@ -151,6 +151,21 @@ class SlmVaultRotationNotAbortable(SlmVaultError):
     def __init__(self, names: list[str]):
         super().__init__(f"{len(names)} entries are already sealed under the new root key: {', '.join(names)}")
         self.names = names
+
+
+class SlmVaultRotationNotFinishable(SlmVaultError):
+    """Entries are still sealed under another key, so ending the rotation would strand them (``names`` lists them)."""
+
+    def __init__(self, names: list[str]):
+        super().__init__(f"{len(names)} entries are not sealed under the new root key: {', '.join(names)}")
+        self.names = names
+
+
+class SlmVaultRotationKeyNotLoaded(SlmVaultError):
+    """This process does not run with the new root key, so it cannot vouch that the cutover happened."""
+
+    http_status = status.HTTP_409_CONFLICT
+    detail = "This process is not running with the new root key; restart it with that key before finishing"
 
 
 def refusal_http(exc: SlmVaultError) -> HTTPException:

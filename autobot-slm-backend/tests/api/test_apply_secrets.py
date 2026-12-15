@@ -545,8 +545,9 @@ def test_the_abort_route_is_a_404_when_no_rotation_is_marked_and_a_422_for_a_mal
     assert none.value.status_code == 404 and malformed.value.status_code == 422
 
 
-def test_the_finish_route_removes_the_marker_audits_it_and_commits(vault_routes):
+def test_the_finish_route_removes_the_marker_audits_it_and_commits(vault_routes, monkeypatch):
     new_root = _new_root()
+    monkeypatch.setenv(_slm_double.ROOT_KEY_ENV, new_root)  # this process has cut over
     _run(_mark_rotation(vault_routes, new_root))
     db = FakeAsyncSession()
     db.commit = AsyncMock()
