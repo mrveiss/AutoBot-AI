@@ -329,7 +329,7 @@ class BaseAgent(ABC):
                 except Exception as analytics_err:
                     logger.debug("Analytics failure record failed: %s", analytics_err)
 
-            logger.error("Agent %s error: %s", self.agent_type, e)
+            logger.exception("Agent %s error: %s", self.agent_type, e)
             return StandardizedAgentResponse(
                 request_id=request.request_id,
                 agent_type=self.agent_type,
