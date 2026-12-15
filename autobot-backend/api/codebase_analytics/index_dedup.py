@@ -27,6 +27,8 @@ from autobot_shared.env_registry_analytics import (
     INDEX_CLAIM_TTL_DEFAULT_S,
     INDEX_CONTENDED_RETRY_DEFAULT_S,
     INDEX_ENQUEUE_MARK_TTL_DEFAULT_S,
+    INDEX_LAST_OWNER_TTL_DEFAULT_S,
+    INDEX_LAST_OWNER_TTL_MIN_S,
 )
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
@@ -52,6 +54,12 @@ INDEX_CLAIM_TTL_S = env_int_clamped("AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S", INDEX_
 INDEX_ENQUEUE_MARK_TTL_S = env_int_clamped(
     "AUTOBOT_CODEBASE_INDEX_ENQUEUE_MARK_TTL_S", INDEX_ENQUEUE_MARK_TTL_DEFAULT_S, 1
 )
+# The last-owner mark must outlive any lapse window of the claim: far above the claim TTL, never below its floor.
+INDEX_LAST_OWNER_TTL_S = env_int_clamped(
+    "AUTOBOT_CODEBASE_INDEX_LAST_OWNER_TTL_S",
+    INDEX_LAST_OWNER_TTL_DEFAULT_S,
+    max(INDEX_LAST_OWNER_TTL_MIN_S, INDEX_CLAIM_TTL_S * 10),
+)
 INDEX_CONTENDED_RETRY_S = _contended_retry_s()
 # Answer for a claim that lost a contended SET with no holder to name (the winner is mid-start).
 CONTENDED = "contended"
@@ -67,8 +75,9 @@ KEEPALIVE_INTERVAL_S = _keepalive_interval(INDEX_CLAIM_TTL_S)
 _RUN_PREFIX = "codebase:index_run:"
 _QUEUED_PREFIX = "codebase:index_queued:"
 _BEAT_PREFIX = "codebase:index_beat:"  # a job's sign of life; its task state is the child's, never the supervisor's
-# The task that claimed a source last, never expired: it tells a lapsed claim nobody took (the run may renew it)
-# from one a later run claimed and finished with (that run is superseded and writes nothing more).
+# The task that claimed a source last, expiring only after INDEX_LAST_OWNER_TTL_S (days, so it outlives any lapse
+# window): it tells a lapsed claim nobody took (the run may renew it) from one a later run claimed and finished
+# with (that run is superseded and writes nothing more).
 _LAST_PREFIX = "codebase:index_last:"
 
 _running: dict[str, str] = {}  # source key -> task_id
@@ -77,16 +86,20 @@ _keepalives: dict[str, asyncio.Task] = {}
 
 # Delete only when the value is still ours: a late release must not free a newer claim.
 _RELEASE_IF_OWNER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0"
-# KEYS = claim, last owner; ARGV = task id, TTL. 1 = renewed, 2 = lapsed and taken again (nobody claimed it
-# since), 0 = another task holds it or held it since: this run is superseded and is never revived.
+# KEYS = claim, last owner; ARGV = task id, claim TTL, last-owner TTL. 1 = renewed, 2 = lapsed and taken again
+# (nobody claimed it since), 0 = another task holds it or held it since: this run is superseded and is never revived.
 _REFRESH_OR_REVIVE = """
 local holder = redis.call('get', KEYS[1])
-if holder == ARGV[1] then redis.call('expire', KEYS[1], ARGV[2]) return 1 end
+if holder == ARGV[1] then
+  redis.call('expire', KEYS[1], ARGV[2])
+  redis.call('set', KEYS[2], ARGV[1], 'EX', ARGV[3])
+  return 1
+end
 if holder then return 0 end
 local last = redis.call('get', KEYS[2])
 if last and last ~= ARGV[1] then return 0 end
 redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
-redis.call('set', KEYS[2], ARGV[1])
+redis.call('set', KEYS[2], ARGV[1], 'EX', ARGV[3])
 return 2
 """
 # The write boundary's check as a script prefix (KEYS = claim, last owner; ARGV[1] = task id): a body appended to
@@ -225,12 +238,30 @@ async def _try_set(key: str, task_id: str) -> bool | None:
         return None
     try:
         won = bool(await redis.set(f"{_RUN_PREFIX}{key}", task_id, nx=True, ex=INDEX_CLAIM_TTL_S))
-        if won:  # a crash between the two writes only leaves the previous owner's mark, never a wrong owner
-            await redis.set(f"{_LAST_PREFIX}{key}", task_id)
-        return won
     except Exception as exc:
         _warn_per_process(key, exc)
         return None
+    if won:
+        await _write_last_owner(redis, key, task_id)
+    return won
+
+
+async def _write_last_owner(redis, key: str, task_id: str) -> None:
+    """Name the claiming task as the source's last owner; the claim is already held, so a failure only warns.
+
+    A crash between the two writes only leaves the previous owner's mark, never a wrong owner.
+    """
+    try:
+        await redis.set(f"{_LAST_PREFIX}{key}", task_id, ex=INDEX_LAST_OWNER_TTL_S)
+    except Exception as exc:
+        logger.warning(
+            "Index claim on %s won by task %s, but its last-owner mark %s%s was not written: %s",
+            key,
+            task_id,
+            _LAST_PREFIX,
+            key,
+            exc,
+        )
 
 
 async def claim_run(key: str, task_id: str) -> str | None:
@@ -264,7 +295,9 @@ async def refresh_run(key: str, task_id: str) -> bool:
     if redis is None:
         return True
     try:
-        state = await redis.eval(_REFRESH_OR_REVIVE, 2, *owner_keys(key), task_id, INDEX_CLAIM_TTL_S)
+        state = await redis.eval(
+            _REFRESH_OR_REVIVE, 2, *owner_keys(key), task_id, INDEX_CLAIM_TTL_S, INDEX_LAST_OWNER_TTL_S
+        )
         if state:
             await _stamp_beat(redis, task_id)  # the beat follows the renewal: a lost claim never looks alive
             if state == 2:

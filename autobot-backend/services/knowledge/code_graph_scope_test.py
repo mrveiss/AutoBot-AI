@@ -118,3 +118,21 @@ async def test_the_graph_lease_raises_only_when_another_task_holds_the_claim() -
     with patch("api.codebase_analytics.index_dedup.holds_run", AsyncMock(return_value=False)):
         with pytest.raises(WriteFenced):
             await lease()
+
+
+@pytest.mark.asyncio
+async def test_the_completion_message_keeps_the_shape_the_frontend_reads_its_partial_state_from() -> None:
+    """Contract with autobot-frontend useCodeGraphRebuild.ts (FAILED_FILES) and CodeGraphRebuild.test.ts:
+    the message ends ``(N skipped, M failed)``; a change here must change that parser and its fixture."""
+    import re
+    from unittest.mock import AsyncMock, patch
+
+    from api.knowledge_code_indexing import _report_success
+
+    result = MagicMock(success=9, skipped=2, failed=3, unsupported_extensions={})
+    complete = AsyncMock()
+    with patch("services.knowledge.task_status_manager.TaskStatusManager.complete_task", complete):
+        await _report_success("t1", "/x", result, 1.0)
+    message = complete.await_args.kwargs["message"]
+    assert message == "Successfully indexed 9 code nodes (2 skipped, 3 failed)"
+    assert re.search(r"\((?:\d+ skipped, )?([1-9]\d*) failed\)", message)  # the frontend's FAILED_FILES, verbatim

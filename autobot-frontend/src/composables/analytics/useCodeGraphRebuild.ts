@@ -42,7 +42,11 @@ export interface UseCodeGraphRebuildOptions {
   withSourceId: (url: string) => string
 }
 
-/** The backend reports `Successfully indexed N code nodes (S skipped, F failed)`; F > 0 is a partial build. */
+/**
+ * The backend reports `Successfully indexed N code nodes (S skipped, F failed)`; F > 0 is a partial build.
+ * That message format (`_report_success`, autobot-backend/api/knowledge_code_indexing.py) is the contract:
+ * code_graph_scope_test.py pins it on the backend and CodeGraphRebuild.test.ts uses it as the fixture.
+ */
 const FAILED_FILES = /\((?:\d+ skipped, )?([1-9]\d*) failed\)/
 
 const isTerminal = (s: IndexTaskStatus): boolean => s.status === 'completed' || s.status === 'failed'

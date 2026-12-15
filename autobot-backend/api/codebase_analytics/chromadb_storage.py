@@ -405,6 +405,11 @@ async def _initialize_chromadb_collection(
 
     await _clear_redis_codebase_cache(task_id, source_id=source_id)
 
+    return await _open_collection(task_id, update_progress, source_id)
+
+
+async def _open_collection(task_id: str, update_progress, source_id: str | None):
+    """Keep the existing collection (incremental mode, #1220) or drop and recreate it (#1710 scoped)."""
     if INCREMENTAL_INDEXING_ENABLED:
         # Keep existing collection — upsert will update changed files
         await update_progress(
@@ -1013,19 +1018,15 @@ async def _process_batches_parallel(
 
     for group_start in range(0, len(batch_indices), parallel_count):
         group_end = min(group_start + parallel_count, len(batch_indices))
-        parallel_tasks = []
-
-        for idx in range(group_start, group_end):
-            i = batch_indices[idx]
-            batch_num = idx + 1
-            task = _store_single_batch(
+        parallel_tasks = [
+            _store_single_batch(
                 code_collection,
                 batch_ids,
                 batch_documents,
                 batch_metadatas,
-                i,
+                batch_indices[idx],
                 batch_size,
-                batch_num,
+                idx + 1,
                 total_batches,
                 total_items,
                 task_id,
@@ -1035,19 +1036,26 @@ async def _process_batches_parallel(
                 indexing_tasks,
                 batch_embeddings=batch_embeddings,
             )
-            parallel_tasks.append(task)
+            for idx in range(group_start, group_end)
+        ]
 
         results = await asyncio.gather(*parallel_tasks, return_exceptions=True)
-
-        for result in results:
-            if isinstance(result, IndexLeaseLost):
-                raise result
-            if isinstance(result, Exception):
-                logger.error("[Task %s] Batch storage error: %s", task_id, result)
-            else:
-                items_stored += result
+        items_stored += _count_stored_batches(results, task_id)
 
     return items_stored
+
+
+def _count_stored_batches(results: list, task_id: str) -> int:
+    """Sum the items one group of batches stored; a lost claim is raised, any other batch error is logged."""
+    stored = 0
+    for result in results:
+        if isinstance(result, IndexLeaseLost):
+            raise result
+        if isinstance(result, Exception):
+            logger.error("[Task %s] Batch storage error: %s", task_id, result)
+        else:
+            stored += result
+    return stored
 
 
 async def _process_batches_sequential(
@@ -1249,6 +1257,14 @@ async def _store_batches_to_chromadb(
     return items_stored
 
 
+def _group_hardcodes_by_type(hardcodes: List[Dict]) -> Dict[str, List[Dict]]:
+    """Group hardcodes by their type (``unknown`` when a record names none)."""
+    grouped: Dict[str, List[Dict]] = {}
+    for hardcode in hardcodes:
+        grouped.setdefault(hardcode.get("type", "unknown"), []).append(hardcode)
+    return grouped
+
+
 async def _store_hardcodes_to_redis(
     hardcodes: List[Dict],
     task_id: str,
@@ -1279,13 +1295,7 @@ async def _store_hardcodes_to_redis(
         logger.warning("[Task %s] Redis unavailable, skipping hardcodes storage", task_id)
         return 0
 
-    # Group hardcodes by type
-    grouped: Dict[str, List[Dict]] = {}
-    for hardcode in hardcodes:
-        htype = hardcode.get("type", "unknown")
-        if htype not in grouped:
-            grouped[htype] = []
-        grouped[htype].append(hardcode)
+    grouped = _group_hardcodes_by_type(hardcodes)
 
     # Store each type group to Redis (#1710: source-scoped keys)
     stored_count = 0
@@ -1301,12 +1311,7 @@ async def _store_hardcodes_to_redis(
         except Exception as e:
             logger.error("[Task %s] Failed to store hardcodes type '%s': %s", task_id, htype, e)
 
-    logger.info(
-        "[Task %s] Stored %s hardcodes to Redis (%s types)",
-        task_id,
-        stored_count,
-        len(grouped),
-    )
+    logger.info("[Task %s] Stored %s hardcodes to Redis (%s types)", task_id, stored_count, len(grouped))
     return stored_count
 
 

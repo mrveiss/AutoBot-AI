@@ -132,6 +132,22 @@ def _count_by_extension(paths: "list[Path]") -> dict[str, int]:
     return counts
 
 
+def _log_provenance(provenance: "GraphProvenance") -> None:
+    """Log the graph totals and the run's own outcome beside them (#13508)."""
+    logger.info(
+        "code_indexer: graph provenance commit=%s coverage=%d/%d nodes=%d edges=%d "
+        "resolved=%d run(stored=%d failed=%d)",
+        provenance.indexed_at_commit[:12] or "unknown",
+        provenance.files_with_extractor,
+        provenance.files_total,
+        provenance.nodes,
+        provenance.edges,
+        provenance.resolved_edges,
+        provenance.last_run_nodes_stored,
+        provenance.last_run_failures,
+    )
+
+
 def _make_node_id(name: str, module_path: str, parent_class: str | None = None) -> str:
     """Node id via the canonical autobot_shared.code_graph scheme (#13470).
 
@@ -732,18 +748,7 @@ class CodeIndexer:
         except Exception as exc:
             logger.warning("code_indexer: could not write graph provenance: %s (#13508)", exc)
             return
-        logger.info(
-            "code_indexer: graph provenance commit=%s coverage=%d/%d nodes=%d edges=%d "
-            "resolved=%d run(stored=%d failed=%d)",
-            provenance.indexed_at_commit[:12] or "unknown",
-            provenance.files_with_extractor,
-            provenance.files_total,
-            provenance.nodes,
-            provenance.edges,
-            provenance.resolved_edges,
-            provenance.last_run_nodes_stored,
-            provenance.last_run_failures,
-        )
+        _log_provenance(provenance)
 
     async def _build_provenance(self, root_dir: str, aggregate: CodeIndexResult) -> "GraphProvenance | None":
         """Assemble the record, counting the graph rather than the run (#13508).

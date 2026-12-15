@@ -20,6 +20,7 @@ finding to ChromaDB with ``type="problem"`` so they surface in
 """
 
 import asyncio
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List  # noqa: F401  (List used in pub API)
@@ -55,6 +56,12 @@ def _antipattern_to_problem(ap: Any, file_category: str = "code") -> Dict[str, A
     )
 
 
+def _unique_start_idx() -> int:
+    """The starting index the batch helper expects: a timestamp-derived offset, so doc_ids never collide with
+    the per-file problem IDs (the dashboard just needs unique doc_ids)."""
+    return int(time.time() * 1000) & 0x7FFFFFFF
+
+
 async def _persist_to_chromadb(
     problems: List[Dict[str, Any]],
     source_id: str | None,
@@ -78,19 +85,10 @@ async def _persist_to_chromadb(
             logger.warning("[#6747] Cross-file findings ready but ChromaDB unavailable; skipping persistence")
             return 0
 
-        # The batch helper expects a starting index; we use a high offset to
-        # avoid colliding with per-file problem IDs.  A timestamp-derived
-        # base would also work; the dashboard just needs unique doc_ids.
-        import time as _time
-
-        start_idx = int(_time.time() * 1000) & 0x7FFFFFFF
-        # #18055: forward the callback so this write ticks the watchdog too.
-        # It runs in the finalize phase, which has no other progress signal --
-        # an unreported write here is the same silent window that killed every
-        # run before the per-file path was chunked.
-        # The count comes from the writer, not from len(problems): a chunk
-        # that fails is skipped, so reporting the offered count would log
-        # more persisted than exists.
+        start_idx = _unique_start_idx()
+        # #18055: forward the callback so this write ticks the watchdog too (finalize has no other progress
+        # signal). The count comes from the writer, not len(problems): a failed chunk is skipped, so the
+        # offered count would log more persisted than exists.
         return await _store_problems_batch_to_chromadb(
             collection,
             problems,

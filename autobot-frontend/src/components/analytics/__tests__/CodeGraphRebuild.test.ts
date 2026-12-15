@@ -47,6 +47,14 @@ function answer(statuses: Array<Record<string, unknown>>) {
   })
 }
 
+/**
+ * The message `_report_success` (autobot-backend/api/knowledge_code_indexing.py) writes. `useCodeGraphRebuild`
+ * reads the partial state from its `(S skipped, F failed)` tail, so that backend format is the contract and
+ * autobot-backend/services/knowledge/code_graph_scope_test.py pins the same literal.
+ */
+const reportedMessage = (success: number, skipped: number, failed: number) =>
+  `Successfully indexed ${success} code nodes (${skipped} skipped, ${failed} failed)`
+
 const click = async (wrapper: ReturnType<typeof mountAction>) => {
   await wrapper.find('button').trigger('click')
   await flushPromises()
@@ -125,7 +133,7 @@ describe('CodeGraphRebuild', () => {
   it('a not_found followed by a valid task still recovers to done', async () => {
     answer([
       { task_id: 'task-1', status: 'not_found' },
-      { task_id: 'task-1', status: 'completed', message: 'Successfully indexed 9 code nodes (0 skipped, 0 failed)' },
+      { task_id: 'task-1', status: 'completed', message: reportedMessage(9, 0, 0) },
     ])
     const wrapper = mountAction()
     await click(wrapper)
@@ -137,7 +145,7 @@ describe('CodeGraphRebuild', () => {
   })
 
   it('a completed build with failed files keeps its message as a warning, distinct from done', async () => {
-    const message = 'Successfully indexed 9 code nodes (2 skipped, 3 failed)'
+    const message = reportedMessage(9, 2, 3)
     answer([{ task_id: 'task-1', status: 'completed', message }])
     const wrapper = mountAction()
     await click(wrapper)

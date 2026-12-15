@@ -20,6 +20,14 @@ import asyncio
 from contextvars import ContextVar
 
 from api.codebase_analytics.index_dedup import OWNER_GUARD_LUA, holds_run, owner_keys, source_key
+from autobot_shared.env_registry_analytics import CODEBASE_CACHE_DELETE_CHUNK_DEFAULT, CODEBASE_CACHE_DELETE_CHUNK_MAX
+from autobot_shared.env_utils import env_int_clamped
+
+# Keys one guarded DEL script unpacks: Redis's Lua refuses to unpack about 8000 values, so a source with many cache
+# keys is deleted in chunks, each atomic with the claim check.
+CACHE_DELETE_CHUNK = env_int_clamped(
+    "AUTOBOT_CODEBASE_CACHE_DELETE_CHUNK", CODEBASE_CACHE_DELETE_CHUNK_DEFAULT, 1, CODEBASE_CACHE_DELETE_CHUNK_MAX
+)
 
 
 class IndexLeaseLost(Exception):
@@ -76,10 +84,16 @@ async def fenced_eval(redis_client, body: str, keys: list[str], args: list | Non
 
 
 async def fenced_delete(redis_client, names: list[str]) -> int:
-    """DEL ``names`` only while this run owns its claim, atomically with the check (``IndexLeaseLost`` otherwise)."""
-    return await fenced_eval(
-        redis_client, "local n = 0 for i = 1, #K do n = n + redis.call('del', K[i]) end return n", names
-    )
+    """DEL ``names`` only while this run owns its claim, atomically with the check (``IndexLeaseLost`` otherwise).
+
+    The keys go in chunks of ``CACHE_DELETE_CHUNK``: each chunk is one guarded script, and a claim lost between
+    chunks raises before the next one, so the remaining keys are left to the new owner.
+    """
+    body = "local n = 0 for i = 1, #K do n = n + redis.call('del', K[i]) end return n"
+    deleted = 0
+    for start in range(0, len(names), CACHE_DELETE_CHUNK):
+        deleted += await fenced_eval(redis_client, body, names[start : start + CACHE_DELETE_CHUNK])
+    return deleted
 
 
 async def fenced_set(redis_client, name: str, value: str, *, sync_client: bool = False):

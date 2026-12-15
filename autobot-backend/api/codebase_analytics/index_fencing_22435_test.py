@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
-from api.codebase_analytics import chromadb_storage, file_analyzer, index_dedup, problem_storage, scanner
+from api.codebase_analytics import chromadb_storage, file_analyzer, index_dedup, index_fence, problem_storage, scanner
 from api.codebase_analytics.endpoints import indexing
 from api.codebase_analytics.index_fence import IndexLeaseLost, bind_run, ensure_lease, fenced_delete, fenced_set
 from api.codebase_analytics.index_graph_claim_22435_test import _real_redis
@@ -251,6 +251,19 @@ async def test_the_cache_clear_is_one_guarded_delete_and_a_lost_claim_is_raised_
     redis.eval.return_value = None  # the takeover lands after the scan, before the DEL
     with pytest.raises(IndexLeaseLost):
         await _in(fenced, chromadb_storage._clear_redis_codebase_cache, "mine", source_id="src-1")
+
+
+async def test_a_delete_larger_than_one_chunk_goes_in_chunks_and_a_lost_claim_stops_the_rest(fenced, monkeypatch):
+    monkeypatch.setattr(index_fence, "CACHE_DELETE_CHUNK", 2)
+    names = [f"codebase:src-1:{i}" for i in range(5)]
+    redis = MagicMock(eval=AsyncMock(side_effect=[2, 2, 1]))
+    assert await _in(fenced, fenced_delete, redis, names) == 5  # control: every chunk ran, the counts add up
+    keys_per_script = [call.args[1] - 2 for call in redis.eval.await_args_list]  # minus the claim's two keys
+    assert keys_per_script == [2, 2, 1]
+    redis = MagicMock(eval=AsyncMock(side_effect=[2, None, 2]))  # the takeover lands after the first chunk
+    with pytest.raises(IndexLeaseLost):
+        await _in(fenced, fenced_delete, redis, names)
+    assert redis.eval.await_count == 2  # the third chunk was never sent
 
 
 async def test_each_hardcode_group_is_written_under_the_claim(fenced, monkeypatch):

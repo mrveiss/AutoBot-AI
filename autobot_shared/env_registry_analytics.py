@@ -374,3 +374,47 @@ register_env_var(
         range=(0.0, 5.0),
     )
 )
+
+# The last-owner mark must outlive any lapse window of a claim (a stalled worker can come back long after its
+# claim expired and must still be told apart from a later run), so it is days, not the claim's minutes.
+INDEX_LAST_OWNER_TTL_DEFAULT_S = 7 * 24 * 3600
+INDEX_LAST_OWNER_TTL_MIN_S = 3600
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_LAST_OWNER_TTL_S",
+        type=int,
+        default=INDEX_LAST_OWNER_TTL_DEFAULT_S,
+        description=(
+            "Seconds the per-source last-owner mark of a codebase index job lives in Redis. The mark names the "
+            "task that claimed a source last, so a run whose claim lapsed with nobody taking it (it may renew) "
+            "is told apart from one a later run claimed and finished with (it is superseded). It must outlive "
+            "any lapse window of the claim, so it is far above AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S: minimum "
+            "3600 and at least ten times the claim TTL (a smaller value is raised to that). Refreshed on every "
+            "claim and every renewal. Read by api/codebase_analytics/index_dedup.py (#22435)."
+        ),
+        component="analytics",
+        range=(INDEX_LAST_OWNER_TTL_MIN_S, None),
+    )
+)
+
+# Redis's Lua refuses to unpack more than about 8000 values, and the guarded delete unpacks its keys.
+CODEBASE_CACHE_DELETE_CHUNK_DEFAULT = 500
+CODEBASE_CACHE_DELETE_CHUNK_MAX = 5000
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_CACHE_DELETE_CHUNK",
+        type=int,
+        default=CODEBASE_CACHE_DELETE_CHUNK_DEFAULT,
+        description=(
+            "How many codebase cache keys one guarded delete removes per script. Each chunk is atomic with the "
+            "claim check; a source with more keys is cleared in several chunks, and a lost claim stops the "
+            "remaining ones. Effective range 1 to 5000 (a value outside it is clamped): Redis's Lua cannot "
+            "unpack about 8000 values, so a larger chunk would error. Read by "
+            "api/codebase_analytics/index_fence.py (#22435)."
+        ),
+        component="analytics",
+        range=(1, CODEBASE_CACHE_DELETE_CHUNK_MAX),
+    )
+)
