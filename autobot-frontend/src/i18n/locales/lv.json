@@ -602,7 +602,8 @@
       "sendFailed": "Neizdevās nosūtīt ziņojumu: {error}",
       "sendFailedAfterRetries": "Neizdevās nosūtīt ziņojumu pēc {attempts} mēģinājumiem: {error}. Lūdzu, pārbaudiet savienojumu un mēģiniet vēlreiz.",
       "invalidFormatDetail": "Nederīgs ziņojuma formāts: {error}. Lūdzu, pārbaudiet ievadi un mēģiniet vēlreiz.",
-      "networkFailedRetry": "Neizdevās tīkla savienojums. Lūdzu, pārbaudiet interneta savienojumu un mēģiniet vēlreiz."
+      "networkFailedRetry": "Neizdevās tīkla savienojums. Lūdzu, pārbaudiet interneta savienojumu un mēģiniet vēlreiz.",
+      "otherCompany": "Šī tērzēšana pieder citam uzņēmumam un ir aizvērta. Pārslēdzieties uz šo uzņēmumu, lai to atvērtu."
     },
     "tabs": {
       "chat": "Tērzēšana",
@@ -3759,6 +3760,9 @@
     }
   },
   "llc": {
+    "ceoChat": {
+      "sessionTitle": "Izpilddirektora čats · {company}"
+    },
     "cost": {
       "noDatedEvents": "Izdevumi tiek uzskaitīti kā kopsummas katram aģentam, nevis kā datēti notikumi, tāpēc dienas vēstures vēl nav.",
       "stepRollup": "Kartētās darbības izmaksas",
@@ -4155,6 +4159,30 @@
         "by_hand": "Ar roku"
       },
       "gate": {
+        "blockers": {
+          "g1_handoffs_mismatch": "Nodošanas nesakrīt: tām jābūt precīzi starpjoslu savienojumiem",
+          "g2_step_no_metric": "Solim „{step_key}” nav rādītāja",
+          "g2_no_one_number": "Īpašnieks nav izvēlējies vienu skaitli ar sākotnējo vērtību",
+          "g3_no_one_number": "Nav viena skaitļa, tāpēc nav izvēlēta soļa, ko sadalīt",
+          "g3_no_current_sub_step": "Solim „{step_key}” nav pašreizējā apakšsoļa",
+          "g3_no_proposed_sub_step": "Solim „{step_key}” nav ieteiktā apakšsoļa",
+          "g3_replaces_not_current": "Apakšsolis „{sub_step}” aizstāj „{replaced}”, kas nav pašreizējais",
+          "g4_no_one_number": "Nav viena skaitļa, tāpēc nav izvēlēta soļa, ko iezīmēt",
+          "g4_sub_step_no_label": "Ieteiktajam apakšsolim „{sub_step}” nav iezīmes",
+          "g4_edge_case_no_handling": "Robežgadījumam „{edge_case}” nav apstrādes",
+          "g5_by_hand_not_acknowledged": "Īpašnieks nav apstiprinājis apakšsoļus „Ar roku”",
+          "g5_ai_sub_step_no_policy": "MI apakšsoli „{sub_step}” neaptver neviena workflow_gate apstiprināšanas politika",
+          "g6_no_preview": "Konversijas priekšskatījuma vēl nav: pieprasiet to",
+          "g6_preview_stale": "Priekšskatījums ir novecojis: pieprasiet jaunu",
+          "g6_preview_mismatch": "Apstiprinātais priekšskatījums vairs neatbilst šim uzņēmumam: pieprasiet un apstipriniet jaunu",
+          "g6_not_a_process_node": "{label} apakšsolis „{sub_step}” nav procesa mezgls",
+          "g6_by_hand_unplaced": "Apakšsolis „Ar roku” „{sub_step}” nav ne personas turēts mezgls, ne dokumentēts",
+          "g6_by_hand_agent_executed": "Apakšsoli „Ar roku” „{sub_step}” nedrīkst izpildīt aģents",
+          "g6_handoff_no_treatment": "Nodošanai „{handoff}” nav apstrādes",
+          "g6_edge_case_no_treatment": "Robežgadījumam „{edge_case}” nav apstrādes",
+          "g7_not_approved": "Īpašnieks vai administrators nav apstiprinājis šo priekšskatījumu",
+          "converted_not_committed": "Konversija nav iesniegta"
+        },
         "missing": "Vēl trūkst",
         "title": "Gatavs izveidei?",
         "unknown": "Cita pārbaude",
@@ -4448,6 +4476,8 @@
   "chat.modelPicker.label": "Modelis",
   "chat.modelPicker.auto": "Automātiski (noklusējuma modelis)",
   "chat.modelPicker.title": "Izvēlieties modeli un pakalpojumu sniedzēju šai sarunai",
+  "chat.modelPicker.unavailable": "nav pieejams",
+  "chat.modelPicker.error": "Modeļu saraksts nav pieejams",
   "budgetPolicies": {
     "title": "Budžeta politikas",
     "subtitle": "Pārvaldiet tēriņu sliekšņus un automātiskās pauzes noteikumus aģentiem",

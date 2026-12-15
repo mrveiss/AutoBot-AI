@@ -160,7 +160,9 @@ _ADDED_18294 = {
     "compose", "delegate",
     "multi_edit", "apply_patch",
 }  # fmt: skip
-_EXPECTED_SENSITIVE = _ORIG_SENSITIVE | _ADDED_18294
+#: #21920: the desktop actuation tools (api/vnc_mcp.py), mutating tools the approval plane did not name.
+_ADDED_21920 = {"desktop_mouse_click", "desktop_keyboard_type", "desktop_special_key"}
+_EXPECTED_SENSITIVE = _ORIG_SENSITIVE | _ADDED_18294 | _ADDED_21920
 
 _ORIG_APPROVAL = {
     "pushing commits": {"git_push", "git_commit", "git_merge", "git_rebase", "git_force_push"},

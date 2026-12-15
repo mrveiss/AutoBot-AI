@@ -19,6 +19,7 @@ from typing import Any, Dict, List
 import yaml
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import backend_templates_dir
 
 logger = get_logger(__name__)
 
@@ -26,7 +27,7 @@ logger = get_logger(__name__)
 _PROJECT_ROOT = Path(__file__).parent.parent.parent
 
 # Template directories
-TEMPLATES_DIR = _PROJECT_ROOT / "templates"
+TEMPLATES_DIR = backend_templates_dir(fallback_root=_PROJECT_ROOT)  # #18290: autobot-backend/resources/templates
 DATA_DIR = _PROJECT_ROOT / "data"
 
 

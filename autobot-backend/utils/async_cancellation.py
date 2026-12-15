@@ -8,6 +8,7 @@ Provides proper cancellation patterns without arbitrary time limits
 """
 
 import asyncio
+import inspect
 import time
 from dataclasses import dataclass
 from enum import Enum
@@ -253,7 +254,7 @@ async def execute_with_cancellation(operation: Callable, operation_id: str, *arg
 
     try:
         # Execute operation with cancellation checking
-        if asyncio.iscoroutinefunction(operation):
+        if inspect.iscoroutinefunction(operation):
             result = await _execute_async_with_cancellation(operation, token, *args, **kwargs)
         else:
             result = await _execute_sync_with_cancellation(operation, token, *args, **kwargs)

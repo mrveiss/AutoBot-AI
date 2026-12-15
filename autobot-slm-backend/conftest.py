@@ -44,9 +44,13 @@ ModuleStub = _ms_mod.ModuleStub
 # ---------------------------------------------------------------------------
 _SLM_ROOT = Path(__file__).resolve().parent
 
-#: name -> the object THIS file put in ``sys.modules``; see the lifetime
-#: manager at the foot of this file (#16069).
-_INSTALLED_STUBS: dict = {}
+#: Every stub THIS file puts in ``sys.modules`` goes in through ``_LIFETIME.install`` so the manager can take it
+#: back out (#16069). Loaded by path: this directory is not on ``sys.path`` when pytest configures.
+_lt_spec = _ilu.spec_from_file_location("_slm_stub_lifetime", _SLM_ROOT / "_slm_stub_lifetime.py")
+_lt_mod = _ilu.module_from_spec(_lt_spec)
+sys.modules.setdefault("_slm_stub_lifetime", _lt_mod)
+_lt_spec.loader.exec_module(_lt_mod)
+_LIFETIME = _lt_mod.StubLifetime(_SLM_ROOT)
 
 _API_DIR = str(Path(__file__).parent / "api")
 
@@ -54,11 +58,12 @@ _api_mod = types.ModuleType("api")
 _api_mod.__path__ = [_API_DIR]  # type: ignore[assignment]
 _api_mod.__package__ = "api"
 _api_mod.__spec__ = None  # type: ignore[assignment]
-_api_was_absent = "api" not in sys.modules
-sys.modules.setdefault("api", _api_mod)
+# #23021: a foreign config/models (a backend package imported first) must fail loudly, not be stubbed over.
+for _root in ("config", "models"):
+    _LIFETIME.claim(_root)
+_api_was_absent = _LIFETIME.claim("api")
 if _api_was_absent:
-    _INSTALLED_STUBS["api"] = _api_mod
-
+    _LIFETIME.install("api", _api_mod)
 
 # ---------------------------------------------------------------------------
 # Warning modules the xdist controller must still be able to import (#13312)
@@ -152,8 +157,7 @@ def _stub(name: str) -> MagicMock:
         mod.__name__ = name
         mod.__package__ = name.split(".")[0]
         mod.__spec__ = None
-        sys.modules[name] = mod
-        _INSTALLED_STUBS[name] = mod  # #16069: so it can be taken back out
+        _LIFETIME.install(name, mod)  # #16069: so it can be taken back out
     mod = sys.modules[name]
     parent_name, _, child = name.rpartition(".")
     if parent_name and parent_name in sys.modules:
@@ -185,6 +189,7 @@ for _m in [
     "models.database",
     "models.schemas",
     "models.self_model",  # #22277: Core tables; api/self_model.py and the store read it
+    "models.slm_vault_secret",  # #22630: slm_vault.py imports it at module scope
 ]:
     _stub(_m)
 
@@ -234,7 +239,6 @@ _rm_spec.loader.exec_module(_rm_mod)
 _rm_mod.load_real_model_schemas()
 del _rm_spec, _rm_mod
 
-
 # ── services ──────────────────────────────────────────────────────────────────
 # The services.* modules api/code_sync.py and api/setup_wizard.py import are
 # AST-derived from their sources (#11575, #11794) — a hand-maintained list rots
@@ -278,8 +282,8 @@ _EXTRA_SERVICE_MODULES = (
     "services.tls_credentials",
     "services.vnc_credentials",
     # #16310: api/full_tree_drift.py imports this at module scope, and
-    # api/code_sync.py imports api/full_tree_drift.py unconditionally at the
-    # bottom of the file to register its route -- so every test collecting
+    # api/code_sync.py imports api/full_tree_drift.py at module scope and
+    # nests its router (#17586) -- so every test collecting
     # api.code_sync needs services.full_tree_drift resolvable, even though the
     # AST scan above (which only reads code_sync.py/setup_wizard.py directly)
     # never sees it. Its own real coroutines are exercised by
@@ -303,13 +307,12 @@ _EXTRA_SERVICE_MODULES = (
 # submodule. A hollow package -- the shape tests/services/conftest.py already
 # uses -- invents nothing: stubbed children are bound onto it below, and every
 # other submodule imports from its real file.
-if "services" not in sys.modules:
+if _LIFETIME.claim("services"):
     _services_pkg = types.ModuleType("services")
     _services_pkg.__path__ = [str(Path(__file__).parent / "services")]
     _services_pkg.__package__ = "services"
     _services_pkg.__spec__ = None
-    sys.modules["services"] = _services_pkg
-    _INSTALLED_STUBS["services"] = _services_pkg  # #16069: not via _stub(), record it here
+    _LIFETIME.install("services", _services_pkg)  # #16069: not via _stub(), install it through the manager
 
 # Each child stub binds onto the parent as it is created (see _stub docstring).
 for _m in sorted(_CODE_SYNC_SERVICE_MODULES | set(_EXTRA_SERVICE_MODULES)):
@@ -549,34 +552,30 @@ except Exception:  # noqa: BLE001 — any import failure means "genuinely absent
     # Legacy `multipart` shim re-exports `from python_multipart import __all__` (#10023).
     _pm_mod.__all__ = []  # type: ignore[attr-defined]
     sys.modules.setdefault("python_multipart", _pm_mod)
-
 # ── user_management ───────────────────────────────────────────────────────────
-for _m in [
-    "user_management",
-    "user_management.database",
-    "user_management.models",
-    "user_management.models.api_key",
-    "user_management.models.user",
-    "user_management.schemas",
-    "user_management.schemas.api_key",
-    "user_management.schemas.mfa",
-    "user_management.schemas.sso",
-    "user_management.schemas.user",
-    "user_management.services",
-    "user_management.services.api_key_service",
-    "user_management.services.base_service",
-    "user_management.services.mfa_service",
-    "user_management.services.sso_service",
-    # user_management/services/__init__.py is executed for real when pytest
-    # imports test modules inside that package (user_management/services/
-    # sso_e2e_test.py, sso_secrets_test.py); its from-imports must resolve via
-    # sys.modules or the whole package fails to collect (#11794).
-    "user_management.services.organization_service",
-    "user_management.services.team_service",
-    "user_management.services.user_service",
-]:
+# #22630: the parents are real packages over their dirs, not MagicMocks (pytest reads `pytest_plugins` off them).
+for _m in ("user_management", "user_management.services"):
+    if _LIFETIME.claim(_m):  # a foreign package under the name fails loudly (#23021)
+        _LIFETIME.install(_m, types.ModuleType(_m))
+    sys.modules[_m].__path__ = [str(_SLM_ROOT.joinpath(*_m.split(".")))]
+_UM_STUBS = (
+    "database models models.api_key models.user schemas schemas.api_key schemas.mfa schemas.sso schemas.user services"
+    " services.api_key_service services.base_service services.mfa_service services.sso_service"
+    " services.organization_service services.team_service services.user_service"  # #11794: services/__init__ imports
+)
+for _m in ("user_management", *(f"user_management.{_c}" for _c in _UM_STUBS.split())):
     _stub(_m)
-
+# pytest returns the package above, so services/__init__ never runs: bind its __all__ from the stubbed children.
+_ums = sys.modules["user_management.services"]
+_ums.BaseService, _ums.TenantContext = _ums.base_service.BaseService, _ums.base_service.TenantContext
+_ums.OrganizationService, _ums.TeamService = (
+    _ums.organization_service.OrganizationService,
+    _ums.team_service.TeamService,
+)
+_ums.UserService = _ums.user_service.UserService
+_vc = types.ModuleType("user_management.services.vault_client")  # real one loads aiohttp + SSOT config (#22630)
+_vc.VaultClientError = type("VaultClientError", (Exception,), {})
+_LIFETIME.install(_vc.__name__, _vc)
 
 # ── stub lifetime (#16069) ───────────────────────────────────────────────────
 # Held for the whole process, these stubs made a later `import sqlalchemy` (or
@@ -591,10 +590,4 @@ def pytest_configure(config) -> None:
     Loaded by path: this directory is not on ``sys.path`` when pytest configures,
     so a plain import raises and takes the session down with an INTERNALERROR.
     """
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("_slm_stub_lifetime", _SLM_ROOT / "_slm_stub_lifetime.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("_slm_stub_lifetime", module)
-    spec.loader.exec_module(module)
-    module.register_stub_lifetime(config, _SLM_ROOT, _INSTALLED_STUBS)
+    _lt_mod.register_stub_lifetime(config, _SLM_ROOT, lifetime=_LIFETIME)

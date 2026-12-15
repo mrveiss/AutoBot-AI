@@ -11,6 +11,8 @@ from pathlib import Path
 # Add autobot-slm-backend to path for imports
 slm_backend_root = Path(__file__).parent.parent
 sys.path.insert(0, str(slm_backend_root))
+# --import-mode=importlib adds no test dir to sys.path; tests import the shared double (test_slm_vault_double) by name
+sys.path.insert(0, str(Path(__file__).parent))
 
 import pytest  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
@@ -23,6 +25,7 @@ from testkit.module_stubs import StubSet  # noqa: E402
 # in pytest_unconfigure (`tests/` is not a package root).
 _stubs = StubSet()
 _stubs.real_load("_slm_bi_dashboard_loader", Path(__file__).parent / "_bi_dashboard_loader.py")
+_stubs.real_load("_slm_secrets_route_loader", Path(__file__).parent / "_secrets_route_loader.py")
 
 
 def pytest_unconfigure(config) -> None:  # noqa: ARG001

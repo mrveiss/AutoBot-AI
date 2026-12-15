@@ -18,7 +18,24 @@ Covers:
 
 from prometheus_client import Counter, Gauge, Histogram
 
+from autobot_shared.logging_manager import get_logger
+
 from .base import BaseMetricsRecorder
+
+logger = get_logger(__name__)
+
+# Drop-site namespaces and reasons (#17287). One distinct reason per site so
+# the counter can tell "no drops" from "nobody counted".
+DROP_NS_EVENTS = "events"
+DROP_NS_LIVE_EVENTS = "live_events"
+DROP_NS_GATEWAY = "gateway"
+DROP_NS_LLC = "llc"
+DROP_REASON_BROADCAST_CALLBACK_FAILED = "broadcast_callback_failed"
+DROP_REASON_CLIENT_SEND_FAILED = "client_send_failed"
+DROP_REASON_QUEUE_FULL = "queue_full"
+DROP_REASON_NOTIFICATION_REDIS_UNAVAILABLE = "notification_redis_unavailable"
+DROP_REASON_CLIENT_NOT_CONNECTED = "client_not_connected"
+DROP_REASON_NOTIFICATION_PUBLISH_FAILED = "notification_publish_failed"
 
 
 class WebSocketMetricsRecorder(BaseMetricsRecorder):
@@ -233,7 +250,12 @@ class WebSocketMetricsRecorder(BaseMetricsRecorder):
         self.bytes_received.labels(namespace=namespace).inc(size_bytes)
 
     def record_message_dropped(self, namespace: str, reason: str) -> None:
-        """Record a dropped message."""
+        """Increment the messages_dropped counter for a namespace and drop reason.
+
+        Called when any real-time outbound message (WebSocket send, gateway
+        queue, notification) is discarded instead of delivered; the counter is labelled by ``namespace``
+        and ``reason`` so drops can be broken down per channel and cause.
+        """
         self.messages_dropped.labels(namespace=namespace, reason=reason).inc()
 
     # =========================================================================
@@ -285,4 +307,18 @@ class WebSocketMetricsRecorder(BaseMetricsRecorder):
         self.messages_per_second.labels(namespace=namespace, direction=direction).set(messages_per_second)
 
 
-__all__ = ["WebSocketMetricsRecorder"]
+def record_message_dropped(namespace: str, reason: str) -> None:
+    """Count a dropped message on the process-wide metrics manager (#17287).
+
+    Never raises: every caller is a drop or error path, so a metrics failure
+    must not turn a drop into a crash (or skip the caller's own cleanup).
+    """
+    try:
+        from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
+
+        get_metrics_manager().record_websocket_message_dropped(namespace, reason)
+    except Exception as exc:  # nosec B110  # see docstring: never raise from a drop path
+        logger.debug("websocket dropped-message metric could not be recorded: %s", exc)
+
+
+__all__ = ["WebSocketMetricsRecorder", "record_message_dropped"]

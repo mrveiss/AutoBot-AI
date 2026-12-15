@@ -5,14 +5,18 @@
 """
 System Secrets API Routes (#1417)
 
-Encrypted storage for internal system tokens (HF_TOKEN, API keys, etc.).
+Encrypted storage for internal system tokens (HF_TOKEN, API keys, etc.) in the SLM's own vault
+(``services.slm_vault``, #22630); legacy ``system_secrets`` rows are read until migrated.
 Admin-only — secrets are not exposed to end users.
 """
 
 import logging
-from typing import List
+import uuid
+from datetime import datetime
+from typing import Any, List, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
@@ -27,17 +31,16 @@ from models.schemas import (
     SecretUpdate,
 )
 from models.schemas_secrets import DependentRolesResponse
+from services import slm_vault
 from services.ansible_secrets import _SECRET_TO_DEPENDENT_ROLES
 from services.api_key_pepper import HMAC_PEPPER_KEY, invalidate_pepper_cache
 from services.auth import require_permission
 from services.database import get_db
-from services.encryption import encrypt_data
 from services.hf_token_validator import probe_hf_token
-from services.system_secrets_vault import (
-    delete_vault_copy,
-    mirror_secret_to_vault,
-    retrieve_secret,
-)
+from services.slm_approval_client import ApprovalRefused
+from services.slm_secret_migration import apply_migration, propose_migration
+from services.system_secrets_vault import IRREDUCIBLE_KEYS, SECRET_TYPE, delete_vault_copy, retrieve_secret
+from user_management.services.vault_client import VaultClientError
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/secrets", tags=["secrets"])
@@ -66,10 +69,55 @@ async def _validate_if_hf_token(key: str, value: str) -> str | None:
     is_valid, warning = await probe_hf_token(value)
     if is_valid is False:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=HF_REJECTED_DETAIL,
         )
     return warning
+
+
+class _Entry(NamedTuple):
+    """One secret's metadata, from either store; never a value."""
+
+    key: str
+    category: str
+    description: str | None
+    created_at: datetime | None
+    updated_at: datetime | None
+    row_id: int
+
+
+def _entry_of(row: Any, key: str) -> _Entry:
+    """The metadata of a vault entry or a legacy row (both carry the same columns)."""
+    return _Entry(key, row.category, row.description, row.created_at, row.updated_at, row.id)
+
+
+def _response(entry: _Entry, row_id: int | None = None, warning: str | None = None) -> SecretResponse:
+    return SecretResponse(
+        id=entry.row_id if row_id is None else row_id,
+        key=entry.key,
+        category=entry.category,
+        description=entry.description,
+        created_at=entry.created_at,
+        updated_at=entry.updated_at,
+        warning=warning,
+    )
+
+
+async def _legacy_row(db: AsyncSession, key: str) -> SystemSecret | None:
+    return (await db.execute(select(SystemSecret).where(SystemSecret.key == key))).scalar_one_or_none()
+
+
+async def _entry_for(db: AsyncSession, key: str) -> _Entry | None:
+    """The key's metadata: the SLM vault's entry, else a not-yet-migrated legacy row."""
+    vault_row = await slm_vault.get_entry(db, key)
+    if vault_row is not None:
+        return _entry_of(vault_row, key)
+    legacy = await _legacy_row(db, key)
+    return None if legacy is None else _entry_of(legacy, key)
+
+
+def _actor_of(user: dict) -> str:
+    return str(user.get("sub") or slm_vault.SERVICE_ACTOR)
 
 
 @router.get("", response_model=List[SecretResponse])
@@ -77,9 +125,16 @@ async def list_secrets(
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
 ) -> List[SecretResponse]:
-    """List all system secrets (values never returned)."""
-    result = await db.execute(select(SystemSecret).order_by(SystemSecret.key))
-    return [SecretResponse.model_validate(s) for s in result.scalars().all()]
+    """List all system secrets (values never returned): the SLM vault's, then those not yet migrated.
+
+    A key in both stores is listed once, as the vault's. ``id`` is opaque and unique within one listing;
+    every route addresses a secret by its key.
+    """
+    entries = {r.name: _entry_of(r, r.name) for r in await slm_vault.list_secrets(db)}
+    legacy = await db.execute(select(SystemSecret).order_by(SystemSecret.key))
+    for row in legacy.scalars().all():
+        entries.setdefault(row.key, _entry_of(row, row.key))
+    return [_response(e, row_id=i) for i, e in enumerate(sorted(entries.values(), key=lambda e: e.key), start=1)]
 
 
 @router.post(
@@ -90,37 +145,114 @@ async def list_secrets(
 async def create_secret(
     data: SecretCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    _: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
+    user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
 ) -> SecretResponse:
-    """Create a new system secret (admin only)."""
-    existing = await db.execute(select(SystemSecret).where(SystemSecret.key == data.key))
-    if existing.scalar_one_or_none():
+    """Create a new system secret in the SLM vault (admin only)."""
+    _refuse_bootstrap_key(data.key)
+    if await _entry_for(db, data.key) is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Secret '{data.key}' already exists")
+    warning = await _validate_if_hf_token(data.key, data.value)
+    await _store(db, data.key, data.value, _actor_of(user), data.category, data.description, create_only=True)
+    _drop_pepper_cache_for(data.key)
+    logger.info("System secret created: %s [%s]", data.key, data.category)
+    return _response(await _require_entry(db, data.key), warning=warning)
+
+
+def _refuse_bootstrap_key(key: str) -> None:
+    """The auth-bootstrap key is read from its legacy row only, so a vault-only write would never be served."""
+    if key in IRREDUCIBLE_KEYS:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Secret '{data.key}' already exists",
+            detail=f"Secret '{key}' is the auth-bootstrap credential; it is set in the SLM's configuration, not here",
         )
 
-    warning = await _validate_if_hf_token(data.key, data.value)
 
-    secret = SystemSecret(
-        key=data.key,
-        encrypted_value=encrypt_data(data.value),
-        category=data.category,
-        description=data.description,
-    )
-    db.add(secret)
+async def _store(
+    db: AsyncSession,
+    key: str,
+    value: str,
+    actor: str,
+    category: str | None,
+    description: str | None,
+    *,
+    create_only: bool = False,
+) -> None:
+    """Write *value* to the SLM vault and commit; the vault is the only place a write lands (#22630).
+
+    *create_only* (a create) never replaces an entry a concurrent create wrote after the caller's check: 409.
+    """
+    fields = {"category": category, "description": description, "create_only": create_only}
+    try:
+        await slm_vault.set_secret(db, key, value, secret_type=SECRET_TYPE, actor=actor, **fields)
+    except (slm_vault.SlmVaultEntryExists, slm_vault.SlmVaultConflict) as exc:  # a concurrent create won
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Secret '{key}' already exists") from exc
+    except slm_vault.SlmVaultError as exc:
+        await db.rollback()
+        raise slm_vault.refusal_http(exc) from exc
     await db.commit()
-    await db.refresh(secret)
-    _drop_pepper_cache_for(data.key)
 
-    # #14759: the delete path already maintained the vault copy; create did not,
-    # so a migrated key edited later served its superseded value to vault readers.
-    await mirror_secret_to_vault(data.key, data.value)
 
-    logger.info("System secret created: %s [%s]", data.key, data.category)
-    response = SecretResponse.model_validate(secret)
-    response.warning = warning
-    return response
+async def _require_entry(db: AsyncSession, key: str) -> _Entry:
+    entry = await _entry_for(db, key)
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Secret not found")
+    return entry
+
+
+# --- Moving legacy secrets into the SLM vault, only through ONE human approval (#22630, #17038) ---
+class MigrationKeys(BaseModel):
+    """The keys to move (system and ``sso:provider:*`` keys); the proposal and the run name them, never a value."""
+
+    keys: List[str] = Field(..., min_length=1)  # the backend queue and apply_migration cap and check each name
+
+
+class MigrationRun(MigrationKeys):
+    """The keys to move and the approval a human gave for exactly that set."""
+
+    approval_id: uuid.UUID
+
+
+class MigrationProposal(BaseModel):
+    """The open approval for the keys' move, and whether this call created it."""
+
+    approval_id: str
+    status: str
+    created: bool
+
+
+class MigrationResult(BaseModel):
+    """What the migration did: the keys copied, and those skipped (already in the vault, or no legacy row)."""
+
+    copied: List[str]
+    skipped: List[str]
+
+
+@router.post("/migration/proposals", response_model=MigrationProposal)
+async def propose_secret_migration(
+    body: MigrationKeys,
+    _: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
+) -> MigrationProposal:
+    """Propose moving keys into the SLM vault in one approval; a human decides it in the Approvals inbox."""
+    try:
+        return MigrationProposal(**await propose_migration(body.keys))
+    except ApprovalRefused as refusal:
+        raise HTTPException(refusal.status_code, refusal.reason) from refusal
+
+
+@router.post("/migration/run", response_model=MigrationResult)
+async def run_secret_migration(
+    body: MigrationRun,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
+) -> MigrationResult:
+    """Move the keys into the SLM vault under the approval a human gave; the legacy rows are kept."""
+    try:
+        result = await apply_migration(db, body.keys, body.approval_id, _actor_of(user))
+    except ApprovalRefused as refusal:
+        logger.warning("Migration of system secrets refused: %s", refusal.reason)
+        raise HTTPException(refusal.status_code, refusal.reason) from refusal
+    return MigrationResult(**result)
 
 
 @router.get("/dependent-roles", response_model=DependentRolesResponse)
@@ -143,14 +275,7 @@ async def get_secret(
     _: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
 ) -> SecretResponse:
     """Get a system secret metadata (value never returned)."""
-    result = await db.execute(select(SystemSecret).where(SystemSecret.key == key))
-    secret = result.scalar_one_or_none()
-    if not secret:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Secret not found",
-        )
-    return SecretResponse.model_validate(secret)
+    return _response(await _require_entry(db, key))
 
 
 @router.get("/{key}/value")
@@ -161,11 +286,13 @@ async def get_secret_value(
 ) -> dict:
     """Get a decrypted secret value (admin only, for fleet provisioning).
 
-    Legacy ``system_secrets`` first, unified System vault fallback (#10088
-    Task 6a) — a key imported by the vault migration and later pruned from
-    ``system_secrets`` stays reachable here.
+    The SLM vault first, then the legacy ``system_secrets`` row and any earlier main-backend copy
+    until the key is migrated (#22630); resolved on each call, so a rotation is served at once.
     """
-    value = await retrieve_secret(db, key)
+    try:
+        value = await retrieve_secret(db, key)
+    except slm_vault.SlmVaultError as exc:  # the vault holds the key but cannot open it: never serve an older copy
+        raise slm_vault.refusal_http(exc) from exc
     if value is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -179,65 +306,87 @@ async def update_secret(
     key: str,
     data: SecretUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    _: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
+    user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
 ) -> SecretResponse:
-    """Update a system secret (admin only)."""
-    result = await db.execute(select(SystemSecret).where(SystemSecret.key == key))
-    secret = result.scalar_one_or_none()
-    if not secret:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Secret not found",
-        )
-
+    """Update a system secret (admin only); a new value is written to the SLM vault, never to the legacy row."""
+    entry = await _require_entry(db, key)
     warning = None
     if data.value is not None:
+        _refuse_bootstrap_key(key)
         warning = await _validate_if_hf_token(key, data.value)
-        secret.encrypted_value = encrypt_data(data.value)
-    if data.category is not None:
-        secret.category = data.category
-    if data.description is not None:
-        secret.description = data.description
-
-    await db.commit()
-    await db.refresh(secret)
-    _drop_pepper_cache_for(key)
-
-    # Only when the value moved: a category/description edit leaves the stored
-    # secret untouched, so re-writing the vault copy would be pure churn.
-    if data.value is not None:
-        await mirror_secret_to_vault(key, data.value)
-
+        description = entry.description if data.description is None else data.description
+        await _store(db, key, data.value, _actor_of(user), data.category or entry.category, description)
+        _drop_pepper_cache_for(key)
+    else:
+        await _update_metadata(db, key, data)
     logger.info("System secret updated: %s", key)
-    response = SecretResponse.model_validate(secret)
-    response.warning = warning
-    return response
+    return _response(await _require_entry(db, key), warning=warning)
+
+
+async def _update_metadata(db: AsyncSession, key: str, data: SecretUpdate) -> None:
+    """A category or description edit: the vault entry's, or a not-yet-migrated legacy row's."""
+    if await slm_vault.update_metadata(db, key, category=data.category, description=data.description) is None:
+        legacy = await _legacy_row(db, key)
+        if legacy is None:  # deleted between the route's lookup and this write
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Secret not found")
+        legacy.category = data.category or legacy.category
+        legacy.description = data.description if data.description is not None else legacy.description
+    await db.commit()
 
 
 @router.delete("/{key}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_secret(
     key: str,
     db: Annotated[AsyncSession, Depends(get_db)],
-    _: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
+    user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
 ) -> None:
-    """Delete a system secret (admin only).
+    """Delete a system secret (admin only): the vault entry, and the legacy row and earlier copy if any.
 
-    Also deletes any imported vault copy (#10088 Task 6a) so a deleted
-    secret can never resurrect through the vault-fallback read path.
+    This is the admin's own request, so the legacy row goes with it: a deleted secret must not
+    resurrect through the legacy fallback read.
     """
-    result = await db.execute(select(SystemSecret).where(SystemSecret.key == key))
-    secret = result.scalar_one_or_none()
-    if not secret:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Secret not found",
-        )
-
-    await db.delete(secret)
+    await _require_entry(db, key)
+    try:
+        in_vault = await slm_vault.delete_secret(db, key, actor=_actor_of(user))
+    except slm_vault.SlmVaultError as exc:
+        await db.rollback()
+        raise slm_vault.refusal_http(exc) from exc
+    await _delete_legacy_row(db, key, _actor_of(user), audited=in_vault)
+    await _drop_earlier_copy(db, key)
     await db.commit()
     _drop_pepper_cache_for(key)
-    await delete_vault_copy(key)
     logger.info("System secret deleted: %s", key)
+
+
+async def _drop_earlier_copy(db: AsyncSession, key: str) -> None:
+    """Remove the main backend's earlier copy before the delete commits; one that stays readable fails the delete.
+
+    A retry then finishes the removal, so the deleted secret cannot resurrect through the fallback read.
+    """
+    try:
+        await delete_vault_copy(key)
+    except VaultClientError as exc:
+        await db.rollback()
+        raise slm_vault.earlier_copy_refusal(exc) from exc
+
+
+async def _delete_legacy_row(db: AsyncSession, key: str, actor: str, *, audited: bool) -> None:
+    """Delete the key's legacy row; audited unless the vault delete (*audited*) already wrote this delete's entry."""
+    legacy = await _legacy_row(db, key)
+    if legacy is None:
+        return
+    if not audited:
+        await _audit_legacy_delete(db, key, actor)
+    await db.delete(legacy)
+
+
+async def _audit_legacy_delete(db: AsyncSession, key: str, actor: str) -> None:
+    try:
+        await slm_vault.record_legacy_delete(key, actor)
+    except slm_vault.SlmVaultError as exc:
+        await db.rollback()
+        raise slm_vault.refusal_http(exc) from exc
 
 
 @router.post("/apply", response_model=ApplySecretsResponse)
@@ -256,7 +405,7 @@ async def apply_secret(
     dependent_roles = _SECRET_TO_DEPENDENT_ROLES.get(payload.key)
     if not dependent_roles:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 f"Secret '{payload.key}' has no lightweight apply mapping — "
                 "use the role's Migrate/Redeploy action instead"
@@ -297,9 +446,8 @@ async def _run_apply_secrets(
 
     executor = PlaybookExecutor()
     logger.info(
-        "Applying secret %s to roles %s on nodes %s",
+        "Applying secret %s to its dependent roles on nodes %s",
         key,
-        dependent_roles,
         target_node_ids,
     )
     result = await executor.execute_playbook(

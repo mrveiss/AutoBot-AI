@@ -304,26 +304,22 @@ class GlobalWebSocketService {
   private _setupConnectionTimeout(
     reject: (reason: unknown) => void
   ): void {
+    const socket = this.ws
     const timeoutId = setTimeout(() => {
+      if (this.ws !== socket) return // #23167: a newer attempt owns the service; this deadline is not its
       if (this.connectionState.value === 'connecting') {
         // BUG3: logged once via handleConnectionError/state.lastError; keep this
         // at debug so the connecting-timeout doesn't ERROR on every page.
         logger.debug('WebSocket connection timeout')
         this.handleConnectionError(new Error('Connection timeout'))
-        this.ws?.close()
+        socket?.close()
         reject(new Error('Connection timeout'))
       }
     }, this.connectionTimeout)
 
     if (this.ws) {
-      this.ws.addEventListener('open', () => clearTimeout(timeoutId), {
-        once: true
-      })
-      this.ws.addEventListener(
-        'error',
-        () => clearTimeout(timeoutId),
-        { once: true }
-      )
+      this.ws.addEventListener('open', () => clearTimeout(timeoutId), { once: true })
+      this.ws.addEventListener('error', () => clearTimeout(timeoutId), { once: true })
     }
   }
 
@@ -663,7 +659,7 @@ class GlobalWebSocketService {
       this.ws.onerror = null
       this.ws.onclose = null
 
-      if (this.ws.readyState === WebSocket.OPEN) {
+      if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) { // #23167: see LiveEventService
         this.ws.close(1000, 'cleanup')
       }
       this.ws = null

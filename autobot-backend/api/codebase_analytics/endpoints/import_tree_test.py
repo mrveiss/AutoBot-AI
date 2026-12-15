@@ -152,3 +152,60 @@ class TestLiveWalkFallbackStillScoped:
             file_imports, _file_imported_by = await import_tree._scan_import_tree_live("A")
 
         assert "mod_a.py" in file_imports
+
+
+class TestRelativeImportLevel:
+    """#17583: a relative import resolves against its own package, never a same-named module elsewhere."""
+
+    @staticmethod
+    def _tree(source: str, rel_path: str, module_to_file: dict) -> tuple[dict, dict]:
+        import ast
+
+        file_imports: dict = {rel_path: []}
+        file_imported_by: dict = {}
+        for node in ast.walk(ast.parse(source)):
+            import_tree._extract_imports_from_ast(node, module_to_file, rel_path, file_imports, file_imported_by)
+        return file_imports, file_imported_by
+
+    def test_same_tail_name_resolves_to_the_sibling_not_the_top_level_module(self):
+        rel_paths = ["plugin_manager.py", "shared/plugin_sdk/plugin_manager.py", "shared/plugin_sdk/__init__.py"]
+        mapping = import_tree._build_module_to_file_mapping_from_paths(rel_paths)
+        imports, imported_by = self._tree("from .plugin_manager import X", "shared/plugin_sdk/__init__.py", mapping)
+        assert imports["shared/plugin_sdk/__init__.py"][0]["file"] == "shared/plugin_sdk/plugin_manager.py"
+        assert "plugin_manager.py" not in imported_by
+
+    def test_from_dot_import_submodule_records_an_edge(self):
+        mapping = import_tree._build_module_to_file_mapping_from_paths(["pkg/a.py", "pkg/base.py"])
+        imports, imported_by = self._tree("from . import base", "pkg/a.py", mapping)
+        assert imports["pkg/a.py"][0]["file"] == "pkg/base.py"
+        assert imported_by["pkg/base.py"][0]["file"] == "pkg/a.py"
+
+
+class TestPackageMemberImports:
+    """``from . import NAME`` where NAME is defined in the package ``__init__`` (#17583)."""
+
+    def _index(self, source: str, rel_path: str, paths: list[str]):
+        import ast
+
+        mapping = import_tree._build_module_to_file_mapping_from_paths(paths)
+        imports: dict = {rel_path: []}
+        imported_by: dict = {}
+        for node in ast.parse(source).body:
+            import_tree._extract_imports_from_ast(node, mapping, rel_path, imports, imported_by)
+        return imports[rel_path], imported_by
+
+    def test_member_resolves_to_the_package_file(self):
+        paths = ["pkg/__init__.py", "pkg/client.py"]
+        imports, imported_by = self._index("from . import VALUE\n", "pkg/client.py", paths)
+        assert imports[0]["file"] == "pkg/__init__.py"
+        assert imports[0]["is_external"] is False
+        assert imported_by["pkg/__init__.py"][0]["file"] == "pkg/client.py"
+
+    def test_star_import_targets_the_package_file(self):
+        imports, _ = self._index("from . import *\n", "pkg/client.py", ["pkg/__init__.py", "pkg/client.py"])
+        assert imports[0]["file"] == "pkg/__init__.py"
+
+    def test_an_exact_submodule_beats_the_package(self):
+        paths = ["pkg/__init__.py", "pkg/client.py", "pkg/sub.py"]
+        imports, _ = self._index("from . import sub\n", "pkg/client.py", paths)
+        assert imports[0]["file"] == "pkg/sub.py"

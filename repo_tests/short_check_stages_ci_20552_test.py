@@ -149,7 +149,7 @@ def test_a_failed_short_check_fails_every_gate_that_applies_never_skips_or_passe
     for name, job in gates.items():
         assert gate_always_runs(job["if"]) and "short-check" in _needs(job), name
         rc, out = _verdict(job, short_check="failure", work="skipped")
-        assert rc == 1 and "did not pass" in out, (name, out)
+        assert rc == 1 and "upstream failed" in out, (name, out)
         rc, out = _verdict(job, short_check="success", work="success")
         assert rc == 0 and "verified" in out, (name, out)
         assert _verdict(job, short_check="success", work="failure")[0] == 1, name

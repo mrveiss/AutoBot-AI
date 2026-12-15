@@ -26,7 +26,6 @@ module:autobot-backend/agents/ac_verification_run.py	#10603
 module:autobot-backend/agents/browser/captcha_solver.py	#10603
 module:autobot-backend/agents/dev_loop_issue_gate.py	#10603
 module:autobot-backend/agents/knowledge_retrieval_agent.py	#10603
-module:autobot-backend/code_analysis/auto-tools/tool_base.py	#10603
 module:autobot-backend/code_analysis/setup.py	#10603
 module:autobot-backend/code_analysis/src/performance_analyzer.py	#10603
 module:autobot-backend/code_analysis/src/remediation_loop.py	#10603
@@ -53,7 +52,6 @@ module:autobot-backend/services/claim_classifier.py	#10603
 module:autobot-backend/services/command_extraction_service.py	#10603
 module:autobot-backend/services/conflict_resolver.py	#10603
 module:autobot-backend/services/json_secrets_importer.py	#10603
-module:autobot-backend/services/legacy_secrets_migrator.py	#10603
 module:autobot-backend/services/llc_secrets_importer.py	#10603
 module:autobot-backend/services/load_balancer.py	#10603
 module:autobot-backend/services/mesh_brain/agent_evolution.py	#10603
@@ -67,7 +65,6 @@ module:autobot-backend/services/notification_suppression.py	#10603
 module:autobot-backend/services/npu_pipeline/dispatcher.py	#10603
 module:autobot-backend/services/npu_pipeline/npu_client.py	#10603
 module:autobot-backend/services/slack_approval_integration.py	#10603
-module:autobot-backend/services/sqlite_secrets_importer.py	#10603
 module:autobot-backend/services/task_decomposition_service.py	#10603
 module:autobot-backend/services/terminal_history_service.py	#10603
 module:autobot-backend/services/url_validator.py	#10603
@@ -802,7 +799,6 @@ route:autobot-slm-backend/api/blue_green.py:POST /{bg_deployment_id}/stop-monito
 route:autobot-slm-backend/api/capability_profile.py:GET /{node_id}/capability-profile	#10603
 route:autobot-slm-backend/api/code_sync.py:POST /nodes/{node_id}/mark-synced	#10603
 route:autobot-slm-backend/api/discovery.py:GET /{service_name}/all	#10603
-route:autobot-slm-backend/api/full_tree_drift.py:GET /drift/full	#10603
 route:autobot-slm-backend/api/infrastructure.py:GET /playbooks/{playbook_id}	#10603
 route:autobot-slm-backend/api/node_post_sync.py:POST /{node_id}/sync	#10603
 route:autobot-slm-backend/api/nodes.py:DELETE /{node_id}/dependencies/{dep_name}	#10603
@@ -1428,7 +1424,6 @@ frontend:autobot-frontend/src/composables/useConnectionTester.ts	#21629
 frontend:autobot-frontend/src/composables/useDebouncedSearch.ts	#21629
 frontend:autobot-frontend/src/composables/useFakeProgress.ts	#21629
 frontend:autobot-frontend/src/composables/useHostInventory.ts	#21629
-frontend:autobot-frontend/src/composables/useKnowledgeBase.ts	#21629
 frontend:autobot-frontend/src/composables/useKnowledgeCollaboration.ts	#21629
 frontend:autobot-frontend/src/composables/useLocalStorage.ts	#21629
 frontend:autobot-frontend/src/composables/useServiceDiscovery.ts	#21629
@@ -1436,7 +1431,6 @@ frontend:autobot-frontend/src/composables/useSessionSync.ts	#21629
 frontend:autobot-frontend/src/composables/useSettingsHandlers.ts	#21629
 frontend:autobot-frontend/src/composables/useSvgIcons.ts	#21629
 frontend:autobot-frontend/src/composables/useTLSCredentials.ts	#21629
-frontend:autobot-frontend/src/composables/useTerminalHistory.ts	#21629
 frontend:autobot-frontend/src/composables/useVideoGeneration.ts	#21629
 frontend:autobot-frontend/src/utils/StoreMonitor.js	#21629
 frontend:autobot-frontend/src/utils/WebSocketMonitor.js	#21629

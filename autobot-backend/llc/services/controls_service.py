@@ -72,21 +72,28 @@ class ControlsService(HeartbeatControlsMixin):
         reason: Optional[str] = None,
         actor_type: str = "user",
     ) -> dict:
-        """Set agent status=paused and set Redis pause flag.
+        """Set agent status=paused and set the Redis pause flag (#21056).
 
-        ``actor_type="system"`` (with ``actor_user_id=None``) records the pause
-        as a system-initiated board event — used by the auto-pause on
-        subscription-quota exhaustion (GH#10218).
-
-        An agent that is already paused keeps its first pause (reason, ``paused_at``,
-        ``pre_pause_status``): the repeat is recorded as a no-op, under its own
-        ``CONTROL_AGENT_PAUSE_REPEATED`` event (#21056). A terminated agent raises
-        :class:`AgentNotPausableError` before anything is written.
+        ``actor_type="system"`` with ``actor_user_id=None`` records a system pause (GH#10218). An already-paused
+        agent keeps its first pause and the repeat is logged as ``CONTROL_AGENT_PAUSE_REPEATED``; a terminated
+        agent raises :class:`AgentNotPausableError` before anything is written.
         """
         paused = await self._pause_row(session, company_id, agent_id, reason)
         if paused is None:
             return await self._repeat_or_refuse(session, company_id, agent_id, actor_user_id, reason, actor_type)
+        return await self._record_pause(session, company_id, agent_id, paused, actor_user_id, reason, actor_type)
 
+    async def _record_pause(
+        self,
+        session: AsyncSession,
+        company_id: str,
+        agent_id: str,
+        paused: tuple,
+        actor_user_id: Optional[str],
+        reason: Optional[str],
+        actor_type: str,
+    ) -> dict:
+        """Write the pause activity row for a conditional UPDATE that matched, then set the Redis flag."""
         await self._activity_log.record(
             session=session,
             company_id=company_id,
@@ -98,9 +105,7 @@ class ControlsService(HeartbeatControlsMixin):
             before={"status": paused[0]},
             after={"status": LLCAgentStatus.PAUSED.value, "pause_reason": reason},
         )
-
         await self._set_redis_flag(_AGENT_PAUSED_KEY.format(agent_id=agent_id), "1")
-
         return {"agent_id": agent_id, "status": LLCAgentStatus.PAUSED.value, "pause_reason": reason}
 
     async def auto_pause_agent(self, session: AsyncSession, company_id: str, agent_id: str, reason: str) -> bool:
@@ -153,9 +158,15 @@ class ControlsService(HeartbeatControlsMixin):
         actor_type: str,
     ) -> dict:
         """The conditional pause matched no row: re-read it and log a repeat, or refuse. Writes nothing on refusal."""
-        row = await self._get_agent_row(session, company_id, agent_id)
-        if row is None:
-            raise AgentNotFoundError(agent_id)
+        row = await self._require_agent_row(session, company_id, agent_id)
+        if row["status"] not in (LLCAgentStatus.PAUSED.value, LLCAgentStatus.TERMINATED.value):
+            # A resume committed between the failed UPDATE and this re-read: the agent is pausable, so retry once.
+            paused = await self._pause_row(session, company_id, agent_id, reason)
+            if paused is not None:
+                return await self._record_pause(
+                    session, company_id, agent_id, paused, actor_user_id, reason, actor_type
+                )
+            row = await self._require_agent_row(session, company_id, agent_id)
         if row["status"] != LLCAgentStatus.PAUSED.value:
             raise AgentNotPausableError(agent_id, row["status"])
         return await self._repeat_pause(session, company_id, agent_id, row, actor_user_id, reason, actor_type)
@@ -301,13 +312,9 @@ class ControlsService(HeartbeatControlsMixin):
 
         agent_ids = await self._agents_in_sprint(session, company_id, sprint_id)
 
-        for agent_id in agent_ids:
-            try:
-                await self.pause_agent(
-                    session, company_id, str(agent_id), actor_user_id, reason=f"sprint_pause:{sprint_id}"
-                )
-            except AgentNotPausableError:
-                logger.info("Sprint %s pause skipped terminated agent %s", sprint_id, agent_id)
+        paused_ids, skipped_ids = await self._pause_sprint_agents(
+            session, company_id, sprint_id, agent_ids, actor_user_id
+        )
 
         await self._activity_log.record(
             session=session,
@@ -317,10 +324,27 @@ class ControlsService(HeartbeatControlsMixin):
             event_type=ActivityEventType.CONTROL_SPRINT_PAUSED,
             entity_type="sprint",
             entity_id=sprint_id,
-            after={"reason": reason, "agents_paused": len(agent_ids)},
+            after={"reason": reason, "agents_paused": len(paused_ids), "agents_skipped": skipped_ids},
         )
 
-        return {"sprint_id": sprint_id, "agents_paused": len(agent_ids)}
+        return {"sprint_id": sprint_id, "agents_paused": len(paused_ids), "agents_skipped": skipped_ids}
+
+    async def _pause_sprint_agents(
+        self, session: AsyncSession, company_id: str, sprint_id: str, agent_ids: list, actor_user_id: str
+    ) -> tuple:
+        """Pause each sprint agent; return ``(paused ids, skipped ids)`` — skipped are those refused as terminated."""
+        paused_ids: list = []
+        skipped_ids: list = []
+        for agent_id in agent_ids:
+            try:
+                await self.pause_agent(
+                    session, company_id, str(agent_id), actor_user_id, reason=f"sprint_pause:{sprint_id}"
+                )
+                paused_ids.append(str(agent_id))
+            except AgentNotPausableError:
+                logger.info("Sprint %s pause skipped terminated agent %s", sprint_id, agent_id)
+                skipped_ids.append(str(agent_id))
+        return paused_ids, skipped_ids
 
     async def resume_sprint(
         self,
@@ -419,6 +443,13 @@ class ControlsService(HeartbeatControlsMixin):
         )
         row = result.fetchone()
         return {"status": row[0], "pre_pause_status": row[1], "pause_reason": row[2], "id": row[3]} if row else None
+
+    async def _require_agent_row(self, session: AsyncSession, company_id: str, agent_id: str) -> dict:
+        """Read the agent row or raise :class:`AgentNotFoundError`."""
+        row = await self._get_agent_row(session, company_id, agent_id)
+        if row is None:
+            raise AgentNotFoundError(agent_id)
+        return row
 
     async def _get_company_row(self, session: AsyncSession, company_id: str) -> Optional[dict]:
         result = await session.execute(

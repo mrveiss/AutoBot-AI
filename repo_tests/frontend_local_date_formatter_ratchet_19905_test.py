@@ -41,6 +41,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from repo_tests._frontend_source_scan import TEST_FILE_PATH, drop_comment_lines
 from repo_tests._local_date_formatter_detect import date_formatter_names
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_file_present, base_table, raised_known_entries
@@ -48,7 +49,6 @@ from repo_tests._reach import declare
 
 _ROOTS = ("autobot-frontend/src", "autobot-slm-frontend/src")
 _FOLDERS = ("components", "views", "composables")
-_EXCLUDED = re.compile(r"(\.test\.|\.spec\.|\.stories\.|/__tests__/)")
 _NAMES = r"(?:formatDate|formatTime|formatDateTime|formatTimestamp|formatRelativeTime|formatTimeAgo)"
 _MODIFIERS = r"(?:(?:public|private|protected|static|readonly)[ \t]+)*"
 _ARROW_TAIL = r"=\s*(?:async\s*)?(?:<[^>]*>\s*)?(?:\(|function\b|[A-Za-z_]\w*\s*=>)"
@@ -62,7 +62,6 @@ _DECLARATION = re.compile(
     rf")",
     re.M,
 )
-_COMMENT_LINE = re.compile(r"^[ \t]*(?://|\*|/\*).*$", re.M)
 
 # Two measures, so the down-only comparison against the base stays meaningful (#20004): the first is
 # the name-only count this guard has always pinned (32 at the base, 24 now); the second is the
@@ -137,7 +136,7 @@ def _sources(src: Path) -> list[Path]:
     for folder in _FOLDERS:
         for path in sorted((src / folder).rglob("*")):
             rel = "/" + path.relative_to(src).as_posix()
-            if path.suffix in (".ts", ".vue") and not _EXCLUDED.search(rel):
+            if path.suffix in (".ts", ".vue") and not TEST_FILE_PATH.search(rel):
                 found.append(path)
     return found
 
@@ -167,7 +166,7 @@ def _hardcoded_formatter_locales(text: str) -> int:
 
 def _counts(text: str) -> dict[str, int]:
     """Declarations by name, and the behavioural formatters whose name the list does not hold."""
-    text = _COMMENT_LINE.sub("", text)
+    text = drop_comment_lines(text)
     by_behaviour = [n for n in date_formatter_names(text) if not _NAMED.match(n)]
     return {
         NAMED: len(_DECLARATION.findall(text)),
@@ -468,9 +467,9 @@ def _kit_findings(src: Path) -> list[str]:
     found = []
     for path in sorted(src.rglob("*")):
         rel = "/" + path.relative_to(src).as_posix()
-        if path.suffix not in (".ts", ".vue") or _EXCLUDED.search(rel) or rel.endswith(_KIT_HOMES):
+        if path.suffix not in (".ts", ".vue") or TEST_FILE_PATH.search(rel) or rel.endswith(_KIT_HOMES):
             continue
-        text = _COMMENT_LINE.sub("", path.read_text(encoding="utf-8"))
+        text = drop_comment_lines(path.read_text(encoding="utf-8"))
         for label, pattern in _KIT_SHAPES:
             if pattern is _INTL_OUTSIDE_KIT and rel.endswith(_KIT_INTL_EXEMPT):
                 continue
