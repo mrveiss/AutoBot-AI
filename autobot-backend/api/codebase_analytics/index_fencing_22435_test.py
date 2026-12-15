@@ -16,7 +16,14 @@ from fastapi import HTTPException
 
 from api.codebase_analytics import chromadb_storage, file_analyzer, index_dedup, index_fence, problem_storage, scanner
 from api.codebase_analytics.endpoints import indexing
-from api.codebase_analytics.index_fence import IndexLeaseLost, bind_run, ensure_lease, fenced_delete, fenced_set
+from api.codebase_analytics.index_fence import (
+    IndexLeaseLost,
+    bind_run,
+    ensure_lease,
+    fenced_delete,
+    fenced_set,
+    fenced_write,
+)
 from api.codebase_analytics.index_graph_claim_22435_test import _real_redis
 from api.source_scope import analysis_scope
 from constants.path_constants import PATH
@@ -32,6 +39,17 @@ class FakeRedis:
 
     async def get(self, name):
         return self.last if name.startswith(index_dedup._LAST_PREFIX) else self.holder
+
+    async def eval(self, script, numkeys, *args):
+        """The guarded in-flight mark: refused (None) once another task owns the claim, like ``OWNER_GUARD_LUA``."""
+        if script.startswith(index_dedup.OWNER_GUARD_LUA):
+            owner, holder, last = args[numkeys], index_dedup._decode(self.holder), index_dedup._decode(self.last)
+            if holder not in (None, owner) or holder is None and last not in (None, owner):
+                return None
+        return 1
+
+    async def zrem(self, *_args):
+        return 1
 
 
 def _holder(monkeypatch, holder, last=None):
@@ -113,15 +131,23 @@ async def test_a_run_cut_off_from_redis_writes_nothing_more(fenced, monkeypatch)
     collection.upsert.assert_not_awaited()
 
 
-async def test_a_renewal_that_cannot_reach_redis_stops_the_run_with_a_warning(monkeypatch, caplog):
+async def test_a_renewal_that_cannot_reach_redis_is_unverifiable_and_stops_a_run_cut_off_for_the_claim_ttl(
+    monkeypatch, caplog
+):
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
     with caplog.at_level(logging.WARNING):
-        assert await index_dedup.refresh_run(KEY, "mine") is False
+        assert await index_dedup.refresh_run(KEY, "mine") is None  # neither renewed nor superseded
     broken = MagicMock(eval=AsyncMock(side_effect=ConnectionError("boom")))
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=broken))
     with caplog.at_level(logging.WARNING):
-        assert await index_dedup.refresh_run(KEY, "mine") is False
+        assert await index_dedup.refresh_run(KEY, "mine") is None
     assert "boom" in " ".join(r.getMessage() for r in caplog.records)
+    clock = [0.0]
+    monkeypatch.setattr(index_dedup, "_now", lambda: clock[0])
+    clock[0] = index_dedup.INDEX_CLAIM_TTL_S - 1
+    assert await index_dedup._renewal_outcome(KEY, "mine", 0.0) == (True, 0.0)  # unconfirmed for less than the TTL
+    clock[0] = index_dedup.INDEX_CLAIM_TTL_S
+    assert await index_dedup._renewal_outcome(KEY, "mine", 0.0) == (False, 0.0)  # cut off for the TTL: it stops
 
 
 async def test_a_contended_acquire_leaves_the_last_owner_untouched_and_a_won_one_records_it(monkeypatch):
@@ -395,3 +421,106 @@ async def test_a_lost_claim_is_not_stamped_as_a_sign_of_life(monkeypatch):
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=redis))
     assert await index_dedup.refresh_run(KEY, "mine") is False
     redis.set.assert_not_awaited()  # the beat follows a successful renewal only
+
+
+async def _marked(client, name: str) -> None:
+    """Wait (bounded) until a write's in-flight mark is in Redis."""
+    for _ in range(200):
+        if await client.zcard(name):
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the write was never marked in flight")
+
+
+async def test_a_replacement_claim_is_refused_while_the_old_owners_write_is_in_flight_in_a_real_redis(monkeypatch):
+    """Contrast (#22435): on the old code B claims at once and its data is then overwritten by A's late write."""
+    client = await _real_redis()
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=client))
+    source = f"src-{uuid.uuid4().hex}"
+    key = index_dedup.source_key(source, None)
+    claim, last = index_dedup.owner_keys(key)
+    inflight, gate, store = index_dedup.inflight_key(key), asyncio.Event(), {}
+    ctx = contextvars.copy_context()
+    ctx.run(bind_run, source, None, "a")
+
+    async def slow_write():
+        await gate.wait()
+        store["doc"] = "a"
+
+    try:
+        await client.set(claim, "a")
+        await client.set(last, "a")
+        writer = asyncio.get_running_loop().create_task(fenced_write(slow_write), context=ctx)
+        await _marked(client, inflight)
+        await client.delete(claim)  # A's claim lapsed while its write is still running
+        assert await index_dedup._try_set(key, "b") is False  # B may not start writing beside it
+        assert await client.get(claim) is None and await client.get(last) == b"a"
+        gate.set()
+        await writer
+        assert await client.zcard(inflight) == 0 and store == {"doc": "a"}
+        assert await index_dedup._try_set(key, "b") is True  # the write has landed: B owns the source
+        store["doc"] = "b"
+        assert store == {"doc": "b"}  # nothing of A's is still outstanding to overwrite it
+    finally:
+        await client.delete(claim, last, inflight)
+        await client.aclose()
+
+
+async def test_the_single_owner_path_marks_and_unmarks_its_write_and_a_lost_claim_writes_nothing(monkeypatch):
+    client = await _real_redis()
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=client))
+    source = f"src-{uuid.uuid4().hex}"
+    key = index_dedup.source_key(source, None)
+    claim, last = index_dedup.owner_keys(key)
+    inflight, seen = index_dedup.inflight_key(key), []
+    ctx = contextvars.copy_context()
+    ctx.run(bind_run, source, None, "a")
+
+    async def write():
+        seen.append(await client.zcard(inflight))
+        return "ok"
+
+    try:
+        assert await index_dedup._try_set(key, "a") is True  # control: nothing in flight, the claim is not refused
+        assert await _in(ctx, fenced_write, write) == "ok" and seen == [1]
+        assert await client.zcard(inflight) == 0
+        assert await fenced_write(write) == "ok"  # outside a run it is just the call
+        await client.set(claim, "b")  # taken over: the write is refused before it is issued and leaves no mark
+        with pytest.raises(IndexLeaseLost):
+            await _in(ctx, fenced_write, write)
+        assert seen == [1, 0] and await client.zcard(inflight) == 0
+    finally:
+        await client.delete(claim, last, inflight)
+        await client.aclose()
+
+
+async def test_a_graph_write_in_flight_blocks_the_replacement_build_claim_in_a_real_redis(monkeypatch):
+    from api.knowledge_code_indexing import graph_lease
+    from services.knowledge.code_graph_records import WriteFenced, call_collection
+
+    client = await _real_redis()
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=client))
+    source = f"src-{uuid.uuid4().hex}"
+    key = index_dedup.graph_key(source)
+    claim, last = index_dedup.owner_keys(key)
+    inflight, gate, store = index_dedup.inflight_key(key), asyncio.Event(), {}
+
+    async def slow_upsert(**_):
+        await gate.wait()
+        store["node"] = "a"
+
+    try:
+        await client.set(claim, "a")
+        await client.set(last, "a")
+        writer = asyncio.ensure_future(call_collection(slow_upsert, lease=graph_lease(source, "a")))
+        await _marked(client, inflight)
+        await client.delete(claim)
+        assert await index_dedup._try_set(key, "b") is False
+        gate.set()
+        await writer
+        assert await index_dedup._try_set(key, "b") is True and store == {"node": "a"}
+        with pytest.raises(WriteFenced):  # A, superseded, is refused before issuing anything
+            await call_collection(slow_upsert, lease=graph_lease(source, "a"))
+    finally:
+        await client.delete(claim, last, inflight)
+        await client.aclose()

@@ -190,8 +190,9 @@ _ALLOWED: dict[str, tuple[int, str]] = {
     ),
     "autobot-backend/api/codebase_analytics/index_dedup.py": (
         3,
-        "#22435 -- one index run per source across workers: the run claim acquired with its last-owner mark "
-        "(one script), its renew-or-revive script, and the holderless admission mark. work_claims has no "
+        "#22435, tracked fork until #23236 -- one index run per source across workers: the run claim "
+        "acquired with its last-owner mark (one script), its renew-or-revive script, and the holderless "
+        "admission mark. work_claims has no "
         "fencing record that outlives a claim and no guarded write in the analytics database, so a lapsed run "
         "could not be told from a superseded one.",
     ),

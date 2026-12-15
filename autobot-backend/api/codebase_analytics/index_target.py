@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
 
 from . import progress_tracker
-from .index_dedup import running_task_for, source_key
+from .index_dedup import peek_running_task, source_key
 
 if TYPE_CHECKING:
     from .endpoints.indexing import IndexCodebaseRequest
@@ -125,10 +125,11 @@ async def remote_running_body(source_id: str) -> dict | None:
     """This source's job running on any worker, found by its shared run claim and task record, or None (#22435).
 
     The shared drain can start a queued source on another worker, so a poll that reaches a worker without the
-    job must not answer idle (the client would stop tracking a job that still runs).
+    job must not answer idle (the client would stop tracking a job that still runs). A poll only reads: it
+    never releases a dead holder's claim (``peek_running_task``); a claimer does that.
     """
-    task_id = await running_task_for(source_key(source_id, None))
+    task_id = await peek_running_task(source_key(source_id, None))
     if task_id is None:
         return None
-    task_data = await progress_tracker._load_task_from_redis(task_id) or {}
+    task_data = await progress_tracker.load_task_from_redis(task_id) or {}
     return running_body(task_id, {"source_id": source_id, **task_data})

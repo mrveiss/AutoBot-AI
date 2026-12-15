@@ -12,6 +12,8 @@ apply removes them, so the call still works.
 """
 
 import asyncio
+import fcntl
+import os
 import subprocess
 from pathlib import Path
 
@@ -294,3 +296,68 @@ def test_the_miners_run_git_hands_git_exactly_its_git_env_rule(monkeypatch, tmp_
     miner_run_git(str(tmp_path), "log", "-1")
 
     assert seen == [git_env()] and "GIT_DIR" not in seen[0]
+
+
+def _allocated(repo, monkeypatch, task_id):
+    monkeypatch.setattr(task_workspace, "_fetched_base_ref", lambda root: None)
+    task_workspace.allocate(task_id, "agent", repo_root=repo)
+    return repo / ".task-workspaces" / f".alloc-{task_id}.lock"
+
+
+def test_release_removes_the_tasks_allocation_guard_file(repo, monkeypatch):
+    """#22435: the per-task ``.alloc-<id>.lock`` does not accumulate in the workspace base after a release."""
+    lock = _allocated(repo, monkeypatch, "t27")
+    assert lock.exists()
+    release_workspace("t27", repo_root=repo)
+    assert not lock.exists()
+
+
+def test_release_leaves_an_allocation_guard_file_an_allocation_holds(repo, monkeypatch):
+    """Contrast: a held guard (an allocation in progress) is left, so a waiter's lock stays the live one."""
+    lock = _allocated(repo, monkeypatch, "t28")
+    fd = os.open(str(lock), os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        release_workspace("t28", repo_root=repo)
+        assert lock.exists()
+    finally:
+        os.close(fd)
+    release_workspace("t28", repo_root=repo)  # nothing to remove from git now, the guard is free
+    assert not lock.exists()
+
+
+def test_a_waiter_on_a_removed_guard_file_locks_the_new_one(repo):
+    """A lock taken on a file unlinked meanwhile is dropped, so two allocations never hold two different files."""
+    lock = repo / "g.lock"
+    first, held = task_workspace._lock_file(lock, True)
+    assert held
+    lock.unlink()
+    os.close(first)
+    second, held = task_workspace._lock_file(lock, True)
+    try:
+        assert held and task_workspace._is_same_file(second, lock)
+    finally:
+        os.close(second)
+
+
+def test_a_pre_existing_directory_after_an_add_timeout_is_kept_and_the_next_allocate_fails(repo, monkeypatch):
+    """The documented limit of ``_discard_failed_allocation``: a directory with no metadata is recovered by hand."""
+    workspace = repo / ".task-workspaces" / "task-t29"
+    workspace.mkdir(parents=True)
+    (workspace / "keep.txt").write_text("work", encoding="utf-8")
+    real_run_git = task_workspace.run_git
+
+    def timing_out(argv, **kwargs):
+        if argv[1] == "add":
+            raise subprocess.TimeoutExpired(["git", *argv], 0.1)
+        return real_run_git(argv, **kwargs)
+
+    monkeypatch.setattr(task_workspace, "_fetched_base_ref", lambda root: None)
+    monkeypatch.setattr(task_workspace, "run_git", timing_out)
+    with pytest.raises(subprocess.TimeoutExpired):
+        task_workspace.allocate("t29", "agent", repo_root=repo)
+    monkeypatch.setattr(task_workspace, "run_git", real_run_git)
+    with pytest.raises(subprocess.CalledProcessError):  # the retry is refused by git, not recovered
+        task_workspace.allocate("t29", "agent", repo_root=repo)
+    assert (workspace / "keep.txt").read_text(encoding="utf-8") == "work"
+    assert not (workspace / ".workspace-meta.json").exists()

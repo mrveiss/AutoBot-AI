@@ -11,6 +11,7 @@ registry ``source_id`` every record carries -- is defined once, next to the one 
 import asyncio
 import inspect
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from typing import Any
 
 from autobot_shared.code_graph import ResolvedCall
@@ -37,7 +38,7 @@ async def _run_collection_call(method: Any, args: tuple, kwargs: dict) -> Any:
     return await out if inspect.isawaitable(out) else out
 
 
-async def _drained(call: Awaitable[Any]) -> Any:
+async def drained(call: Awaitable[Any]) -> Any:
     """Await *call* so that cancelling the caller still waits for it to finish (#22435).
 
     A cancelled ``await asyncio.to_thread(...)`` returns while its thread keeps running. Without the wait the
@@ -48,6 +49,10 @@ async def _drained(call: Awaitable[Any]) -> Any:
     cancellation (the keepalive's, then shutdown's): a single ``gather`` would cancel the write task on the
     second one and let the claim release overtake the still-running thread. The cancellation is re-raised only
     once the write has settled; a write failure that the cancellation then hides is logged, not dropped.
+
+    There is no timeout, on purpose: a bound would let the caller release the claim while the write still runs,
+    the release-before-write this prevents. The price is a caller that stays uncancellable while the write runs;
+    each cancellation that arrives meanwhile is logged as a warning, so a stuck write is not a silent hang.
     """
     task = asyncio.ensure_future(call)
     cancelled = False
@@ -56,6 +61,8 @@ async def _drained(call: Awaitable[Any]) -> Any:
             await asyncio.wait({task})
         except asyncio.CancelledError:
             cancelled = True
+            if not task.done():
+                logger.warning("a cancellation arrived while a graph write is still pending: still waiting for it")
     if not cancelled:
         return task.result()
     if not task.cancelled() and task.exception() is not None:
@@ -64,7 +71,10 @@ async def _drained(call: Awaitable[Any]) -> Any:
 
 
 async def call_collection(
-    method: Any, *args: Any, lease: "Callable[[], Awaitable[None]] | None" = None, **kwargs: Any
+    method: Any,
+    *args: Any,
+    lease: "Callable[[], Awaitable[AbstractAsyncContextManager | None]] | None" = None,
+    **kwargs: Any,
 ) -> Any:
     """Call one graph-collection method whether the collection is sync or async (#22435).
 
@@ -73,14 +83,18 @@ async def call_collection(
     coroutine, so the read or write silently never ran; this runs each kind the way it must be run.
 
     *lease* marks a WRITE: it is awaited immediately before the call (it raises when the build no longer owns
-    its source) and the call is drained if the caller is cancelled. Check-then-write is not atomic: a takeover
-    in the instant between the lease check and the store accepting the write still lands that one write. The
-    store has no conditional write to close it; the claim TTL bounds the window to one call.
+    its source) and the call is drained if the caller is cancelled. A lease may return an async context manager
+    (``index_fence.InflightWrite``): the call then runs inside it, so the write is marked in flight, atomically
+    with the ownership check, until it settles, and a replacement build's claim is refused meanwhile. That closes
+    the check-then-write window: a takeover can only follow a write that was already marked, never overlap it.
     """
     if lease is None:
         return await _run_collection_call(method, args, kwargs)
-    await lease()
-    return await _drained(_run_collection_call(method, args, kwargs))
+    scope = await lease()
+    if scope is None:
+        return await drained(_run_collection_call(method, args, kwargs))
+    async with scope:
+        return await drained(_run_collection_call(method, args, kwargs))
 
 
 def _node_metadata(node: dict, rel_path: str, source_id: str) -> dict[str, Any]:

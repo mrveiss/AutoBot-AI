@@ -8,11 +8,12 @@
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from api.codebase_analytics import index_dedup, progress_tracker
+from api.codebase_analytics import index_dedup, index_target, progress_tracker
 from api.codebase_analytics.endpoints import indexing, queue
 from api.codebase_analytics.index_one_job_per_source_22435_test import (  # noqa: F401 (fixture)
     SHORT_TTL_S,
@@ -214,3 +215,114 @@ async def test_the_other_source_fallbacks_resolve_the_remote_run_before_idle(sta
     body = json.loads((await indexing.get_current_indexing_job("atlas")).body)
     assert (body["has_active_job"], body["task_id"]) == (True, "t-remote")
     assert json.loads((await indexing.get_current_indexing_job("cirrus")).body)["status"] == "idle"  # control
+
+
+def _clock(monkeypatch, ttl=30):
+    now = [0.0]
+    monkeypatch.setattr(index_dedup, "_now", lambda: now[0])
+    monkeypatch.setattr(index_dedup, "INDEX_CLAIM_TTL_S", ttl)
+    return now
+
+
+def _renewals(monkeypatch, *answers):
+    queue = iter(answers)
+    monkeypatch.setattr(index_dedup, "refresh_run", AsyncMock(side_effect=lambda *_: next(queue)))
+
+
+@pytest.mark.asyncio
+async def test_one_failed_renewal_followed_by_a_success_keeps_the_run(monkeypatch):
+    now = _clock(monkeypatch)
+    _renewals(monkeypatch, None, True)
+    now[0] = 10.0
+    assert await index_dedup._renewal_outcome("source:atlas", "t1", 0.0) == (True, 0.0)  # retried at the next beat
+    now[0] = 20.0
+    assert await index_dedup._renewal_outcome("source:atlas", "t1", 0.0) == (True, 20.0)  # confirmed: the clock resets
+
+
+@pytest.mark.asyncio
+async def test_failures_spanning_the_claim_ttl_cancel_the_run(monkeypatch):
+    now = _clock(monkeypatch)
+    _renewals(monkeypatch, None, None, None)
+    outcomes = []
+    for now[0] in (10.0, 20.0, 30.0):
+        outcomes.append(await index_dedup._renewal_outcome("source:atlas", "t1", 0.0))
+    assert [keep for keep, _ in outcomes] == [True, True, False]
+
+
+@pytest.mark.asyncio
+async def test_a_superseded_renewal_cancels_at_once(monkeypatch):
+    now = _clock(monkeypatch)
+    _renewals(monkeypatch, False)
+    now[0] = 1.0
+    assert await index_dedup._renewal_outcome("source:atlas", "t1", 0.0) == (False, 0.0)
+
+
+@pytest.mark.asyncio
+async def test_a_job_survives_one_failed_beat_but_not_a_run_of_them(started, monkeypatch):
+    monkeypatch.setattr(index_dedup, "KEEPALIVE_INTERVAL_S", 0.01)
+    monkeypatch.setattr(index_dedup, "INDEX_CLAIM_TTL_S", 0.08)
+    answers = iter([None, True, True, True])
+    monkeypatch.setattr(index_dedup, "refresh_run", AsyncMock(side_effect=lambda *_: next(answers, True)))
+    survivor = _fake_task()
+    index_dedup.start_keepalive("source:atlas", "t1", survivor)
+    await asyncio.sleep(0.1)
+    assert not survivor.cancelled()  # one transient failure is not a loss
+    monkeypatch.setattr(index_dedup, "refresh_run", AsyncMock(return_value=None))
+    cut_off = _fake_task()
+    index_dedup.start_keepalive("source:borealis", "t2", cut_off)
+    await wait_until(cut_off.cancelled)
+    assert cut_off.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_an_acquire_exception_is_retried_once_then_refused_never_a_local_claim(started, monkeypatch, caplog):
+    monkeypatch.setattr(started.redis, "eval", AsyncMock(side_effect=ConnectionError("boom")))
+    with caplog.at_level(logging.WARNING):
+        assert await index_dedup.claim_run("source:atlas", "t1") == index_dedup.CONTENDED
+    assert started.redis.eval.await_count == 2 and "boom" in " ".join(r.getMessage() for r in caplog.records)
+    assert "source:atlas" not in index_dedup._local_only and "source:atlas" not in index_dedup._running
+    answers = iter([ConnectionError("blip"), 1])  # contrast: one failure then an answer is a normal claim
+    monkeypatch.setattr(started.redis, "eval", AsyncMock(side_effect=lambda *_: _raise_or(next(answers))))
+    assert await index_dedup.claim_run("source:borealis", "t2") is None
+    assert "source:borealis" in index_dedup._running and "source:borealis" not in index_dedup._local_only
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))  # contrast: no client is local-only
+    assert await index_dedup.claim_run("source:cirrus", "t3") is None
+    assert index_dedup._local_only["source:cirrus"] == "t3"
+
+
+def _raise_or(answer):
+    if isinstance(answer, Exception):
+        raise answer
+    return answer
+
+
+@pytest.mark.asyncio
+async def test_a_status_poll_never_releases_a_dead_holders_claim(started):
+    claim = f"{index_dedup._RUN_PREFIX}source:atlas"
+    await started.redis.set(claim, "t-dead", nx=True, ex=SHORT_TTL_S)
+    started.states["t-dead"] = {"status": "completed"}
+    assert await index_target.remote_running_body("atlas") is None
+    assert started.redis.data[claim] == "t-dead"  # a read-only poll leaves the claim for a claimer to release
+    assert await index_dedup.running_task_for("source:atlas") is None  # contrast: a claimer does release it
+    assert claim not in started.redis.data
+
+
+@pytest.mark.asyncio
+async def test_a_status_poll_answers_for_a_live_holder_on_another_worker(started):
+    await started.redis.set(f"{index_dedup._RUN_PREFIX}source:atlas", "t-live", nx=True, ex=SHORT_TTL_S)
+    started.states["t-live"] = {"status": "running", "updated_at": datetime.now(tz=timezone.utc).isoformat()}
+    body = await index_target.remote_running_body("atlas")
+    assert body["has_active_job"] is True and body["task_id"] == "t-live"
+
+
+@pytest.mark.asyncio
+async def test_a_clamped_contended_retry_delay_is_reported(monkeypatch, caplog):
+    monkeypatch.setenv("AUTOBOT_CODEBASE_INDEX_CONTENDED_RETRY_S", "99")
+    with caplog.at_level(logging.WARNING):
+        assert index_dedup._contended_retry_s() == index_dedup._CONTENDED_RETRY_MAX_S
+    assert "out of range" in " ".join(r.getMessage() for r in caplog.records)
+    caplog.clear()
+    monkeypatch.setenv("AUTOBOT_CODEBASE_INDEX_CONTENDED_RETRY_S", "2")  # contrast: in range, silent
+    with caplog.at_level(logging.WARNING):
+        assert index_dedup._contended_retry_s() == 2.0
+    assert not caplog.records

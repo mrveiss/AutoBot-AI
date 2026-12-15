@@ -13,21 +13,55 @@ waiting for its supervisor to notice. The worker binds a ``RunFence`` for its ru
 touches the new owner's state. A write that is a Redis mutation in the claim's own database goes
 through ``fenced_eval``, which checks the claim and mutates in one script, so no takeover can fall
 between them; every other write is checked just before it is issued (``ensure_lease``), and one already
-in flight at the moment of takeover can still land (check-then-write window).
+in flight at the moment of takeover can still land (check-then-write window) -- except a ChromaDB write, which
+Chroma cannot make conditional: it goes through ``InflightWrite``, which marks it in Redis atomically with the
+ownership check and keeps the mark until the write has settled, while ``claim_run`` refuses a new claim on the
+source for as long as a mark is live. A replacement run therefore never starts writing beside a former holder's
+outstanding request (storage-side barrier, since the store has no compare-and-set).
 """
 
 import asyncio
+import uuid
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
+from typing import Any
 
-from api.codebase_analytics.index_dedup import OWNER_GUARD_LUA, holds_run, owner_keys, source_key
-from autobot_shared.env_registry_analytics import CODEBASE_CACHE_DELETE_CHUNK_DEFAULT, CODEBASE_CACHE_DELETE_CHUNK_MAX
+from api.codebase_analytics.index_dedup import (
+    OWNER_GUARD_LUA,
+    claim_redis,
+    holds_local_claim,
+    holds_run,
+    inflight_key,
+    owner_keys,
+    source_key,
+)
+from autobot_shared.env_registry_analytics import (
+    CODEBASE_CACHE_DELETE_CHUNK_DEFAULT,
+    CODEBASE_CACHE_DELETE_CHUNK_MAX,
+    INDEX_WRITE_INFLIGHT_TTL_DEFAULT_S,
+)
 from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.logging_manager import get_logger
+from services.knowledge.code_graph_records import drained
+
+logger = get_logger(__name__)
 
 # Keys one guarded DEL script unpacks: Redis's Lua refuses to unpack about 8000 values, so a source with many cache
 # keys is deleted in chunks, each atomic with the claim check.
 CACHE_DELETE_CHUNK = env_int_clamped(
     "AUTOBOT_CODEBASE_CACHE_DELETE_CHUNK", CODEBASE_CACHE_DELETE_CHUNK_DEFAULT, 1, CODEBASE_CACHE_DELETE_CHUNK_MAX
 )
+# How long one in-flight write mark lives without a renewal; the writing run renews it every third of this.
+INFLIGHT_TTL_S = env_int_clamped("AUTOBOT_CODEBASE_INDEX_WRITE_INFLIGHT_TTL_S", INDEX_WRITE_INFLIGHT_TTL_DEFAULT_S, 1)
+# KEYS (after the owner guard's K) = the source's in-flight set; ARGV (A) = member, TTL in ms. Scores are expiry
+# times on Redis's own clock, so workers need no shared clock.
+_MARK_BODY = """
+local t = redis.call('time')
+redis.call('zadd', K[1], t[1] * 1000 + math.floor(t[2] / 1000) + A[2], A[1])
+redis.call('pexpire', K[1], A[2])
+return 1
+"""
+_MARK_UNGUARDED = "local K, A = KEYS, ARGV\n" + _MARK_BODY  # a renewal: the write is in flight whoever owns the claim
 
 
 class IndexLeaseLost(Exception):
@@ -101,3 +135,77 @@ async def fenced_set(redis_client, name: str, value: str, *, sync_client: bool =
     return await fenced_eval(
         redis_client, "return redis.call('set', K[1], A[1])", [name], [value], sync_client=sync_client
     )
+
+
+class InflightWrite:
+    """Async context manager around ONE ChromaDB mutation of a run that holds the claim on ``key``.
+
+    Entering marks the write in flight in the same script as the ownership check (``OWNER_GUARD_LUA``), so either
+    the run still owns the source and the mark exists before the write starts, or ``lost`` is raised and nothing
+    is written. The mark is renewed while the write runs and removed when it settles; ``claim_run`` refuses a new
+    claim while any mark is live, so a replacement cannot start before this write has landed (or its process died,
+    when the mark lapses with it). With no Redis the claim is process-local and there is nothing shared to mark.
+    """
+
+    def __init__(self, key: str, task_id: str, lost: type[Exception] = IndexLeaseLost) -> None:
+        self.key, self.task_id, self._lost = key, task_id, lost
+        self._member = f"{task_id}:{uuid.uuid4().hex}"
+        self._redis: Any = None
+        self._renewer: asyncio.Task | None = None
+
+    async def __aenter__(self) -> "InflightWrite":
+        if holds_local_claim(self.key, self.task_id):
+            return self
+        self._redis = await claim_redis(self.key)
+        if self._redis is None:
+            raise self._refuse("Redis is unavailable, ownership cannot be confirmed")
+        try:
+            marked = await self._redis.eval(OWNER_GUARD_LUA + _MARK_BODY, 3, *owner_keys(self.key), *self._mark_args())
+        except Exception as exc:
+            raise self._refuse(f"the write could not be marked ({exc})") from exc
+        if marked is None:
+            raise self._refuse("the claim was lost")
+        self._renewer = asyncio.ensure_future(self._renew())
+        return self
+
+    def _mark_args(self) -> tuple:
+        return (inflight_key(self.key), self.task_id, self._member, INFLIGHT_TTL_S * 1000)
+
+    def _refuse(self, reason: str) -> Exception:
+        logger.warning("Chroma write of task %s on %s refused: %s", self.task_id, self.key, reason)
+        return self._lost(self.key)
+
+    async def _renew(self) -> None:
+        """Keep the mark live for as long as the write runs (a loop stalled past the TTL is the one gap)."""
+        key, member, ttl = inflight_key(self.key), self._member, INFLIGHT_TTL_S * 1000
+        while True:
+            await asyncio.sleep(INFLIGHT_TTL_S / 3)
+            try:
+                await self._redis.eval(_MARK_UNGUARDED, 1, key, member, ttl)
+            except Exception as exc:
+                logger.warning("Renewing the in-flight mark of task %s on %s failed: %s", self.task_id, self.key, exc)
+
+    async def __aexit__(self, *_exc) -> None:
+        if self._renewer is None:
+            return
+        self._renewer.cancel()
+        await asyncio.gather(self._renewer, return_exceptions=True)
+        try:
+            await self._redis.zrem(inflight_key(self.key), self._member)
+        except Exception as exc:
+            logger.warning(
+                "Removing the in-flight mark of task %s on %s failed (it lapses in %ss): %s",
+                self.task_id, self.key, INFLIGHT_TTL_S, exc,
+            )  # fmt: skip
+
+
+async def fenced_write(call: Callable[[], Awaitable[Any]]) -> Any:
+    """Run one ChromaDB mutation ``call()`` marked in flight while this run owns its claim (``IndexLeaseLost`` if not).
+
+    Outside an indexing run it is just ``call()``. The mutation is drained if the caller is cancelled, so the mark
+    outlives the write thread, not only the caller's await.
+    """
+    if (fence := _current.get()) is None:
+        return await call()
+    async with InflightWrite(fence.key, fence.task_id):
+        return await drained(call())

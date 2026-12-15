@@ -360,6 +360,7 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     if hasattr(app.state, "process_adapter_service") and app.state.process_adapter_service:
         if await report.run("Process adapter stop", app.state.process_adapter_service.stop()):
             logger.info("✅ Process adapter stopped")
+
     # Issue #11638: Stop autonomous improvement loop background task
     await report.run("Autonomous loop shutdown", _stopped("workflow_scheduler", "stop_autonomous_loop"))
     # Issue #11638: Stop metrics collection loop and cancel its task

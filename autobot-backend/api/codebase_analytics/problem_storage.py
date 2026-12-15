@@ -18,7 +18,7 @@ from autobot_shared.logging_manager import get_logger
 from utils.file_categorization import FILE_CATEGORY_CODE
 
 from .chromadb_storage import CHROMADB_BATCH_SIZE
-from .index_fence import ensure_lease
+from .index_fence import IndexLeaseLost, fenced_write
 from .storage import get_code_collection_async
 
 logger = get_logger(__name__)
@@ -78,10 +78,11 @@ async def _upsert_problem_chunk(collection, ids: list, documents: list, metadata
     before #18055 every problem went in a single call, so one failure lost the
     whole run.
     """
-    await ensure_lease()
     try:
-        await collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
+        await fenced_write(lambda: collection.upsert(ids=ids, documents=documents, metadatas=metadatas))
         return True
+    except IndexLeaseLost:
+        raise
     except Exception as e:
         err_msg = str(e).lower()
         if "does not exist" not in err_msg and "not found" not in err_msg:
@@ -93,11 +94,12 @@ async def _upsert_problem_chunk(collection, ids: list, documents: list, metadata
         if fresh is None:
             logger.error("Cannot retry — collection unavailable (#1712)")
             return False
-        await ensure_lease()
         try:
-            await fresh.upsert(ids=ids, documents=documents, metadatas=metadatas)
+            await fenced_write(lambda: fresh.upsert(ids=ids, documents=documents, metadatas=metadatas))
             logger.info("Retry stored %d problems after stale collection", len(ids))
             return True
+        except IndexLeaseLost:
+            raise
         except Exception as retry_err:
             logger.error("Retry also failed for problems batch: %s", retry_err)
             return False

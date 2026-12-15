@@ -90,14 +90,18 @@ def graph_lease(source_id: str, task_id: str):
     """The write fence of one graph build: raises ``WriteFenced`` once another task holds the source's claim (#22435).
 
     Awaited by the indexer immediately before every node, edge and provenance write, so a build whose claim
-    expired stops writing at its next write instead of running to the end beside its replacement.
+    expired stops writing at its next write instead of running to the end beside its replacement. It returns the
+    write's ``InflightWrite`` scope: the write runs marked in flight, atomically with the ownership check, so a
+    replacement build's claim is refused until this write has settled.
     """
 
-    async def lease() -> None:
+    async def lease():
         from api.codebase_analytics.index_dedup import graph_key, holds_run
+        from api.codebase_analytics.index_fence import InflightWrite
 
         if not await holds_run(graph_key(source_id), task_id):
             raise WriteFenced(f"{source_id}: the graph claim of {task_id} was lost")
+        return InflightWrite(graph_key(source_id), task_id, WriteFenced)
 
     return lease
 

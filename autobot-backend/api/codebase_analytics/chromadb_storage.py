@@ -21,7 +21,7 @@ from autobot_shared.runtime_data_paths import chromadb_data_dir
 from autobot_shared.ssot_config import config
 from utils.file_categorization import FILE_CATEGORY_CODE
 
-from .index_fence import IndexLeaseLost, ensure_lease, fenced_delete, fenced_set
+from .index_fence import IndexLeaseLost, ensure_lease, fenced_delete, fenced_set, fenced_write
 from .progress_tracker import FILE_HASH_REDIS_PREFIX
 from .storage import (
     get_code_collection_async,
@@ -327,8 +327,7 @@ async def _delete_source_documents(collection, task_id: str, source_id: str):
             batch_size = 5000
             for i in range(0, len(ids_to_delete), batch_size):
                 batch = ids_to_delete[i : i + batch_size]
-                await ensure_lease()
-                await collection.delete(ids=batch)
+                await fenced_write(lambda: collection.delete(ids=batch))  # marked in flight (#22435)
             logger.info("[Task %s] Deleted %d documents for source %s", task_id, len(ids_to_delete), source_id)
         else:
             logger.info("[Task %s] No existing documents for source %s", task_id, source_id)
@@ -754,9 +753,12 @@ async def _upsert_with_stale_retry(
     Issue #540: Uses upsert to update preserved codebase_stats entries.
     Issue #1249: Extracted from _store_single_batch for length compliance.
     """
-    await ensure_lease()
     try:
-        await code_collection.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+        await fenced_write(
+            lambda: code_collection.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+        )
+    except IndexLeaseLost:
+        raise
     except Exception as e:
         err_msg = str(e).lower()
         if "does not exist" in err_msg or "not found" in err_msg:
@@ -769,8 +771,9 @@ async def _upsert_with_stale_retry(
             new_collection = await get_code_collection_async()
             if new_collection is None:
                 raise
-            await ensure_lease()
-            await new_collection.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+            await fenced_write(
+                lambda: new_collection.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+            )
         else:
             raise
 

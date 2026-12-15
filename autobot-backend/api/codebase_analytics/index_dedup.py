@@ -17,6 +17,7 @@ refreshes (``start_keepalive``), and a holder counts only while its task is live
 """
 
 import asyncio
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Iterable
@@ -43,7 +44,10 @@ _CONTENDED_RETRY_MAX_S = 5.0  # a re-read delay, not a wait: the POST has a 60 s
 def _contended_retry_s() -> float:
     """The delay before re-reading a contended claim: 0 (re-read at once) to the cap; NaN or junk gives the default."""
     value = env_float("AUTOBOT_CODEBASE_INDEX_CONTENDED_RETRY_S", INDEX_CONTENDED_RETRY_DEFAULT_S, reject_nan=True)
-    return min(max(value, 0.0), _CONTENDED_RETRY_MAX_S)  # +/-inf lands on a bound
+    clamped = min(max(value, 0.0), _CONTENDED_RETRY_MAX_S)  # +/-inf lands on a bound
+    if clamped != value:
+        logger.warning("AUTOBOT_CODEBASE_INDEX_CONTENDED_RETRY_S=%s is out of range: using %s s", value, clamped)
+    return clamped
 
 
 # A TTL below 1 s is refused by Redis (SET ... EX), which the handlers would read as an outage (#22435).
@@ -79,6 +83,7 @@ _BEAT_PREFIX = "codebase:index_beat:"  # a job's sign of life; its task state is
 # window): it tells a lapsed claim nobody took (the run may renew it) from one a later run claimed and finished
 # with (that run is superseded and writes nothing more).
 _LAST_PREFIX = "codebase:index_last:"
+_INFLIGHT_PREFIX = "codebase:index_inflight:"  # sorted set of a source's marked Chroma writes, scored by expiry (ms)
 
 _running: dict[str, str] = {}  # source key -> task_id
 #: Claims taken while Redis was unavailable: this process alone owns them, so they are checked here, not failed closed.
@@ -102,10 +107,17 @@ redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
 redis.call('set', KEYS[2], ARGV[1], 'EX', ARGV[3])
 return 2
 """
-# KEYS = claim, last owner; ARGV = task id, claim TTL, last-owner TTL. The claim and its last owner are one script, so
-# a claimer that pauses between them cannot overwrite a later owner's mark (#22435). 1 = claimed, 0 = held by another.
+# KEYS = claim, last owner, in-flight writes; ARGV = task id, claim TTL, last-owner TTL. The claim and its last owner
+# are one script, so a claimer that pauses between them cannot overwrite a later owner's mark (#22435). The claim is
+# also refused while a former holder still has a marked Chroma write in flight (``index_fence.InflightWrite``): that
+# write was registered atomically with its owner check, so it cannot land beside the new owner's. 1 = claimed,
+# 0 = held by another, -1 = free but a former holder's write is still in flight.
 _ACQUIRE_RUN = """
-if not redis.call('set', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) then return 0 end
+if redis.call('exists', KEYS[1]) == 1 then return 0 end
+local t = redis.call('time')
+redis.call('zremrangebyscore', KEYS[3], '-inf', t[1] * 1000 + math.floor(t[2] / 1000))
+if redis.call('zcard', KEYS[3]) > 0 then return -1 end
+redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
 redis.call('set', KEYS[2], ARGV[1], 'EX', ARGV[3])
 return 1
 """
@@ -134,6 +146,21 @@ def source_key(source_id: str | None, root_path: str | None) -> str:
 def owner_keys(key: str) -> list[str]:
     """The two Redis keys ``OWNER_GUARD_LUA`` reads for a source: its claim and its last owner."""
     return [f"{_RUN_PREFIX}{key}", f"{_LAST_PREFIX}{key}"]
+
+
+def inflight_key(key: str) -> str:
+    """The Redis sorted set holding the marks of a source's in-flight Chroma writes (``index_fence.InflightWrite``)."""
+    return f"{_INFLIGHT_PREFIX}{key}"
+
+
+async def claim_redis(key: str):
+    """The Redis client the claim on ``key`` lives in (None when unavailable)."""
+    return await _redis(key)
+
+
+def holds_local_claim(key: str, task_id: str) -> bool:
+    """Whether ``task_id`` holds ``key`` by a claim taken without Redis (process-local, nothing shared to mark)."""
+    return _local_only.get(key) == task_id
 
 
 def graph_key(source_id: str) -> str:
@@ -240,29 +267,59 @@ async def running_task_for(key: str) -> str | None:
     return None
 
 
-async def _try_set(key: str, task_id: str) -> bool | None:
-    """Claim the source and record its last owner in one script: True = won, False = held, None = Redis unavailable."""
+async def peek_running_task(key: str) -> str | None:
+    """The live task running this source, like ``running_task_for`` but read-only: a dead holder's claim is left alone.
+
+    For status polls (GET): only a claimer, which goes through ``running_task_for``, may release a claim.
+    """
+    holder = _running.get(key) or await _redis_holder(key)
+    if holder is not None and await _is_live(holder):
+        return holder
+    return None
+
+
+async def _acquire(redis, key: str, task_id: str):
+    return await redis.eval(
+        _ACQUIRE_RUN, 3, *owner_keys(key), inflight_key(key), task_id, INDEX_CLAIM_TTL_S, INDEX_LAST_OWNER_TTL_S
+    )
+
+
+async def _try_set(key: str, task_id: str) -> bool | str | None:
+    """Claim the source and record its last owner in one script.
+
+    True = won, False = held, None = no Redis client (the only case that may claim locally). A Redis that has a
+    client but fails the acquire is asked once more; if it fails again the answer is ``CONTENDED``: the source may
+    be held by a worker this one cannot see, so the request is refused, never given a process-local claim (#22435).
+    """
     redis = await _redis(key)
     if redis is None:
         return None
-    try:
-        won = await redis.eval(_ACQUIRE_RUN, 2, *owner_keys(key), task_id, INDEX_CLAIM_TTL_S, INDEX_LAST_OWNER_TTL_S)
-    except Exception as exc:
-        _warn_per_process(key, exc)
-        return None
-    return bool(won)
+    for attempt in (1, 2):
+        try:
+            won = await _acquire(redis, key, task_id)
+        except Exception as exc:
+            logger.warning("Index claim on %s by task %s: acquire attempt %d failed: %s", key, task_id, attempt, exc)
+            continue
+        if won == -1:
+            logger.warning("Index claim on %s by task %s refused: a former holder's write is in flight", key, task_id)
+            return False
+        return bool(won)
+    logger.warning("Index claim on %s by task %s refused: Redis could not answer the acquire twice", key, task_id)
+    return CONTENDED
 
 
 async def claim_run(key: str, task_id: str) -> str | None:
     """Atomically claim the right to run this source. None = claimed, else the holder's task id (or CONTENDED).
 
-    The process-local claim stands in only when Redis is unavailable; a SET that Redis answered
-    with "no" never becomes a claim, however often it is retried.
+    The process-local claim stands in only when there is no Redis client; a SET that Redis answered
+    with "no", or could not answer, never becomes a claim, however often it is retried.
     """
     for _ in range(2):  # a holder that expired between the failed SET and the read gets one retry
         if holder := await running_task_for(key):
             return holder
         won = await _try_set(key, task_id)
+        if won == CONTENDED:
+            return CONTENDED
         if won is not False:
             _running[key] = task_id
             if won is None:
@@ -276,13 +333,17 @@ async def _stamp_beat(redis, task_id: str) -> None:
 
 
 def _warn_unverifiable(key: str, task_id: str, reason: object) -> None:
-    """The one place an unreadable claim is reported: ownership is unconfirmed, so the run fails closed (#22435)."""
+    """The one place an unreadable claim is reported on the write side: it fails closed (#22435)."""
     logger.warning(
         "Index ownership of %s by task %s cannot be confirmed (%s): failing closed, the run stops writing",
         key,
         task_id,
         reason,
     )
+
+
+def _now() -> float:
+    return time.monotonic()
 
 
 async def _renew(redis, key: str, task_id: str) -> bool:
@@ -301,25 +362,26 @@ async def _renew(redis, key: str, task_id: str) -> bool:
     return True
 
 
-async def refresh_run(key: str, task_id: str) -> bool:
-    """Extend this job's claim, then stamp its sign of life. False = this run is superseded: stop it.
+async def refresh_run(key: str, task_id: str) -> bool | None:
+    """Extend this job's claim, then stamp its sign of life. True = renewed, False = superseded, None = unverifiable.
 
-    A claim that lapsed is taken again only when no other task claimed the source since (#22435): a run
-    whose claim was taken over and released stays superseded however often it renews. When Redis cannot be
-    asked the renewal fails closed (False): the claim will lapse unrenewed, so the run must not keep writing
-    beside whoever claims next. The task state in Redis is never written here: it belongs to the indexing worker.
+    Superseded (the script answered 0) is final: another task holds the source or held it since, and this run is
+    never revived. Unverifiable (no Redis client, or the call raised) says nothing about the claim: the caller
+    keeps the run and tries again at the next beat (``_renewal_outcome``); the write side stays fail-closed per
+    write (``holds_run``, ``index_fence.InflightWrite``). A claim that lapsed is taken again only when no other
+    task claimed the source since (#22435). The task state in Redis is never written here: the worker owns it.
     """
     if _local_only.get(key) == task_id:
         return True  # claimed without Redis: process-local ownership, nothing shared to confirm
     redis = await _redis(key)
     if redis is None:
-        _warn_unverifiable(key, task_id, "no Redis client")
-        return False
+        logger.warning("Index claim on %s by task %s cannot be renewed (no Redis client): retrying", key, task_id)
+        return None
     try:
         return await _renew(redis, key, task_id)
     except Exception as exc:
-        _warn_unverifiable(key, task_id, exc)
-        return False
+        logger.warning("Index claim on %s by task %s cannot be renewed (%s): retrying", key, task_id, exc)
+        return None
 
 
 async def holds_run(key: str, task_id: str) -> bool:
@@ -349,17 +411,40 @@ async def holds_run(key: str, task_id: str) -> bool:
     return last is None or last == task_id
 
 
+async def _renewal_outcome(key: str, task_id: str, confirmed_at: float) -> tuple[bool, float]:
+    """One beat: (keep running, time of the last confirmed renewal).
+
+    Superseded stops the run at once. Unverifiable keeps it until INDEX_CLAIM_TTL_S has passed since the last
+    confirmed renewal: by then the claim may have lapsed and another worker may hold the source.
+    """
+    renewed = await refresh_run(key, task_id)
+    if renewed is not None:
+        return renewed, _now() if renewed else confirmed_at
+    if _now() - confirmed_at >= INDEX_CLAIM_TTL_S:
+        logger.warning(
+            "Index claim on %s by task %s unconfirmed for %s s: stopping the run", key, task_id, INDEX_CLAIM_TTL_S
+        )
+        return False, confirmed_at
+    return True, confirmed_at
+
+
 def start_keepalive(key: str, task_id: str, task: asyncio.Task) -> None:
     """While ``task`` runs, renew its claim every ``KEEPALIVE_INTERVAL_S``; a job that lost its claim is cancelled.
 
-    Cancelling the task kills and reaps its worker subprocess, so two workers never index one source at once.
+    A superseded job, or one whose claim went unconfirmed for the claim TTL, is cancelled; a single failed
+    renewal is retried at the next beat. Cancelling the task kills and reaps its worker subprocess, so two
+    workers never index one source at once.
     """
     _local_tasks[task_id] = task
 
     async def _beat() -> None:
+        confirmed_at = _now()  # the claim was won or re-read just before the job started
         while not task.done():
             await asyncio.sleep(KEEPALIVE_INTERVAL_S)
-            if not task.done() and not await refresh_run(key, task_id):
+            if task.done():
+                return
+            keep, confirmed_at = await _renewal_outcome(key, task_id, confirmed_at)
+            if not keep:
                 task.cancel()
                 return
 

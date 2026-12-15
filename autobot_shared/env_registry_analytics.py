@@ -336,6 +336,28 @@ register_env_var(
     )
 )
 
+# A Chroma write cannot be recalled once started, so a replacement claim waits for the old owner's marked
+# in-flight writes. The mark outlives the write only through its owner's refresh, and lapses on its own if
+# the owner process dies (its write threads die with it).
+INDEX_WRITE_INFLIGHT_TTL_DEFAULT_S = 60
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_WRITE_INFLIGHT_TTL_S",
+        type=int,
+        default=INDEX_WRITE_INFLIGHT_TTL_DEFAULT_S,
+        description=(
+            "Seconds the in-flight mark of one ChromaDB write of a codebase or code-graph index run lives in "
+            "Redis. The writing run renews it every third of this while the write is still running and removes "
+            "it when the write settles; a new claim on the source is refused while any mark is live, so a "
+            "replacement run never writes beside a former holder's outstanding request (#22435). A mark left by "
+            "a dead process lapses within it. Minimum 1. Read by api/codebase_analytics/index_fence.py."
+        ),
+        component="analytics",
+        range=(1, None),
+    )
+)
+
 # Only serialises two workers enqueueing the same source at once; it never outlives that moment.
 INDEX_ENQUEUE_MARK_TTL_DEFAULT_S = 10
 

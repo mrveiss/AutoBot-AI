@@ -161,7 +161,7 @@ async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
         logger.debug("[Task %s] Redis task state save failed (non-fatal): %s", task_id, e)
 
 
-async def _load_task_from_redis(task_id: str) -> Dict | None:
+async def load_task_from_redis(task_id: str) -> Dict | None:
     """Load task state from Redis (#1179: cross-worker visibility)."""
     try:
         redis = await get_async_redis_client(database="analytics")
@@ -172,6 +172,10 @@ async def _load_task_from_redis(task_id: str) -> Dict | None:
     except Exception as e:
         logger.debug("[Task %s] Redis task state load failed (non-fatal): %s", task_id, e)
     return None
+
+
+# The private name stays: scanner, subprocess_runner and endpoints.indexing import it and their tests patch it by it.
+_load_task_from_redis = load_task_from_redis
 
 
 # =============================================================================

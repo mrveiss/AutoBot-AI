@@ -61,6 +61,26 @@ _WORKSPACE_BASE_REF = os.environ.get("AUTOBOT_WORKSPACE_BASE_REF") or "origin/ma
 _WORKTREE_GIT_TIMEOUT_SECONDS = env_int_clamped("AUTOBOT_WORKSPACE_GIT_TIMEOUT_SECONDS", 600, 30, 3600)
 
 
+def _lock_file(path: Path, blocking: bool) -> tuple[int, bool]:
+    """Open and ``flock`` *path*: (fd, acquired). A file unlinked while we waited (``_remove_alloc_lock``) is
+    reopened: else two allocations would lock two different files at one path and both create the worktree."""
+    while True:
+        fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except OSError:
+            if blocking:
+                os.close(fd)
+                raise
+            return fd, False
+        try:
+            if os.stat(str(path)).st_ino == os.fstat(fd).st_ino:
+                return fd, True
+        except FileNotFoundError:
+            pass
+        os.close(fd)  # closing drops the flock
+
+
 @contextmanager
 def _worktree_guard(
     workspace_dir: Path, *, blocking: bool = True, lock_name: str = _GUARD_LOCK_FILENAME
@@ -74,15 +94,8 @@ def _worktree_guard(
     holder — a resume in progress — already owns the guard. *lock_name* picks another guard file in the directory:
     ``allocate`` serialises the creation of one task's worktree on a per-task file in the workspace base (#22435).
     """
-    fd = os.open(str(workspace_dir / lock_name), os.O_CREAT | os.O_RDWR, 0o600)
-    acquired = False
+    fd, acquired = _lock_file(workspace_dir / lock_name, blocking)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-            acquired = True
-        except OSError:
-            if blocking:
-                raise
         yield acquired
     finally:
         if acquired:
@@ -219,17 +232,40 @@ def release_workspace(
     validate_task_id(task_id)
     root = repo_root or _REPO_ROOT
     workspace_dir = root / _WORKSPACE_BASE_NAME / f"task-{task_id}"
-
     if not workspace_dir.exists():
         logger.debug("No workspace to release for task=%s", task_id)
+    elif not _release_existing(root, workspace_dir, task_id, keep_on_failure, force_branch):
         return
+    _remove_alloc_lock(workspace_dir.parent, task_id)
 
-    # Clear the active-lock before git removal so that if removal fails and
-    # keep_on_failure is True the directory can still be evicted later.
+
+def _release_existing(root: Path, workspace_dir: Path, task_id: str, keep_on_failure: bool, force_branch: bool) -> bool:
+    """Remove an existing task worktree and its branch; False = the worktree was kept (``keep_on_failure``)."""
+    # Clear the active-lock first, so a worktree kept after a failed removal can still be evicted later.
     (workspace_dir / _ACTIVE_LOCK_FILENAME).unlink(missing_ok=True)
-    if _remove_task_worktree(root, workspace_dir, task_id, keep_on_failure):
-        _delete_task_branch(root, f"task-{task_id}", force_branch)
-        logger.info("Released workspace for task=%s", task_id)
+    if not _remove_task_worktree(root, workspace_dir, task_id, keep_on_failure):
+        return False
+    _delete_task_branch(root, f"task-{task_id}", force_branch)
+    logger.info("Released workspace for task=%s", task_id)
+    return True
+
+
+def _remove_alloc_lock(workspace_base: Path, task_id: str) -> None:
+    """Delete the task's creation guard file unless an allocation holds it (the non-blocking flock fails)."""
+    lock = workspace_base / f".alloc-{task_id}.lock"
+    try:
+        fd = os.open(str(lock), os.O_RDWR)
+    except FileNotFoundError:
+        return
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            logger.debug("Allocation guard %s is held: left in place", lock)
+            return
+        lock.unlink(missing_ok=True)
+    finally:
+        os.close(fd)
 
 
 def _remove_task_worktree(root: Path, workspace_dir: Path, task_id: str, keep_on_failure: bool) -> bool:
@@ -437,6 +473,8 @@ def _discard_failed_allocation(root: Path, workspace_dir: Path, *, pre_existing:
 
     A path that existed before the ``add``, or that carries metadata or an active lock, belongs to another
     allocation, whose uncommitted files a forced removal would destroy (#22435): it is left and a warning logged.
+    Recovery of such a path is manual: the next ``allocate`` fails with git's "already exists" until an operator
+    clears it (pinned in ``git_call_sites_16218_test``).
     """
     if pre_existing or any((workspace_dir / name).exists() for name in (_META_FILENAME, _ACTIVE_LOCK_FILENAME)):
         logger.warning("not discarding %s after the add timeout: it is not this allocation's own path", workspace_dir)

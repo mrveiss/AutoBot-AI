@@ -132,7 +132,7 @@ class FakeRedis:
     async def eval(self, script, _numkeys, key, token, *args):
         self._live()
         if script is index_dedup._ACQUIRE_RUN:
-            return self._acquire(key, token, *args)
+            return self._acquire(key, token, *args[1:])  # args[0] is the in-flight set: empty in this fake
         if script is index_dedup._REFRESH_OR_REVIVE:
             return self._refresh_or_revive(key, token, *args)
         if "cjson" in script:  # the shared-queue filter: only this source's entries go
@@ -430,7 +430,7 @@ async def test_the_claim_and_its_last_owner_are_one_script_and_a_failure_warns_n
     assert sets == []  # no separate write a paused claimer could land after a later owner's (#22435)
     monkeypatch.setattr(started.redis, "eval", AsyncMock(side_effect=ConnectionError("boom")))
     with caplog.at_level(logging.WARNING):
-        assert await index_dedup._try_set("source:borealis", "t2") is None  # unavailable, never "won"
+        assert await index_dedup._try_set("source:borealis", "t2") == index_dedup.CONTENDED  # refused, never "won"
     assert "source:borealis" in " ".join(r.getMessage() for r in caplog.records)
 
 
