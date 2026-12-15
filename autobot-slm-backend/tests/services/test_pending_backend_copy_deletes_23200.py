@@ -207,7 +207,7 @@ def test_a_timed_out_copy_does_not_stop_the_next_one_and_keeps_its_row(env):
     left = asyncio.run(env.mod.drain_pending())
 
     assert left == 1 and [r.copy_id for r in env.table] == [str(first)]
-    assert row.attempts == 1 and row.last_error == "TimeoutError" and env.backend.await_count == 2
+    assert row.attempts == 1 and row.last_error == asyncio.TimeoutError.__name__ and env.backend.await_count == 2
 
 
 def test_a_save_waits_only_its_budget_for_the_post_commit_pass(env, monkeypatch):

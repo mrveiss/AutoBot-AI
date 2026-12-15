@@ -203,28 +203,50 @@ def _is_sys_modules(node: ast.AST) -> bool:
     return isinstance(node, ast.Attribute) and node.attr == "modules" and getattr(node.value, "id", "") == "sys"
 
 
-def _executable_install_sites(source: str) -> tuple[int, int]:
-    """``(direct writes, manager installs)`` among the EXECUTABLE statements of *source*; comments and strings never count.
+#: The ``sys.modules`` writes the harness makes on purpose, as ``(kind, key, value)`` source text: real modules,
+#: loader results and the multipart dependency fallback, none of them a stub the manager must withdraw. Any other
+#: write, whatever its key or value, is a bypass of ``lifetime.install``.
+_DELIBERATE_WRITES = frozenset(
+    {
+        ("set", "'_slm_module_stub'", "_ms_mod"),
+        ("set", "_top", "_importlib_util.module_from_spec(_top_spec)"),
+        ("set", "f'services.{_name}'", "_mod"),
+        ("set", "'_role_cols'", "role_columns_mod"),
+        ("set", "name", "real"),
+        ("setdefault", "name", "mod"),
+        ("setdefault", "'python_multipart'", "_pm_mod"),
+    }
+)
 
-    A direct write is ``sys.modules[name] = mod``, ``sys.modules["services"] = ...`` or
-    ``sys.modules.setdefault("api", ...)``: a stub only the process, not the manager, knows of.
-    """
-    direct = installs = 0
-    for node in ast.walk(ast.parse(source)):
+
+def _module_writes(tree: ast.AST) -> list[tuple[str, str, str]]:
+    """Every ``sys.modules[key] = value`` and ``sys.modules.setdefault(key, value)`` as ``(kind, key, value)`` text."""
+    writes = []
+    for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Subscript) and _is_sys_modules(target.value):
-                    key = target.slice
-                    stub = isinstance(node.value, ast.Name) and node.value.id == "mod"  # a stub, not a real module
-                    direct += (isinstance(key, ast.Name) and key.id == "name" and stub) or (
-                        isinstance(key, ast.Constant) and key.value == "services"
-                    )
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            owner = node.func.value
-            if node.func.attr == "setdefault" and _is_sys_modules(owner):
-                direct += bool(node.args) and isinstance(node.args[0], ast.Constant) and node.args[0].value == "api"
-            elif node.func.attr == "install" and isinstance(owner, ast.Name) and owner.id in {"_LIFETIME", "lifetime"}:
-                installs += 1
+            writes += [
+                ("set", ast.unparse(t.slice), ast.unparse(node.value))
+                for t in node.targets
+                if isinstance(t, ast.Subscript) and _is_sys_modules(t.value)
+            ]
+        elif isinstance(node, ast.Call) and ast.unparse(node.func) == "sys.modules.setdefault" and len(node.args) == 2:
+            writes.append(("setdefault", ast.unparse(node.args[0]), ast.unparse(node.args[1])))
+    return writes
+
+
+def _executable_install_sites(source: str) -> tuple[int, int]:
+    """``(undeclared writes, manager installs)`` among the EXECUTABLE statements of *source*; comments and strings
+    never count. An undeclared write is a ``sys.modules`` assignment not in ``_DELIBERATE_WRITES``."""
+    tree = ast.parse(source)
+    direct = sum(write not in _DELIBERATE_WRITES for write in _module_writes(tree))
+    installs = sum(
+        isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "install"
+        and isinstance(n.func.value, ast.Name)
+        and n.func.value.id in {"_LIFETIME", "lifetime"}
+        for n in ast.walk(tree)
+    )
     return direct, installs
 
 
@@ -236,9 +258,11 @@ class TestExecutableInstallSites:
         assert _executable_install_sites(managed) == (0, 1)
         assert _executable_install_sites(bypassed) == (1, 0)  # the commented call is not a registration
 
-    def test_setdefault_of_the_api_package_is_a_direct_write_but_another_key_is_not(self) -> None:
+    def test_any_undeclared_write_is_a_bypass_whatever_its_key_or_value(self) -> None:
         assert _executable_install_sites('sys.modules.setdefault("api", pkg)') == (1, 0)
-        assert _executable_install_sites('sys.modules.setdefault("python_multipart", pkg)') == (0, 0)
+        assert _executable_install_sites("sys.modules[name] = other_var") == (1, 0)  # ``name = real`` alone is declared
+        assert _executable_install_sites("sys.modules[name] = real") == (0, 0)
+        assert _executable_install_sites("sys.modules.setdefault('python_multipart', _pm_mod)") == (0, 0)
 
 
 class TestRegistration:

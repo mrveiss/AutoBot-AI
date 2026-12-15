@@ -286,3 +286,17 @@ def test_a_promotion_refuses_a_value_another_request_staged_over_its_own(vault):
     assert _run(vault.module.get_secret(None, KEY)) == FIRST  # P2 was not activated on A's behalf
     assert _run(vault.module.promote_pending(None, KEY, staged=b_token)) == vault.rows[KEY].secret_id
     assert _run(vault.module.get_secret(None, KEY)) == "p2-value-4567"
+
+
+def test_a_late_promotion_finding_nothing_pending_is_refused_when_a_rival_promoted_first(vault):
+    """A stages, B stages, B promotes, A promotes: A must not report success for B's value (#23201)."""
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
+    a_token, b_token = vault.module.staged_token("p1-value-0123"), vault.module.staged_token("p2-value-4567")
+    _run(vault.module.set_pending(None, KEY, "p1-value-0123", secret_type=_TYPE))
+    _run(vault.module.set_pending(None, KEY, "p2-value-4567", secret_type=_TYPE))
+    _run(vault.module.promote_pending(None, KEY, staged=b_token))
+
+    with pytest.raises(vault.module.SlmVaultStagedSuperseded):
+        _run(vault.module.promote_pending(None, KEY, staged=a_token))
+
+    assert _run(vault.module.promote_pending(None, KEY, staged=b_token)) is None  # B's own retry stays idempotent

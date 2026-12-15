@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import secrets
 import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
@@ -439,15 +440,23 @@ async def set_pending(
     return await set_secret(db, pending_name(name), value, secret_type=secret_type, actor=actor, operation=OP_PENDING)
 
 
+#: Keys :func:`staged_token`; random per process, so a token cannot be checked offline and means nothing elsewhere.
+_STAGED_TOKEN_KEY = secrets.token_bytes(32)
+
+
 def staged_token(value: str) -> str:
-    """A digest identifying the value a request staged; :func:`promote_pending` promotes only a match."""
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    """A keyed digest identifying the value a request staged; :func:`promote_pending` promotes only a match.
+
+    An HMAC under a per-process random key: valid only inside the process (the stage and the promotion of one
+    request). NEVER serialise, store or log it, and never send it to a client.
+    """
+    return hmac.new(_STAGED_TOKEN_KEY, value.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def _refuse_superseded(pending: SlmVaultSecret, staged: str | None) -> None:
-    """Refuse to promote a pending value other than the one the caller staged (a later request replaced it)."""
-    if staged is not None and not hmac.compare_digest(staged_token(_open(pending)), staged):
-        raise SlmVaultStagedSuperseded("the pending value was replaced by a later request")
+def _refuse_superseded(row: SlmVaultSecret | None, staged: str | None) -> None:
+    """Refuse a *row* (the pending value, or the active one when none is pending) other than the one staged."""
+    if staged is not None and row is not None and not hmac.compare_digest(staged_token(_open(row)), staged):
+        raise SlmVaultStagedSuperseded("the value was replaced by a later request")
 
 
 async def promote_pending(
@@ -455,7 +464,8 @@ async def promote_pending(
 ) -> str | None:
     """Make *name*'s pending value current and drop the pending entry, in one commit; returns the active ``secret_id``.
 
-    ``None`` when nothing is pending (an earlier promotion already landed), so a retry is idempotent. The
+    ``None`` when nothing is pending (an earlier promotion already landed), so a retry is idempotent, but with
+    *staged* only if the active value is that one. The
     previous value is replaced only here, never when the pending one is written. Audited (``promote``). With
     *staged* (the :func:`staged_token` of the caller's own value) a pending value that differs raises
     ``SlmVaultStagedSuperseded``: another request's value is never activated on this one's behalf.
@@ -463,7 +473,8 @@ async def promote_pending(
     async with _scoped(db) as session:
         await _rotation().refuse_during_rotation(session)
         pending = await _find(session, pending_name(name), lock=True)
-        if pending is None:
+        if pending is None:  # an earlier promotion landed: it must be this request's own, not a rival's
+            _refuse_superseded(await _find(session, name), staged)
             return None
         _refuse_superseded(pending, staged)
         row, _ = await _row_for_write(session, name, pending.secret_type, False)

@@ -25,6 +25,7 @@ import aiohttp
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_int_clamped
 from models.pending_backend_copy_delete import PendingBackendCopyDelete
 from services import slm_vault
@@ -35,7 +36,8 @@ logger = logging.getLogger(__name__)
 #: Seconds between retry passes; registered in ``env_registry_slm_client`` (#23200).
 RETRY_INTERVAL_SECONDS = env_int_clamped("SLM_PENDING_COPY_DELETE_INTERVAL_SECONDS", 60, min_v=5, max_v=86400)
 #: Seconds a save waits for its post-commit pass; the rest is left to the worker (#23200). Registered in
-#: ``env_registry_slm_client``. Kept under the SLM client's own request timeout so a slow backend never fails a save.
+#: ``env_registry_slm_client``. Not enforced against the admin client's request timeout (a frontend setting,
+#: ``VITE_SLM_API_TIMEOUT_MS``, 30s by default): the 5s default sits well under it, and the clamp stops at 60s.
 SAVE_DRAIN_BUDGET_SECONDS = env_int_clamped("SLM_PENDING_COPY_DELETE_SAVE_BUDGET_SECONDS", 5, min_v=1, max_v=60)
 _ERROR_MAX = 255
 #: A backend that cannot be reached or answers badly: the row is kept and the pass moves on to the next copy.
@@ -115,11 +117,14 @@ async def drain_pending() -> int:
 async def drain_pending_quietly(bounded: bool = False) -> None:
     """The post-commit step of a save: a failure here is logged, never turned into a failed save.
 
-    ``bounded`` (a save) waits at most ``SAVE_DRAIN_BUDGET_SECONDS``; rows not reached stay for the worker.
+    ``bounded`` (a save) waits at most ``SAVE_DRAIN_BUDGET_SECONDS``; the pass itself keeps running to the end of
+    its current row, and rows not reached stay for the worker.
     """
     try:
         if bounded:
-            await asyncio.wait_for(drain_pending(), SAVE_DRAIN_BUDGET_SECONDS)
+            # shielded: running out of time stops the WAIT, never a delete between its audit and its row's removal
+            pass_ = fire_and_forget(drain_pending(), name="pending-backend-copy-delete-drain")
+            await asyncio.wait_for(asyncio.shield(pass_), SAVE_DRAIN_BUDGET_SECONDS)
         else:
             await drain_pending()
     except asyncio.TimeoutError:

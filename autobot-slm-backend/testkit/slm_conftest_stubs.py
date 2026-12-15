@@ -360,7 +360,12 @@ def _make_service_stubs_awaitable(conftest_dir: Path) -> None:
     """Bind every ``async def`` of the real service module as an ``AsyncMock`` on its stub; sync ones stay mocks."""
     for _name in _AWAITED_SERVICE_MODULES:
         _tree = ast.parse((conftest_dir / "services" / f"{_name}.py").read_text(encoding="utf-8"))
-        _stub_mod = sys.modules[f"services.{_name}"]
+        _stub_mod = sys.modules.get(f"services.{_name}")
+        if _stub_mod is None:
+            raise RuntimeError(
+                f"services.{_name} is in _AWAITED_SERVICE_MODULES but no stub was installed for it: "
+                "add it to _EXTRA_SERVICE_MODULES, or drop it from the awaited list"
+            )
         if not isinstance(_stub_mod, ModuleStub):  # a real module already there keeps its own coroutines
             continue
         for _fn in _tree.body:

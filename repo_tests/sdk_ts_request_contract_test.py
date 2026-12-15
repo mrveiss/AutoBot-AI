@@ -182,7 +182,11 @@ _STRING_OR_COMMENT_RE = re.compile(
 
 
 def _without_comments(source: str) -> str:
-    """*source* with every ``//`` and ``/* */`` comment removed; a quoted string keeps its text, even a ``//`` in it."""
+    """*source* with every ``//`` and ``/* */`` comment removed; a quoted string keeps its text, even a ``//`` in it.
+
+    Limitation: a regex literal containing a quote or ``//``, and a backtick nested inside a template's ``${}``, are not
+    understood; neither occurs in the SDK's request methods.
+    """
     return _STRING_OR_COMMENT_RE.sub(lambda match: match.group(1) or "", source)
 
 

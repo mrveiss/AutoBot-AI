@@ -319,15 +319,18 @@ async def rotate_secret_kek(
     )
 
 
+_NOT_ACTIVE_DETAIL = "the rotation was recorded but the new value is not yet active; retry the rotation"
+
+
 async def _promote_committed_rotation(
     db: AsyncSession, provider_id: uuid.UUID, field: str, actor_id: str | None, staged: dict
 ) -> str:
-    """Promote the value this request staged, then stamp the field rotated; a refusal answers 503 (#23201).
+    """Promote the value this request staged, then stamp the field rotated; a failure answers 503 (#23201).
 
     The rotated-at stamp is written only after the promotion landed, so health never reports a rotation that
     is not active; a retry stages and promotes again.
     """
-    from user_management.services.sso_rotation import SSORotationError, promote_rotation, record_promoted_rotation
+    from user_management.services.sso_rotation import promote_rotation, record_promoted_rotation
 
     try:
         vault_id = await promote_rotation(
@@ -336,12 +339,10 @@ async def _promote_committed_rotation(
         await record_promoted_rotation(db, provider_id, field, staged["rotated_at"])
         await db.commit()
         return vault_id
-    except SSORotationError as exc:
-        logger.error("Value rotation committed but not promoted: provider=%s field=%s", provider_id, field)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="the rotation was recorded but the new value is not yet active; retry the rotation",
-        ) from exc
+    except Exception as exc:  # noqa: BLE001 -- the vault refused or the stamp failed: the same retryable 503
+        await db.rollback()
+        logger.error("Value rotation committed but not promoted: provider=%s: %s", provider_id, type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NOT_ACTIVE_DETAIL) from exc
 
 
 async def _stage_value_rotation(
