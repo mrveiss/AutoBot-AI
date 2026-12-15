@@ -21,7 +21,7 @@ from api.integration_credential_headers import HEADER_CREDENTIAL_REF, INTEGRATIO
 from auth_middleware import check_admin_permission
 from llc.deps import get_session
 from models.secret import Secret
-from services.envelope_secrets_service import EnvelopeSecretsService, SecretAccessError
+from services.envelope_secrets_service import SecretAccessError
 from services.secrets_authz import PrincipalFacts
 
 USER = uuid.uuid4()
@@ -46,6 +46,10 @@ def _secret(kind=KIND_CICD, *, tags=None, active=True) -> Secret:
 class FakeCoordinator:
     def __init__(self, stored: dict, *, refuse=False):
         self.stored, self.refuse, self.reads = stored, refuse, []
+        self.held: list[Secret] = []
+
+    async def list(self, session, *, user_id, permissions, session_id=None):
+        return [*self.held]
 
     async def read(self, session, *, user_id, permissions, secret_id):
         self.reads.append(secret_id)
@@ -56,16 +60,12 @@ class FakeCoordinator:
 
 class Harness:
     def __init__(self, monkeypatch):
-        self.vault: dict[tuple[str, str], Secret] = {}
         self.audit: list[dict] = []
         self.coordinator = FakeCoordinator(CICD_JSON)
         self.created: list[tuple] = []
 
         async def facts(session, user_id, permissions):
             return PrincipalFacts(user_id=str(USER), company_roles={MY_COMPANY: "member"})
-
-        async def find(session, *, owner_vault, name):
-            return self.vault.get((owner_vault, name))
 
         def audit(secret_id, *, accessor, actor_id, granted, reader_id=None):
             self.audit.append(
@@ -80,7 +80,6 @@ class Harness:
             return True
 
         monkeypatch.setattr(ref_module, "resolve_principal_facts", facts)
-        monkeypatch.setattr(EnvelopeSecretsService, "find_by_name", staticmethod(find))
         monkeypatch.setattr(ref_module, "record_secret_access", audit)
 
         class Integration:
@@ -111,7 +110,8 @@ class Harness:
         self.client = TestClient(app)
 
     def hold(self, secret, *, company=MY_COMPANY, name=REF):
-        self.vault[(f"company:{company}", name)] = secret
+        secret.owner_vault, secret.name = f"company:{company}", name
+        self.coordinator.held.append(secret)
         return secret
 
     def cicd(self, headers=None, **kw):

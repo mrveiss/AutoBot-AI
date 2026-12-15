@@ -39,39 +39,38 @@ from api.integration_credential_headers import (
 )
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import is_credential_field
 from autobot_shared.secrets_vault import VaultKind
+from integrations.base import IntegrationConfig
 from llc.deps import get_session
 from models.secret import Secret
-from services.envelope_secrets_service import (
-    AmbiguousSecretError,
-    EnvelopeSecretsService,
-    SecretAccessError,
-    SecretNotFoundError,
-)
+from services.envelope_secrets_service import SecretAccessError, SecretNotFoundError
 from services.secrets_access_log import record_secret_access
 from services.secrets_coordinator import SecretsCoordinator
 from services.secrets_principal_resolver import resolve_principal_facts
 
 logger = get_logger(__name__)
 
-#: The credential fields a cloud secret may carry (the shape ``IntegrationConfig`` takes).
-CLOUD_FIELDS = ("api_key", "api_secret", "token")
+#: The credential fields a cloud secret may carry: the shape ``IntegrationConfig`` takes, classified by the
+#: shared vocabulary rather than listed here (#17337).
+CLOUD_FIELDS = tuple(name for name in IntegrationConfig.model_fields if is_credential_field(name))
 
 
 def _refused():
     return fixed_refusal(status.HTTP_403_FORBIDDEN)
 
 
-async def _find_company_secret(session: AsyncSession, company_vaults: list[str], ref: str) -> Secret | None:
-    """The one secret named *ref* across the caller's company vaults; ``None`` if absent or ambiguous."""
-    found: list[Secret] = []
-    for vault in company_vaults:
-        try:
-            secret = await EnvelopeSecretsService.find_by_name(session, owner_vault=vault, name=ref)
-        except AmbiguousSecretError:
-            return None
-        if secret is not None:
-            found.append(secret)
+async def _find_company_secret(
+    session: AsyncSession, coordinator: SecretsCoordinator, user_id: uuid.UUID, permissions: set[str], ref: str
+) -> Secret | None:
+    """The one secret named *ref* in the caller's company vaults; ``None`` if absent or ambiguous.
+
+    Looked up through the coordinator, so only a secret this principal may read is a candidate (#17773).
+    """
+    facts = await resolve_principal_facts(session, user_id, permissions)
+    company_vaults = {v.to_str() for v in facts.accessible_vaults() if v.kind is VaultKind.COMPANY}
+    readable = await coordinator.list(session, user_id=user_id, permissions=permissions)
+    found = [s for s in readable if s.name == ref and s.owner_vault in company_vaults]
     return found[0] if len(found) == 1 else None
 
 
@@ -101,9 +100,7 @@ async def read_credential_ref(
     """The stored JSON object of the secret *ref* names for *kind*; a 403 for anything else."""
     if not ref:
         raise _refused()
-    facts = await resolve_principal_facts(session, user_id, permissions)
-    vaults = sorted(v.to_str() for v in facts.accessible_vaults() if v.kind is VaultKind.COMPANY)
-    secret = await _find_company_secret(session, vaults, ref)
+    secret = await _find_company_secret(session, coordinator, user_id, permissions, ref)
     if secret is None:
         logger.warning("Integration credential ref refused: no such secret for %s", kind)
         raise _refused()
@@ -130,7 +127,7 @@ def _parse_stored(raw: bytes, kind: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise _refused()
     if kind == KIND_CLOUD:
-        data = {k: data.get(k) for k in CLOUD_FIELDS}
+        data = {k: data[k] for k in CLOUD_FIELDS if k in data}
         valid = all(v is None or isinstance(v, str) for v in data.values())
     else:
         valid = all(isinstance(k, str) and isinstance(v, str) for k, v in data.items())
