@@ -37,7 +37,7 @@ _SHELL_GIT = re.compile(rf"\bgit{WS}+{option_run(GIT_VALUED_FLAGS)}(?:init|commi
 _SKIP_PARTS = frozenset({"node_modules", ".git", ".worktrees", "__pycache__"})
 
 
-def is_test_file(rel: str) -> bool:
+def is_test_module_or_conftest(rel: str) -> bool:
     """A test module or conftest, by repo-relative name."""
     return is_test_filename(rel, include_js=False)
 

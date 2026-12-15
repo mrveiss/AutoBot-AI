@@ -18,7 +18,7 @@
         "repo_tests/_import_hermeticity_scope.py:Entry"
       ],
       "reason": "Same name, different concept: two detectors' own row types (a filter-file entry, a swept module); no shared contract.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "Hit",
@@ -27,7 +27,7 @@
         "repo_tests/_ui_literal_scan.py:Hit"
       ],
       "reason": "Same name, different concept: a UI-literal match and an outward-wording match, each local to its scanner.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "Reach",
@@ -36,7 +36,7 @@
         "repo_tests/_reach.py:Reach"
       ],
       "reason": "Same name, different concept: repo_tests._reach.Reach is a guard's declared floor and window; scope_box_artefact_drift.Reach counts what one drift sweep touched.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "Site",
@@ -45,7 +45,7 @@
         "repo_tests/_raw_aiohttp_session.py:Site"
       ],
       "reason": "Sibling detectors' own record: an outbound call with a policy flag (egress) and a ClientSession construction (raw session); different fields, no shared consumer.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "acquire",
@@ -54,7 +54,7 @@
         "repo_tests/machine_slot.py:acquire"
       ],
       "reason": "Same name, different concept: a Redis switch lock for an embedding build and a CI machine-slot wait.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "build_graph",
@@ -63,7 +63,7 @@
         "repo_tests/_import_cycles.py:build_graph"
       ],
       "reason": "Same name, different concept: the backend router mount graph and the module import-cycle graph.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "cache_root",
@@ -72,7 +72,7 @@
         "repo_tests/hermetic_model_cache.py:cache_root"
       ],
       "reason": "Same name, different concept: autobot_shared.paths.cache_root is the regenerable-cache home; repo_tests.hermetic_model_cache.cache_root is the empty per-session directory the tests see.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "candidates",
@@ -82,7 +82,7 @@
         "repo_tests/_unconnected_modules.py:candidates"
       ],
       "reason": "Same name, different concept: stale-sync file paths for a role, production frontend files, production backend modules.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "content_hash",
@@ -91,7 +91,7 @@
         "repo_tests/secrets_baseline_reasons.py:content_hash"
       ],
       "reason": "Same name, different concept: the knowledge fact deduplication fingerprint and the secrets-baseline legacy-keys digest.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "declare",
@@ -100,7 +100,7 @@
         "repo_tests/_reach.py:declare"
       ],
       "reason": "Same name, different concept: a branch-stewardship interest record and a reach-floor declaration.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "describe",
@@ -109,7 +109,7 @@
         "repo_tests/_import_cycles.py:describe"
       ],
       "reason": "Same name, different concept: one import cycle rendered as file:line edges, and outward-wording hits rendered one line each.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "evaluate",
@@ -118,16 +118,7 @@
         "repo_tests/_github_expressions.py:evaluate"
       ],
       "reason": "Same name, different concept: a retrieval-gate toggle score and a GitHub-expression evaluator.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
-      "symbol": "is_test_file",
-      "canonical": "pipeline-scripts/targeted_imports.py:is_test_file",
-      "sites": [
-        "repo_tests/_isolated_git_detect.py:is_test_file"
-      ],
-      "reason": "Both are thin wrappers over autobot_shared.testfile_names.is_test_filename; targeted_imports passes include_conftest=False on purpose (a conftest change must select its tests), the repo_tests one keeps conftest.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "load",
@@ -136,7 +127,7 @@
         "repo_tests/_pr_dispatch.py:load"
       ],
       "reason": "Same name, different concept: a workflow YAML reader for the dispatch test and a locale-code JSON loader.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "module_of",
@@ -145,7 +136,7 @@
         "repo_tests/stable_shard.py:module_of"
       ],
       "reason": "Same name, different concept: the file part of a pytest node id and the dotted module path of a source file.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "parse",
@@ -154,7 +145,7 @@
         "repo_tests/cross_module_symbol_binding.py:parse"
       ],
       "reason": "Same name, different concept: tools.lint._parse_cache.parse is the memoised ast.parse; cross_module_symbol_binding.parse is a path-keyed, SyntaxError-tolerant reader that calls it.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "plan",
@@ -163,7 +154,7 @@
         "repo_tests/_import_hermeticity_scope.py:plan"
       ],
       "reason": "Same name, different concept: a hermeticity-sweep selection for a pull request diff and a checklist-edge drift report.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "run_sweep",
@@ -172,17 +163,7 @@
         "repo_tests/_mocked_config_import.py:run_sweep"
       ],
       "reason": "Same name, different concept: clearing a label across issues and importing modules under a mocked config.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
-      "symbol": "scan_paths",
-      "canonical": "pipeline-scripts/tracked_key_material.py:scan_paths",
-      "sites": [
-        "repo_tests/_egress_default.py:scan_paths",
-        "repo_tests/_raw_aiohttp_session.py:scan_paths"
-      ],
-      "reason": "Three scanners' own entry points with the same (root, paths) shape and different findings (key material, egress calls, raw ClientSession). Each is its detector's API; no shared consumer.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "shard",
@@ -191,7 +172,7 @@
         "repo_tests/_suite_evidence_support.py:shard"
       ],
       "reason": "Same name, different concept: a reach-record split into line-budgeted runs and a test-support shard artifact builder.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "stale_allowances",
@@ -200,7 +181,7 @@
         "repo_tests/_ratchet_base.py:stale_allowances"
       ],
       "reason": "Same name, different concept: scanner-allowed ids the scanner no longer reports and size-ratchet allowances nothing needs.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "strip_prose",
@@ -209,7 +190,7 @@
         "repo_tests/credential_vault_prose_strip.py:strip_prose"
       ],
       "reason": "Same name, different concept: dropping description/summary keys from an OpenAPI spec and blanking comments and floating strings in source text.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "sweep",
@@ -219,7 +200,7 @@
         "repo_tests/unprefixed_placeholder_scan.py:sweep"
       ],
       "reason": "Same name, different concept: a symbol-binding sweep, a placeholder-string sweep and a drift sweep over issue payloads.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "unconnected",
@@ -229,7 +210,7 @@
         "repo_tests/_unconnected_routes.py:unconnected"
       ],
       "reason": "Same name, different concept: frontend files, backend modules and routes with no caller, each over its own population.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     },
     {
       "symbol": "verdict",
@@ -238,7 +219,7 @@
         "repo_tests/_suite_evidence_support.py:verdict"
       ],
       "reason": "Same name, different concept: an evidence verdict over shard artifacts and a required-status split of a PR's contexts.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
+      "issue": "#23226"
     }
   ]
 }

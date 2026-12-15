@@ -459,6 +459,8 @@ _CONVERTED = {
     "tools/lint/check_response_models.py": lambda f: f.resolve().parents[2],
     "autobot-backend/knowledge/bulk.py": lambda f: f.resolve().parents[2],
     "autobot-backend/operator_dashboard/gmail_service.py": lambda f: f.resolve().parents[2],
+    "autobot-backend/app_factory.py": lambda f: f.resolve().parents[1],
+    "scripts/backfill_session_org_context.py": lambda f: f.resolve().parents[1],
     "autobot-backend/prompt_manager.py": lambda f: f.resolve().parents[1],
     "autobot-backend/services/knowledge/synthesis_schema_loader.py": lambda f: f.resolve().parents[3],
     "autobot-backend/services/permission_matcher.py": lambda f: f.resolve().parents[2],
