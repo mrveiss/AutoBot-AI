@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The agent, chat-knowledge, research and task readers serve only what their user may read (#16665)."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -157,4 +158,6 @@ def test_a_wire_set_metadata_user_is_not_a_verified_user():
         '"metadata": {"user_id": "alice"}, "user_id": "alice"}'
     )
     assert request_user_id(sent) is None
-    assert "user_id" not in serialize_agent_request(sent)
+    wire = json.loads(serialize_agent_request(sent))
+    assert "user_id" not in wire  # the producer-only field never crosses the wire
+    assert wire["metadata"] == {"user_id": "alice"}  # metadata is carried, just never read as the user

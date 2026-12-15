@@ -15,7 +15,7 @@ from agents.base_agent import AgentRequest, LocalAgent, StandardizedAgentRespons
 
 class _Agent(LocalAgent):
     async def process_request(self, request):
-        return StandardizedAgentResponse(request_id=request.request_id, agent_type="t", status="success")
+        return StandardizedAgentResponse(request_id=request.request_id, agent_type="t", status="success", result=None)
 
     def get_capabilities(self):
         return []
@@ -27,6 +27,7 @@ async def _written_user(request: AgentRequest):
     agent._publish_completion_observation = AsyncMock()
     await agent._tracked_process(request, "task", datetime.now(tz=timezone.utc), None)
     await asyncio.sleep(0)  # let the fire-and-forget write run
+    assert agent._diary.write.await_count == 1, "the turn reached its diary write"
     return agent._diary.write.await_args.kwargs["user_id"]
 
 
