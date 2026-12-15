@@ -342,7 +342,6 @@ class RealtimeMCPBridge:
             user_id=user_id,
             requested_by=str(user_id or session_id or "realtime"),
             surface="realtime_voice",
-            hold_in_approvals=False,  # #23111: voice has no resume for a queue row; the hold is a stated "not run"
         )
         if verdict.outcome is not Outcome.RUN:
             return _line_refusal(verdict)

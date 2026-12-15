@@ -20,6 +20,8 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+import initialization.agent_presence_sync as agent_presence_sync
+import initialization.lifespan_shutdown as shutdown_steps
 from autobot_shared.env_drift_detector import raise_if_refused
 from autobot_shared.env_utils import env_raw, truthy
 from autobot_shared.logging_manager import get_logger
@@ -28,8 +30,6 @@ from autobot_shared.tracing import instrument_aiohttp, instrument_redis, shutdow
 from chat_history import ChatHistoryManager
 from chat_workflow import ChatWorkflowManager
 from config.manager import get_config_manager
-from initialization import agent_presence_sync
-from initialization import lifespan_shutdown as shutdown_steps
 from initialization.background_workers import start_background_workers
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
