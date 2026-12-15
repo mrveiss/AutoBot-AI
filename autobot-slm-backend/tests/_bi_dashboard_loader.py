@@ -14,8 +14,9 @@ import importlib.util
 import logging
 import sys
 import types
-from pathlib import Path
 from unittest.mock import AsyncMock
+
+from autobot_shared.paths import project_root
 
 # #11794: every sys.modules key this bootstrap writes.  Snapshotted before and
 # restored right after the module under test is loaded — the bare ModuleType
@@ -40,7 +41,7 @@ _TOUCHED_KEYS = (
     "business_intelligence_dashboard",
 )
 
-_SLM_ROOT = Path(__file__).resolve().parent.parent
+_SLM_ROOT = project_root() / "autobot-slm-backend"
 
 
 class _NC:

@@ -39,7 +39,9 @@ import types
 from pathlib import Path
 from unittest.mock import NonCallableMock
 
-SLM_ROOT = Path(__file__).resolve().parents[2]
+from autobot_shared.paths import project_root
+
+SLM_ROOT = project_root() / "autobot-slm-backend"
 if str(SLM_ROOT) not in sys.path:
     sys.path.insert(0, str(SLM_ROOT))
 

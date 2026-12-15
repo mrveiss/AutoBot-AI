@@ -12,8 +12,6 @@ and interaction patterns for inter-agent communication within AutoBot.
 
 import asyncio
 import json
-import os
-import sys
 import time
 import uuid
 from collections import deque
@@ -21,13 +19,9 @@ from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, List
 
-from autobot_shared.logging_manager import get_logger
-
-# Add project root to path for imports
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-
 from autobot_shared.env_utils import env_int  # noqa: E402
 from autobot_shared.error_boundaries import error_boundary  # noqa: E402
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.threshold_constants import RetryConfig, TimingConstants  # noqa: E402
 from protocols.message_origin import stamp  # noqa: E402

@@ -35,11 +35,11 @@ from pathlib import Path
 
 import pytest
 
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.paths import project_root, scrubbed_git_env
 from testkit import data_tree_windows as windows_mod
 
-_BACKEND_ROOT = Path(__file__).resolve().parent.parent
-_REPO_ROOT = _BACKEND_ROOT.parent
+_BACKEND_ROOT = project_root() / "autobot-backend"
+_REPO_ROOT = project_root()
 _DATA_TREES = (_REPO_ROOT / "data", _BACKEND_ROOT / "data")
 _GIT_TIMEOUT_S = 60
 _SNAPSHOT_KEY = pytest.StashKey[dict]()

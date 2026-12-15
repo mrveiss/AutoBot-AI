@@ -21,6 +21,7 @@ from jinja2 import Environment, FileSystemLoader, Template
 
 import browser_tool_prompt
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.supported_languages import SUPPORTED_LANGUAGES
 from constants.ttl_constants import TTL_24_HOURS
@@ -403,7 +404,6 @@ class PromptManager:
 
     def __init__(self, prompts_dir: str = "prompts"):
         """Initialize prompt manager with prompts directory."""
-        # Get absolute path to prompts directory
         if Path(prompts_dir).is_absolute():
             self.prompts_dir = Path(prompts_dir)
         else:
@@ -421,7 +421,7 @@ class PromptManager:
         )
 
         # Store project root for context file scanning (#4345)
-        self._root_dir = Path(__file__).parent.parent
+        self._root_dir = project_root()
 
         # Scan context files for injection patterns before loading prompts (#4345)
         try:

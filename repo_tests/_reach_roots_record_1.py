@@ -133,6 +133,14 @@ REACH_ROOTS = {
         "scripts",
         "tools",
     ),
+    "repo_tests/root_unswallowed_18101_test.py": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "pipeline-scripts",
+        "scripts",
+        "tools",
+    ),
     "repo_tests/scheduled_workflows_covered_by_failure_report_21592_test.py": (".github/workflows",),
     "repo_tests/schema_packages_exact_pinned_22726_test.py": (
         "autobot-backend",

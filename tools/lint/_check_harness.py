@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 from typing import Callable, List, Sequence, Tuple
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# The repository root for `autobot_shared` is put on the path by `_scan_helpers` below (#18101).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _scan_helpers import (  # noqa: E402

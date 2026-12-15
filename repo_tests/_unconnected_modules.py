@@ -77,7 +77,7 @@ _DOTTED_STR_RE = re.compile(r"""["']([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)["']""")
 _TOKEN_RE = re.compile(r"[\w./\-]+")
 
 
-def module_name(rel: str) -> str:
+def candidate_import_name(rel: str) -> str:
     """Dotted import name of a candidate file (relative to its import root)."""
     parts = rel.split("/")
     if parts[0] in _NON_PACKAGE_ROOTS:
@@ -186,7 +186,7 @@ def _launcher_tokens(tree: Tree) -> set[str]:
 def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
     """Candidates with no production caller, sorted."""
     cands = candidates(tree) if cands is None else cands
-    wanted = {module_name(rel): rel for rel in cands}
+    wanted = {candidate_import_name(rel): rel for rel in cands}
     called: set[str] = set()
     for rel in tree.select(".py"):
         for ref in import_refs(rel, tree.text(rel)):

@@ -53,7 +53,7 @@ from pathlib import Path
 # regardless of invocation mode (script / importlib from tests).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _scan_helpers import tracked_paths  # noqa: E402
+from _scan_helpers import project_root, tracked_paths  # noqa: E402
 
 # Top-level *.md / *.txt files a newcomer needs at the front door.
 # Anything else belongs under docs/. Extend deliberately, in the commit that
@@ -145,7 +145,7 @@ def find_violations(paths: list[str]) -> list[tuple[str, str]]:
 def main(argv: list[str] | None = None) -> int:
     """Scan the whole tracked tree; filenames from pre-commit are ignored."""
     del argv  # pass_filenames: false — the root is scanned in full every time.
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = project_root()
 
     try:
         paths = _tracked_paths(repo_root)
