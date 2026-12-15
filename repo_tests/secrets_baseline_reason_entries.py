@@ -236,15 +236,6 @@ SPECIFIC_REASONS: dict[BaselineKey, str] = {
         "revision SHA, not a secret (#17087)."
     ),
     (
-        "autobot-backend/api/vnc_handshake_bridge_test.py",
-        "Hex High Entropy String",
-        "d782ccb6785b5e3cef91a149f946a38cea88fb81",  # pragma: allowlist secret
-    ): (
-        'the test fixture byte literal `b"1234567890ABCDEF"` -- a 16-byte RFB '  # pragma: allowlist secret
-        "frame-reassembly payload (digits + hex letters), not a secret. "
-        "Re-hashed and confirmed against the baseline's hashed_secret (#17096)."
-    ),
-    (
         "autobot-backend/tests/migrations/test_orphan_secret_repair.py",
         "Secret Keyword",
         "665b1e3851eefefa3fb878654292f16597d25155",  # pragma: allowlist secret

@@ -8,7 +8,7 @@ RFC 6143's wire format (#16299).
 
 Also cross-checks encrypt_challenge/vnc_des_key against a literal
 transcription of vncdotool's independent implementation (see
-security/vnc_rfb_auth.py's module docstring) and against the canonical
+autobot_shared/vnc_rfb_auth.py's module docstring) and against the canonical
 FIPS single-DES test vector, so this suite would fail if either the bit-
 reversal or the cryptography.TripleDES(key*3) trick were ever wrong -- not
 just internally self-consistent.
@@ -22,7 +22,7 @@ import pytest
 from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
 from cryptography.hazmat.primitives.ciphers import Cipher, modes
 
-from security.vnc_rfb_auth import (
+from autobot_shared.vnc_rfb_auth import (
     RFB_VERSION,
     SECURITY_TYPE_NONE,
     SECURITY_TYPE_VNC_AUTH,
@@ -238,7 +238,7 @@ def test_triple_des_key_times_3_matches_the_canonical_fips_des_test_vector() -> 
 
 
 def test_reverse_bits_is_its_own_inverse_and_matches_reference_across_all_256_values() -> None:
-    from security.vnc_rfb_auth import _reverse_bits  # noqa: PLC0415
+    from autobot_shared.vnc_rfb_auth import _reverse_bits  # noqa: PLC0415
 
     for b in range(256):
         assert _reverse_bits(_reverse_bits(b)) == b
@@ -275,7 +275,7 @@ def test_an_oversized_reason_cap_env_value_is_clamped(monkeypatch: pytest.Monkey
     """An env value past the registered range cannot disable the cap (#22144)."""
     import importlib
 
-    import security.vnc_rfb_auth as mod
+    import autobot_shared.vnc_rfb_auth as mod
 
     monkeypatch.setenv("AUTOBOT_VNC_AUTH_MAX_REASON_BYTES", "999999999999")
     try:

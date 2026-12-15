@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Mapping
 
-from chat_workflow import limits
+import chat_workflow.limits as limits
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
 from chat_workflow.tool_call_args import clean_reply_text, parse_failure_step
 
