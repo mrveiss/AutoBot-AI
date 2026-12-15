@@ -175,10 +175,13 @@ class WorkflowVersionStore:
             logger.error("delete_version: Redis unavailable for workflow %s", workflow_id)
             return False
 
-        deleted = await redis.delete(_version_key(workflow_id, version))
-        await redis.zrem(_list_key(workflow_id), str(version))
-        if deleted:  # only a version that existed has a number worth reserving
+        key = _version_key(workflow_id, version)
+        # Reserve the number BEFORE the record goes, so a cancel between the two can never let it be reissued; only
+        # a version whose record exists has one (a list entry with no record is dropped without reserving it).
+        if await redis.get(key) is not None:
             await self._raise_floor(redis, workflow_id, version)
+        deleted = await redis.delete(key)
+        await redis.zrem(_list_key(workflow_id), str(version))
 
         if deleted:
             logger.info("Deleted version %d for workflow %s", version, workflow_id)
