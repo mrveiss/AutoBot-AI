@@ -39,6 +39,7 @@ from typing import Dict, List, Tuple
 import yaml
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import PermissionAction, PermissionMode, config
 
 logger = get_logger(__name__)
@@ -148,7 +149,7 @@ class PermissionMatcher:
             rules_path = Path(rules_file)
             if not rules_path.is_absolute():
                 # Relative to project root
-                rules_path = Path(__file__).parent.parent.parent / rules_file
+                rules_path = project_root() / rules_file
 
             if not rules_path.exists():
                 logger.warning(f"Permission rules file not found: {rules_path}")
