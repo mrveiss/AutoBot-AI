@@ -4341,6 +4341,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/secrets/migration/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_secret_migration_api_secrets_migration_proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/secrets/migration/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_secret_migration_api_secrets_migration_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/secrets/{key}": {
         parameters: {
             query?: never;
@@ -8474,6 +8506,45 @@ export interface components {
         MigrateRequest: {
             /** Target Node Id */
             target_node_id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** MigrationKeys */
+        MigrationKeys: {
+            /** Keys */
+            keys: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** MigrationProposal */
+        MigrationProposal: {
+            /** Approval Id */
+            approval_id: string;
+            /** Created */
+            created: boolean;
+            /** Status */
+            status: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** MigrationResult */
+        MigrationResult: {
+            /** Copied */
+            copied: string[];
+            /** Skipped */
+            skipped: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** MigrationRun */
+        MigrationRun: {
+            /**
+             * Approval Id
+             * Format: uuid
+             */
+            approval_id: string;
+            /** Keys */
+            keys: string[];
         } & {
             [key: string]: unknown;
         };
@@ -22261,6 +22332,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DependentRolesResponse"];
+                };
+            };
+        };
+    };
+    propose_secret_migration_api_secrets_migration_proposals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrationKeys"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationProposal"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_secret_migration_api_secrets_migration_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrationRun"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationResult"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
