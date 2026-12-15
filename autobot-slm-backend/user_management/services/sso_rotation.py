@@ -242,6 +242,18 @@ async def _finish_rewrap(
     return {"rotated_at": now_iso, "action": "rotate_kek", **located}
 
 
+async def _stage_pending(name: str, new_value: str, actor_id: str | None, what: str) -> str:
+    """Write the pending vault value; a root-key rotation in progress is ``SSORotationUnavailable`` (a 503)."""
+    try:
+        return await slm_vault.set_pending(
+            None, name, new_value, secret_type=SSO_SECRET_TYPE, actor=actor_id or slm_vault.SERVICE_ACTOR
+        )
+    except slm_vault.SlmVaultRotationInProgress as exc:
+        raise SSORotationUnavailable(slm_vault.ROTATION_IN_PROGRESS_DETAIL) from exc
+    except slm_vault.SlmVaultError as exc:
+        raise SSORotationError(f"value rotation failed for {what}: {exc}") from exc
+
+
 async def rotate_value(
     session: AsyncSession,
     *,
@@ -252,25 +264,15 @@ async def rotate_value(
 ) -> dict[str, Any]:
     """Stage a new SSO secret value as PENDING in the SLM vault and record the rotation on the provider (#23201).
 
-    Two-phase: the vault and the users database cannot share a transaction, so the new value is written as a
-    pending version beside the active one (which keeps being served) and the provider update is added to
-    *session* without committing. The caller commits *session* and only then calls :func:`promote_rotation`.
-    A failed provider save leaves the active credential and the rotation status as they were; the pending
-    value stays for a retry, which replaces it.
+    Two-phase: the vault and the users database cannot share a transaction, so the new value is written pending
+    beside the active one (still served) and the provider update is added to *session* uncommitted. The caller
+    commits *session*, then calls :func:`promote_rotation`; a failed save leaves the active credential and status as
+    they were, and the pending value waits for a retry.
     """
     _require_secret_field(field)
     await _load_provider(session, provider_id)
-
     name = sso_vault_name(provider_id, field)
-    try:
-        operation = await slm_vault.set_pending(
-            None, name, new_value, secret_type=SSO_SECRET_TYPE, actor=actor_id or slm_vault.SERVICE_ACTOR
-        )
-    except slm_vault.SlmVaultRotationInProgress as exc:
-        raise SSORotationUnavailable(slm_vault.ROTATION_IN_PROGRESS_DETAIL) from exc
-    except slm_vault.SlmVaultError as exc:
-        raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: {exc}") from exc
-
+    operation = await _stage_pending(name, new_value, actor_id, f"provider {provider_id} field {field}")
     now_iso = utc_timestamp()
     await _update_provider_config(session, provider_id, {_rotated_at_key(field): now_iso})
     await _write_audit(

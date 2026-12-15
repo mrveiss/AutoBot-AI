@@ -234,24 +234,19 @@ class MigrationResult(BaseModel):
     skipped: List[str]
 
 
-class RotationAbort(BaseModel):
-    """The new root key the rotation to abandon was moving to; it proves which rotation, and is never echoed."""
+class RotationKey(BaseModel):
+    """The new root key of the rotation to abort or finish: it proves which rotation, and is never echoed.
 
-    new_root_key: str = Field(min_length=1, max_length=256, repr=False)
-
-
-@router.post("/vault/rotation/abort")
-async def abort_vault_rotation(
-    body: RotationAbort,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
-) -> dict[str, bool]:
-    """Lift the write block of a root-key rotation abandoned before any entry moved (admin only, audited).
-
-    409 lists the entries already sealed under the new key: the rotation must then be finished, not aborted.
+    No ``max_length``: a validation error would echo the input; ``_new_kek`` rejects a bad key with a fixed message.
     """
+
+    new_root_key: str = Field(min_length=1, repr=False)
+
+
+async def _rotation_step(step: Any, body: RotationKey, db: AsyncSession, user: dict) -> None:
+    """Run an audited rotation step and commit; 409 lists entries blocking an abort, 404 when none is marked."""
     try:
-        aborted = await slm_vault.abort_rotation(db, body.new_root_key, actor=_actor_of(user))
+        done = await step(db, body.new_root_key, actor=_actor_of(user))
         await db.commit()
     except slm_vault.SlmVaultRotationNotAbortable as exc:
         await db.rollback()
@@ -259,9 +254,33 @@ async def abort_vault_rotation(
     except slm_vault.SlmVaultError as exc:
         await db.rollback()
         raise slm_vault.refusal_http(exc) from exc
-    if not aborted:
+    if not done:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="No root-key rotation is in progress")
+
+
+@router.post("/vault/rotation/abort")
+async def abort_vault_rotation(
+    body: RotationKey,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
+) -> dict[str, bool]:
+    """Lift the write block of a root-key rotation abandoned before any entry moved (admin only, audited).
+
+    409 lists the entries already sealed under the new key: the rotation must then be finished, not aborted.
+    """
+    await _rotation_step(slm_vault.abort_rotation, body, db, user)
     return {"aborted": True}
+
+
+@router.post("/vault/rotation/finish")
+async def finish_vault_rotation(
+    body: RotationKey,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
+) -> dict[str, bool]:
+    """End a completed root-key rotation once every worker runs the new key: removes the write block (audited)."""
+    await _rotation_step(slm_vault.finish_rotation, body, db, user)
+    return {"finished": True}
 
 
 @router.post("/migration/proposals", response_model=MigrationProposal)

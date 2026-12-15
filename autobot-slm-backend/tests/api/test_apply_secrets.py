@@ -498,7 +498,7 @@ def test_the_abort_route_lifts_a_marked_rotation_audits_it_and_commits(vault_rou
     db = FakeAsyncSession()
     db.commit = AsyncMock()
 
-    result = _run(_secrets_mod.abort_vault_rotation(_secrets_mod.RotationAbort(new_root_key=new_root), db, _ADMIN))
+    result = _run(_secrets_mod.abort_vault_rotation(_secrets_mod.RotationKey(new_root_key=new_root), db, _ADMIN))
 
     assert result == {"aborted": True}
     db.commit.assert_awaited_once()
@@ -520,7 +520,7 @@ def test_the_abort_route_is_a_409_naming_the_entries_already_under_the_new_key(v
     db.rollback = AsyncMock()
 
     with pytest.raises(HTTPException) as refused:
-        _run(_secrets_mod.abort_vault_rotation(_secrets_mod.RotationAbort(new_root_key=new_root), db, _ADMIN))
+        _run(_secrets_mod.abort_vault_rotation(_secrets_mod.RotationKey(new_root_key=new_root), db, _ADMIN))
 
     assert refused.value.status_code == 409 and _KEY in refused.value.detail
     db.rollback.assert_awaited()
@@ -533,13 +533,47 @@ def test_the_abort_route_is_a_404_when_no_rotation_is_marked_and_a_422_for_a_mal
     with pytest.raises(HTTPException) as none:
         _run(
             _secrets_mod.abort_vault_rotation(
-                _secrets_mod.RotationAbort(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
+                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
             )
         )
     with pytest.raises(HTTPException) as malformed:
         _run(
             _secrets_mod.abort_vault_rotation(
-                _secrets_mod.RotationAbort(new_root_key="not-32-bytes"), FakeAsyncSession(), _ADMIN
+                _secrets_mod.RotationKey(new_root_key="not-32-bytes"), FakeAsyncSession(), _ADMIN
             )
         )
     assert none.value.status_code == 404 and malformed.value.status_code == 422
+
+
+def test_the_finish_route_removes_the_marker_audits_it_and_commits(vault_routes):
+    new_root = _new_root()
+    _run(_mark_rotation(vault_routes, new_root))
+    db = FakeAsyncSession()
+    db.commit = AsyncMock()
+
+    result = _run(_secrets_mod.finish_vault_rotation(_secrets_mod.RotationKey(new_root_key=new_root), db, _ADMIN))
+
+    assert result == {"finished": True}
+    db.commit.assert_awaited_once()
+    assert [e["operation"] for e in vault_routes.audit] == ["rotation-finish"]
+    assert vault_routes.module.ROTATION_MARKER not in vault_routes.rows
+
+
+def test_the_finish_route_is_a_404_without_a_rotation_and_a_422_for_a_key_that_is_not_the_marked_one(vault_routes):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as none:
+        _run(
+            _secrets_mod.finish_vault_rotation(
+                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
+            )
+        )
+    _run(_mark_rotation(vault_routes, _new_root()))
+    with pytest.raises(HTTPException) as wrong:
+        _run(
+            _secrets_mod.finish_vault_rotation(
+                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
+            )
+        )
+    assert none.value.status_code == 404 and wrong.value.status_code == 422
+    assert vault_routes.module.ROTATION_MARKER in vault_routes.rows

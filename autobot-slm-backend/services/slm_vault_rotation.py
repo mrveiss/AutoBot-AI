@@ -2,19 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Root-key rotation for the SLM vault: the write block between the rewrap pass and the cutover (#23198).
+"""Root-key rotation for the SLM vault: the write block between the rewrap pass and ``finish_rotation`` (#23198).
 
 Rotation is "rewrap every entry's DEK to the new KEK, then switch the process to the new root key". A write that
 lands in between would seal a fresh DEK under the OLD key and be stranded at the cutover, so the first rewrap
 writes a marker row (``slm_vault.ROTATION_MARKER``: no secret, only the target KEK's fingerprint) and every vault
-write is refused (``SlmVaultRotationInProgress``, 503 at the APIs) until the loaded root key matches it, which
-deletes the marker. Writers and the marker are ordered by one transaction-scoped advisory lock (writers shared,
-rewrap and abort exclusive), because before the first rewrap there is no marker row to lock.
+write by a process whose loaded root key does not match it is refused (``SlmVaultRotationInProgress``, 503 at the
+APIs); ``finish_rotation`` deletes the marker once every worker is on the new key. Writers and the marker are
+ordered by one transaction-scoped advisory lock (writers shared, rewrap, abort and finish exclusive), because before
+the first rewrap there is no marker row to lock.
 
 This module imports ``services.slm_vault`` and reaches its seams (``_find``, ``_scoped``, ``_audit``...) through
 it at call time, so the one place a test replaces them stays ``slm_vault``. ``slm_vault`` imports this module
-lazily, on first use, and keeps ``rewrap_secret`` and ``abort_rotation`` as its public entry points. The new root
-key is only ever turned into a KEK and hashed here: it is never logged, audited or stored.
+lazily, on first use, and keeps ``rewrap_secret``, ``abort_rotation`` and ``finish_rotation`` as its public entry
+points. The new root key is only ever turned into a KEK and hashed here: never logged, audited or stored.
 """
 
 from __future__ import annotations
@@ -49,20 +50,18 @@ async def _lock_rotation(session: AsyncSession, *, exclusive: bool) -> None:
 
 
 async def refuse_during_rotation(session: AsyncSession) -> None:
-    """Raise ``SlmVaultRotationInProgress`` while a rotation's target key is not yet the loaded root key (#23198).
+    """Raise ``SlmVaultRotationInProgress`` while a rotation's target key is not the loaded root key (#23198).
 
-    Until this process runs with the marker's KEK, a DEK sealed under ``_kek()`` would be stranded at the cutover,
-    so writes wait. Once the loaded key matches, the cutover happened and the marker (a row with no secret) is
-    deleted in the writer's transaction. A later revert to the old root key is then NOT blocked by the vault:
-    entries rewrapped to the new key do not open under the old one, which is the operator's to avoid.
+    A DEK sealed under ``_kek()`` is stranded unless this process runs with the marker's KEK, so a writer whose
+    loaded key matches passes and one still on the old key (a worker not yet restarted) stays refused. The marker
+    is NOT deleted at the cutover: only ``finish_rotation`` (explicit, audited) removes it, once every worker is
+    on the new key. Race-freedom of "read the marker, then commit" against ``_mark_rotation`` rests on the shared
+    advisory lock plus READ COMMITTED (the SLM database default): the marker read happens after the lock is held.
     """
     await _lock_rotation(session, exclusive=False)
     marker = await slm_vault._find(session, slm_vault.ROTATION_MARKER)
-    if marker is None:
-        return
-    if marker.sealed_value.get("target_kek_sha256") != _kek_fingerprint(slm_vault._kek()):
+    if marker is not None and marker.sealed_value.get("target_kek_sha256") != _kek_fingerprint(slm_vault._kek()):
         raise slm_vault.SlmVaultRotationInProgress("a root-key rotation is in progress")
-    await slm_vault._remove(session, marker)  # the cutover happened; the marker has done its job
 
 
 async def _mark_rotation(session: AsyncSession, new_kek: bytes) -> None:
@@ -86,29 +85,57 @@ async def _mark_rotation(session: AsyncSession, new_kek: bytes) -> None:
     await session.flush()
 
 
+async def _locked_marker(session: AsyncSession, new_kek: bytes) -> slm_vault.SlmVaultSecret | None:
+    """The marker under the exclusive lock, ``None`` when no rotation is marked; the key must be the one it names."""
+    await _lock_rotation(session, exclusive=True)
+    marker = await slm_vault._find(session, slm_vault.ROTATION_MARKER, lock=True)
+    if marker is not None and marker.sealed_value.get("target_kek_sha256") != _kek_fingerprint(new_kek):
+        raise slm_vault.SlmVaultBadRotationKey("the key given is not the one this rotation moves to")
+    return marker
+
+
+async def _drop_marker(session: AsyncSession, marker: slm_vault.SlmVaultSecret, operation: str, actor: str) -> None:
+    """Delete the marker (a row with no secret) and audit *operation*; no stored value is touched."""
+    await slm_vault._remove(session, marker)
+    await session.flush()
+    await slm_vault._audit(slm_vault.ROTATION_MARKER, operation, actor)
+
+
 async def abort_rotation(
     db: AsyncSession | None, new_root_key_b64: str, *, actor: str = slm_vault.SERVICE_ACTOR
 ) -> bool:
     """Lift the write block of a rotation abandoned before any entry moved; ``False`` when none is marked.
 
     A rewrapped entry opens ONLY under the new KEK, so while any is sealed under it ``SlmVaultRotationNotAbortable``
-    lists them and the rotation must be finished (cut over) instead. *new_root_key_b64* must be the key the marker
-    names. Only the marker goes; no stored value is touched. Audited (``rotation-abort``).
+    lists them and the rotation must be finished (``finish_rotation``) instead. *new_root_key_b64* must be the key
+    the marker names. Audited (``rotation-abort``).
     """
     new_kek = _new_kek(new_root_key_b64)
     async with slm_vault._scoped(db) as session:
-        await _lock_rotation(session, exclusive=True)
-        marker = await slm_vault._find(session, slm_vault.ROTATION_MARKER, lock=True)
+        marker = await _locked_marker(session, new_kek)
         if marker is None:
             return False
-        if marker.sealed_value.get("target_kek_sha256") != _kek_fingerprint(new_kek):
-            raise slm_vault.SlmVaultBadRotationKey("the key given is not the one this rotation moves to")
         moved = sorted(row.name for row in await slm_vault._list(session) if _already_under(row, new_kek))
         if moved:
             raise slm_vault.SlmVaultRotationNotAbortable(moved)
-        await slm_vault._remove(session, marker)
-        await session.flush()
-        await slm_vault._audit(slm_vault.ROTATION_MARKER, slm_vault.OP_ROTATION_ABORT, actor)
+        await _drop_marker(session, marker, slm_vault.OP_ROTATION_ABORT, actor)
+        return True
+
+
+async def finish_rotation(
+    db: AsyncSession | None, new_root_key_b64: str, *, actor: str = slm_vault.SERVICE_ACTOR
+) -> bool:
+    """End a completed rotation by removing its marker; ``False`` when none is marked. Audited (``rotation-finish``).
+
+    The operator calls it once every worker runs with the new root key: until then a worker still on the old key
+    stays refused. Only a key matching the marker may finish it, so a stale or wrong key cannot.
+    """
+    new_kek = _new_kek(new_root_key_b64)
+    async with slm_vault._scoped(db) as session:
+        marker = await _locked_marker(session, new_kek)
+        if marker is None:
+            return False
+        await _drop_marker(session, marker, slm_vault.OP_ROTATION_FINISH, actor)
         return True
 
 

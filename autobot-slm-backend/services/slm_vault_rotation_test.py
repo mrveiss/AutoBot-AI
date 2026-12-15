@@ -69,7 +69,29 @@ def test_a_write_after_the_cutover_succeeds_and_the_entry_opens_under_the_new_ke
     monkeypatch.setenv(ROOT_KEY_ENV, new_root)  # the cutover: the process now runs with the new root key
     _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"))
     assert _run(vault.module.get_secret(None, KEY)) == SECOND
-    assert vault.module.ROTATION_MARKER not in vault.rows  # the cutover removed the marker (#23198)
+    assert vault.module.ROTATION_MARKER in vault.rows  # only finish_rotation removes it (#23198)
+
+
+def test_a_worker_still_on_the_old_key_stays_refused_after_the_cutover(vault, monkeypatch):
+    """A rolling restart: the marker stays, so an old-key worker cannot seal under the old KEK."""
+    old_root = os.environ[ROOT_KEY_ENV]
+    new_root = _rotating(vault)
+    monkeypatch.setenv(ROOT_KEY_ENV, new_root)
+    _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"))  # a restarted worker
+    monkeypatch.setenv(ROOT_KEY_ENV, old_root)  # a worker not yet restarted
+    with pytest.raises(vault.module.SlmVaultRotationInProgress):
+        _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
+
+
+def test_finish_removes_the_marker_audits_it_and_needs_the_marked_key(vault):
+    new_root = _rotating(vault)
+    with pytest.raises(vault.module.SlmVaultBadRotationKey):
+        _run(vault.module.finish_rotation(None, _new_root(), actor="admin-3"))
+    assert vault.module.ROTATION_MARKER in vault.rows
+    assert _run(vault.module.finish_rotation(None, new_root, actor="admin-3")) is True
+    assert _run(vault.module.finish_rotation(None, new_root, actor="admin-3")) is False
+    assert vault.audit[-1]["operation"] == "rotation-finish" and new_root not in repr(vault.audit)
+    assert vault.module.ROTATION_MARKER not in vault.rows
 
 
 async def _mark(vault, new_root):

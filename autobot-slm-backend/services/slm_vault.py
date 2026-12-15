@@ -76,7 +76,12 @@ PHASE_INTENT = "intent"
 #: The width of ``slm_vault_secrets.name`` (``models/slm_vault_secret.py``); a longer name cannot be stored.
 NAME_MAX_LENGTH = 255
 OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE, OP_REWRAP = "set", "rotate", "delete", "migrate", "rewrap"
-OP_PENDING, OP_PROMOTE, OP_ROTATION_ABORT = "pending", "promote", "rotation-abort"
+OP_PENDING, OP_PROMOTE, OP_ROTATION_ABORT, OP_ROTATION_FINISH = (
+    "pending",
+    "promote",
+    "rotation-abort",
+    "rotation-finish",
+)
 OP_REMOTE_COPY_POSSIBLE, OP_DELETE_SCHEDULED = "remote-copy-possible", "delete-scheduled"
 #: The reserved row marking a root-key rotation in progress (#23198); it holds no secret, only the fingerprint of
 #: the KEK the pass is rewrapping to. Durable and in the vault's own table, so every worker sees it.
@@ -455,6 +460,11 @@ async def rewrap_secret(
 async def abort_rotation(db: AsyncSession | None, new_root_key_b64: str, *, actor: str = SERVICE_ACTOR) -> bool:
     """Lift the write block of a rotation abandoned before any entry moved (``services.slm_vault_rotation``)."""
     return await _rotation().abort_rotation(db, new_root_key_b64, actor=actor)
+
+
+async def finish_rotation(db: AsyncSession | None, new_root_key_b64: str, *, actor: str = SERVICE_ACTOR) -> bool:
+    """End a completed rotation by removing its marker (``services.slm_vault_rotation``); audited."""
+    return await _rotation().finish_rotation(db, new_root_key_b64, actor=actor)
 
 
 async def record_legacy_delete(name: str, actor: str, *, operation: str = OP_DELETE, store: str = "legacy") -> None:
