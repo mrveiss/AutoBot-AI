@@ -55,7 +55,27 @@ describe('WorkflowVersionHistory', () => {
     const w = await mountPanel()
     expect(w.findAll('li[data-test="version-row"]')).toHaveLength(2)
     expect(w.text()).toContain('Version 2')
-    expect(w.text()).toContain('restored from version 1')
+    expect(w.text()).toContain('Restored from version 1')
+  })
+
+  it('translates the notes the backend writes and shows typed notes as written', async () => {
+    const note = (version: number, notes: string) => ({ workflow_id: 'wf1', version, created_at: '2026-01-01T00:00:00Z', notes })
+    mockCall.mockResolvedValue({
+      total: 4,
+      restorable: true,
+      versions: [
+        note(4, ''),
+        note(3, 'initial version'),
+        note(2, 'notification config updated'),
+        note(1, 'fixed the deploy order'),
+      ],
+    })
+    const w = await mountPanel()
+    const rows = w.findAll('li[data-test="version-row"]').map((r) => r.text())
+    expect(rows[0]).toContain('No notes')
+    expect(rows[1]).toContain('Initial version')
+    expect(rows[2]).toContain('Notification settings updated')
+    expect(rows[3]).toContain('fixed the deploy order')
   })
 
   it('diffs the two picked versions, older first', async () => {

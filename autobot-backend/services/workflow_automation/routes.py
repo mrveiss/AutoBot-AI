@@ -39,7 +39,13 @@ from .models import (
 from .persistence import load_notification_config, save_notification_config
 from .read_routes import router as read_router
 from .version_routes import router as version_router
-from .versioning import definition_snapshot, hold_workflow_lock, hydrate_notification_config, record_version
+from .versioning import (
+    NOTIFICATION_NOTE,
+    definition_snapshot,
+    hold_workflow_lock,
+    hydrate_notification_config,
+    record_version,
+)
 from .workflow_ownership import caller_id, find_workflow
 from .ws_endpoint import serve_workflow_socket
 
@@ -482,6 +488,14 @@ def _notification_config_from(
     )
 
 
+async def _restore_previous_routing(wf) -> None:
+    """Best effort: a write whose reply was lost may have landed, so put the live routing back (logged on failure)."""
+    try:
+        await save_notification_config(wf.workflow_id, wf.notification_config, strict=True)
+    except Exception:
+        logger.error("Could not restore the previous notification routing of %s", wf.workflow_id, exc_info=True)
+
+
 async def _apply_notification_edit(workflow_id: str, request: NotificationConfigRequest, current_user: dict):
     """Set, persist and version a workflow's notification config under its lock; returns the workflow."""
     wf = _find_workflow(workflow_id, current_user)
@@ -491,10 +505,11 @@ async def _apply_notification_edit(workflow_id: str, request: NotificationConfig
             await save_notification_config(workflow_id, config, strict=True)
         except Exception:
             logger.warning("Notification routing not persisted for %s", workflow_id, exc_info=True)
+            await _restore_previous_routing(wf)
             raise HTTPException(status_code=503, detail="Notification routing could not be saved")
         wf.notification_config = config
         definition = definition_snapshot(wf)  # this edit's own definition, taken with no await since the write
-        await record_version(wf, "notification config updated", definition)  # #20711: every edit saves a version
+        await record_version(wf, NOTIFICATION_NOTE, definition)  # #20711: every edit saves a version
     return wf
 
 

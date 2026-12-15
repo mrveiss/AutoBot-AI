@@ -168,7 +168,11 @@ class WorkflowVersionStore:
         return version
 
     async def publish_version(self, workflow_id: str, version: int) -> None:
-        """Make a pending row visible; raises ``VersionStoreUnavailable`` when it cannot be published."""
+        """Make a pending row visible; raises ``VersionStoreUnavailable`` when it cannot be published.
+
+        A pending row that is never published (the restore failed and its cleanup delete failed too) stays
+        hidden from list/get/diff and only leaves a gap in the version numbering.
+        """
         redis = await get_async_redis_client(database="workflows")
         raw = await redis.get(_version_key(workflow_id, version)) if redis is not None else None
         if raw is None:

@@ -30,7 +30,7 @@ from .models import (
     WorkflowStep,
 )
 from .templates import AutomationStepTemplateManager
-from .versioning import evict_workflow_lock, hold_workflow_lock, record_version
+from .versioning import INITIAL_VERSION_NOTE, evict_workflow_lock, hold_workflow_lock, record_version
 from .workflow_ownership import is_owner_or_admin
 
 logger = get_logger(__name__)
@@ -226,7 +226,7 @@ class WorkflowAutomationManager:
 
         # Snapshot initial state for rollback/audit (#2145); edits record theirs through the same hook (#20711)
         async with hold_workflow_lock(workflow_id):  # a concurrent notification edit takes the same lock
-            await record_version(workflow, "initial version")
+            await record_version(workflow, INITIAL_VERSION_NOTE)
 
         logger.info("Created automated workflow %s: %s", workflow_id, name)
         return workflow_id

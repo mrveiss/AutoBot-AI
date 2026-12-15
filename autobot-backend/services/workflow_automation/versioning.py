@@ -56,7 +56,14 @@ _LOCK_USERS: Dict[str, int] = {}
 # Workflows whose lock eviction was requested while it was in use; the last user to release drops it.
 _EVICT_PENDING: set[str] = set()
 
+# Notes the backend writes into the history itself; the version panel (WorkflowVersionHistory.vue) translates
+# them, and repo_tests/workflow_version_notes_pin_test.py fails when the two sides drift apart.
+INITIAL_VERSION_NOTE = "initial version"
+NOTIFICATION_NOTE = "notification config updated"
+RESTORED_NOTE_PREFIX = "restored from version"
+
 # Workflows whose routing rollback was given up on: Redis may still hold a restore candidate's routing.
+# In memory on purpose: per-process like the ActiveWorkflow it repairs, so a restart drops both and loses this.
 _ROUTING_REPAIR: set[str] = set()
 
 # A failed routing rollback is retried this many times before it is given up on and logged.
@@ -175,7 +182,7 @@ async def _save_restore_version(workflow: ActiveWorkflow, candidate: ActiveWorkf
         new_version = await WorkflowVersionStore().save_version(
             workflow.workflow_id,
             definition_snapshot(candidate),
-            notes=f"restored from version {from_version}",
+            notes=f"{RESTORED_NOTE_PREFIX} {from_version}",
             pending=True,  # hidden from history until the restore has applied
         )
     except Exception as exc:
@@ -240,6 +247,7 @@ async def hold_workflow_lock(workflow_id: str) -> AsyncIterator[None]:
 
 def evict_workflow_lock(workflow_id: str) -> None:
     """Drop the lock of a workflow removed for good; a lock held or awaited goes when its last user leaves."""
+    _ROUTING_REPAIR.discard(workflow_id)
     if _LOCK_USERS.get(workflow_id, 0) == 0:
         _WORKFLOW_LOCKS.pop(workflow_id, None)
     else:
@@ -290,6 +298,8 @@ async def hydrate_notification_config(workflow: ActiveWorkflow, load: Any) -> No
     Serialised with a restore and a PUT, so a GET never installs a candidate routing that a restore is
     still deciding on, and never installs one a failed rollback left behind (#20711).
     """
+    if workflow.notification_config is not None and workflow.workflow_id not in _ROUTING_REPAIR:
+        return  # nothing to hydrate or repair: no lock needed
     async with hold_workflow_lock(workflow.workflow_id):
         if workflow.workflow_id in _ROUTING_REPAIR:
             await _persist_notifications(workflow.workflow_id, workflow.notification_config)
@@ -334,7 +344,12 @@ async def _discard_version(workflow_id: str, version: int) -> None:
             "workflow_versioning: could not delete unapplied version %d of %s", version, workflow_id, exc_info=True
         )
     if not removed:
-        logger.error("workflow_versioning: unapplied restore version %d of %s remains in history", version, workflow_id)
+        logger.warning(
+            "workflow_versioning: pending (hidden) restore version %d of workflow %s was not deleted; "
+            "it stays unlisted and leaves a numbering gap",
+            version,
+            workflow_id,
+        )
 
 
 def _require_unstarted(workflow: ActiveWorkflow, what: str) -> None:
