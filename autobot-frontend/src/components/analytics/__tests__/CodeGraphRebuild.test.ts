@@ -75,7 +75,7 @@ describe('CodeGraphRebuild', () => {
 
     await vi.advanceTimersByTimeAsync(2000)
     await flushPromises()
-    expect(wrapper.find('.rebuild-done').text()).toContain(en.analytics.codebase.rebuildGraph.done)
+    expect(wrapper.find('[role="status"]').text()).toContain(en.analytics.codebase.rebuildGraph.done)
     expect(wrapper.find('button').attributes('disabled')).toBeUndefined()
     expect(wrapper.find('progress').exists()).toBe(false)
   })
@@ -85,7 +85,7 @@ describe('CodeGraphRebuild', () => {
     const wrapper = mountAction()
     await click(wrapper)
 
-    expect(wrapper.find('.rebuild-failed').text()).toContain('clone path missing')
+    expect(wrapper.find('[role="alert"]').text()).toContain('clone path missing')
     expect(wrapper.find('button').attributes('disabled')).toBeUndefined()
   })
 
@@ -94,7 +94,7 @@ describe('CodeGraphRebuild', () => {
     const wrapper = mountAction()
     await click(wrapper)
 
-    expect(wrapper.find('.rebuild-failed').text()).toContain(en.analytics.codebase.rebuildGraph.startFailed)
+    expect(wrapper.find('[role="alert"]').text()).toContain(en.analytics.codebase.rebuildGraph.startFailed)
     expect(call.mock.calls.filter(([, path]) => path === STATUS)).toHaveLength(0)
   })
 
@@ -108,7 +108,7 @@ describe('CodeGraphRebuild', () => {
     await vi.advanceTimersByTimeAsync(2000 * 6)
     await flushPromises()
 
-    expect(wrapper.find('.rebuild-failed').text()).toContain(en.analytics.codebase.rebuildGraph.statusLost)
+    expect(wrapper.find('[role="alert"]').text()).toContain(en.analytics.codebase.rebuildGraph.statusLost)
   })
 
   it('without a selected source it asks for one and sends nothing', async () => {
@@ -116,6 +116,6 @@ describe('CodeGraphRebuild', () => {
     await click(wrapper)
 
     expect(call).not.toHaveBeenCalled()
-    expect(wrapper.find('.rebuild-failed').text()).toContain(en.analytics.codebase.impact.needsSource)
+    expect(wrapper.find('[role="alert"]').text()).toContain(en.analytics.codebase.impact.needsSource)
   })
 })

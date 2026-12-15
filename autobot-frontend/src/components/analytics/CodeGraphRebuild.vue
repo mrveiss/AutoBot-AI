@@ -4,7 +4,7 @@
 
 <!-- Issue #21366: build (or rebuild) the code graph of the selected source and show how the build is going. -->
 <template>
-  <div class="graph-rebuild">
+  <div class="flex flex-col gap-2 mb-4">
     <button
       type="button"
       class="action-btn"
@@ -15,14 +15,14 @@
       {{ phase === 'running' ? $t('analytics.codebase.rebuildGraph.running') : $t('analytics.codebase.rebuildGraph.action') }}
     </button>
 
-    <div v-if="phase === 'running'" class="rebuild-status" role="status">
-      <progress class="rebuild-progress" max="100" :value="progressPercent" />
-      <span class="rebuild-message">{{ progressMessage }}</span>
+    <div v-if="phase === 'running'" class="flex items-center gap-2" role="status">
+      <progress class="w-64 max-w-full" max="100" :value="progressPercent" />
+      <span>{{ progressMessage }}</span>
     </div>
-    <p v-else-if="phase === 'done'" class="rebuild-status rebuild-done" role="status">
+    <p v-else-if="phase === 'done'" class="flex items-center gap-2 m-0 text-autobot-success" role="status">
       <Icon name="check-circle" /> {{ $t('analytics.codebase.rebuildGraph.done') }}
     </p>
-    <p v-else-if="phase === 'failed'" class="rebuild-status rebuild-failed" role="alert">
+    <p v-else-if="phase === 'failed'" class="flex items-center gap-2 m-0 text-autobot-error" role="alert">
       <Icon name="exclamation-triangle" /> {{ errorMessage }}
     </p>
   </div>
@@ -39,31 +39,3 @@ const { phase, errorMessage, progressPercent, progressMessage, rebuild } = useCo
   withSourceId: props.withSourceId,
 })
 </script>
-
-<style scoped>
-.graph-rebuild {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm, 0.5rem);
-  margin-bottom: var(--spacing-md, 1rem);
-}
-
-.rebuild-status {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm, 0.5rem);
-  margin: 0;
-}
-
-.rebuild-progress {
-  flex: 0 1 16rem;
-}
-
-.rebuild-done {
-  color: var(--color-success);
-}
-
-.rebuild-failed {
-  color: var(--color-danger);
-}
-</style>
