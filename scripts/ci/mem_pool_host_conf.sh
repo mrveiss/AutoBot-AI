@@ -47,13 +47,24 @@ mem_total_mb() {
   printf '%s' $(( 10#$kb / 1024 ))
 }
 
-# The unit's finite MemoryMax in MB, or nothing when there is no unit or its limit is infinity.
+# The unit's finite MemoryMax in MB, or nothing when there is no unit or its limit is infinite (systemd prints
+# `infinity`, or the uint64 maximum on some versions). The branch taken is said on stderr. A unit that is not loaded
+# is an error, so a mistyped name cannot fall back to MemTotal and oversubscribe the host.
 unit_memory_max_mb() {
-  local raw
-  [[ -n "$1" ]] || return 0
-  raw="$("${SYSTEMCTL:-systemctl}" show -p MemoryMax --value "$1")" || die "cannot read MemoryMax of unit $1"
-  if [[ "$raw" == infinity ]]; then return 0; fi
-  [[ "$raw" =~ ^[0-9]{1,18}$ ]] || die "MemoryMax of unit $1 is '$raw', not a byte count or infinity"
+  local unit="$1" raw state sc="${SYSTEMCTL:-systemctl}"
+  if [[ -z "$unit" ]]; then
+    echo "no --unit: pool = MemTotal - reserve" >&2
+    return 0
+  fi
+  state="$("$sc" show -p LoadState --value "$unit")" || die "cannot read LoadState of unit $unit"
+  [[ "$state" == loaded ]] || die "unit $unit is not loaded (LoadState '$state'); check the name"
+  raw="$("$sc" show -p MemoryMax --value "$unit")" || die "cannot read MemoryMax of unit $unit"
+  if [[ "$raw" == infinity || "$raw" == 18446744073709551615 ]]; then
+    echo "unit $unit has no finite MemoryMax: pool = MemTotal - reserve" >&2
+    return 0
+  fi
+  [[ "$raw" =~ ^[0-9]{1,18}$ ]] || die "MemoryMax of unit $unit is '$raw', not a byte count or infinity"
+  echo "unit $unit has a finite MemoryMax: pool = MemoryMax (capped at MemTotal)" >&2
   printf '%s' $(( raw / 1048576 ))
 }
 

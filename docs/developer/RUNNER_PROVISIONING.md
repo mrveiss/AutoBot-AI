@@ -127,7 +127,7 @@ scripts/ci/mem_pool_host_conf.sh --unit <runner service unit> --workers 2 --writ
 
 This is not a step of `scripts/provision-runner-host.sh`: `host.conf` lives in each runner user's `$HOME`, so it is run as that user and not as root, and it is not an apt or package step.
 
-The rule: pool = the unit's `MemoryMax` (capped at `MemTotal`), or `MemTotal` minus `CI_MEMORY_RESERVE_MB` without `--unit` or with no finite limit; lease = N x `PYTEST_WORKER_MB` + `CI_MEMORY_RESERVE_MB`, N clamped to what the pool holds. Both numbers are read from `ci.yml`. It fails and writes nothing on malformed input. Re-run it after a RAM or `MemoryMax` change.
+The rule: pool = the unit's `MemoryMax` (capped at `MemTotal`), or `MemTotal` minus `CI_MEMORY_RESERVE_MB` without `--unit` or with no finite limit; lease = N x `PYTEST_WORKER_MB` + `CI_MEMORY_RESERVE_MB`, N clamped to what the pool holds. Both numbers are read from `ci.yml`. It fails and writes nothing on malformed input or a `--unit` that systemd does not report as loaded (a typo never falls back to the whole RAM); stderr says which pool branch it took. In `mem_lease.sh` a malformed workflow value is an error, not a fallback. Re-run it after a RAM or `MemoryMax` change.
 
 **Verify** it: the next job's `Lease memory on the shared host` step prints `memory lease of <MB> MB (host.conf) acquired from a pool of <MB> MB (host.conf)`; `workflow` there means the file was not read, and `host-env` means the `CI_HOST_*` variables won. The guards are `scripts/ci/mem_lease_test.py` and `scripts/ci/mem_pool_host_conf_23210_test.py`.
 

@@ -145,6 +145,10 @@ trim() {
 host_conf_value() {
   local file="$pool_dir/host.conf" k v found=1
   [[ -f "$file" ]] || return 1
+  if [[ ! -r "$file" ]]; then
+    echo "::warning::ignoring $file: it exists but cannot be read" >&2
+    return 1
+  fi
   while IFS='=' read -r k v || [[ -n "$k" ]]; do
     [[ "$(trim "$k")" == "$1" ]] && { host_val="$(trim "$v")"; found=0; }
   done <"$file"
@@ -152,18 +156,21 @@ host_conf_value() {
 }
 
 # Prints "<MB> <source>" for one setting: host.conf, then the CI_HOST_* env var, then the workflow value.
-# A host value that is present but malformed is warned about and skipped.
+# A host value that is present but malformed is warned about and skipped. Every value is printed as plain decimal
+# (`08192` is 8192, never an octal or an arithmetic error). The workflow value has nothing after it, so a malformed or
+# zero one is an error (exit 1 of the calling substitution, which the caller's assignment propagates).
 pick_mb() {
   local key="$1" host_env="$2" fallback="$3" host_val=""
   if host_conf_value "$key"; then
-    valid_mb "$host_val" && { printf '%s host.conf' "$host_val"; return 0; }
+    valid_mb "$host_val" && { printf '%s host.conf' "$((10#$host_val))"; return 0; }
     echo "::warning::ignoring malformed $key='$host_val' in $pool_dir/host.conf" >&2
   fi
   if [[ -n "${!host_env+x}" ]]; then
-    valid_mb "${!host_env}" && { printf '%s host-env' "${!host_env}"; return 0; }
+    valid_mb "${!host_env}" && { printf '%s host-env' "$((10#${!host_env}))"; return 0; }
     echo "::warning::ignoring malformed $host_env='${!host_env}' from the runner environment" >&2
   fi
-  printf '%s workflow' "$fallback"
+  valid_mb "$fallback" || { echo "::error::$key is '$fallback', not a positive whole number of MB" >&2; exit 1; }
+  printf '%s workflow' "$((10#$fallback))"
 }
 
 locked() { ( flock 9; "$@" ) 9>"$lockfile"; }
@@ -205,15 +212,14 @@ wait_for_room() {
 # Sets lease_mb and lease_src for the acquire argument: a whole number is literal, else the name of a lease variable.
 resolve_lease() {
   local arg="$1" picked
-  if [[ "$arg" =~ ^[0-9]+$ ]]; then
-    lease_mb="$arg" lease_src=literal
+  if [[ "$arg" =~ ^[0-9]{1,9}$ ]]; then
+    lease_mb="$((10#$arg))" lease_src=literal
     return 0
   fi
   [[ "$arg" =~ ^CI_MEM_LEASE_[A-Z0-9_]+_MB$ ]] || { echo "::error::'$arg' is neither a whole number of MB nor a" \
     "CI_MEM_LEASE_<NAME>_MB variable name" >&2; exit 2; }
   picked="$(pick_mb "$arg" "CI_HOST_${arg#CI_}" "${!arg:-}")"
   lease_mb="${picked%% *}" lease_src="${picked##* }"
-  [[ "$lease_mb" =~ ^[0-9]+$ ]] || { echo "::error::${arg} is '${lease_mb}', not a whole number of MB" >&2; exit 1; }
 }
 
 acquire() {
