@@ -25,7 +25,8 @@ the **process working directory**, while every binding it replaces was relative
 to the guard's own ``__file__``. Under pytest those usually agree, and when they
 disagree — a run from a subdirectory, a worktree, a tmpdir — the cwd-relative
 answer is silently a different checkout. This module anchors on its own location
-instead, and since every guard lives beside it, one anchor serves all of them.
+(the directory it asks from) instead, and since every guard lives beside it, one
+anchor serves all of them.
 
 Git answers when git can (it is what makes a worktree or a nested checkout
 resolve to the *right* tree), and the canonical marker walk,
@@ -71,6 +72,7 @@ def repo_root() -> Path:
         return git_repo_root(anchor.parent).resolve()
     except GitRepoRootUnavailable:
         # No git (a test strips it from PATH): the `.git` + `autobot_shared` markers still sit at the
-        # tree root, so the one resolver finds it. An AUTOBOT_PROJECT_ROOT override is honoured, and
-        # one naming a different checkout raises rather than answering for the wrong tree (#18101).
+        # tree root, so the one resolver finds it. An AUTOBOT_PROJECT_ROOT override is honoured: one naming
+        # a non-checkout is returned as named, one naming a different checkout raises rather than
+        # answering for the wrong tree (#18101).
         return resolve_project_root(anchor.parent).resolve()
