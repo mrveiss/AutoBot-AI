@@ -16,6 +16,7 @@ from typing import Any, Dict
 from autobot_shared.env_utils import blank_to_none, truthy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from config.manager import get_config_manager
 
 logger = get_logger(__name__)
 
@@ -28,8 +29,12 @@ def _flag(value: Any) -> bool:
 
 
 def _saved_local() -> Dict[str, Any]:
-    """The optimization API's saved ``optimization.local`` settings (empty when none were saved)."""
-    saved = config.get("optimization", {}) or {}
+    """The optimization API's saved ``optimization.local`` settings (empty when none were saved).
+
+    Read from the config manager the optimization API writes through (``api/llm_optimization.py``), not the SSOT
+    ``config``, which carries env-backed values only and has no ``get``.
+    """
+    saved = get_config_manager().get("optimization", {}) or {}
     local = saved.get("local", {}) if isinstance(saved, dict) else {}
     return local if isinstance(local, dict) else {}
 
