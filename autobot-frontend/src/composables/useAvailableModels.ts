@@ -45,6 +45,8 @@ export function useAvailableModels() {
   const providersErrored = ref<string[]>([])
   const { isLoading, wrap } = useLoadingState()
   const error = ref<string | null>(null)
+  /** True once the first fetch has settled (success or failure); false before it starts. */
+  const hasFetched = ref(false)
 
   const modelNames = computed(() => models.value.map((m) => m.name))
 
@@ -76,6 +78,8 @@ export function useAvailableModels() {
         const msg = err instanceof Error ? err.message : String(err)
         error.value = msg
         logger.error('Failed to fetch available models: %s', msg)
+      } finally {
+        hasFetched.value = true
       }
     })
   }
@@ -88,6 +92,7 @@ export function useAvailableModels() {
     providersErrored,
     isLoading,
     error,
+    hasFetched,
     hasErrors,
     fetchModels,
   }

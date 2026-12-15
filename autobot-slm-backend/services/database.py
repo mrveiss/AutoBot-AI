@@ -22,10 +22,11 @@ from config import settings
 from models.auth_revocation import PasswordEpoch, RevokedToken
 from models.database import Base, Setting
 from models.post_sync_action_run import PostSyncActionRun
+from models.slm_vault_secret import SlmVaultSecret
 
 # Tables whose models live outside models/database.py (its file-size ceiling). Imported
 # here so they are on Base.metadata before create_all runs (#17455).
-_EXTRA_MODELS = (PostSyncActionRun, RevokedToken, PasswordEpoch)  # auth revocation: #18663
+_EXTRA_MODELS = (PostSyncActionRun, RevokedToken, PasswordEpoch, SlmVaultSecret)  # revocation #18663; vault #22630
 
 # SSOT-derived seed defaults — env vars match PortConfig/VMConfig aliases
 _BACKEND_HOST = config_ssot.vm.main

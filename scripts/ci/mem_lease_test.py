@@ -15,13 +15,17 @@ import subprocess  # nosec B404  # fixed argv, no shell
 import time
 from pathlib import Path
 
+import pytest
+
 _SCRIPT = Path(__file__).with_name("mem_lease.sh")
 _POOL_MB = 1000
 
 
 def _env(tmp_path, runner, timeout_s=3, max_age_s=4200, job="job", proc=None):
+    # a runner service's own CI_HOST_* / CI_MEM_* settings must never leak into a case
+    ambient = {k: v for k, v in os.environ.items() if not k.startswith(("CI_HOST_", "CI_MEM_"))}
     return {
-        **os.environ,
+        **ambient,
         "CI_MEM_POOL_DIR": str(tmp_path / "pool"),
         "CI_MEM_POOL_MB": str(_POOL_MB),
         "CI_MEM_LEASE_POLL_S": "1",
@@ -247,3 +251,202 @@ def test_settings_are_required_not_defaulted(tmp_path):
     env.update({"RUNNER_NAME": "r1", "CI_MEM_POOL_DIR": str(tmp_path / "pool")})
     done = subprocess.run(["bash", str(_SCRIPT), "release"], env=env, capture_output=True, text=True, check=False)
     assert done.returncode != 0 and "CI_MEM_POOL_MB" in done.stderr
+
+
+# --- per-host pool and lease (#23210): host.conf, then CI_HOST_* env, then the workflow value ---
+
+
+def _host_run(tmp_path, command, conf=None, host_env=None, **kwargs):
+    """Run the script with an optional host.conf text and CI_HOST_* variables (_env already drops ambient ones)."""
+    if conf is not None:
+        (tmp_path / "pool").mkdir(exist_ok=True)
+        (tmp_path / "pool" / "host.conf").write_text(conf, encoding="utf-8")
+    env = _env(tmp_path, "r1", **kwargs)
+    env.update({"CI_MEM_LEASE_SHARD_MB": "600", "CI_MEM_LEASE_FRONTEND_MB": "700"})  # the workflow values
+    env.update(host_env or {})
+    return subprocess.run(["bash", str(_SCRIPT), *command], env=env, capture_output=True, text=True, check=False)
+
+
+def _leased_mb(tmp_path) -> str:
+    lines = (tmp_path / "github_env").read_text(encoding="utf-8").strip().splitlines()
+    return lines[-1].split("=")[1]  # the newest export: a case may acquire more than once
+
+
+def test_host_conf_pool_and_lease_win_over_env_and_the_workflow(tmp_path):
+    conf = "CI_MEM_POOL_MB=4000\nCI_MEM_LEASE_SHARD_MB=1500\n"
+    env = {"CI_HOST_MEM_POOL_MB": "2000", "CI_HOST_MEM_LEASE_SHARD_MB": "900"}
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], conf=conf, host_env=env)
+    assert done.returncode == 0, done.stderr
+    assert _ledger(tmp_path)[0][:3] == ["lease", "r1", "1500"]
+    assert _leased_mb(tmp_path) == "1500"
+    assert "1500 MB (host.conf)" in done.stdout and "pool of 4000 MB (host.conf)" in done.stdout
+
+
+def test_host_env_wins_over_the_workflow_when_host_conf_is_absent(tmp_path):
+    env = {"CI_HOST_MEM_POOL_MB": "3000", "CI_HOST_MEM_LEASE_SHARD_MB": "2500"}  # lease > the 1000 MB workflow pool
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], host_env=env)
+    assert done.returncode == 0, done.stderr
+    assert _leased_mb(tmp_path) == "2500"
+    assert "2500 MB (host-env)" in done.stdout and "pool of 3000 MB (host-env)" in done.stdout
+
+
+def test_with_no_host_setting_the_workflow_value_is_used(tmp_path):
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"])
+    assert done.returncode == 0, done.stderr
+    assert _leased_mb(tmp_path) == "600"
+    assert "600 MB (workflow)" in done.stdout and f"pool of {_POOL_MB} MB (workflow)" in done.stdout
+    assert "::warning::" not in done.stderr
+
+
+def test_malformed_host_conf_values_fall_through_with_a_warning(tmp_path):
+    env = {"CI_HOST_MEM_LEASE_SHARD_MB": "700"}
+    conf = "CI_MEM_POOL_MB=12x\nCI_MEM_LEASE_SHARD_MB=0\n"
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], conf=conf, host_env=env)
+    assert done.returncode == 0, done.stderr
+    assert "::warning::" in done.stderr and "CI_MEM_POOL_MB='12x'" in done.stderr and "host.conf" in done.stderr
+    assert "CI_MEM_LEASE_SHARD_MB='0'" in done.stderr
+    assert "700 MB (host-env)" in done.stdout  # the bad host.conf lease falls to the env value
+    assert f"pool of {_POOL_MB} MB (workflow)" in done.stdout
+
+
+def test_an_empty_host_conf_value_is_malformed_too(tmp_path):
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], conf="CI_MEM_LEASE_SHARD_MB=\n")
+    assert done.returncode == 0, done.stderr
+    assert "CI_MEM_LEASE_SHARD_MB=''" in done.stderr and "600 MB (workflow)" in done.stdout
+
+
+def test_malformed_host_env_values_fall_through_with_a_warning(tmp_path):
+    env = {"CI_HOST_MEM_POOL_MB": "lots", "CI_HOST_MEM_LEASE_SHARD_MB": ""}
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], host_env=env)
+    assert done.returncode == 0, done.stderr
+    assert "CI_HOST_MEM_POOL_MB='lots'" in done.stderr and "CI_HOST_MEM_LEASE_SHARD_MB=''" in done.stderr
+    assert "600 MB (workflow)" in done.stdout and f"pool of {_POOL_MB} MB (workflow)" in done.stdout
+
+
+def test_a_host_conf_lease_larger_than_the_resolved_pool_fails_with_the_pool_error(tmp_path):
+    # only the lease is set on the host, so the pool stays the workflow's 1000 MB
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], conf="CI_MEM_LEASE_SHARD_MB=1500\n")
+    assert done.returncode == 1
+    assert f"::error::lease of 1500 MB exceeds the whole pool of {_POOL_MB} MB" in done.stderr
+    assert _ledger(tmp_path) == []
+
+
+def test_host_conf_is_read_not_sourced_and_ignores_other_lines(tmp_path):
+    marker = tmp_path / "ran"
+    conf = f"# a comment\n\nOTHER=9\n$(touch {marker})\nCI_MEM_POOL_MB=2500\n  CI_MEM_POOL_MB = 2000  \n"
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], conf=conf)
+    assert done.returncode == 0, done.stderr
+    assert not marker.exists()
+    # the last line of a key wins, and it is the one with spaces around the key and the value: trimmed, then matched
+    assert "pool of 2000 MB (host.conf)" in done.stdout
+
+
+def test_the_timeout_error_names_the_pool_source(tmp_path):
+    owner = _live_owner(tmp_path)
+    _seed(tmp_path, [f"lease r9 600 {_now()} {owner} 7/job"])
+    done = _host_run(tmp_path, ["acquire", "500"], conf="CI_MEM_POOL_MB=1000\n", timeout_s=1)
+    assert done.returncode == 1
+    assert "(pool 1000 MB from host.conf)" in done.stderr
+
+
+def test_a_host_conf_shard_lease_never_changes_another_jobs_lease(tmp_path):
+    conf = "CI_MEM_LEASE_SHARD_MB=900\nCI_MEM_LEASE_FRONTEND_MB=300\n"
+    frontend = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_FRONTEND_MB"], conf=conf)
+    assert frontend.returncode == 0, frontend.stderr
+    assert _leased_mb(tmp_path) == "300" and "300 MB (host.conf)" in frontend.stdout
+    shard = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], conf=conf)
+    assert _leased_mb(tmp_path) == "900" and "900 MB (host.conf)" in shard.stdout
+
+
+def test_only_the_named_lease_key_in_host_conf_applies(tmp_path):
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_FRONTEND_MB"], conf="CI_MEM_LEASE_SHARD_MB=900\n")
+    assert done.returncode == 0, done.stderr
+    assert _leased_mb(tmp_path) == "700" and "700 MB (workflow)" in done.stdout
+
+
+def test_the_host_env_name_drops_the_ci_prefix(tmp_path):
+    env = {"CI_HOST_MEM_LEASE_FRONTEND_MB": "400", "CI_HOST_MEM_LEASE_SHARD_MB": "800"}
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_FRONTEND_MB"], host_env=env)
+    assert _leased_mb(tmp_path) == "400" and "400 MB (host-env)" in done.stdout
+
+
+@pytest.mark.parametrize(
+    "name", ["CI_MEM_POOL_MB", "CI_MEM_LEASE_MB", "ci_mem_lease_shard_mb", "CI_MEM_LEASE_X_MB; ls", "abc", "0", "000"]
+)
+def test_a_bad_lease_name_is_a_usage_error(tmp_path, name):
+    done = _host_run(tmp_path, ["acquire", name])
+    assert done.returncode == 2 and "::error::" in done.stderr
+    assert _ledger(tmp_path) == []
+
+
+def test_a_literal_number_takes_no_host_override(tmp_path):
+    done = _host_run(tmp_path, ["acquire", "250"], conf="CI_MEM_LEASE_SHARD_MB=900\n")
+    assert done.returncode == 0, done.stderr
+    assert _leased_mb(tmp_path) == "250" and "250 MB (literal)" in done.stdout
+
+
+def test_a_named_lease_with_no_workflow_value_fails(tmp_path):
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_CODEQL_MB"])
+    assert done.returncode == 1 and "CI_MEM_LEASE_CODEQL_MB" in done.stderr
+
+
+def test_leading_zeros_are_decimal_not_octal_in_host_conf(tmp_path):
+    conf = "CI_MEM_POOL_MB=08192\nCI_MEM_LEASE_SHARD_MB=00512\n"
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], conf=conf)
+    assert done.returncode == 0, done.stderr
+    assert "512 MB (host.conf)" in done.stdout and "pool of 8192 MB (host.conf)" in done.stdout
+    assert _leased_mb(tmp_path) == "512"
+    assert _ledger(tmp_path)[0][2] == "512"
+
+
+def test_leading_zeros_are_decimal_in_the_host_env_the_workflow_value_and_a_literal(tmp_path):
+    env = {"CI_HOST_MEM_POOL_MB": "09000", "CI_MEM_LEASE_SHARD_MB": "0600"}
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], host_env=env)
+    assert done.returncode == 0, done.stderr
+    assert "600 MB (workflow)" in done.stdout and "pool of 9000 MB (host-env)" in done.stdout
+    literal = _host_run(tmp_path, ["acquire", "0250"])
+    assert _leased_mb(tmp_path) == "250" and "250 MB (literal)" in literal.stdout
+
+
+@pytest.mark.parametrize(
+    ("host_env", "named"),
+    [
+        ({"CI_MEM_POOL_MB": "abc"}, "CI_MEM_POOL_MB"),
+        ({"CI_MEM_POOL_MB": "0"}, "CI_MEM_POOL_MB"),
+        ({"CI_MEM_LEASE_SHARD_MB": "12x"}, "CI_MEM_LEASE_SHARD_MB"),
+        ({"CI_MEM_LEASE_SHARD_MB": "0"}, "CI_MEM_LEASE_SHARD_MB"),
+    ],
+)
+def test_a_malformed_workflow_value_is_an_error_since_nothing_is_left_to_fall_to(tmp_path, host_env, named):
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], host_env=host_env)
+    assert done.returncode == 1
+    assert f"::error::{named} is" in done.stderr
+    assert _ledger(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("conf", "pool_note", "warns"),
+    [
+        ("CI_MEM_POOL_MB=2000\r\nCI_MEM_LEASE_SHARD_MB=300\r\n", "pool of 2000 MB (host.conf)", False),
+        ("CI_MEM_POOL_MB=2000", "pool of 2000 MB (host.conf)", False),
+        ("CI_MEM_POOL_MB==5\n", f"pool of {_POOL_MB} MB (workflow)", True),
+        ('CI_MEM_POOL_MB="2000"\n', f"pool of {_POOL_MB} MB (workflow)", True),
+        ("CI_MEM_POOL_MB=02000\n", "pool of 2000 MB (host.conf)", False),
+    ],
+    ids=["crlf", "no-trailing-newline", "double-equals", "quoted-value", "leading-zeros"],
+)
+def test_host_conf_parse_cases(tmp_path, conf, pool_note, warns):
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"], conf=conf)
+    assert done.returncode == 0, done.stderr
+    assert pool_note in done.stdout
+    assert ("::warning::ignoring malformed CI_MEM_POOL_MB" in done.stderr) is warns
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_an_unreadable_host_conf_warns_and_falls_through(tmp_path):
+    (tmp_path / "pool").mkdir()
+    (tmp_path / "pool" / "host.conf").write_text("CI_MEM_POOL_MB=2000\n", encoding="utf-8")
+    (tmp_path / "pool" / "host.conf").chmod(0)
+    done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"])
+    assert done.returncode == 0, done.stderr
+    assert "cannot be read" in done.stderr and f"pool of {_POOL_MB} MB (workflow)" in done.stdout

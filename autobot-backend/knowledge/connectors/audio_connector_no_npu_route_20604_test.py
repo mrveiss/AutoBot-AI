@@ -19,7 +19,7 @@ import aiohttp
 import numpy as np
 import pytest
 
-from knowledge.connectors.audio_connector import AudioConnector, _source_peak_rms
+from knowledge.connectors.audio_connector import _PINNED_WHISPER_SIZE, AudioConnector, _source_peak_rms
 from knowledge.connectors.models import ConnectorConfig
 from media.audio.pipeline import WhisperTranscription
 from services.npu_client import NPUClient
@@ -30,8 +30,8 @@ _RMS = "knowledge.connectors.audio_connector._source_peak_rms"
 _CPU = "knowledge.connectors.audio_connector._transcribe_with_whisper_cpu"
 
 
-def _connector(language: str | None = "en") -> AudioConnector:
-    config: dict = {"sources": []}
+def _connector(language: str | None = "en", **extra) -> AudioConnector:
+    config: dict = {"sources": [], **extra}
     if language is not None:
         config["language"] = language
     cfg = ConnectorConfig(connector_id="c-20604", connector_type="audio", name="audio", config=config)
@@ -194,8 +194,8 @@ async def test_the_energy_measurement_runs_off_the_loop_thread(tmp_path):
         return 0.0
 
     with (
-        patch("knowledge.connectors.audio_connector.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
-        patch("knowledge.connectors.audio_connector.peak_window_rms", _rms),
+        patch("media.audio.decode.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
+        patch("voice_processing.hallucination_filter.peak_window_rms", _rms),
     ):
         assert await _source_peak_rms(path, 30.0) == 0.0
     assert seen["t"] != threading.get_ident()
@@ -218,8 +218,8 @@ async def test_a_slow_energy_measurement_times_out_to_none(tmp_path):
         return await real_wait_for(awaitable, timeout)
 
     with (
-        patch("knowledge.connectors.audio_connector.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
-        patch("knowledge.connectors.audio_connector.peak_window_rms", _slow),
+        patch("media.audio.decode.decode_audio_bytes_async", AsyncMock(return_value=[0.0])),
+        patch("voice_processing.hallucination_filter.peak_window_rms", _slow),
         # The connector uses the asyncio module attribute: this patch is global for the test body and restored on exit.
         patch.object(asyncio, "wait_for", _spy),
     ):
@@ -247,6 +247,42 @@ async def test_an_explicit_non_pinned_whisper_model_skips_the_pipeline_and_runs_
 @pytest.mark.asyncio
 async def test_the_pinned_whisper_size_uses_the_pipeline():
     connector = _connector()
+    with (
+        patch("knowledge.connectors.audio_connector._transcribe_with_pipeline", AsyncMock(return_value="p")) as pipe,
+        patch(_CPU, side_effect=AssertionError("CPU fallback for the pinned size")),
+    ):
+        assert await connector._run_transcription("/tmp/a.wav") == "p"
+    pipe.assert_called_once()
+
+
+@pytest.mark.parametrize("configured", [None, "", "   "])
+def test_an_unset_or_blank_whisper_model_defaults_to_the_pinned_size(configured):
+    """The default follows the SSOT model id, not a second literal copy of its size (#18477)."""
+    extra = {} if configured is None else {"whisper_model": configured}
+    assert _connector(**extra)._whisper_model == _PINNED_WHISPER_SIZE
+
+
+@pytest.mark.parametrize("configured", [_PINNED_WHISPER_SIZE.upper(), f"  {_PINNED_WHISPER_SIZE} ", "Small"])
+def test_the_configured_whisper_model_is_stripped_and_lower_cased(configured):
+    assert _connector(whisper_model=configured)._whisper_model == configured.strip().lower()
+
+
+@pytest.mark.parametrize("configured", ["/tmp/evil.pt", "../models/x", "base; rm", "gpt-4"])
+def test_a_whisper_model_outside_the_known_sizes_is_refused(configured):
+    """CPU Whisper's load_model reads an unknown string as a checkpoint path, so only known names pass (#18477)."""
+    with pytest.raises(ValueError, match="Unknown whisper_model"):
+        _connector(whisper_model=configured)
+
+
+def test_the_pinned_size_is_a_known_whisper_model():
+    from autobot_shared.ssot_hf_models import WHISPER_MODEL_SIZES
+
+    assert _PINNED_WHISPER_SIZE in WHISPER_MODEL_SIZES
+
+
+@pytest.mark.asyncio
+async def test_a_differently_cased_pinned_size_still_uses_the_pipeline():
+    connector = _connector(whisper_model=f" {_PINNED_WHISPER_SIZE.title()} ")
     with (
         patch("knowledge.connectors.audio_connector._transcribe_with_pipeline", AsyncMock(return_value="p")) as pipe,
         patch(_CPU, side_effect=AssertionError("CPU fallback for the pinned size")),

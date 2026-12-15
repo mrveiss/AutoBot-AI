@@ -21,8 +21,9 @@ Supported source types
 
 Configuration keys (all under ConnectorConfig.config):
   sources (list[str]):        File paths or URLs to ingest.
-  whisper_model (str):        Whisper model size. Default "base". Only the size the pinned pipeline
-                              loads uses it; any other size runs on CPU Whisper with that model.
+  whisper_model (str):        Whisper model size, case and surrounding spaces ignored. Default: the size
+                              the pinned pipeline loads, which uses it; any other size runs on CPU
+                              Whisper with that model.
   language (str|None):        ISO-639-1 hint, e.g. "en".  None = auto-detect.
   npu_timeout (float):        Seconds to wait for pipeline transcription (key name kept
                               for existing configs). Default 120.
@@ -39,7 +40,7 @@ from typing import List
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
-from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE, whisper_size
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector
 from knowledge.connectors.models import (
@@ -49,8 +50,6 @@ from knowledge.connectors.models import (
     SourceInfo,
 )
 from knowledge.connectors.registry import ConnectorRegistry
-from media.audio.decode import decode_audio_bytes_async
-from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 
 logger = get_logger(__name__)
 
@@ -84,6 +83,10 @@ def _source_id_for(path_or_url: str) -> str:
 
 async def _measure_source_peak_rms(audio_path: str) -> float:
     """Read, decode and measure the file; every blocking step runs off the event loop (#20604)."""
+    # Imported here for the same reason as in _reject_hallucinated_transcript: the media.audio and voice_processing
+    # package __init__s pull the decode and speech stacks, which a connector-type listing must never load (#17138).
+    from media.audio.decode import decode_audio_bytes_async
+    from voice_processing.hallucination_filter import peak_window_rms
 
     def _read() -> bytes:
         with open(audio_path, "rb") as fh:
@@ -109,8 +112,8 @@ async def _source_peak_rms(audio_path: str, timeout: float) -> float | None:
         return None
 
 
-#: The Whisper size the pinned pipeline loads, derived from the SSOT model id (``openai/whisper-base`` -> ``base``).
-_PINNED_WHISPER_SIZE = SPEECH_TO_TEXT_MODEL.rsplit("whisper-", 1)[-1]
+#: The Whisper size the pinned pipeline loads (the SSOT model's size).
+_PINNED_WHISPER_SIZE = SPEECH_TO_TEXT_SIZE
 
 
 async def _transcribe_with_pipeline(
@@ -185,6 +188,10 @@ def _reject_hallucinated_transcript(result: dict, language: str | None, rms: flo
     Ingesting a phantom sentence puts text in the knowledge base that no source
     ever contained, so the same filter applies here as on the live voice route.
     """
+    # Imported here, not at module level: the registry loads this module for every connector-type listing, and
+    # voice_processing's package __init__ pulls the speech stack, which must never break that listing (#17138).
+    from voice_processing.hallucination_filter import is_silence_hallucination
+
     text = result.get("text", "")
     detected = result.get("language") or language
     if is_silence_hallucination(text, detected, rms=rms, no_speech_prob=_mean_no_speech_prob(result)):
@@ -281,7 +288,7 @@ class AudioConnector(AbstractConnector):
         super().__init__(config)
         cfg = config.config
         self._sources: List[str] = cfg.get("sources", [])
-        self._whisper_model: str = cfg.get("whisper_model", "base")
+        self._whisper_model: str = whisper_size(cfg.get("whisper_model"))
         self._language: str | None = cfg.get("language") or None
         self._npu_timeout: float = float(cfg.get("npu_timeout", 120.0))
 

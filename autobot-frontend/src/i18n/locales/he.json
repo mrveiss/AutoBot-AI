@@ -768,7 +768,8 @@
       "sendFailed": "לא ניתן היה לשלוח את ההודעה: {error}",
       "sendFailedAfterRetries": "לא ניתן היה לשלוח את ההודעה לאחר {attempts} ניסיונות: {error}. אנא בדוק את החיבור ונסה שוב.",
       "invalidFormatDetail": "פורמט הודעה לא חוקי: {error}. אנא בדוק את הקלט ונסה שוב.",
-      "networkFailedRetry": "החיבור לרשת נכשל. אנא בדוק את חיבור האינטרנט שלך ונסה שוב."
+      "networkFailedRetry": "החיבור לרשת נכשל. אנא בדוק את חיבור האינטרנט שלך ונסה שוב.",
+      "otherCompany": "הצ'אט הזה שייך לחברה אחרת ונסגר. עבור לחברה הזו כדי לפתוח אותו."
     },
     "tabs": {
       "chat": "צ׳אט",
@@ -1095,6 +1096,9 @@
     }
   },
   "llc": {
+    "ceoChat": {
+      "sessionTitle": "צ׳אט המנכ״ל · {company}"
+    },
     "cost": {
       "noDatedEvents": "ההוצאות נרשמות כסכומים לכל סוכן ולא כאירועים מתוארכים, ולכן אין עדיין היסטוריה יומית.",
       "stepRollup": "עלות התפעול הממופה",
@@ -1771,6 +1775,8 @@
   "chat.modelPicker.label": "מודל",
   "chat.modelPicker.auto": "אוטומטי (מודל ברירת מחדל)",
   "chat.modelPicker.title": "בחרו מודל וספק לשיחה זו",
+  "chat.modelPicker.unavailable": "לא זמין",
+  "chat.modelPicker.error": "רשימת הדגמים אינה זמינה",
   "advancedControl": {
     "title": "בקרה מתקדמת",
     "subtitle": "אשר בקשות השתלטות ונהל הפעלות בקרה אנושית פעילות",

@@ -472,7 +472,7 @@ KNOWN_LARGE: dict[str, int] = {
     "pipeline-scripts/ci_dispatch_watchdog.py": 1229,  # #13439: supersession split to ci_run_supersession.py
     "pipeline-scripts/detect-hardcoded-values_test.py": 653,
     "repo_tests/ci_dispatch_watchdog_test.py": 1273,
-    "repo_tests/enum_union_guard_test.py": 801,
+    "repo_tests/enum_union_guard_test.py": 797,
     "repo_tests/sync_deletions_ansible_wiring_16310_test.py": 674,  # #16310
     "repo_tests/sys_modules_leak_guard.py": 1145,
     "scripts/audit_api_wiring.py": 842,  # #16816 moved reporting out; #12363 -40 (arg parser split)
