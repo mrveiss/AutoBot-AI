@@ -739,6 +739,12 @@ def _append_stats_document(
     batch_metadatas.append(stats_meta)
 
 
+def is_stale_collection_error(exc: Exception) -> bool:
+    """True when ChromaDB reports the collection reference gone (#1249, #1712)."""
+    err_msg = str(exc).lower()
+    return "does not exist" in err_msg or "not found" in err_msg
+
+
 async def _upsert_with_stale_retry(
     code_collection,
     ids: list,
@@ -750,32 +756,25 @@ async def _upsert_with_stale_retry(
 ) -> None:
     """Upsert documents to ChromaDB, recreating collection on stale reference.
 
-    Issue #540: Uses upsert to update preserved codebase_stats entries.
-    Issue #1249: Extracted from _store_single_batch for length compliance.
+    Issue #540: upsert updates preserved codebase_stats entries. Issue #1249: extracted for length.
     """
-    try:
-        await fenced_write(
-            lambda: code_collection.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+
+    def upsert(col):
+        return fenced_write(
+            lambda: col.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
         )
+
+    try:
+        await upsert(code_collection)
     except IndexLeaseLost:
         raise
     except Exception as e:
-        err_msg = str(e).lower()
-        if "does not exist" in err_msg or "not found" in err_msg:
-            logger.warning(
-                "[Task %s] Collection stale on batch %d, recreating (#1249): %s",
-                task_id,
-                batch_num,
-                e,
-            )
-            new_collection = await get_code_collection_async()
-            if new_collection is None:
-                raise
-            await fenced_write(
-                lambda: new_collection.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
-            )
-        else:
+        if not is_stale_collection_error(e):
             raise
+        logger.warning("[Task %s] Collection stale on batch %d, recreating (#1249): %s", task_id, batch_num, e)
+        if (new_collection := await get_code_collection_async()) is None:
+            raise
+        await upsert(new_collection)
 
 
 def _slice_batch(

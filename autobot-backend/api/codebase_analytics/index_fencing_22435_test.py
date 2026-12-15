@@ -131,9 +131,7 @@ async def test_a_run_cut_off_from_redis_writes_nothing_more(fenced, monkeypatch)
     collection.upsert.assert_not_awaited()
 
 
-async def test_a_renewal_that_cannot_reach_redis_is_unverifiable_and_stops_a_run_cut_off_for_the_claim_ttl(
-    monkeypatch, caplog
-):
+async def test_an_unverifiable_renewal_stops_a_run_cut_off_for_one_beat_short_of_the_claim_ttl(monkeypatch, caplog):
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
     with caplog.at_level(logging.WARNING):
         assert await index_dedup.refresh_run(KEY, "mine") is None  # neither renewed nor superseded
@@ -144,10 +142,11 @@ async def test_a_renewal_that_cannot_reach_redis_is_unverifiable_and_stops_a_run
     assert "boom" in " ".join(r.getMessage() for r in caplog.records)
     clock = [0.0]
     monkeypatch.setattr(index_dedup, "_now", lambda: clock[0])
-    clock[0] = index_dedup.INDEX_CLAIM_TTL_S - 1
-    assert await index_dedup._renewal_outcome(KEY, "mine", 0.0) == (True, 0.0)  # unconfirmed for less than the TTL
-    clock[0] = index_dedup.INDEX_CLAIM_TTL_S
-    assert await index_dedup._renewal_outcome(KEY, "mine", 0.0) == (False, 0.0)  # cut off for the TTL: it stops
+    cancel_at = index_dedup.INDEX_CLAIM_TTL_S - index_dedup.KEEPALIVE_INTERVAL_S
+    clock[0] = cancel_at - 1
+    assert await index_dedup._renewal_outcome(KEY, "mine", 0.0) == (True, 0.0)  # a beat or more before the lapse
+    clock[0] = cancel_at
+    assert await index_dedup._renewal_outcome(KEY, "mine", 0.0) == (False, 0.0)  # one beat short of it: stops first
 
 
 async def test_a_contended_acquire_leaves_the_last_owner_untouched_and_a_won_one_records_it(monkeypatch):
@@ -524,3 +523,73 @@ async def test_a_graph_write_in_flight_blocks_the_replacement_build_claim_in_a_r
     finally:
         await client.delete(claim, last, inflight)
         await client.aclose()
+
+
+class _MarkRedis:
+    """Minimal async Redis for ``InflightWrite``: counts marks and renewals, records removals."""
+
+    def __init__(self, gate: asyncio.Event | None = None) -> None:
+        self.evals, self.removed, self._gate = 0, [], gate
+
+    async def eval(self, *_args):
+        self.evals += 1
+        return 1
+
+    async def zrem(self, _name, member):
+        if self._gate is not None:
+            await self._gate.wait()
+        self.removed.append(member)
+
+
+def _mark_redis(monkeypatch, redis, ttl=0.03, cap=0.1):
+    monkeypatch.setattr(index_fence, "claim_redis", AsyncMock(return_value=redis))
+    monkeypatch.setattr(index_fence, "INFLIGHT_TTL_S", ttl)
+    monkeypatch.setattr(index_fence, "INFLIGHT_MAX_S", cap)
+
+
+async def test_a_hung_write_stops_renewing_its_mark_past_the_cap_and_warns(monkeypatch, caplog):
+    redis = _MarkRedis()
+    _mark_redis(monkeypatch, redis)
+    with caplog.at_level(logging.WARNING):
+        async with index_fence.InflightWrite(KEY, "mine") as write:
+            await asyncio.sleep(0.05)
+            assert not write._renewer.done() and redis.evals > 1  # control: under the cap it renews
+            await asyncio.sleep(0.2)
+            assert write._renewer.done()  # past the cap it stopped, so the mark lapses
+            settled = redis.evals
+            await asyncio.sleep(0.05)
+            assert redis.evals == settled
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert KEY in text and "mine" in text and "no longer renewed" in text
+    assert len(redis.removed) == 1  # a write that does settle still removes its mark
+
+
+async def test_a_second_cancel_during_the_exit_still_removes_the_mark_and_is_reraised(monkeypatch):
+    gate = asyncio.Event()
+    redis = _MarkRedis()
+    _mark_redis(monkeypatch, redis, ttl=30, cap=3600)
+
+    async def body():
+        async with index_fence.InflightWrite(KEY, "mine") as write:
+            real = write._renewer
+
+            async def stubborn():  # a renewer that is slow to unwind its cancel
+                try:
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError:
+                    await gate.wait()
+
+            real.cancel()
+            write._renewer = asyncio.ensure_future(stubborn())
+            await asyncio.sleep(30)
+
+    task = asyncio.ensure_future(body())
+    await asyncio.sleep(0.05)
+    task.cancel()  # the first cancel: the exit starts and waits on the renewer
+    await asyncio.sleep(0.05)
+    task.cancel()  # the second cancel lands inside the exit
+    await asyncio.sleep(0.05)
+    gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(redis.removed) == 1  # the cleanup ran to completion and the cancellation was not swallowed

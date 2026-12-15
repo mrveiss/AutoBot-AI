@@ -17,7 +17,7 @@ from api.source_scope import require_source_id
 from autobot_shared.logging_manager import get_logger
 from utils.file_categorization import FILE_CATEGORY_CODE
 
-from .chromadb_storage import CHROMADB_BATCH_SIZE
+from .chromadb_storage import CHROMADB_BATCH_SIZE, is_stale_collection_error
 from .index_fence import IndexLeaseLost, fenced_write
 from .storage import get_code_collection_async
 
@@ -84,25 +84,28 @@ async def _upsert_problem_chunk(collection, ids: list, documents: list, metadata
     except IndexLeaseLost:
         raise
     except Exception as e:
-        err_msg = str(e).lower()
-        if "does not exist" not in err_msg and "not found" not in err_msg:
+        if not is_stale_collection_error(e):
             logger.error("Failed to batch store problems to ChromaDB (#1712): %s", e)
             return False
-        # Issue #1712: Retry once on stale collection (mirrors #1249 pattern).
-        logger.warning("Problems collection stale, recreating (#1712): %s", e)
-        fresh = await get_code_collection_async()
-        if fresh is None:
-            logger.error("Cannot retry — collection unavailable (#1712)")
-            return False
-        try:
-            await fenced_write(lambda: fresh.upsert(ids=ids, documents=documents, metadatas=metadatas))
-            logger.info("Retry stored %d problems after stale collection", len(ids))
-            return True
-        except IndexLeaseLost:
-            raise
-        except Exception as retry_err:
-            logger.error("Retry also failed for problems batch: %s", retry_err)
-            return False
+        return await _retry_problem_chunk(e, ids, documents, metadatas)
+
+
+async def _retry_problem_chunk(stale_err: Exception, ids: list, documents: list, metadatas: list) -> bool:
+    """Issue #1712: retry a chunk once on a freshly fetched collection (mirrors #1249); False when it cannot land."""
+    logger.warning("Problems collection stale, recreating (#1712): %s", stale_err)
+    fresh = await get_code_collection_async()
+    if fresh is None:
+        logger.error("Cannot retry — collection unavailable (#1712)")
+        return False
+    try:
+        await fenced_write(lambda: fresh.upsert(ids=ids, documents=documents, metadatas=metadatas))
+        logger.info("Retry stored %d problems after stale collection", len(ids))
+        return True
+    except IndexLeaseLost:
+        raise
+    except Exception as retry_err:
+        logger.error("Retry also failed for problems batch: %s", retry_err)
+        return False
 
 
 async def _store_problems_batch_to_chromadb(

@@ -294,17 +294,24 @@ async def _try_set(key: str, task_id: str) -> bool | str | None:
     redis = await _redis(key)
     if redis is None:
         return None
+    failure: Exception | None = None
     for attempt in (1, 2):
+        if attempt == 2:
+            await asyncio.sleep(INDEX_CONTENDED_RETRY_S)  # a brief backoff: an immediate retry meets the same blip
         try:
             won = await _acquire(redis, key, task_id)
         except Exception as exc:
-            logger.warning("Index claim on %s by task %s: acquire attempt %d failed: %s", key, task_id, attempt, exc)
+            failure = exc
+            logger.debug("Index claim on %s by task %s: acquire attempt %d failed: %s", key, task_id, attempt, exc)
             continue
         if won == -1:
             logger.warning("Index claim on %s by task %s refused: a former holder's write is in flight", key, task_id)
             return False
         return bool(won)
-    logger.warning("Index claim on %s by task %s refused: Redis could not answer the acquire twice", key, task_id)
+    logger.warning(
+        "Index claim on %s by task %s refused: Redis could not answer the acquire twice (last error: %s)",
+        key, task_id, failure,
+    )  # fmt: skip
     return CONTENDED
 
 
@@ -414,16 +421,18 @@ async def holds_run(key: str, task_id: str) -> bool:
 async def _renewal_outcome(key: str, task_id: str, confirmed_at: float) -> tuple[bool, float]:
     """One beat: (keep running, time of the last confirmed renewal).
 
-    Superseded stops the run at once. Unverifiable keeps it until INDEX_CLAIM_TTL_S has passed since the last
-    confirmed renewal: by then the claim may have lapsed and another worker may hold the source.
+    Superseded stops the run at once. Unverifiable keeps it until one beat (KEEPALIVE_INTERVAL_S) short of
+    INDEX_CLAIM_TTL_S has passed since the last confirmed renewal, so it is cancelled before the claim lapses
+    server-side and another worker can hold the source.
     """
     renewed = await refresh_run(key, task_id)
     if renewed is not None:
         return renewed, _now() if renewed else confirmed_at
-    if _now() - confirmed_at >= INDEX_CLAIM_TTL_S:
+    if _now() - confirmed_at >= INDEX_CLAIM_TTL_S - KEEPALIVE_INTERVAL_S:  # cancel before the lapse, not a beat after
         logger.warning(
-            "Index claim on %s by task %s unconfirmed for %s s: stopping the run", key, task_id, INDEX_CLAIM_TTL_S
-        )
+            "Index claim on %s by task %s unconfirmed for %s s of a %s s TTL: stopping the run before it lapses",
+            key, task_id, _now() - confirmed_at, INDEX_CLAIM_TTL_S,
+        )  # fmt: skip
         return False, confirmed_at
     return True, confirmed_at
 

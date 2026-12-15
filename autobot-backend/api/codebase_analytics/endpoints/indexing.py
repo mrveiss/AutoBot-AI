@@ -127,7 +127,7 @@ async def _settle_contended(key: str) -> dict:
     return {
         "task_id": None,
         "status": CONTENDED,
-        "message": "Another worker is admitting a request for this source; retry shortly.",
+        "message": "The source is busy (being admitted, or a previous run's writes are still landing); retry shortly.",
     }
 
 

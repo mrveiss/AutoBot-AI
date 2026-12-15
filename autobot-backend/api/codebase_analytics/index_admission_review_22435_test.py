@@ -221,6 +221,7 @@ def _clock(monkeypatch, ttl=30):
     now = [0.0]
     monkeypatch.setattr(index_dedup, "_now", lambda: now[0])
     monkeypatch.setattr(index_dedup, "INDEX_CLAIM_TTL_S", ttl)
+    monkeypatch.setattr(index_dedup, "KEEPALIVE_INTERVAL_S", ttl / 3)  # cancel at TTL - interval = 20
     return now
 
 
@@ -244,7 +245,7 @@ async def test_failures_spanning_the_claim_ttl_cancel_the_run(monkeypatch):
     now = _clock(monkeypatch)
     _renewals(monkeypatch, None, None, None)
     outcomes = []
-    for now[0] in (10.0, 20.0, 30.0):
+    for now[0] in (10.0, 15.0, 20.0):  # 20 = TTL - one beat: cancelled before the lapse
         outcomes.append(await index_dedup._renewal_outcome("source:atlas", "t1", 0.0))
     assert [keep for keep, _ in outcomes] == [True, True, False]
 
@@ -326,3 +327,13 @@ async def test_a_clamped_contended_retry_delay_is_reported(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING):
         assert index_dedup._contended_retry_s() == 2.0
     assert not caplog.records
+
+
+@pytest.mark.asyncio
+async def test_the_second_acquire_attempt_waits_the_contended_retry_delay(monkeypatch):
+    redis, sleeps = MagicMock(), []
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=redis))
+    monkeypatch.setattr(index_dedup, "_acquire", AsyncMock(side_effect=[ConnectionError("blip"), 1]))
+    monkeypatch.setattr(index_dedup.asyncio, "sleep", AsyncMock(side_effect=lambda s: sleeps.append(s)))
+    assert await index_dedup._try_set("source:atlas", "mine") is True
+    assert sleeps == [index_dedup.INDEX_CONTENDED_RETRY_S]  # one backoff, only between the two attempts

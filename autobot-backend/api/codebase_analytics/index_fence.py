@@ -21,6 +21,7 @@ outstanding request (storage-side barrier, since the store has no compare-and-se
 """
 
 import asyncio
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
@@ -38,6 +39,8 @@ from api.codebase_analytics.index_dedup import (
 from autobot_shared.env_registry_analytics import (
     CODEBASE_CACHE_DELETE_CHUNK_DEFAULT,
     CODEBASE_CACHE_DELETE_CHUNK_MAX,
+    INDEX_WRITE_INFLIGHT_MAX_DEFAULT_S,
+    INDEX_WRITE_INFLIGHT_MAX_MIN_S,
     INDEX_WRITE_INFLIGHT_TTL_DEFAULT_S,
 )
 from autobot_shared.env_utils import env_int_clamped
@@ -53,6 +56,13 @@ CACHE_DELETE_CHUNK = env_int_clamped(
 )
 # How long one in-flight write mark lives without a renewal; the writing run renews it every third of this.
 INFLIGHT_TTL_S = env_int_clamped("AUTOBOT_CODEBASE_INDEX_WRITE_INFLIGHT_TTL_S", INDEX_WRITE_INFLIGHT_TTL_DEFAULT_S, 1)
+# Longest a mark is renewed: a write hung past it stops holding the source (it may then land after a replacement
+# claims -- the accepted residual, reported by a warning). Never below the TTL, so at least one renewal fits.
+INFLIGHT_MAX_S = env_int_clamped(
+    "AUTOBOT_CODEBASE_INDEX_WRITE_INFLIGHT_MAX_S",
+    INDEX_WRITE_INFLIGHT_MAX_DEFAULT_S,
+    max(INDEX_WRITE_INFLIGHT_MAX_MIN_S, INFLIGHT_TTL_S),
+)
 # KEYS (after the owner guard's K) = the source's in-flight set; ARGV (A) = member, TTL in ms. Scores are expiry
 # times on Redis's own clock, so workers need no shared clock.
 _MARK_BODY = """
@@ -144,7 +154,9 @@ class InflightWrite:
     the run still owns the source and the mark exists before the write starts, or ``lost`` is raised and nothing
     is written. The mark is renewed while the write runs and removed when it settles; ``claim_run`` refuses a new
     claim while any mark is live, so a replacement cannot start before this write has landed (or its process died,
-    when the mark lapses with it). With no Redis the claim is process-local and there is nothing shared to mark.
+    when the mark lapses with it). Renewal stops after ``INFLIGHT_MAX_S`` so a hung write cannot refuse the source for
+    ever: a write still running past that may land after a replacement claims (accepted residual, warned about).
+    With no Redis the claim is process-local and there is nothing shared to mark.
     """
 
     def __init__(self, key: str, task_id: str, lost: type[Exception] = IndexLeaseLost) -> None:
@@ -176,10 +188,17 @@ class InflightWrite:
         return self._lost(self.key)
 
     async def _renew(self) -> None:
-        """Keep the mark live for as long as the write runs (a loop stalled past the TTL is the one gap)."""
-        key, member, ttl = inflight_key(self.key), self._member, INFLIGHT_TTL_S * 1000
+        """Keep the mark live while the write runs, up to ``INFLIGHT_MAX_S`` (a loop stalled past the TTL is a gap)."""
+        key, member, ttl, started = inflight_key(self.key), self._member, INFLIGHT_TTL_S * 1000, time.monotonic()
         while True:
             await asyncio.sleep(INFLIGHT_TTL_S / 3)
+            if (age := time.monotonic() - started) >= INFLIGHT_MAX_S:
+                logger.warning(
+                    "Chroma write of task %s on %s still running after %.0fs: its in-flight mark is no longer "
+                    "renewed and lapses, so a replacement run may claim the source beside it",
+                    self.task_id, self.key, age,
+                )  # fmt: skip
+                return
             try:
                 await self._redis.eval(_MARK_UNGUARDED, 1, key, member, ttl)
             except Exception as exc:
@@ -188,6 +207,16 @@ class InflightWrite:
     async def __aexit__(self, *_exc) -> None:
         if self._renewer is None:
             return
+        cleanup, cancelled = asyncio.ensure_future(self._unmark()), False
+        while not cleanup.done():  # a further cancel never abandons the zrem: it is re-raised once the cleanup is done
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def _unmark(self) -> None:
         self._renewer.cancel()
         await asyncio.gather(self._renewer, return_exceptions=True)
         try:
