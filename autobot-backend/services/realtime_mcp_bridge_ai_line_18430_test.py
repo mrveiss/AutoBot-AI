@@ -37,7 +37,10 @@ def _world(stored):
     return (
         patch.object(baseline, "fetch_slm_policy_json", AsyncMock(return_value=None)),
         patch.object(enforcement, "_stored", _stored),
-        patch.object(enforcement, "_file_hold", AsyncMock(return_value=type("A", (), {"id": uuid.uuid4()})())),
+        patch(
+            "services.approval_gate_service.ApprovalGateService.create_approval",
+            AsyncMock(return_value=type("A", (), {"id": uuid.uuid4()})()),
+        ),
         patch.object(enforcement, "audit_log", AsyncMock(return_value=True)),
         patch("services.realtime_mcp_bridge._audit_log", AsyncMock()),
     )
@@ -104,7 +107,7 @@ async def test_a_voice_hold_files_no_queue_card_and_states_the_call_did_not_run(
     with (
         a,
         b,
-        patch.object(enforcement, "_file_hold", filed),
+        patch("services.approval_gate_service.ApprovalGateService.create_approval", filed),
         d,
         e,
         patch.object(RealtimeMCPBridge, "_call_inprocess", transport),

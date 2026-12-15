@@ -24,6 +24,7 @@ import threading
 import time
 from typing import Any, Dict, List
 
+import services.audit.store as store
 from autobot_shared.async_compat import (
     fire_and_forget_threadsafe,
     pending_background_tasks,
@@ -36,7 +37,6 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.audit import record_audit_write_failure_safely
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_write import run_redis_write
-from services.audit import store
 from services.audit.projection import write_event
 from services.audit.purge import PurgeResult, purge_expired
 from services.audit.taxonomy import (  # noqa: F401 -- re-exported vocabulary
