@@ -276,9 +276,7 @@ class CICDIntegrationTester:
         env.update(stage.environment_vars)
         env["AUTOBOT_PIPELINE_ID"] = self.pipeline_id
         env["AUTOBOT_STAGE_NAME"] = stage.name
-        # Resolved outside the try: an undeterminable root propagates instead of reading as a stage failure (#18101).
-        cwd = str(project_root())
-
+        cwd = str(project_root())  # outside the try: an undeterminable root propagates, not a stage FAIL (#18101)
         try:
             # Execute stage command
             logger.info(f"   Command: {stage.command}")

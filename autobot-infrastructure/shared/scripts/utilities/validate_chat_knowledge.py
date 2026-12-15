@@ -109,8 +109,7 @@ def test_frontend_components():
     logger.info("🧪 Testing Frontend Components")
     # Relative to the repository root, not the caller's directory; the frontend is
     # ``autobot-frontend/`` (it was ``autobot-vue/``) and ``useToast`` is TypeScript (#18289).
-    # Resolved outside the try: an undeterminable root propagates instead of reading as a failed check.
-    root = project_root()
+    root = project_root()  # outside the try: an undeterminable root propagates, not a failed check (#18101)
     components_to_check = [
         str(root / "autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue"),
         str(root / "autobot-frontend/src/components/terminal/SSHTerminal.vue"),

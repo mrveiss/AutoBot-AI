@@ -180,13 +180,10 @@ def test_system_command_agent_direct():
     """Test SystemCommandAgent directly if possible"""
     logger.info("\n🔬 Direct SystemCommandAgent Test")
     logger.info("=" * 50)
-    # Resolved outside the try: an undeterminable root propagates instead of reading as a failed test (#18101).
-    root = str(project_root())
+    root = str(project_root())  # outside the try: an undeterminable root propagates, not a failed test (#18101)
 
     try:
-        # Try to import and test directly
-        import sys
-
+        # Try to import and test directly (``sys`` is imported at module level)
         sys.path.append(root)
 
         from agents.system_command_agent import SystemCommandAgent
