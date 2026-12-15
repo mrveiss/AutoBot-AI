@@ -62,3 +62,19 @@ async def test_a_released_then_retaken_key_warns_again_on_its_first_refusal(monk
     await _beat_once(monkeypatch, sw.WorkspaceUnavailable("full"))
 
     assert len(_warnings(caplog)) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_successful_take_clears_the_warned_mark(monkeypatch, tmp_path):
+    """`_leased_directory` re-arms the warning itself, not only a renewal or a release does."""
+    monkeypatch.setattr(sw, "_holders", {})
+    monkeypatch.setattr(sw, "_heartbeats", {})
+    monkeypatch.setattr(sw, "_workspaces_root", lambda: tmp_path)
+    monkeypatch.setattr(sw, "_prepared_directory", AsyncMock(return_value=str(tmp_path)))
+    monkeypatch.setattr(sw, "_beat", AsyncMock())
+    sw._renewal_refused.add(KEY)
+
+    await sw._leased_directory(KEY[0], KEY[1], "agent:s-1")
+
+    assert KEY not in sw._renewal_refused
+    await sw._heartbeats[KEY]
