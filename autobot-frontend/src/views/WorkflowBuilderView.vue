@@ -561,7 +561,7 @@
             :workflows="activeWorkflows"
             :completed-workflows="completedWorkflows"
             @view-workflow="handleViewWorkflow"
-            @re-run="handleReRunWorkflow" @restored="loadActiveWorkflows(); loadCompletedWorkflows()"
+            @re-run="handleReRunWorkflow" @restored="refreshAll"
           />
         </section>
 
