@@ -109,8 +109,18 @@ def _checker_env(repo: Path, **extra: str) -> dict[str, str]:
     and its walk answers the real checkout -- every sweep here then ran over the real repository
     instead of this one. Naming the root through the resolver's own override keeps the sweep on
     the throwaway repo without counting directories.
+
+    The throwaway repo is checkout-shaped (``.git`` + ``autobot_shared``) and is not the checkout
+    the imported package sits in, which the resolver refuses unless the caller says it is
+    deliberate: AUTOBOT_PROJECT_ROOT_FIXTURE=1 is that statement.
     """
-    return {**isolated_git_env(), "PYTHONPATH": str(_REPO_ROOT), "AUTOBOT_PROJECT_ROOT": str(repo), **extra}
+    return {
+        **isolated_git_env(),
+        "PYTHONPATH": str(_REPO_ROOT),
+        "AUTOBOT_PROJECT_ROOT": str(repo),
+        "AUTOBOT_PROJECT_ROOT_FIXTURE": "1",
+        **extra,
+    }
 
 
 def _seed(repo: Path) -> None:

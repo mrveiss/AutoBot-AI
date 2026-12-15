@@ -35,7 +35,9 @@ from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
+from repo_tests._ratchet_base import keys_added_over_base
 from repo_tests._reach import declare
+from repo_tests.collected_test_model import TRY_NODES
 
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
@@ -199,18 +201,18 @@ def _functions(tree: ast.AST) -> Iterator[tuple[str, ast.AST]]:
             yield node.name, node
 
 
-def _own_tries(fn: ast.AST) -> Iterator[ast.Try | ast.With]:
-    """The `try` and `with` statements of *fn* itself, not of a function nested in it."""
+def _own_tries(fn: ast.AST) -> Iterator[ast.Try | ast.TryStar | ast.With]:
+    """The `try`, `try/except*` and `with` statements of *fn* itself, not of a function nested in it."""
     stack = list(ast.iter_child_nodes(fn))
     while stack:
         node = stack.pop()
-        if isinstance(node, (ast.Try, ast.With)):
+        if isinstance(node, (*TRY_NODES, ast.With)):
             yield node
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             stack.extend(ast.iter_child_nodes(node))
 
 
-def _swallow_sites(node: ast.Try | ast.With) -> list[ast.AST]:
+def _swallow_sites(node: ast.Try | ast.TryStar | ast.With) -> list[ast.AST]:
     """The handlers of a `try` that would catch a bad root, or the `with` itself when it suppresses one."""
     if isinstance(node, ast.With):
         return [node] if _suppresses(node) else []
@@ -269,6 +271,11 @@ def test_every_ledger_entry_still_matches_and_carries_a_verdict_and_reason() -> 
     assert not bad, f"#18101 AC6: ledger entries without a known verdict and a real reason: {bad}"
 
 
+def test_the_ledger_is_initialised_once_and_never_added_to_against_the_base() -> None:
+    added = keys_added_over_base(repo_root(), "repo_tests/root_unswallowed_18101_test.py", "LEDGER", LEDGER)
+    assert not added, f"#18101 AC6: handlers ledgered after the census was introduced: {added}; let it propagate."
+
+
 def test_the_two_swallows_that_were_silent_now_log() -> None:
     """`database_overrides` and `redis_management.types` dropped the error with no trace (#18101)."""
     for rel in ("autobot_shared/redis_management/database_overrides.py", "autobot_shared/redis_management/types.py"):
@@ -317,6 +324,16 @@ def test_the_two_swallows_that_were_silent_now_log() -> None:
             "def f():\n    try:\n        project_root()\n    except Exception:\n        pass\n"
             "    try:\n        project_root()\n    except Exception:\n        pass\n",
             ["m.py::f", "m.py::f#1"],
+        ),
+        (
+            "known-bad: a broad except* around project_root",
+            "def f():\n    try:\n        return project_root()\n    except* Exception:\n        return None\n",
+            ["m.py::f"],
+        ),
+        (
+            "known-good: a narrow except* around project_root",
+            "def f():\n    try:\n        return project_root()\n    except* OSError:\n        return None\n",
+            [],
         ),
         (
             "known-good: a narrow handler around project_root",

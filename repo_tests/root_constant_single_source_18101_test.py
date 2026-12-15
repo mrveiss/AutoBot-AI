@@ -4,23 +4,19 @@
 # Author: mrveiss
 """No module-level constant is a root counted off its own file depth (#18101 AC2).
 
-`root_resolver_single_source_18101_test` catches a FUNCTION that returns the climb. The same answer
-re-derived as a module constant escaped it: `_CHECKOUT_PLUGINS = Path(__file__).resolve().parents[1] / ...`
-named the install root on a host, where the plugins live one level lower, and every start logged a
-phantom trusted root. `autobot_shared.paths.project_root()` owns the answer for both layouts.
+`root_resolver_single_source_18101_test` catches a FUNCTION that returns the climb. The same answer re-derived as a
+module constant escaped it: `_CHECKOUT_PLUGINS = Path(__file__).resolve().parents[1] / ...` named the install root on a
+host, where the plugins live one level lower, and every start logged a phantom trusted root. `project_root()` owns it.
 
 FLAGGED, both spellings of "derives a repo-root location from file depth":
-- a bare climb: `Path(__file__)[.resolve()].parents[N>=1]`, two or more `.parent` hops, or nested
-  `os.path.dirname`. A name bound earlier from `__file__` (`_HERE = Path(__file__).resolve()`) counts as `__file__`.
-- a climb of two or more hops that LANDS ON THE REPOSITORY ROOT (the file sits N-1 directories deep) and is
-  joined to a top-level entry of the tree: `parents[1] / "plugins"`, `.parent.parent / "config" / "x.yaml"`.
-  The top-level set is read from the tracked tree under test, never listed here.
-NOT FLAGGED: a single hop (the module's own directory), and a climb joined to a name that is not a top-level
-entry or that lands below the root (`.parent / "templates"` in the module's own package): a data file beside the
-module, not a root.
-
-Scope: non-test `.py` under `_ROOTS`. Entries in `ALLOWLIST` (repo_tests/root_constant_allowlist_18101.py)
-may only shrink: a base-compare refuses growth, and an entry that stops matching fails until deleted.
+- a bare climb: `Path(__file__)[.resolve()].parents[N>=1]`, two or more `.parent` hops, or nested `os.path.dirname`
+  (a name bound earlier from `__file__`, `_HERE = Path(__file__).resolve()`, counts as `__file__`).
+- a climb of two or more hops that LANDS ON THE REPOSITORY ROOT (the file sits N-1 directories deep) and is joined
+  to a top-level entry of the tree (read from the tracked tree, never listed here): `parents[1] / "plugins"`.
+NOT FLAGGED: a single hop (the module's own directory), and a climb joined to a name that is not a top-level entry
+or that lands below the root (`.parent / "templates"` in the module's own package): a data file, not a root.
+Scope: non-test `.py` under `_ROOTS`. `ALLOWLIST` (repo_tests/root_constant_allowlist_18101.py) only shrinks (base-compare);
+an entry that stops matching fails until deleted.
 """
 
 from __future__ import annotations
@@ -34,7 +30,7 @@ from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
-from repo_tests._ratchet_base import base_table, base_text
+from repo_tests._ratchet_base import base_table, base_text, keys_added_over_base
 from repo_tests._reach import declare
 from repo_tests.root_constant_allowlist_18101 import ALLOWLIST, WIDENED_ALLOWLIST, WIDENED_CEILING
 
@@ -364,9 +360,8 @@ def test_every_allowlist_entry_still_matches_and_says_why() -> None:
 def test_the_widened_ledger_is_frozen_at_its_exact_size_and_never_rises_over_the_base() -> None:
     assert len(WIDENED_ALLOWLIST) <= WIDENED_CEILING, "the widened ledger grew past its ceiling"
     assert len(WIDENED_ALLOWLIST) == WIDENED_CEILING, f"lower WIDENED_CEILING to {len(WIDENED_ALLOWLIST)}"
-    base = base_table(repo_root(), (_ALLOWLIST_REL,), "WIDENED_ALLOWLIST", absent_as_empty=True)
-    if base:  # the table is introduced by #18101 AC2; once the base has it, nothing may be added
-        assert not sorted(set(WIDENED_ALLOWLIST) - set(base)), "entries added to the widened ledger against the base"
+    added = keys_added_over_base(repo_root(), _ALLOWLIST_REL, "WIDENED_ALLOWLIST", WIDENED_ALLOWLIST)
+    assert not added, f"entries added to the widened ledger against the base: {added}"
 
 
 def test_the_allowlist_only_shrinks_against_the_base() -> None:

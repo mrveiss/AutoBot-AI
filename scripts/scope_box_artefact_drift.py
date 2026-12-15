@@ -559,8 +559,12 @@ EXIT_READ_FAILED = 3
 
 def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     parser = base_parser(__doc__)
-    parser.add_argument("--repo-root", default=str(project_root()))
-    return parser.parse_args(argv)
+    # No eager default (#18101): `--help` and an explicit `--repo-root` must work where the root cannot be resolved.
+    parser.add_argument("--repo-root", default=None, help="checkout to index (default: the project root)")
+    args = parser.parse_args(argv)
+    if args.repo_root is None:
+        args.repo_root = str(project_root())
+    return args
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

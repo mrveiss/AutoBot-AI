@@ -72,11 +72,15 @@ def load_video_providers() -> Optional[ModuleType]:
     global _cached, _loaded
     if _loaded:
         return _cached
+    # Resolved BEFORE the load is marked done (#18101): a `project_root()` that raises (no root, or an
+    # override naming another checkout) propagates loudly and leaves the loader retryable, rather than
+    # caching "no providers" for the life of the process.
+    candidates = _candidate_paths()
     _loaded = True
 
     import sys
 
-    for path in _candidate_paths():
+    for path in candidates:
         try:
             if not path.exists():
                 continue

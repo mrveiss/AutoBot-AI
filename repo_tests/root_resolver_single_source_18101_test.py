@@ -25,8 +25,10 @@ from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
+from repo_tests._ratchet_base import keys_added_over_base
 from repo_tests._reach import declare
 from repo_tests.root_constant_single_source_18101_test import (
+    _module_assignments,
     bound_hops,
     indexed,
     is_root_climb,
@@ -153,14 +155,15 @@ def depth_resolvers(source: str) -> list[str]:
 _CANONICAL_CALLS = frozenset({"git_repo_root", "project_root", "resolve_project_root"})
 
 
+def _is_canonical_call(n: ast.AST) -> bool:
+    if not isinstance(n, ast.Call):
+        return False
+    return (n.func.id if isinstance(n.func, ast.Name) else getattr(n.func, "attr", "")) in _CANONICAL_CALLS
+
+
 def _calls_canonical(fn: ast.AST) -> bool:
     """True when the function asks `autobot_shared.paths`; any climb in it is only an argument."""
-    for n in ast.walk(fn):
-        if isinstance(n, ast.Call):
-            name = n.func.id if isinstance(n.func, ast.Name) else getattr(n.func, "attr", "")
-            if name in _CANONICAL_CALLS:
-                return True
-    return False
+    return any(_is_canonical_call(n) for n in ast.walk(fn))
 
 
 def _climbs_or_walks(fn: ast.AST) -> bool:
@@ -200,23 +203,50 @@ def _own_nodes(fn: ast.AST) -> list[ast.AST]:
     return out
 
 
+def _stmt_nodes(stmt: ast.stmt) -> list[ast.AST]:
+    """The expression nodes of *stmt* itself, not of statements nested in it (those carry their own bindings)."""
+    out: list[ast.AST] = []
+    stack = [c for c in ast.iter_child_nodes(stmt) if not isinstance(c, ast.stmt)]
+    while stack:
+        node = stack.pop()
+        out.append(node)
+        stack.extend(c for c in ast.iter_child_nodes(node) if not isinstance(c, ast.stmt))
+    return out
+
+
+def _climbs_in(nodes: list[ast.AST], rel: str, depths: dict[str, int]) -> bool:
+    """A root climb among *nodes*, except those that are arguments of a canonical call (the resolver's own input)."""
+    args = [a for n in nodes if _is_canonical_call(n) for a in (*n.args, *(k.value for k in n.keywords))]
+    skip = {id(sub) for a in args for sub in ast.walk(a)}
+    return any(id(n) not in skip and is_root_climb(n, rel, depths) for n in nodes)
+
+
+def _function_climbs(fn: ast.FunctionDef | ast.AsyncFunctionDef, rel: str, seed: dict[str, int]) -> bool:
+    """Judge each statement by the alias bindings made BEFORE it: a later rebinding must not hide an earlier climb."""
+    if _climbs_in([n for p in (fn.args, *fn.decorator_list) for n in ast.walk(p)], rel, seed):
+        return True
+    depths = dict(seed)
+    for stmt in _module_assignments(fn.body):
+        if _climbs_in(_stmt_nodes(stmt), rel, depths):
+            return True
+        depths = bound_hops([stmt], depths)
+    return False
+
+
 def body_climbs(source: str, rel: str) -> list[str]:
     """Functions that climb from `__file__` to the repository root anywhere in their own body.
 
     The single-return and the census-name detectors both miss `root = Path(__file__).resolve().parents[1]` in the
     middle of a `main()`: not the only statement, not named like a resolver. Any assignment, return value, default
-    or argument that is a climb landing on the root is the same depth read again (#18101 AC2). A function that asks
-    the canonical resolver is skipped: the climb there is an argument to it.
+    or argument that is a climb landing on the root is the same depth read again (#18101 AC2). Only a climb that is
+    an argument of a canonical call is skipped; an independent climb beside the call is still judged.
     """
-    found, seed = [], module_depths(source)
-    for fn in ast.walk(parse_cache.parse(source)):
-        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or _calls_canonical(fn):
-            continue
-        nodes = _own_nodes(fn)
-        depths = bound_hops([n for n in nodes if isinstance(n, ast.Assign)], seed)
-        if any(is_root_climb(n, rel, depths) for n in nodes):
-            found.append(fn.name)
-    return found
+    seed = module_depths(source)
+    return [
+        fn.name
+        for fn in ast.walk(parse_cache.parse(source))
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and _function_climbs(fn, rel, seed)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -253,10 +283,29 @@ def body_climbs(source: str, rel: str) -> list[str]:
             [],
         ),
         (
-            "known-good: canonical call elsewhere in the body",
+            "known-bad: an independent climb beside a canonical call",
             "scripts/c.py",
             "def f():\n    a = project_root()\n    return Path(__file__).parents[1], a\n",
+            ["f"],
+        ),
+        (
+            "known-bad: a nested function's canonical call does not exempt the outer climb",
+            "scripts/c.py",
+            "def f():\n    def g():\n        return project_root()\n    return Path(__file__).parents[1]\n",
+            ["f"],
+        ),
+        (
+            "known-good: the climb is an argument of the canonical call",
+            "scripts/c.py",
+            "def f():\n    return git_repo_root(Path(__file__).resolve().parents[1])\n",
             [],
+        ),
+        (
+            "known-bad: a later rebinding of the alias must not hide the earlier climb",
+            "scripts/c.py",
+            "def f():\n    here = Path(__file__).parent\n    result = here.parent\n    here = Path(__file__)\n"
+            "    return result\n",
+            ["f"],
         ),
         (
             "known-good: lands below the root (the module's own package)",
@@ -405,6 +454,13 @@ def test_no_function_climbs_to_the_root_in_its_body_outside_the_ledger() -> None
         "`autobot_shared.paths.project_root()` (a lint hook: `_scan_helpers.project_root`), or add a reasoned "
         "BODY_EXEMPT entry if the file genuinely cannot import it; the ledger only shrinks."
     )
+
+
+def test_the_body_ledger_only_shrinks_by_key_against_the_base() -> None:
+    added = keys_added_over_base(
+        repo_root(), "repo_tests/root_resolver_single_source_18101_test.py", "BODY_EXEMPT", BODY_EXEMPT
+    )
+    assert not added, f"#18101: BODY_EXEMPT entries added against the base: {added}; convert the function."
 
 
 def test_every_body_exemption_still_matches_and_says_why() -> None:

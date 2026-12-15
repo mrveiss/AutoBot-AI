@@ -59,11 +59,10 @@ class GmailService:
             FileNotFoundError: If token file not found
             ValueError: If credentials are invalid or expired
         """
-        # Default paths relative to project root
-        root = project_root()
-        self.token_path = Path(token_path or os.getenv("GMAIL_TOKEN_PATH") or (root / "gmail_token.json"))
+        # Default paths relative to project root, resolved only for a path the caller did not supply (#18101)
+        self.token_path = Path(token_path or os.getenv("GMAIL_TOKEN_PATH") or (project_root() / "gmail_token.json"))
         self.credentials_path = Path(
-            credentials_path or os.getenv("GMAIL_CREDENTIALS_PATH") or (root / "credentials.json")
+            credentials_path or os.getenv("GMAIL_CREDENTIALS_PATH") or (project_root() / "credentials.json")
         )
 
         self._credentials: Credentials | None = None
