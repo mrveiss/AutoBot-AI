@@ -341,8 +341,7 @@ REACH = declare(
     discover=_population,
     what="non-test tracked python",
     roots=_ROOTS,
-    # pinned: 4540 live once .github/, autobot-infrastructure/ and debug/ are in (#18101); window 3940..4540, mid-window
-    floor=4240,
+    floor=4240,  # mid-window: population 4540, window (3940, 4540); .github, infrastructure, debug in (#18101)
     growth=600,
 )
 
