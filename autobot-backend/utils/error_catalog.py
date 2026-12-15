@@ -458,29 +458,30 @@ class ErrorCatalog:
         the repo root in a checkout, something else wherever ``autobot_shared`` sits beside the backend rather
         than above it. On the deployed layout ``PATH.STATIC_DIR`` then named a directory that does not exist, so the
         loader reported "not found" about a file that was there, 9794 bytes, written thirteen minutes earlier (#12969).
-
         Anchoring the second candidate on THIS module's own location reaches the backend's static dir in any layout
         that keeps ``utils/`` beside ``static/`` -- every layout, because they ship together.
-
         ``PATH.CONFIG_DIR`` said ``infrastructure/shared/config`` while the directory here is
         ``autobot-infrastructure/shared/config``, so that candidate never resolved; #14892 corrected the constant.
         The explicit spellings stay: this loader must not depend on it (#20578: ``infrastructure_dir()`` is
         code_source's copy, never the stale one beside the install), and a deployed layout may use ``infrastructure/``.
-        The root is ``project_root()``, not this file's depth (#18101); with none, those candidates are skipped.
+        The root is ``project_root()``, not this file's depth (#18101); with none, the root-relative candidates are
+        skipped and ``AUTOBOT_CODE_SOURCE``'s infrastructure candidate is still tried.
         """
         candidates = [
             PATH.STATIC_DIR / CATALOG_FILENAME,
             Path(__file__).resolve().parent.parent / "static" / CATALOG_FILENAME,
             PATH.CONFIG_DIR / CATALOG_FILENAME,
         ]
+        root: Path | None = None
         try:
             root = project_root()
-            candidates += [
-                infrastructure_dir(fallback_root=root) / "shared" / "config" / CATALOG_FILENAME,  # #20578
-                root / "infrastructure" / "shared" / "config" / CATALOG_FILENAME,
-            ]
         except ProjectRootUndeterminable as exc:
-            logger.warning("error catalog: no project root, root-relative candidates skipped: %s", exc)
+            logger.warning("error catalog: no project root, so root-relative candidates are skipped: %s", exc)
+        try:  # AUTOBOT_CODE_SOURCE names this directory without a root; without both, the candidate is dropped
+            candidates.append(infrastructure_dir(fallback_root=root) / "shared" / "config" / CATALOG_FILENAME)  # #20578
+        except ProjectRootUndeterminable as exc:
+            logger.debug("error catalog: no AUTOBOT_CODE_SOURCE either, infrastructure candidate dropped: %s", exc)
+        candidates += [root / "infrastructure" / "shared" / "config" / CATALOG_FILENAME] if root else []
         return list(dict.fromkeys(candidates))  # first occurrence wins, order kept
 
     def _resolve_catalog_path(self) -> Path | None:

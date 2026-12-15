@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import itertools
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -65,6 +66,23 @@ def _unwrap(node: ast.AST) -> ast.AST:
     return node
 
 
+def _is_dotdot(arg: ast.expr) -> bool:
+    return isinstance(arg, ast.Constant) and arg.value == ".."
+
+
+def _dotdot_climb(node: ast.AST) -> tuple[ast.expr, int] | None:
+    """`(base, n)` for a climb spelled with ".." segments: `base / ".."`, `join(base, "..", ..)`, `base.joinpath("..")`."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and _is_dotdot(node.right):
+        return node.left, 1
+    if not isinstance(node, ast.Call) or not node.args:
+        return None
+    if _call_name(node) == "join" and len(node.args) > 1 and _is_dotdot(node.args[1]):
+        return node.args[0], sum(1 for _ in itertools.takewhile(_is_dotdot, node.args[1:]))
+    if _call_name(node) == "joinpath" and isinstance(node.func, ast.Attribute) and _is_dotdot(node.args[0]):
+        return node.func.value, sum(1 for _ in itertools.takewhile(_is_dotdot, node.args))
+    return None
+
+
 def _hops(node: ast.AST, depths: dict[str, int]) -> int | None:
     """Hops *node* sits above the file itself (`__file__` is 0, its directory 1), None when not a climb from it.
 
@@ -74,6 +92,9 @@ def _hops(node: ast.AST, depths: dict[str, int]) -> int | None:
     node = _unwrap(node)
     if isinstance(node, ast.Name):
         return 0 if node.id == "__file__" else depths.get(node.id)
+    if (dotdots := _dotdot_climb(node)) is not None:
+        below = _hops(dotdots[0], depths)
+        return None if below is None else below + dotdots[1]
     if isinstance(node, ast.Attribute) and node.attr == "parent":
         below = _hops(node.value, depths)
     elif isinstance(node, ast.Call) and _call_name(node) == "dirname" and node.args:
@@ -100,8 +121,20 @@ def _segment(arg: ast.expr) -> str:
     return arg.value.split("/")[0] if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else ""
 
 
+def _split_after_dotdots(value: ast.expr, count: int) -> tuple[ast.expr, str] | None:
+    """A ".." run is a climb (`_hops`), not a joined name; only a name AFTER it is a join: `join(b, "..", "config")`."""
+    if not isinstance(value, ast.Call):
+        return None  # `base / ".." / "x"`: the outer `/ "x"` layer was already split off
+    start = 1 if _call_name(value) == "join" else 0  # joinpath: the base is the receiver, not an argument
+    if len(value.args) <= start + count:
+        return None
+    return ast.Call(func=value.func, args=value.args[: start + count], keywords=[]), _segment(value.args[start + count])
+
+
 def _join_step(value: ast.expr) -> tuple[ast.expr, str] | None:
     """One join layer: `base / "a"`, `os.path.join(base, "a")` or `base.joinpath("a")` -> (base, first segment)."""
+    if (dotdots := _dotdot_climb(value)) is not None:
+        return _split_after_dotdots(value, dotdots[1])
     if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Div):
         return value.left, _segment(value.right)
     if isinstance(value, ast.Call) and value.args:
@@ -211,7 +244,7 @@ def is_root_climb(node: ast.AST, rel: str, depths: dict[str, int]) -> bool:
     Only a climb operation counts (`.parents[N]`, `.parent`, `dirname`), never a bare name bound to one: that
     alias is judged where it is bound, so `sys.path.insert(0, str(ROOT))` is not a second hit.
     """
-    if not isinstance(node, (ast.Subscript, ast.Attribute, ast.Call)) or isinstance(_unwrap(node), ast.Name):
+    if not isinstance(node, (ast.Subscript, ast.Attribute, ast.Call, ast.BinOp)) or isinstance(_unwrap(node), ast.Name):
         return False
     hops = _hops(node, depths)
     return hops is not None and hops >= 2 and _lands_at_root(rel, hops)
@@ -237,6 +270,13 @@ def _expression_site(stmt: ast.stmt) -> tuple[str, ast.expr] | None:
         return f"{type(stmt).__name__.lower()}-test", stmt.test
     if isinstance(stmt, (ast.For, ast.AsyncFor)):
         return "for-iter", stmt.iter
+    if isinstance(stmt, ast.AugAssign):
+        return f"{_dotted(stmt.target)}+=", stmt.value
+    if isinstance(stmt, ast.Assign) and any(isinstance(t, (ast.Subscript, ast.Attribute)) for t in stmt.targets):
+        target = next(t for t in stmt.targets if isinstance(t, (ast.Subscript, ast.Attribute)))
+        return (
+            _dotted(target.value) + "[]" if isinstance(target, ast.Subscript) else _dotted(target)
+        ) + "=", stmt.value
     return None
 
 
@@ -253,6 +293,16 @@ def statement_climbs(source: str, rel: str) -> list[str]:
         if site is not None and climb_lands_at_root(site[1], rel, depths):
             found.append(site[0])
     return found
+
+
+def indexed(labels: list[str]) -> list[str]:
+    """`label#N`, N counting that label's occurrences in the file from 1: two climbs in one file stay two ledger keys."""
+    seen: dict[str, int] = {}
+    out = []
+    for label in labels:
+        seen[label] = seen.get(label, 0) + 1
+        out.append(f"{label}#{seen[label]}")
+    return out
 
 
 def _top_level_names(root: Path) -> frozenset[str]:
@@ -289,7 +339,7 @@ def _detected() -> frozenset[str]:
         text = (repo_root() / rel).read_text(encoding="utf-8")
         if "__file__" in text:
             found.update(f"{rel}::{name}" for name in root_constants(text, rel, top))
-            found.update(f"{rel}::{label}" for label in statement_climbs(text, rel))
+            found.update(f"{rel}::{label}" for label in indexed(statement_climbs(text, rel)))
     return frozenset(found)
 
 
@@ -339,6 +389,10 @@ def test_the_allowlist_only_shrinks_against_the_base() -> None:
         ("parents[0] is the module dir", "_D = Path(__file__).resolve().parents[0]\n", []),
         ("a data file beside the module", 'Y = Path(__file__).parent.parent / "config" / "x.yaml"\n', []),
         ("canonical", "_R = project_root()\n", []),
+        ("dirname joined to '..' is two hops", 'R = os.path.join(os.path.dirname(__file__), "..")\n', ["R"]),
+        ("a parent joined to '..' is two hops", 'R = (Path(__file__).resolve().parent / "..").resolve()\n', ["R"]),
+        ("a '..' chain is one hop each", 'R = Path(__file__).parent / ".." / ".."\n', ["R"]),
+        ("one hop plus a name is the module dir", 'D = os.path.join(os.path.dirname(__file__), "lib")\n', []),
         ("a name bound to the dir, climbed once", "_D = Path(__file__).resolve().parent\nR = _D.parent\n", ["R"]),
         ("a name bound to the dir, parents[1] is three hops", "_D = Path(__file__).parent\nQ = _D.parents[1]\n", ["Q"]),
         ("a name bound to the dir, joined: judged where bound", "_D = Path(__file__).parent\nC = _D / 'x'\n", []),
@@ -398,6 +452,18 @@ _TOP = frozenset({"plugins", "config", "autobot-backend", "docs"})
             "autobot-backend/m.py",
             '_P = Path(__file__).resolve().parents[1].joinpath("plugins")\n',
             ["_P"],
+        ),
+        (
+            "'..' spelling joined to a top-level dir, landing on the root",
+            "autobot-backend/m.py",
+            '_P = os.path.join(os.path.dirname(__file__), "..", "plugins")\n',
+            ["_P"],
+        ),
+        (
+            "'..' spelling joined to a name that is not top-level",
+            "autobot-backend/m.py",
+            '_P = os.path.join(os.path.dirname(__file__), "..", "templates")\n',
+            [],
         ),
         (
             "package-local data file",

@@ -24,10 +24,11 @@ WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 ACTIONS = REPO_ROOT / ".github" / "actions"
 FILTERS = REPO_ROOT / ".github" / "filters"
 
-#: The two repo-relative globs the dispatch guards sweep. Declared HERE, as full paths, so the #15900 sweep sees a
+#: The repo-relative globs the dispatch guards sweep. Declared HERE, as full paths, so the #15900 sweep sees a
 #: read of `.github/` rather than a root-relative `*.yml`; the record is GLOB_RUN_BY_A_DEDICATED_WORKFLOW
-#: (actionlint.yml runs the guards).
-WORKFLOW_GLOB = ".github/workflows/*.yml"
+#: (actionlint.yml runs the guards). Workflows are `.yml` AND `.yaml`, the same pair `workflow_files` globs, so a
+#: count taken from these equals the file set the tests assert on.
+WORKFLOW_GLOBS = (".github/workflows/*.yml", ".github/workflows/*.yaml")
 FILTER_GLOB = ".github/filters/*.yml"
 
 #: The pins every dispatched run carries. The names are the PR coordinator's (dev-skills scripts/pr-coordinator,

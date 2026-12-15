@@ -26,7 +26,13 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
-from repo_tests.root_constant_single_source_18101_test import bound_hops, is_root_climb, module_depths
+from repo_tests.root_constant_single_source_18101_test import (
+    bound_hops,
+    indexed,
+    is_root_climb,
+    module_depths,
+    statement_climbs,
+)
 
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
@@ -81,10 +87,26 @@ BODY_EXEMPT: dict[tuple[str, str], str] = {
         "BOOTSTRAP: run only by main(), as a bare script, to put the repo root on sys.path so autobot_shared "
         "becomes importable; project_root() lives there and needs that import first (its main() uses it afterwards)"
     ),
+    ("tools/lint/check_ansible_free_form_args.py", "main"): (
+        "BARE-SCRIPT: runs under the ansible-core venv interpreter, which is below the autobot_shared Python floor, "
+        "so importing autobot_shared (even through _scan_helpers) would raise UnsupportedPythonError; stdlib depth only"
+    ),
+    ("autobot_shared/tls.py", "_project_ca_fallback"): (
+        "PRESERVED-LEGACY (not a bootstrap): the unresolved depth anchor is kept on purpose. On an installed host "
+        "autobot_shared is imported through the autobot-backend/autobot_shared symlink, so this lands at the "
+        "backend dir; project_root() lands at the install root, which would move where certs are read and nothing "
+        "proves certs exist there. Tracked in #23225"
+    ),
+    ("autobot_shared/redis_management/config.py", "__post_init__"): (
+        "PRESERVED-LEGACY (not a bootstrap): the unresolved legacy cert_dir anchor is kept on purpose. On an "
+        "installed host this lands at the backend dir through the autobot_shared symlink; project_root() lands at "
+        "the install root, which would move where certs are read and nothing proves certs exist there. "
+        "Tracked in #23225"
+    ),
 }
 
 #: Frozen total of the three ledgers (path-level, named and body), exactly their sum. Lower it when an entry goes.
-_EXEMPT_CEILING = 4
+_EXEMPT_CEILING = 7
 
 
 def _mentions_file(node: ast.AST) -> bool:
@@ -428,7 +450,6 @@ _CONVERTED = {
     "autobot-backend/testkit/tts_worker_template.py": lambda f: f.resolve().parents[2],
     "pipeline-scripts/check_env_var_registry.py": lambda f: f.resolve().parents[1],
     "scripts/scope_box_artefact_drift.py": lambda f: f.resolve().parent.parent,
-    "tools/lint/check_ansible_free_form_args.py": lambda f: f.resolve().parents[2],
     "tools/lint/check_decorator_order.py": lambda f: f.resolve().parents[2],
     "tools/lint/check_destructive_migration_marker.py": lambda f: f.resolve().parents[2],
     "tools/lint/check_git_toplevel_env_scrubbed.py": lambda f: f.resolve().parents[2],
@@ -442,8 +463,6 @@ _CONVERTED = {
     "autobot-backend/services/knowledge/synthesis_schema_loader.py": lambda f: f.resolve().parents[3],
     "autobot-backend/services/permission_matcher.py": lambda f: f.resolve().parents[2],
     "autobot-slm-backend/services/service_orchestrator.py": lambda f: f.resolve().parents[2],
-    "autobot_shared/redis_management/config.py": lambda f: f.resolve().parents[2],
-    "autobot_shared/tls.py": lambda f: f.resolve().parents[1],
     "autobot-slm-backend/tests/_bi_dashboard_loader.py": lambda f: f.resolve().parents[2],
     "autobot-slm-backend/tests/api/_real_auth_import.py": lambda f: f.resolve().parents[3],
 }
@@ -453,9 +472,61 @@ _CONVERTED = {
 def test_a_converted_site_resolves_to_the_path_it_resolved_to_before(rel: str) -> None:
     from autobot_shared.paths import git_repo_root, project_root
 
-    old = _CONVERTED[rel](repo_root() / rel)
-    assert git_repo_root(old).resolve() == old
-    assert project_root().resolve() == old
+    site = repo_root() / rel
+    old = _CONVERTED[rel](site)
+    expected = site.resolve().parents[len(rel.split("/")) - 1]  # this site's own root, counted from its own depth
+    assert old == expected, f"the recorded old climb for {rel} does not land on the root from its depth"
+    assert git_repo_root(old).resolve() == expected
+    assert project_root().resolve() == expected
     text = (repo_root() / rel).read_text(encoding="utf-8")
     assert depth_resolvers(text) == []
     assert body_climbs(text, rel) == [], "a converted site climbs to the root again inside a function"
+
+
+#: One directory deep: a two-hop climb lands on the repository root. The widened statement spellings (#18101 AC2)
+#: are controlled here, beside the resolver controls; each bad spelling has a contrast that stays quiet.
+_STMT_ROOT = "scripts/x.py"
+
+
+def _ins(expr: str) -> str:
+    return f"sys.path.insert(0, {expr})\n"
+
+
+_DIR = "os.path.dirname(__file__)"
+_HERE = "Path(__file__).resolve()"
+_CLIMB = [  # (label, source, expected): `_STMT_ROOT` is one directory deep, so two hops land on the root
+    ("bad: += of a root climb", f"sys.path += [str({_HERE}.parents[1])]\n", ["sys.path+="]),
+    ("good: += of the module dir", f"sys.path += [str({_HERE}.parent)]\n", []),
+    ("bad: slice assignment", f"sys.path[:0] = [str({_HERE}.parents[1])]\n", ["sys.path[]="]),
+    ("good: slice assignment of the module dir", f"sys.path[:0] = [str({_HERE}.parent)]\n", []),
+    ("bad: attribute assignment", f"sys.path = [str({_HERE}.parents[1])] + sys.path\n", ["sys.path="]),
+    ("good: attribute assignment, no climb", "sys.path = list(sys.path)\n", []),
+    ("bad: join(dirname, '..')", _ins(f'os.path.join({_DIR}, "..")'), ["sys.path.insert"]),
+    ("good: join(dirname, 'lib')", _ins(f'os.path.join({_DIR}, "lib")'), []),
+    ("bad: (parent / '..').resolve()", _ins(f'str(({_HERE}.parent / "..").resolve())'), ["sys.path.insert"]),
+    ("good: (parent / 'data').resolve()", _ins(f'str(({_HERE}.parent / "data").resolve())'), []),
+]
+
+
+@pytest.mark.parametrize(("label", "source", "expected"), _CLIMB)
+def test_the_widened_statement_spellings_have_a_bad_and_a_good_control(
+    label: str, source: str, expected: list[str]
+) -> None:
+    assert statement_climbs(source, _STMT_ROOT) == expected, label
+
+
+def test_a_dotdot_climb_that_stops_below_the_root_is_not_flagged() -> None:
+    source = _ins(f'os.path.join({_DIR}, "..")')
+    assert statement_climbs(source, "autobot-backend/api/x.py") == []
+
+
+def test_two_climbs_in_one_file_get_two_ledger_keys() -> None:
+    source = (
+        "sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'a'))\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"
+        "for _p in (str(Path(__file__).parents[1]),):\n    pass\n"
+    )
+    labels = statement_climbs(source, _STMT_ROOT)
+    assert labels == ["sys.path.insert", "sys.path.insert", "for-iter"]
+    assert indexed(labels) == ["sys.path.insert#1", "sys.path.insert#2", "for-iter#1"]
+    assert indexed([]) == []

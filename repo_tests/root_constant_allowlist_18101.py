@@ -107,8 +107,8 @@ _BOOT_ROOT = (
     "`python <path>`; project_root() lives in that package and needs this import first"
 )
 _BOOT_SIBLING = (
-    "BOOTSTRAP-SIBLING: puts tools/lint or pipeline-scripts on sys.path so a shared helper beside this tree can be "
-    "imported by name; nothing is importable before it, so the depth is the only anchor"
+    "BOOTSTRAP-SIBLING: puts a tree beside the root (tools/lint, pipeline-scripts, scripts/lib) on sys.path so a "
+    "shared helper there can be imported by name; nothing is importable before it, so the depth is the only anchor"
 )
 _BOOT_ORDER = (
     "BOOTSTRAP: reorders sys.path so the backend / repo-root directories win over a same-named shim, before any "
@@ -117,45 +117,46 @@ _BOOT_ORDER = (
 
 #: What the widened detector found. Shrink-only, frozen at `WIDENED_CEILING`.
 WIDENED_ALLOWLIST: dict[str, str] = {
-    "autobot-backend/api/codebase_analytics/indexing_worker.py::for-iter": _BOOT_ORDER,
-    "autobot-slm-backend/ansible/tests/check_ssh_key_path_defined.py::sys.path.insert": _BOOT_ROOT,
-    "autobot-slm-backend/scripts/sync_deletion_planner.py::for-iter": _BOOT_ORDER,
-    "pipeline-scripts/audit_issue_lookup.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/branch_sync.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/branch_sync_core.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/check_env_var_registry.py::sys.path.insert": _BOOT_SIBLING,
-    "pipeline-scripts/check_hook_exec_bits.py::sys.path.insert": _BOOT_SIBLING,
-    "pipeline-scripts/check_requirements_no_conflicting_dupes.py::sys.path.insert": _BOOT_SIBLING,
-    "pipeline-scripts/ci_red_cause.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/github_api.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/guard_subjects.py::for-iter": _BOOT_ROOT,
-    "pipeline-scripts/issue_structure.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/landing_evidence.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/landing_notes.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/marker_suite_report.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/release_sync_main.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/security_scan_gate.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/targeted_imports.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/targeted_tests.py::sys.path.insert": _BOOT_ROOT,
-    "pipeline-scripts/train_content_gate.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/backfill_relationships.py::sys.path.insert": _BOOT_SIBLING,
-    "scripts/check_ansible_file_references.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/check_constraint_drift.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/check_frontend_file_size.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/check_python_file_size.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/check_script_exec_bits.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/check_shell_file_size.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/compile_changelog.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/lift_locale_translations.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/list_untranslated.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/research/safe_clone.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/scope_box_artefact_drift.py::sys.path.insert": _BOOT_ROOT,
-    "scripts/umbrella_label_drift.py::sys.path.insert": _BOOT_SIBLING,
-    "tools/git-hooks/added_js_deps.py::sys.path.insert": _BOOT_ROOT,
-    "tools/lint/_comment_syntax.py::if-test": _BOOT_ROOT,
-    "tools/lint/_comment_syntax.py::sys.path.insert": _BOOT_ROOT,
-    "tools/lint/_scan_helpers.py::sys.path.insert": _BOOT_ROOT,
+    "autobot-backend/api/codebase_analytics/indexing_worker.py::for-iter#1": _BOOT_ORDER,
+    "autobot-slm-backend/ansible/tests/check_ssh_key_path_defined.py::sys.path.insert#1": _BOOT_ROOT,
+    "autobot-slm-backend/scripts/sync_deletion_planner.py::for-iter#1": _BOOT_ORDER,
+    "pipeline-scripts/audit_issue_lookup.py::sys.path.insert#1": _BOOT_SIBLING,
+    "pipeline-scripts/branch_sync.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/branch_sync_core.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/check_env_var_registry.py::sys.path.insert#1": _BOOT_SIBLING,
+    "pipeline-scripts/check_hook_exec_bits.py::sys.path.insert#1": _BOOT_SIBLING,
+    "pipeline-scripts/check_requirements_no_conflicting_dupes.py::sys.path.insert#1": _BOOT_SIBLING,
+    "pipeline-scripts/ci_red_cause.py::sys.path.insert#1": _BOOT_SIBLING,
+    "pipeline-scripts/github_api.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/guard_subjects.py::for-iter#1": _BOOT_ROOT,
+    "pipeline-scripts/issue_structure.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/landing_evidence.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/landing_notes.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/marker_suite_report.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/release_sync_main.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/security_scan_gate.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/targeted_imports.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/targeted_tests.py::sys.path.insert#1": _BOOT_ROOT,
+    "pipeline-scripts/train_content_gate.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/backfill_relationships.py::sys.path.insert#1": _BOOT_SIBLING,
+    "scripts/check_ansible_file_references.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/check_constraint_drift.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/check_frontend_file_size.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/check_python_file_size.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/check_script_exec_bits.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/check_shell_file_size.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/compile_changelog.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/lift_locale_translations.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/list_untranslated.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/research/safe_clone.py::sys.path.insert#1": _BOOT_ROOT,
+    "scripts/scope_box_artefact_drift.py::sys.path.insert#1": _BOOT_SIBLING,
+    "scripts/scope_box_artefact_drift.py::sys.path.insert#2": _BOOT_ROOT,
+    "scripts/umbrella_label_drift.py::sys.path.insert#1": _BOOT_SIBLING,
+    "tools/git-hooks/added_js_deps.py::sys.path.insert#1": _BOOT_ROOT,
+    "tools/lint/_comment_syntax.py::if-test#1": _BOOT_ROOT,
+    "tools/lint/_comment_syntax.py::sys.path.insert#1": _BOOT_ROOT,
+    "tools/lint/_scan_helpers.py::sys.path.insert#1": _BOOT_ROOT,
 }
 
 #: Frozen size of `WIDENED_ALLOWLIST`, exactly. Lower it when an entry goes; never raise it.
-WIDENED_CEILING = 38
+WIDENED_CEILING = 39

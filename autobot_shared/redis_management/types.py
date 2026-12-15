@@ -58,18 +58,19 @@ def _base_dir() -> str | None:
         return None
 
 
-def _infrastructure_config_dir() -> str:
+def _infrastructure_config_dir() -> str | None:
     """``shared/config`` of code_source's infrastructure tree, never the stale copy beside the install (#20578).
 
-    Never raises (see ``_base_dir``): with no determinable root, the tree two levels above this module.
+    Never raises (see ``_base_dir``): with no determinable root this is None and the candidate is skipped; the
+    tree two levels above this module is not guessed from the file's depth (#18101).
     """
-    from autobot_shared.paths import INFRASTRUCTURE_DIR_NAME, ProjectRootUndeterminable, infrastructure_dir
+    from autobot_shared.paths import ProjectRootUndeterminable, infrastructure_dir
 
     try:
         infra = str(infrastructure_dir())
     except ProjectRootUndeterminable as exc:
-        logger.warning("redis config: no project root, falling back to the tree beside this package: %s", exc)
-        infra = os.path.join(os.path.dirname(__file__), "..", "..", INFRASTRUCTURE_DIR_NAME)
+        logger.warning("redis config: no project root, so the infrastructure config candidate is skipped: %s", exc)
+        return None
     return os.path.join(infra, "shared", "config")
 
 
@@ -78,8 +79,9 @@ def _yaml_candidates() -> list[str]:
 
     Built per call, never at import, so a path that changes after import is seen.
     """
-    candidates = [
-        os.path.join(_infrastructure_config_dir(), _YAML_NAME),  # code_source (#20578), else checkout/install
+    infra_config = _infrastructure_config_dir()
+    candidates = [os.path.join(infra_config, _YAML_NAME)] if infra_config else []  # code_source (#20578), else install
+    candidates += [
         os.path.join("/app/config", _YAML_NAME),  # container
         os.path.join(".", "config", _YAML_NAME),  # host relative
     ]

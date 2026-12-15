@@ -63,22 +63,13 @@ def tls_verify_enabled() -> bool:
     return os.environ.get("AUTOBOT_SKIP_TLS_VERIFY", "").lower() != "true"
 
 
-def _project_ca_fallback() -> Optional[str]:
-    """``<project_root>/<AUTOBOT_TLS_CERT_DIR>/ca/ca-cert.pem``, with the one default (#19317).
-
-    None, logged, when no project root is determinable: the fallback step is then skipped, as it is when the
-    file is absent, rather than naming a path counted off this file's depth (#18101).
-    """
+def _project_ca_fallback() -> str:
+    """``<project_root>/<AUTOBOT_TLS_CERT_DIR>/ca/ca-cert.pem``, with the one default (#19317)."""
     from autobot_shared.env_registry_tls import DEFAULT_TLS_CERT_DIR
-    from autobot_shared.paths import ProjectRootUndeterminable, project_root
 
-    try:
-        root = project_root()
-    except ProjectRootUndeterminable as exc:
-        get_logger(__name__).warning("tls: no project root, so the project CA fallback is skipped: %s", exc)
-        return None
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cert_dir = os.environ.get("AUTOBOT_TLS_CERT_DIR", DEFAULT_TLS_CERT_DIR)
-    return os.path.join(root, cert_dir, "ca", "ca-cert.pem")
+    return os.path.join(project_root, cert_dir, "ca", "ca-cert.pem")
 
 
 def get_internal_tls_context(
@@ -134,7 +125,7 @@ def get_internal_tls_context(
 
     # 4. AutoBot project CA fallback (single-host installs with self-signed certs)
     _fallback_ca = _project_ca_fallback()
-    if _fallback_ca and os.path.isfile(_fallback_ca):
+    if os.path.isfile(_fallback_ca):
         ctx.load_verify_locations(_fallback_ca)
         if client_cert and client_key:
             ctx.load_cert_chain(client_cert, client_key)

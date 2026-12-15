@@ -67,6 +67,7 @@ ansible-role-facts-test:
   - 'autobot-slm-backend/ansible/playbooks/**'
   - 'autobot-slm-backend/ansible/roles/**'
   - 'autobot-slm-backend/ansible/tests/**'
+  - 'autobot-slm-backend/ansible/ci_checks/**'
   - 'autobot-slm-backend/ansible/tests/**'
   - 'autobot-slm-backend/ansible/deploy.yml'
   - 'tools/lint/check_role_facts_single_source.py'

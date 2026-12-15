@@ -20,7 +20,6 @@ with their literal values so this module has no backend dependencies.
 import logging
 import os
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Dict
 
 import yaml
@@ -31,22 +30,6 @@ from autobot_shared.redis_management.endpoint import redis_tls_port, resolve_red
 from autobot_shared.redis_management.types import resolve_databases_yaml
 
 logger = logging.getLogger(__name__)
-
-
-def _legacy_tls_root() -> "Path | None":
-    """The project root the legacy ``cert_dir`` paths hang off, or None when none is determinable (#18101).
-
-    Never raises: building a client config must not fail on path resolution. With no root the legacy paths are
-    simply not derived (the explicit ``AUTOBOT_TLS_*_PATH`` values, if set, stand), instead of a depth guess.
-    """
-    from autobot_shared.paths import ProjectRootUndeterminable, project_root
-
-    try:
-        return project_root()
-    except ProjectRootUndeterminable as exc:
-        logger.warning("redis TLS: no project root, so the legacy cert_dir paths are not derived: %s", exc)
-        return None
-
 
 # ---------------------------------------------------------------------------
 # Redis connection defaults (previously from constants.redis_constants.REDIS_CONFIG)
@@ -122,14 +105,15 @@ class RedisDbConfig:
 
             # Fallback to legacy cert_dir pattern for backwards compatibility
             if not self.ssl_ca_certs or not self.ssl_certfile or not self.ssl_keyfile:
+                from pathlib import Path
+
                 from autobot_shared.env_registry_tls import DEFAULT_TLS_CERT_DIR
 
                 cert_dir = os.getenv("AUTOBOT_TLS_CERT_DIR", DEFAULT_TLS_CERT_DIR)  # the one default (#19317)
-                root = _legacy_tls_root()
-                if root is not None:
-                    self.ssl_ca_certs = str(root / cert_dir / "ca" / "ca-cert.pem")
-                    self.ssl_certfile = str(root / cert_dir / "main-host" / "server-cert.pem")
-                    self.ssl_keyfile = str(root / cert_dir / "main-host" / "server-key.pem")
+                project_root = Path(__file__).parent.parent.parent
+                self.ssl_ca_certs = str(project_root / cert_dir / "ca" / "ca-cert.pem")
+                self.ssl_certfile = str(project_root / cert_dir / "main-host" / "server-cert.pem")
+                self.ssl_keyfile = str(project_root / cert_dir / "main-host" / "server-key.pem")
 
 
 #: Keys a YAML database entry may not set: the endpoint has one resolution path (#19232).

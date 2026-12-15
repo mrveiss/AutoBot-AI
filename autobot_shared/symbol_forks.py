@@ -105,10 +105,16 @@ class ForkScan:
 def fork_is_test_file(path: Path) -> bool:
     """Tests legitimately redefine names: fixtures, fakes, back-compat shims.
 
-    A `fixtures/` directory is test input (`positive.py` / `negative.py` / `waiver.py` beside each other redefine
-    one name on purpose, to exercise a detector), so it is out of the population with the tests (#18101).
+    A `repo_tests/**/fixtures/` directory is test input (`positive.py` / `negative.py` / `waiver.py` beside each
+    other redefine one name on purpose, to exercise a detector), so it is out of the population with the tests.
+    Scoped to `repo_tests/`: a `fixtures/` directory elsewhere holds real code and stays counted (#18101).
     """
-    return is_test_filename(path.name, include_js=False) or bool({"tests", "fixtures"} & set(path.parts))
+    parts = path.parts
+    return (
+        is_test_filename(path.name, include_js=False)
+        or "tests" in parts
+        or ("repo_tests" in parts and "fixtures" in parts)
+    )
 
 
 def fork_in_population(path: Path) -> bool:

@@ -21,20 +21,6 @@
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
     },
     {
-      "symbol": "Finding",
-      "canonical": "autobot_shared/audit_chain.py:Finding",
-      "sites": [
-        "pipeline-scripts/audit_unwired_trackers.py:Finding",
-        "pipeline-scripts/security_scan_gate.py:Finding",
-        "pipeline-scripts/tracked_key_material.py:Finding",
-        "repo_tests/_acting_identity_detect.py:Finding",
-        "scripts/scope_box_artefact_drift.py:Finding",
-        "tools/lint/check_docs_no_fleet_addressing.py:Finding"
-      ],
-      "reason": "Same name, different concept: each scanner's own result record (audit chain, unwired trackers, key material, acting identity, scope-box drift, fleet addressing).",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
       "symbol": "Hit",
       "canonical": "scripts/lib/outward_wording.py:Hit",
       "sites": [
@@ -59,19 +45,6 @@
         "repo_tests/_raw_aiohttp_session.py:Site"
       ],
       "reason": "Sibling detectors' own record: an outbound call with a policy flag (egress) and a ClientSession construction (raw session); different fields, no shared consumer.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
-      "symbol": "Verdict",
-      "canonical": "autobot-backend/agents/ac_verifier.py:Verdict",
-      "sites": [
-        "autobot-backend/services/secret_duplicates.py:Verdict",
-        "pipeline-scripts/npm_audit_gate.py:Verdict",
-        "pipeline-scripts/pr_conflict_gate_core.py:Verdict",
-        "pipeline-scripts/workflow_failure_logic.py:Verdict",
-        "repo_tests/router_auth_enumerator.py:Verdict"
-      ],
-      "reason": "Same name, different concept: per-subject outcome records (AC verifier, secret duplicates, npm audit, PR conflict gate, workflow run state, router auth).",
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
     },
     {
@@ -109,19 +82,6 @@
         "repo_tests/_unconnected_modules.py:candidates"
       ],
       "reason": "Same name, different concept: stale-sync file paths for a role, production frontend files, production backend modules.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
-      "symbol": "classify",
-      "canonical": "autobot-backend/chat_history/session_scope_backfill.py:classify",
-      "sites": [
-        "autobot-slm-backend/services/stale_sync_targets.py:classify",
-        "pipeline-scripts/npm_audit_gate.py:classify",
-        "pipeline-scripts/pr_conflict_gate_core.py:classify",
-        "repo_tests/router_auth_enumerator.py:classify",
-        "scripts/umbrella_label_drift.py:classify"
-      ],
-      "reason": "Same name, different concept: each module decides its own subject (a chat session, a synced file, an audit report, a PR mergeability, a router, an issue stream).",
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
     },
     {
@@ -206,44 +166,12 @@
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
     },
     {
-      "symbol": "render",
-      "canonical": "autobot-backend/chat_history/session_scope_backfill.py:render",
-      "sites": [
-        "pipeline-scripts/ci_red_cause.py:render",
-        "pipeline-scripts/dependency_floor_report.py:render",
-        "pipeline-scripts/marker_suite_report.py:render",
-        "pipeline-scripts/normalize_secrets_baseline.py:render",
-        "pipeline-scripts/security_scan_gate.py:render",
-        "repo_tests/_reach_roots.py:render",
-        "repo_tests/_redis_backup_harness.py:render",
-        "scripts/prune_locale_english_copies.py:render"
-      ],
-      "reason": "Same name, different concept: each module serialises its own report or file format (backfill report, run-page markdown, baseline JSON, locale files, templates).",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
       "symbol": "run_sweep",
       "canonical": "pipeline-scripts/landing_notes.py:run_sweep",
       "sites": [
         "repo_tests/_mocked_config_import.py:run_sweep"
       ],
       "reason": "Same name, different concept: clearing a label across issues and importing modules under a mocked config.",
-      "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
-    },
-    {
-      "symbol": "scan",
-      "canonical": "autobot-backend/llc/services/finding_proposal_service.py:scan",
-      "sites": [
-        "pipeline-scripts/audit_unwired_trackers.py:scan",
-        "repo_tests/_acting_identity_detect.py:scan",
-        "repo_tests/_hardcoded_ui_literal_detect.py:scan",
-        "repo_tests/_raw_palette_detect.py:scan",
-        "scripts/umbrella_label_drift.py:scan",
-        "tools/lint/_env_fork_scan.py:scan",
-        "tools/lint/check_git_toplevel_env_scrubbed.py:scan",
-        "tools/lint/check_git_write_env_scrubbed.py:scan"
-      ],
-      "reason": "Same name, different concept: each module's own sweep over its own population (findings, files, sessions, issues, env reads).",
       "issue": "https://github.com/mrveiss/AutoBot-AI/issues/18101"
     },
     {

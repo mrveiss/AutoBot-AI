@@ -12,9 +12,11 @@ here with what it does instead, and a new one fails until it is.
 A handler is ledgered when it can catch the error, either because
 - it names `ProjectRootUndeterminable`, anywhere; or
 - it is broad (`Exception`, `BaseException`, `RuntimeError` or a bare `except`) AND its `try` body calls a
-  resolver directly: `project_root`, `infrastructure_dir`, `resolve_project_root`, `backend_templates_dir` or
-  `install_base_dir`.
-A handler whose last statement is an unconditional `raise` cannot swallow and is not listed.
+  resolver directly: `project_root`, `infrastructure_dir`, `resolve_project_root`, `backend_templates_dir`,
+  `install_base_dir` or `resolve_redis_mtls_paths`; or
+- it is a `with contextlib.suppress(...)` that names the error or a broad class around such a call.
+A handler whose last statement is an unconditional `raise`, with no `return`, `continue` or `break` before it, cannot
+swallow and is not listed: an earlier conditional exit swallows on that path.
 
 NOT SEEN, said here because a ledger cannot record what its detector never looks at: a handler around a call that
 reaches a resolver INDIRECTLY (`ssot_value` catches `Exception` around `get_config()`, whose settings call
@@ -44,7 +46,14 @@ _ROOTS = ("autobot-backend", "autobot-slm-backend", "autobot_shared", "pipeline-
 
 #: The resolvers that raise `ProjectRootUndeterminable` when no root can be placed.
 RAISERS = frozenset(
-    {"project_root", "infrastructure_dir", "resolve_project_root", "backend_templates_dir", "install_base_dir"}
+    {
+        "project_root",
+        "infrastructure_dir",
+        "resolve_project_root",
+        "backend_templates_dir",
+        "install_base_dir",
+        "resolve_redis_mtls_paths",  # raises when the legacy cert layout is needed and no root can be placed
+    }
 )
 _ERROR = "ProjectRootUndeterminable"
 _BROAD = frozenset({"Exception", "BaseException", "RuntimeError"})
@@ -75,23 +84,22 @@ LEDGER: dict[str, tuple[str, str]] = {
     ),
     "autobot-backend/services/permission_matcher.py::_load_rules": (
         "DEGRADES-LOGGED",
-        "the broad handler already wrapped the whole rules load: logs an error and loads no rules; the project "
-        "root only resolves a relative rules-file name, and no path is substituted",
-    ),
-    "autobot_shared/redis_management/config.py::_legacy_tls_root": (
-        "DEGRADES-LOGGED",
-        "logs a warning and returns None, so the legacy cert_dir paths are not derived and any explicit "
-        "AUTOBOT_TLS_*_PATH values stand; never-raises for a client-config build",
-    ),
-    "autobot_shared/tls.py::_project_ca_fallback": (
-        "DEGRADES-LOGGED",
-        "logs a warning and returns None, so the project-CA fallback step is skipped exactly as if the file were "
-        "absent; the remaining trust steps (loopback, system store) still apply",
+        "the broad handler already wrapped the whole rules load: logs an error and loads no rules, so the deny "
+        "list is EMPTY (nothing is denied by rules until the root is placed); the project root only resolves a "
+        "relative rules-file name, and no path is substituted",
     ),
     "autobot-backend/utils/error_catalog.py::_candidate_paths": (
         "DEGRADES-LOGGED",
-        "logs a warning and skips the root-relative candidates; the three module-anchored candidates and the "
-        "built-in fallback catalog remain, so the loader still answers without a guessed install root",
+        "logs a warning and skips the root-relative candidate; the three module-anchored candidates, the "
+        "AUTOBOT_CODE_SOURCE infrastructure candidate (it needs no root, so it is still tried) and the built-in "
+        "fallback catalog remain, so the loader still answers without a guessed install root",
+    ),
+    "autobot-backend/utils/error_catalog.py::_candidate_paths#1": (
+        "DEGRADES-LOGGED",
+        "the infrastructure candidate is dropped when there is no root AND no AUTOBOT_CODE_SOURCE (or it names a "
+        "tree without the install fallback): logged at debug here, and the first handler already warned that no "
+        "root was found; the AUTOBOT_CODE_SOURCE candidates are LOST in that case when the install base is also "
+        "undeterminable",
     ),
     "autobot_shared/paths.py::_root_or": (
         "RERAISES-UNLESS-NAMED",
@@ -121,10 +129,9 @@ LEDGER: dict[str, tuple[str, str]] = {
         "contract for an import-time caller",
     ),
     "autobot_shared/redis_management/types.py::_infrastructure_config_dir": (
-        "FALLBACK-LOGGED",
-        "logs a warning and uses the tree two levels above this package. Kept: the never-raises import-time "
-        "contract needs SOME answer, there is no canonical one when the root is undeterminable, and it is one "
-        "candidate among several that are each existence-checked; project_root() cannot supply it",
+        "DEGRADES-LOGGED",
+        "logs a warning and returns None, so the infrastructure config yaml candidate is skipped; the remaining "
+        "candidates (container, host-relative, host-absolute) are each existence-checked, and no depth guess is made",
     ),
 }
 
@@ -151,16 +158,37 @@ def _calls_raiser(nodes: list[ast.stmt]) -> bool:
     return False
 
 
+_EXITS = (ast.Return, ast.Continue, ast.Break)
+
+
 def _cannot_swallow(handler: ast.ExceptHandler) -> bool:
-    """A handler that ends in an unconditional `raise` always lets the error through."""
-    return bool(handler.body) and isinstance(handler.body[-1], ast.Raise)
+    """A handler that ends in an unconditional `raise` and exits no earlier lets the error through on every path."""
+    exits = any(isinstance(n, _EXITS) for stmt in handler.body for n in ast.walk(stmt))
+    return bool(handler.body) and isinstance(handler.body[-1], ast.Raise) and not exits
+
+
+def _catches(names: set[str], body: list[ast.stmt]) -> bool:
+    return _ERROR in names or (bool(names & (_BROAD | {"<bare>"})) and _calls_raiser(body))
 
 
 def _would_catch(handler: ast.ExceptHandler, body: list[ast.stmt]) -> bool:
-    names = _names(handler)
-    if _cannot_swallow(handler):
-        return False
-    return _ERROR in names or (bool(names & (_BROAD | {"<bare>"})) and _calls_raiser(body))
+    return not _cannot_swallow(handler) and _catches(_names(handler), body)
+
+
+def _suppresses(node: ast.With) -> bool:
+    """A `with contextlib.suppress(<error or a broad class>)` around a resolver call swallows like a handler."""
+    for item in node.items:
+        call = item.context_expr
+        if isinstance(call, ast.Call) and getattr(call.func, "attr", getattr(call.func, "id", "")) == "suppress":
+            names = {
+                n.id if isinstance(n, ast.Name) else n.attr
+                for a in call.args
+                for n in ast.walk(a)
+                if isinstance(n, (ast.Name, ast.Attribute))
+            }
+            if _catches(names, node.body):
+                return True
+    return False
 
 
 def _functions(tree: ast.AST) -> Iterator[tuple[str, ast.AST]]:
@@ -171,27 +199,29 @@ def _functions(tree: ast.AST) -> Iterator[tuple[str, ast.AST]]:
             yield node.name, node
 
 
-def _own_tries(fn: ast.AST) -> Iterator[ast.Try]:
-    """The `try` statements of *fn* itself, not of a function nested in it."""
+def _own_tries(fn: ast.AST) -> Iterator[ast.Try | ast.With]:
+    """The `try` and `with` statements of *fn* itself, not of a function nested in it."""
     stack = list(ast.iter_child_nodes(fn))
     while stack:
         node = stack.pop()
-        if isinstance(node, ast.Try):
+        if isinstance(node, (ast.Try, ast.With)):
             yield node
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             stack.extend(ast.iter_child_nodes(node))
+
+
+def _swallow_sites(node: ast.Try | ast.With) -> list[ast.AST]:
+    """The handlers of a `try` that would catch a bad root, or the `with` itself when it suppresses one."""
+    if isinstance(node, ast.With):
+        return [node] if _suppresses(node) else []
+    return [handler for handler in node.handlers if _would_catch(handler, node.body)]
 
 
 def swallowing_handlers(source: str, rel: str = "m.py") -> list[str]:
     """Ledger keys (`<rel>::<function>[#n]`) of every handler that would catch a bad project root."""
     found: list[str] = []
     for name, fn in _functions(parse_cache.parse(source)):
-        hits = [
-            handler
-            for node in sorted(_own_tries(fn), key=lambda t: t.lineno)
-            for handler in node.handlers
-            if _would_catch(handler, node.body)
-        ]
+        hits = [site for node in sorted(_own_tries(fn), key=lambda t: t.lineno) for site in _swallow_sites(node)]
         found.extend(f"{rel}::{name}" + (f"#{i}" if i else "") for i, _ in enumerate(hits))
     return found
 
@@ -219,7 +249,7 @@ def _detected() -> frozenset[str]:
     found: set[str] = set()
     for rel in REACH.examined(repo_root()):
         text = (repo_root() / rel).read_text(encoding="utf-8")
-        if "except" in text and any(name in text for name in RAISERS | {_ERROR}):
+        if ("except" in text or "suppress" in text) and any(name in text for name in RAISERS | {_ERROR}):
             found.update(swallowing_handlers(text, rel))
     return frozenset(found)
 
@@ -301,6 +331,41 @@ def test_the_two_swallows_that_were_silent_now_log() -> None:
         (
             "known-good: an unconditional re-raise cannot swallow",
             "def f():\n    try:\n        return project_root()\n    except Exception as exc:\n        log(exc)\n        raise\n",
+            [],
+        ),
+        (
+            "known-bad: a raise at the end does not cover an earlier conditional return",
+            "def f(x):\n    try:\n        return project_root()\n    except Exception:\n        if x:\n            return None\n        raise\n",
+            ["m.py::f"],
+        ),
+        (
+            "known-bad: contextlib.suppress around a resolver",
+            "def f():\n    with contextlib.suppress(Exception):\n        return project_root()\n",
+            ["m.py::f"],
+        ),
+        (
+            "known-bad: suppress naming the error needs no direct call",
+            "def f(g):\n    with suppress(ProjectRootUndeterminable):\n        g()\n",
+            ["m.py::f"],
+        ),
+        (
+            "known-bad: resolve_redis_mtls_paths is a raiser",
+            "def f():\n    try:\n        return resolve_redis_mtls_paths()\n    except Exception:\n        return None\n",
+            ["m.py::f"],
+        ),
+        (
+            "known-good: suppress of a narrow error",
+            "def f():\n    with contextlib.suppress(OSError):\n        return project_root()\n",
+            [],
+        ),
+        (
+            "known-good: suppress of a broad error with no resolver inside",
+            "def f():\n    with contextlib.suppress(Exception):\n        return open('x')\n",
+            [],
+        ),
+        (
+            "known-good: a plain with is not a handler",
+            "def f():\n    with ctx():\n        return project_root()\n",
             [],
         ),
         (
