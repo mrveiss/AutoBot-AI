@@ -22,9 +22,10 @@
 # documentation edit; this job runs one test file in a few seconds instead.
 # That is the trade, made deliberately (owner decision, #17930 review).
 #
-# WHY `pages.yml` CANNOT SERVE THIS PURPOSE. It is `push: branches: [main]`
-# only, so it reports a broken site AFTER the merge that broke it. The whole
-# point of this guard is to fail on the pull request.
+# WHY THE SITE BUILD CANNOT SERVE THIS PURPOSE. The site is built outside this
+# repository, after `docs/` lands on main (#23142), so it reports a broken site
+# AFTER the merge that broke it. The whole point of this guard is to fail on
+# the pull request.
 #
 # The `paths:` list below is load-bearing twice over: it is this job's trigger,
 # AND `repo_tests/glob_declared_reads_15900_test.py` reads it to verify that
