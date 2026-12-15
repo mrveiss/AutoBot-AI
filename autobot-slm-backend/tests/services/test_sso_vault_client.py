@@ -507,6 +507,23 @@ class TestRotateValue:
         assert await slm.module.get_secret(None, name) == "old-secret"
 
     @pytest.mark.asyncio
+    async def test_a_value_rotation_during_a_root_key_rotation_is_unavailable_not_a_bad_request(self, monkeypatch):
+        """#23198: the refusal is ``SSORotationUnavailable`` (a 503 at the route), never a 400."""
+        slm = _install_vault(monkeypatch)
+        pid = uuid.uuid4()
+        name = f"sso:provider:{pid}:client_secret"
+        await slm.module.set_secret(None, name, "old-secret", secret_type=_TYPE_SSO, actor="admin")
+        await slm.module.rewrap_secret(None, name, base64.urlsafe_b64encode(os.urandom(32)).decode())
+        monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
+        session = _make_session_with_provider(_mock_provider(pid, {}))
+
+        with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationUnavailable) as refused:
+            await _sso_rotation_mod.rotate_value(session, provider_id=pid, field="client_secret", new_value="new")
+
+        assert str(refused.value) == slm.module.ROTATION_IN_PROGRESS_DETAIL
+        assert await slm.module.get_secret(None, name) == "old-secret"
+
+    @pytest.mark.asyncio
     async def test_promote_rotation_makes_the_pending_value_current_and_is_idempotent(self, monkeypatch):
         slm = _install_vault(monkeypatch)
         pid = uuid.uuid4()

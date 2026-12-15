@@ -83,6 +83,10 @@ class SSORotationError(Exception):
     """Raised when a rotation operation fails."""
 
 
+class SSORotationUnavailable(SSORotationError):
+    """The vault refuses the write for now (a root-key rotation is in progress): the caller answers 503, not 400."""
+
+
 def _rotated_at_key(field: str) -> str:
     return f"{field}_rotated_at"
 
@@ -262,6 +266,8 @@ async def rotate_value(
         operation = await slm_vault.set_pending(
             None, name, new_value, secret_type=SSO_SECRET_TYPE, actor=actor_id or slm_vault.SERVICE_ACTOR
         )
+    except slm_vault.SlmVaultRotationInProgress as exc:
+        raise SSORotationUnavailable(slm_vault.ROTATION_IN_PROGRESS_DETAIL) from exc
     except slm_vault.SlmVaultError as exc:
         raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: {exc}") from exc
 

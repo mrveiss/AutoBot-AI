@@ -345,7 +345,7 @@ async def rotate_secret_value(
 
     Use this when the client secret has been rotated at the IdP.
     """
-    from user_management.services.sso_rotation import SSORotationError, rotate_value
+    from user_management.services.sso_rotation import SSORotationError, SSORotationUnavailable, rotate_value
 
     logger.info("Value rotation requested: provider=%s field=%s", provider_id, body.field)
     actor_id = _actor_id(current_user)
@@ -358,6 +358,9 @@ async def rotate_secret_value(
             actor_id=actor_id,
         )
         await db.commit()
+    except SSORotationUnavailable as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except SSORotationError as exc:
         await db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
