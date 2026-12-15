@@ -19,6 +19,7 @@ import sys
 
 import pytest
 
+from autobot_shared.testfile_names import is_test_filename
 from autobot_shared.user_management.base_service import BaseService, TenantContext
 
 _ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -148,7 +149,7 @@ def _services_with_counterpart(svc: str) -> list:
         p
         for p in sorted(root.rglob("*.py"))
         if p.name not in ("__init__.py", "conftest.py")
-        and not p.name.endswith("_test.py")
+        and not is_test_filename(p.name, include_js=False)
         and _shared_counterpart(p.relative_to(root)).is_file()
     ]
 
