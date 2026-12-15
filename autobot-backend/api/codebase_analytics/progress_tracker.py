@@ -179,19 +179,23 @@ async def _load_task_from_redis(task_id: str) -> Dict | None:
 # =============================================================================
 
 
-async def _persist_queue_entry(entry: Dict) -> None:
-    """Append a queue entry to Redis list (#1717)."""
+async def _persist_queue_entry(entry: Dict) -> bool:
+    """Append a queue entry to Redis list (#1717). False = it is held in this process only (Redis unavailable)."""
     try:
         redis = await get_async_redis_client(database="analytics")
         if redis:
             await redis.rpush(_QUEUE_REDIS_KEY, json.dumps(entry, default=str))
+            return True
     except Exception as e:
         logger.debug("Redis queue persist failed (non-fatal): %s", e)
+    return False
 
 
 # One atomic filter for every removal from the shared queue: only entries of the named source go,
 # whatever other workers have pushed meanwhile (#23018). ARGV[1] = source key, ARGV[2] = "all" or
-# "dups" (keep the first entry of the source, drop the rest); ARGV[3] = the project root, the key of a rootless entry.
+# "dups" (keep the first entry of the source, drop the rest); a later entry goes by LREM from the TAIL (-1), so
+# byte-identical copies keep the first one in place (a head LREM would remove it, #22435); ARGV[3] = the project
+# root, the key of a rootless entry.
 # The key is built by the rules of index_dedup.entry_key / source_key, the one definition this mirrors:
 # `source:<source_id>` when source_id is truthy, else `path:<root_path>` (ARGV[3], the project root, when it is
 # empty), formatted as Python's str() does
@@ -223,7 +227,7 @@ local removed, seen = 0, false
 for _, raw in ipairs(redis.call('LRANGE', KEYS[1], 0, -1)) do
   local ok, e = pcall(cjson.decode, raw)
   if ok and type(e) == 'table' and entry_key(e) == ARGV[1] then
-    if ARGV[2] == 'all' or seen then removed = removed + redis.call('LREM', KEYS[1], 1, raw) end
+    if ARGV[2] == 'all' or seen then removed = removed + redis.call('LREM', KEYS[1], -1, raw) end
     seen = true
   end
 end
@@ -231,14 +235,19 @@ return removed
 """
 
 
-async def _pop_queue_entry_redis(entry: Dict) -> None:
-    """Remove this worker's own entry from the Redis queue, by value, never another worker's head (#1717)."""
+async def _pop_queue_entry_redis(entry: Dict) -> bool | None:
+    """Claim an entry out of the Redis queue, by value, never another worker's head (#1717).
+
+    The LREM is the claim: True = it removed the entry, so this worker alone may start it; False = the entry
+    is already gone (another worker consumed it); None = Redis could not be asked (the entry is local only).
+    """
     try:
         redis = await get_async_redis_client(database="analytics")
         if redis:
-            await redis.lrem(_QUEUE_REDIS_KEY, 1, json.dumps(entry, default=str))
+            return bool(await redis.lrem(_QUEUE_REDIS_KEY, 1, json.dumps(entry, default=str)))
     except Exception as e:
         logger.debug("Redis queue pop failed (non-fatal): %s", e)
+    return None
 
 
 async def _remove_queue_key_redis(key: str, keep_first: bool = False) -> None:
@@ -293,10 +302,12 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
                 continue
             kept.append(entry)
             index_queue.append(entry)
-    kept_ids = {id(e) for e in kept}
-    for entry in raw:  # only what recovery dropped, by value: an entry queued since the snapshot stays
-        if id(entry) not in kept_ids:
-            await _pop_queue_entry_redis(entry)
+    kept_keys = {entry_key(e) for e in kept}
+    # One atomic filter per source, by position: a source recovery kept keeps its FIRST entry in Redis too (a
+    # by-value LREM from the head would remove that one when the copies are byte-identical, #22435); a source
+    # it dropped loses every entry. An entry of another source, queued since the snapshot, is untouched.
+    for key in {entry_key(e) for e in raw}:
+        await _remove_queue_key_redis(key, keep_first=key in kept_keys)
     logger.info("Recovered %d queued indexing jobs from Redis (%d dropped, #1717)", len(kept), len(raw) - len(kept))
     return len(kept)
 

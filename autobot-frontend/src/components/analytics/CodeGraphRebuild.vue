@@ -9,7 +9,7 @@
       type="button"
       class="action-btn"
       :disabled="phase === 'running'"
-      @click="rebuild()"
+      @click="rebuild(true)"
     >
       <Icon :name="phase === 'running' ? 'spinner' : 'sync-alt'" :class="{ 'fa-spin': phase === 'running' }" />
       {{ phase === 'running' ? $t('analytics.codebase.rebuildGraph.running') : $t('analytics.codebase.rebuildGraph.action') }}
@@ -21,6 +21,9 @@
     </div>
     <p v-else-if="phase === 'done'" class="flex items-center gap-2 m-0 text-autobot-success" role="status">
       <Icon name="check-circle" /> {{ $t('analytics.codebase.rebuildGraph.done') }}
+    </p>
+    <p v-else-if="phase === 'partial'" class="flex items-center gap-2 m-0 text-autobot-warning" role="status">
+      <Icon name="exclamation-triangle" /> {{ $t('analytics.codebase.rebuildGraph.partial', { message: resultMessage }) }}
     </p>
     <p v-else-if="phase === 'failed'" class="flex items-center gap-2 m-0 text-autobot-error" role="alert">
       <Icon name="exclamation-triangle" /> {{ errorMessage }}
@@ -35,7 +38,7 @@ import { useCodeGraphRebuild } from '@/composables/analytics/useCodeGraphRebuild
 // The route requires the code source (#21010); the view that owns the source selection scopes the call.
 const props = defineProps<{ withSourceId: (url: string) => string }>()
 
-const { phase, errorMessage, progressPercent, progressMessage, rebuild } = useCodeGraphRebuild({
+const { phase, errorMessage, resultMessage, progressPercent, progressMessage, rebuild } = useCodeGraphRebuild({
   withSourceId: props.withSourceId,
 })
 </script>

@@ -1773,6 +1773,7 @@
         "running": "Rebuilding code graph…",
         "done": "Code graph rebuilt.",
         "failed": "The code graph rebuild failed.",
+        "partial": "Code graph rebuilt with failed files: {message}",
         "startFailed": "Could not start the code graph rebuild. Please try again.",
         "statusLost": "Lost track of the rebuild: its status could not be read. Check again in a moment."
       },

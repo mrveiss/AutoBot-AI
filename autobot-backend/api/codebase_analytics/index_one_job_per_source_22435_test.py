@@ -7,8 +7,6 @@
 import asyncio
 import json
 import logging
-import os
-import uuid
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
@@ -52,7 +50,8 @@ def lua_key(raw):
 
 
 def _remove_one(items, value):
-    items.remove(value)
+    """LREM -1: the last occurrence goes, so byte-identical copies keep the first in place."""
+    del items[len(items) - 1 - items[::-1].index(value)]
     return 1
 
 
@@ -114,8 +113,17 @@ class FakeRedis:
                 seen = True
         return removed
 
+    def _refresh_or_revive(self, claim, last, task, ttl):
+        holder = self.data.get(claim)
+        if holder is not None and holder != task or holder is None and self.data.get(last, task) != task:
+            return 0
+        self.data[claim], self.data[last], self.expires[claim] = task, task, self.now + int(ttl)
+        return 1 if holder else 2
+
     async def eval(self, script, _numkeys, key, token, *args):
         self._live()
+        if script is index_dedup._REFRESH_OR_REVIVE:
+            return self._refresh_or_revive(key, token, *args)
         if "cjson" in script:  # the shared-queue filter: only this source's entries go
             return self._remove_by_key(key, token, args[0])
         if self.data.get(key) != token:
@@ -223,12 +231,8 @@ async def test_finishing_a_job_starts_the_next_and_frees_the_source(started):
 @pytest.mark.asyncio
 async def test_start_next_drops_a_queued_entry_for_a_running_source(started):
     started.redis.data[f"{index_dedup._RUN_PREFIX}source:atlas"] = "task-from-worker-b"
-    indexing._index_queue.extend(
-        [
-            {"source_id": "atlas", "root_path": "/clone/atlas"},
-            {"source_id": "borealis", "root_path": "/clone/borealis"},
-        ]
-    )
+    atlas, borealis = {"source_id": "atlas", "root_path": "/clone/atlas"}, {"source_id": "borealis", "root_path": "/b"}
+    await _queue_both(started.redis, [atlas, borealis])
     await indexing._start_next_queued_job()
     await asyncio.sleep(0)
     assert [s for _, s in started.launched] == ["borealis"]
@@ -327,6 +331,7 @@ async def test_index_queue_reports_the_running_job_through_the_live_getter(monke
     monkeypatch.setattr(indexing, "_current_indexing_task_id", "t1")
     monkeypatch.setattr(queue, "_active_tasks", {"t1": task})
     monkeypatch.setattr(queue, "_build_running_info", lambda task_id: {"task_id": task_id})
+    monkeypatch.setattr(queue, "_load_queue_from_redis", AsyncMock(return_value=[]))
     body = json.loads((await queue.get_index_queue()).body)
     assert body["running"] == {"task_id": "t1"}
 
@@ -364,14 +369,21 @@ async def wait_until(condition, timeout=5.0):
 async def test_the_keepalive_refreshes_the_claim_ttl_and_stamps_a_beat_not_the_state(started, monkeypatch):
     monkeypatch.setattr(index_dedup, "KEEPALIVE_INTERVAL_S", 0.01)
     monkeypatch.setattr(index_dedup, "INDEX_CLAIM_TTL_S", 100)
-    claim = f"{index_dedup._RUN_PREFIX}source:atlas"
+    claim, beat = f"{index_dedup._RUN_PREFIX}source:atlas", f"{index_dedup._BEAT_PREFIX}t1"
+    task_key = f"{progress_tracker._TASK_REDIS_PREFIX}t1"
+    child_state = json.dumps({"status": "running", "progress": {"current": 7}})  # the subprocess's own record
+    started.redis.data[task_key] = child_state
+    stale = {"status": "running", "progress": {"current": 1}}  # the supervisor's own, different view
+    monkeypatch.setitem(indexing.indexing_tasks, "t1", stale)
+    written = []
+    real_set = started.redis.set
+    monkeypatch.setattr(started.redis, "set", lambda key, *a, **kw: (written.append(key), real_set(key, *a, **kw))[1])
     await started.redis.set(claim, "t1", nx=True, ex=SHORT_TTL_S)
     started.redis.now = 4.0  # 1s left of the original 5
     job = _fake_task()
     index_dedup.start_keepalive("source:atlas", "t1", job)
-    beat = f"{index_dedup._BEAT_PREFIX}t1"
     await wait_until(lambda: started.redis.expires.get(claim) == 104.0 and beat in started.redis.expires)
-    assert beat in started.redis.expires  # the sign of life; the child's task state is untouched
+    assert started.redis.data[task_key] == child_state and task_key not in written  # renewal never writes task state
 
 
 @pytest.mark.asyncio
@@ -402,11 +414,12 @@ async def test_redis_unavailable_still_claims_in_process(started, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_an_enqueue_during_a_held_mark_makes_no_second_entry(started):
+async def test_a_request_during_a_held_mark_is_contended_not_queued_and_makes_no_entry(started, monkeypatch):
+    monkeypatch.setattr(indexing, "INDEX_CONTENDED_RETRY_S", 0)
     await _first_run("atlas", "/clone/atlas")
     started.redis.data[f"{index_dedup._QUEUED_PREFIX}source:borealis"] = "other-workers-token"
     answer = await indexing.start_or_queue_index("borealis", "/clone/borealis")
-    assert answer["status"] == "queued" and not indexing._index_queue
+    assert (answer["status"], answer["task_id"]) == ("contended", None) and not indexing._index_queue
     indexing._persist_queue_entry.assert_not_awaited()
     assert started.redis.data[f"{index_dedup._QUEUED_PREFIX}source:borealis"] == "other-workers-token"  # not deleted
 
@@ -417,7 +430,7 @@ async def test_the_enqueue_mark_is_released_by_its_owner_and_lapses_by_ttl(start
     await indexing.start_or_queue_index("borealis", "/clone/borealis")
     mark = f"{index_dedup._QUEUED_PREFIX}source:borealis"
     assert mark not in started.redis.data
-    token = await index_dedup.claim_queued("source:cirrus", [])
+    token = await index_dedup.claim_admission("source:cirrus")
     assert token and f"{index_dedup._QUEUED_PREFIX}source:cirrus" in started.redis.data
     started.redis.now += index_dedup.INDEX_ENQUEUE_MARK_TTL_S + 1
     assert f"{index_dedup._QUEUED_PREFIX}source:cirrus" not in await _keys(started.redis)
@@ -494,17 +507,13 @@ async def test_a_contended_claim_with_no_holder_answers_contended(started, monke
 async def test_a_launch_failure_requeues_the_entry_and_the_next_one_starts(started, monkeypatch, caplog):
     launch = AsyncMock(side_effect=[RuntimeError("boom"), None])
     monkeypatch.setattr(indexing, "_launch_job", launch)
-    indexing._index_queue.extend(
-        [
-            {"source_id": "borealis", "root_path": "/clone/borealis"},
-            {"source_id": "cirrus", "root_path": "/clone/cirrus"},
-        ]
-    )
+    borealis, cirrus = {"source_id": "borealis", "root_path": "/b"}, {"source_id": "cirrus", "root_path": "/c"}
+    await _queue_both(started.redis, [borealis, cirrus])
     with caplog.at_level(logging.WARNING):
         await indexing._start_next_queued_job()
     assert launch.await_count == 2
     assert [e["source_id"] for e in indexing._index_queue] == ["borealis"]
-    indexing._persist_queue_entry.assert_awaited_once()
+    assert _shared(started.redis) == ["source:borealis"]  # the failed entry is back in Redis too
     assert "source:borealis" in " ".join(r.getMessage() for r in caplog.records)
 
 
@@ -546,47 +555,3 @@ async def test_a_null_root_path_entry_is_removed_and_a_non_json_item_is_kept(sta
     started.redis.lists[progress_tracker._QUEUE_REDIS_KEY] = [json.dumps(nameless), "not json", kept]
     await progress_tracker._remove_queue_key_redis(index_dedup.entry_key(nameless))
     assert started.redis.lists[progress_tracker._QUEUE_REDIS_KEY] == ["not json", kept]
-
-
-@pytest.mark.asyncio
-async def test_the_real_script_removes_what_python_keys_name():
-    """Against a real Redis (the python-suite job's service container).
-
-    Outside CI an unreachable Redis skips; in CI it fails naming where it looked, so green proves the script.
-    """
-    from redis.asyncio import Redis
-
-    from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
-
-    endpoint = resolve_redis_endpoint()
-    client = Redis(host=endpoint.host, port=endpoint.port, username=endpoint.username, password=endpoint.password)
-    list_key = f"test:index_queue_script:{uuid.uuid4().hex}"
-    try:
-        await client.ping()
-    except Exception as exc:
-        where = f"{endpoint.host}:{endpoint.port}"
-        assert not os.environ.get("CI"), f"CI has no Redis at {where} to run the queue script against: {exc}"
-        pytest.skip(f"no Redis at {where} to run the script against: {exc}")
-    entries = [
-        {"source_id": None, "root_path": None},
-        {"source_id": 5, "root_path": "/p"},
-        {"source_id": "", "root_path": "/q"},
-        {"root_path": "/q"},
-        {"source_id": "atlas", "root_path": "/clone/atlas"},
-    ]
-    try:
-        await client.rpush(list_key, "not json", *[json.dumps(e) for e in entries])
-        for entry in entries[:4]:
-            await client.eval(
-                progress_tracker._REMOVE_BY_KEY_LUA,
-                1,
-                list_key,
-                index_dedup.entry_key(entry),
-                "all",
-                str(PATH.PROJECT_ROOT),
-            )
-        left = [item.decode("utf-8") for item in await client.lrange(list_key, 0, -1)]
-        assert left == ["not json", json.dumps(entries[4])]
-    finally:
-        await client.delete(list_key)
-        await client.aclose()

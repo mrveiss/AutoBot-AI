@@ -6,6 +6,7 @@
 
 import asyncio
 import contextvars
+import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -14,22 +15,26 @@ from fastapi import HTTPException
 
 from api.codebase_analytics import chromadb_storage, file_analyzer, index_dedup, problem_storage, scanner
 from api.codebase_analytics.endpoints import indexing
-from api.codebase_analytics.index_fence import IndexLeaseLost, bind_run, ensure_lease
+from api.codebase_analytics.index_fence import IndexLeaseLost, bind_run, ensure_lease, fenced_delete, fenced_set
+from api.codebase_analytics.index_graph_claim_22435_test import _real_redis
+from api.source_scope import analysis_scope
 from constants.path_constants import PATH
 
 KEY = "source:src-1"
 
 
 class FakeRedis:
-    def __init__(self, holder):
-        self.holder = holder
+    """The claim (``holder``) and the task that claimed the source last (``last``) of one source."""
+
+    def __init__(self, holder, last):
+        self.holder, self.last = holder, last
 
     async def get(self, name):
-        return self.holder
+        return self.last if name.startswith(index_dedup._LAST_PREFIX) else self.holder
 
 
-def _holder(monkeypatch, holder):
-    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=FakeRedis(holder)))
+def _holder(monkeypatch, holder, last=None):
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=FakeRedis(holder, last)))
 
 
 @pytest.fixture
@@ -56,6 +61,18 @@ async def test_holds_run_true_for_owner_bytes_and_unowned(monkeypatch):
 async def test_holds_run_false_when_another_task_holds_it(monkeypatch):
     _holder(monkeypatch, "newer")
     assert await index_dedup.holds_run(KEY, "mine") is False
+
+
+async def test_a_lapsed_claim_nobody_took_still_authorises_its_run(monkeypatch):
+    _holder(monkeypatch, None, last="mine")
+    assert await index_dedup.holds_run(KEY, "mine") is True
+
+
+async def test_a_claim_taken_over_and_released_no_longer_authorises_the_old_run(monkeypatch):
+    """A's claim lapsed, B claimed and finished and released: the empty claim is not A's licence to write (T31)."""
+    _holder(monkeypatch, None, last="newer")
+    assert await index_dedup.holds_run(KEY, "mine") is False
+    assert await index_dedup.holds_run(KEY, "newer") is True  # control: the run that claimed last
 
 
 async def test_holds_run_true_when_redis_is_unavailable(monkeypatch):
@@ -145,6 +162,28 @@ async def test_problem_chunk_write_and_its_retry_are_fenced(fenced, monkeypatch)
     assert collection.upsert.await_count == 1
 
 
+async def test_the_problem_chunk_retry_after_a_stale_collection_is_fenced(fenced, monkeypatch):
+    fresh = MagicMock(upsert=AsyncMock())
+    monkeypatch.setattr(problem_storage, "get_code_collection_async", AsyncMock(return_value=fresh))
+
+    async def go_stale(**_):
+        _holder(monkeypatch, "newer")  # the takeover lands between the first write and its retry
+        raise RuntimeError("collection does not exist")
+
+    stale = MagicMock(upsert=AsyncMock(side_effect=go_stale))
+    with pytest.raises(IndexLeaseLost):
+        await _in(fenced, problem_storage._upsert_problem_chunk, stale, ["a"], ["d"], [{}])
+    fresh.upsert.assert_not_awaited()
+
+
+async def test_the_problem_chunk_retry_by_the_owner_reaches_the_fresh_collection(fenced, monkeypatch):
+    fresh = MagicMock(upsert=AsyncMock())
+    monkeypatch.setattr(problem_storage, "get_code_collection_async", AsyncMock(return_value=fresh))
+    stale = MagicMock(upsert=AsyncMock(side_effect=RuntimeError("collection does not exist")))
+    assert await _in(fenced, problem_storage._upsert_problem_chunk, stale, ["a"], ["d"], [{}]) is True
+    fresh.upsert.assert_awaited_once()
+
+
 async def test_file_batch_results_re_raise_a_lost_claim():
     with pytest.raises(IndexLeaseLost):
         await file_analyzer._process_batch_results([IndexLeaseLost(KEY)], [Path("a.py")], Path("."), [])
@@ -169,8 +208,24 @@ async def test_a_rootless_queued_entry_is_claimed_under_the_key_the_workers_fenc
     monkeypatch.setattr(indexing, "_purge_queued_duplicates", AsyncMock())
     monkeypatch.setattr(indexing, "_launch_job", AsyncMock())
     assert await indexing._start_queued_entry({"source_id": None, "root_path": None}) is True
-    worker_key = bind_run(None, str(PATH.PROJECT_ROOT), "t").key
-    assert claimed == [worker_key] == [index_dedup.entry_key({"root_path": None})] == [f"path:{PATH.PROJECT_ROOT}"]
+    scope = analysis_scope(str(PATH.PROJECT_ROOT))  # the scope a fresh POST of this root derives, and the child gets
+    worker_key = bind_run(scope, str(PATH.PROJECT_ROOT), "t").key
+    assert claimed == [worker_key] == [f"source:{scope}"]
+
+
+async def test_a_legacy_root_path_entry_launches_the_child_with_the_derived_scope_and_a_registered_one_unchanged(
+    monkeypatch,
+):
+    launched = []
+    monkeypatch.setattr(indexing, "claim_run", AsyncMock(return_value=None))
+    monkeypatch.setattr(indexing, "_purge_queued_duplicates", AsyncMock())
+    monkeypatch.setattr(indexing, "_launch_job", AsyncMock(side_effect=lambda *args: launched.append(args)))
+    assert await indexing._start_queued_entry({"source_id": None, "root_path": "/dev/tree"}) is True
+    assert await indexing._start_queued_entry({"source_id": "src-1", "root_path": "/clone/src-1"}) is True
+    assert [(key, path, source_id) for _, key, path, source_id in launched] == [
+        (f"source:{analysis_scope('/dev/tree')}", "/dev/tree", analysis_scope("/dev/tree")),
+        ("source:src-1", "/clone/src-1", "src-1"),
+    ]
 
 
 async def test_a_superseded_run_ends_cancelled_not_failed_and_leaves_the_run_record(monkeypatch):
@@ -185,3 +240,84 @@ async def test_a_superseded_run_ends_cancelled_not_failed_and_leaves_the_run_rec
         scanner.indexing_tasks.pop("mine", None)
     save.assert_awaited_once_with("mine")
     finished.assert_not_awaited()
+
+
+async def test_the_cache_clear_is_one_guarded_delete_and_a_lost_claim_is_raised_not_logged(fenced, monkeypatch):
+    redis = MagicMock(scan=AsyncMock(return_value=(0, [b"codebase:src-1:a", b"codebase:src-1:b"])), eval=AsyncMock())
+    monkeypatch.setattr(chromadb_storage, "get_async_redis_client", AsyncMock(return_value=redis))
+    redis.eval.return_value = 2
+    await _in(fenced, chromadb_storage._clear_redis_codebase_cache, "mine", source_id="src-1")  # control: the owner
+    redis.eval.assert_awaited_once()
+    redis.eval.return_value = None  # the takeover lands after the scan, before the DEL
+    with pytest.raises(IndexLeaseLost):
+        await _in(fenced, chromadb_storage._clear_redis_codebase_cache, "mine", source_id="src-1")
+
+
+async def test_each_hardcode_group_is_written_under_the_claim(fenced, monkeypatch):
+    redis = MagicMock(eval=MagicMock(side_effect=["OK", None]))  # the takeover lands after the first group
+    monkeypatch.setattr(chromadb_storage, "get_redis_connection", AsyncMock(return_value=redis))
+    hardcodes = [{"type": "ip", "value": "a"}, {"type": "url", "value": "b"}]
+    with pytest.raises(IndexLeaseLost):
+        await _in(fenced, chromadb_storage._store_hardcodes_to_redis, hardcodes, "mine", source_id="src-1")
+    assert redis.eval.call_count == 2  # the second group went through the guard, which refused it
+
+
+async def test_the_guarded_script_mutates_only_while_the_run_owns_its_claim_in_a_real_redis():
+    client = await _real_redis()
+    source = f"src-{uuid.uuid4().hex}"
+    key = index_dedup.source_key(source, None)
+    claim, last = index_dedup.owner_keys(key)
+    data = f"test:fenced:{uuid.uuid4().hex}"
+    ctx = contextvars.copy_context()
+    ctx.run(bind_run, source, None, "mine")
+    try:
+        await client.set(claim, "mine")
+        await client.set(last, "mine")
+        await client.set(data, "kept")
+        assert await _in(ctx, fenced_set, client, data, "owner-wrote") and await client.get(data) == b"owner-wrote"
+        await client.set(claim, "newer")  # taken over: the write is refused and the new owner's value stands
+        with pytest.raises(IndexLeaseLost):
+            await _in(ctx, fenced_set, client, data, "stale-wrote")
+        with pytest.raises(IndexLeaseLost):
+            await _in(ctx, fenced_delete, client, [data])
+        assert await client.get(data) == b"owner-wrote"
+        await client.delete(claim)
+        await client.set(last, "newer")  # B finished and released: the empty claim is not A's licence (T31)
+        with pytest.raises(IndexLeaseLost):
+            await _in(ctx, fenced_delete, client, [data])
+        await client.set(last, "mine")  # lapsed with nobody else since: still the owner's
+        assert await _in(ctx, fenced_delete, client, [data]) == 1
+        assert await fenced_delete(client, [data]) == 0  # outside a run the body runs unguarded
+    finally:
+        await client.delete(claim, last, data)
+        await client.aclose()
+
+
+async def test_a_run_whose_claim_was_taken_over_and_released_is_not_revived_by_its_renewal(monkeypatch):
+    client = await _real_redis()
+    key = index_dedup.source_key(f"src-{uuid.uuid4().hex}", None)
+    claim, last = index_dedup.owner_keys(key)
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=client))
+    try:
+        await client.set(last, "mine")  # the claim lapsed, nobody took it: the renewal takes it again
+        assert await index_dedup.refresh_run(key, "mine") is True and await client.get(claim) == b"mine"
+        await client.delete(claim)
+        await client.set(last, "newer")  # B claimed, finished and released
+        assert await index_dedup.refresh_run(key, "mine") is False
+        assert await client.get(claim) is None  # not revived: the claim stays free for the next run
+    finally:
+        await client.delete(claim, last, f"{index_dedup._BEAT_PREFIX}mine")
+        await client.aclose()
+
+
+def test_the_shortest_accepted_ttl_is_renewed_before_it_lapses():
+    for ttl_s in (1, 2, 3, 120):
+        assert index_dedup._keepalive_interval(ttl_s) <= ttl_s / 3 < ttl_s
+    assert index_dedup.KEEPALIVE_INTERVAL_S == index_dedup._keepalive_interval(index_dedup.INDEX_CLAIM_TTL_S)
+
+
+async def test_a_lost_claim_is_not_stamped_as_a_sign_of_life(monkeypatch):
+    redis = MagicMock(eval=AsyncMock(return_value=0), set=AsyncMock(), get=AsyncMock(return_value=b"newer"))
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=redis))
+    assert await index_dedup.refresh_run(KEY, "mine") is False
+    redis.set.assert_not_awaited()  # the beat follows a successful renewal only

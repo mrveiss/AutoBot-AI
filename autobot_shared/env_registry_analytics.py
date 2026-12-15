@@ -325,11 +325,14 @@ register_env_var(
         default=INDEX_CLAIM_TTL_DEFAULT_S,
         description=(
             "Seconds a per-source run claim on a codebase index job lives in "
-            "Redis, and how recent a job's last sign of life must be to count as running. The "
-            "running job refreshes the claim every third of this; a claim left by a crashed "
-            "worker expires within it. Read by api/codebase_analytics/index_dedup.py (#23018)."
+            "Redis, and how recent a job's last sign of life must be to count as running. Minimum 1. The "
+            "running job renews the claim every third of this (0.33 s at the minimum, so even a 1 s claim is "
+            "renewed twice before it lapses); a claim left by a crashed worker expires within it. A run whose "
+            "claim another task took over is superseded and is never revived by a renewal (#22435). Read by "
+            "api/codebase_analytics/index_dedup.py (#23018)."
         ),
         component="analytics",
+        range=(1, None),
     )
 )
 
@@ -342,10 +345,10 @@ register_env_var(
         type=int,
         default=INDEX_ENQUEUE_MARK_TTL_DEFAULT_S,
         description=(
-            "Seconds the per-source enqueue mark of a codebase index job lives in Redis. A worker "
-            "holds it only while it appends and persists a queue entry; a request that finds it held "
-            "is answered as queued without a second entry. Read by "
-            "api/codebase_analytics/index_dedup.py (#23018)."
+            "Seconds the per-source admission mark of a codebase index job lives in Redis. Every admission "
+            "(a start or an enqueue) takes it while it decides: follow the running job, report the queued "
+            "entry, queue, or start. A request that finds it held is answered contended (retryable) and "
+            "neither starts nor queues (#22435). Read by api/codebase_analytics/index_dedup.py (#23018)."
         ),
         component="analytics",
         range=(1, None),
@@ -362,10 +365,12 @@ register_env_var(
         default=INDEX_CONTENDED_RETRY_DEFAULT_S,
         description=(
             "Seconds POST /index waits before re-reading the holder of a source whose claim it lost "
-            "to another worker that has not named its task yet. Read by "
+            "to another worker that has not named its task yet. Effective range 0 to 5 seconds: "
+            "index_dedup.py clamps a larger value to 5 and a negative one to 0, and a non-finite or "
+            "malformed value falls back to the default. Read by "
             "api/codebase_analytics/endpoints/indexing.py (#23018)."
         ),
         component="analytics",
-        range=(0.0, None),
+        range=(0.0, 5.0),
     )
 )

@@ -46,6 +46,11 @@ async def _index_claimed(source: Any, task_id: str) -> bool | None:
     None covers a graph another worker built meanwhile, and a build whose claim was lost mid-run (the
     keepalive cancelled it): that is one source's outcome, so the backfill moves on to the next. A
     cancellation of the backfill itself still propagates.
+
+    Awaiting ``run`` is also what orders the release after the writes: a cancelled ``run_code_index`` finishes
+    its in-flight graph write (``call_collection`` drains it) before this returns, so ``_backfill_one`` gives the
+    claim back only once no write of this build is still running (#22435). The write fence itself is the
+    ``lease`` ``run_code_index`` hands the indexer; the check-then-write window it leaves is described there.
     """
     from api.codebase_analytics.code_graph_queries import graphed_source_ids
     from api.knowledge_code_indexing import create_index_task, run_code_index
@@ -53,7 +58,10 @@ async def _index_claimed(source: Any, task_id: str) -> bool | None:
     if source.id in await graphed_source_ids(complete_only=True):
         return None
     await create_index_task(task_id)  # the claim names this id, so a caller that attaches can follow it
-    run = asyncio.get_running_loop().create_task(run_code_index(task_id, source.id, source.clone_path, False))
+    # force: a source in this list has no COMPLETE build record, so a stored content hash proves nothing about it --
+    # an earlier attempt (before failed files stopped being cached, #22435) may have hashed a file whose records
+    # were never written, and a hash skip would never retry it. Re-reading is the only retry that cannot miss one.
+    run = asyncio.get_running_loop().create_task(run_code_index(task_id, source.id, source.clone_path, True))
     start_keepalive(graph_key(source.id), task_id, run)  # a lost claim cancels this run only
     try:
         return await run

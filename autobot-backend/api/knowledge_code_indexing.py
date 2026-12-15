@@ -12,6 +12,7 @@ the worker moves out rather than the ceiling moving up.
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 
@@ -19,6 +20,7 @@ from fastapi import HTTPException
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
+from services.knowledge.code_graph_records import WriteFenced
 
 logger = get_logger(__name__)
 
@@ -72,12 +74,30 @@ async def resolve_code_index_request(source_id: "str | None", user: "dict | None
     from api.codebase_analytics.endpoints.shared import authorize_source_access, resolve_scan_root
     from api.source_scope import require_source_id
 
+    if source_id is not None and not isinstance(source_id, str):
+        raise HTTPException(status_code=422, detail="source_id must be a string")  # not a TypeError -> 500 (#22435)
     try:
         checked = require_source_id(source_id, "code-graph index")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     await authorize_source_access(checked, user)
     return checked, str(await resolve_scan_root(checked))
+
+
+def graph_lease(source_id: str, task_id: str):
+    """The write fence of one graph build: raises ``WriteFenced`` once another task holds the source's claim (#22435).
+
+    Awaited by the indexer immediately before every node, edge and provenance write, so a build whose claim
+    expired stops writing at its next write instead of running to the end beside its replacement.
+    """
+
+    async def lease() -> None:
+        from api.codebase_analytics.index_dedup import graph_key, holds_run
+
+        if not await holds_run(graph_key(source_id), task_id):
+            raise WriteFenced(f"{source_id}: the graph claim of {task_id} was lost")
+
+    return lease
 
 
 async def _init_indexer(task_id: str, source_id: str):
@@ -104,7 +124,18 @@ async def _init_indexer(task_id: str, source_id: str):
         collection=await require_code_graph_collection(),
         embed_model=doc_svc._embed_model,
         source_id=source_id,
+        lease=graph_lease(source_id, task_id),
     )
+
+
+async def _fail_quietly(task_id: str, message: str) -> None:
+    """Record a terminal status while the task is being cancelled; a store failure is logged, never masks the cancel."""
+    from services.knowledge.task_status_manager import TaskStatusManager
+
+    try:
+        await TaskStatusManager.fail_task(task_id=task_id, error_message=message)
+    except Exception as exc:  # noqa: BLE001 -- the CancelledError being handled must still propagate
+        logger.warning("[%s] Could not record the cancelled status: %s", task_id, exc)
 
 
 async def run_code_index(task_id: str, source_id: str, root_dir: str, force: bool) -> bool:
@@ -124,6 +155,15 @@ async def run_code_index(task_id: str, source_id: str, root_dir: str, force: boo
         # #13510: name the code this run could not read. Without it the caller sees
         await _report_success(task_id, root_dir, result, time.time() - start_time)
         return True
+    except asyncio.CancelledError:
+        # The keepalive cancels a build that lost its claim, a shutdown cancels the rest: either way the row
+        # must end terminal or the client polls "running" forever (#22435). The cancellation still propagates.
+        await _fail_quietly(task_id, "Code indexing was cancelled before it finished")
+        raise
+    except WriteFenced as e:
+        logger.warning("[%s] Code indexing superseded: %s", task_id, e)
+        await TaskStatusManager.fail_task(task_id=task_id, error_message="Superseded: another build owns this source")
+        return False
     except Exception as e:
         logger.error("[%s] Background code indexing failed: %s", task_id, e)
         await TaskStatusManager.fail_task(task_id=task_id, error_message=str(e))

@@ -29,6 +29,7 @@ import hashlib
 import json
 import re
 import subprocess  # nosec B404  # read-only git queries for graph provenance (#13508)
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,10 +48,12 @@ from services.knowledge.code_graph_provenance import (  # noqa: F401  (re-export
     provenance_id,
 )
 from services.knowledge.code_graph_records import (
+    WriteFenced,
     _build_edge_batch,
     _build_edge_metadata,
     _node_document,
     _node_metadata,
+    call_collection,
 )
 from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where, scoped_module_path
 from services.knowledge.code_index_versioning import (  # noqa: F401  (EXTRACTOR_VERSION re-exported)
@@ -414,8 +417,10 @@ class CodeIndexer:
         embed_model: Any,
         source_id: str,  # the REGISTRY source every record is stamped with and every read is filtered by (#21010)
         cache_file: Path | None = None,  # None: the shared user cache (index_cache_paths, #19553)
+        lease: "Callable[[], Awaitable[None]] | None" = None,  # awaited before every write; raises WriteFenced
     ) -> None:
         self._collection = collection
+        self._lease = lease
         self._embed_model = embed_model
         self._source_id = require_source_id(source_id, "code-graph index")
         self._cache_file = cache_file or code_index_hashes()
@@ -427,6 +432,14 @@ class CodeIndexer:
         # run; lazily seeded (#13469) so cross-file/cross-run call resolution
         # does not require every source file to be reprocessed on every run.
         self._known_ids: set[str] | None = None
+
+    async def _read(self, **kwargs: Any) -> Any:
+        """``collection.get`` for a sync or an async collection (#22435)."""
+        return await call_collection(self._collection.get, **kwargs)
+
+    async def _write(self, method: str, **kwargs: Any) -> None:
+        """A graph write, fenced on the build's lease and drained if cancelled (#22435, window: call_collection)."""
+        await call_collection(getattr(self._collection, method), lease=self._lease, **kwargs)
 
     def _cache_key(self, rel_path: str) -> str:
         """The hash-cache key of *rel_path* in THIS source: two sources share one cache file (#21010)."""
@@ -459,7 +472,10 @@ class CodeIndexer:
         refreshed = extracted.get("shape_unchanged") and await self._refresh_line_ranges(rel_path, extracted, result)
         if not refreshed:
             await self._index_extraction(rel_path, extracted, result)
-        self._update_hash_cache(file_path, rel_path, extracted.get("shape"))
+        if result.failed or result.errors:
+            self._forget_file(rel_path)  # a file with a failed write is not indexed: the next run retries it (#22435)
+        else:
+            self._update_hash_cache(file_path, rel_path, extracted.get("shape"))
         return result
 
     async def _extract_file(
@@ -591,8 +607,10 @@ class CodeIndexer:
     ) -> None:
         """Write the refreshed records; on failure clear the stored fingerprint."""
         try:
-            await asyncio.to_thread(self._collection.update, ids=ids, documents=documents, metadatas=metadatas)
+            await self._write("update", ids=ids, documents=documents, metadatas=metadatas)
             result.success += node_count
+        except WriteFenced:
+            raise
         except Exception as exc:
             # Fail open: a failed refresh must not leave the cache claiming the
             # file is current, or the drift becomes permanent.
@@ -609,11 +627,17 @@ class CodeIndexer:
         if not ids:
             return True
         try:
-            found = await asyncio.to_thread(self._collection.get, ids=ids, include=[])
+            found = await self._read(ids=ids, include=[])
         except Exception as exc:
             logger.warning("record presence check failed, re-indexing: %s", exc)
             return False
         return set(found.get("ids") or []) >= set(ids)
+
+    def _forget_file(self, rel_path: str) -> None:
+        """Drop the stored hash and fingerprint of *rel_path*, so a hash skip cannot hide a failed write."""
+        key = self._cache_key(rel_path)
+        if (self._hash_cache.pop(key, None), self._hash_cache.pop(_SIGNATURE_KEY_PREFIX + key, None)) != (None, None):
+            self._save_cache()
 
     def _update_hash_cache(self, file_path: str, rel_path: str, shape: str | None = None) -> None:
         new_hash = self._compute_hash(file_path)
@@ -696,13 +720,15 @@ class CodeIndexer:
             logger.warning("code_indexer: could not embed graph provenance, not recording it: %s (#13508)", exc)
             return
         try:
-            await asyncio.to_thread(
-                self._collection.upsert,
+            await self._write(
+                "upsert",
                 ids=[provenance_id(self._source_id)],
                 embeddings=[embedding],
                 documents=[document],
                 metadatas=[{"record_type": _PROVENANCE_RECORD_TYPE, **asdict(provenance)}],
             )
+        except WriteFenced:
+            raise
         except Exception as exc:
             logger.warning("code_indexer: could not write graph provenance: %s (#13508)", exc)
             return
@@ -767,11 +793,10 @@ class CodeIndexer:
         with numbers this run could not verify.
         """
         try:
-            node_ids = await asyncio.to_thread(
-                self._collection.get, where=graph_where(self._source_id, {"record_type": {"$eq": "node"}}), include=[]
+            node_ids = await self._read(
+                where=graph_where(self._source_id, {"record_type": {"$eq": "node"}}), include=[]
             )
-            edge_records = await asyncio.to_thread(
-                self._collection.get,
+            edge_records = await self._read(
                 where=graph_where(self._source_id, {"record_type": {"$eq": "edge"}}),
                 include=["metadatas"],
             )
@@ -831,8 +856,7 @@ class CodeIndexer:
         ``source_id`` and are not seeded; the client-side ``node_kind`` filter keeps edge documents out.
         """
         try:
-            existing = await asyncio.to_thread(
-                self._collection.get,
+            existing = await self._read(
                 where=graph_where(self._source_id, {"source": {"$eq": "autobot_code"}}),
                 include=["metadatas"],
             )
@@ -887,14 +911,16 @@ class CodeIndexer:
         metadata: dict[str, Any] = _node_metadata(node, rel_path, self._source_id)
         try:
             embedding = await asyncio.to_thread(self._embed_model.get_text_embedding, content)
-            await asyncio.to_thread(
-                self._collection.upsert,
+            await self._write(
+                "upsert",
                 ids=[node["id"]],
                 embeddings=[embedding],
                 documents=[content],
                 metadatas=[metadata],
             )
             return embedding
+        except WriteFenced:
+            raise
         except Exception as e:
             logger.error("Failed to upsert node %s: %s", node["id"], e)
             return None
@@ -912,10 +938,10 @@ class CodeIndexer:
         if not ids:
             return True
         try:
-            await asyncio.to_thread(
-                self._collection.upsert, ids=ids, embeddings=embeddings, documents=documents, metadatas=metadatas
-            )
+            await self._write("upsert", ids=ids, embeddings=embeddings, documents=documents, metadatas=metadatas)
             return True
+        except WriteFenced:
+            raise
         except Exception as e:
             logger.error("Failed to upsert %d call edges for %s: %s", len(ids), rel_path, e)
             return False

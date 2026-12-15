@@ -161,6 +161,23 @@ def test_a_record_from_an_older_schema_still_loads_field_by_field():
     assert loaded.files_total == 0, "an absent field must default, not invent"
 
 
+def test_a_record_is_read_from_an_async_collection_too():
+    """#22435: the production collection's ``get`` is a coroutine; ``to_thread`` on it returned an un-awaited one."""
+
+    class _Async:
+        def __init__(self, inner):
+            self._inner = inner
+
+        async def get(self, **kwargs):
+            return self._inner.get(**kwargs)
+
+    partial = {"record_type": "graph_provenance", "indexed_at_commit": "a" * 40, "nodes": 7}
+
+    loaded = asyncio.run(load_graph_provenance(_Async(_FakeCollection({_PID: partial})), SOURCE))
+
+    assert loaded is not None and loaded.nodes == 7
+
+
 def test_unrecognised_extra_fields_do_not_break_reading():
     """A newer writer adding a field must not make the record unreadable to this build."""
     loaded = asyncio.run(load_graph_provenance(_FakeCollection({_PID: _provenance(some_future="x")}), SOURCE))

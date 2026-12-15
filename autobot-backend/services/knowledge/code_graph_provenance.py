@@ -7,13 +7,13 @@
 ``code_indexer`` re-exports everything here, so existing importers are unchanged.
 """
 
-import asyncio
 from dataclasses import dataclass
 from dataclasses import fields as dataclass_fields
 from typing import Any
 
 from api.source_scope import require_source_id
 from autobot_shared.logging_manager import get_logger
+from services.knowledge.code_graph_records import call_collection
 from services.knowledge.code_index_versioning import EXTRACTOR_VERSION, grammar_versions_json
 
 logger = get_logger(__name__)
@@ -97,7 +97,7 @@ async def load_graph_provenance(collection: Any, source_id: str) -> "GraphProven
     loop would otherwise stall it.
     """
     try:
-        found = await asyncio.to_thread(collection.get, ids=[provenance_id(source_id)], include=["metadatas"])
+        found = await call_collection(collection.get, ids=[provenance_id(source_id)], include=["metadatas"])
     except Exception as exc:
         logger.warning("code_indexer: could not read graph provenance: %s", exc)
         return None

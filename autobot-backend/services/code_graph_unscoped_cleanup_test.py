@@ -144,7 +144,7 @@ def _approval(collection):
 def test_an_approval_naming_another_collection_deletes_nothing():
     collection, patched = _graph(sample_records() + legacy_records())
     record = AsyncMock()
-    with patched, patch.object(svc, "record_cleanup_outcome", record):
+    with patched, patch.object(svc, "record_cleanup_outcome", record), pytest.raises(approval_execution.ActionRefused):
         asyncio.run(svc.execute_unscoped_delete(_approval("other_subsystem_vectors"), MagicMock()))
     assert collection.deleted == [] and len(collection._records) == len(sample_records() + legacy_records())
     kwargs = record.await_args.kwargs
@@ -167,6 +167,41 @@ def test_an_approval_naming_the_graph_deletes_only_the_still_unscoped_rows():
     kwargs = record.await_args.kwargs
     assert kwargs["done"] is True and kwargs["operation"] == "code_graph.unscoped_delete"
     assert kwargs["resource"] == "chroma:graph"
+
+
+def test_an_unreadable_graph_fails_the_action_after_recording_it():
+    record = AsyncMock()
+    with (
+        patch.object(svc, "collection_name", return_value="graph"),
+        patch.object(svc, "delete_unscoped_records", AsyncMock(return_value=(0, "the code graph could not be read"))),
+        patch.object(svc, "record_cleanup_outcome", record),
+        pytest.raises(RuntimeError, match="could not be read"),
+    ):
+        asyncio.run(svc.execute_unscoped_delete(_approval("graph"), MagicMock()))
+    assert record.await_args.kwargs["done"] is False
+
+
+def test_a_partial_delete_keeps_its_partial_trail_and_fails_the_action():
+    record = AsyncMock()
+    with (
+        patch.object(svc, "collection_name", return_value="graph"),
+        patch.object(svc, "delete_unscoped_records", AsyncMock(return_value=(2, "the delete did not complete"))),
+        patch.object(svc, "record_cleanup_outcome", record),
+        pytest.raises(RuntimeError),
+    ):
+        asyncio.run(svc.execute_unscoped_delete(_approval("graph"), MagicMock()))
+    assert record.await_args.kwargs["partial"] is True and record.await_args.kwargs["done"] is False
+
+
+def test_an_empty_graph_is_a_recorded_no_op_that_does_not_raise():
+    record = AsyncMock()
+    with (
+        patch.object(svc, "collection_name", return_value="graph"),
+        patch.object(svc, "delete_unscoped_records", AsyncMock(return_value=(0, svc.NOTHING_UNSCOPED))),
+        patch.object(svc, "record_cleanup_outcome", record),
+    ):
+        asyncio.run(svc.execute_unscoped_delete(_approval("graph"), MagicMock()))
+    assert record.await_args.kwargs["done"] is True
 
 
 async def _noop():

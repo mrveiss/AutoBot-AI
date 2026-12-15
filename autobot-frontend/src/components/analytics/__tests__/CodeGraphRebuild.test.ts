@@ -67,7 +67,7 @@ describe('CodeGraphRebuild', () => {
     const wrapper = mountAction()
     await click(wrapper)
 
-    expect(call).toHaveBeenCalledWith('post', POST, { body: { source_id: 'src-1', force: false } })
+    expect(call).toHaveBeenCalledWith('post', POST, { body: { source_id: 'src-1', force: true } })
     expect(call).toHaveBeenCalledWith('get', STATUS, { path: { task_id: 'task-1' } })
     expect(wrapper.find('button').attributes('disabled')).toBeDefined()
     expect(wrapper.find('progress').attributes('value')).toBe('40')
@@ -109,6 +109,43 @@ describe('CodeGraphRebuild', () => {
     await flushPromises()
 
     expect(wrapper.find('[role="alert"]').text()).toContain(en.analytics.codebase.rebuildGraph.statusLost)
+  })
+
+  it('a not_found status counts toward the lost limit instead of holding the button forever', async () => {
+    answer([{ task_id: 'task-1', status: 'not_found' }])
+    const wrapper = mountAction()
+    await click(wrapper)
+    await vi.advanceTimersByTimeAsync(2000 * 6)
+    await flushPromises()
+
+    expect(wrapper.find('[role="alert"]').text()).toContain(en.analytics.codebase.rebuildGraph.statusLost)
+    expect(wrapper.find('button').attributes('disabled')).toBeUndefined()
+  })
+
+  it('a not_found followed by a valid task still recovers to done', async () => {
+    answer([
+      { task_id: 'task-1', status: 'not_found' },
+      { task_id: 'task-1', status: 'completed', message: 'Successfully indexed 9 code nodes (0 skipped, 0 failed)' },
+    ])
+    const wrapper = mountAction()
+    await click(wrapper)
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+
+    expect(wrapper.find('[role="status"]').text()).toContain(en.analytics.codebase.rebuildGraph.done)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('a completed build with failed files keeps its message as a warning, distinct from done', async () => {
+    const message = 'Successfully indexed 9 code nodes (2 skipped, 3 failed)'
+    answer([{ task_id: 'task-1', status: 'completed', message }])
+    const wrapper = mountAction()
+    await click(wrapper)
+
+    const text = wrapper.find('[role="status"]').text()
+    expect(text).toContain(message)
+    expect(text).not.toContain(en.analytics.codebase.rebuildGraph.done)
+    expect(wrapper.find('[role="status"]').classes()).toContain('text-autobot-warning')
   })
 
   it('without a selected source it asks for one and sends nothing', async () => {

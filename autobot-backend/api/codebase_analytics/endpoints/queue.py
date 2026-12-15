@@ -16,6 +16,7 @@ from api.source_scope import CROSS_SOURCE_OPENAPI
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 
+from ..progress_tracker import _load_queue_from_redis
 from ..scanner import (
     _active_tasks,
     _index_queue,
@@ -53,7 +54,7 @@ async def get_index_queue():
 
     Response:
     - running: details of the running job, or null
-    - queue:   list of queued jobs in FIFO order
+    - queue:   list of queued jobs in FIFO order: this worker's, then the ones only the shared queue holds
     - queue_length: number of queued jobs
     """
     async with _tasks_lock:
@@ -64,6 +65,7 @@ async def get_index_queue():
             if task and not task.done():
                 running = _build_running_info(task_id)
         queue_snapshot = list(_index_queue)
+        queue_snapshot += [entry for entry in await _load_queue_from_redis() if entry not in queue_snapshot]
 
     return JSONResponse(
         {

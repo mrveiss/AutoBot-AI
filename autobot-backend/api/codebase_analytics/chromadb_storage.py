@@ -21,7 +21,7 @@ from autobot_shared.runtime_data_paths import chromadb_data_dir
 from autobot_shared.ssot_config import config
 from utils.file_categorization import FILE_CATEGORY_CODE
 
-from .index_fence import IndexLeaseLost, ensure_lease
+from .index_fence import IndexLeaseLost, ensure_lease, fenced_delete, fenced_set
 from .progress_tracker import FILE_HASH_REDIS_PREFIX
 from .storage import (
     get_code_collection_async,
@@ -293,10 +293,12 @@ async def _clear_redis_codebase_cache(task_id: str, source_id: str | None = None
                     k for k in keys_to_delete if not decode_redis_value(k).startswith(FILE_HASH_REDIS_PREFIX)
                 ]
             if keys_to_delete:
-                await redis_client.delete(*keys_to_delete)
+                await fenced_delete(redis_client, keys_to_delete)  # the claim check and the DEL are one step (#22435)
                 logger.info("[Task %s] Cleared %d Redis cache entries", task_id, len(keys_to_delete))
         else:
             logger.info("[Task %s] No Redis client, skipping cache clear", task_id)
+    except IndexLeaseLost:
+        raise
     except Exception as e:
         logger.error(
             "[Task %s] Error clearing Redis cache: %s",
@@ -1291,9 +1293,11 @@ async def _store_hardcodes_to_redis(
     for htype, items in grouped.items():
         key = f"{key_prefix}:hardcodes:{htype}"
         try:
-            await asyncio.to_thread(redis_client.set, key, json.dumps(items))
+            await fenced_set(redis_client, key, json.dumps(items), sync_client=True)  # checked at each write
             stored_count += len(items)
             logger.debug("[Task %s] Stored %s hardcodes of type '%s'", task_id, len(items), htype)
+        except IndexLeaseLost:
+            raise
         except Exception as e:
             logger.error("[Task %s] Failed to store hardcodes type '%s': %s", task_id, htype, e)
 

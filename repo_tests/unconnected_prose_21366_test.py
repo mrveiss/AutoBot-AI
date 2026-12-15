@@ -61,6 +61,18 @@ def test_a_path_in_a_message_is_not_a_caller_21366(label: str, source: str) -> N
         ("a path behind a base", f'url = f"{{base}}{_PATH}"\n'),
         ("a curl command", f'run("curl -s -X POST http://localhost:8001{_PATH}")\n'),
         ("a path constant with no use at all", f'PATH = "{_PATH}"\n'),
+        (
+            "a client call inside an f-string interpolation",
+            f'PATH = "{_PATH}"\nlog(f"Request returned {{client.post(PATH).status_code}}")\n',
+        ),
+        (
+            "a client call consuming an f-string with prose in it",
+            f'PATH = "{_PATH}"\nclient.get(f"{{PATH}}?q=hello world")\n',
+        ),
+        (
+            "a client call consuming the f-string through a keyword",
+            f'PATH = "{_PATH}"\nclient.request(method="POST", url=f"{{PATH}}?note=hello world")\n',
+        ),
     ],
 )
 def test_a_real_call_is_still_a_caller_21366(label: str, source: str) -> None:

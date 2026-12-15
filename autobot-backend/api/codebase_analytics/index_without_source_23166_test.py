@@ -11,6 +11,8 @@ below holds the rows of two sources, and the run that has none of its own must l
 
 from __future__ import annotations
 
+import ast
+import tokenize
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -94,9 +96,34 @@ def test_a_root_path_run_is_indexed_under_its_own_analysis_scope() -> None:
     assert "analysis_scope(root_path)" in Path(indexing.__file__).read_text(encoding="utf-8")
 
 
+def _calls_delete_collection(source: str) -> bool:
+    """True when the source calls ``delete_collection`` (bare or as an attribute): comments and strings never count."""
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if (isinstance(func, ast.Attribute) and func.attr == "delete_collection") or (
+            isinstance(func, ast.Name) and func.id == "delete_collection"
+        ):
+            return True
+    return False
+
+
+def test_the_collection_drop_detector_sees_calls_only() -> None:
+    """Control: a comment or a string naming it passes; a real call, awaited or not, trips the detector."""
+    assert not _calls_delete_collection("# never client.delete_collection(name)\nx = 1\n")
+    assert not _calls_delete_collection('"""delete_collection"""\nNAME = "delete_collection"\n')
+    assert _calls_delete_collection("async def f(c):\n    await c.delete_collection('x')\n")
+    assert _calls_delete_collection("delete_collection('x')\n")
+
+
 def test_no_code_in_the_indexing_package_drops_a_collection() -> None:
-    """The shared collection is never dropped from indexing code (#23166); a new `delete_collection` fails here."""
+    """The shared collection is never dropped from indexing code (#23166); a new `delete_collection` call fails here."""
     files = [p for p in _PACKAGE.rglob("*.py") if not p.name.endswith("_test.py")]
     assert len(files) >= 20, f"only {len(files)} modules found: the sweep did not look where it should"
-    found = sorted(p.name for p in files if "delete_collection" in p.read_text(encoding="utf-8"))
-    assert found == [], f"indexing code must delete a source's documents, never the collection: {found}"
+    found = []
+    for path in files:
+        with tokenize.open(path) as handle:
+            if _calls_delete_collection(handle.read()):
+                found.append(path.name)
+    assert sorted(found) == [], f"indexing code must delete a source's documents, never the collection: {sorted(found)}"

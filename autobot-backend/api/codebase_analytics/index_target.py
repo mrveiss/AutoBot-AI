@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Resolve an index request to the path to index (Issue #398 + #1133), split from endpoints/indexing.py."""
+"""Resolving an index request to the path to index (Issue #398 + #1133), and the admission answers
+(#22435), split from endpoints/indexing.py to keep that file under its size limit."""
 
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -71,3 +72,31 @@ async def _validate_and_get_path(
         return _resolve_root_path(request.root_path)
     # Unreachable through the route: the request model refuses a body naming neither.
     raise HTTPException(status_code=400, detail="exactly one of source_id and root_path is required")
+
+
+def _already_running_body(task_id: str) -> dict:
+    """The running job's identity, so the caller follows it instead of starting another (#22435)."""
+    return {
+        "task_id": task_id,
+        "status": "already_running",
+        "message": (
+            "An indexing job for this source is already running. Poll "
+            f"/api/analytics/codebase/index/status/{task_id} for progress."
+        ),
+    }
+
+
+def _queued_body(position: int) -> dict:
+    return {
+        "task_id": None,
+        "status": "queued",
+        "position": position,
+        "message": (
+            f"Queued behind current job (position {position}). "
+            "The job will start automatically when the running job finishes."
+        ),
+    }
+
+
+def _idle_job_body(message: str = "No indexing job is currently running") -> dict:
+    return {"has_active_job": False, "task_id": None, "status": "idle", "message": message}

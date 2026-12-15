@@ -17,8 +17,10 @@ call sites. A string piece is a mention when
 * it is a bare path constant (``HINT_PATH = "/api/x"``) whose every use is inside such prose, so the constant
   exists only to be printed.
 
-A constant with no use, one passed to a client, one in a ``requests.post(...)`` argument, or glued to a base
-(``f"{base}/api/x"``) is a call. Only ``.py`` is read this way; shell, YAML, Jinja and TypeScript are unchanged.
+A constant with no use, one passed to a client, one in a ``requests.post(...)`` argument, one used inside a
+call within an f-string interpolation (``f"returned {client.post(PATH).status_code}"``), one in an f-string a
+client call consumes (``client.get(f"{PATH}?q=hello world")``), or glued to a base (``f"{base}/api/x"``) is a
+call. Only ``.py`` is read this way; shell, YAML, Jinja and TypeScript are unchanged.
 
 KNOWN GAPS: a constant printed in prose in one module and imported by another that sends requests is
 read in each file alone (the importer's use is not followed); a prose literal that also carries a real
@@ -31,6 +33,12 @@ import ast
 import re
 
 _URL_OR_COMMAND = re.compile(r"://|\b(?:curl|wget)\b")
+
+#: Call names that send a request: an f-string handed to one of these is a target, not a message.
+_CLIENT_CALLS = frozenset(
+    {"get", "post", "put", "patch", "delete", "head", "options", "request", "stream", "send", "fetch", "urlopen"}
+    | {"websocket_connect", "ws_connect", "create_connection", "open_url"}
+)
 
 
 def _is_prose(value: str) -> bool:
@@ -49,12 +57,31 @@ def _prose_pieces(tree: ast.Module) -> list[ast.Constant]:
     ]
 
 
+def _call_name(call: ast.Call) -> str:
+    func = call.func
+    return func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+
+
+def _consumed_by_client(joined: ast.JoinedStr, parents: dict[ast.AST, ast.AST]) -> bool:
+    """Whether a client call (``client.get(f"...")``, ``url=f"..."``) takes the formatted string as an argument."""
+    parent = parents.get(joined)
+    if isinstance(parent, ast.keyword):
+        parent = parents.get(parent)
+    return isinstance(parent, ast.Call) and joined is not parent.func and _call_name(parent) in _CLIENT_CALLS
+
+
 def _in_prose_fstring(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
-    """Whether *node* sits in an f-string that has a prose text part (so it is being printed)."""
+    """Whether *node* is only being printed: directly interpolated into a prose f-string no client consumes.
+
+    A call between the name and the f-string (``{client.post(PATH).status_code}``) is a use of the name by that
+    call, and an f-string a client call consumes is a request target: neither is a message (#22435).
+    """
     parent = node
     while parent in parents and not isinstance(parent, ast.JoinedStr):
         parent = parents[parent]
-    if not isinstance(parent, ast.JoinedStr):
+        if isinstance(parent, ast.Call):
+            return False
+    if not isinstance(parent, ast.JoinedStr) or _consumed_by_client(parent, parents):
         return False
     words = " ".join(p.value for p in parent.values if isinstance(p, ast.Constant) and isinstance(p.value, str))
     return len(words.split()) >= 2 and not _URL_OR_COMMAND.search(words)

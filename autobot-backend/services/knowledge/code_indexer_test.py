@@ -280,7 +280,17 @@ async def test_concurrent_index_directory_preserves_all_cache_entries(tmp_path) 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "body", [{}, {"source_id": ""}, {"source_id": "*"}, {"source_id": "../etc"}, {"root_dir": "/etc"}]
+    "body",
+    [
+        {},
+        {"source_id": ""},
+        {"source_id": "*"},
+        {"source_id": "../etc"},
+        {"root_dir": "/etc"},
+        {"source_id": 123},  # a non-string used to raise TypeError in the regex: a 500, not a 422 (#22435)
+        {"source_id": ["src-a"]},
+        {"source_id": True},
+    ],
 )
 async def test_index_code_refuses_a_missing_or_malformed_source(body) -> None:
     """No source, or one that could reach another namespace, is a 422 before anything is queued."""

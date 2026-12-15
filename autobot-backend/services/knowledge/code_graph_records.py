@@ -9,11 +9,64 @@ registry ``source_id`` every record carries -- is defined once, next to the one 
 """
 
 import asyncio
+import inspect
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from autobot_shared.code_graph import ResolvedCall
 from services.knowledge.code_call_sites import call_site_metadata, decode_edge_metadata
 from services.knowledge.code_graph_scope import CALLER_KEY, SOURCE_KEY, graph_where
+
+
+class WriteFenced(Exception):
+    """The build no longer owns its source's graph claim, so it must stop writing (#22435).
+
+    Raised by a ``lease`` callable. It is an ``Exception`` like the indexer's failure modes, so every write site
+    re-raises it explicitly rather than letting its own ``except Exception`` count it as one failed node.
+    """
+
+
+async def _run_collection_call(method: Any, args: tuple, kwargs: dict) -> Any:
+    """Await an async collection method; run a sync one off the event loop (and await what it hands back)."""
+    if inspect.iscoroutinefunction(method):
+        return await method(*args, **kwargs)
+    out = await asyncio.to_thread(method, *args, **kwargs)
+    return await out if inspect.isawaitable(out) else out
+
+
+async def _drained(call: Awaitable[Any]) -> Any:
+    """Await *call* so that cancelling the caller still waits for it to finish (#22435).
+
+    A cancelled ``await asyncio.to_thread(...)`` returns while its thread keeps running. Without the wait the
+    caller's ``finally`` releases the build's claim with a write still in flight, which then lands after a
+    replacement build owns the source. Waiting here makes the release follow the write.
+    """
+    task = asyncio.ensure_future(call)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+
+
+async def call_collection(
+    method: Any, *args: Any, lease: "Callable[[], Awaitable[None]] | None" = None, **kwargs: Any
+) -> Any:
+    """Call one graph-collection method whether the collection is sync or async (#22435).
+
+    The graph collection is ``AsyncChromaDBCollection`` (its methods are coroutines) while the unit tests and the
+    legacy readers hold a plain chromadb one. ``asyncio.to_thread`` on an async method returns an un-awaited
+    coroutine, so the read or write silently never ran; this runs each kind the way it must be run.
+
+    *lease* marks a WRITE: it is awaited immediately before the call (it raises when the build no longer owns
+    its source) and the call is drained if the caller is cancelled. Check-then-write is not atomic: a takeover
+    in the instant between the lease check and the store accepting the write still lands that one write. The
+    store has no conditional write to close it; the claim TTL bounds the window to one call.
+    """
+    if lease is None:
+        return await _run_collection_call(method, args, kwargs)
+    await lease()
+    return await _drained(_run_collection_call(method, args, kwargs))
 
 
 def _node_metadata(node: dict, rel_path: str, source_id: str) -> dict[str, Any]:
@@ -111,7 +164,7 @@ async def find_callers(collection: Any, target_id: str, source_id: str) -> list[
     nothing could parse. ``caller_id`` on each returned edge is a node id
     from the same collection, so callers can chain this to walk the graph.
     """
-    result = await asyncio.to_thread(
+    result = await call_collection(
         collection.get,
         where=graph_where(source_id, {"record_type": {"$eq": "edge"}}, {"target_id": {"$eq": target_id}}),
         include=["metadatas"],

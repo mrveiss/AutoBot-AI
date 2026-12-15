@@ -219,31 +219,53 @@ def release_workspace(
         logger.debug("No workspace to release for task=%s", task_id)
         return
 
-    branch = f"task-{task_id}"
     # Clear the active-lock before git removal so that if removal fails and
     # keep_on_failure is True the directory can still be evicted later.
     (workspace_dir / _ACTIVE_LOCK_FILENAME).unlink(missing_ok=True)
+    if _remove_task_worktree(root, workspace_dir, task_id, keep_on_failure):
+        _delete_task_branch(root, f"task-{task_id}", force_branch)
+        logger.info("Released workspace for task=%s", task_id)
+
+
+def _remove_task_worktree(root: Path, workspace_dir: Path, task_id: str, keep_on_failure: bool) -> bool:
+    """``git worktree remove --force`` on this task's tree; False when it failed and *keep_on_failure* holds."""
     try:
         # #15246/#16218: run_git scrubs every GIT_* variable -- an inherited GIT_DIR overrides cwd
-        # and would act on the WRONG repository (worktree removal AND the branch -D below it).
+        # and would act on the WRONG repository (worktree removal AND the branch delete after it).
         run_git(
             ["worktree", "remove", "--force", str(workspace_dir)],
             cwd=str(root),
             timeout=_WORKTREE_GIT_TIMEOUT_SECONDS,
             check=True,
         )
-        # Best-effort branch deletion — ignore failures (e.g. branch pushed / not
-        # found). Cleanup/eviction passes force_branch=False → ``-d`` keeps a
-        # branch with unmerged commits rather than force-dropping it (GH#11059).
-        run_git(["branch", "-D" if force_branch else "-d", branch], cwd=str(root))
-        logger.info("Released workspace for task=%s", task_id)
+        return True
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         msg = f"Failed to remove worktree for task={task_id}: {exc.stderr or exc}"
-        if keep_on_failure:
-            logger.warning(msg)
-        else:
+        if not keep_on_failure:
             logger.error(msg)
             raise
+        logger.warning(msg)
+        return False
+
+
+def _delete_task_branch(root: Path, branch: str, force_branch: bool) -> None:
+    """Best-effort branch deletion after a successful worktree removal; its failure never fails the release.
+
+    A refusal (branch pushed / not found / unmerged under ``-d``) and a timeout are both logged: the worktree
+    is already gone, so reporting them as "Failed to remove worktree" would raise for a release that worked
+    and a retry would return early on the absent directory without retrying the branch (#22435).
+    Cleanup/eviction passes ``force_branch=False`` -> ``-d`` keeps a branch with unmerged commits (GH#11059).
+    """
+    try:
+        run_git(
+            ["branch", "-D" if force_branch else "-d", branch],
+            cwd=str(root),
+            timeout=_WORKTREE_GIT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning(
+            "git branch delete timed out after %ss for branch=%s; left in place", _WORKTREE_GIT_TIMEOUT_SECONDS, branch
+        )
 
 
 def cleanup_stale(
@@ -401,6 +423,23 @@ def _fetched_base_ref(root: Path) -> str | None:
     return _WORKSPACE_BASE_REF
 
 
+def _discard_failed_allocation(root: Path, workspace_dir: Path) -> None:
+    """After an ``add`` timeout, drop only this allocation's own registered path so a retry can recreate it.
+
+    A timed-out ``add`` can leave the worktree registered with no metadata file, so the retry neither resumes
+    nor adds (the branch and the directory both "already exist"). ``worktree remove --force`` on the exact
+    path, then ``prune`` of stale registrations; nothing else (not the branch, not another worktree) is touched.
+    """
+    for argv in (["worktree", "remove", "--force", str(workspace_dir)], ["worktree", "prune"]):
+        try:
+            done = run_git(argv, cwd=str(root), timeout=_WORKTREE_GIT_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            logger.warning("git %s timed out while discarding the failed allocation at %s", argv[1], workspace_dir)
+            continue
+        if done.returncode != 0:
+            logger.warning("git %s found nothing to discard at %s: %s", argv[1], workspace_dir, done.stderr.strip())
+
+
 def _git_add_worktree(root: Path, workspace_dir: Path, branch: str) -> None:
     """Run git worktree add, handling pre-existing branch/directory gracefully.
 
@@ -415,6 +454,7 @@ def _git_add_worktree(root: Path, workspace_dir: Path, branch: str) -> None:
         run_git(add_argv, cwd=str(root), timeout=_WORKTREE_GIT_TIMEOUT_SECONDS, check=True)
     except subprocess.TimeoutExpired:
         logger.error("git worktree add timed out after %ss for branch=%s", _WORKTREE_GIT_TIMEOUT_SECONDS, branch)
+        _discard_failed_allocation(root, workspace_dir)
         raise
     except subprocess.CalledProcessError as exc:
         if "already exists" not in (exc.stderr or ""):
@@ -435,6 +475,7 @@ def _git_add_existing_branch(root: Path, workspace_dir: Path, branch: str) -> No
         )
     except subprocess.TimeoutExpired:
         logger.error("git worktree add timed out after %ss for branch=%s", _WORKTREE_GIT_TIMEOUT_SECONDS, branch)
+        _discard_failed_allocation(root, workspace_dir)
         raise
     except subprocess.CalledProcessError as exc2:
         stderr2 = exc2.stderr or ""

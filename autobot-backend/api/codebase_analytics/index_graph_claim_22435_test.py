@@ -96,22 +96,60 @@ async def test_a_claim_map_entry_alone_does_not_make_a_holder_live(started):
     assert await index_dedup._is_live("t-dead") is False
 
 
-@pytest.mark.asyncio
-async def test_keep_first_removes_only_the_duplicates_in_a_real_redis():
-    """Against a real Redis (the python-suite job's service container); in CI an unreachable one fails."""
+async def _real_redis():
+    """A client on the real Redis the python-suite job provides, over the transport the resolver names.
+
+    Outside CI an unreachable Redis skips; in CI it fails naming where it looked, so green proves the script.
+    """
     from redis.asyncio import Redis
 
     from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
 
     endpoint = resolve_redis_endpoint()
-    client = Redis(host=endpoint.host, port=endpoint.port, username=endpoint.username, password=endpoint.password)
-    list_key = f"test:index_queue_keep_first:{uuid.uuid4().hex}"
+    client = Redis.from_url(endpoint.url())  # the URL keeps the TLS setting the resolver chose
     try:
         await client.ping()
     except Exception as exc:
+        await client.aclose()
         where = f"{endpoint.host}:{endpoint.port}"
-        assert not os.environ.get("CI"), f"CI has no Redis at {where} to run the queue script against: {exc}"
+        assert not os.environ.get("CI"), f"CI has no Redis at {where} to run the script against: {exc}"
         pytest.skip(f"no Redis at {where} to run the script against: {exc}")
+    return client
+
+
+@pytest.mark.asyncio
+async def test_the_real_script_removes_what_python_keys_name():
+    client = await _real_redis()
+    list_key = f"test:index_queue_script:{uuid.uuid4().hex}"
+    entries = [
+        {"source_id": None, "root_path": None},
+        {"source_id": 5, "root_path": "/p"},
+        {"source_id": "", "root_path": "/q"},
+        {"root_path": "/q"},
+        {"source_id": "atlas", "root_path": "/clone/atlas"},
+    ]
+    try:
+        await client.rpush(list_key, "not json", *[json.dumps(e) for e in entries])
+        for entry in entries[:4]:
+            await client.eval(
+                progress_tracker._REMOVE_BY_KEY_LUA,
+                1,
+                list_key,
+                index_dedup.entry_key(entry),
+                "all",
+                str(PATH.PROJECT_ROOT),
+            )
+        left = [item.decode("utf-8") for item in await client.lrange(list_key, 0, -1)]
+        assert left == ["not json", json.dumps(entries[4])]
+    finally:
+        await client.delete(list_key)
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_keep_first_removes_only_the_duplicates_in_a_real_redis():
+    client = await _real_redis()
+    list_key = f"test:index_queue_keep_first:{uuid.uuid4().hex}"
     first = json.dumps({"source_id": "atlas", "root_path": "/a", "queued_at": "1"})
     dup = json.dumps({"source_id": "atlas", "root_path": "/a", "queued_at": "2"})
     other = json.dumps({"source_id": "borealis", "root_path": "/b"})
@@ -122,6 +160,24 @@ async def test_keep_first_removes_only_the_duplicates_in_a_real_redis():
         )
         left = [item.decode("utf-8") for item in await client.lrange(list_key, 0, -1)]
         assert (removed, left) == (1, [first, other])
+    finally:
+        await client.delete(list_key)
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_keep_first_keeps_the_first_of_byte_identical_entries_in_place():
+    """Queue [S, T, S] with identical S: the first S stays at the head (T14); a head LREM would leave [T, S]."""
+    client = await _real_redis()
+    list_key = f"test:index_queue_identical:{uuid.uuid4().hex}"
+    atlas = json.dumps({"source_id": "atlas", "root_path": "/a"})
+    borealis = json.dumps({"source_id": "borealis", "root_path": "/b"})
+    try:
+        await client.rpush(list_key, atlas, borealis, atlas, atlas)
+        keys = (list_key, "source:atlas", "dups", str(PATH.PROJECT_ROOT))
+        await client.eval(progress_tracker._REMOVE_BY_KEY_LUA, 1, *keys)
+        left = [item.decode("utf-8") for item in await client.lrange(list_key, 0, -1)]
+        assert left == [atlas, borealis]
     finally:
         await client.delete(list_key)
         await client.aclose()

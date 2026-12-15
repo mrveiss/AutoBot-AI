@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from autobot_shared.logging_manager import get_logger
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import ActionRefused, register_post_approval_action
 from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
 from services.knowledge.code_graph_scope import is_graph_record, is_scoped_record
 
@@ -36,6 +36,8 @@ ACTION = "code_graph_unscoped_delete"
 PROPOSED_BY = "api.knowledge_code_graph_cleanup"
 #: Records read or deleted per store call, so a large graph is paged rather than held whole.
 PAGE_SIZE = 2000
+#: The reason of a delete that found nothing to remove: an explicit no-op, not a failure.
+NOTHING_UNSCOPED = "no unscoped rows remain"
 
 
 def collection_name() -> str:
@@ -103,7 +105,7 @@ async def delete_unscoped_records() -> tuple[int, str | None]:
     if not report.available:
         return 0, "the code graph could not be read; nothing deleted"
     if not report.ids:
-        return 0, "no unscoped rows remain"
+        return 0, NOTHING_UNSCOPED
     collection = await asyncio.to_thread(_open_collection)
     completed = [0]
     try:
@@ -118,10 +120,17 @@ async def delete_unscoped_records() -> tuple[int, str | None]:
 
 
 async def execute_unscoped_delete(approval: "Approval", session: "AsyncSession") -> None:
-    """Delete the legacy rows an approved gate named, and record what happened."""
+    """Delete the legacy rows an approved gate named, and record what happened (#22435).
+
+    The outcome is recorded first, so a partial delete keeps its trail. A graph that cannot be read, a delete that
+    stops part-way and a wrong collection then RAISE: the dispatcher reports an action that returns as ``done``, so
+    returning would tell every completion subscriber a failed cleanup succeeded. A wrong collection is a refusal
+    (``ActionRefused``), a storage failure a failure. An empty graph is an explicit no-op and is not raised.
+    """
     (name,) = require_context(approval, "collection")
-    deleted, reason = await delete_unscoped_records() if name == collection_name() else (0, "wrong collection")
-    done = deleted > 0 and reason is None
+    wrong = name != collection_name()
+    deleted, reason = (0, "wrong collection") if wrong else await delete_unscoped_records()
+    done = reason == NOTHING_UNSCOPED or (deleted > 0 and reason is None)
     await record_cleanup_outcome(
         approval,
         session,
@@ -132,6 +141,8 @@ async def execute_unscoped_delete(approval: "Approval", session: "AsyncSession")
         reason=reason,
         partial=deleted > 0 and reason is not None,
     )
+    if not done:
+        raise (ActionRefused if wrong else RuntimeError)(reason)
 
 
 def register_unscoped_delete() -> None:

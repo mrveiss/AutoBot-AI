@@ -15,7 +15,8 @@ The predicates are ``tools.lint._subprocess_ast``'s, shared with the two env-scr
 
 KNOWN GAPS (stated so a clean result is not read as wider than it is):
 * argv built through a variable (``cmd = ["git", ...]; subprocess.run(cmd)``) and an argv head that
-  is not a literal (``[GIT, ...]``, ``["git"] + rest`` is seen, ``[*parts]`` is not);
+  is not a literal (``[GIT, ...]``, ``[*parts]``); a literal head concatenated with more argv
+  (``["git"] + rest``) IS seen, one that only ends in ``["git"]`` (``rest + ["git"]``) is not;
 * a git invocation inside a ``bash -c`` string;
 * ``os.system`` / ``os.popen`` / ``shutil.which("git")``-then-spawn indirections;
 * a spawn through a wrapper (``_git(repo, ...)``) is out of reach by construction -- the wrapper's own
@@ -29,9 +30,11 @@ import ast
 from tools.lint._subprocess_ast import (
     _ASYNC_SUBPROCESS_CALLS,
     _SUBPROCESS_CALLS,
+    _command_arguments,
     _is_async_subprocess_call,
     _is_git_argv,
     _is_subprocess_call,
+    _names_git,
 )
 
 #: The one module allowed to spawn git directly: it IS the canonical call.
@@ -52,11 +55,34 @@ def _bindings(tree: ast.Module) -> tuple[set[str], set[str]]:
     return modules, functions
 
 
-def count_git_spawns(source: str) -> int:
-    """Number of hand-rolled git process spawns in *source*; 0 for source that does not parse."""
+def _is_concatenated_git_argv(node: ast.Call) -> bool:
+    """``["git"] + [...]``: the command's first argument is a ``+`` chain whose leftmost operand names git.
+
+    ``_is_git_argv`` reads only a list/tuple/string, so a ``BinOp`` argv was invisible to it (#22435).
+    """
+    arguments = _command_arguments(node)
+    if not arguments or not isinstance(arguments[0], ast.BinOp):
+        return False
+    head = arguments[0]
+    while isinstance(head, ast.BinOp) and isinstance(head.op, ast.Add):
+        head = head.left
+    if not isinstance(head, (ast.List, ast.Tuple)) or not head.elts:
+        return False
+    first = head.elts[0]
+    return isinstance(first, ast.Constant) and isinstance(first.value, str) and _names_git(first.value)
+
+
+def count_git_spawns(source: str, *, strict: bool = False) -> int:
+    """Number of hand-rolled git process spawns in *source*.
+
+    Source that does not parse counts 0, unless ``strict``: then the parse error propagates so the sweep can
+    name the file instead of treating it as clean (#22435).
+    """
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
+        if strict:
+            raise
         return 0
     modules, functions = _bindings(tree)
     return sum(
@@ -64,5 +90,5 @@ def count_git_spawns(source: str) -> int:
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and (_is_subprocess_call(node, modules, functions) or _is_async_subprocess_call(node, modules, functions))
-        and _is_git_argv(node)
+        and (_is_git_argv(node) or _is_concatenated_git_argv(node))
     )

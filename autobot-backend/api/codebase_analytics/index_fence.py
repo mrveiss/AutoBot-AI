@@ -10,13 +10,16 @@ subprocess must stop writing the moment it no longer holds the claim, without
 waiting for its supervisor to notice. The worker binds a ``RunFence`` for its run
 (``bind_run``) and every write path calls ``ensure_lease`` first; on loss it raises
 ``IndexLeaseLost``, which the run ends on as superseded (not failed) and never
-touches the new owner's state. Accepted: the check precedes the write, so a write
-already in flight at the moment of takeover can still land (check-then-write window).
+touches the new owner's state. A write that is a Redis mutation in the claim's own database goes
+through ``fenced_eval``, which checks the claim and mutates in one script, so no takeover can fall
+between them; every other write is checked just before it is issued (``ensure_lease``), and one already
+in flight at the moment of takeover can still land (check-then-write window).
 """
 
+import asyncio
 from contextvars import ContextVar
 
-from api.codebase_analytics.index_dedup import holds_run, source_key
+from api.codebase_analytics.index_dedup import OWNER_GUARD_LUA, holds_run, owner_keys, source_key
 
 
 class IndexLeaseLost(Exception):
@@ -50,3 +53,37 @@ async def ensure_lease() -> None:
     """The write boundary's check: a no-op outside an indexing run, ``IndexLeaseLost`` once the claim is lost."""
     if (fence := _current.get()) is not None:
         await fence.ensure()
+
+
+async def fenced_eval(redis_client, body: str, keys: list[str], args: list | None = None, *, sync_client: bool = False):
+    """Run Lua ``body`` (its keys as ``K[i]``, its arguments as ``A[i]``) while this run still owns its claim.
+
+    The ownership check and the body are one script, so a takeover cannot fall between them; ``redis_client``
+    must be in the claim's Redis database (analytics). Raises ``IndexLeaseLost`` instead of running the body
+    once the claim is lost; outside an indexing run the body runs unguarded. ``sync_client`` is for a
+    blocking client, run off the event loop.
+    """
+    fence, args = _current.get(), list(args or [])
+    if fence is None:
+        script, claim_keys, owner = "local K, A = KEYS, ARGV\n" + body, [], []
+    else:
+        script, claim_keys, owner = OWNER_GUARD_LUA + body, owner_keys(fence.key), [fence.task_id]
+    call = (script, len(claim_keys) + len(keys), *claim_keys, *keys, *owner, *args)
+    result = await asyncio.to_thread(redis_client.eval, *call) if sync_client else await redis_client.eval(*call)
+    if fence is not None and result is None:
+        raise IndexLeaseLost(fence.key)
+    return result
+
+
+async def fenced_delete(redis_client, names: list[str]) -> int:
+    """DEL ``names`` only while this run owns its claim, atomically with the check (``IndexLeaseLost`` otherwise)."""
+    return await fenced_eval(
+        redis_client, "local n = 0 for i = 1, #K do n = n + redis.call('del', K[i]) end return n", names
+    )
+
+
+async def fenced_set(redis_client, name: str, value: str, *, sync_client: bool = False):
+    """SET ``name`` only while this run owns its claim, atomically with the check (``IndexLeaseLost`` otherwise)."""
+    return await fenced_eval(
+        redis_client, "return redis.call('set', K[1], A[1])", [name], [value], sync_client=sync_client
+    )

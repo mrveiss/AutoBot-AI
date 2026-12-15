@@ -13,8 +13,10 @@ per file in `hand_rolled_git_baseline_16218.py`, which may only shrink. Detector
 
 from __future__ import annotations
 
+import tokenize
 from pathlib import Path
 
+import pytest
 from repo_tests._hand_rolled_git_detect import CANONICAL_HOME, count_git_spawns
 from repo_tests._isolated_git_detect import is_skipped  # the one skip rule (#18972)
 from repo_tests._paths import repo_root
@@ -52,20 +54,34 @@ REACH = declare(
 )
 
 
-def measure(root: Path) -> dict[str, int]:
-    found, read = {}, 0
-    for rel in REACH.examined(root):
+def load_source(path: Path) -> str:
+    """The file's text decoded as Python itself decodes it (PEP 263 coding cookie, BOM), not assumed UTF-8."""
+    with tokenize.open(path) as handle:
+        return handle.read()
+
+
+def scan(root: Path, rels) -> tuple[dict[str, int], int, list[str]]:
+    """``(spawn count per file, files read, one line per file that could not be read or parsed)``."""
+    found, read, unreadable = {}, 0, []
+    for rel in rels:
         if rel == CANONICAL_HOME:
             read += 1
             continue
         try:
-            source = (root / rel).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            count = count_git_spawns(load_source(root / rel), strict=True)
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError) as exc:
+            unreadable.append(f"{rel}: {type(exc).__name__}: {exc}")
             continue
         read += 1
-        count = count_git_spawns(source)
         if count:
             found[rel] = count
+    return found, read, unreadable
+
+
+def measure(root: Path) -> dict[str, int]:
+    """Spawn count per file; a file that cannot be read or parsed fails the sweep by name, never silently."""
+    found, read, unreadable = scan(root, REACH.examined(root))
+    assert not unreadable, "files the git-spawn sweep could not read or parse:\n  " + "\n  ".join(unreadable)
     REACH.completed(read, root)
     return found
 
@@ -124,16 +140,29 @@ _ARGS_KEYWORD = "import subprocess\nsubprocess.run(args=['git', 'status'])\n"
 _RUN_GIT = "from autobot_shared.git_probe import run_git\nrun_git(['fetch'])\n"
 _NOT_GIT = "import subprocess\nsubprocess.run(['terraform', 'init'])\n"
 _MENTION = 'import subprocess\n"""Calls subprocess.run(["git", "x"])."""\nprint("git fetch")\nsubprocess.run(["ls"])\n'
+_CONCAT_GIT = "import subprocess\nsubprocess.run(['git'] + ['fetch'])\n"
+_CONCAT_GIT_TUPLE_CHAIN = "import subprocess\nsubprocess.run(('git',) + ['-C', d] + ['fetch'])\n"
+_CONCAT_NOT_GIT = "import subprocess\nsubprocess.run(['terraform'] + ['git'])\n"
+_CONCAT_TAIL_ONLY = "import subprocess\nsubprocess.run(rest + ['git'])\n"
 _FOREIGN_RUN = "import requests\nrequests.run(['git', 'x'])\nclass S:\n    def run(self, a): ...\nS().run(['git'])\n"
 
 
 def test_detector_flags_each_spawn_shape() -> None:
-    for source in (_SUBPROCESS_RUN, _POPEN, _CHECK_OUTPUT, _FROM_IMPORT, _ASYNC_EXEC, _ARGS_KEYWORD):
+    for source in (
+        _SUBPROCESS_RUN,
+        _POPEN,
+        _CHECK_OUTPUT,
+        _FROM_IMPORT,
+        _ASYNC_EXEC,
+        _ARGS_KEYWORD,
+        _CONCAT_GIT,
+        _CONCAT_GIT_TUPLE_CHAIN,
+    ):
         assert count_git_spawns(source) == 1, source
 
 
 def test_detector_leaves_alone_what_is_not_a_hand_rolled_spawn() -> None:
-    for source in (_RUN_GIT, _NOT_GIT, _MENTION, _FOREIGN_RUN, "def (:\n"):
+    for source in (_RUN_GIT, _NOT_GIT, _MENTION, _FOREIGN_RUN, _CONCAT_NOT_GIT, _CONCAT_TAIL_ONLY, "def (:\n"):
         assert count_git_spawns(source) == 0, source
 
 
@@ -144,6 +173,29 @@ def test_violations_flag_a_new_file_a_rise_and_a_stale_row() -> None:
     assert violations({}, {"a.py": 1})  # migrated: delete the row
     assert not violations({"a.py": 1}, {"a.py": 1})
     assert not violations({}, {})
+
+
+def test_a_latin1_module_with_a_non_ascii_comment_is_read_and_counted(tmp_path) -> None:
+    """Contrast to a UTF-8 read, which rejects it: the coding cookie is honoured and the spawn is counted."""
+    module = tmp_path / "m.py"
+    module.write_bytes(
+        "# coding: latin-1\n# caf\xe9\nimport subprocess\nsubprocess.run(['git', 'fetch'])\n".encode("latin-1")
+    )
+    assert count_git_spawns(load_source(module), strict=True) == 1
+
+
+def test_an_unparsable_source_is_an_error_in_strict_mode_and_zero_otherwise() -> None:
+    with pytest.raises(SyntaxError):
+        count_git_spawns("def (:\n", strict=True)
+    assert count_git_spawns("def (:\n") == 0
+
+
+def test_the_sweep_names_each_file_it_could_not_read(tmp_path) -> None:
+    (tmp_path / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "bad.py").write_text("def (:\n", encoding="utf-8")
+    found, read, unreadable = scan(tmp_path, ["ok.py", "bad.py", "gone.py"])
+    assert (found, read) == ({}, 1)
+    assert [u.split(":")[0] for u in unreadable] == ["bad.py", "gone.py"]
 
 
 def test_skipped_directories_match_repo_relative_parts() -> None:

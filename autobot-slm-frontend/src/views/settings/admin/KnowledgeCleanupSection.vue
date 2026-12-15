@@ -145,6 +145,7 @@ async function fetchCodeGraph(): Promise<void> {
   try {
     codeGraph.value = await api.getUnscopedCodeGraph()
   } catch (err) {
+    codeGraph.value = null
     codeGraphError.value = autobotApiErrorMessage(err, t('dataHygiene.knowledge.codeGraph.loadErrorFallback'))
     logger.error('Error counting unscoped code-graph rows:', err)
   } finally {

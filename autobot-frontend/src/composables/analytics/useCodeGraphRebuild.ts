@@ -27,7 +27,7 @@ export const MAX_POLLS = 900
 /** Consecutive failed polls after which the status is reported lost rather than retried forever. */
 export const POLL_ERROR_LIMIT = 5
 
-export type RebuildPhase = 'idle' | 'running' | 'done' | 'failed'
+export type RebuildPhase = 'idle' | 'running' | 'done' | 'partial' | 'failed'
 
 export interface IndexTaskStatus {
   task_id: string
@@ -42,17 +42,24 @@ export interface UseCodeGraphRebuildOptions {
   withSourceId: (url: string) => string
 }
 
+/** The backend reports `Successfully indexed N code nodes (S skipped, F failed)`; F > 0 is a partial build. */
+const FAILED_FILES = /\((?:\d+ skipped, )?([1-9]\d*) failed\)/
+
 const isTerminal = (s: IndexTaskStatus): boolean => s.status === 'completed' || s.status === 'failed'
 
 export function useCodeGraphRebuild({ withSourceId }: UseCodeGraphRebuildOptions) {
   const phase = ref<RebuildPhase>('idle')
   const errorMessage = ref<string | null>(null)
+  /** The final coverage message of a build that completed with failed files. */
+  const resultMessage = ref('')
 
   const t = (key: string): string => i18n.global.t(key)
 
   function finish(status: IndexTaskStatus): void {
     if (status.status === 'completed') {
-      phase.value = 'done'
+      const partial = FAILED_FILES.test(status.message ?? '')
+      phase.value = partial ? 'partial' : 'done'
+      resultMessage.value = partial ? (status.message ?? '') : ''
       logger.info('Code graph rebuild %s completed', status.task_id)
       return
     }
@@ -61,11 +68,19 @@ export function useCodeGraphRebuild({ withSourceId }: UseCodeGraphRebuildOptions
     logger.error('Code graph rebuild %s failed: %s', status.task_id, errorMessage.value)
   }
 
+  // The status service answers `not_found` (not an error) when its store cannot be read; that is a failed
+  // read, so it throws and counts toward the poller's consecutive-error limit. A later valid task resets it.
+  async function readStatus(taskId: string): Promise<IndexTaskStatus> {
+    const status = (await apiClient.call('get', '/api/knowledge_base/index/code/status/{task_id}', {
+      path: { task_id: taskId },
+    })) as IndexTaskStatus
+    if (status.status === 'not_found') throw new Error(`index task ${taskId} status not found`)
+    return status
+  }
+
   const poller = usePollingJob<IndexTaskStatus>(
     (taskId) =>
-      apiClient.call('get', '/api/knowledge_base/index/code/status/{task_id}', {
-        path: { task_id: taskId },
-      }) as Promise<IndexTaskStatus>,
+      readStatus(taskId),
     {
       intervalMs: POLL_INTERVAL_MS,
       maxAttempts: MAX_POLLS,
@@ -90,6 +105,7 @@ export function useCodeGraphRebuild({ withSourceId }: UseCodeGraphRebuildOptions
     if (phase.value === 'running') return
     const sourceId = sourceIdInUrl(withSourceId('/'))
     errorMessage.value = null
+    resultMessage.value = ''
     if (!sourceId) {
       phase.value = 'failed'
       errorMessage.value = t('analytics.codebase.impact.needsSource')
@@ -110,5 +126,5 @@ export function useCodeGraphRebuild({ withSourceId }: UseCodeGraphRebuildOptions
     }
   }
 
-  return { phase, errorMessage, progressPercent, progressMessage, rebuild }
+  return { phase, errorMessage, resultMessage, progressPercent, progressMessage, rebuild }
 }

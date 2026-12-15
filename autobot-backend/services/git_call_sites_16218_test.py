@@ -5,7 +5,8 @@
 """#16218: the former hand-rolled git call sites run through the canonical ``git_probe`` helpers.
 
 Each test runs the real call against a real repository while the ambient environment carries
-``GIT_CONFIG_*`` that makes git refuse the repository (an unsupported format version). The
+``GIT_CONFIG_*`` that makes git refuse to run (``core.bare=invalidboolean`` is a checked config value, so
+every command exits 128 while it is set). The
 ambient four-variable scrub leaves those in place; the strict scrub ``run_git`` / ``start_git``
 apply removes them, so the call still works.
 """
@@ -43,8 +44,8 @@ def repo(tmp_path, monkeypatch):
     _git(tmp_path, "branch", "-M", "main")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
-    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.repositoryformatversion")
-    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "99")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.bare")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "invalidboolean")
     return tmp_path
 
 
@@ -97,6 +98,8 @@ def test_a_worktree_add_that_times_out_fails_the_allocation_with_its_own_timeout
     seen: list[float] = []
 
     def fake_run_git(argv, *, timeout=None, **kwargs):
+        if argv[1] != "add":  # the recovery's remove/prune is covered by its own test below
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
         seen.append(timeout)
         if existing_branch and len(seen) == 1:
             raise subprocess.CalledProcessError(255, ["git", *argv], stderr="a branch named 'x' already exists")
@@ -108,6 +111,89 @@ def test_a_worktree_add_that_times_out_fails_the_allocation_with_its_own_timeout
     with pytest.raises(subprocess.TimeoutExpired):
         task_workspace._git_add_worktree(repo, repo / ".task-workspaces" / "task-t", "task-t")
     assert seen == [task_workspace._WORKTREE_GIT_TIMEOUT_SECONDS] * (2 if existing_branch else 1)
+
+
+@pytest.mark.parametrize("existing_branch", [False, True])
+def test_an_add_timeout_discards_only_the_failed_allocations_own_path_so_a_retry_recovers(
+    repo, monkeypatch, existing_branch
+):
+    """A timed-out add leaves a registered path with no metadata; remove that exact path, prune, touch nothing else."""
+    workspace = repo / ".task-workspaces" / "task-t"
+    calls: list[list[str]] = []
+    # Without an existing branch the first add times out; with one, the first add reports it and the second times out.
+    timing_out_add = 2 if existing_branch else 1
+
+    def fake_run_git(argv, *, timeout=None, **kwargs):
+        calls.append(list(argv))
+        if argv[1] != "add":
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        if sum(c[1] == "add" for c in calls) < timing_out_add:
+            raise subprocess.CalledProcessError(255, ["git", *argv], stderr="a branch named 'x' already exists")
+        raise subprocess.TimeoutExpired(["git", *argv], timeout)
+
+    monkeypatch.setattr(task_workspace, "run_git", fake_run_git)
+    monkeypatch.setattr(task_workspace, "_fetched_base_ref", lambda root: None)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        task_workspace._git_add_worktree(repo, workspace, "task-t")
+
+    assert calls[-2:] == [["worktree", "remove", "--force", str(workspace)], ["worktree", "prune"]]
+    assert not any(c[0] == "branch" for c in calls)
+
+
+def test_a_real_allocation_whose_add_timed_out_is_recreated_by_the_retry(repo, monkeypatch):
+    """Contrast with the fakes: a registered, metadata-less worktree is removed so the real retry succeeds."""
+    workspace = repo / ".task-workspaces" / "task-t23"
+    _git(repo, "worktree", "add", "-b", "task-t23", str(workspace))
+    real_run_git = task_workspace.run_git
+    state: list[int] = []
+
+    def timing_out_once(argv, **kwargs):
+        if argv[1] == "add" and not state:
+            state.append(1)
+            raise subprocess.TimeoutExpired(["git", *argv], 0.1)
+        return real_run_git(argv, **kwargs)
+
+    monkeypatch.setattr(task_workspace, "_fetched_base_ref", lambda root: None)
+    monkeypatch.setattr(task_workspace, "run_git", timing_out_once)
+    with pytest.raises(subprocess.TimeoutExpired):
+        task_workspace._git_add_worktree(repo, workspace, "task-t23")
+    assert not workspace.exists()
+
+    task_workspace._git_add_worktree(repo, workspace, "task-t23")
+    assert (workspace / "f.txt").exists()
+
+
+def test_a_branch_delete_timeout_after_a_successful_removal_does_not_fail_the_release(repo, monkeypatch):
+    """The worktree is already gone: the branch step is best-effort and runs under the workspace timeout."""
+    workspace = repo / ".task-workspaces" / "task-t22"
+    workspace.mkdir(parents=True)
+    seen: dict[str, float] = {}
+
+    def fake_run_git(argv, *, timeout=None, **kwargs):
+        seen[argv[0]] = timeout
+        if argv[0] == "branch":
+            raise subprocess.TimeoutExpired(["git", *argv], timeout)
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(task_workspace, "run_git", fake_run_git)
+
+    release_workspace("t22", repo_root=repo, keep_on_failure=False)
+
+    assert seen["branch"] == task_workspace._WORKTREE_GIT_TIMEOUT_SECONDS
+
+
+def test_a_removal_timeout_still_fails_the_release(repo, monkeypatch):
+    """Contrast: when the worktree removal itself fails, the error still propagates."""
+    (repo / ".task-workspaces" / "task-t22b").mkdir(parents=True)
+
+    def fake_run_git(argv, *, timeout=None, **kwargs):
+        raise subprocess.TimeoutExpired(["git", *argv], timeout)
+
+    monkeypatch.setattr(task_workspace, "run_git", fake_run_git)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        release_workspace("t22b", repo_root=repo, keep_on_failure=False)
 
 
 def test_the_miners_run_git_hands_git_exactly_its_git_env_rule(monkeypatch, tmp_path):

@@ -2,7 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The one place a code-graph record is tied to its registry source (#21010)."""
+"""The one place a code-graph record is tied to its registry source (#21010).
+
+Also: a build is tied to its source's claim, so a lost claim ends it as superseded (#22435)."""
+
+import asyncio
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -51,3 +56,65 @@ def test_graph_records_are_recognised_by_type_or_by_the_pre_record_type_node_fie
     assert is_graph_record({"node_kind": "function"})
     assert not is_graph_record({"record_type": "something_else"})
     assert not is_graph_record(None)
+
+
+async def _run_with_indexer_raising(exc: BaseException):
+    """``run_code_index`` with an indexer that raises *exc*; returns (result-or-raised, fail_task mock)."""
+    from unittest.mock import AsyncMock, patch
+
+    from api.knowledge_code_indexing import run_code_index
+
+    indexer = MagicMock()
+    indexer.index_directory = AsyncMock(side_effect=exc)
+    fail = AsyncMock()
+    with (
+        patch("api.knowledge_code_indexing._init_indexer", AsyncMock(return_value=indexer)),
+        patch("services.knowledge.task_status_manager.TaskStatusManager.fail_task", fail),
+    ):
+        try:
+            return await run_code_index("t1", "src-a", "/x", False), fail
+        except BaseException as raised:  # noqa: BLE001 -- the test inspects what escaped
+            return raised, fail
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_build_records_a_terminal_status_and_still_propagates_the_cancel() -> None:
+    """#22435: the keepalive cancels a build that lost its claim; the status row must not stay "running"."""
+    outcome, fail = await _run_with_indexer_raising(asyncio.CancelledError())
+    assert isinstance(outcome, asyncio.CancelledError)
+    fail.assert_awaited_once()
+    assert fail.await_args.kwargs["task_id"] == "t1"
+
+
+@pytest.mark.asyncio
+async def test_a_build_that_lost_its_claim_is_failed_as_superseded_not_raised() -> None:
+    from services.knowledge.code_graph_records import WriteFenced
+
+    outcome, fail = await _run_with_indexer_raising(WriteFenced("claim lost"))
+    assert outcome is False
+    assert "Superseded" in fail.await_args.kwargs["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_a_status_store_failure_does_not_mask_the_cancellation() -> None:
+    from unittest.mock import AsyncMock, patch
+
+    with patch("services.knowledge.task_status_manager.TaskStatusManager.fail_task", AsyncMock(side_effect=OSError)):
+        from api.knowledge_code_indexing import _fail_quietly
+
+        await _fail_quietly("t1", "cancelled")  # returns: the caller then re-raises its CancelledError
+
+
+@pytest.mark.asyncio
+async def test_the_graph_lease_raises_only_when_another_task_holds_the_claim() -> None:
+    from unittest.mock import AsyncMock, patch
+
+    from api.knowledge_code_indexing import graph_lease
+    from services.knowledge.code_graph_records import WriteFenced
+
+    lease = graph_lease("src-a", "t1")
+    with patch("api.codebase_analytics.index_dedup.holds_run", AsyncMock(return_value=True)):
+        await lease()
+    with patch("api.codebase_analytics.index_dedup.holds_run", AsyncMock(return_value=False)):
+        with pytest.raises(WriteFenced):
+            await lease()
