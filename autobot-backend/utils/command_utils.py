@@ -540,6 +540,7 @@ async def execute_shell_command_streaming(
             logger.debug("[%s] %s", chunk.chunk_type, chunk.content)
     """
     process = None
+    finished = False  # streaming ended; returncode cannot say so, a backgrounded child outlives its shell
     try:
         process = await asyncio.create_subprocess_shell(
             command,
@@ -558,12 +559,13 @@ async def execute_shell_command_streaming(
 
         await process.wait()
         await completion_task
+        finished = True
         yield _create_final_chunk(process.returncode, on_output)
 
     except (asyncio.CancelledError, GeneratorExit):  # a cancel, or a consumer that stopped reading early
-        # The command must not outlive the task that was waiting on it. returncode is set only once streaming
-        # ended, so a consumer stopping after the final chunk leaves the group as a normal completion would.
-        if process is not None and process.returncode is None:
+        # The command must not outlive the task that was waiting on it; a consumer stopping after the final
+        # chunk leaves the group as a normal completion would.
+        if process is not None and not finished:
             # Shielded: a second cancel raises here instead of the bare raise below, and the bounded reap still ends.
             await asyncio.shield(kill_and_reap(process, bounded=True, process_group=True))
         raise

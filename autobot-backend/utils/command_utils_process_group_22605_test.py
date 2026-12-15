@@ -54,7 +54,25 @@ async def test_the_shell_leads_its_own_group_and_the_group_is_stopped(started, s
 
 
 @pytest.mark.asyncio
-async def test_a_command_that_already_exited_is_not_signalled(started) -> None:
+async def test_a_shell_that_exited_while_its_child_still_streams_is_stopped_with_its_group(started) -> None:
+    """asyncio sets returncode when the shell exits, while a backgrounded child still holds the pipes."""
     started.process.returncode = 0
     await _first_chunk_then("close")
+    started.reap.assert_awaited_once_with(started.process, bounded=True, process_group=True)
+
+
+@pytest.mark.asyncio
+async def test_a_consumer_that_stops_after_the_final_chunk_signals_nothing(monkeypatch, started) -> None:
+    async def _one_chunk(queue, done):
+        yield command_utils.CmdOutputChunk(content="tick", chunk_type="stdout")
+
+    monkeypatch.setattr(command_utils, "_yield_chunks_from_queue", _one_chunk)
+    started.process.wait = AsyncMock(return_value=0)
+    started.process.returncode = 0
+    monkeypatch.setattr(command_utils, "_setup_stream_tasks", AsyncMock(return_value=asyncio.sleep(0)))
+    stream = command_utils.execute_shell_command_streaming("echo tick")
+    chunks = [await stream.__anext__(), await stream.__anext__()]  # the output, then the final chunk
+    await stream.aclose()
+
+    assert chunks[-1].is_final
     started.reap.assert_not_awaited()
