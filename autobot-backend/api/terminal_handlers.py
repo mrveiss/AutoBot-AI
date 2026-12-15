@@ -591,7 +591,7 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
 
     def _extract_command_from_buffer(self, text: str) -> str:
         """Extract complete command from buffer and text. Issue #620."""
-        command = (self._command_buffer + text).split("\r")[0].split("\n")[0].strip()
+        command = self.first_submitted_line(self._command_buffer + text)
         self._command_buffer = ""  # Reset buffer
         return command
 

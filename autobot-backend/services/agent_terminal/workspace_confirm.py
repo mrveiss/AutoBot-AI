@@ -14,7 +14,6 @@ from typing import Any, Optional
 from llc.services.workspace_lease import WorkspaceHolderReleased
 
 from .session_workspace import (
-    GENERIC_REFUSAL,
     _confirm_known,
     _generations,
     _owner_lock,
@@ -23,12 +22,6 @@ from .session_workspace import (
     owner_key,
     require_chat_owner,
 )
-from .workspace_fence import FENCED_REFUSAL
-
-
-def refusal_text(exc: Exception) -> str:
-    """What a client is told when a command was refused: one of two fixed texts, never the exception's (#17601)."""
-    return f"command not run: {FENCED_REFUSAL if str(exc) == FENCED_REFUSAL else GENERIC_REFUSAL}"
 
 
 async def confirm_hold(

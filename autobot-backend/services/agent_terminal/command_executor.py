@@ -43,12 +43,13 @@ from .pty_registration import register_pty_with_terminal_manager
 from .session_workspace import (
     WorkspaceUnavailable,
     owner_key,
+    refusal_text,
     release_workspace_hold,
     session_workspace_dir,
     shell_in_workspace,
 )
 from .utils import is_interactive_command
-from .workspace_confirm import confirm_hold, refusal_text
+from .workspace_confirm import confirm_hold
 
 logger = get_logger(__name__)
 

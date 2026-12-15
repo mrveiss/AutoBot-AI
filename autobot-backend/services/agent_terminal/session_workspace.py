@@ -45,7 +45,7 @@ from user_management.platform_admin import is_platform_admin
 
 from .conversation_owner import ConversationNotOwnedError, verified_conversation_owner
 from .models import REFUSAL_KEY, WORKSPACE_KEY
-from .workspace_fence import FENCED_REFUSAL, bind_shell, forget_holder_commands, stop_holder_commands
+from .workspace_fence import CHAT_NOT_YOURS, FENCED_REFUSAL, bind_shell, forget_holder_commands, stop_holder_commands
 
 logger = get_logger(__name__)
 
@@ -116,6 +116,15 @@ def _owner_lock(owner: str) -> asyncio.Lock:
     if lock is None:
         lock = _owner_locks[owner] = asyncio.Lock()
     return lock
+
+
+#: The refusals a client is told verbatim: fixed texts that name no deployment detail (#17601).
+_CLIENT_REFUSALS = frozenset({FENCED_REFUSAL, CHAT_NOT_YOURS})
+
+
+def refusal_text(exc: Exception) -> str:
+    """What a client is told when a command was refused: a known fixed reason, else the generic text, never *exc*'s."""
+    return f"command not run: {exc if str(exc) in _CLIENT_REFUSALS else GENERIC_REFUSAL}"
 
 
 def _unavailable(detail: str, quiet: bool = False) -> WorkspaceUnavailable:
@@ -196,13 +205,13 @@ async def _chat_company(chat_history_manager: Any, conversation_id: Optional[str
 async def require_chat_owner(chat_history_manager: Any, conversation_id: Optional[str], caller: Optional[str]) -> None:
     """Refuse unless *caller* (the authenticated principal, never a client field) owns the chat (#22605, #17422)."""
     if not conversation_id or not caller:
-        raise WorkspaceUnavailable("the chat could not be verified as yours")
+        raise WorkspaceUnavailable(CHAT_NOT_YOURS)
     try:
         owner = await verified_conversation_owner(chat_history_manager, conversation_id)
     except ConversationNotOwnedError:
-        raise WorkspaceUnavailable("the chat could not be verified as yours") from None
+        raise WorkspaceUnavailable(CHAT_NOT_YOURS) from None
     if owner != caller:
-        raise WorkspaceUnavailable("the chat could not be verified as yours")
+        raise WorkspaceUnavailable(CHAT_NOT_YOURS)
 
 
 async def _take_lease(
@@ -585,7 +594,7 @@ async def stamp_workspace(
             chat_history_manager, conversation_id, caller, principal_id, org_id, holder
         )
     except WorkspaceUnavailable as exc:
-        metadata[REFUSAL_KEY] = f"command not run: {exc}"
+        metadata[REFUSAL_KEY] = refusal_text(exc)
         logger.warning("Agent command workspace refused: %s", exc)
         return None
     return metadata[WORKSPACE_KEY]

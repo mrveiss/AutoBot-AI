@@ -5,6 +5,7 @@
 """The user terminal's workspace lease: taken at start, renewed while it is used, released at cleanup (#23105)."""
 
 import asyncio
+import re
 import time
 import uuid
 
@@ -16,19 +17,19 @@ from services.agent_terminal.session_workspace import (
     HEARTBEAT_INTERVAL_S,
     WorkspaceUnavailable,
     owner_key,
+    refusal_text,
     release_workspace_hold,
     require_chat_owner,
     session_workspace_dir,
 )
-from services.agent_terminal.workspace_confirm import refusal_text
-from services.agent_terminal.workspace_fence import FENCED_REFUSAL, bind_shell
+from services.agent_terminal.workspace_fence import CHAT_NOT_YOURS, FENCED_REFUSAL, bind_shell
 from services.simple_pty import simple_pty_manager
 from utils.chat_utils import get_chat_history_manager
 
 logger = get_logger(__name__)
 
-#: The one 403 detail a client sees when its terminal's chat cannot be verified as its own (#23105, #17601).
-CHAT_NOT_YOURS = "the chat could not be verified as yours"
+#: The terminal has no shell to write to; a fixed text (#17601).
+NO_SHELL_REFUSAL = "command not run: the terminal has no shell"
 
 #: Messages that use the shell, so renew its workspace lease; renewal runs at most once per interval.
 WORKSPACE_USING_MESSAGES = frozenset({"input", "terminal_stdin"})
@@ -87,6 +88,11 @@ class TerminalWorkspaceMixin:
     _workspace_holder: str | None = None
     _refusal: str = GENERIC_REFUSAL
 
+    @staticmethod
+    def first_submitted_line(text: str) -> str:
+        """The text up to the first character that makes the shell accept a line (Enter or Ctrl+O), stripped."""
+        return re.split("[" + "".join(LINE_SUBMITTING_CHARS) + "]", text)[0].strip()
+
     @property
     def workspace_holder(self) -> str:
         """This connection's own holder id: two connections of one session (on other workers) must not share a hold."""
@@ -114,7 +120,7 @@ class TerminalWorkspaceMixin:
         """
         if not self.pty_process:  # no shell, so no use of the workspace to keep alive
             self._refusal = GENERIC_REFUSAL
-            await self.send_message({"type": "error", "content": "command not run: the terminal has no shell"})
+            await self.send_message({"type": "error", "content": NO_SHELL_REFUSAL})
             return False
         if not submits_line and time.monotonic() - self._last_renewal < HEARTBEAT_INTERVAL_S:
             return True
@@ -126,7 +132,7 @@ class TerminalWorkspaceMixin:
             return False
         if not self._rejoin_shell():
             self._refusal = GENERIC_REFUSAL
-            await self.send_message({"type": "error", "content": "command not run: the terminal has no shell"})
+            await self.send_message({"type": "error", "content": NO_SHELL_REFUSAL})
             return False
         self._last_renewal = time.monotonic()
         return True

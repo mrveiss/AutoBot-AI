@@ -25,6 +25,9 @@ logger = get_logger(__name__)
 #: Fixed text: never the exception's (#17601).
 FENCED_REFUSAL = "the session workspace was reassigned; retry to rejoin it"
 
+#: What a client is told when the chat is not the caller's own. Fixed text (#17601).
+CHAT_NOT_YOURS = "the chat could not be verified as yours"
+
 #: holder -> the ``(manager, pty session id, pty instance)`` shells started for it on THIS worker. The id is reused by
 #: the agent sessions of one conversation, so the instance says whose shell it was.
 _shells: dict[str, set[tuple[Any, str, Any]]] = {}

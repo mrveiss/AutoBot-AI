@@ -8,9 +8,10 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 
 from api.schemas_terminal import SecurityLevel
-from api.terminal_handlers import TerminalWebSocket
+from api.terminal_handlers import TerminalManager, TerminalWebSocket
 from llc.services.workspace_lease import WorkspaceFenced
 from services.agent_terminal import workspace_fence
 from services.agent_terminal.workspace_fence import stop_holder_commands
@@ -104,3 +105,38 @@ def test_a_fence_still_closes_the_shell_instance_it_started():
     stop_holder_commands("holder")
 
     manager.close_session.assert_called_once_with("conv-1")
+
+
+@pytest.mark.asyncio
+async def test_rest_input_that_submits_a_line_is_refused_when_the_lease_was_revoked(leasing, pty_manager):
+    terminal = _terminal()
+    await terminal._init_pty_process()
+    manager = TerminalManager()
+    manager.active_connections["t-1"] = terminal
+    _fence_from_now_on(leasing)
+
+    with pytest.raises(HTTPException) as refused:
+        await terminal.send_gated_input("rm -rf x\n")
+
+    assert refused.value.status_code == 409
+    terminal.pty_process.write_input.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_write_makes_the_last_gate_false_and_the_line_is_logged_refused(leasing, pty_manager):
+    terminal = _terminal()
+    await terminal._init_pty_process()
+    terminal.pty_process.write_input.return_value = False
+    terminal._chat = MagicMock(save_command_to_chat=AsyncMock())
+    terminal._should_block_command = AsyncMock(return_value=False)
+    terminal._log_command_to_terminal_logger = AsyncMock()
+
+    assert await terminal.send_confirmed_line("ls\r") is False
+    assert await terminal._handle_complete_command("ls", "ls\r") is True
+
+    assert terminal._log_command_to_terminal_logger.await_args_list[-1].args == ("ls", "refused")
+
+
+def test_ctrl_o_ends_the_buffered_command_like_enter_does():
+    assert TerminalWebSocket.first_submitted_line("ls -l\x0f") == "ls -l"
+    assert TerminalWebSocket.first_submitted_line(" ls\r\nx") == "ls"

@@ -28,7 +28,12 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from security.command_patterns import check_dangerous_patterns, is_safe_command
 from services import pty_command
-from services.agent_terminal.session_workspace import WorkspaceUnavailable, conversation_workspace, shell_in_workspace
+from services.agent_terminal.session_workspace import (
+    WorkspaceUnavailable,
+    conversation_workspace,
+    refusal_text,
+    shell_in_workspace,
+)
 from services.agent_terminal.workspace_fence import tracked_run
 from utils.command_utils import execute_shell_command_streaming
 
@@ -574,7 +579,7 @@ class StepExecutorAgent:
                 self.chat_history_manager, self.session_id, self.caller, self.workspace_holder
             )
         except WorkspaceUnavailable as exc:
-            yield StepChunk(task_id, 0, "error", f"command not run: {exc}", is_final=True)
+            yield StepChunk(task_id, 0, "error", refusal_text(exc), is_final=True)
             return
         pty = self._live_pty(workspace_dir)
         if pty is not None:
