@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from api import infrastructure as infra
 from api import vnc_proxy
+from autobot_shared.vnc_relay import websockify_url
 
 
 def test_upstream_endpoints_use_the_configured_scheme():
@@ -29,7 +30,7 @@ def test_the_upstream_scheme_defaults_to_the_ssl_only_https(monkeypatch):
     [("https://h:6080", "wss://h:6080/websockify"), ("http://h:6080", "ws://h:6080/websockify")],
 )
 def test_websocket_scheme_follows_the_endpoint_scheme(endpoint, ws):
-    assert vnc_proxy._websockify_url(endpoint) == ws
+    assert websockify_url(endpoint) == ws
 
 
 def test_timeouts_are_env_backed_constants():

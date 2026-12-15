@@ -73,7 +73,6 @@ async def resolve_command_line(
         requested_by=session.agent_id,
         surface="agent_terminal",
         role_requires_approval=approval_handler.needs_approval(session.agent_role, risk),
-        hold_in_approvals=False,
     )
 
 

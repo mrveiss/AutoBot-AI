@@ -334,7 +334,6 @@ _CARRIED_AS_CONTENT = frozenset(
         r"nc\s+-e",
         r"netcat\s+-e",
         r"/etc/passwd",
-        r"/etc/shadow",
         r"/etc/sudoers",
         r"~/.ssh/",
         r"--no-preserve-root",

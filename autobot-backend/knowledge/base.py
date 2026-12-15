@@ -35,7 +35,7 @@ from knowledge.backends import BaseCollection, get_async_default_client, get_def
 from knowledge.embedding_space_binding import initial_collection
 from knowledge.fact_stream import FACT_KEY_PATTERN, fact_keys_only, is_fact_key
 from knowledge.index_scope import configured_kb_index_name
-from services.provider_key_vault import resolve_provider_key
+from knowledge.rotating_llama_models import new_anthropic_llm, new_openai_embedding, new_openai_llm
 from utils.knowledge_base_timeouts import kb_timeouts
 
 logger = get_logger(__name__)
@@ -214,21 +214,9 @@ class KnowledgeBaseCore:
                 base_url=endpoint,
             )
         elif provider == "openai":
-            from llama_index.llms.openai import OpenAI as LlamaIndexOpenAI
-
-            Settings.llm = LlamaIndexOpenAI(
-                model=model,
-                api_key=resolve_provider_key("OPENAI_API_KEY", ssot_config.llm.openai_api_key),
-                timeout=timeout,
-            )
+            Settings.llm = new_openai_llm(model, timeout)
         elif provider == "anthropic":
-            from llama_index.llms.anthropic import Anthropic as LlamaIndexAnthropic
-
-            Settings.llm = LlamaIndexAnthropic(
-                model=model,
-                api_key=resolve_provider_key("ANTHROPIC_API_KEY", ssot_config.llm.anthropic_api_key),
-                timeout=timeout,
-            )
+            Settings.llm = new_anthropic_llm(model, timeout)
         else:
             raise ValueError(f"Unsupported LlamaIndex LLM provider: {provider}")
 
@@ -256,12 +244,7 @@ class KnowledgeBaseCore:
             )
             return 768  # nomic-embed-text dimensions
         elif provider == "openai":
-            from llama_index.embeddings.openai import OpenAIEmbedding
-
-            Settings.embed_model = OpenAIEmbedding(
-                model=model_name,
-                api_key=resolve_provider_key("OPENAI_API_KEY", ssot_config.llm.openai_api_key),
-            )
+            Settings.embed_model = new_openai_embedding(model_name)
             # OpenAI text-embedding-3-small: 1536, text-embedding-3-large: 3072
             return 1536
         else:
