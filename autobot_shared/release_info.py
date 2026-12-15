@@ -108,7 +108,8 @@ def _version_order(version: str) -> tuple:
     numbers, then the text."""
     core, _, pre = version.partition("-")
     nums = tuple(int(part) for part in core.split("."))
-    label = re.split(r"[^a-z]", pre.lower(), maxsplit=1)[0]  # the leading letters: "rc" of "rc.1"
+    leading = re.match(r"[a-z]+", pre.lower())  # the leading letters: "rc" of "rc.1"
+    label = leading.group() if leading else ""
     rank = _PRE_RANK.get(label, len(_PRE_RANK))
     return nums, not pre, rank, tuple(int(part) for part in re.findall(r"\d+", pre)), version
 
