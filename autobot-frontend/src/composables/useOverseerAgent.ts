@@ -366,8 +366,7 @@ export function useOverseerAgent(options: UseOverseerAgentOptions) {
    */
   const submitQuery = (query: string, context?: Record<string, unknown>): boolean => {
     if (!isConnected.value) {
-      error.value = 'Not connected to overseer'
-      onError?.('Not connected to overseer')
+      error.value = 'Not connected to overseer' // no onError toast: the caller sends another way, so nothing failed
       return false
     }
 
