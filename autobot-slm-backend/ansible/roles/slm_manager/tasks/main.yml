@@ -495,6 +495,12 @@
       {{ autobot_secrets_root_key
          if (autobot_secrets_root_key | default('') | trim | length > 0)
          else lookup('pipe', 'openssl rand -base64 32') | replace('+', '-') | replace('/', '_') }}
+    # #23110: the Company OS secrets master key, same generator and same keep-an-existing-value rule as the
+    # root key above (llc_secret_master_key.yml back-fills hosts whose file already exists).
+    llc_secret_master_key: >-
+      {{ llc_secret_master_key
+         if (llc_secret_master_key | default('') | trim | length > 0)
+         else lookup('pipe', 'openssl rand -base64 32') | replace('+', '-') | replace('/', '_') }}
     # #19864: chat-history and device-token encryption, on for new installs only. No back-fill
     # below: losing this key makes everything written after it unreadable, so an existing
     # install opts in rather than having an update switch it on (owner decision).
@@ -676,6 +682,11 @@
 # (update-all-nodes.yml Play 1, which never runs this role) runs the same ones.
 - name: "SLM | Back-fill AUTOBOT_SECRETS_ROOT_KEY into the secrets file (#14758, #19051)"
   ansible.builtin.include_tasks: secrets_root_key.yml
+  tags: ['slm', 'secrets']
+
+# #23110: the same add-only back-fill for the Company OS secrets master key.
+- name: "SLM | Back-fill LLC_SECRET_MASTER_KEY into the secrets file (#23110)"
+  ansible.builtin.include_tasks: llc_secret_master_key.yml
   tags: ['slm', 'secrets']
 
 # #16299: deliberately NO back-fill for AUTOBOT_BACKEND_SECRET_KEY or

@@ -118,7 +118,10 @@ _RECORDED_DEFS: dict[tuple[str, str], str] = {
     ("api/user_management/dependencies.py", "_is_platform_admin_claim"): _PLATFORM_CLAIM,
     ("api/user_management/dependencies.py", "require_platform_admin_claim"): _PLATFORM_CLAIM,
     ("api/user_management/dependencies.py", "require_platform_admin"): _PLATFORM_CLAIM,
-    ("chat_workflow/tiered_context_sources.py", "_is_platform_admin"): _PLATFORM_CLAIM,
+    (
+        "user_management/platform_admin.py",
+        "is_platform_admin",
+    ): "the one live read of users.is_platform_admin (flag, not role); session=None opens its own",
     ("knowledge/root_read.py", "is_superadmin_role"): _SUPERADMIN,
     ("knowledge/root_read.py", "is_superadmin_user"): _SUPERADMIN,
     ("api/chat_presets.py", "_is_org_admin"): _ORG_ROLE,
