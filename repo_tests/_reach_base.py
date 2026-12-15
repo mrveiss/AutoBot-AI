@@ -25,9 +25,10 @@ The base tree is one directory per base commit in a private per-user cache under
 dir, shared by every xdist worker and concurrent run: built once under a file lock from
 ``git archive`` into a temp dir and renamed into place, so it is never half-built and never a
 registered ``git worktree`` (#20875). SIGTERM removes this process's partial builds; trees for other
-commits are pruned after a TTL. A guard #19676 keeps on a fixed floor by design, or whose computed floor
-would be zero or less, keeps an explicit ``floor=``; it is listed with its own reason in :data:`PINNED_BY_DESIGN`, which
-``reach_base_floor_19676_test`` holds to pinned declarations.
+commits are pruned after a TTL. A guard #19676 keeps on a fixed floor by design, whose computed floor
+would be zero or less, or that the owner pinned mid-window (#23154) keeps an explicit ``floor=``; it is
+listed with its own reason in :data:`PINNED_BY_DESIGN`, which ``reach_base_floor_19676_test`` holds to
+pinned declarations.
 """
 
 from __future__ import annotations
@@ -72,13 +73,15 @@ _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 
 #: Declarations that keep a literal ``floor=`` for good (#19676); the repin script never unpins them. Every
 #: other declaration is measured at the base; a guard new in its PR pins until the next repin workflow run
-#: unpins it. Two sources, each entry says which:
+#: unpins it. Three sources, each entry says which:
 #:
 #: * "named in #19676": the issue's comment 6624200387 lists fixed-floor guards kept on purpose because
 #:   "growth >= population, so a computed floor would be zero or less". Of its 11, the 8 below meet that
 #:   premise at base 47c98a335e (``git ls-tree`` plus the guard's own matcher, 2026-11-30); each entry states
 #:   its population (N) and growth (G). The other 3 did not (N-G positive) and compute their floor.
 #: * browser-worker is the one entry here for the arithmetic itself: its computed floor is below zero.
+#: * "owner 2026-12-14": six guards the owner chose to pin rather than compute (#23154, #22110), each at
+#:   max(its pin, mid-window) so none is lowered; each entry states the population measured that day.
 PINNED_BY_DESIGN: dict[str, str] = {
     "chromadb-compose-services": (
         "named in #19676 (comment 6624200387); N=2 G=2: the computed floor is 0, as the issue states"
@@ -107,6 +110,24 @@ PINNED_BY_DESIGN: dict[str, str] = {
     ),
     "browser-worker-one-manifest-21852": (
         "not named in #19676; pinned because its computed floor is below zero: N=5 G=10, 5 - 10 = -5"
+    ),
+    "ci-pool-setup-action-builtin-cache": (
+        "owner 2026-12-14: pinned, not computed, never lowered (#23154, #22110); 15 measured 2026-12-14"
+    ),
+    "ci-sidepiece-every-job-workflows": (
+        "owner 2026-12-14: pinned, not computed, never lowered (#23154, #22110); 83 measured 2026-12-14"
+    ),
+    "ci-sparse-checkout-cone-mode": (
+        "owner 2026-12-14: pinned, not computed, never lowered (#23154, #22110); 99 measured 2026-12-14"
+    ),
+    "ci-trusted-sidepiece-all-workflows": (
+        "owner 2026-12-14: pinned, not computed, never lowered (#23154, #22110); 82 measured 2026-12-14"
+    ),
+    "double-load-static-sources": (
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 3978 measured 2026-12-14"
+    ),
+    "import-cycle-edges": (
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 29593 measured 2026-12-14"
     ),
 }
 

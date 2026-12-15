@@ -16,6 +16,7 @@ from autobot_shared.user_management.schemas.user import _checked_username
 from services.ssh_utils import SshHost, SshPassword, SshUser
 
 from .database import BackupServiceType, NodeStatus, ScheduleTargetType  # noqa: F401  (re-exported)
+from .schemas_code_sync import CodeSyncRefreshResponse, CodeSyncStatusResponse  # noqa: F401  (re-exported)
 
 # =============================================================================
 # Authentication Schemas
@@ -1598,43 +1599,6 @@ class ThreatSummary(BaseModel):
 # =============================================================================
 # Code Sync Schemas (Issue #741)
 # =============================================================================
-
-
-class CodeSyncStatusResponse(BaseModel):
-    """Code sync status response."""
-
-    latest_version: str | None = None
-    local_version: str | None = None
-    last_fetch: datetime | None = None
-    has_update: bool = False
-    outdated_nodes: int = 0
-    total_nodes: int = 0
-    # #11820: components deployed on this box whose files drift from code_source.
-    # Non-empty: stale even if node code_version matches latest, so never report "up to date".
-    stale_components: list[str] = []
-    stale_scan_unknown: bool = False  # #20250: the scan gave no answer, so stale_components proves nothing
-    # #15323: per-component "stale"/"healthy"/"unknown" — does the RUNNING
-    # service's loaded code match what stale_components already knows is on
-    # disk? Distinct question: a component can have zero file drift and still
-    # be stale here if a post-sync failure rewrote its tree without a restart
-    # landing. "unknown" (never "healthy") when either side is undeterminable.
-    process_divergence: dict[str, str] = {}
-    # #12776: post-hoc verdict on the last self-update run. The self-update path
-    # restarts this backend mid-run by design, so the process that launched the
-    # playbook is gone before it finishes — completion can only be judged from
-    # the log afterwards. Without this, a run that died after Play 1 still
-    # reported a successful update (#12596, invisible across two fix attempts).
-    self_update_incomplete: bool = False
-    self_update_detail: str | None = None
-
-
-class CodeSyncRefreshResponse(BaseModel):
-    """Response after manual refresh."""
-
-    success: bool
-    message: str
-    latest_version: str | None = None
-    has_update: bool = False
 
 
 class DriftedFile(BaseModel):
