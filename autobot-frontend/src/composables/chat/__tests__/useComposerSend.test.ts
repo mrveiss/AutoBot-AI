@@ -17,11 +17,21 @@ const m = vi.hoisted(() => ({
   sendMessage: vi.fn(),
   unlockAudio: vi.fn(),
   reasoning: { value: 'auto' } as { value: string },
-  store: { currentSessionId: 'sess-1' as string | null },
+  createNewSession: vi.fn(),
+  store: {
+    currentSessionId: 'sess-1' as string | null,
+    unlisted: '', // an open-chat id the list lacks (#23167: a company chat restored on /chat)
+    get currentSession() {
+      const id = this.currentSessionId
+      return id && id !== this.unlisted ? { id } : undefined
+    },
+  },
 }))
 
 vi.mock('@/stores/useChatStore', () => ({ useChatStore: () => Object.assign(m.store, { addMessage: m.addMessage, deleteMessage: m.deleteMessage }) }))
-vi.mock('@/models/controllers', () => ({ useChatController: () => ({ sendMessage: m.sendMessage }) }))
+vi.mock('@/models/controllers', () => ({
+  useChatController: () => ({ sendMessage: m.sendMessage, createNewSession: m.createNewSession }),
+}))
 vi.mock('@/composables/usePreferences', () => ({ usePreferences: () => ({ reasoningEffort: m.reasoning }) }))
 vi.mock('@/composables/useVoiceOutput', () => ({ useVoiceOutput: () => ({ unlockAudio: m.unlockAudio }) }))
 vi.mock('@/utils/conversationFileUpload', () => ({
@@ -82,6 +92,8 @@ beforeEach(() => {
   m.sendMessage.mockResolvedValue('id')
   m.reasoning.value = 'auto'
   m.store.currentSessionId = 'sess-1'
+  m.store.unlisted = ''
+  m.createNewSession.mockImplementation(async () => (m.store.currentSessionId = 'sess-new'))
   resetChatKnowledgeState()
 })
 
@@ -213,5 +225,15 @@ describe('sendMessage, Overseer route (#690)', () => {
     await h1.api.sendMessage()
     expect(m.addMessage).toHaveBeenCalledWith(expect.objectContaining({ content: 'hello' }), 'sess-1')
     expect(m.deleteMessage).toHaveBeenCalledWith('shown-1', 'sess-1')
+  })
+
+  it('a restored chat the list lacks gets a new chat before the message is shown (#23167)', async () => {
+    m.store.currentSessionId = m.store.unlisted = 'restored-company-chat'
+    const submit = vi.fn().mockResolvedValue(true)
+    const h1 = setup(true, submit)
+    await h1.api.sendMessage()
+    expect(m.createNewSession).toHaveBeenCalledTimes(1)
+    expect(m.addMessage).toHaveBeenCalledWith(expect.objectContaining({ content: 'hello' }), 'sess-new')
+    expect(submit).toHaveBeenCalledWith('hello')
   })
 })

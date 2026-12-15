@@ -71,7 +71,8 @@ export function useComposerSend(deps: ComposerSendDeps) {
     logger.info('[ChatInput] Sending via Overseer Agent:', message.substring(0, LOG_PREVIEW_CHARS))
     // The user's message appears immediately; the overseer answers over the WebSocket.
     // the chat may change during the awaits below: the duplicate is removed from the chat it was added to
-    const shownIn = store.currentSessionId ?? undefined
+    // #23167: a restored id the list lacks (a company chat on /chat) gets a new chat, as the controller send does
+    const shownIn = store.currentSession?.id ?? (await controller.createNewSession())
     const shownId = store.addMessage({ content: message, sender: 'user', status: 'sent', type: 'message' }, shownIn)
     if (await submitOverseerQuery(message)) return
     logger.warn('[ChatInput] Overseer submission failed, falling back to normal flow')
@@ -91,7 +92,7 @@ export function useComposerSend(deps: ComposerSendDeps) {
     deps.resetTextareaHeight()
     isSending.value = true
     const attachmentIds = deps.serverFileIds(files) // #20195: the server ids, never browser File objects
-    if (!store.currentSessionId) expectDraftAdoption() // this send creates the chat the draft choice belongs to
+    if (!store.currentSession) expectDraftAdoption() // this send creates the chat the draft choice belongs to
     try {
       await dispatch(message, sendOptionsFor(attachmentIds), attachmentIds)
     } catch (error) {
