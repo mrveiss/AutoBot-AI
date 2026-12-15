@@ -26,7 +26,7 @@ from chat_workflow import approval_baseline as baseline
 from llc.models.ai_line import LLCAiLine
 from llc.services.ai_lines import record_approved_line, stored_line
 from llc.tests import _e2e_harness as harness
-from models.approval import Approval, ApprovalComment, ApprovalStatus, TaskApprovalLink
+from models.approval import Approval, ApprovalComment, TaskApprovalLink
 from services import ai_line_enforcement as enforcement
 from services.ai_line_enforcement import Outcome, enforce_line, shown_call_fingerprint
 from user_management.models.base import Base
@@ -112,8 +112,7 @@ async def test_one_tool_three_actions_three_lines(factory, world):
     delete = await _act("crm", {"action": "delete"})
 
     assert (read.outcome, send.outcome, delete.outcome) == (Outcome.RUN, Outcome.HOLD, Outcome.REFUSE)
-    assert read.approval_id is None and delete.approval_id is None  # only line 2 files an approval
-    assert send.approval_recorded and send.approval_id
+    assert await _approvals(factory) == []  # no line files a queue row (#23119)
 
 
 async def test_line_one_runs_and_reports(factory, world):
@@ -126,17 +125,15 @@ async def test_line_one_runs_and_reports(factory, world):
     verdict = await _act("write_file", {"path": "a.md"})
     assert verdict.outcome is Outcome.RUN
     assert world["audit"].await_args.args[0] == "ai_line.run"  # "then reports"
-    assert len(await _approvals(factory)) == 1  # the earlier hold only; the run filed nothing
+    assert await _approvals(factory) == []  # a hold is a verdict, never a row; the run filed nothing
 
 
-async def test_line_two_creates_a_pending_approval_and_does_not_run(factory, world):
+async def test_line_two_holds_and_files_no_queue_row_by_default(factory, world):
+    """#23119: nothing resumes a queue row, so ``enforce_line`` with its default arguments files none."""
     await _set(factory, "crm:send", L2)
     verdict = await _act("crm", {"action": "send", "body": "hello"})
-    [approval] = await _approvals(factory)
-    assert verdict.outcome is Outcome.HOLD and str(approval.id) == verdict.approval_id
-    assert approval.status == ApprovalStatus.PENDING.value and approval.company_id == COMPANY
-    assert approval.context["action_key"] == "crm:send" and approval.context["params"]["body"] == "hello"
-    assert "action" not in approval.context  # nothing is dispatched on approval: a person sends it
+    assert verdict.outcome is Outcome.HOLD
+    assert await _approvals(factory) == []
 
 
 async def test_line_three_refuses_even_when_a_person_approved_in_the_interrupt(factory, world):
@@ -168,14 +165,13 @@ async def test_the_tool_level_line_is_the_fallback_for_an_action_with_no_line_of
 # -- unset behaves as line two -------------------------------------------------------------------------
 
 
-async def test_an_unset_mutating_action_behaves_as_line_two_and_files_an_approval(factory, world):
+async def test_an_unset_mutating_action_behaves_as_line_two(factory, world):
     world["relaxed"] = ALL_RELAXED  # no baseline in the way: the default alone decides
     unset = await _act("write_file", {"path": "a.md"})
     await _set(factory, "create_file", L1)
     set_line_one = await _act("create_file", {"path": "b.md"})
     assert unset.outcome is Outcome.HOLD and unset.resolution.source == "default"
     assert set_line_one.outcome is Outcome.RUN  # contrast: the same shape of call once line 1 is set
-    assert len(await _approvals(factory)) == 1
 
 
 async def test_a_read_that_changes_nothing_is_not_managed(factory, world):
@@ -227,13 +223,6 @@ async def test_an_unreadable_line_store_refuses(factory, world):
     assert verdict.outcome is Outcome.REFUSE and verdict.resolution.source == "store_unavailable"
 
 
-async def test_an_approval_that_cannot_be_recorded_still_does_not_run(factory, world):
-    await _set(factory, "crm:send", L2)
-    with patch.object(enforcement, "_file_hold", AsyncMock(side_effect=RuntimeError("db down"))):
-        verdict = await _act("crm", {"action": "send"})
-    assert verdict.outcome is Outcome.HOLD and not verdict.approval_recorded and verdict.approval_id is None
-
-
 async def test_a_line_is_per_company(factory, world):
     await _set(factory, "crm:read", L1)
     await _set(factory, "crm:send", L3, company=OTHER_COMPANY)
@@ -241,24 +230,6 @@ async def test_a_line_is_per_company(factory, world):
     assert (await _act("crm", {"action": "read"}, company=OTHER_COMPANY)).resolution.source == "default"
     assert (await _act("crm", {"action": "send"}, company=OTHER_COMPANY)).outcome is Outcome.REFUSE
     assert (await _act("crm", {"action": "send"})).resolution.source == "default"  # company A never set it
-
-
-async def test_the_same_held_call_files_one_approval(factory, world):
-    await _set(factory, "crm:send", L2)
-    first = await _act("crm", {"action": "send", "to": "a"})
-    again = await _act("crm", {"action": "send", "to": "a"})
-    other = await _act("crm", {"action": "send", "to": "b"})
-    assert first.approval_id == again.approval_id != other.approval_id
-    assert len(await _approvals(factory)) == 2
-
-
-async def test_a_credential_in_the_params_is_not_stored_in_the_approval(factory, world):
-    await _set(factory, "crm:send", L2)
-    secret = "sk-live-abcdef1234567890"  # pragma: allowlist secret
-    await _act("crm", {"action": "send", "api_key": secret, "to": "a"})
-    [approval] = await _approvals(factory)
-    assert secret not in str(approval.context)
-    assert approval.context["params"]["to"] == "a"
 
 
 async def test_a_stored_value_that_is_not_a_line_is_read_as_never(factory, world):
@@ -365,10 +336,7 @@ async def _me(tool, params=None, user=USER, company=None, **kw):
 async def test_a_user_with_no_company_gets_line_two_for_an_unset_mutating_action_and_can_approve_it(factory, world):
     world["relaxed"] = ALL_RELAXED
     verdict = await _me("write_file", {"path": "a.md"})
-    [approval] = await _approvals(factory)
     assert verdict.outcome is Outcome.HOLD and verdict.resolution.source == "default"
-    assert approval.company_id is None and approval.context["scope_kind"] == "user"
-    assert approval.context["scope_id"] == str(USER)
     # Self-approval: a yes bound to exactly this call carries it.
     shown = _shown("write_file", {"path": "a.md"})
     assert (await _me("write_file", {"path": "a.md"}, approved_fingerprints=shown)).outcome is Outcome.RUN

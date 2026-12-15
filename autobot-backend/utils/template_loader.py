@@ -19,12 +19,12 @@ from typing import Any, Dict, List
 import yaml
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import backend_templates_dir
+from autobot_shared.paths import backend_templates_dir, project_root
 
 logger = get_logger(__name__)
 
-# Project root directory (parent of src/)
-_PROJECT_ROOT = Path(__file__).parent.parent.parent
+# Project root directory, from the canonical resolver (#18101)
+_PROJECT_ROOT = project_root()
 
 # Template directories
 TEMPLATES_DIR = backend_templates_dir(fallback_root=_PROJECT_ROOT)  # #18290: autobot-backend/resources/templates

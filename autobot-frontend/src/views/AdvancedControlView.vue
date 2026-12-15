@@ -323,28 +323,16 @@
               <span class="badge" :class="healthStatusBadgeClass">{{ healthStatusLabel }}</span>
             </div>
             <div class="status-card">
-              <span class="status-value">{{ systemHealth.desktop_streaming_available ? t('common.yes') : t('common.no') }}</span>
+              <span class="status-value">{{ healthLabel(systemHealth.desktop_streaming_available) }}</span>
               <span class="status-label">{{ t('advancedControl.monitoring.desktopStreamingAvailable') }}</span>
             </div>
             <div class="status-card">
-              <span class="status-value">{{ systemHealth.novnc_available ? t('common.yes') : t('common.no') }}</span>
+              <span class="status-value">{{ healthLabel(systemHealth.novnc_available) }}</span>
               <span class="status-label">{{ t('advancedControl.monitoring.novncAvailable') }}</span>
             </div>
-            <div class="status-card">
-              <span class="status-value">{{ systemHealth.active_streaming_sessions }}</span>
-              <span class="status-label">{{ t('advancedControl.monitoring.activeStreamingSessions') }}</span>
-            </div>
-            <div class="status-card">
-              <span class="status-value">{{ systemHealth.pending_takeovers }}</span>
-              <span class="status-label">{{ t('advancedControl.monitoring.pendingTakeovers') }}</span>
-            </div>
-            <div class="status-card">
-              <span class="status-value">{{ systemHealth.active_takeovers }}</span>
-              <span class="status-label">{{ t('advancedControl.monitoring.activeTakeovers') }}</span>
-            </div>
-            <div class="status-card">
-              <span class="status-value">{{ systemHealth.paused_tasks }}</span>
-              <span class="status-label">{{ t('advancedControl.monitoring.pausedTasks') }}</span>
+            <div v-for="[field, labelKey] in HEALTH_COUNTS" :key="field" class="status-card">
+              <span class="status-value">{{ healthLabel(systemHealth[field]) }}</span>
+              <span class="status-label">{{ t(labelKey) }}</span>
             </div>
           </div>
         </section>
@@ -633,6 +621,18 @@ const healthStatusLabel = computed(() => {
     ? t('advancedControl.monitoring.statusUnhealthy')
     : t('advancedControl.monitoring.statusHealthy')
 })
+
+// A null health field means the probe failed (unknown), never "No" or an empty value (#22957).
+// Counts are rendered from one table so a new field cannot skip the unknown placeholder.
+const healthLabel = (v: boolean | number | null | undefined): string =>
+  v == null ? t('common.unknown') : typeof v === 'boolean' ? t(v ? 'common.yes' : 'common.no') : String(v)
+
+const HEALTH_COUNTS = [
+  ['active_streaming_sessions', 'advancedControl.monitoring.activeStreamingSessions'],
+  ['pending_takeovers', 'advancedControl.monitoring.pendingTakeovers'],
+  ['active_takeovers', 'advancedControl.monitoring.activeTakeovers'],
+  ['paused_tasks', 'advancedControl.monitoring.pausedTasks'],
+] as const
 
 const healthStatusBadgeClass = computed(() =>
   systemHealth.value?.status === 'unhealthy' ? 'badge-inactive' : 'badge-active'

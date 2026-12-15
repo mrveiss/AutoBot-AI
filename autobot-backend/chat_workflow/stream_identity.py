@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 from async_chat_workflow import WorkflowMessage
+from llm_shared.usage import ollama_usage
 
 _MARKER_TYPE = "segment_complete"
 USAGE_COMPLETED_TYPE = "usage"
@@ -39,8 +40,37 @@ def stream_identity_marker(chunk: Any, iteration: int, existing: list) -> Workfl
             "internal": True,
             "iteration": iteration,
             "model": meta.get("model"),  # #21881: the model that produced this chunk
+            "lightweight_mode_used": bool(meta.get("lightweight_mode_used")),  # #23204: the badge outlives a reload
         },
     )
+
+
+def is_stream_marker(message: dict) -> bool:
+    """True for a stored identity marker: internal stream control, kept for persistence and never sent to a client."""
+    return message.get("type") == _MARKER_TYPE
+
+
+def stored_stream_marker(chunk: Any, iteration: int, stored: list[dict]) -> dict | None:
+    """``stream_identity_marker`` for a graph's dict-shaped message list, as the dict to store (#23204).
+
+    The graph keeps its messages as dicts and sends streaming chunks only live, so without this the marker (which the
+    streaming loop appends to ``ctx.workflow_messages``) never reaches what it stores and the reply gets a fresh id.
+    """
+    existing = [
+        WorkflowMessage(type=m["type"], content="", metadata=m.get("metadata") or {})
+        for m in stored
+        if m.get("type") == _MARKER_TYPE
+    ]
+    marker = stream_identity_marker(chunk, iteration, existing)
+    return marker.to_dict() if marker else None
+
+
+def stamp_lightweight(entry: dict | None, iter_messages: Iterable[WorkflowMessage]) -> None:
+    """Give the iteration's reply *entry* the lightweight flag its streamed chunks carried (#23204); else nothing."""
+    if entry is None or entry.get("sender") != "assistant":
+        return
+    if any((m.metadata or {}).get("lightweight_mode_used") for m in iter_messages if m.type == _MARKER_TYPE):
+        entry["metadata"] = {**(entry.get("metadata") or {}), "lightweight_mode_used": True}
 
 
 def streamed_prose_identity(iter_messages: Iterable[WorkflowMessage]) -> tuple[str | None, float | None]:
@@ -88,14 +118,9 @@ def usage_marker(chunk: dict, model: str) -> WorkflowMessage | None:
     Ollama's ``prompt_eval_count`` / ``eval_count`` are mapped as ``llm_shared/providers/ollama_provider.py`` maps
     them. None when the chunk reports neither: nothing is invented.
     """
-    prompt, completion = chunk.get("prompt_eval_count"), chunk.get("eval_count")
-    if prompt is None and completion is None:
+    usage = ollama_usage(chunk)
+    if usage is None:
         return None
-    usage = {
-        "prompt_tokens": int(prompt or 0),
-        "completion_tokens": int(completion or 0),
-        "total_tokens": int(prompt or 0) + int(completion or 0),
-    }
     return WorkflowMessage(
         type=_MARKER_TYPE,
         content="",

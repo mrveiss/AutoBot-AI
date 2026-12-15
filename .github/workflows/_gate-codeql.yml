@@ -70,7 +70,7 @@ env:
   CI_MEM_LEASE_CODEQL_MB: ${{ vars.CI_MEM_LEASE_CODEQL_MB || '8192' }}
   CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
   CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
-  CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '4200' }}
+  CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
 
 jobs:
   analyze:
@@ -99,7 +99,7 @@ jobs:
 
       - name: Lease memory on the shared host (#22975)
         if: ${{ runner.environment == 'self-hosted' }}
-        run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_CODEQL_MB"
+        run: bash scripts/ci/mem_lease.sh acquire CI_MEM_LEASE_CODEQL_MB
 
       - name: Size CodeQL to the runner's memory limit
         timeout-minutes: 30

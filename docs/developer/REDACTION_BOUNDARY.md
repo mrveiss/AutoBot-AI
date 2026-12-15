@@ -33,7 +33,7 @@ secret/PII types. Calling someone else's redactor does not count.
 `chat_message_safety.py` is the shape to copy: real redaction policy that
 declares no detector at all and composes the canonical ones.
 
-## The rule: one module, two named policies
+## The rule: one module, four named policies
 
 `secret_redaction.MatchPolicy` is the precision/recall split, kept as a
 *parameter of one implementation* rather than as two modules that each claimed
@@ -44,7 +44,16 @@ to be canonical:
 | `PRECISE` (default) | name equals a noun, or ends with `_<noun>` | exempt | over-masking destroys a diagnostic or breaks a round-trip: config `__repr__`, URL query params, template export |
 | `BROAD` | a noun appears anywhere in the lowercased name with `_`/`-` stripped | not exempt (`tls_key_path` is masked) | over-masking is free and a leak is not: log lines, ansible extra-vars, event payloads, stored snapshots |
 
-Why two: `tokenizers_parallelism` and `tls_key_path` must stay readable in
+Two further policies exist for callers whose data is *read back* or must keep ordinary fields. Neither is a new list:
+both reuse the vocabulary module's matcher, and a retired private list may only ever be replaced by a named policy
+that masks a superset of it (#18169).
+
+| policy | matches | use when |
+|---|---|---|
+| `CONFIG_VALUE` | any of `CONFIG_VALUE_FRAGMENTS` (password, passwd, pwd, secret, apikey, token, credential, auth) in the name with `_`/`-` stripped, plus whole-token nouns (`pin`); no location exemption | a config dict is masked and then READ BACK as the config (`config/async_ops.py` Redis cache): `ssl_cert_path`, `keybindings`, `seed` must survive the round trip |
+| `AUDIT_DETAIL` | `PRECISE`, plus the whole name tokens `jwt`, `cookie`, `cookies`, `authorization` | keys of an audit `details` mapping are dropped (`services/audit_logger.py`): `auth_method`, `authenticated`, `keyword`, `key_count`, `bypass_reason` stay; `BROAD` would drop them |
+
+Why the split: `tokenizers_parallelism` and `tls_key_path` must stay readable in
 SSOT config's `__repr__`; a secret under an unanticipated key name must still
 be masked in a log line. Both are right at their own call sites.
 
@@ -141,6 +150,7 @@ Recorded at `#17336` / `#17337` so that no site silently changed policy.
 | `cot_events._is_sensitive` | own 13-fragment substring | `BROAD` |
 | `portability._scrub_adapter_config` | own 12-name exact match | `PRECISE` (`exempt_counts`; `False`/`None`/`True` kept except `True` under the 12 names) |
 | `config_revision_service._is_secret_key` | own 5-fragment substring | `BROAD` |
+| `connector_credential_scan.credential_matcher_for` (connector config filter, #22629) | own 18-name exact list | `BROAD`, minus the connector class's declared `__plain_config_fields__`; plus its auth schema's `__sensitive_fields__` |
 
 Every migration only **widened** the masked set. Measured per caller over
 `autobot_shared/redaction_corpus_17336.txt` (3,403 names) against a frozen copy of
@@ -216,13 +226,20 @@ fails on a second `is_credential_field` / `redact_mapping`; and
 `test_no_new_private_key_name_vocabulary` fails on a new list of credential key
 names outside its shrink-only baseline.
 
-### Known remaining vocabularies
+### Known remaining vocabularies (#18169)
 
-The vocabulary guard found 18 further modules that list credential key names
-outside the canonical one (HTTP-header deny-lists, env-var allow-lists,
-`services/audit_logger.py`, `llc/services/template.py`, `config/async_ops.py`,
-...). They are pinned in `_VOCABULARY_BASELINE`, which may only shrink; most are
-not redaction, and each needs its own policy decision.
+The vocabulary guard found 18 modules that list credential-shaped names outside the canonical one. Each was read
+and given a verdict; the table lives with its reasons in `_VOCABULARY_BASELINE` (it may only lose entries).
+
+| verdict | count | modules |
+|---|---|---|
+| (a) fork, migrated to `BROAD` | 1 | `llc/services/template.py` (secret-path warning) |
+| (a) fork, migrated to a named policy | 2 | `config/async_ops.py` (mask before the Redis cache) calls `is_credential_entry(key, value, MatchPolicy.CONFIG_VALUE)`; `services/audit_logger.py` (drop keys from audit details) calls `is_credential_entry(k, v, MatchPolicy.AUDIT_DETAIL)` (#22423 and #22385 landed). `BROAD` was rejected for both: it masks `ssl_cert_path`/`seed` in a cache that is read back as the config, and drops `auth_method`/`keyword` from audit details |
+| (b) not a credential-name list | 14 named, plus `run_credential_loader` | header deny-lists (`http_client_mcp`, `idempotency_middleware`, `ssrf_guard`: exact headers to refuse, hash or drop, where a pattern would over-strip), env-var lists (`provider_key_vault`, the subscription adapter), `field_encryption` (a closed at-rest field set), `log_forwarding` and `memory_graph/secrets` (UI schema and enum), `costs` (token counts), `search_quality`, the two code analysers, `security_risk_judge`, threat-detection `types`, and `run_credential_loader` (an `__all__` list, excluded by rule) |
+| (c) other layer's redactor | 0 | none |
+
+Nouns added to the vocabulary for them: `jwt`, `cookie`, `pwd` (in `BROAD_ONLY_STEMS`, so `PRECISE` is unchanged and
+`BROAD` only widens). They also feed `credential_redaction.SENSITIVE_KEYS` (it derives from `BROAD_FRAGMENTS`), so `redact_dict` masks them too. **Known over-mask, not a bug (`BROAD` callers only):** `cookie` is a substring stem, so `cookie_policy`, `cookie_banner` and `accept_cookies` are masked by `BROAD`; `audit_logger` uses `AUDIT_DETAIL`, where `cookie` is a whole token, so `cookie_policy` is dropped but `cookiejar_size` is not. The base-masked snapshot `redact_dict_base_masked_names_f0c9745f32.txt` is pinned to base `f0c9745f32` and only asserts nothing base masked is unmasked now, so widening needs no regeneration. An `__all__` list is never a vocabulary; every other new list fails the guard.
 
 ## The duplication guard cannot see any of this
 

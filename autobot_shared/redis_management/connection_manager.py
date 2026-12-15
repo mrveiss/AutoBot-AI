@@ -35,7 +35,7 @@ import redis.asyncio as async_redis
 from redis.connection import ConnectionPool
 from redis.exceptions import ConnectionError, ResponseError
 
-from autobot_shared.redis_management import endpoint as _endpoint
+import autobot_shared.redis_management.endpoint as _endpoint
 from autobot_shared.redis_management.config import (
     PoolConfig,
     RedisConfigLoader,

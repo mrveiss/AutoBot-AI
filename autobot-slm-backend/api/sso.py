@@ -22,6 +22,7 @@ from autobot_shared.auth.permissions import Permission
 from autobot_shared.env_utils import env_int
 from autobot_shared.http_refusal import fixed_refusal
 from models.database import SlmNodeAuditLog
+from services import slm_vault
 from services.auth import require_permission
 from services.step_up_auth import require_step_up
 from user_management.database import get_slm_db
@@ -42,12 +43,19 @@ from user_management.services.sso_service import (
     SSOService,
     SSOServiceError,
 )
+from user_management.services.vault_client import VaultClientError
 
 # Configurable look-back window for the health dashboard (no hard-coded literal).
 SSO_HEALTH_WINDOW_DAYS = env_int("SSO_HEALTH_WINDOW_DAYS", 7)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sso-providers", tags=["sso-providers"])
+
+
+def _actor_id(current_user: dict) -> str | None:
+    """The signed-in administrator's identity for the vault's audit trail; ``None`` when the token names none."""
+    actor = current_user.get("user_id") or current_user.get("username")
+    return str(actor) if actor else None
 
 
 def _derive_health_status(
@@ -105,8 +113,10 @@ async def create_provider(
     sso_service = SSOService(db, context)
 
     try:
-        provider = await sso_service.create_provider(provider_data)
+        provider = await sso_service.create_provider(provider_data, actor=_actor_id(current_user))
         return SSOProviderResponse.model_validate(provider)
+    except slm_vault.SlmVaultError as e:
+        raise slm_vault.refusal_http(e) from e
     except Exception as e:
         logger.error("Failed to create SSO provider: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
@@ -201,10 +211,12 @@ async def update_provider(
     sso_service = SSOService(db, context)
 
     try:
-        provider = await sso_service.update_provider(provider_id, updates)
+        provider = await sso_service.update_provider(provider_id, updates, actor=_actor_id(current_user))
         return SSOProviderResponse.model_validate(provider)
     except SSOProviderNotFoundError as e:
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
+    except slm_vault.SlmVaultError as e:
+        raise slm_vault.refusal_http(e) from e
     except Exception as e:
         logger.error("Failed to update SSO provider: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
@@ -223,9 +235,13 @@ async def delete_provider(
     sso_service = SSOService(db, context)
 
     try:
-        await sso_service.delete_provider(provider_id)
+        await sso_service.delete_provider(provider_id, actor=_actor_id(current_user))
     except SSOProviderNotFoundError as e:
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
+    except slm_vault.SlmVaultError as e:
+        raise slm_vault.refusal_http(e) from e
+    except VaultClientError as e:  # an earlier main-backend copy could not be removed: the admin retries
+        raise slm_vault.earlier_copy_refusal(e) from e
 
 
 @router.get("/{provider_id}/test", response_model=SSOTestResponse)
@@ -279,14 +295,14 @@ async def rotate_secret_kek(
     from user_management.services.sso_rotation import SSORotationError, rotate_kek
 
     logger.info("KEK rotation requested: provider=%s field=%s", provider_id, body.field)
-    actor_id = current_user.get("user_id") or current_user.get("username")
+    actor_id = _actor_id(current_user)
     try:
         result = await rotate_kek(
             db,
             provider_id=provider_id,
             field=body.field,
             new_root_key_b64=body.new_root_key,
-            actor_id=str(actor_id) if actor_id else None,
+            actor_id=actor_id,
         )
         await db.commit()
     except SSORotationError as exc:
@@ -318,14 +334,14 @@ async def rotate_secret_value(
     from user_management.services.sso_rotation import SSORotationError, rotate_value
 
     logger.info("Value rotation requested: provider=%s field=%s", provider_id, body.field)
-    actor_id = current_user.get("user_id") or current_user.get("username")
+    actor_id = _actor_id(current_user)
     try:
         result = await rotate_value(
             db,
             provider_id=provider_id,
             field=body.field,
             new_value=body.new_value,
-            actor_id=str(actor_id) if actor_id else None,
+            actor_id=actor_id,
         )
         await db.commit()
     except SSORotationError as exc:

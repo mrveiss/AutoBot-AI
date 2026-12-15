@@ -582,3 +582,13 @@ register_env_var(
         range=(1, 86400),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_INTERNAL_API_KEY",
+        type=str,
+        default="",
+        description="Shared secret used to authenticate internal service-to-service calls.",
+        component="auth",
+    )
+)

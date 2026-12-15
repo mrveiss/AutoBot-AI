@@ -7,6 +7,7 @@ import * as chatRepository from '@/models/repositories'
 import { useChatStore } from '@/stores/useChatStore'
 import { useAppStore } from '@/stores/useAppStore'
 import i18n from '@/i18n'
+import { PERSONAL_SESSION_KEY } from '@/stores/chatSurfaceSession'
 
 // Mock the repositories
 vi.mock('@/models/repositories', () => ({
@@ -117,7 +118,7 @@ describe('ChatController', () => {
 
       // Get the store to verify the call
       const store = controller['chatStore']
-      expect(store.createNewSession).toHaveBeenCalledWith('Test Chat', sessionId)
+      expect(store.createNewSession).toHaveBeenCalledWith('Test Chat', sessionId, PERSONAL_SESSION_KEY) // the surface the chat was asked on (#23167)
     })
   })
 
@@ -131,7 +132,8 @@ describe('ChatController', () => {
         addMessage: vi.fn(() => 'user-msg-1'),
         updateMessage: vi.fn(),
         setTyping: vi.fn(),
-        sessions: [],
+        sessions: [{ id: 'session-1' }],
+        currentSession: { id: 'session-1' }, // listed: the send reuses it (#23167)
         currentSessionId: 'session-1',
         activeChatContext: context,
         settings: { autoSave: false, persistHistory: true }
@@ -266,8 +268,8 @@ describe('ChatController', () => {
         addMessage: vi.fn(() => 'user-msg-1'),
         updateMessage: vi.fn(),
         setTyping: vi.fn(),
-        sessions: [],
-        currentSession: null,
+        sessions: [{ id: 'session-1' }],
+        currentSession: { id: 'session-1' }, // listed: the send reuses it, minting none (#23167)
         currentSessionId: 'session-1',
         activeChatContext: {},
         settings: { autoSave: false, persistHistory: true }
