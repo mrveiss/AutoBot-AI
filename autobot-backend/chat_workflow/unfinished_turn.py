@@ -101,6 +101,27 @@ async def _checkpointed(graph: Any, session_id: str, prior: Dict[str, str] | Non
     return values
 
 
+def _turn_messages(state: Dict[str, Any]) -> List[WorkflowMessage]:
+    """The turn's checkpointed messages; an empty internal marker stays: it carries the model and usage of a step."""
+    return [
+        workflow_message_from_state(m)
+        for m in state.get("workflow_messages", [])
+        if m.get("content") or (m.get("metadata") or {}).get("internal")
+    ]
+
+
+def _iteration_responses(state: Dict[str, Any]) -> List[str]:
+    """The turn's prose per iteration, padded with "" up to the last iteration that stored a message.
+
+    ``persist_conversation`` groups each iteration's entries and stamps its token usage and model on them. An
+    unfinished turn has no prose for the iteration that was cut off, but its steps still belong to one (#22123).
+    """
+    responses = list(state.get("all_llm_responses", []))
+    tagged = (int((m.get("metadata") or {}).get("iteration") or 0) for m in state.get("workflow_messages", []))
+    last = max(tagged, default=0)
+    return responses + [""] * (last - len(responses))
+
+
 async def record_unfinished_turn(
     manager: Any, graph: Any, session_id: str, reason: str, prior: Dict[str, str] | None = None
 ) -> None:
@@ -112,7 +133,15 @@ async def record_unfinished_turn(
     state = await _checkpointed(graph, session_id, prior)
     if state is None:
         return
-    messages = [workflow_message_from_state(m) for m in state.get("workflow_messages", []) if m.get("content")]
+    model = (state.get("llm_params") or {}).get("selected_model", "")
     records = _approval_records(state.get("execution_history", []))
+    if records:  # the approvals lead, as the person gave them before the commands ran
+        await manager._persist_workflow_messages(session_id, records, [], selected_model=model)
     closing = _closing_entry(reason, state.get("turn_id", ""))
-    await manager._persist_workflow_messages(session_id, [*records, *messages, closing], [])
+    await manager._persist_workflow_messages(
+        session_id,
+        [*_turn_messages(state), closing],
+        _iteration_responses(state),
+        selected_model=model,
+        turn_id=state.get("turn_id", ""),
+    )

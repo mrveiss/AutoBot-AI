@@ -1,9 +1,11 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 import type { ChatSession } from '@/stores/useChatStore'
+import { closeOpenChatIfCompanyTagged } from '@/stores/chatSurfaceSession'
 
 /** The store's import surface; the listed entries come from the repository. */
 interface SessionImporter {
+  currentSessionId: string | null
   importSession(session: ChatSession): void
 }
 
@@ -19,4 +21,5 @@ export function importLoadedSessions(
   sessions.forEach((session) => {
     store.importSession({ ...session, title: session.title ?? '', isActive: false } as ChatSession)
   })
+  closeOpenChatIfCompanyTagged(store, sessions) // #23167: a company chat is not a personal one
 }
