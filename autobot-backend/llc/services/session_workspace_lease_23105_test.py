@@ -332,3 +332,15 @@ async def test_the_live_lease_count_filters_each_pool_in_sql():
     assert "owner LIKE" in chats and "NOT" not in chats
     assert "owner LIKE" in runs and "NOT" in runs
     assert "owner LIKE" not in everything
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("dialect", "locked"), [("postgresql", True), ("sqlite", False)])
+async def test_the_path_lock_is_taken_on_postgresql_only(dialect, locked) -> None:
+    session = MagicMock()
+    session.get_bind.return_value.dialect.name = dialect
+    session.execute = AsyncMock()
+
+    await svc._serialise_path_acquisition(session, "/ws/company-a/conv-1")
+
+    assert session.execute.await_count == (1 if locked else 0)

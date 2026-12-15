@@ -169,8 +169,9 @@ async def test_two_connections_of_one_terminal_session_hold_the_workspace_under_
     first = _terminal(Chats(COMPANY), conversation_id="conv-1")
     second = _terminal(Chats(COMPANY), conversation_id="conv-1")
 
-    assert first.workspace_holder != second.workspace_holder
-    assert first.workspace_holder == first.workspace_holder, "stable for the life of one connection"
+    held = first.workspace_holder
+    assert held != second.workspace_holder
+    assert first.workspace_holder == held, "stable for the life of one connection"
     assert first.workspace_holder.startswith("terminal:t-1:")
 
 

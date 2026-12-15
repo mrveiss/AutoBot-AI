@@ -93,6 +93,14 @@ class WorkspaceUnavailable(Exception):
     """The session has no workspace to run commands in; ``str(exc)`` is the reason a client may be told."""
 
 
+def _log_release_fault(exc: BaseException, holder: str, owner: object) -> None:
+    """A cancelled release is expected on shutdown (a warning); any other fault keeps its traceback."""
+    if isinstance(exc, asyncio.CancelledError):
+        logger.warning("Release of %s from the workspace %s was cancelled; retrying until it lands", holder, owner)
+    else:
+        logger.exception("Could not release %s of the workspace %s; retrying until it lands", holder, owner)
+
+
 def _owner_lock(owner: str) -> asyncio.Lock:
     """The lock for *owner*'s holders, over every company; it lives only while something holds or awaits it.
 
@@ -384,7 +392,7 @@ async def _release_unrecorded(owner: str, holder: str) -> None:
     try:
         await _release_in_db((None, owner), holder)
     except (Exception, asyncio.CancelledError) as exc:  # a cancelled close is unfinished too: queue it, then re-raise
-        logger.exception("Could not release %s of the workspace %s; retrying until it lands", holder, owner)
+        _log_release_fault(exc, holder, owner)
         _pending_unscoped.setdefault(owner, set()).add(holder)
         retry = _unscoped_retries.get(owner)
         if retry is None or retry.done():
@@ -441,7 +449,7 @@ async def _release_or_retain(key: WorkspaceKey, holder: str) -> None:
     try:
         await _release_in_db(key, holder)
     except (Exception, asyncio.CancelledError) as exc:  # cancelled mid-release: keep it pending, re-raise
-        logger.exception("Could not release %s of the workspace %s; retrying until it lands", holder, key[1])
+        _log_release_fault(exc, holder, key[1])
         _pending_release.setdefault(key, set()).add(holder)
         retry = _retries.get(key)
         if retry is None or retry.done():
