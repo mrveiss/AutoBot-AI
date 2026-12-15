@@ -22,6 +22,8 @@ async def test_a_heartbeat_on_a_vanished_record_writes_nothing_and_fails_the_run
     with pytest.raises(RuntimeError, match="lost its state record"):
         await sw._heartbeat(run, total=5, done=2, failed=1)
     assert sw.STATE_KEY not in env.redis.hashes, "an ownerless record was recreated"
+    assert (await sw.switch_status())["state"] == sw.ORPHANED, "the claim is still held (#21017)"
+    env.claims.held.clear()
     assert await sw.switch_status() == {"failed_ids": [], "state": "idle"}
     assert await sw.request_switch_cancel(actor="admin") == "none"
     await sw.note_write("f1")
@@ -107,3 +109,24 @@ async def test_the_force_close_script_reaches_an_ownerless_legacy_record_but_nev
     await redis.hset("s", mapping={"state": "building", "heartbeat": "t"})  # left by the pre-#20023 heartbeat
     assert await redis.eval(sw._SET_IF_OWNER_LUA, 1, "s", "", "state", "failed") == 1
     assert await redis.hget("s", "state") == "failed"
+
+
+async def test_a_held_claim_with_no_record_is_orphaned_never_idle(env):
+    """#21017: ``setdefault("state", "idle")`` ran before the claim check, hiding a running build."""
+    env.claims.hold("owner-1")
+    status = await sw.switch_status()
+    assert status["state"] == sw.ORPHANED == "orphaned" and status["reason"]
+
+
+async def test_a_free_claim_with_no_record_is_idle(env):
+    assert await sw.switch_status() == {"failed_ids": [], "state": "idle"}
+
+
+async def test_an_orphaned_claim_refuses_a_start_and_a_cancel_changes_nothing(env, monkeypatch):
+    monkeypatch.setattr(sw, "fire_and_forget", lambda coro, name: coro.close())
+    env.claims.hold("owner-1")
+    with pytest.raises(sw.SwitchRefused, match="already running"):
+        await sw.start_switch(shared._kb(), MODEL, actor="admin")
+    assert await sw.request_switch_cancel(actor="admin") == sw.ORPHANED
+    assert env.claims.holder() == "owner-1", "the orphaned claim is not ours to clear"
+    assert sw.STATE_KEY not in env.redis.hashes

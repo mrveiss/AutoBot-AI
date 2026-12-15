@@ -47,6 +47,10 @@ _ENV_MASTER_KEY = "LLC_SECRET_MASTER_KEY"
 _derive_fernet_key = derive_llc_company_fernet
 
 
+class MasterKeyNotConfigured(RuntimeError):
+    """The deployment has no secrets master key, so no company secret can be sealed or opened (#23110)."""
+
+
 class SecretNotFound(PublicMessageMixin, Exception):
     """Raised when the named secret does not exist or is revoked."""
 
@@ -69,10 +73,14 @@ class SecretService(LLCServiceBase):
     def _get_master_key(self) -> bytes:
         raw = os.environ.get(_ENV_MASTER_KEY)
         if not raw:
-            raise RuntimeError(
+            raise MasterKeyNotConfigured(
                 f"Environment variable {_ENV_MASTER_KEY} is not set. " "Secret operations require a master key."
             )
         return raw.encode("utf-8")
+
+    def require_master_key(self) -> None:
+        """Raise ``MasterKeyNotConfigured`` unless the master key is set; a route checks it before any work (#23110)."""
+        self._get_master_key()
 
     def _fernet(self, company_id: str) -> Fernet:
         return _derive_fernet_key(self._get_master_key(), company_id)

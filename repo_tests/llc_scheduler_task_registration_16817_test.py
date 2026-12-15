@@ -10,14 +10,15 @@ neither scheduled nor imported, which is a decorator that runs at no point in th
 process's life.
 
 That is how #16821 shipped its first head: `run_stalled_run_sweep` carried
-`@shared_task`, was absent from `llc/scheduler/__init__.py`'s eager-import block and
+`@shared_task`, was absent from the scheduler's eager-import block and
 from `beat_schedule`, and therefore never registered. A sweep written to detect work
 that silently never runs, which silently never ran. Celery reports nothing, because
 from its side the task does not exist.
 
 This guard reads the source rather than the registry: every module under
-`llc/scheduler/` that defines a `@shared_task` must be imported by the package
-`__init__`, because `autodiscover_tasks(related_name=None)` imports only that file.
+`llc/scheduler/` that defines a `@shared_task` must be imported by
+`llc/scheduler/celery_tasks.py` (#19642), because `autodiscover_tasks(related_name=None)` imports only that module.
+The package `__init__` no longer imports them: that made a plain `import llc.scheduler.run_status` load celery.
 """
 
 import re
@@ -39,8 +40,8 @@ def _modules_defining_a_shared_task() -> set[str]:
 
 
 def _modules_eagerly_imported() -> set[str]:
-    init = (SCHEDULER / "__init__.py").read_text(encoding="utf-8")
-    return set(re.findall(r"^from \.(\w+) import", init, re.M))
+    registry = (SCHEDULER / "celery_tasks.py").read_text(encoding="utf-8")
+    return set(re.findall(r"^from \.(\w+) import", registry, re.M))
 
 
 def test_every_shared_task_module_is_eagerly_imported():
@@ -49,9 +50,9 @@ def test_every_shared_task_module_is_eagerly_imported():
     missing = sorted(defining - _modules_eagerly_imported())
     assert not missing, (
         f"these modules define a @shared_task but are not imported by "
-        f"llc/scheduler/__init__.py, so their decorators never run and Celery never "
+        f"llc/scheduler/celery_tasks.py, so their decorators never run and Celery never "
         f"registers the task: {missing}. autodiscover_tasks(related_name=None) imports "
-        f"only the package __init__ (GH#12318)."
+        f"only that module (GH#12318, #19642)."
     )
 
 

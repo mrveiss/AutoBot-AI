@@ -8,7 +8,7 @@ Replaces the ``inspect.getsource`` assertions of ``TestBatch110TerminalCOMPLETE`
 the caller does not own is refused with a policy-violation close before the handshake, an owned session is started with
 the security level it was created with, its messages reach the handler and every way the session ends removes the
 connection. The authentication gates are covered by ``terminal_websocket_route_test.py``; here they are stubbed to
-admit ``alice``. The handler class and Redis are doubles, so no PTY is spawned.
+admit ``alice``. The handler class (which takes the principal the route passes, #23105) and Redis are doubles, so no PTY is spawned.
 """
 
 from __future__ import annotations
@@ -37,8 +37,11 @@ class _Handler:
 
     instances: list = []
 
-    def __init__(self, websocket, session_id, security_level, conversation_id, redis) -> None:
+    def __init__(
+        self, websocket, session_id, security_level, conversation_id, redis, owner=None, org_id=None, principal_id=None
+    ) -> None:
         self.security_level, self.conversation_id, self.messages = security_level, conversation_id, []
+        self.owner = owner  # the authenticated principal the route passes on since #23105
         self.got_message, self.cleaned_up = threading.Event(), False
         type(self).instances.append(self)
 
@@ -99,6 +102,7 @@ def test_an_owned_session_starts_a_handler_with_its_security_level_and_forwards_
 
     (handler,) = _Handler.instances
     assert (handler.security_level, handler.conversation_id) == (SecurityLevel.ELEVATED, "conv")
+    assert handler.owner == "alice"
     assert handler.messages == [{"type": "input", "text": "ls"}]
     assert handler.cleaned_up
 
