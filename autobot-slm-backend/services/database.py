@@ -20,6 +20,7 @@ from autobot_shared.audit_chain_writer import require_chain_key
 from autobot_shared.ssot_config import config as config_ssot
 from config import settings
 from models.auth_revocation import PasswordEpoch, RevokedToken
+from models.backend_copy_tombstone import BackendCopyTombstone
 from models.database import Base, Setting
 from models.pending_backend_copy_delete import PendingBackendCopyDelete
 from models.post_sync_action_run import PostSyncActionRun
@@ -33,6 +34,7 @@ _EXTRA_MODELS = (  # revocation #18663; vault #22630; pending backend copy delet
     PasswordEpoch,
     SlmVaultSecret,
     PendingBackendCopyDelete,
+    BackendCopyTombstone,  # #23199
 )
 
 # SSOT-derived seed defaults — env vars match PortConfig/VMConfig aliases

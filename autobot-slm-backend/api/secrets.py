@@ -44,6 +44,7 @@ from services.system_secrets_vault import (
     SECRET_TYPE,
     delete_vault_copy,
     propose_remote_copy_removal,
+    record_backend_copy_tombstone,
     retrieve_secret,
 )
 from user_management.services.vault_client import VaultClientError
@@ -431,7 +432,12 @@ async def _drop_earlier_copy(db: AsyncSession, key: str, actor: str) -> None:
 
 
 async def _record_possible_remote_copy(db: AsyncSession, key: str, actor: str) -> None:
-    """File the approval-queue proposal to remove the possible copy (best effort) and audit it before the commit."""
+    """Tombstone the key, file the approval-queue proposal to remove the possible copy (best effort) and audit it.
+
+    The tombstone joins the delete's transaction (the caller commits), so the possible copy is never readable
+    once the delete is durable; a failed audit rolls it back with the delete (#23199).
+    """
+    await record_backend_copy_tombstone(db, key, actor)
     try:
         await propose_remote_copy_removal(key)
         proposal = "filed"

@@ -181,6 +181,7 @@ def _stub_models(lifetime) -> None:
         "models.schemas",
         "models.self_model",  # #22277: Core tables; api/self_model.py and the store read it
         "models.slm_vault_secret",  # #22630: slm_vault.py imports it at module scope
+        "models.backend_copy_tombstone",  # #23199: services/system_secrets_vault.py imports it lazily
         "models.pending_backend_copy_delete",  # #23200: services/pending_backend_copy_deletes.py imports it
     ]:
         _stub(_m, lifetime)

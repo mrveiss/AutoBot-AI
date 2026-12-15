@@ -48,6 +48,7 @@ os.environ.setdefault("SLM_ENCRYPTION_KEY", "unit-test-encryption-key-0123456789
 _SWAP_PREFIXES = ("sqlalchemy", "aiosqlite")
 _SWAP_KEYS = (
     "models.database",
+    "models.backend_copy_tombstone",
     "services.encryption",
     "services.system_secrets_vault",
     "user_management.services.vault_client",
@@ -83,6 +84,7 @@ try:
     from sqlalchemy.orm import sessionmaker
 
     _real_md = _load_real_module("models.database", _SLM_ROOT / "models" / "database.py")
+    _load_real_module("models.backend_copy_tombstone", _SLM_ROOT / "models" / "backend_copy_tombstone.py")  # #23199
     _real_enc = _load_real_module("services.encryption", _SLM_ROOT / "services" / "encryption.py")
     _real_vc = _load_real_module(
         "user_management.services.vault_client",

@@ -219,6 +219,8 @@ def vault_routes(monkeypatch):
     monkeypatch.setattr(_secrets_mod, "retrieve_secret", resolver.retrieve_secret)
     monkeypatch.setattr(_secrets_mod, "_legacy_row", AsyncMock(return_value=None))
     monkeypatch.setattr(_secrets_mod, "delete_vault_copy", AsyncMock())
+    monkeypatch.setattr(_secrets_mod, "record_backend_copy_tombstone", AsyncMock())  # #23199: its own test file
+    monkeypatch.setattr(resolver, "_find_tombstone", AsyncMock(return_value=None))
     monkeypatch.setattr(_secrets_mod, "SECRET_TYPE", "system-secret")
     return double
 

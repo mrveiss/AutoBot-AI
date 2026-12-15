@@ -8,7 +8,6 @@ SLM Backend - Service Lifecycle Manager
 Main FastAPI application entry point.
 """
 
-import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -85,6 +84,7 @@ from config import settings
 from middleware import install_middleware
 from services.a2a_card_fetcher import start_card_refresh_task
 from services.auth import require_service_management, require_service_management_or_internal
+from services.background_tasks import cancel_and_wait
 from services.compose_fleet import (
     _compose_nodes_enabled,
     seed_compose_nodes,
@@ -326,26 +326,10 @@ async def lifespan(app: FastAPI):
     if local_admin_socket is not None:
         await local_admin_socket.stop()
         logger.info("Local self-update admin socket stopped")
-    self_heartbeat_task.cancel()
-    version_checker_task.cancel()
-    a2a_card_task.cancel()
-    copy_delete_task.cancel()
-    try:
-        await self_heartbeat_task
-    except asyncio.CancelledError:
-        logger.info("Self-managed node heartbeat stopped")
-    try:
-        await version_checker_task
-    except asyncio.CancelledError:
-        logger.info("Version checker stopped")
-    try:
-        await a2a_card_task
-    except asyncio.CancelledError:
-        logger.info("A2A card refresh task stopped")
-    try:
-        await copy_delete_task
-    except asyncio.CancelledError:
-        logger.info("Pending backend-copy delete worker stopped")
+    await cancel_and_wait(self_heartbeat_task, "Self-managed node heartbeat stopped")
+    await cancel_and_wait(version_checker_task, "Version checker stopped")
+    await cancel_and_wait(a2a_card_task, "A2A card refresh task stopped")
+    await cancel_and_wait(copy_delete_task, "Pending backend-copy delete worker stopped")
     stop_schedule_executor()
     logger.info("Schedule executor stopped")
     stop_security_posture_auditor()

@@ -165,11 +165,44 @@ async def retrieve_secret(session: AsyncSession, key: str) -> str | None:
 
     if key in IRREDUCIBLE_KEYS:
         return None  # never consult the vault for the auth-bootstrap key
-    return await _fallback_vault_read(key)
+    return await _fallback_vault_read(session, key)
 
 
-async def _fallback_vault_read(key: str) -> str | None:
-    """*key*'s copy in the main backend's System vault; ``SlmVaultError`` when it exists but cannot be read."""
+async def _find_tombstone(session: AsyncSession, key: str):
+    """The tombstone row of *key*, or ``None``."""
+    from models.backend_copy_tombstone import BackendCopyTombstone
+
+    result = await session.execute(select(BackendCopyTombstone).where(BackendCopyTombstone.key == key))
+    return result.scalar_one_or_none()
+
+
+def _new_tombstone(key: str, actor: str | None):
+    from models.backend_copy_tombstone import BackendCopyTombstone
+
+    return BackendCopyTombstone(key=key, actor=actor)
+
+
+async def record_backend_copy_tombstone(session: AsyncSession, key: str, actor: str | None) -> None:
+    """Add *key*'s tombstone to *session*'s transaction; the caller's commit makes it durable (never commits here).
+
+    Written by a delete that could not look for the main-backend copy (``delete_vault_copy`` returned ``True``), in
+    the delete's own transaction, so the delete and the tombstone commit together or not at all. It is never
+    cleared on a later write of the key: ``retrieve_secret`` serves the SLM vault first, so the new value wins
+    and the fallback read the tombstone blocks is not reached. Only a human-approved removal of the copy
+    (#17038) makes the tombstone moot; nothing here deletes the copy.
+    """
+    if await _find_tombstone(session, key) is None:  # recording a key already tombstoned is a no-op
+        session.add(_new_tombstone(key, actor))
+
+
+async def _fallback_vault_read(session: AsyncSession, key: str) -> str | None:
+    """*key*'s copy in the main backend's System vault; ``SlmVaultError`` when it exists but cannot be read.
+
+    ``None`` without consulting the backend for a tombstoned key: its delete could not look for the copy, so
+    the copy is never served, even once credentials are restored (#23199).
+    """
+    if await _find_tombstone(session, key) is not None:
+        return None
 
     if not vault_client.is_configured():
         return None
