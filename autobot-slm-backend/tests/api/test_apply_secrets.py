@@ -478,3 +478,68 @@ def test_a_delete_that_could_consult_the_backend_files_no_proposal_and_records_n
 
     proposal.assert_not_awaited()
     assert [e["operation"] for e in vault_routes.audit] == ["set", "delete"]
+
+
+async def _mark_rotation(vault, new_root):
+    async with vault.module._scoped(None) as session:
+        await vault.module._mark_rotation(session, vault.module._new_kek(new_root))
+
+
+def _new_root() -> str:
+    import base64
+    import os
+
+    return base64.urlsafe_b64encode(os.urandom(32)).decode()
+
+
+def test_the_abort_route_lifts_a_marked_rotation_audits_it_and_commits(vault_routes):
+    new_root = _new_root()
+    _run(_mark_rotation(vault_routes, new_root))
+    db = FakeAsyncSession()
+    db.commit = AsyncMock()
+
+    result = _run(_secrets_mod.abort_vault_rotation(_secrets_mod.RotationAbort(new_root_key=new_root), db, _ADMIN))
+
+    assert result == {"aborted": True}
+    db.commit.assert_awaited_once()
+    assert [e["operation"] for e in vault_routes.audit] == ["rotation-abort"]
+    assert vault_routes.module.ROTATION_MARKER not in vault_routes.rows
+
+
+def test_the_abort_route_is_a_409_naming_the_entries_already_under_the_new_key(vault_routes):
+    from fastapi import HTTPException
+
+    _run(
+        _secrets_mod.create_secret(
+            _secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), FakeAsyncSession(), _ADMIN
+        )
+    )
+    new_root = _new_root()
+    _run(vault_routes.module.rewrap_secret(None, _KEY, new_root, actor="admin"))
+    db = FakeAsyncSession()
+    db.rollback = AsyncMock()
+
+    with pytest.raises(HTTPException) as refused:
+        _run(_secrets_mod.abort_vault_rotation(_secrets_mod.RotationAbort(new_root_key=new_root), db, _ADMIN))
+
+    assert refused.value.status_code == 409 and _KEY in refused.value.detail
+    db.rollback.assert_awaited()
+    assert vault_routes.module.ROTATION_MARKER in vault_routes.rows
+
+
+def test_the_abort_route_is_a_404_when_no_rotation_is_marked_and_a_422_for_a_malformed_key(vault_routes):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as none:
+        _run(
+            _secrets_mod.abort_vault_rotation(
+                _secrets_mod.RotationAbort(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
+            )
+        )
+    with pytest.raises(HTTPException) as malformed:
+        _run(
+            _secrets_mod.abort_vault_rotation(
+                _secrets_mod.RotationAbort(new_root_key="not-32-bytes"), FakeAsyncSession(), _ADMIN
+            )
+        )
+    assert none.value.status_code == 404 and malformed.value.status_code == 422

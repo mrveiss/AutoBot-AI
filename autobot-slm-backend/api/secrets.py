@@ -234,6 +234,36 @@ class MigrationResult(BaseModel):
     skipped: List[str]
 
 
+class RotationAbort(BaseModel):
+    """The new root key the rotation to abandon was moving to; it proves which rotation, and is never echoed."""
+
+    new_root_key: str = Field(min_length=1, max_length=256, repr=False)
+
+
+@router.post("/vault/rotation/abort")
+async def abort_vault_rotation(
+    body: RotationAbort,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
+) -> dict[str, bool]:
+    """Lift the write block of a root-key rotation abandoned before any entry moved (admin only, audited).
+
+    409 lists the entries already sealed under the new key: the rotation must then be finished, not aborted.
+    """
+    try:
+        aborted = await slm_vault.abort_rotation(db, body.new_root_key, actor=_actor_of(user))
+        await db.commit()
+    except slm_vault.SlmVaultRotationNotAbortable as exc:
+        await db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except slm_vault.SlmVaultError as exc:
+        await db.rollback()
+        raise slm_vault.refusal_http(exc) from exc
+    if not aborted:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="No root-key rotation is in progress")
+    return {"aborted": True}
+
+
 @router.post("/migration/proposals", response_model=MigrationProposal)
 async def propose_secret_migration(
     body: MigrationKeys,

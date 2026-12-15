@@ -4373,6 +4373,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/secrets/vault/rotation/abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["abort_vault_rotation_api_secrets_vault_rotation_abort_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/secrets/{key}": {
         parameters: {
             query?: never;
@@ -10431,6 +10447,13 @@ export interface components {
         RollbackRequest: {
             /** Commit */
             commit: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RotationAbort */
+        RotationAbort: {
+            /** New Root Key */
+            new_root_key: string;
         } & {
             [key: string]: unknown;
         };
@@ -22386,6 +22409,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MigrationResult"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    abort_vault_rotation_api_secrets_vault_rotation_abort_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotationAbort"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
                 };
             };
             422: {
