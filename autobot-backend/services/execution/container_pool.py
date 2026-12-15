@@ -67,6 +67,7 @@ class WarmContainerPool:
         self._pool: asyncio.Queue = asyncio.Queue()
         self._running = False
         self._replenish_lock = asyncio.Lock()
+        self._replenish_tasks: set[asyncio.Task[Any]] = set()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -118,6 +119,7 @@ class WarmContainerPool:
         away the handle to the container the thread went on to create.
         """
         self._running = False
+        await self._await_replenish_tasks()
         async with self._replenish_lock:
             while not self._pool.empty():
                 try:
@@ -158,7 +160,7 @@ class WarmContainerPool:
 
         # Refill in the background without blocking the caller. Retained by
         # ``fire_and_forget`` so it cannot be collected before it runs (#15619).
-        fire_and_forget(self._replenish(), name="container-pool-replenish")
+        self._spawn_replenish()
         return container
 
     async def release(self, container: "docker.models.containers.Container") -> None:
@@ -198,6 +200,23 @@ class WarmContainerPool:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _spawn_replenish(self) -> None:
+        """Start a background replenish and track it so ``stop()`` can await it."""
+        task = fire_and_forget(self._replenish(), name="container-pool-replenish")
+        self._replenish_tasks.add(task)
+        task.add_done_callback(self._replenish_tasks.discard)
+
+    async def _await_replenish_tasks(self) -> None:
+        """Wait for in-flight replenishes to finish; never cancel them.
+
+        With ``_running`` already cleared, a replenish that has not yet taken the lock
+        returns at once, and one mid-create finishes the create and discards the container
+        itself (#15638). Cancelling would orphan the worker-thread create. This runs
+        before ``stop()`` takes ``_replenish_lock``, so waiting cannot deadlock on it.
+        """
+        if self._replenish_tasks:
+            await asyncio.gather(*list(self._replenish_tasks), return_exceptions=True)
 
     async def _try_get_from_pool(self) -> "docker.models.containers.Container":
         """Blocking coroutine that waits for a container from the queue."""
