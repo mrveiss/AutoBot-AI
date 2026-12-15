@@ -106,6 +106,9 @@ class SessionList(BaseModel):
     org_id: str | None = None
     team_id: str | None = None
     intentional_empty: bool | None = None
+    # #22100: echoed only when the caller asked for a page; absent on the full list.
+    page: int | None = None
+    per_page: int | None = None
 
 
 class SessionMessages(BaseModel):
