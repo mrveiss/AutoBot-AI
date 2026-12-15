@@ -41,6 +41,7 @@ from pathlib import Path
 # operator entry point, not part of an installed package, so it needs the same
 # explicit path setup other scripts under autobot-infrastructure/shared/scripts/
 # use (see manage_system_knowledge.py).
+# `_REPO_ROOT` is the bare-script bootstrap only (sys.path); `project_root()` is the root for data paths.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _BACKEND_DIR = _REPO_ROOT / "autobot-backend"
 for _entry in (_REPO_ROOT, _BACKEND_DIR):

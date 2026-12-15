@@ -30,6 +30,7 @@ from typing import List, Optional, Tuple
 # prefix -- no ``backend`` package exists -- and neither the repo root nor
 # autobot-backend was on sys.path, so this script raised ModuleNotFoundError on
 # its own import block before doing any work (#14129).
+# `_REPO_ROOT` is the bare-script bootstrap only (sys.path); `project_root()` is the root for data paths.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _BACKEND_DIR = _REPO_ROOT / "autobot-backend"
 for _entry in (str(_REPO_ROOT), str(_BACKEND_DIR)):

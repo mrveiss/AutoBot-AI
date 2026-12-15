@@ -44,6 +44,7 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
         sys.path.insert(0, str(_root))
 
 from autobot_shared.paths import project_root  # noqa: E402
+
 PROJECT_ROOT = project_root()  # the repository root, where `certs/` and `.env` live (it was `shared/`)
 
 from pki.config import REDIS_STACK_CONFIG_PATH, VM_DEFINITIONS, TLSConfig

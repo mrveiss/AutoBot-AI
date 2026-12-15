@@ -100,10 +100,20 @@ def _writes_path(stmt: ast.stmt) -> bool:
     return bool(targets) and all(_dotted(t.value if isinstance(t, ast.Subscript) else t) == "sys.path" for t in targets)
 
 
-def _allowed_read(chain: list[ast.AST], child_of: dict[int, ast.AST]) -> bool:
-    """True when this read sits inside a `sys.path` mutation or test, or a `for` that only mutates it."""
+_PURE_WRAPPERS = {"Path", "PurePath", "str", "pathlib.Path", "pathlib.PurePath"}
+_PURE_METHODS = {"resolve", "absolute", "joinpath", "as_posix"}
+
+
+def _pure_call(call: ast.Call) -> bool:
+    """A path wrapper that only builds a value: it does not act on the filesystem."""
+    name = _dotted(call.func)
+    return name in _PURE_WRAPPERS or name.startswith("os.path.") or name.rpartition(".")[2] in _PURE_METHODS
+
+
+def _allowed_read(chain: list[ast.AST]) -> bool:
+    """True when this read sits inside a `sys.path` mutation or test, a `for` that only mutates it, or run_path."""
     for node in chain:
-        if isinstance(node, ast.Call) and _dotted(node.func).startswith("sys.path."):
+        if isinstance(node, ast.Call) and _dotted(node.func).startswith(("sys.path.", "runpy.run_path")):
             return True
         if isinstance(node, ast.Compare) and _is_path_test(node):
             return True
@@ -114,12 +124,9 @@ def _allowed_read(chain: list[ast.AST], child_of: dict[int, ast.AST]) -> bool:
     return False
 
 
-def bootstrap_misreads(source: str, name: str) -> list[int]:
-    """Line numbers where *name* (or a name derived from it) is read for anything but a `sys.path` mutation."""
-    tree = parse_cache.parse(source)
-    parent = {id(c): p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
-    tainted = {name}
-    grew = True
+def _tainted(tree: ast.AST, name: str) -> set[str]:
+    """*name* plus every name assigned from an expression that reads a tainted name (to a fixed point)."""
+    tainted, grew = {name}, True
     while grew:  # (b): `x = f(tainted)` makes x tainted; x is then judged by the same rule
         grew = False
         for node in ast.walk(tree):
@@ -129,6 +136,22 @@ def bootstrap_misreads(source: str, name: str) -> list[int]:
                 if reads & tainted and new:
                     tainted |= new
                     grew = True
+    return tainted
+
+
+def _pure_derivation(node: ast.AST) -> bool:
+    """`x = <pure path expression>`: judged where x is read, not here. A side-effect call is not pure."""
+    if not (isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets)):
+        return False
+    calls = [n for n in ast.walk(node.value) if isinstance(n, ast.Call)]
+    return not _writes_path(node) and all(_pure_call(c) for c in calls)
+
+
+def bootstrap_misreads(source: str, name: str) -> list[int]:
+    """Line numbers where *name* (or a name derived from it) is read for anything but a `sys.path` mutation."""
+    tree = parse_cache.parse(source)
+    parent = {id(c): p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
+    tainted = _tainted(tree, name)
     bad = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id in tainted and isinstance(node.ctx, ast.Load):
@@ -136,22 +159,26 @@ def bootstrap_misreads(source: str, name: str) -> list[int]:
             while id(cur) in parent:
                 cur = parent[id(cur)]
                 chain.append(cur)
-            derivation = next((c for c in chain if isinstance(c, ast.Assign)), None)
-            if derivation is not None and all(isinstance(t, ast.Name) for t in derivation.targets):
-                if not _writes_path(derivation):
-                    continue
-            if not _allowed_read(chain, parent):
+            if next((c for c in chain if isinstance(c, ast.Assign)), None) is not None and _pure_derivation(
+                next(c for c in chain if isinstance(c, ast.Assign))
+            ):
+                continue
+            if not _allowed_read(chain):
                 bad.append(node.lineno)
     return sorted(set(bad))
 
 
 def _tagged_constants() -> list[tuple[str, str]]:
     ledgers = {**WIDENED_ALLOWLIST, **ROOTS_ALLOWLIST}
-    tags = {globals_tag: getattr(allow, globals_tag) for globals_tag in _BOOT_TAGS}
+    tags = {getattr(allow, tag) for tag in _BOOT_TAGS}
     out = []
     for key, reason in ledgers.items():
         rel, _, name = key.partition("::")
-        if "#" not in name and reason in tags.values():
+        # Keys with `#` are `sys.path.insert#N` statement entries, not constants: there is no name to read-check.
+        if "#" in name:
+            continue
+        # `_BARE` is checked only for `_ENTRY_POINT` (a runpy trampoline); other `_BARE` constants are file anchors.
+        if reason in tags or (reason == allow._BARE and name == "_ENTRY_POINT"):
             out.append((rel, name))
     return sorted(out)
 
@@ -188,6 +215,10 @@ def test_the_tagged_bootstrap_constants_are_only_read_to_mutate_sys_path() -> No
             [],
         ),
         ("bad: for whose body does more", "R = 1\nfor r in (R,):\n    sys.path.insert(0, str(r))\n    use(r)\n", [2]),
+        ("bad: assigned side-effect call", "R = 1\n_ = shutil.rmtree(R)\n", [2]),
+        ("bad: assigned read call", "R = 1\ndata = open(R).read()\n", [2]),
+        ("good: a Path(R) derivation is still allowed", "R = 1\nB = Path(R)\nsys.path.insert(0, str(B))\n", []),
+        ("good: runpy.run_path(<const>) is a read", "E = 1\nrunpy.run_path(str(E), run_name='__main__')\n", []),
         ("good: += and slice assignment", "R = 1\nsys.path += [str(R)]\nsys.path[:0] = [str(R)]\n", []),
     ],
 )

@@ -33,7 +33,8 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
 
 from autobot_shared.paths import project_root  # noqa: E402
 
-_SHARED_DIR = project_root() / "autobot-infrastructure" / "shared"  # the tree the glob patterns below are read from, as before
+# the tree the glob patterns below are read from, as before
+_SHARED_DIR = project_root() / "autobot-infrastructure" / "shared"
 
 # Setup logger
 logging.basicConfig(level=logging.INFO)

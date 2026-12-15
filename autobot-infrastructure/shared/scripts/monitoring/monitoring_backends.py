@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable
 
 # The repository root is the import root for `autobot_shared`; the canonical `project_root()` is also the
 # DATA root for the performance backend's logs/ and reports/ (#15643).
+# `_REPO_ROOT` is the bare-script bootstrap only (sys.path); `project_root()` is the root for data paths.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 backend_root = _REPO_ROOT / "autobot-backend"
 sys.path.insert(0, str(backend_root))

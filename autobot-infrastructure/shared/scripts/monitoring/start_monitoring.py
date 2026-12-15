@@ -32,6 +32,7 @@ from typing import Optional
 # for `autobot_shared` (#18288: the script used to need it on the caller's PYTHONPATH) and the DATA
 # root for `logs/` and `reports/`. `Path(__file__).parent.parent.parent` once landed on
 # autobot-infrastructure/shared/ and the script could not start at all (#15643, #14129).
+# `_REPO_ROOT` is the bare-script bootstrap only (sys.path); `project_root()` is the root for data paths.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 backend_root = _REPO_ROOT / "autobot-backend"
 monitoring_dir = Path(__file__).resolve().parent
