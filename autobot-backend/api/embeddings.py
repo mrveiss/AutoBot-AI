@@ -320,7 +320,10 @@ async def cancel_embedding_switch(
     if outcome == "orphaned":
         raise HTTPException(
             status_code=409,
-            detail="a switch claim is held but its state record is missing; it cannot be cancelled and clears when the claim lapses",
+            detail=(
+                "a switch claim is held but its state record is missing; "
+                "it cannot be cancelled and clears when the claim lapses"
+            ),
         )
     if outcome == "too_late":
         raise HTTPException(status_code=409, detail="the switch is past cutover and can no longer be cancelled")
