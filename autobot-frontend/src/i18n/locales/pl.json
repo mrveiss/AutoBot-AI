@@ -596,7 +596,8 @@
       "sendFailed": "Nie udało się wysłać wiadomości: {error}",
       "sendFailedAfterRetries": "Nie udało się wysłać wiadomości po {attempts} próbach: {error}. Sprawdź połączenie i spróbuj ponownie.",
       "invalidFormatDetail": "Nieprawidłowy format wiadomości: {error}. Sprawdź swoje dane i spróbuj ponownie.",
-      "networkFailedRetry": "Połączenie sieciowe nie powiodło się. Sprawdź połączenie z internetem i spróbuj ponownie."
+      "networkFailedRetry": "Połączenie sieciowe nie powiodło się. Sprawdź połączenie z internetem i spróbuj ponownie.",
+      "otherCompany": "Ten czat należy do innej firmy i został zamknięty. Przełącz się na tę firmę, aby go otworzyć."
     },
     "tabs": {
       "chat": "Czat",
@@ -3766,6 +3767,9 @@
     }
   },
   "llc": {
+    "ceoChat": {
+      "sessionTitle": "Czat z dyrektorem generalnym · {company}"
+    },
     "cost": {
       "noDatedEvents": "Wydatki są zapisywane jako sumy na agenta, a nie datowane zdarzenia, więc nie ma jeszcze historii dziennej.",
       "stepRollup": "Koszt zmapowanej operacji",
