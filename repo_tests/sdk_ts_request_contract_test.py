@@ -101,7 +101,9 @@ class TsRequest:
 
 
 TS_SDK_REQUESTS: tuple[TsRequest, ...] = (
-    TsRequest("sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope", "team_id"})),
+    TsRequest(
+        "sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope", "team_id", "page", "per_page"})
+    ),
     TsRequest("sessions.ts", "get", "GET", "/chat/sessions/{session_id}", query_params=frozenset({"page", "per_page"})),
     TsRequest("sessions.ts", "create", "POST", "/chat/sessions", body_fields=frozenset({"title", "metadata"})),
     # `update`'s body is a caller-supplied free dict (`fields: Record<string, unknown>`) --
