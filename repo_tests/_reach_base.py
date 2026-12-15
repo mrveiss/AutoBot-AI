@@ -167,15 +167,26 @@ sys.stdout.write("\nREACH-BASE " + json.dumps({"counts": counts, "errors": error
 """
 
 
-def _git(*args: str, cwd: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
+_GIT_TIMEOUT_S = 600
+_ARCHIVE_TIMEOUT_S = 600
+_MEASURE_TIMEOUT_S = 1800
+
+
+def _expired(what: str, limit: int) -> BaseUnavailable:
+    """The one typed error for a base-side command that outlived its limit (#20731, #21838)."""
+    return BaseUnavailable(f"{what} timed out after {limit} s; refusing to compute a floor without the base.")
+
+
+def _run(what: str, cmd: list[str], *, timeout: int, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    """``subprocess.run`` that turns a hang into ``BaseUnavailable`` naming *what* and the limit."""
     try:
-        return subprocess.run(
-            ["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=600, env=scrubbed_git_env()
-        )
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kwargs)
     except subprocess.TimeoutExpired as exc:
-        raise BaseUnavailable(
-            f"git {args[0]} timed out after 600 s; refusing to compute a floor without the base."
-        ) from exc
+        raise _expired(what, timeout) from exc
+
+
+def _git(*args: str, cwd: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
+    return _run(f"git {args[0]}", ["git", "-C", str(cwd), *args], timeout=_GIT_TIMEOUT_S, env=scrubbed_git_env())
 
 
 def _cache_root() -> Path:
@@ -211,14 +222,25 @@ def _prune(root: Path, keep: Path) -> None:
 
 def _extract(sha: str, into: Path) -> None:
     """Materialise *sha* in *into* from ``git archive``; nothing is registered with git."""
+    expired = threading.Event()
     with subprocess.Popen(
         ["git", "-C", str(REPO_ROOT), "archive", "--format=tar", sha],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=scrubbed_git_env(),
     ) as proc:  # fmt: skip
         assert proc.stdout is not None
-        with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
-            archive.extractall(into, filter="data")
+        timer = threading.Timer(_ARCHIVE_TIMEOUT_S, lambda: (expired.set(), proc.kill()))
+        timer.start()
+        try:
+            with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
+                archive.extractall(into, filter="data")
+        except (tarfile.TarError, EOFError, OSError):
+            if not expired.is_set():
+                raise
+        finally:
+            timer.cancel()
         stderr = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
+    if expired.is_set():
+        raise _expired(f"git archive {sha}", _ARCHIVE_TIMEOUT_S)
     if proc.returncode != 0:
         raise BaseUnavailable(f"git archive {sha} failed ({stderr.strip()}); no floor without the base.")
 
@@ -319,9 +341,10 @@ def _measure_at_base(reaches: list["Reach[Any]"]) -> None:
     """Measure every declaration in *reaches* with the base's own code, in one base process."""
     wanted = sorted({(r.module, _declaring_file(r)) for r in reaches})
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-    out = subprocess.run(
+    out = _run(
+        "the base measurement",
         [sys.executable, "-I", "-c", _MEASURE, str(base_tree()), json.dumps(wanted)],
-        cwd=base_tree(), capture_output=True, text=True, timeout=1800, env=env,
+        timeout=_MEASURE_TIMEOUT_S, cwd=base_tree(), env=env,
     )  # fmt: skip
     line = next((ln for ln in reversed(out.stdout.splitlines()) if ln.startswith("REACH-BASE ")), None)
     if line is None:
