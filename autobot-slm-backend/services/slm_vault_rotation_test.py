@@ -83,6 +83,17 @@ def test_a_worker_still_on_the_old_key_stays_refused_after_the_cutover(vault, mo
         _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
 
 
+def test_a_rewrap_to_another_key_is_refused_while_a_rotation_is_marked_and_a_retry_of_the_same_one_is_not(vault):
+    first_root = _rotating(vault)
+    marker = dict(vault.rows[vault.module.ROTATION_MARKER].sealed_value)
+
+    with pytest.raises(vault.module.SlmVaultBadRotationKey):
+        _run(vault.module.rewrap_secret(None, KEY, _new_root(), actor="admin-2"))
+
+    assert vault.rows[vault.module.ROTATION_MARKER].sealed_value == marker  # the first rotation is unchanged
+    assert _run(vault.module.rewrap_secret(None, KEY, first_root, actor="admin-2")) is True  # same target: a retry
+
+
 def test_finish_removes_the_marker_audits_it_and_needs_the_marked_key(vault):
     new_root = _rotating(vault)
     os.environ[ROOT_KEY_ENV] = new_root  # this process has cut over (the fixture's monkeypatch restores it)
@@ -229,6 +240,8 @@ def test_a_writer_that_read_no_marker_commits_before_the_marker_can_and_is_rewra
     audit = vault.module._audit
 
     async def paused_audit(*args, **kwargs):
+        if args[1] == vault.module.OP_REWRAP:  # the rewrap's own audit passes through: only the writer pauses
+            return await audit(*args, **kwargs)
         events.append("writer read no marker")
         await gate.wait()  # the writer is between its marker read and its commit
         return await audit(*args, **kwargs)
@@ -258,3 +271,18 @@ def test_a_writer_and_the_rewrap_take_the_lock_in_the_modes_the_race_needs(vault
     _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
     _run(vault.module.rewrap_secret(None, KEY, _new_root(), actor="admin-2"))
     assert vault.locks == [("rotation", False), ("rotation", True)]  # shared for the write, exclusive for the rewrap
+
+
+def test_a_promotion_refuses_a_value_another_request_staged_over_its_own(vault):
+    """#23201: request A promotes only what A staged; B's later value stays pending, never activated for A."""
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
+    a_token, b_token = vault.module.staged_token("p1-value-0123"), vault.module.staged_token("p2-value-4567")
+    _run(vault.module.set_pending(None, KEY, "p1-value-0123", secret_type=_TYPE))
+    _run(vault.module.set_pending(None, KEY, "p2-value-4567", secret_type=_TYPE))  # B replaces A's pending value
+
+    with pytest.raises(vault.module.SlmVaultStagedSuperseded):
+        _run(vault.module.promote_pending(None, KEY, staged=a_token))
+
+    assert _run(vault.module.get_secret(None, KEY)) == FIRST  # P2 was not activated on A's behalf
+    assert _run(vault.module.promote_pending(None, KEY, staged=b_token)) == vault.rows[KEY].secret_id
+    assert _run(vault.module.get_secret(None, KEY)) == "p2-value-4567"

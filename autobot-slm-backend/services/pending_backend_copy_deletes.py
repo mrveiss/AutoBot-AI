@@ -21,6 +21,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
+import aiohttp
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,7 +34,12 @@ logger = logging.getLogger(__name__)
 
 #: Seconds between retry passes; registered in ``env_registry_slm_client`` (#23200).
 RETRY_INTERVAL_SECONDS = env_int_clamped("SLM_PENDING_COPY_DELETE_INTERVAL_SECONDS", 60, min_v=5, max_v=86400)
+#: Seconds a save waits for its post-commit pass; the rest is left to the worker (#23200). Registered in
+#: ``env_registry_slm_client``. Kept under the SLM client's own request timeout so a slow backend never fails a save.
+SAVE_DRAIN_BUDGET_SECONDS = env_int_clamped("SLM_PENDING_COPY_DELETE_SAVE_BUDGET_SECONDS", 5, min_v=1, max_v=60)
 _ERROR_MAX = 255
+#: A backend that cannot be reached or answers badly: the row is kept and the pass moves on to the next copy.
+_TRANSPORT_ERRORS = (vault_client.VaultClientError, aiohttp.ClientError, asyncio.TimeoutError, OSError)
 _drain_lock = asyncio.Lock()  # one pass at a time: the post-save drain and the worker must not race on a row
 
 
@@ -85,7 +91,7 @@ async def _attempt(db: AsyncSession, row: PendingBackendCopyDelete) -> bool:
         await vault_client.delete_backend_copy(uuid.UUID(row.copy_id))
         who = row.actor or slm_vault.SERVICE_ACTOR
         await slm_vault.record_legacy_delete(_audit_name(row.provider_name), who, store="main-backend")
-    except vault_client.VaultClientError as exc:
+    except _TRANSPORT_ERRORS as exc:  # CancelledError is a BaseException: it still propagates
         await _fail(db, row, exc)
         return False
     await _remove(db, row)
@@ -106,10 +112,18 @@ async def drain_pending() -> int:
         return [await _attempt(db, row) for row in rows].count(False)
 
 
-async def drain_pending_quietly() -> None:
-    """The post-commit step of a save: a failure here is logged, never turned into a failed save."""
+async def drain_pending_quietly(bounded: bool = False) -> None:
+    """The post-commit step of a save: a failure here is logged, never turned into a failed save.
+
+    ``bounded`` (a save) waits at most ``SAVE_DRAIN_BUDGET_SECONDS``; rows not reached stay for the worker.
+    """
     try:
-        await drain_pending()
+        if bounded:
+            await asyncio.wait_for(drain_pending(), SAVE_DRAIN_BUDGET_SECONDS)
+        else:
+            await drain_pending()
+    except asyncio.TimeoutError:
+        logger.warning("post-commit backend-copy delete pass out of time; the worker retries the rest")
     except Exception as exc:  # noqa: BLE001 -- the save committed; the rows stay and the worker retries them
         logger.error("post-commit backend-copy delete pass failed: %s", type(exc).__name__)
 

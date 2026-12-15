@@ -51,3 +51,17 @@ register_env_var(
         range=(5, 86400),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="SLM_PENDING_COPY_DELETE_SAVE_BUDGET_SECONDS",
+        type=int,
+        default=5,
+        description=(
+            "Most seconds an LLM-settings save waits for its post-commit main-backend key-copy delete pass; "
+            "copies not reached in time are retried by the worker (#23200)."
+        ),
+        component="slm",
+        range=(1, 60),
+    )
+)

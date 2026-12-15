@@ -91,6 +91,11 @@ def _rotated_at_key(field: str) -> str:
     return f"{field}_rotated_at"
 
 
+def _staged_at_key(field: str) -> str:
+    """The provider-config key holding when a value rotation was staged, until its promotion lands (#23201)."""
+    return f"{field}_rotation_staged_at"
+
+
 def _vault_id_key(field: str) -> str:
     return f"{field}_vault_id"
 
@@ -274,28 +279,36 @@ async def rotate_value(
     name = sso_vault_name(provider_id, field)
     operation = await _stage_pending(name, new_value, actor_id, f"provider {provider_id} field {field}")
     now_iso = utc_timestamp()
-    await _update_provider_config(session, provider_id, {_rotated_at_key(field): now_iso})
-    await _write_audit(
-        session,
-        provider_id=provider_id,
-        action="rotate_value",
-        actor_id=actor_id,
-        details={"field": field, "vault_name": name, "rotated_at": now_iso},
-    )
+    await _update_provider_config(session, provider_id, {_staged_at_key(field): now_iso})
+    details = {"field": field, "vault_name": name, "staged_at": now_iso}
+    await _write_audit(session, provider_id=provider_id, action="rotate_value", actor_id=actor_id, details=details)
     logger.info("SSO value rotation staged: provider=%s field=%s", provider_id, field)
-    return {"vault_id": None, "rotated_at": now_iso, "action": "rotate_value", "operation": operation}
+    staged = slm_vault.staged_token(new_value)  # what promote_rotation must find pending, or it refuses
+    return {"vault_id": None, "rotated_at": now_iso, "action": "rotate_value", "operation": operation, "staged": staged}
 
 
-async def promote_rotation(*, provider_id: uuid.UUID, field: str, actor_id: str | None = None) -> str:
+async def record_promoted_rotation(session: AsyncSession, provider_id: uuid.UUID, field: str, rotated_at: str) -> None:
+    """Stamp the field rotated, once its promotion landed: the health report never shows a rotation that is not active.
+
+    The caller commits *session*. ``rotated_at`` is the staged timestamp :func:`rotate_value` returned.
+    """
+    updates = {_rotated_at_key(field): rotated_at, _staged_at_key(field): None}
+    await _update_provider_config(session, provider_id, updates)
+
+
+async def promote_rotation(
+    *, provider_id: uuid.UUID, field: str, actor_id: str | None = None, staged: str | None = None
+) -> str:
     """Make the pending value :func:`rotate_value` staged current, once the provider commit has landed.
 
     Returns the active vault entry's id. Idempotent: with nothing pending (an earlier promotion landed) it
-    returns the current entry's id. ``SSORotationError`` when the vault refuses or the entry is absent.
+    returns the current entry's id. ``SSORotationError`` when the vault refuses or the entry is absent, or when
+    the pending value is not the *staged* one (a later request replaced it).
     """
     _require_secret_field(field)
     name = sso_vault_name(provider_id, field)
     try:
-        vault_id = await slm_vault.promote_pending(None, name, actor=actor_id or slm_vault.SERVICE_ACTOR)
+        vault_id = await slm_vault.promote_pending(None, name, actor=actor_id or slm_vault.SERVICE_ACTOR, staged=staged)
         entry = None if vault_id else await slm_vault.get_entry(None, name)
     except slm_vault.SlmVaultError as exc:
         raise SSORotationError(f"value rotation could not be promoted for provider {provider_id}/{field}") from exc

@@ -196,3 +196,26 @@ def test_the_worker_retries_on_the_registered_interval(env, monkeypatch):
 
     assert passes.await_count >= 2
     assert env.mod.RETRY_INTERVAL_SECONDS == 60  # SLM_PENDING_COPY_DELETE_INTERVAL_SECONDS default
+
+
+def test_a_timed_out_copy_does_not_stop_the_next_one_and_keeps_its_row(env):
+    first, second = uuid.uuid4(), uuid.uuid4()
+    row = _pending(env, first)
+    _pending(env, second)
+    env.backend.side_effect = [asyncio.TimeoutError(), True]
+
+    left = asyncio.run(env.mod.drain_pending())
+
+    assert left == 1 and [r.copy_id for r in env.table] == [str(first)]
+    assert row.attempts == 1 and row.last_error == "TimeoutError" and env.backend.await_count == 2
+
+
+def test_a_save_waits_only_its_budget_for_the_post_commit_pass(env, monkeypatch):
+    async def stuck() -> int:
+        await asyncio.sleep(3600)
+        return 0
+
+    monkeypatch.setattr(env.mod, "drain_pending", stuck)
+    monkeypatch.setattr(env.mod, "SAVE_DRAIN_BUDGET_SECONDS", 0.01)
+
+    asyncio.run(env.mod.drain_pending_quietly(bounded=True))  # returns once the budget is spent, never raises

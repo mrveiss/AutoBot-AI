@@ -67,6 +67,8 @@ async def refuse_during_rotation(session: AsyncSession) -> None:
 async def _mark_rotation(session: AsyncSession, new_kek: bytes) -> None:
     """Record (idempotently) that entries are being rewrapped to *new_kek*; the caller holds the exclusive lock.
 
+    A rotation already marked to a different key is refused (``SlmVaultBadRotationKey``), before any entry moves.
+
     It is taken before any entry row lock, so a writer holding the shared lock cannot deadlock with the rewrap.
     """
     payload = {"target_kek_sha256": _kek_fingerprint(new_kek)}
@@ -80,8 +82,8 @@ async def _mark_rotation(session: AsyncSession, new_kek: bytes) -> None:
             wrapped_dek={},
         )
         slm_vault._add(session, marker)
-    else:
-        marker.sealed_value = payload
+    elif marker.sealed_value.get("target_kek_sha256") != payload["target_kek_sha256"]:
+        raise slm_vault.SlmVaultBadRotationKey("a rotation to another key is already marked")
     await session.flush()
 
 

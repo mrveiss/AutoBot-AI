@@ -33,6 +33,8 @@ test replaces to run the real envelope without a database.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import uuid
 from contextlib import asynccontextmanager
@@ -117,6 +119,10 @@ class SlmVaultEntryExists(SlmVaultError):
 
 class SlmVaultConflict(SlmVaultError):
     """A concurrent write to the same entry won (a unique-name violation); the caller rolls back."""
+
+
+class SlmVaultStagedSuperseded(SlmVaultError):
+    """The pending value is not the one this caller staged: a later request replaced it, so it is not promoted."""
 
 
 class SlmVaultUnavailable(SlmVaultError):
@@ -433,17 +439,33 @@ async def set_pending(
     return await set_secret(db, pending_name(name), value, secret_type=secret_type, actor=actor, operation=OP_PENDING)
 
 
-async def promote_pending(db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR) -> str | None:
+def staged_token(value: str) -> str:
+    """A digest identifying the value a request staged; :func:`promote_pending` promotes only a match."""
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _refuse_superseded(pending: SlmVaultSecret, staged: str | None) -> None:
+    """Refuse to promote a pending value other than the one the caller staged (a later request replaced it)."""
+    if staged is not None and not hmac.compare_digest(staged_token(_open(pending)), staged):
+        raise SlmVaultStagedSuperseded("the pending value was replaced by a later request")
+
+
+async def promote_pending(
+    db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR, staged: str | None = None
+) -> str | None:
     """Make *name*'s pending value current and drop the pending entry, in one commit; returns the active ``secret_id``.
 
     ``None`` when nothing is pending (an earlier promotion already landed), so a retry is idempotent. The
-    previous value is replaced only here, never when the pending one is written. Audited (``promote``).
+    previous value is replaced only here, never when the pending one is written. Audited (``promote``). With
+    *staged* (the :func:`staged_token` of the caller's own value) a pending value that differs raises
+    ``SlmVaultStagedSuperseded``: another request's value is never activated on this one's behalf.
     """
     async with _scoped(db) as session:
         await _rotation().refuse_during_rotation(session)
         pending = await _find(session, pending_name(name), lock=True)
         if pending is None:
             return None
+        _refuse_superseded(pending, staged)
         row, _ = await _row_for_write(session, name, pending.secret_type, False)
         row.category = row.category or pending.category or "system"
         _seal_into(row, _open(pending))

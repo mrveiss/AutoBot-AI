@@ -28,7 +28,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _HELPER = "autobot_shared/chat_model_context.py"
 _ALLOWED = {"autobot-backend/knowledge/base.py": 1}  # embedding kwarg ``ollama_additional_kwargs``, not a chat call
@@ -36,6 +36,10 @@ _TEST_MARKERS = ("_test.py", "/tests/", "conftest.py")
 
 
 def _is_literal(key: str, value: ast.expr) -> bool:
+    if isinstance(value, ast.UnaryOp) and isinstance(value.op, (ast.USub, ast.UAdd)):
+        value = value.operand  # ``-1`` is a unary minus over ``1`` in the syntax tree, not one constant
+        if not (isinstance(value, ast.Constant) and isinstance(value.value, int)):
+            return False  # ``-"x"`` is no literal; ``-True`` is caught as a bool below
     if not isinstance(value, ast.Constant) or isinstance(value.value, bool):
         return False
     return isinstance(value.value, int) if key == "num_ctx" else isinstance(value.value, (str, int))
@@ -57,7 +61,10 @@ def literal_sites(source: str) -> int:
 
 
 def _population(root: Path) -> list[str]:
-    paths = tracked_paths(root, "*.py")
+    try:
+        paths = tracked_paths(root, "*.py")
+    except EmptyEnumeration:  # a tree with no files is an empty population: the declared floor rejects it
+        return []
     return [p for p in paths if p != _HELPER and not any(m in f"/{p}" for m in _TEST_MARKERS)]
 
 
@@ -89,6 +96,11 @@ def _live() -> dict[str, int]:
         ('r = {"options": {"num_ctx": 4096}}', 1),
         ('r = {"keep_alive": "5m"}', 1),
         ('r = {"keep_alive": -1}', 1),
+        ('r = {"num_ctx": -4096}', 1),
+        ('r = {"keep_alive": +1}', 1),
+        ('r = {"num_ctx": -True}', 0),
+        ('r = {"keep_alive": -value}', 0),
+        ('r = {"keep_alive": -"5m"}', 0),
         ('r = {"num_ctx": ModelConfig.CHAT_NUM_CTX}', 0),
         ('r = {"num_ctx": req.metadata.get("num_ctx", 1)}', 0),
         ('r = {"keep_alive": value}', 0),

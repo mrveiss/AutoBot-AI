@@ -176,6 +176,16 @@ def _method_body(source: str, method: str) -> str:
     raise AssertionError(f"unbalanced braces scanning `{method}`'s body")  # pragma: no cover
 
 
+_STRING_OR_COMMENT_RE = re.compile(
+    r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*.*?\*/""", re.DOTALL
+)
+
+
+def _without_comments(source: str) -> str:
+    """*source* with every ``//`` and ``/* */`` comment removed; a quoted string keeps its text, even a ``//`` in it."""
+    return _STRING_OR_COMMENT_RE.sub(lambda match: match.group(1) or "", source)
+
+
 def _sent_names(body_text: str) -> frozenset[str]:
     """Every field name the method's body sends, gathered from wherever it
     builds the outbound object: an object literal passed inline to
@@ -193,6 +203,7 @@ def _sent_names(body_text: str) -> frozenset[str]:
     guard, not an AST), so it looks at every leaf object literal and bracket
     assignment in the method rather than modelling control flow."""
     names: set[str] = set()
+    body_text = _without_comments(body_text)  # a comment before a key is not part of the key (#23231)
     for literal in re.findall(r"(?<!\$)\{([^{}]*)\}", body_text):
         names.update(_literal_keys(literal))
     names.update(re.findall(r"\w+\[[\"']([\w$]+)[\"']\]\s*=(?!=)", body_text))
@@ -377,3 +388,23 @@ def test_a_quoted_key_is_counted_and_a_call_value_adds_no_key() -> None:
     inside the value, so ``b`` is not one (#23231)."""
     body = '{\n    return this.client.post("/x", { "x-trace": id, when: stamp(a, b), ids: [c, d] });\n  }'
     assert _sent_names(body) == frozenset({"x-trace", "when", "ids"})
+
+
+def test_a_comment_before_a_key_neither_hides_a_pinned_key_nor_a_sent_one() -> None:
+    """A ``//`` or ``/* */`` comment beside a key must not become part of it: the pinned ``scope`` stays counted,
+    and the commented ``limit`` the row does not pin is still flagged (#23231)."""
+    row = TsRequest("sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope"}))
+    commented = (
+        '{\n    return this.client.get("/chat/sessions", {\n'
+        "      // pinned: the visibility scope\n      scope,\n"
+        "      // Legacy result cap\n      limit: 50,\n      /* page */ offset: 0,\n    });\n  }"
+    )
+
+    assert _sent_names(commented) == frozenset({"scope", "limit", "offset"})
+    assert _unpinned_names(row, commented) == frozenset({"limit", "offset"})
+
+
+def test_a_double_slash_inside_a_quoted_string_is_not_a_comment() -> None:
+    body = '{\n    return this.client.get("/x", { url: "http://h/p", scope });\n  }'
+
+    assert _sent_names(body) == frozenset({"url", "scope"})

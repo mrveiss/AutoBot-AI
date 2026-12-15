@@ -457,7 +457,7 @@ class TestRotateKEK:
 def _rotation_stubs():
     """The provider-config write and the rotation audit row, stubbed for a value rotation."""
     stack = ExitStack()
-    stack.enter_context(patch.object(_sso_rotation_mod, "_update_provider_config", new=AsyncMock()))
+    stack.update = stack.enter_context(patch.object(_sso_rotation_mod, "_update_provider_config", new=AsyncMock()))
     stack.enter_context(patch.object(_sso_rotation_mod, "_write_audit", new=AsyncMock()))
     return stack
 
@@ -477,13 +477,15 @@ class TestRotateValue:
         monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
         session = _make_session_with_provider(_mock_provider(pid, {}))
 
-        with _rotation_stubs():
+        with _rotation_stubs() as stubs:
             result = await _sso_rotation_mod.rotate_value(
                 session, provider_id=pid, field="client_secret", new_value="new-super-secret", actor_id="admin-2"
             )
+            await _sso_rotation_mod.record_promoted_rotation(session, pid, "client_secret", result["rotated_at"])
 
+        staged, stamped = (c.args[2] for c in stubs.update.await_args_list)  # staging stamps no rotated-at (#23201)
+        assert list(staged) == ["client_secret_rotation_staged_at"] and "client_secret_rotated_at" in stamped
         assert result["action"] == "rotate_value" and result["operation"] == "pending"
-        assert "rotated_at" in result
         assert await slm.module.get_secret(None, name) == "old-secret"
         assert await slm.module.get_secret(None, slm.module.pending_name(name)) == "new-super-secret"
 
@@ -513,7 +515,7 @@ class TestRotateValue:
         pid = uuid.uuid4()
         name = f"sso:provider:{pid}:client_secret"
         await slm.module.set_secret(None, name, "old-secret", secret_type=_TYPE_SSO, actor="admin")
-        await slm.module.rewrap_secret(None, name, base64.urlsafe_b64encode(os.urandom(32)).decode())
+        await slm.module.rewrap_secret(None, name, _NEW_ROOT_KEY)
         monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
         session = _make_session_with_provider(_mock_provider(pid, {}))
 
@@ -521,6 +523,7 @@ class TestRotateValue:
             await _sso_rotation_mod.rotate_value(session, provider_id=pid, field="client_secret", new_value="new")
 
         assert str(refused.value) == slm.module.ROTATION_IN_PROGRESS_DETAIL
+        monkeypatch.setenv("AUTOBOT_SECRETS_ROOT_KEY", _NEW_ROOT_KEY)  # the entry now opens only under the new root
         assert await slm.module.get_secret(None, name) == "old-secret"
 
     @pytest.mark.asyncio

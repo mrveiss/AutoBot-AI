@@ -341,7 +341,7 @@ async def save_llm_config(
         await _upsert_setting(db, key, value, desc)
 
     await db.commit()
-    await drain_pending_quietly()  # the external copy deletes, only now the save is durable (#23200)
+    await drain_pending_quietly(bounded=True)  # the external copy deletes, only now the save is durable (#23200)
     logger.info(
         "LLM config saved: provider=%s models=%d+%d",
         config.active_provider,

@@ -177,7 +177,7 @@ def _install_pending_store(monkeypatch) -> SimpleNamespace:
     async def record_pending(db, copy_id, provider_name, actor):
         pending.recorded.append((copy_id, provider_name, actor, db.commits))
 
-    async def drain_pending_quietly():
+    async def drain_pending_quietly(bounded=False):
         pending.drained.append(_LastDb.db.commits if _LastDb.db is not None else None)
 
     _module(

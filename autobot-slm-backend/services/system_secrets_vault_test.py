@@ -563,3 +563,22 @@ class TestDeleteVaultCopyWithoutCredentials:
         path, body = post.await_args.args
         assert body["action"] == ssv.REMOTE_COPY_REMOVE_ACTION and body["keys"] == ["hf_token"]
         assert set(body) == {"action", "node_id", "keys"}
+
+
+class TestBackendCopyTombstone:
+    """#23199 over a real SQLite session: the tombstone's insert, lookup, commit and rollback (the backend is faked)."""
+
+    @pytest.mark.asyncio
+    async def test_a_committed_tombstone_blocks_the_copy_read_and_a_rolled_back_one_does_not(
+        self, async_session, fake_vault
+    ):
+        with _real_modules_swapped():
+            await fake_vault.vault_create("hf_token", "system-secret", "main-copy")
+            await ssv.record_backend_copy_tombstone(async_session, "hf_token", "admin-1")
+            await ssv.record_backend_copy_tombstone(async_session, "hf_token", "admin-2")  # found: no second row
+            await async_session.rollback()  # the delete failed with it
+            assert await ssv.retrieve_secret(async_session, "hf_token") == "main-copy"
+
+            await ssv.record_backend_copy_tombstone(async_session, "hf_token", "admin-1")
+            await async_session.commit()
+            assert await ssv.retrieve_secret(async_session, "hf_token") is None

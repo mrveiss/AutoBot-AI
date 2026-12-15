@@ -319,12 +319,23 @@ async def rotate_secret_kek(
     )
 
 
-async def _promote_committed_rotation(provider_id: uuid.UUID, field: str, actor_id: str | None) -> str:
-    """Promote the pending value after the provider commit; a refusal answers 503 and a retry promotes it (#23201)."""
-    from user_management.services.sso_rotation import SSORotationError, promote_rotation
+async def _promote_committed_rotation(
+    db: AsyncSession, provider_id: uuid.UUID, field: str, actor_id: str | None, staged: dict
+) -> str:
+    """Promote the value this request staged, then stamp the field rotated; a refusal answers 503 (#23201).
+
+    The rotated-at stamp is written only after the promotion landed, so health never reports a rotation that
+    is not active; a retry stages and promotes again.
+    """
+    from user_management.services.sso_rotation import SSORotationError, promote_rotation, record_promoted_rotation
 
     try:
-        return await promote_rotation(provider_id=provider_id, field=field, actor_id=actor_id)
+        vault_id = await promote_rotation(
+            provider_id=provider_id, field=field, actor_id=actor_id, staged=staged["staged"]
+        )
+        await record_promoted_rotation(db, provider_id, field, staged["rotated_at"])
+        await db.commit()
+        return vault_id
     except SSORotationError as exc:
         logger.error("Value rotation committed but not promoted: provider=%s field=%s", provider_id, field)
         raise HTTPException(
@@ -372,7 +383,7 @@ async def rotate_secret_value(
     logger.info("Value rotation requested: provider=%s field=%s", provider_id, body.field)
     actor_id = _actor_id(current_user)
     result = await _stage_value_rotation(db, provider_id, body, actor_id)
-    result["vault_id"] = await _promote_committed_rotation(provider_id, body.field, actor_id)
+    result["vault_id"] = await _promote_committed_rotation(db, provider_id, body.field, actor_id, result)
     return SSORotationResponse(
         provider_id=provider_id,
         field=body.field,

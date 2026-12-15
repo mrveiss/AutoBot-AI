@@ -26,6 +26,7 @@ rule.
 
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -198,6 +199,48 @@ class TestClaim:
         assert claim_key in str(err.value)
 
 
+def _is_sys_modules(node: ast.AST) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "modules" and getattr(node.value, "id", "") == "sys"
+
+
+def _executable_install_sites(source: str) -> tuple[int, int]:
+    """``(direct writes, manager installs)`` among the EXECUTABLE statements of *source*; comments and strings never count.
+
+    A direct write is ``sys.modules[name] = mod``, ``sys.modules["services"] = ...`` or
+    ``sys.modules.setdefault("api", ...)``: a stub only the process, not the manager, knows of.
+    """
+    direct = installs = 0
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Subscript) and _is_sys_modules(target.value):
+                    key = target.slice
+                    stub = isinstance(node.value, ast.Name) and node.value.id == "mod"  # a stub, not a real module
+                    direct += (isinstance(key, ast.Name) and key.id == "name" and stub) or (
+                        isinstance(key, ast.Constant) and key.value == "services"
+                    )
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            owner = node.func.value
+            if node.func.attr == "setdefault" and _is_sys_modules(owner):
+                direct += bool(node.args) and isinstance(node.args[0], ast.Constant) and node.args[0].value == "api"
+            elif node.func.attr == "install" and isinstance(owner, ast.Name) and owner.id in {"_LIFETIME", "lifetime"}:
+                installs += 1
+    return direct, installs
+
+
+class TestExecutableInstallSites:
+    def test_the_managed_install_counts_and_a_direct_write_does_not_pass_as_one(self) -> None:
+        managed = 'lifetime.install("services", pkg)\n'
+        bypassed = '# lifetime.install("services", pkg)\nsys.modules["services"] = pkg\n'
+
+        assert _executable_install_sites(managed) == (0, 1)
+        assert _executable_install_sites(bypassed) == (1, 0)  # the commented call is not a registration
+
+    def test_setdefault_of_the_api_package_is_a_direct_write_but_another_key_is_not(self) -> None:
+        assert _executable_install_sites('sys.modules.setdefault("api", pkg)') == (1, 0)
+        assert _executable_install_sites('sys.modules.setdefault("python_multipart", pkg)') == (0, 0)
+
+
 class TestRegistration:
     def test_it_registers_once_and_only_once(self, tree: Path) -> None:
         class _PM:
@@ -225,11 +268,12 @@ class TestRegistration:
         # being recorded is invisible to it, which is how `services` survived
         # the first version of this fix (it is built by hand, not via `_stub`).
         # #23141: the install sites moved to testkit/slm_conftest_stubs.py; the conftest still holds the loader.
-        source = (Path(__file__).parent / "conftest.py").read_text(encoding="utf-8")
-        source += (Path(__file__).parent / "testkit" / "slm_conftest_stubs.py").read_text(encoding="utf-8")
-        installs = source.count("sys.modules[name] = mod") + source.count('sys.modules["services"] = _services_pkg')
-        installs += source.count('sys.modules.setdefault("api"')
-        records = source.count("_LIFETIME.install(") + source.count("lifetime.install(")
+        here = Path(__file__).parent
+        sites = [
+            _executable_install_sites((here / relative).read_text(encoding="utf-8"))
+            for relative in ("conftest.py", "testkit/slm_conftest_stubs.py")
+        ]
+        installs, records = (sum(counts) for counts in zip(*sites))
 
         assert installs == 0, "a stub put in sys.modules by hand cannot be withdrawn: use _LIFETIME.install"
         # The exact count, so coverage cannot shrink silently: a site removed or bypassed fails here, and a site

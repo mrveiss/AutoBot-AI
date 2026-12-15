@@ -335,7 +335,37 @@ def _make_self_model_store_awaitable() -> None:
     _AWAITED = "apply_heartbeat_extra_data apply_observations revision sweep_stale load_rows load_page"
     for _awaited in _AWAITED.split():
         setattr(sys.modules["services.self_model_store"], _awaited, AsyncMock())
+    sys.modules["services.self_model_store"].node_ids_by_host = AsyncMock(return_value={})  # api/self_model.py:177
     sys.modules["services.self_model_store"].acknowledged_inventory_hash = AsyncMock(return_value=None)
+
+
+#: What an awaited stub binding resolves to when the caller unpacks or iterates it (a bare ``AsyncMock`` yields a
+#: ``MagicMock`` that cannot be unpacked); any other awaited binding resolves to ``None``.
+_AWAITED_RESULTS = {
+    "compute_all_components_drift": ([], ""),
+    "restart_service_list": ([], 0, 0),
+    "run_ansible_service_action": (True, ""),
+    "restart_single_service": {},
+    "list_roles": [],
+    "get_role_definitions": [],
+    "seed_default_roles": 0,
+    "node_ids_by_host": {},
+}
+#: The stubbed service modules whose awaited functions are bound from the real source (#23141): a plain
+#: ``MagicMock`` child raises ``TypeError`` when awaited, so any route test without its own patch failed there.
+_AWAITED_SERVICE_MODULES = ("code_status", "full_tree_drift", "role_registry", "service_restart")
+
+
+def _make_service_stubs_awaitable(conftest_dir: Path) -> None:
+    """Bind every ``async def`` of the real service module as an ``AsyncMock`` on its stub; sync ones stay mocks."""
+    for _name in _AWAITED_SERVICE_MODULES:
+        _tree = ast.parse((conftest_dir / "services" / f"{_name}.py").read_text(encoding="utf-8"))
+        _stub_mod = sys.modules[f"services.{_name}"]
+        if not isinstance(_stub_mod, ModuleStub):  # a real module already there keeps its own coroutines
+            continue
+        for _fn in _tree.body:
+            if isinstance(_fn, ast.AsyncFunctionDef) and not _fn.name.startswith("_"):
+                setattr(_stub_mod, _fn.name, AsyncMock(return_value=_AWAITED_RESULTS.get(_fn.name)))
 
 
 def _install_service_stubs(lifetime, conftest_dir: Path) -> None:
@@ -343,6 +373,7 @@ def _install_service_stubs(lifetime, conftest_dir: Path) -> None:
     _install_services_package(lifetime, conftest_dir)
     _stub_service_children(lifetime, conftest_dir)
     _make_self_model_store_awaitable()
+    _make_service_stubs_awaitable(conftest_dir)
 
 
 # #16712/#16722 (#17133 review): pytest.ini's --import-mode=importlib collects a
