@@ -25,13 +25,13 @@ from typing import Any, Dict, List, Tuple
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.paths import project_root, scrubbed_git_env
 from autobot_shared.status_enums import Severity
 from autobot_shared.subprocess_reap import kill_and_reap
 from utils.file_categorization import SKIP_DIRS
 
 # Issue #542: Handle imports for both standalone execution and backend import
-_project_root = Path(__file__).resolve().parents[3]
+_project_root = project_root()  # #18101: the canonical resolver, not a depth
 if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
