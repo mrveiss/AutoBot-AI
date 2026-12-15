@@ -6,9 +6,10 @@
 
 ``services/slm_vault.py`` seals every value with ``autobot_shared.secrets_envelope`` and reaches its rows
 only through ``_find`` / ``_list`` / ``_add`` / ``_remove`` / ``_scoped``. ``install`` loads the real
-module, replaces just those five and the audit writer, and returns a :class:`Double`: what a test reads
-back is what the vault would store (sealed JSON, by key name) and what it audited. Nothing here fakes the
-crypto, so a test that sets a key, rotates it and reads it back proves the envelope round trip.
+module, replaces just those five and the audit writer (and records the rotation lock), and returns a
+:class:`Double`: what a test reads back is what the vault would store (sealed JSON, by key name) and what it
+audited. Nothing here fakes the crypto, so a test that sets a key, rotates it and reads it back proves
+the envelope round trip.
 
 Shared by the per-surface tests (system secrets route, LLM keys, SSO secrets); ``tests/conftest.py`` puts
 ``tests/`` on ``sys.path`` (the importlib import mode adds none), so a test file imports this by name.
@@ -73,6 +74,7 @@ class Double:
         self.rows: dict[str, Row] = {}
         self.audit: list[dict] = []
         self.audit_fails = False
+        self.locks: list[tuple[str, bool]] = []  # (what, exclusive): the rotation advisory locks taken
 
     def names(self) -> list[str]:
         return sorted(self.rows)
@@ -172,7 +174,11 @@ def _patch_rows(monkeypatch, double: Double) -> None:
                 double.rows.update(before)
             raise
 
-    for name, fn in (("_find", find), ("_list", list_), ("_add", add), ("_remove", remove), ("_scoped", scoped)):
+    async def lock_rotation(_db, *, exclusive):  # the real one runs SQL against Postgres; recorded here
+        double.locks.append(("rotation", exclusive))
+
+    seams = (("_find", find), ("_list", list_), ("_add", add), ("_remove", remove), ("_scoped", scoped))
+    for name, fn in (("_lock_rotation", lock_rotation), *seams):
         monkeypatch.setattr(module, name, fn)
 
 

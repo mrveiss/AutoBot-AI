@@ -124,3 +124,91 @@ def test_a_promotion_during_a_rotation_is_refused(vault):
     _rotating(vault)
     with pytest.raises(vault.module.SlmVaultRotationInProgress):
         _run(vault.module.promote_pending(None, KEY, actor="admin-1"))
+
+
+class _RotationLock:
+    """The advisory lock's semantics for one event loop: shared holders exclude an exclusive taker, until their commit."""
+
+    def __init__(self) -> None:
+        self.shared: set = set()
+        self.exclusive = None
+        self.changed = asyncio.Condition()
+
+    async def take(self, *, exclusive: bool) -> None:
+        task = asyncio.current_task()
+        async with self.changed:
+            if exclusive:
+                await self.changed.wait_for(lambda: not (self.shared - {task}) and self.exclusive in (None, task))
+                self.exclusive = task
+            else:
+                await self.changed.wait_for(lambda: self.exclusive in (None, task))
+                self.shared.add(task)
+
+    async def release(self) -> None:
+        task = asyncio.current_task()
+        async with self.changed:
+            self.shared.discard(task)
+            self.exclusive = None if self.exclusive is task else self.exclusive
+            self.changed.notify_all()
+
+
+def _model_the_locks(vault, monkeypatch) -> _RotationLock:
+    """Replace the recorded lock with real exclusion that is released when the vault's scope (the commit) ends."""
+    from contextlib import asynccontextmanager
+
+    lock, scoped = _RotationLock(), vault.module._scoped
+
+    async def take(_session, *, exclusive):
+        await lock.take(exclusive=exclusive)
+
+    @asynccontextmanager
+    async def committing(db):
+        try:
+            async with scoped(db) as session:
+                yield session
+        finally:
+            await lock.release()
+
+    monkeypatch.setattr(vault.module, "_lock_rotation", take)
+    monkeypatch.setattr(vault.module, "_scoped", committing)
+    return lock
+
+
+def test_a_writer_that_read_no_marker_commits_before_the_marker_can_and_is_rewrapped(vault, monkeypatch):
+    """The interleaving of #23198's race: write reads "no marker", rewrap tries to mark, write commits, then marks."""
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
+    _model_the_locks(vault, monkeypatch)
+    new_root = _new_root()
+    gate, events = asyncio.Event(), []
+    audit = vault.module._audit
+
+    async def paused_audit(*args, **kwargs):
+        events.append("writer read no marker")
+        await gate.wait()  # the writer is between its marker read and its commit
+        return await audit(*args, **kwargs)
+
+    monkeypatch.setattr(vault.module, "_audit", paused_audit)
+
+    async def scenario():
+        writer = asyncio.create_task(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"))
+        while not events:
+            await asyncio.sleep(0)
+        rewrap = asyncio.create_task(vault.module.rewrap_secret(None, KEY, new_root, actor="admin-2"))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        events.append(f"marker present while writer open: {vault.module.ROTATION_MARKER in vault.rows}")
+        gate.set()
+        await asyncio.gather(writer, rewrap)
+
+    _run(scenario())
+
+    assert events == ["writer read no marker", "marker present while writer open: False"]
+    assert vault.module.ROTATION_MARKER in vault.rows
+    monkeypatch.setenv(ROOT_KEY_ENV, new_root)  # the cutover: the write that raced the marker still opens
+    assert _run(vault.module.get_secret(None, KEY)) == SECOND
+
+
+def test_a_writer_and_the_rewrap_take_the_lock_in_the_modes_the_race_needs(vault):
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
+    _run(vault.module.rewrap_secret(None, KEY, _new_root(), actor="admin-2"))
+    assert vault.locks == [("rotation", False), ("rotation", True)]  # shared for the write, exclusive for the rewrap

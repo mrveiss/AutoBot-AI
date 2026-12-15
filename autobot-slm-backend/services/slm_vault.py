@@ -38,7 +38,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -79,6 +79,9 @@ NAME_MAX_LENGTH = 255
 OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE, OP_REWRAP = "set", "rotate", "delete", "migrate", "rewrap"
 OP_PENDING, OP_PROMOTE, OP_ROTATION_ABORT = "pending", "promote", "rotation-abort"
 OP_REMOTE_COPY_POSSIBLE = "remote-copy-possible"
+#: Transaction-scoped advisory lock id that orders vault writes against the rotation marker (#23198). Writers take
+#: it shared, ``rewrap_secret`` and ``abort_rotation`` exclusive; the id is arbitrary but unique in the SLM.
+ROTATION_LOCK_ID = 23198
 #: Name of the one reserved row that marks a root-key rotation in progress (#23198); it holds no secret, only the
 #: fingerprint of the KEK the pass is rewrapping to. Durable and in the vault's own table, so every worker sees it.
 ROTATION_MARKER = "slm-vault:rotation-in-progress"
@@ -325,6 +328,17 @@ def _kek_fingerprint(kek: bytes) -> str:
     return hashlib.sha256(kek).hexdigest()
 
 
+async def _lock_rotation(session: AsyncSession, *, exclusive: bool) -> None:
+    """Take the rotation advisory lock until the transaction ends: shared for a writer, exclusive to mark/abort.
+
+    A row lock cannot serve: before the first rewrap there is no marker row to lock, and a writer that read "no
+    marker" could commit after the marker did. The advisory lock exists whether or not the row does, so a writer
+    either sees the marker (and is refused) or commits before the marker can (#23198).
+    """
+    function = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
+    await session.execute(text(f"SELECT {function}(:lock_id)"), {"lock_id": ROTATION_LOCK_ID})  # nosec B608
+
+
 async def refuse_during_rotation(session: AsyncSession) -> None:
     """Raise ``SlmVaultRotationInProgress`` while a rotation's target key is not yet the loaded root key (#23198).
 
@@ -334,6 +348,7 @@ async def refuse_during_rotation(session: AsyncSession) -> None:
     no secret, so no credential data goes with it. A later revert to the old root key is then NOT blocked by the
     vault: entries rewrapped to the new key do not open under the old one, which is the operator's to avoid.
     """
+    await _lock_rotation(session, exclusive=False)
     marker = await _find(session, ROTATION_MARKER)
     if marker is None:
         return
@@ -343,7 +358,11 @@ async def refuse_during_rotation(session: AsyncSession) -> None:
 
 
 async def _mark_rotation(session: AsyncSession, new_kek: bytes) -> None:
-    """Record (idempotently) that entries are being rewrapped to *new_kek*, so writes are refused until cutover."""
+    """Record (idempotently) that entries are being rewrapped to *new_kek*, so writes are refused until cutover.
+
+    The caller already holds the exclusive rotation lock (taken before any entry row lock, so a writer holding the
+    shared lock and waiting on an entry row cannot deadlock with it).
+    """
     payload = {"target_kek_sha256": _kek_fingerprint(new_kek)}
     marker = await _find(session, ROTATION_MARKER, lock=True)
     if marker is None:
@@ -516,6 +535,7 @@ async def rewrap_secret(
     """
     new_kek = _new_kek(new_root_key_b64)
     async with _scoped(db) as session:
+        await _lock_rotation(session, exclusive=True)  # before any row lock: writers hold the shared lock first
         row = await _find(session, name, lock=True)  # a concurrent rotation re-keys the row: wait, then read it
         if row is None:
             return False
