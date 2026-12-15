@@ -96,6 +96,8 @@ python:
   - 'scripts/ci/apt_network_config.sh'
   - 'scripts/ci/overlay_venv.sh'  # #22943: repo_tests/ci_shared_suite_venv_is_never_mutated_test.py reads it
   - 'scripts/ci/clean_install_tty.exp'
+  - 'scripts/ci/pytest_crash_gate.sh'  # #23050: repo_tests/ci_faulthandler_timeout_16516_test.py pins its call
+  - 'scripts/ci/pytest_inflight_report.sh'  # #23190: repo_tests/ci_inflight_watch_23190_test.py runs it
   # #17500, #18729: compose_exposure_and_credentials_17500_test.py and docker_admin_seed_18729_test.py read the secrets generator.
   - 'docker/generate-secrets.sh'
   - 'docker/write-redis-acl.sh'

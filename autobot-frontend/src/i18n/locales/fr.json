@@ -5164,6 +5164,8 @@
   "chat.modelPicker.label": "Modèle",
   "chat.modelPicker.auto": "Auto (modèle par défaut)",
   "chat.modelPicker.title": "Choisir le modèle et le fournisseur pour cette conversation",
+  "chat.modelPicker.unavailable": "indisponible",
+  "chat.modelPicker.error": "Liste des modèles indisponible",
   "budgetPolicies": {
     "title": "Politiques de budget",
     "subtitle": "Gérez les seuils de dépenses et les règles de pause automatique des agents",
