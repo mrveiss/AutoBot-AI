@@ -45,7 +45,7 @@ from autobot_shared.worker_loop import run_in_worker_loop
 from llc.models.enums import ApprovalStatus, ApprovalType
 from llc.services.approval import ApprovalService
 from llc.services.workspace_disposal import DisposalVerdict, dispose_workspace, work_landed
-from llc.services.workspace_lease import lease_for_path, reclaim_expired
+from llc.services.workspace_lease import _serialise_path_acquisition, lease_for_path, reclaim_expired
 from models.approval import Approval
 from user_management.database import get_async_session_factory
 from utils.celery_reliability import (
@@ -218,32 +218,54 @@ async def _log_aged_out(session) -> int:
     return len(aged)
 
 
+async def _dispose_approved_entry(session, entry: dict) -> tuple[bool, dict]:
+    """Dispose of one approved path, the caller holding its path lock. Returns (disposed, outcome)."""
+    path, branch = entry.get("path"), entry.get("branch")
+    # Landedness is re-proved below, but an approval can sit for days and a path freed at proposal time may have
+    # been leased again since. Disposing then deletes a workspace somebody is currently working in. #17038 exists
+    # so a destructive act is not carried out on a stale judgement, and the judgement being re-proved was only ever
+    # about the git state (#17725 review). The path lock (#23221) makes this check and the delete one decision:
+    # ``acquire_lease`` takes the same lock before its own check, so no lease is granted in between.
+    held = await lease_for_path(session, path)
+    if held is not None and held.is_live(datetime.now(timezone.utc)):
+        detail = f"a live lease was taken after approval (owner={held.owner})"
+        logger.warning("#16818: approved disposal of %s refused at execution -- %s", path, detail)
+        return False, {"path": path, "verdict": "lease_held", "detail": detail}
+    check = await dispose_workspace(path, branch)
+    if check.verdict is not DisposalVerdict.LANDED:
+        logger.warning("#16818: approved disposal of %s refused at execution -- %s", path, check.detail)
+    return check.verdict is DisposalVerdict.LANDED, {
+        "path": path,
+        "verdict": check.verdict.value,
+        "detail": check.detail,
+    }
+
+
+async def _lock_approved_paths(session, entries: list[dict]) -> None:
+    """Take every path lock of one approval, in sorted order, held until its commit (#23221).
+
+    One lock at a time on either side (``acquire_lease`` takes a single path lock), and a sorted order between
+    sweeps, so no two holders can wait on each other.
+    """
+    for path in sorted({entry["path"] for entry in entries if entry.get("path")}):
+        await _serialise_path_acquisition(session, path)
+
+
 async def _execute_approved(session) -> tuple[int, int]:
-    """Dispose of approved paths, re-proving landedness. Returns (disposed, refused)."""
+    """Dispose of approved paths, re-proving landedness. Returns (disposed, refused).
+
+    One transaction per approval (#23221): its path locks are taken before any lease check and held across the
+    deletes, then released by the commit that also records the outcome.
+    """
     disposed = refused = 0
     for approval in await _approved_proposals(session):
+        entries = (approval.context or {}).get("workspaces", [])
+        await _lock_approved_paths(session, entries)
         outcomes = []
-        for entry in (approval.context or {}).get("workspaces", []):
-            path, branch = entry.get("path"), entry.get("branch")
-            # Landedness is re-proved below, but an approval can sit for days and a
-            # path freed at proposal time may have been leased again since. Disposing
-            # then deletes a workspace somebody is currently working in. #17038 exists
-            # so a destructive act is not carried out on a stale judgement, and the
-            # judgement being re-proved was only ever about the git state (#17725 review).
-            held = await lease_for_path(session, path)
-            if held is not None and held.is_live(datetime.now(timezone.utc)):
-                refused += 1
-                detail = f"a live lease was taken after approval (owner={held.owner})"
-                logger.warning("#16818: approved disposal of %s refused at execution -- %s", path, detail)
-                outcomes.append({"path": path, "verdict": "lease_held", "detail": detail})
-                continue
-            check = await dispose_workspace(path, branch)
-            if check.verdict is DisposalVerdict.LANDED:
-                disposed += 1
-            else:
-                refused += 1
-                logger.warning("#16818: approved disposal of %s refused at execution -- %s", path, check.detail)
-            outcomes.append({"path": path, "verdict": check.verdict.value, "detail": check.detail})
+        for entry in entries:
+            done, outcome = await _dispose_approved_entry(session, entry)
+            disposed, refused = disposed + done, refused + (not done)
+            outcomes.append(outcome)
         # Written back so the decision, the evidence and what actually happened live on
         # one record. A re-proof that refuses is part of the trail, not a silent skip.
         approval.context = {
@@ -251,6 +273,7 @@ async def _execute_approved(session) -> tuple[int, int]:
             "executed_at": datetime.now(timezone.utc).isoformat(),
             "execution_outcomes": outcomes,
         }
+        await session.commit()
     return disposed, refused
 
 
@@ -309,13 +332,17 @@ async def _async_sweep() -> dict:
     async with factory() as session:
         reclaimed = await reclaim_expired(session)
         candidates = [(lease.path, lease.branch, lease.company_id) for lease in reclaimed]
-        disposed, refused = await _execute_approved(session)
+        # Reclaim and proposal are committed together BEFORE execution: ``_execute_approved`` commits per approval
+        # (#23221), and a reclaim committed on its own would lose its candidates if the proposal then failed -- the
+        # leases are released, so no later sweep finds them again.
         proposed, approval = await _propose(session, candidates)
         await session.commit()
         if approval is not None:
             # After the commit, per publish_requested's own contract. Subscribers to
             # llc:approval_requested are the only route a human hears about a proposal.
             await ApprovalService().publish_requested(approval)
+        disposed, refused = await _execute_approved(session)
+        await session.commit()
 
     # Every number reported, including the zeros: a sweep that found nothing and a sweep
     # that did not run must not look the same in the logs.

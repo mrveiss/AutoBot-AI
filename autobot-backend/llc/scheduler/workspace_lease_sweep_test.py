@@ -100,7 +100,7 @@ def _install(sweep, monkeypatch, *, reclaimed=(), landed=None, approvals=(), dis
         return (landed or {}).get(path, DisposalCheck(DisposalVerdict.LANDED, "on a remote"))
 
     async def _dispose(path, branch):
-        assert session.committed is False, "disposal runs inside the sweep transaction"
+        assert session.locked_paths, "the path lock is taken before the directory is touched (#23221)"
         return (disposals or {}).get(path, DisposalCheck(DisposalVerdict.LANDED, "on a remote"))
 
     requested = []
@@ -120,6 +120,12 @@ def _install(sweep, monkeypatch, *, reclaimed=(), landed=None, approvals=(), dis
     async def _lease_for_path(_s, path):
         return (leases or {}).get(path)
 
+    session.locked_paths = []
+
+    async def _lock(_s, path):
+        session.locked_paths.append(path)
+
+    monkeypatch.setattr(sweep, "_serialise_path_acquisition", _lock)
     monkeypatch.setattr(sweep, "lease_for_path", _lease_for_path)
     monkeypatch.setattr(sweep, "reclaim_expired", _reclaim)
     monkeypatch.setattr(sweep, "work_landed", _landed)
