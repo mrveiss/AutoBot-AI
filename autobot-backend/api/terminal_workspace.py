@@ -20,6 +20,7 @@ from services.agent_terminal.session_workspace import (
     require_chat_owner,
     session_workspace_dir,
 )
+from services.agent_terminal.workspace_confirm import refusal_text
 from services.agent_terminal.workspace_fence import FENCED_REFUSAL, bind_shell
 from services.simple_pty import simple_pty_manager
 from utils.chat_utils import get_chat_history_manager
@@ -121,7 +122,7 @@ class TerminalWorkspaceMixin:
             self.workspace_dir = await self._lease_workspace()
         except WorkspaceUnavailable as exc:
             self._refusal = FENCED_REFUSAL if str(exc) == FENCED_REFUSAL else GENERIC_REFUSAL  # fixed texts only
-            await self.send_message({"type": "error", "content": f"command not run: {exc}"})
+            await self.send_message({"type": "error", "content": refusal_text(exc)})  # fixed text only (#17601)
             return False
         if not self._rejoin_shell():
             self._refusal = GENERIC_REFUSAL
@@ -134,6 +135,8 @@ class TerminalWorkspaceMixin:
         """After a fence closed this terminal's shell, start a new one in the regranted workspace (#23221).
 
         Its output reader ended with the old shell's close event, so it is started again. False if no shell can start.
+        A reader still running is left alone on purpose: it reads ``self.pty_process`` on every pass, so it follows the
+        new shell without a restart.
         """
         if self.pty_process.is_alive():
             return True
@@ -153,7 +156,9 @@ class TerminalWorkspaceMixin:
         """
         if not await self._renew_workspace(True):
             return False
-        await self.send_to_terminal(text)
+        if not await self.send_to_terminal(text):  # the client was told; the line did not reach the shell
+            self._refusal = GENERIC_REFUSAL
+            return False
         return True
 
     async def _renew_for_input(self, message: dict) -> bool:
@@ -166,7 +171,11 @@ class TerminalWorkspaceMixin:
             raise TerminalInputRefused(self._refusal)
 
     async def send_gated_input(self, text: str) -> None:
-        """REST input, gated like the socket's: confirmed first, written only if the hold still stands."""
+        """REST input, gated like the socket's: a submitted line goes through the last gate, ``send_confirmed_line``."""
+        if text_submits_line(text):
+            if not await self.send_confirmed_line(text):
+                raise TerminalInputRefused(self._refusal)
+            return
         await self._require_workspace_for_input(text)
         await self.send_to_terminal(text)
 

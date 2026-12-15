@@ -32,7 +32,7 @@ from fastapi import WebSocket
 
 # Import models from dedicated module (Issue #185)
 from api.schemas_terminal import SecurityLevel
-from api.terminal_workspace import WORKSPACE_USING_MESSAGES, TerminalWorkspaceMixin
+from api.terminal_workspace import WORKSPACE_USING_MESSAGES, TerminalWorkspaceMixin, text_submits_line
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import CommandRisk
 from chat_history import ChatHistoryManager
@@ -209,21 +209,20 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
         except Exception as e:
             logger.error("Error sending message: %s", e)
 
-    async def send_to_terminal(self, text: str):
-        """Send text input to terminal process"""
+    async def send_to_terminal(self, text: str) -> bool:
+        """Send text input to terminal process; False (after telling the client) if it was not written."""
         if self.pty_process and self.pty_process.is_alive():
-            # Send to actual PTY process
             try:
                 success = self.pty_process.write_input(text)
                 if not success:
                     await self.send_message({"type": "error", "content": "Failed to write to terminal"})
-                return
+                return bool(success)
             except Exception as e:
                 logger.error("Error writing to PTY: %s", e)
                 await self.send_message({"type": "error", "content": "Terminal error"})
         else:
-            # PTY not available
             await self.send_message({"type": "error", "content": "Terminal not available"})
+        return False
 
     async def start(self):
         """Start the terminal session"""
@@ -577,7 +576,7 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
             await self.send_message({**security_warning_payload(command, risk_level), "timestamp": time.time()})
             return True  # Command was blocked
 
-        # Last gate before the shell (#23221): a refused line is recorded as refused, not as sent
+        # Last gate before the shell (#23221): a refused or failed write is recorded as refused, not as sent
         if not await self.send_confirmed_line(text):
             await self._log_command_to_terminal_logger(command, "refused")
             return True
@@ -612,10 +611,10 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
         await self._chat.write_to_transcript(text)
 
         # Check if command is complete (Enter pressed)
-        if "\r" in text or "\n" in text:
+        if text_submits_line(text):  # Enter or Ctrl+O: the same security check for both
             command = self._extract_command_from_buffer(text)
             if not command:
-                await self.send_to_terminal(text)
+                await self.send_confirmed_line(text)
                 return
 
             logger.info(f"[COMPLETE COMMAND] Session {self.session_id}: {repr(command)}")

@@ -30,6 +30,7 @@ from llc.services.workspace_lease import (
     acquire_lease,
     release_for_run,
 )
+from llc.sweep_cadence import STALLED_SWEEP_INTERVAL_SECONDS
 
 logger = get_logger(__name__)
 
@@ -38,9 +39,8 @@ logger = get_logger(__name__)
 #: another agent, while the run is still working.
 RUN_LEASE_MARGIN_SECONDS = env_int_clamped("LLC_RUN_LEASE_MARGIN_SECONDS", 30 * 60, 60, 24 * 60 * 60)
 
-#: How often the stalled-run sweep runs (``llc-stalled-run-sweep`` in ``celery_app``: hourly). The stall timeout only
-#: makes a run eligible; the sweep that acts on it comes up to one interval later, so the deadline must cover it too.
-STALLED_SWEEP_INTERVAL_SECONDS = env_int_clamped("LLC_STALLED_SWEEP_INTERVAL_SECONDS", 60 * 60, 60, 24 * 60 * 60)
+# The stall timeout only makes a run eligible; the sweep that acts on it comes up to one STALLED_SWEEP_INTERVAL_SECONDS
+# later (one definition with the beat schedule, ``llc.sweep_cadence``), so the lease deadline covers it too.
 
 
 def run_lease_ttl_seconds() -> int:

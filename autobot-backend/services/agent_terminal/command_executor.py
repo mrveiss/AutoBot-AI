@@ -48,7 +48,7 @@ from .session_workspace import (
     shell_in_workspace,
 )
 from .utils import is_interactive_command
-from .workspace_confirm import confirm_hold
+from .workspace_confirm import confirm_hold, refusal_text
 
 logger = get_logger(__name__)
 
@@ -190,7 +190,7 @@ class CommandExecutor:
                 f"agent:{session.session_id}",
             )
         except WorkspaceUnavailable as exc:
-            session.metadata[REFUSAL_KEY] = f"command not run: {exc}"
+            session.metadata[REFUSAL_KEY] = refusal_text(exc)
             logger.error("Not running in PTY session %s: %s", pty_session_id, exc)
             return None
         session.metadata[WORKSPACE_KEY] = workspace_dir
@@ -224,7 +224,7 @@ class CommandExecutor:
                 f"agent:{session.session_id}",
             )
         except WorkspaceUnavailable as exc:
-            session.metadata[REFUSAL_KEY] = f"command not run: {exc}"
+            session.metadata[REFUSAL_KEY] = refusal_text(exc)
             return False
         pty = self._alive_pty(session)
         if pty is None:
