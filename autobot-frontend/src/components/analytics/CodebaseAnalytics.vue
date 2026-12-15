@@ -525,7 +525,6 @@ const {
   addToKnowledgeBase,
   STORAGE_KEY_PATH,
 } = useSourceRegistry({ t, showToast, notify })
-// GH#11129: the Company OS project name labelling each source
 const { codeSourceProjectMap, selectedSourceProject, loadProjectRepoMap } = useProjectRepoLabels(selectedSource)
 
 const analyzing = ref(false)
@@ -562,8 +561,7 @@ const {
   importTreeLoading,
   importTreeError,
   progressPercent,
-  progressStatus,
-  progressState, reportStatus,
+  progressStatus, progressState, reportStatus,
   hasAnyResults,
   availableCategories,
   smellsForPanel, smellsExport, smellsStale, smellsError, smellsLoading, smellCategory, selectSmellCategory, loadSmellProblems, resetSmells,
@@ -882,8 +880,7 @@ const runFullAnalysis = async () => {
   ])
   const succeeded = scanRunner.completedCount.value
   const total = scanRunner.totalCount.value
-  const scanState = scanRunner.failedCount.value > 0 ? 'scansPartial' : 'scansCompleted'
-  reportStatus(t('analytics.codebase.status.analysisComplete', { succeeded, total }), scanState)
+  reportStatus(t('analytics.codebase.status.analysisComplete', { succeeded, total }), scanRunner.failedCount.value > 0 ? 'scansPartial' : 'scansCompleted')
   if (scanRunner.failedCount.value > 0) {
     const failedNames = scanRunner.results.value
       .filter(r => r.status === 'failed')

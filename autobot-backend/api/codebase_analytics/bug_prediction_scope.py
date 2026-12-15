@@ -174,7 +174,7 @@ def run_bug_prediction(file_path: str, scan_root: Optional[Path], factory: Calla
     try:
         problem = _problem_from(predictor.analyze_file(file_path))
     except CONTRACT_ERRORS:
-        raise  # a bug in the predictor or this module: the caller reports it once (`analyzers._run_bug_prediction`)
+        raise  # a bug in the predictor or this module: the caller reports it once (`run_bug_prediction_reporting`)
     except Exception:
         run = _scan_run.get()
         if run is not None:
@@ -182,3 +182,18 @@ def run_bug_prediction(file_path: str, scan_root: Optional[Path], factory: Calla
         logger.exception("Bug prediction failed for %s under source root %s", file_path, scan_root)
         return []
     return [problem] if problem else []
+
+
+def run_bug_prediction_reporting(
+    file_path: str, scan_root: Optional[Path], factory: Callable[[str], Any]
+) -> List[Dict]:
+    """`run_bug_prediction`, keeping the file's other results when bug prediction itself is broken.
+
+    A contract error is a bug in bug prediction, not in the file: it is counted in the scan stats and logged once.
+    """
+    try:
+        return run_bug_prediction(file_path, scan_root, factory)
+    except CONTRACT_ERRORS:
+        if record_contract_error() == 1:
+            logger.exception("Bug prediction is broken (contract error), first seen on %s", file_path)
+        return []

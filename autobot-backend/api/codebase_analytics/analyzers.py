@@ -24,7 +24,7 @@ from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 from type_defs.common import Metadata
 
-from .bug_prediction_scope import CONTRACT_ERRORS, record_contract_error, run_bug_prediction
+from .bug_prediction_scope import run_bug_prediction_reporting
 from .problem_dedup import dedupe_same_location_problems
 
 logger = get_logger(__name__)
@@ -1002,13 +1002,7 @@ def _run_bug_prediction(file_path: str, scan_root: Path | None) -> List[Dict]:
     """Bug prediction from the scanned source's own repository (#22133)."""
     if not _analyzers_available:
         return []
-    try:
-        return run_bug_prediction(file_path, scan_root, BugPredictor)
-    except CONTRACT_ERRORS:
-        # A bug in bug prediction, not in this file: keep the file's other results and report it in the scan stats.
-        if record_contract_error() == 1:
-            logger.exception("Bug prediction is broken (contract error), first seen on %s", file_path)
-        return []
+    return run_bug_prediction_reporting(file_path, scan_root, BugPredictor)
 
 
 def _run_code_intelligence_analyzers(file_path: str, scan_root: Path | None = None) -> List[Dict]:
@@ -1565,8 +1559,7 @@ async def _run_analysis_phases(
     except Exception as e:
         logger.debug("Race condition detection skipped for %s: %s", file_path, e)
 
-    # Phase 5: Code intelligence analyzers (#711: thread pool, keeps the loop free)
-    # to_thread copies the context, which carries the scan run (bug_prediction_scope._scan_run): keep it that way
+    # Phase 5: Code intelligence analyzers (#711: thread pool; keeps the contextvar scan run)
     problems.extend(await asyncio.to_thread(_run_code_intelligence_analyzers, file_path, scan_root))
 
     # Phase 6: Count line types (Issue #368)
