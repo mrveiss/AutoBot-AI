@@ -90,10 +90,14 @@ class WorkflowVersion:
     data: Dict[str, Any]
     created_at: str  # ISO-8601 UTC timestamp
     notes: str = ""
+    pending: bool = False  # written but not yet applied (a restore in flight): never listed, read or diffed
 
     def to_dict(self) -> Dict[str, Any]:
-        """Return a JSON-serializable representation."""
-        return asdict(self)
+        """Return a JSON-serializable representation; ``pending`` is stored only while it is true."""
+        raw = asdict(self)
+        if not self.pending:
+            del raw["pending"]
+        return raw
 
     @classmethod
     def from_dict(cls, raw: Dict[str, Any]) -> "WorkflowVersion":
@@ -104,6 +108,7 @@ class WorkflowVersion:
             data=raw.get("data", {}),
             created_at=raw["created_at"],
             notes=raw.get("notes", ""),
+            pending=bool(raw.get("pending", False)),
         )
 
 
@@ -130,6 +135,8 @@ class WorkflowVersionStore:
         workflow_id: str,
         data: Dict[str, Any],
         notes: str = "",
+        *,
+        pending: bool = False,
     ) -> int | None:
         """
         Persist *data* as the next version of *workflow_id* (#2145).
@@ -142,6 +149,7 @@ class WorkflowVersionStore:
             workflow_id: Workflow being snapshotted.
             data: Full workflow data dict to store.
             notes: Optional human-readable annotation for this version.
+            pending: Store the row hidden from list/get/diff until ``publish_version`` (a restore not yet applied).
 
         Returns:
             The new version number on success, None when Redis is unavailable.
@@ -153,11 +161,21 @@ class WorkflowVersionStore:
 
         version = await self._next_version(redis, workflow_id)
         record = WorkflowVersion(
-            workflow_id=workflow_id, version=version, data=data, created_at=_utc_now(), notes=notes
+            workflow_id=workflow_id, version=version, data=data, created_at=_utc_now(), notes=notes, pending=pending
         )
         await self._write_record(redis, record)
         logger.info("Saved version %d for workflow %s (notes=%r)", version, workflow_id, notes)
         return version
+
+    async def publish_version(self, workflow_id: str, version: int) -> None:
+        """Make a pending row visible; raises ``VersionStoreUnavailable`` when it cannot be published."""
+        redis = await get_async_redis_client(database="workflows")
+        raw = await redis.get(_version_key(workflow_id, version)) if redis is not None else None
+        if raw is None:
+            raise VersionStoreUnavailable("version history is unavailable")
+        record = json.loads(raw)
+        record.pop("pending", None)
+        await redis.set(_version_key(workflow_id, version), json.dumps(record, ensure_ascii=False))
 
     async def delete_version(self, workflow_id: str, version: int) -> bool:
         """
@@ -238,6 +256,8 @@ class WorkflowVersionStore:
                 )
                 continue
             record = json.loads(raw)
+            if record.get("pending"):
+                continue  # a restore that is not applied yet
             summaries.append(_summary(record))
 
         return summaries
@@ -270,7 +290,8 @@ class WorkflowVersionStore:
             )
             return None
 
-        return WorkflowVersion.from_dict(json.loads(raw))
+        record = WorkflowVersion.from_dict(json.loads(raw))
+        return None if record.pending else record
 
     async def restore_version(self, workflow_id: str, version: int) -> Dict[str, Any] | None:
         """
@@ -361,8 +382,8 @@ class WorkflowVersionStore:
     async def _write_record(redis: Any, record: WorkflowVersion) -> None:
         """Write the record, then list it; a failure between the two leaves neither behind."""
         key = _version_key(record.workflow_id, record.version)
-        await redis.set(key, json.dumps(record.to_dict(), ensure_ascii=False))
         try:
+            await redis.set(key, json.dumps(record.to_dict(), ensure_ascii=False))
             await redis.zadd(_list_key(record.workflow_id), {str(record.version): float(record.version)})
         except BaseException:  # the list may or may not have applied it (e.g. a timeout): undo both
             await asyncio.shield(WorkflowVersionStore._drop_orphan(redis, record))

@@ -115,7 +115,8 @@ export function useRunnerSelection(deps: RunnerSelectionDeps) {
       const status = await fetchStatus(payload.workflowId);
       if (!status) deps.showToast(deps.t('workflow.builder.restoreRefreshFailed'), 'warning');
     }
-    await reloading;
+    // refreshAll resolves false when a list failed to load; the old definition may still be listed.
+    if ((await reloading) === false) deps.showToast(deps.t('workflow.builder.restoreListsStale'), 'warning');
   }
 
   return { selectWorkflow, handleViewWorkflow, handleStartWorkflow, handleRestored };

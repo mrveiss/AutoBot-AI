@@ -18,6 +18,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.error_constants import ERR_WORKFLOW_NOT_FOUND
 from services.notification_service import NotificationConfig
+from services.workflow_versioning import VersionStoreUnavailable
 
 from . import response_models as rm
 from .approval_support import execute_approval_outcome, validate_approval_request
@@ -38,7 +39,7 @@ from .models import (
 from .persistence import load_notification_config, save_notification_config
 from .read_routes import router as read_router
 from .version_routes import router as version_router
-from .versioning import definition_snapshot, hold_workflow_lock, record_version
+from .versioning import definition_snapshot, hold_workflow_lock, hydrate_notification_config, record_version
 from .workflow_ownership import caller_id, find_workflow
 from .ws_endpoint import serve_workflow_socket
 
@@ -446,8 +447,7 @@ async def get_notification_config(
     """Return the notification configuration for a workflow (#3139, #3166)."""
     try:
         wf = _find_workflow(workflow_id, current_user)
-        if wf.notification_config is None:
-            wf.notification_config = await load_notification_config(workflow_id)
+        await hydrate_notification_config(wf, load_notification_config)  # under the workflow lock (#20711)
         config_dict = None
         if wf.notification_config is not None:
             config_dict = asdict(wf.notification_config)
@@ -458,6 +458,8 @@ async def get_notification_config(
         }
     except HTTPException:
         raise
+    except VersionStoreUnavailable:
+        raise HTTPException(status_code=503, detail="Notification routing is unavailable")
     except Exception as e:
         logger.error("Failed to get notification config: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -484,9 +486,14 @@ async def _apply_notification_edit(workflow_id: str, request: NotificationConfig
     """Set, persist and version a workflow's notification config under its lock; returns the workflow."""
     wf = _find_workflow(workflow_id, current_user)
     async with hold_workflow_lock(workflow_id):  # serialised with a version restore (#20711)
-        wf.notification_config = _notification_config_from(request, workflow_id, current_user)
-        definition = definition_snapshot(wf)  # this edit's own definition, taken before any await (#20711)
-        await save_notification_config(workflow_id, wf.notification_config)
+        config = _notification_config_from(request, workflow_id, current_user)
+        try:  # the routing must be durable before the live config changes or a version records it (#20711)
+            await save_notification_config(workflow_id, config, strict=True)
+        except Exception:
+            logger.warning("Notification routing not persisted for %s", workflow_id, exc_info=True)
+            raise HTTPException(status_code=503, detail="Notification routing could not be saved")
+        wf.notification_config = config
+        definition = definition_snapshot(wf)  # this edit's own definition, taken with no await since the write
         await record_version(wf, "notification config updated", definition)  # #20711: every edit saves a version
     return wf
 

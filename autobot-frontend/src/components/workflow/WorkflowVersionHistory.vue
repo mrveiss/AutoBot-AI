@@ -44,7 +44,7 @@
         />
         <span>{{ $t('workflow.versions.versionLabel', { version: v.version }) }}</span>
         <time class="text-autobot-text-secondary" :datetime="v.created_at">{{ formatDateTime(v.created_at) || v.created_at }}</time>
-        <span class="flex-1">{{ v.notes || $t('workflow.versions.noNotes') }}</span>
+        <span class="flex-1">{{ noteText(v.notes) }}</span>
         <button
           v-if="canRestore"
           type="button"
@@ -144,6 +144,15 @@ function stepFields(step: Record<string, unknown>): string {
 function fieldLabel(key: string): string {
   const path = `workflow.versions.fields.${key}`
   return te(path) ? t(path) : key
+}
+
+/** Notes the backend writes itself are translated; a note a person typed is shown as written. */
+function noteText(note: string): string {
+  if (!note) return t('workflow.versions.noNotes')
+  if (note === 'initial version') return t('workflow.versions.notes.initial')
+  if (note === 'notification config updated') return t('workflow.versions.notes.notificationUpdated')
+  const restored = /^restored from version (\d+)$/.exec(note)
+  return restored ? t('workflow.versions.notes.restoredFrom', { version: restored[1] }) : note
 }
 
 function stepLabel(step: Record<string, unknown>): string {

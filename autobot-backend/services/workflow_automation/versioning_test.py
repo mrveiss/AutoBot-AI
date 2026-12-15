@@ -37,14 +37,20 @@ class _MemoryStore(WorkflowVersionStore):
 
     records: dict = {}
 
-    async def save_version(self, workflow_id, data, notes=""):
+    async def save_version(self, workflow_id, data, notes="", *, pending=False):
         mine = self.records.setdefault(workflow_id, {})
         number = max(mine, default=0) + 1
-        mine[number] = WorkflowVersion(workflow_id, number, data, datetime.now(timezone.utc).isoformat(), notes)
+        mine[number] = WorkflowVersion(
+            workflow_id, number, data, datetime.now(timezone.utc).isoformat(), notes, pending=pending
+        )
         return number
 
+    async def publish_version(self, workflow_id, version):
+        self.records[workflow_id][version].pending = False
+
     async def get_version(self, workflow_id, version, *, strict=False):
-        return self.records.get(workflow_id, {}).get(version)
+        found = self.records.get(workflow_id, {}).get(version)
+        return None if found is not None and found.pending else found
 
     async def delete_version(self, workflow_id, version):
         return self.records.get(workflow_id, {}).pop(version, None) is not None
@@ -54,6 +60,7 @@ class _MemoryStore(WorkflowVersionStore):
         return [
             {"workflow_id": workflow_id, "version": n, "created_at": v.created_at, "notes": v.notes}
             for n, v in sorted(found.items(), reverse=True)
+            if not v.pending
         ]
 
 
@@ -83,6 +90,8 @@ class _Manager:
 @pytest.fixture(autouse=True)
 def memory_store(monkeypatch):
     _MemoryStore.records = {}
+    versioning._ROUTING_REPAIR.clear()
+    monkeypatch.setattr(versioning, "ROLLBACK_RETRY_DELAY_SECONDS", 0)
     for module in (versioning, version_routes):
         monkeypatch.setattr(module, "WorkflowVersionStore", _MemoryStore)
     monkeypatch.setattr(versioning, "save_notification_config", AsyncMock())
@@ -456,13 +465,15 @@ async def test_a_notification_edit_waits_for_a_restore_in_flight(monkeypatch):
     gate, entered, order = asyncio.Event(), asyncio.Event(), []
 
     async def write(workflow_id, config, strict=False):
-        order.append("restore" if strict else "edit")
-        if strict:
-            entered.set()
-            await gate.wait()
+        order.append("restore")
+        entered.set()
+        await gate.wait()
+
+    async def edit_write(workflow_id, config, strict=False):
+        order.append("edit")
 
     monkeypatch.setattr(versioning, "save_notification_config", write)
-    monkeypatch.setattr(routes, "save_notification_config", write)
+    monkeypatch.setattr(routes, "save_notification_config", edit_write)
     restore = asyncio.create_task(versioning.restore_definition(workflow, _MemoryStore.records["wf-1"][1].data, 1))
     await entered.wait()
     edit = asyncio.create_task(routes._apply_notification_edit("wf-1", routes.NotificationConfigRequest(), OWNER))

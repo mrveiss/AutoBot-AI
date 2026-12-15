@@ -8,15 +8,17 @@ Shares the in-memory store and client helpers of ``versioning_test``.
 """
 
 import asyncio
+from dataclasses import asdict
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import pytest
 
-from services.workflow_versioning import WorkflowVersionStore
+from services.notification_service import NotificationConfig
+from services.workflow_versioning import VersionStoreUnavailable, WorkflowVersionStore
 
 from . import manager as manager_module
-from . import versioning
+from . import routes, versioning
 from .versioning_test import memory_store  # noqa: F401  (autouse fixture)
 from .versioning_test import (
     OWNER,
@@ -28,16 +30,25 @@ from .versioning_test import (
 
 # ---- review follow-ups on restore compensation (#20711) ---------------------------------------
 
+_CANDIDATE_ROUTING = NotificationConfig(workflow_id="wf-1", channels={"workflow_completed": ["email"]})
+
+
+async def _enabled_candidate_disabled_live(workflow):
+    """Version 1 carries an enabled routing; the live workflow has none, so a write of either is told apart."""
+    await _two_versions(workflow)
+    _MemoryStore.records["wf-1"][1].data["notification_config"] = asdict(_CANDIDATE_ROUTING)
+    workflow.notification_config = None
+
 
 @pytest.mark.asyncio
 async def test_a_failed_rollback_write_is_retried_and_the_previous_routing_is_stored(monkeypatch):
     client, workflow = _client(monkeypatch, OWNER)
-    await _two_versions(workflow)
-    monkeypatch.setattr(versioning, "ROLLBACK_RETRY_DELAY_SECONDS", 0)
-    stored, calls = {}, {"n": 0}
+    await _enabled_candidate_disabled_live(workflow)
+    stored, calls, writes = {}, {"n": 0}, []
 
     async def write(workflow_id, config, strict=False):
         calls["n"] += 1
+        writes.append(config)
         if calls["n"] == 1:  # the candidate is persisted, and a run starts meanwhile
             stored["routing"] = config
             workflow.started_at = datetime.now(timezone.utc)
@@ -48,7 +59,8 @@ async def test_a_failed_rollback_write_is_retried_and_the_previous_routing_is_st
 
     monkeypatch.setattr(versioning, "save_notification_config", write)
     assert client.post("/workflow_versions/wf-1/restore/1").status_code == 409
-    assert stored["routing"] is workflow.notification_config  # the retry put the live routing back
+    assert writes[0] == _CANDIDATE_ROUTING and writes[1:] == [None, None]  # candidate first, then the retried rollback
+    assert stored["routing"] is None  # the retry put the disabled live routing back, not the candidate
 
 
 @pytest.mark.asyncio
@@ -86,9 +98,9 @@ async def test_a_workflow_finished_during_the_history_write_answers_the_finished
     await _two_versions(workflow)
     real_save = _MemoryStore.save_version
 
-    async def save_then_finish(self, workflow_id, data, notes=""):
+    async def save_then_finish(self, workflow_id, data, notes="", **kwargs):
         workflow.completed_at = datetime.now(timezone.utc)
-        return await real_save(self, workflow_id, data, notes)
+        return await real_save(self, workflow_id, data, notes, **kwargs)
 
     monkeypatch.setattr(_MemoryStore, "save_version", save_then_finish)
     response = client.post("/workflow_versions/wf-1/restore/1")
@@ -182,7 +194,7 @@ async def test_a_zadd_that_applied_before_failing_is_removed_from_the_list_too(m
 @pytest.mark.asyncio
 async def test_a_cancel_during_the_first_routing_write_rolls_the_routing_back(monkeypatch):
     _, workflow = _client(monkeypatch, OWNER)
-    await _two_versions(workflow)
+    await _enabled_candidate_disabled_live(workflow)
     entered, writes = asyncio.Event(), []
 
     async def write(workflow_id, config, strict=False):
@@ -197,7 +209,7 @@ async def test_a_cancel_during_the_first_routing_write_rolls_the_routing_back(mo
     restore.cancel()
     with pytest.raises(asyncio.CancelledError):
         await restore
-    assert writes[-1] is workflow.notification_config  # the live routing was re-persisted
+    assert writes == [_CANDIDATE_ROUTING, None]  # the candidate went first; a separate write restored "disabled"
 
 
 @pytest.mark.asyncio
@@ -228,3 +240,93 @@ async def test_deleting_a_version_that_does_not_exist_does_not_raise_the_floor(m
     assert await store.save_version("wf-x", {}) == 1
     assert not await store.delete_version("wf-x", 99)
     assert await store.save_version("wf-x", {}) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_snapshot_whose_steps_is_an_object_is_refused_not_restored_as_no_steps(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    _MemoryStore.records["wf-1"][1].data["steps"] = {}
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 422
+    assert [s.step_id for s in workflow.steps] == ["step_1", "step_3"]
+
+
+@pytest.mark.asyncio
+async def test_a_pending_restore_version_is_neither_listed_nor_readable_until_published(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    number = await _MemoryStore().save_version("wf-1", {}, "restored from version 1", pending=True)
+    assert [v["version"] for v in client.get("/workflow_versions/wf-1").json()["versions"]] == [2, 1]
+    assert await _MemoryStore().get_version("wf-1", number) is None
+    await _MemoryStore().publish_version("wf-1", number)
+    assert await _MemoryStore().get_version("wf-1", number) is not None
+
+
+@pytest.mark.asyncio
+async def test_an_ambiguous_routing_write_failure_is_compensated_before_the_503(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _enabled_candidate_disabled_live(workflow)
+    writes = []
+
+    async def write(workflow_id, config, strict=False):
+        writes.append(config)
+        if len(writes) == 1:
+            raise ConnectionError("reply lost after the server applied it")
+
+    monkeypatch.setattr(versioning, "save_notification_config", write)
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 503
+    assert writes == [_CANDIDATE_ROUTING, None]  # the live routing was written back before the lock went
+    assert sorted(_MemoryStore.records["wf-1"]) == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_a_publish_failure_rolls_the_routing_back_and_keeps_the_workflow(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _enabled_candidate_disabled_live(workflow)
+    writes = []
+
+    async def write(workflow_id, config, strict=False):
+        writes.append(config)
+
+    monkeypatch.setattr(versioning, "save_notification_config", write)
+    monkeypatch.setattr(_MemoryStore, "publish_version", AsyncMock(side_effect=VersionStoreUnavailable("down")))
+    workflow.name = "edited"
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 503
+    assert writes == [_CANDIDATE_ROUTING, None] and workflow.name == "edited"
+
+
+@pytest.mark.asyncio
+async def test_an_exhausted_rollback_is_repaired_by_the_next_read_before_it_hydrates(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _enabled_candidate_disabled_live(workflow)
+    stored = {"routing": None}
+    down = {"on": True}
+
+    async def write(workflow_id, config, strict=False):
+        if down["on"] and config is None:
+            raise ConnectionError("down")  # every rollback attempt fails
+        stored["routing"] = config
+        if config is not None:
+            workflow.started_at = datetime.now(timezone.utc)  # a run starts after the candidate write
+
+    async def load(workflow_id):
+        return stored["routing"]
+
+    monkeypatch.setattr(versioning, "save_notification_config", write)
+    monkeypatch.setattr(routes, "load_notification_config", load)
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 409
+    assert stored["routing"] == _CANDIDATE_ROUTING  # the rollback was exhausted: the candidate is still stored
+    assert client.get("/notification_config/wf-1").status_code == 503  # repair fails while Redis is down
+    assert workflow.notification_config is None  # ...and the candidate was not installed
+    down["on"] = False
+    body = client.get("/notification_config/wf-1").json()
+    assert body["notification_config"] is None and stored["routing"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_notification_edit_is_503_and_changes_nothing_when_the_routing_write_fails(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    monkeypatch.setattr(routes, "save_notification_config", AsyncMock(side_effect=ConnectionError("down")))
+    response = client.put("/notification_config/wf-1", json={"enabled": True, "email_recipients": ["a@example.com"]})
+    assert response.status_code == 503
+    assert workflow.notification_config is None and _MemoryStore.records == {}

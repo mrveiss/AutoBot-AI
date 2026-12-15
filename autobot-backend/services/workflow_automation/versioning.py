@@ -56,6 +56,9 @@ _LOCK_USERS: Dict[str, int] = {}
 # Workflows whose lock eviction was requested while it was in use; the last user to release drops it.
 _EVICT_PENDING: set[str] = set()
 
+# Workflows whose routing rollback was given up on: Redis may still hold a restore candidate's routing.
+_ROUTING_REPAIR: set[str] = set()
+
 # A failed routing rollback is retried this many times before it is given up on and logged.
 ROLLBACK_ATTEMPTS = 3
 ROLLBACK_RETRY_DELAY_SECONDS = 0.1
@@ -125,6 +128,8 @@ def _step_from_snapshot(raw: Dict[str, Any]) -> WorkflowStep:
 def _candidate(workflow: ActiveWorkflow, data: Dict[str, Any]) -> ActiveWorkflow:
     """A copy of *workflow* carrying the definition in *data*; the live workflow is untouched."""
     try:
+        if not isinstance(data["steps"], list):  # an empty object would otherwise rebuild as "no steps"
+            raise InvalidSnapshot("version snapshot steps is not a list")
         steps: List[WorkflowStep] = [_step_from_snapshot(s) for s in data["steps"]]
         notif = data.get("notification_config")
         return replace(
@@ -145,7 +150,7 @@ def _candidate(workflow: ActiveWorkflow, data: Dict[str, Any]) -> ActiveWorkflow
 async def restore_definition(workflow: ActiveWorkflow, data: Dict[str, Any], from_version: int) -> int:
     """Apply snapshot *data* to *workflow* and record it as a new version; returns that version.
 
-    Order matters: the new version is written before the live workflow changes, so a failed
+    Order matters: the new version is written (hidden, pending) before the live workflow changes, so a failed
     history write, or a failed durable write of the notification routing, leaves the workflow exactly
     as it was. A restore that is refused or fails after its version was written deletes that row
     again, so the history shows applied restores only (a gap in the numbering is expected).
@@ -156,7 +161,7 @@ async def restore_definition(workflow: ActiveWorkflow, data: Dict[str, Any], fro
         candidate = _candidate(workflow, data)
         new_version = await _save_restore_version(workflow, candidate, from_version)
         try:
-            await _commit_restore(workflow, candidate)
+            await _commit_restore(workflow, candidate, new_version)
         except BaseException:  # incl. CancelledError: the unapplied row goes either way
             await _run_to_completion(_discard_version(workflow.workflow_id, new_version))
             raise
@@ -168,7 +173,10 @@ async def _save_restore_version(workflow: ActiveWorkflow, candidate: ActiveWorkf
     """Write the restore's history row; any outage of the history store is a ``VersionStoreUnavailable``."""
     try:
         new_version = await WorkflowVersionStore().save_version(
-            workflow.workflow_id, definition_snapshot(candidate), notes=f"restored from version {from_version}"
+            workflow.workflow_id,
+            definition_snapshot(candidate),
+            notes=f"restored from version {from_version}",
+            pending=True,  # hidden from history until the restore has applied
         )
     except Exception as exc:
         logger.warning("workflow_versioning: history write failed for %s", workflow.workflow_id, exc_info=True)
@@ -250,19 +258,43 @@ def _refusal_code(state: str) -> str:
     return RESTORE_FINISHED_CODE if state == "finished" else RESTORE_RUNNING_CODE
 
 
-async def _commit_restore(workflow: ActiveWorkflow, candidate: ActiveWorkflow) -> None:
-    """Persist the routing and swap the definition in; refuse (409) if a run started meanwhile."""
+async def _commit_restore(workflow: ActiveWorkflow, candidate: ActiveWorkflow, new_version: int) -> None:
+    """Persist the routing, publish the history row and swap the definition in; 409 if a run started meanwhile."""
     _require_unstarted(workflow, "started a run during the restore")  # ...while the history write was in flight
     try:
         await _persist_notifications(workflow.workflow_id, candidate.notification_config)
-    except asyncio.CancelledError:  # the write may have landed: put the live routing back before the lock goes
+        if run_state(workflow) != "not_started":  # ...or while the routing was persisted
+            _require_unstarted(workflow, "started a run during the restore")
+        await _publish_restore_version(workflow.workflow_id, new_version)
+    except BaseException:  # the write may have landed even when it raised or was cancelled: put the routing back
         await _rollback_notifications(workflow)
         raise
-    if run_state(workflow) != "not_started":  # ...or while the routing was persisted: put the routing back
-        await _rollback_notifications(workflow)
-        _require_unstarted(workflow, "started a run during the restore")
     for field in ("name", "description", "automation_mode", "steps", "current_step_index", "notification_config"):
         setattr(workflow, field, getattr(candidate, field))
+
+
+async def _publish_restore_version(workflow_id: str, version: int) -> None:
+    """Make the restore's history row visible; any failure is an unavailable store, before the live commit."""
+    try:
+        await WorkflowVersionStore().publish_version(workflow_id, version)
+    except VersionStoreUnavailable:
+        raise
+    except Exception as exc:
+        logger.warning("workflow_versioning: could not publish version %d of %s", version, workflow_id, exc_info=True)
+        raise VersionStoreUnavailable("version history is unavailable") from exc
+
+
+async def hydrate_notification_config(workflow: ActiveWorkflow, load: Any) -> None:
+    """Fill a missing routing from Redis under the workflow lock, after repairing a failed rollback.
+
+    Serialised with a restore and a PUT, so a GET never installs a candidate routing that a restore is
+    still deciding on, and never installs one a failed rollback left behind (#20711).
+    """
+    async with hold_workflow_lock(workflow.workflow_id):
+        if workflow.workflow_id in _ROUTING_REPAIR:
+            await _persist_notifications(workflow.workflow_id, workflow.notification_config)
+        if workflow.notification_config is None:
+            workflow.notification_config = await load(workflow.workflow_id)
 
 
 async def _rollback_notifications(workflow: ActiveWorkflow) -> None:
@@ -281,6 +313,7 @@ async def _rollback_with_retries(workflow: ActiveWorkflow) -> None:
             return
         except Exception:
             if attempt == ROLLBACK_ATTEMPTS:
+                _ROUTING_REPAIR.add(workflow.workflow_id)  # reads repair it before they hydrate from Redis
                 logger.error(
                     "workflow_versioning: rollback of notification routing FAILED for %s; the restore "
                     "candidate's routing may still be stored",
@@ -314,6 +347,7 @@ async def _persist_notifications(workflow_id: str, config: NotificationConfig | 
     """Write the routing durably; any failure is an unavailable store (503), before the live commit."""
     try:
         await save_notification_config(workflow_id, config, strict=True)
+        _ROUTING_REPAIR.discard(workflow_id)
     except Exception as exc:
         logger.warning("workflow_versioning: notification routing not persisted for %s", workflow_id, exc_info=True)
         raise VersionStoreUnavailable("notification routing could not be persisted") from exc

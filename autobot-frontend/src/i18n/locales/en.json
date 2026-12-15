@@ -4824,6 +4824,11 @@
       "versionLabel": "Version {version}",
       "pick": "Select version {version} to compare",
       "noNotes": "No notes",
+      "notes": {
+        "initial": "Initial version",
+        "notificationUpdated": "Notification settings updated",
+        "restoredFrom": "Restored from version {version}"
+      },
       "restore": "Restore",
       "restoreTitle": "Restore version",
       "restoreConfirm": "Restore version {version}? The current definition is kept in history and a new version is added.",
@@ -5167,6 +5172,7 @@
       "started": "Workflow started",
       "startFailed": "Could not start the workflow",
       "selectFailed": "Could not open the workflow",
+      "restoreListsStale": "The version was restored but the workflow lists could not be reloaded. Refresh the page to see the restored definition.",
       "restoreRefreshFailed": "The version was restored but the workflow's status could not be refreshed. Select the workflow again to reload it.",
       "startUnconfirmed": "The workflow was started but its status could not be confirmed. Refresh to check.",
       "paused": "Workflow paused",
