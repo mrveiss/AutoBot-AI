@@ -4476,6 +4476,8 @@
   "chat.modelPicker.label": "Modelis",
   "chat.modelPicker.auto": "Automātiski (noklusējuma modelis)",
   "chat.modelPicker.title": "Izvēlieties modeli un pakalpojumu sniedzēju šai sarunai",
+  "chat.modelPicker.unavailable": "nav pieejams",
+  "chat.modelPicker.error": "Modeļu saraksts nav pieejams",
   "budgetPolicies": {
     "title": "Budžeta politikas",
     "subtitle": "Pārvaldiet tēriņu sliekšņus un automātiskās pauzes noteikumus aģentiem",
