@@ -121,3 +121,17 @@ def test_both_routes_refuse_past_the_bound_the_same_way(list_client, query):
     assert [r.status_code for r in responses] == [400, 400]
     reasons = {r.json()["detail"]["error"]["details"]["reason"] for r in responses}
     assert reasons == {f"page must be >= 1 and per_page 1-{bound}"}
+
+
+def test_the_default_page_size_never_exceeds_a_small_bound(monkeypatch):
+    """A bound below 50 caps the default, so a request leaning on it still passes the range check (#22100)."""
+    import importlib.util
+
+    monkeypatch.setenv("AUTOBOT_CHAT_MAX_PER_PAGE", "10")
+    spec = importlib.util.spec_from_file_location("_pagination_small_bound", chat_sessions_pagination.__file__)
+    small = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(small)
+    assert small.CHAT_MAX_PER_PAGE == 10
+    assert small.DEFAULT_PER_PAGE == 10
+    assert small.resolve_list_page(1, None) == (1, 10)  # the default fills the missing partner and is accepted
+    assert chat_sessions_pagination.DEFAULT_PER_PAGE == min(50, chat_sessions_pagination.CHAT_MAX_PER_PAGE)

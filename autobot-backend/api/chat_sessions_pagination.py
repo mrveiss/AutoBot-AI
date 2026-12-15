@@ -9,7 +9,9 @@ from exceptions import get_exceptions_lazy
 
 CHAT_MAX_PER_PAGE = env_int_clamped("AUTOBOT_CHAT_MAX_PER_PAGE", 100, min_v=1)  # one bound, every chat route (#22100)
 SessionListing = tuple[dict, str]  # the (data, message) one listing branch yields
-DEFAULT_PER_PAGE = 50  # the messages route default; fills a missing partner on the list route
+#: The messages route default; fills a missing partner on the list route. Never above the bound, or a request
+#: leaning on the default would fail the route's own range check under a small AUTOBOT_CHAT_MAX_PER_PAGE.
+DEFAULT_PER_PAGE = min(50, CHAT_MAX_PER_PAGE)
 
 
 def _validate_pagination_params(page: int, per_page: int) -> None:
