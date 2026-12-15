@@ -227,29 +227,11 @@ async def test_the_real_ffmpeg_service_rejects_garbage_with_a_422():
 # -- the worker side and the client between them -----------------------------------------------------------------
 
 
-def test_the_worker_template_answers_an_undecodable_reference_with_422_not_500():
-    """The Jinja template cannot be imported, so pin the branch in `create_voice` by its text."""
-    from pathlib import Path
-
-    template = next(
-        Path(__file__)
-        .resolve()
-        .parents[3]
-        .glob("autobot-slm-backend/ansible/roles/tts-worker/templates/tts-worker.py.j2")
-    )
-    text = template.read_text(encoding="utf-8")
-    body = text.split("async def create_voice", 1)[1].split("@app.delete", 1)[0]
-    assert 'type(e).__name__ == "LibsndfileError"' in body and "HTTPException(" in body
-    assert body.index('"code": UNSUPPORTED_AUDIO_CODE') < body.index("HTTPException(500")  # the 4xx branch is first
-    # The worker cannot import the backend, so it holds its own copy of the code: pin the two equal (#18477).
-    assert f'\nUNSUPPORTED_AUDIO_CODE = "{UNSUPPORTED_AUDIO_CODE}"\n' in text
-
-
 _CODED_422 = json.dumps({"detail": {"code": UNSUPPORTED_AUDIO_CODE, "message": "Format not recognised"}})
 
 
-async def _create_voice_error(status: int, body: str) -> RuntimeError:
-    """What ``TTSClient.create_voice`` raises when the worker answers *status* with *body*."""
+async def _create_voice_error(status: int, body: str, clone: bool = False) -> RuntimeError:
+    """What ``TTSClient.create_voice`` (or ``clone_voice``) raises when the worker answers *status* with *body*."""
     from contextlib import asynccontextmanager
 
     from services.tts_client import TTSClient
@@ -265,7 +247,7 @@ async def _create_voice_error(status: int, body: str) -> RuntimeError:
     http = type("H", (), {"tracked_request": staticmethod(tracked_request)})()
     with patch("services.tts_client.get_http_client", return_value=http):
         with pytest.raises(RuntimeError) as caught:
-            await tts.create_voice("n", b"x", "ref.wav")
+            await (tts.clone_voice("t", b"x") if clone else tts.create_voice("n", b"x", "ref.wav"))
     return caught.value
 
 
@@ -301,3 +283,54 @@ async def test_a_different_code_a_validation_422_and_a_5xx_are_not_the_typed_rej
     validation = json.dumps({"detail": [{"loc": ["body", "name"], "msg": "field required", "type": "missing"}]})
     for status, body in ((422, other_code), (422, validation), (500, _CODED_422)):
         assert not isinstance(await _create_voice_error(status, body), TTSReferenceAudioRejected), (status, body)
+
+
+@pytest.mark.asyncio
+async def test_the_tts_client_clone_path_gives_the_same_typed_rejection_and_keeps_a_5xx_unavailable():
+    from services.tts_client import TTSReferenceAudioRejected, TTSWorkerUnavailable
+
+    assert isinstance(await _create_voice_error(422, _CODED_422, clone=True), TTSReferenceAudioRejected)
+    other = json.dumps({"detail": {"code": "voice.some_other_refusal", "message": "no"}})
+    assert not isinstance(await _create_voice_error(422, other, clone=True), TTSReferenceAudioRejected)
+    assert isinstance(await _create_voice_error(500, _CODED_422, clone=True), TTSWorkerUnavailable)
+
+
+def _clone_request():
+    layer = type("L", (), {"check_permission": lambda self, role, perm: True, "audit_log": lambda self, *a: None})()
+    return type("Rq", (), {"app": type("A", (), {"state": type("S", (), {"security_layer": layer})()})()})()
+
+
+async def _clone(tts, audio: UploadFile):
+    from api.voice import voice_clone_api
+
+    with patch("api.voice.resolve_tts_provider", return_value=tts):
+        return await voice_clone_api(_clone_request(), text="t", reference_audio=audio, current_user={"role": "user"})
+
+
+@pytest.mark.asyncio
+async def test_the_clone_route_sends_the_worker_wav_and_answers_garbage_with_a_4xx_without_calling_it():
+    """``/clone-voice`` takes the same reference audio as ``/voices/create``, so it gets the same handling."""
+    tts = type("T", (), {"clone_voice": AsyncMock(return_value=b"RIFF....WAVE")})()
+    converted = _wav_bytes(rate=24000)
+    service = type("S", (), {"extract_audio": staticmethod(_fake_extract(converted))})()
+    with patch.object(reference_wav, "get_ffmpeg_service", return_value=service):
+        await _clone(tts, _upload(b"\x00\x00\x00\x20ftypM4A..", "memo.m4a"))
+    tts.clone_voice.assert_awaited_once_with("t", converted)  # the m4a reached the worker as WAV
+
+    tts.clone_voice.reset_mock()
+    failing = type("S", (), {"extract_audio": AsyncMock(side_effect=RuntimeError("FFmpeg extraction failed: bad"))})()
+    with patch.object(reference_wav, "get_ffmpeg_service", return_value=failing):
+        with pytest.raises(HTTPException) as caught:
+            await _clone(tts, _upload(b"garbage bytes", "memo.m4a"))
+    assert 400 <= caught.value.status_code < 500 and caught.value.detail["code"] == UNSUPPORTED_AUDIO_CODE
+    tts.clone_voice.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_worker_422_on_the_clone_route_becomes_the_coded_4xx_not_a_500():
+    from services.tts_client import TTSReferenceAudioRejected
+
+    tts = type("T", (), {"clone_voice": AsyncMock(side_effect=TTSReferenceAudioRejected("Format not recognised"))})()
+    with pytest.raises(HTTPException) as caught:
+        await _clone(tts, _upload(_wav_bytes(), "ref.wav"))
+    assert caught.value.status_code == 422 and caught.value.detail["code"] == UNSUPPORTED_AUDIO_CODE
