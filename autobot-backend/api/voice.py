@@ -314,6 +314,17 @@ async def voice_synthesize_api(
     return response
 
 
+def _reference_rejected(exc: TTSReferenceAudioRejected) -> HTTPException:
+    """The worker could not decode the reference either: the client's file, a coded 422, never a 500 (#18477)."""
+    # Function-local: the media package import chain is not inert (see _whisper_sync).
+    from media.audio.reference_wav import UNSUPPORTED_AUDIO_CODE  # noqa: PLC0415
+
+    logger.warning("TTS worker rejected the reference audio: %s", exc)
+    return HTTPException(
+        status_code=422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": "The audio could not be decoded"}
+    )
+
+
 @router.post("/clone-voice", response_model=None)  # Returns audio/wav Response — no Pydantic schema
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -337,11 +348,15 @@ async def voice_clone_api(
         )
 
     # Function-local: the media package import chain is not inert (see _whisper_sync).
+    from media.audio.reference_wav import to_reference_wav  # noqa: PLC0415
     from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
 
-    ref_bytes = await read_capped_audio(reference_audio)
-    tts = resolve_tts_provider()
-    wav_bytes = await tts.clone_voice(text, ref_bytes)
+    # #18477: the worker reads the reference as WAV, as for /voices/create; garbage is a 4xx here, never a 500.
+    ref_bytes = await to_reference_wav(await read_capped_audio(reference_audio), reference_audio.filename)
+    try:
+        wav_bytes = await resolve_tts_provider().clone_voice(text, ref_bytes)
+    except TTSReferenceAudioRejected as exc:
+        raise _reference_rejected(exc) from exc
     security_layer.audit_log("voice_clone", user_role, "success", {"text_preview": text[:50]})
     return Response(
         content=wav_bytes,
@@ -381,17 +396,14 @@ async def voice_create_api(
 ):
     """Create a voice profile from reference audio."""
     # Function-local: the media package import chain is not inert (see _whisper_sync).
-    from media.audio.reference_wav import UNSUPPORTED_AUDIO_CODE, to_reference_wav  # noqa: PLC0415
+    from media.audio.reference_wav import to_reference_wav  # noqa: PLC0415
     from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
 
     audio_bytes = await to_reference_wav(await read_capped_audio(audio), audio.filename)  # #18477: WAV for libsndfile
     try:
         return await resolve_tts_provider().create_voice(name, audio_bytes, "ref.wav")
-    except TTSReferenceAudioRejected as exc:  # the worker could not decode it either: the client's file, not a 500
-        logger.warning("TTS worker rejected the reference audio: %s", exc)
-        raise HTTPException(
-            status_code=422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": "The audio could not be decoded"}
-        ) from exc
+    except TTSReferenceAudioRejected as exc:
+        raise _reference_rejected(exc) from exc
 
 
 @router.delete("/voices/{voice_id}", response_model=VoiceDeleteResponse)
