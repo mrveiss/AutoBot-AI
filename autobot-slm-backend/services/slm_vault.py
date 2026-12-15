@@ -524,21 +524,25 @@ def _already_under(row: SlmVaultSecret, new_kek: bytes) -> bool:
     return True
 
 
+def _rewrap_row(row: SlmVaultSecret, new_kek: bytes) -> None:
+    """Move *row*'s DEK from the current KEK to *new_kek*; the sealed value is untouched."""
+    try:
+        wrapped = rewrap_dek(WrappedDek.from_dict(row.wrapped_dek), _kek(), new_kek, secret_id=row.secret_id)
+    except _MALFORMED_ENVELOPE as exc:
+        raise SlmVaultError("a vault entry cannot be re-wrapped (wrong key, malformed or tampered row)") from exc
+    row.wrapped_dek = wrapped.to_dict()
+
+
 async def rewrap_secret(
     db: AsyncSession | None, name: str, new_root_key_b64: str, *, actor: str = SERVICE_ACTOR
 ) -> bool:
-    """Re-wrap *name*'s DEK from the current KEK to the one a new root key derives; the sealed value is untouched.
+    """Re-wrap *name*'s DEK to the KEK a new root key derives; ``False`` when the vault holds no such entry.
 
-    ``False`` when the vault holds no such entry. Idempotent: an entry whose DEK already opens under the new
-    key is left as is (nothing audited) and ``True`` is returned, so a retry after a partial failure succeeds.
-    The entry opens again only once the process runs with the new root key, so the operator rewraps every
-    entry, then switches the key; rewrapping all entries in one pass is tracked in #22658 (this is its
-    per-entry primitive). Audited (``rewrap``).
-
+    Idempotent: an entry already under the new key is left as is (nothing audited), so a retry succeeds. It opens
+    only once the process runs with the new root key: rewrap every entry, then switch (#22658 is the bulk pass).
     The first rewrap marks the rotation (``ROTATION_MARKER``): ``set_secret``, ``delete_secret`` and
-    ``promote_pending`` are refused (``SlmVaultRotationInProgress``, HTTP 503 at the APIs) until this process
-    runs with the new root key, which ends the block; ``abort_rotation`` lifts it only while no entry has been
-    rewrapped (#23198).
+    ``promote_pending`` are refused (503 at the APIs) until the cutover; ``abort_rotation`` lifts it only while no
+    entry has been rewrapped (#23198). Audited (``rewrap``).
     """
     new_kek = _new_kek(new_root_key_b64)
     async with _scoped(db) as session:
@@ -546,17 +550,11 @@ async def rewrap_secret(
         row = await _find(session, name, lock=True)  # a concurrent rotation re-keys the row: wait, then read it
         if row is None:
             return False
-        await _mark_rotation(session, new_kek)  # from here until the cutover, ordinary writes are refused (#23198)
-        if _already_under(row, new_kek):
-            return True
-        try:
-            row.wrapped_dek = rewrap_dek(
-                WrappedDek.from_dict(row.wrapped_dek), _kek(), new_kek, secret_id=row.secret_id
-            ).to_dict()
-        except _MALFORMED_ENVELOPE as exc:
-            raise SlmVaultError("a vault entry cannot be re-wrapped (wrong key, malformed or tampered row)") from exc
-        await session.flush()
-        await _audit(name, OP_REWRAP, actor)
+        await _mark_rotation(session, new_kek)  # from here until the cutover, ordinary writes are refused
+        if not _already_under(row, new_kek):
+            _rewrap_row(row, new_kek)
+            await session.flush()
+            await _audit(name, OP_REWRAP, actor)
         return True
 
 

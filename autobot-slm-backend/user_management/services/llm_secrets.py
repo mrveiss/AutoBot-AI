@@ -168,6 +168,17 @@ async def delete_provider_vault_row(
     return removed
 
 
+async def _audit_dropped_copy(name: str, actor: str, *, scheduled: bool, wrote_entry: bool) -> None:
+    """Audit a dropped earlier copy: ``delete-scheduled`` when its delete runs after the commit, else a ``delete``.
+
+    A plain ``delete`` is written only when the vault wrote no entry of its own for this delete (*wrote_entry*).
+    """
+    if scheduled:
+        await slm_vault.record_legacy_delete(name, actor, operation=slm_vault.OP_DELETE_SCHEDULED, store="main-backend")
+    elif wrote_entry:
+        await slm_vault.record_legacy_delete(name, actor)
+
+
 async def delete_provider_legacy_copy(
     provider_name: str,
     provider_dict: dict[str, Any],
@@ -195,10 +206,7 @@ async def delete_provider_legacy_copy(
         else:
             removed = await vault_client.delete_backend_copy(copy_id) or removed
     name, who = _valid_ref(provider_dict) or _vault_name(provider_name), actor or slm_vault.SERVICE_ACTOR
-    if scheduled:
-        await slm_vault.record_legacy_delete(name, who, operation=slm_vault.OP_DELETE_SCHEDULED, store="main-backend")
-    elif removed and not vault_row_removed:  # only an earlier copy went: the vault wrote no entry
-        await slm_vault.record_legacy_delete(name, who)
+    await _audit_dropped_copy(name, who, scheduled=scheduled, wrote_entry=removed and not vault_row_removed)
     for field in _SECRET_REF_FIELDS:
         provider_dict.pop(field, None)
 

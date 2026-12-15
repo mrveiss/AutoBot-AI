@@ -333,29 +333,15 @@ async def _promote_committed_rotation(provider_id: uuid.UUID, field: str, actor_
         ) from exc
 
 
-@router.post("/{provider_id}/rotate-value", response_model=SSORotationResponse)
-async def rotate_secret_value(
-    provider_id: uuid.UUID,
-    body: SSORotateValueRequest,
-    _step_up: dict = Depends(require_step_up),
-    current_user: dict = Depends(require_permission(Permission.SECURITY_MANAGE)),
-    db: AsyncSession = Depends(get_slm_db),
-) -> SSORotationResponse:
-    """Re-seal a provider secret with a new plaintext value (operator-initiated rotation).
-
-    Use this when the client secret has been rotated at the IdP.
-    """
+async def _stage_value_rotation(
+    db: AsyncSession, provider_id: uuid.UUID, body: SSORotateValueRequest, actor_id: str | None
+) -> dict:
+    """Stage the pending value and commit the provider update; any failure rolls back and leaves current unchanged."""
     from user_management.services.sso_rotation import SSORotationError, SSORotationUnavailable, rotate_value
 
-    logger.info("Value rotation requested: provider=%s field=%s", provider_id, body.field)
-    actor_id = _actor_id(current_user)
     try:
         result = await rotate_value(
-            db,
-            provider_id=provider_id,
-            field=body.field,
-            new_value=body.new_value,
-            actor_id=actor_id,
+            db, provider_id=provider_id, field=body.field, new_value=body.new_value, actor_id=actor_id
         )
         await db.commit()
     except SSORotationUnavailable as exc:
@@ -368,6 +354,24 @@ async def rotate_secret_value(
         await db.rollback()  # the provider save failed: the pending value is not promoted, the status is unchanged
         logger.error("Value rotation failed: provider=%s field=%s: %s", provider_id, body.field, type(exc).__name__)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="rotation failed") from exc
+    return result
+
+
+@router.post("/{provider_id}/rotate-value", response_model=SSORotationResponse)
+async def rotate_secret_value(
+    provider_id: uuid.UUID,
+    body: SSORotateValueRequest,
+    _step_up: dict = Depends(require_step_up),
+    current_user: dict = Depends(require_permission(Permission.SECURITY_MANAGE)),
+    db: AsyncSession = Depends(get_slm_db),
+) -> SSORotationResponse:
+    """Re-seal a provider secret with a new plaintext value (operator-initiated rotation).
+
+    Use this when the client secret has been rotated at the IdP.
+    """
+    logger.info("Value rotation requested: provider=%s field=%s", provider_id, body.field)
+    actor_id = _actor_id(current_user)
+    result = await _stage_value_rotation(db, provider_id, body, actor_id)
     result["vault_id"] = await _promote_committed_rotation(provider_id, body.field, actor_id)
     return SSORotationResponse(
         provider_id=provider_id,

@@ -299,21 +299,9 @@ async def get_llm_config(
     return SlmLLMConfigResponse(config=await _load_llm_config(db))
 
 
-@router.put("", response_model=SlmLLMConfigResponse, response_model_exclude=_NO_PROVIDER_KEYS)
-async def save_llm_config(
-    config: SlmLLMConfig,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    user: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
-) -> SlmLLMConfigResponse:
-    """Save LLM configuration (admin only).
-
-    A provider's ``api_key`` is write-only: send one to set or rotate it, send
-    none to leave the stored key untouched. Keys go to the SLM's own vault (#22630); a save
-    that cannot reach it fails with 503 instead of storing the key inline.
-    """
-    providers_data = await _merge_providers(db, config.providers, str(user.get("sub") or "") or None)
-
-    settings_map = {
+def _settings_map(config: SlmLLMConfig, providers_data: object) -> dict[str, tuple[str, str]]:
+    """Each ``system_settings`` key a save writes, as (value, description)."""
+    return {
         "llm_active_provider": (config.active_provider, "Active LLM provider"),
         "llm_providers": (
             json.dumps(providers_data),
@@ -332,6 +320,23 @@ async def save_llm_config(
         "llm_flash_attention": (str(config.flash_attention).lower(), "Flash attention"),
         "llm_kv_cache_type": (config.kv_cache_type, "KV cache quantization type"),
     }
+
+
+@router.put("", response_model=SlmLLMConfigResponse, response_model_exclude=_NO_PROVIDER_KEYS)
+async def save_llm_config(
+    config: SlmLLMConfig,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
+) -> SlmLLMConfigResponse:
+    """Save LLM configuration (admin only).
+
+    A provider's ``api_key`` is write-only: send one to set or rotate it, send
+    none to leave the stored key untouched. Keys go to the SLM's own vault (#22630); a save
+    that cannot reach it fails with 503 instead of storing the key inline.
+    """
+    providers_data = await _merge_providers(db, config.providers, str(user.get("sub") or "") or None)
+
+    settings_map = _settings_map(config, providers_data)
     for key, (value, desc) in settings_map.items():
         await _upsert_setting(db, key, value, desc)
 
