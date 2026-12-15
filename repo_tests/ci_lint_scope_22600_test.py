@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import sys
 from typing import Any
 
 import pytest
@@ -52,30 +53,65 @@ def _code(step: dict[str, Any]) -> str:
 
 
 def lint_scope_problems(steps: list[dict[str, Any]]) -> tuple[list[str], set[str]]:
-    """``(problems, tools_seen)`` over *steps*: each tool invocation must be routed through its own hook's scope."""
+    """``(problems, tools_seen)`` over *steps*: EACH tool invocation must be routed through its own hook's scope.
+
+    Judged per invocation, not per step: a step with one routed call and one bare ``python3 -m black dir/`` is
+    refused for the bare one.
+    """
     problems: list[str] = []
     seen: set[str] = set()
     for step in steps:
-        code = _code(step)
-        for tool in {m.group(1) for m in _INVOKES.finditer(code)}:
-            seen.add(tool)
-            routed = re.search(rf"hook_scope\.py\s+{tool}\s+--\s+python3\s+-m\s+{tool}\b", code)
-            if not routed:
-                problems.append(f"{step.get('name')!r}: {tool} is not run via hook_scope.py {tool} --")
-            if _HARDCODED_DIR.search(code):
-                problems.append(f"{step.get('name')!r}: hard-coded package directory in a {tool} step")
+        for line in _code(step).splitlines():
+            for match in _INVOKES.finditer(line):
+                tool = match.group(1)
+                seen.add(tool)
+                head = line[: match.start()]
+                if not re.search(rf"hook_scope\.py\s+{tool}\s+--\s+python3\s*$", head):
+                    problems.append(f"{step.get('name')!r}: {tool} is not run via hook_scope.py {tool} --")
+                if _HARDCODED_DIR.search(line):
+                    problems.append(f"{step.get('name')!r}: hard-coded package directory in a {tool} invocation")
     return problems, seen
 
 
-def _workflow_steps() -> list[dict[str, Any]]:
+def _workflow_jobs() -> dict[str, list[dict[str, Any]]]:
     jobs = yaml.safe_load(_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-    return [step for job in jobs.values() for step in job.get("steps", [])]
+    return {name: job.get("steps", []) for name, job in jobs.items()}
 
 
 def test_every_lint_step_takes_its_files_from_the_hook_scope() -> None:
-    problems, seen = lint_scope_problems(_workflow_steps())
-    assert seen == set(_TOOLS), f"found lint steps for {sorted(seen)}; the scan stopped matching, or a tool was dropped"
-    assert not problems, "\n".join(problems)
+    lint_jobs = 0
+    for name, steps in _workflow_jobs().items():
+        problems, seen = lint_scope_problems(steps)
+        assert not problems, "\n".join(problems)
+        if seen:
+            lint_jobs += 1
+            assert seen == set(_TOOLS), f"job {name!r} lints with {sorted(seen)} only; each lint job runs all four"
+    assert lint_jobs, "no job runs black/isort/flake8/autoflake; the scan stopped matching, or the lint job was dropped"
+
+
+def test_no_tracked_stub_file_exists_while_the_suffixes_are_shared() -> None:
+    """``hook_scope.PYTHON_SUFFIXES`` gives every hook ``.pyi``; flake8 and autoflake select ``types: [python]``.
+
+    Equal today only because no ``.pyi`` is tracked. When one lands, key the suffixes per hook (#22600 review).
+    """
+    helpers = hook_scope._scan_helpers
+    try:
+        stubs = [path for _, path in helpers.tracked_modes(_ROOT, "*.pyi")]
+    except helpers.EmptyEnumeration:  # the helper refuses to return []: no tracked stub is this empty listing
+        stubs = []
+    assert stubs == [], f"tracked .pyi files {stubs}: give flake8/autoflake a .py-only suffix set in hook_scope.py"
+
+
+def test_a_tool_killed_by_a_signal_is_not_a_pass(tmp_path) -> None:
+    """``returncode`` is negative for a signal; the worst-code fold must not read it as clean."""
+    kill = [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"]
+    assert hook_scope.run_over(kill, ["x"], tmp_path) != 0
+
+
+def test_one_bare_invocation_beside_a_routed_one_is_flagged() -> None:
+    step = {"name": "v", "run": _ROUTED["run"] + "\npython3 -m black --check scripts/"}
+    problems, _ = lint_scope_problems([step])
+    assert len(problems) == 1 and "not run via" in problems[0]
 
 
 @pytest.mark.parametrize("key", _TOOLS)

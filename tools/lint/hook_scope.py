@@ -95,11 +95,16 @@ def scope(root: pathlib.Path, key: str) -> list[str]:
 
 
 def run_over(argv: Sequence[str], paths: Sequence[str], root: pathlib.Path) -> int:
-    """Run *argv* over *paths* in batches; the worst exit code wins."""
+    """Run *argv* over *paths* in batches; the worst exit code wins.
+
+    A tool killed by a signal has a negative ``returncode``; it maps to the shell's ``128 + signal`` so an
+    OOM-killed linter is a failure, never the clean ``0`` a plain ``max`` would keep.
+    """
     worst = 0
     for start in range(0, len(paths), _BATCH):
         done = subprocess.run([*argv, *paths[start : start + _BATCH]], cwd=str(root), check=False)  # nosec B603
-        worst = max(worst, done.returncode)
+        code = done.returncode
+        worst = max(worst, 128 - code if code < 0 else code)
     return worst
 
 
