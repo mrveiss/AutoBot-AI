@@ -79,7 +79,6 @@ from models.database import FleetSyncJob as FleetSyncJobModel
 from models.database import FleetSyncNodeState as FleetSyncNodeStateModel
 from models.database import Node, NodeCodeSource, NodeRole, RoleStatus, Setting, UpdateSchedule
 from models.enrollment_skip import EnrollmentSkip
-from models.schemas_code_sync import MarkSyncedRequest, MarkSyncedResponse
 from models.schemas import (
     CodeSyncRefreshResponse,
     CodeSyncStatusResponse,
@@ -103,6 +102,7 @@ from models.schemas import (
     ScheduleRunResponse,
     ScheduleUpdate,
 )
+from models.schemas_code_sync import MarkSyncedRequest, MarkSyncedResponse
 from services.ansible_utils import ansible_run_failure, parse_unreachable_hosts, summarize_playbook_failure
 from services.auth import get_current_user
 from services.code_distributor import get_code_distributor

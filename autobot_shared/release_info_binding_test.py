@@ -12,8 +12,8 @@ import pytest
 from autobot_shared import release_info
 from autobot_shared.release_info import get_release_info, get_release_notes, read_release
 
-SHA = "162f03aeb30d" + "0" * 28
-OTHER = "abcdef0123456789" * 2 + "abcdef01"
+SHA = "1a" * 20  # a 40-hex commit built from a low-entropy unit, not secret-shaped
+OTHER = "2b" * 20
 
 
 @pytest.fixture(autouse=True)

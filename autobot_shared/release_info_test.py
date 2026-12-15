@@ -21,7 +21,7 @@ from autobot_shared.release_info import (
     read_release,
 )
 
-SHA = "162f03aeb30d" + "0" * 28
+SHA = "1a" * 20  # a 40-hex commit built from a low-entropy unit, not secret-shaped
 
 
 @pytest.fixture(autouse=True)

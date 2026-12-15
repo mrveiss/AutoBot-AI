@@ -105,7 +105,7 @@ def _version_order(version: str) -> tuple:
     numbers, then the text."""
     core, _, pre = version.partition("-")
     nums = tuple(int(part) for part in core.split("."))
-    label = re.match(r"[a-z]*", pre.lower()).group()
+    label = re.split(r"[^a-z]", pre.lower(), maxsplit=1)[0]  # the leading letters: "rc" of "rc.1"
     rank = _PRE_RANK.get(label, len(_PRE_RANK))
     return nums, not pre, rank, tuple(int(part) for part in re.findall(r"\d+", pre)), version
 
@@ -120,7 +120,9 @@ def _release_tag_at(root: Path, sha: str) -> str | None:
 def _owns_worktree(root: Path) -> bool:
     """``root`` is itself the git worktree root, not a subdirectory of an enclosing checkout."""
     top = _git_output(root, "rev-parse", "--show-toplevel")
-    return bool(top) and Path(top).resolve() == root.resolve()
+    if not top:
+        return False
+    return Path(top).resolve() == root.resolve()
 
 
 def _lookup_release(root: Path | None, commit: str | None = None, own_root: bool = False) -> ReleaseInfo:
