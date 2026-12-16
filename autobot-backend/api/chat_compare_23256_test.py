@@ -17,8 +17,9 @@ async def test_every_chunk_is_delivered_through_a_queue_smaller_than_the_stream(
         for n in range(20):
             yield f"{spec}-{n}"
 
-    with patch.object(chat_compare, "COMPARE_QUEUE_MAX", 2), patch.object(
-        chat_compare, "_stream_single_model", fake_stream
+    with (
+        patch.object(chat_compare, "COMPARE_QUEUE_MAX", 2),
+        patch.object(chat_compare, "_stream_single_model", fake_stream),
     ):
         items = [item async for item in chat_compare._fan_out_stream(["a", "b"], [])]
 
