@@ -52,7 +52,7 @@ from agents.declared_scope_check import malformed_scope_response
 # `BaseAgent`. Re-exported here so the existing import sites keep working.
 from agents.request_user import request_user_id
 from agents.scope_enforcement import hold_scopes, refused_response
-from protocols.message_origin import acting_for, origin_of
+from protocols.message_origin import ChainCycleError, acting_for, origin_of
 
 
 class BaseAgent(ABC):
@@ -484,6 +484,8 @@ class BaseAgent(ABC):
             from protocols.agent_communication import send_agent_request
 
             return await send_agent_request(self.agent_id, recipient_id, message_data, timeout)
+        except ChainCycleError:
+            raise  # #23254: a refused cycle is reported to the caller, not logged and lost
         except Exception as e:
             logger.error("Error sending message to %s: %s", recipient_id, e)
             return None

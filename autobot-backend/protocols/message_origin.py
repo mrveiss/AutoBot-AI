@@ -14,7 +14,7 @@ Two header fields carry it:
 - ``originator``: set once, on the first send of a chain, and never overwritten by a
   relay.
 - ``chain``: every hop's id in order, originator first. :func:`stamp` reads it to
-  refuse a request or delegation whose recipient is already in it, raising
+  refuse a request or delegation whose recipient is the sender or already in it, raising
   :class:`ChainCycleError` to the sender instead of letting A -> B -> A run until a
   depth cap or timeout ends it (#23254). Replies, acknowledgements, callbacks,
   notifications and broadcasts go back to chain members by design and are not hops.
@@ -81,7 +81,7 @@ def stamp(header: Any, hop_id: str) -> None:
     A header that already names an originator is a relay the caller built
     deliberately, and keeps it. Otherwise the originator comes from the request being
     handled, if there is one, and failing that this hop starts a new chain. A request or
-    delegation to a recipient already in the chain is refused (:class:`ChainCycleError`).
+    delegation to oneself or to a recipient already in the chain is refused (:class:`ChainCycleError`).
     """
     if header.originator is None:
         inherited = current_origin()
@@ -95,10 +95,10 @@ def stamp(header: Any, hop_id: str) -> None:
 def _refuse_cycle(header: Any, hop_id: str) -> None:
     """Raise :class:`ChainCycleError` when this hop would hand work back to a chain member."""
     kind = getattr(header.message_type, "value", header.message_type)
-    if kind in _HOP_TYPES and header.recipient and header.recipient in header.chain:
+    if kind in _HOP_TYPES and header.recipient and (header.recipient == hop_id or header.recipient in header.chain):
         raise ChainCycleError(
             f"{hop_id!r} may not send {kind} {header.message_id} to {header.recipient!r}: "
-            f"already in the chain {' -> '.join(header.chain)} (originator {header.originator!r})"
+            f"it is the sender or already in the chain {' -> '.join(header.chain)} (originator {header.originator!r})"
         )
 
 

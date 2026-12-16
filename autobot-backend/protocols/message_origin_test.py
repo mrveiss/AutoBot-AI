@@ -265,6 +265,15 @@ class TestCycleRefusal:
             with pytest.raises(ChainCycleError):
                 stamp(header, "relay_b")
 
+    @pytest.mark.parametrize("kind", [MessageType.REQUEST, MessageType.DELEGATE])
+    def test_a_hop_to_oneself_is_refused_cold_and_inside_a_handled_request(self, kind):
+        """No production agent sends to itself (checked); a self-hop is a one-hop cycle (#23254)."""
+        with pytest.raises(ChainCycleError):
+            stamp(_header(recipient="agent_a", message_type=kind), "agent_a")
+        with acting_for(Origin("agent_a", ("agent_a",))):
+            with pytest.raises(ChainCycleError):
+                stamp(_header(recipient="relay_b", message_type=kind), "relay_b")
+
     def test_a_to_b_to_c_is_allowed(self):
         header = _header(recipient="agent_c", message_type=MessageType.REQUEST)
         with acting_for(Origin("agent_a", ("agent_a",))):
