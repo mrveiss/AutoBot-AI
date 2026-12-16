@@ -129,7 +129,7 @@ def shared_across_grants(pty: Any, holder: str, generations: dict) -> bool:
 def stop_holder_commands(holder: str) -> int:
     """Close every shell and cancel every subprocess run of *holder* on this worker; returns how many were stopped.
 
-    Call it from the thread of the loop that runs the tasks: ``task.cancel()`` is not thread-safe across loops.
+    Call it from the thread running the tasks' loop: ``task.cancel()`` is not thread-safe from any other thread.
     """
     stopped = 0
     for manager, pty_session_id, pty in _shells.pop(holder, set()):
