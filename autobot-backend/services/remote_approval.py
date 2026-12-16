@@ -34,6 +34,7 @@ from typing import Optional
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from services.approval_reply_parser import parse_reply
 
 logger = get_logger(__name__)
 
@@ -48,11 +49,6 @@ REMOTE_APPROVAL_TTL_SECONDS = env_int("AUTOBOT_REMOTE_APPROVAL_TTL_SECONDS", 864
 #: Deliberately narrow: the id charset is bounded so a token cannot be forged by
 #: pasting arbitrary text, and the pattern cannot span lines.
 _TOKEN_RE = re.compile(r"\[ab:([A-Za-z0-9][A-Za-z0-9._-]{0,63})\]")
-
-_APPROVE_WORDS = frozenset({"approve", "approved", "yes", "ok", "okay", "lgtm", "go", "allow"})
-_DENY_WORDS = frozenset({"deny", "denied", "no", "reject", "rejected", "stop", "block"})
-_APPROVE_EMOJI = ("👍", "✅", "☑️", "✔️")
-_DENY_EMOJI = ("👎", "❌", "🛑", "✖️")
 
 
 def embed_token(body: str, approval_id: str) -> str:
@@ -83,22 +79,13 @@ def extract_token(text: str) -> Optional[str]:
 
 
 def parse_decision(text: str) -> Optional[bool]:
-    """True to approve, False to deny, None when the reply says neither.
+    """True to approve, False to deny, None when the reply decides nothing.
 
-    A reply containing both an approve and a deny signal returns None rather
-    than picking one — "no, don't approve" must not read as approval because it
-    contains the word.
+    Delegates to the order- and negation-aware reader (#17494): consent needs a
+    reply made only of affirmative words, so "do not approve" denies and
+    contradictions, double negatives, hedges and questions resolve nothing.
     """
-    if not isinstance(text, str) or not text.strip():
-        return None
-
-    lowered = text.lower()
-    approve = any(e in text for e in _APPROVE_EMOJI) or bool(_APPROVE_WORDS & set(re.findall(r"[a-z]+", lowered)))
-    deny = any(e in text for e in _DENY_EMOJI) or bool(_DENY_WORDS & set(re.findall(r"[a-z]+", lowered)))
-
-    if approve == deny:  # neither, or contradictory
-        return None
-    return approve
+    return parse_reply(text)
 
 
 @dataclass(frozen=True)

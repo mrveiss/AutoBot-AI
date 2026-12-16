@@ -91,6 +91,71 @@ class TestDecision:
         assert parse_decision("I am not okaying anything without review") is None
 
 
+class TestNegatedApproval17494:
+    """A negated approval must never read as approval (AC1, AC4)."""
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "do not approve",
+            "Do NOT approve this",
+            "don't approve",
+            "dont approve",
+            "don\u2019t allow that",
+            "never approve this",
+            "not approved",
+            "not ok",
+            "not okay",
+            "can't approve",
+            "won't allow it",
+            "cannot approve",
+            "never",
+            "👍 not really",
+        ],
+    )
+    def test_negated_approval_is_never_true(self, text):
+        assert parse_decision(text) is not True
+
+    @pytest.mark.parametrize(
+        "text", ["do not approve", "don't approve", "never approve this", "not approved", "not ok", "don't allow that"]
+    )
+    def test_a_single_negated_approval_denies(self, text):
+        assert parse_decision(text) is False
+
+    @pytest.mark.parametrize("text", ["no, don't approve", "no, don't", "no, do not approve this"])
+    def test_a_refusal_containing_the_approve_word_never_approves(self, text):
+        assert parse_decision(text) is not True
+
+    @pytest.mark.parametrize("text", ["not not approve", "don't deny", "don't stop", "never reject"])
+    def test_double_negatives_decide_nothing(self, text):
+        assert parse_decision(text) is None
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "ok but check the path first",
+            "yes?",
+            "approve unless it fails",
+            "maybe approve",
+            "ok so what does this do",
+            "sí aprobar",
+            "ok 👎",
+            "👍 don't",
+            "not now",
+        ],
+    )
+    def test_ambiguous_replies_decide_nothing(self, text):
+        assert parse_decision(text) is None
+
+    @pytest.mark.parametrize("text", ["👍 do not approve", "✅ never", "👍 no"])
+    def test_an_approve_emoji_with_negating_text_never_approves(self, text):
+        assert parse_decision(text) is not True
+
+    @pytest.mark.parametrize("text", ["yes please", "OK, go ahead", "Approved!", "✅", "allow it"])
+    def test_plain_affirmatives_still_approve(self, text):
+        assert parse_decision(text) is True
+
+
 class TestResolveFromReply:
     @pytest.mark.asyncio
     async def test_a_well_formed_reply_resolves(self):
