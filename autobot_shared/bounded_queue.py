@@ -62,6 +62,11 @@ class BoundedEventQueue:
         """The bound; over-bound admissions may exceed it."""
         return self._maxsize
 
+    @property
+    def waiting_putters(self) -> int:
+        """Producers currently parked waiting for room (read-only; for observers and tests)."""
+        return sum(not f.done() for f in self._putters)
+
     def qsize(self) -> int:
         """Items currently queued."""
         return len(self._items)

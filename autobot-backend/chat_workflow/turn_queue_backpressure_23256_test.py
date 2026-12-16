@@ -39,7 +39,7 @@ async def test_async_content_blocks_the_producer_instead_of_dropping():
     await turn_control.emit_turn_message_async(queue, {"type": "response", "content": "a"})
 
     blocked = asyncio.create_task(turn_control.emit_turn_message_async(queue, {"type": "response", "content": "b"}))
-    await eventually(lambda: queue._putters)  # the producer is parked waiting for room
+    await eventually(lambda: queue.waiting_putters, watch=blocked)  # the producer is parked waiting for room
     assert not blocked.done()
     assert (await queue.get())["content"] == "a"
     await asyncio.wait_for(blocked, 1)

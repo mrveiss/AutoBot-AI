@@ -34,7 +34,7 @@ async def test_artifact_blocks_the_reader_instead_of_dropping():
     await sse_queue.enqueue_pubsub_data(queue, _msg("artifact_added", n=1), "t1")
 
     blocked = asyncio.create_task(sse_queue.enqueue_pubsub_data(queue, _msg("artifact_added", n=2), "t1"))
-    await eventually(lambda: queue._putters)  # the producer is parked waiting for room
+    await eventually(lambda: queue.waiting_putters, watch=blocked)  # the producer is parked waiting for room
     assert not blocked.done()
     queue.get_nowait()
     await asyncio.wait_for(blocked, 1)
@@ -60,7 +60,7 @@ async def test_exec_chunk_queue_blocks_the_producer_and_never_drops():
     await queue.put("c1")
 
     blocked = asyncio.create_task(queue.put("c2"))
-    await eventually(lambda: queue._putters)  # the producer is parked waiting for room
+    await eventually(lambda: queue.waiting_putters, watch=blocked)  # the producer is parked waiting for room
     assert not blocked.done()
     queue.get_nowait()
     await asyncio.wait_for(blocked, 1)

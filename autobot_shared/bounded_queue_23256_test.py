@@ -63,7 +63,7 @@ async def test_token_queue_blocks_the_producer_rather_than_dropping():
     await queue.put("t1")
 
     blocked = asyncio.create_task(queue.put("t2"))
-    await eventually(lambda: queue._putters)  # the producer is parked waiting for room
+    await eventually(lambda: queue.waiting_putters, watch=blocked)  # the producer is parked waiting for room
     assert not blocked.done(), "the producer must wait for room, not drop the token"
     assert await queue.get() == "t1"
     await asyncio.wait_for(blocked, 1)
@@ -129,10 +129,12 @@ async def test_a_blocked_putter_is_woken_when_a_get_makes_room_below_the_bound()
     await queue.put("a")
     queue.put_overbound("b")  # 2 items, bound 1
     blocked = asyncio.create_task(queue.put("c"))
-    await eventually(lambda: queue._putters)  # the producer is parked waiting for room
+    await eventually(lambda: queue.waiting_putters, watch=blocked)  # the producer is parked waiting for room
+    parked = queue._putters[0]  # the one capture of the parked future, to prove a wake below
 
     queue.get_nowait()
-    await eventually(lambda: queue._putters)  # woken, re-checked the bound, parked again
+    # the old future resolved (a real wake) and a fresh one is parked (re-checked the bound)
+    await eventually(lambda: parked.done() and queue.waiting_putters, watch=blocked)
     assert not blocked.done(), "still at the bound after one get"
     queue.get_nowait()
     await asyncio.wait_for(blocked, 1)

@@ -162,7 +162,7 @@ class TestSentenceQueueBound:
         queue = BoundedEventQueue(1)
         await queue.put(("one", "v", "en"))
         blocked = asyncio.ensure_future(queue.put(("two", "v", "en")))
-        await eventually(lambda: queue._putters)  # the producer is parked waiting for room
+        await eventually(lambda: queue.waiting_putters, watch=blocked)  # the producer is parked waiting for room
         assert not blocked.done()  # content waits, is not dropped
 
         queue.put_overbound(None)  # flush sentinel never blocks

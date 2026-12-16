@@ -219,40 +219,53 @@ async def test_subscribe_from_a_closed_socket_creates_no_sender(manager):
 
 @pytest.mark.asyncio
 async def test_drain_waits_for_a_message_in_flight_to_finish_sending():
-    release, delivered = asyncio.Event(), []
+    release, delivered, order = asyncio.Event(), [], []
 
     async def slow_send(message):
         await release.wait()
+        await asyncio.sleep(0)  # a yield after release: a drain that returned early would log first
         delivered.append(message)
+        order.append("sent")
 
     sender = client_sender.ClientSender(slow_send, namespace="live_events", failure_reason="x", on_drop=AsyncMock())
     sender.enqueue({"m": 1})
     await eventually(sender._queue.empty)  # the writer has taken the message and is mid-send
-    draining = asyncio.ensure_future(sender.drain())
-    await asyncio.sleep(0)  # let drain() start waiting; a slow runner can only make the next line pass vacuously
-    assert not draining.done()
 
+    async def drain_and_log():
+        await sender.drain()
+        order.append("drained")
+
+    draining = asyncio.ensure_future(drain_and_log())
     release.set()
     await asyncio.wait_for(draining, 0.5)
+    assert order == ["sent", "drained"]
     assert delivered == [{"m": 1}]
     await sender.aclose()
 
 
 @pytest.mark.asyncio
 async def test_a_message_enqueued_during_a_drain_is_delivered_before_drain_returns():
-    release, delivered = asyncio.Event(), []
+    release, started, delivered, order = asyncio.Event(), asyncio.Event(), [], []
 
     async def gated_send(message):
+        started.set()
         await release.wait()
         delivered.append(message)
+        order.append(f"sent{message['m']}")
 
     sender = client_sender.ClientSender(gated_send, namespace="live_events", failure_reason="x", on_drop=AsyncMock())
+
+    async def drain_and_log():
+        await sender.drain()
+        order.append("drained")
+
     sender.enqueue({"m": 1})
-    draining = asyncio.ensure_future(sender.drain())
-    await asyncio.sleep(0.01)
+    draining = asyncio.ensure_future(drain_and_log())
+    await asyncio.wait_for(started.wait(), 0.5)  # m1 is mid-send and the drain has begun waiting on it
     sender.enqueue({"m": 2})
     release.set()
 
     await asyncio.wait_for(draining, 0.5)
     assert delivered == [{"m": 1}, {"m": 2}]
+    assert order == ["sent1", "sent2", "drained"]
     await sender.aclose()
