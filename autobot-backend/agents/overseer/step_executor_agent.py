@@ -26,9 +26,11 @@ from typing import AsyncGenerator, Tuple
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from llc.exceptions import refusal_text_keeping_public_reason
 from security.command_patterns import check_dangerous_patterns, is_safe_command
 from services import pty_command
 from services.agent_terminal.session_workspace import WorkspaceUnavailable, conversation_workspace, shell_in_workspace
+from services.agent_terminal.workspace_fence import tracked_run
 from utils.command_utils import execute_shell_command_streaming
 
 from .command_explanation_service import (
@@ -527,7 +529,7 @@ class StepExecutorAgent:
         """The step's PTY, started in the chat's workspace (#23105); None when no PTY is available."""
         if not PTY_AVAILABLE or not simple_pty_manager:
             return None
-        return shell_in_workspace(self.pty_session_id, workspace_dir, simple_pty_manager)
+        return shell_in_workspace(self.pty_session_id, workspace_dir, simple_pty_manager, self.workspace_holder)
 
     async def _stream_pty_execution(self, pty, command: str, task_id: str) -> AsyncGenerator[StepChunk, None]:
         """
@@ -573,7 +575,8 @@ class StepExecutorAgent:
                 self.chat_history_manager, self.session_id, self.caller, self.workspace_holder
             )
         except WorkspaceUnavailable as exc:
-            yield StepChunk(task_id, 0, "error", f"command not run: {exc}", is_final=True)
+            refusal = refusal_text_keeping_public_reason(exc, "command not run")
+            yield StepChunk(task_id, 0, "error", refusal, is_final=True)
             return
         pty = self._live_pty(workspace_dir)
         if pty is not None:
@@ -593,15 +596,10 @@ class StepExecutorAgent:
         Issue #751: Uses centralized execute_shell_command_streaming from command_utils.
         """
         try:
-            async for base_chunk in execute_shell_command_streaming(command, cwd=cwd):
-                # Convert BaseStreamChunk to local StepChunk with task context
-                yield StepChunk(
-                    task_id=task_id,
-                    step_number=0,
-                    chunk_type=base_chunk.chunk_type,
-                    content=base_chunk.content,
-                    is_final=base_chunk.is_final,
-                )
+            with tracked_run(self.workspace_holder):  # a fence of this hold cancels it, killing the group (#23221)
+                async for base_chunk in execute_shell_command_streaming(command, cwd=cwd):
+                    # Convert BaseStreamChunk to local StepChunk with task context
+                    yield StepChunk(task_id, 0, base_chunk.chunk_type, base_chunk.content, is_final=base_chunk.is_final)
 
         except Exception as e:
             logger.error("[StepExecutor] Subprocess error: %s", e)

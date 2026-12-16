@@ -99,8 +99,10 @@ def test_every_scope_scans_exactly_its_trees_and_is_gated_on_its_pin() -> None:
         assert step_id in steps, f"scope step {step_id} is gone from {WORKFLOW}"
         run = steps[step_id]["run"]
         assert _scanned_trees(run) == trees, f"{step_id} no longer scans {trees}"
-        assert f"tee /tmp/{log}" in run, f"{step_id} no longer tees /tmp/{log}"
-        assert f'duplication_gate.py /tmp/{log} "${{{pin_var}}}"' in run, f"{step_id} is not gated on {pin_var}"
+        assert f'tee "${{DUP_LOG_DIR}}/{log}"' in run, f"{step_id} no longer tees ${{DUP_LOG_DIR}}/{log}"
+        assert (
+            f'duplication_gate.py "${{DUP_LOG_DIR}}/{log}" "${{{pin_var}}}"' in run
+        ), f"{step_id} is not gated on {pin_var}"
 
 
 def test_no_scope_step_is_added_without_joining_the_contract() -> None:
