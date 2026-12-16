@@ -91,6 +91,10 @@ function closeBrowser(): void {
   browserStatus.value = 'disconnected'
 }
 
+// Bumped by every navigation action; a history reply that is no longer the latest is dropped so it
+// cannot replace the address and picture of a newer navigation (#22142).
+let navSeq = 0
+
 async function navigate(): Promise<void> {
   if (!isConnected.value) return
   const target = parseBrowseUrl(url.value)
@@ -99,6 +103,7 @@ async function navigate(): Promise<void> {
     return
   }
 
+  navSeq++
   loading.value = true
   error.value = null
 
@@ -139,27 +144,39 @@ async function applyHistoryResult(data: Record<string, unknown>): Promise<void> 
 
 async function goBack(): Promise<void> {
   if (!isConnected.value) return
+  const seq = ++navSeq
   try {
-    await applyHistoryResult(await api.browserGoBack())
+    const data = await api.browserGoBack()
+    if (seq !== navSeq) return
+    await applyHistoryResult(data)
   } catch (e) {
+    if (seq !== navSeq) return
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.backFailed'))
   }
 }
 
 async function goForward(): Promise<void> {
   if (!isConnected.value) return
+  const seq = ++navSeq
   try {
-    await applyHistoryResult(await api.browserGoForward())
+    const data = await api.browserGoForward()
+    if (seq !== navSeq) return
+    await applyHistoryResult(data)
   } catch (e) {
+    if (seq !== navSeq) return
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.forwardFailed'))
   }
 }
 
 async function refresh(): Promise<void> {
   if (!isConnected.value) return
+  const seq = ++navSeq
   try {
-    await applyHistoryResult(await api.browserRefresh())
+    const data = await api.browserRefresh()
+    if (seq !== navSeq) return
+    await applyHistoryResult(data)
   } catch (e) {
+    if (seq !== navSeq) return
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.refreshFailed'))
   }
 }

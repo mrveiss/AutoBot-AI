@@ -39,7 +39,7 @@ export function useAnalyticsProgressState(progressStatus: Ref<string>, t: Transl
       return
     }
     const loaded = runner.completedCount.value
-    reportStatus(t('analytics.codebase.status.panelsLoaded', { loaded, total }), 'panelsLoaded')
+    reportStatus(t('analytics.codebase.status.panelsLoaded', { loaded, total }), loaded < total ? 'panelsPartial' : 'panelsLoaded')
   }
 
   function reportPanelLoadFailed(error: string): void {

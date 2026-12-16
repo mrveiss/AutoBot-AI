@@ -17,9 +17,11 @@ from tests._real_bug_predictor import load_real_bug_predictor
 
 @pytest.fixture(autouse=True)
 def _fresh_cache():
+    scope._scan_run.set(None)
     scope._cache.clear()
     yield
     scope._cache.clear()
+    scope._scan_run.set(None)
 
 
 def _repo(path: Path) -> Path:
