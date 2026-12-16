@@ -68,9 +68,10 @@ async def stop_beats() -> None:
 
 def _relative(directory: Path) -> str:
     """*directory* relative to the repository root, as the conftest to edit is named in the guard's message."""
+    root = project_root()  # ProjectRootUndeterminable propagates: a guess at the root is what #14544 ended
     try:
-        return str(directory.relative_to(project_root()))
-    except Exception:  # no determinable root, a different checkout, a directory outside it: name the path as it is
+        return str(directory.relative_to(root))
+    except ValueError:  # a directory outside the root (or a non-path default): name it as it is
         return str(directory)
 
 
