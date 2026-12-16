@@ -496,3 +496,22 @@ def test_the_stall_window_outlasts_the_longest_silence_of_a_working_call():
 
     assert enforcement._longest_silent_wait_s() == waits
     assert enforcement._stall_window_s(1) >= waits + 2 * float(enforcement.config.timeout.llm_request)
+
+
+@pytest.mark.asyncio
+async def test_a_renewing_acquire_reports_its_renewal_count_so_a_fresh_take_is_distinguishable(redis):
+    first = await try_acquire("path:r", agent_id="agent-1", task_id="t1", mode=ClaimMode.EXCLUSIVE, intent="w")
+    again = await try_acquire("path:r", agent_id="agent-1", task_id="t1", mode=ClaimMode.EXCLUSIVE, intent="w")
+    assert (first.renewals, again.renewals) == (0, 1)
+
+
+def test_the_sync_acquire_reports_a_renewal_like_the_async_one(monkeypatch):
+    if fakeredis is None:
+        pytest.skip("fakeredis[lua] not installed")
+    from autobot_shared.coordination import work_claims_sync as wcs
+
+    client = fakeredis.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True)
+    monkeypatch.setattr(wcs, "get_redis_client", lambda **_: client)
+    kwargs = {"agent_id": "agent-1", "task_id": "t1", "mode": ClaimMode.EXCLUSIVE, "intent": "w"}
+    assert wcs.try_acquire_sync("path:s", **kwargs).renewals == 0
+    assert wcs.try_acquire_sync("path:s", **kwargs).renewals == 1
