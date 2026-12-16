@@ -429,3 +429,20 @@ def test_a_hung_branch_metrics_git_is_killed_logged_and_fails_softly(hung_git):
     assert result == ("", 1)
     assert len(killed) == 1
     assert any("git rev-list timed out" in w for w in warnings)
+
+
+def test_a_cancelled_git_wait_kills_the_git_and_stays_cancelled(hung_git):
+    killed, warnings = hung_git
+    proc = _HungGit()
+
+    async def cancel_mid_wait():
+        task = asyncio.ensure_future(git_probe.communicate_git(proc, "fetch", timeout=60))
+        await asyncio.sleep(0)  # let the wait start before cancelling it
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel_mid_wait())
+
+    assert killed == [proc]
+    assert not warnings  # a cancellation is not a timeout

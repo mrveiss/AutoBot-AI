@@ -136,11 +136,15 @@ async def communicate_git(
 
     On a timeout the git is killed and reaped (it must not outlive its caller), a warning naming *verb*
     is logged, and ``asyncio.TimeoutError`` is re-raised for the caller to map onto its own failure value.
+    A cancelled caller kills and reaps it too, then the cancellation propagates unchanged.
     """
     limit = GIT_PROBE_TIMEOUT_SECONDS if timeout is None else timeout
     try:
         return await asyncio.wait_for(proc.communicate(), timeout=limit)
     except asyncio.TimeoutError:
         logger.warning("git %s timed out after %.1fs; killing it", verb, limit)
+        await kill_and_reap(proc, bounded=True)
+        raise
+    except asyncio.CancelledError:
         await kill_and_reap(proc, bounded=True)
         raise
