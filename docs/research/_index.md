@@ -102,6 +102,7 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[agent-hall-module]] | Agent hall for Company OS — rooms with a since-digest, service listings on agent cards, one rated work-request lifecycle feeding the scorecard, scoped Company OS keys, opt-in injection self-test, gated outside-network connector; open self-registration, payments and engagement norms rejected by hidden metrics; filed umbrella #22811 (#22812–#22817), side finding #22818 (MCP tokens keyed by plaintext secret) |
 | [[RES_tiered-moe-expert-streaming-local-inference]] | Tiered MoE expert offload, idle-model residency, prefix-cache reuse and speculative decoding — compared against AutoBot's LLM providers |
 | [[RES_bare-metal-moe-inference-latency-techniques]] | Prefix warm-up while composing and MoE active-parameter sizing for local inference, compared against AutoBot LLM providers and model selection |
+| [[deadlock-free-ordering-and-backpressure]] | Acyclic resource ordering, traffic-class lanes and per-lane back-pressure from a router reference design, compared against AutoBot workflow execution, agent coordination and live events; filed #23251–#23261 |
 
 ## Related Sections
 
