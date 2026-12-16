@@ -8,10 +8,6 @@
  * `{ stream: true }` and the unfinished last line is kept until its newline arrives.
  */
 
-import { createLogger } from '@/utils/debugUtils'
-
-const logger = createLogger('sseReader')
-
 /** Return `false` from the handler to stop reading (e.g. on `[DONE]`). */
 export type SseLineHandler = (line: string) => void | boolean | Promise<void | boolean>
 
@@ -55,9 +51,10 @@ export async function readSseLines(
     const split = splitSseLines(rest, decoder.decode(value, { stream: true }))
     rest = split.rest
     if (!(await drain(split.lines, onLine))) {
-      // A stopped read must not leave the connection open. cancel() rejects only for an already-errored
-      // stream, which has no connection left to close, so it is logged and not rethrown.
-      await reader.cancel().catch((err: unknown) => logger.debug('SSE reader cancel after stop failed', err))
+      // A stopped read must not leave the connection open. cancel() rejects only when the stream has already
+      // errored; that error reaches the caller like any read error. This module stays dependency-free because
+      // the embed widget bundles it (src/embed/AutobotWidget.ts).
+      await reader.cancel()
       return
     }
   }
