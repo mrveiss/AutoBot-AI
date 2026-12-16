@@ -56,6 +56,23 @@ def _fence_renewals(leasing, plain):
     leasing.taken.side_effect = _take
 
 
+def _shell_manager():
+    """A PTY manager whose ``get_session`` answers with the shell ``create_session`` made, as the real one does.
+
+    The fence closes a shell only while its id still names the instance the holder started, so a manager that forgets
+    the shell it just created would make every fence look like a shell already replaced by another holder's.
+    """
+    manager, shells = MagicMock(), {}
+    manager.get_session.side_effect = shells.get
+
+    def _create(pty_session_id, **_kwargs):
+        shells[pty_session_id] = MagicMock()
+        return shells[pty_session_id]
+
+    manager.create_session.side_effect = _create
+    return manager
+
+
 async def _first_command(leasing, holder="agent:s-1", generation=5):
     plain = _granted_at(leasing, generation)
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, holder)
@@ -148,8 +165,7 @@ async def test_a_hold_closed_elsewhere_is_simply_taken_again_at_the_next_command
 async def test_the_beat_closes_the_shells_of_a_holder_it_finds_fenced(leasing, monkeypatch):
     monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
     plain = await _first_command(leasing)
-    manager = MagicMock()
-    manager.get_session.return_value = None
+    manager = _shell_manager()
     session_workspace.shell_in_workspace("conv-1", "/ws", manager, "agent:s-1")
     beat = session_workspace._heartbeats[(uuid.UUID(COMPANY), "chat:conv-1")]
     _fence_renewals(leasing, plain)
@@ -165,8 +181,7 @@ async def test_the_beat_closes_the_shells_of_a_holder_it_finds_fenced(leasing, m
 async def test_the_beat_also_stops_the_shells_of_a_holder_released_on_another_worker(leasing, monkeypatch):
     monkeypatch.setattr(session_workspace, "HEARTBEAT_INTERVAL_S", 0.01)
     await _first_command(leasing)
-    manager = MagicMock()
-    manager.get_session.return_value = None
+    manager = _shell_manager()
     session_workspace.shell_in_workspace("conv-1", "/ws", manager, "agent:s-1")
     beat = session_workspace._heartbeats[(uuid.UUID(COMPANY), "chat:conv-1")]
     leasing.taken.side_effect = WorkspaceHolderReleased("closed elsewhere")
@@ -202,8 +217,7 @@ async def test_a_finished_run_leaves_nothing_to_stop():
 @pytest.mark.asyncio
 async def test_a_holder_closing_cleanly_forgets_its_shell_without_closing_it(leasing):
     await _first_command(leasing)
-    manager = MagicMock()
-    manager.get_session.return_value = None
+    manager = _shell_manager()
     session_workspace.shell_in_workspace("conv-1", "/ws", manager, "agent:s-1")
 
     await session_workspace.release_workspace_hold("chat:conv-1", "agent:s-1")
@@ -381,8 +395,7 @@ async def test_restored_history_creates_neither_a_lease_nor_a_shell(leasing, pty
 @pytest.mark.asyncio
 async def test_a_fence_at_command_start_stops_the_stale_shell_and_runs_and_the_next_command_starts_clean(leasing):
     plain = await _first_command(leasing)
-    manager = MagicMock()
-    manager.get_session.return_value = None
+    manager = _shell_manager()
     session_workspace.shell_in_workspace("conv-1", "/ws", manager, "agent:s-1")
 
     async def _stale_run():
