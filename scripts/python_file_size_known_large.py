@@ -90,7 +90,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/files.py": 1239,
     "autobot-backend/api/filesystem_mcp.py": 1952,
     "autobot-backend/api/git_mcp.py": 1336,
-    "autobot-backend/api/http_client_mcp.py": 929,
+    "autobot-backend/api/http_client_mcp.py": 921,
     "autobot-backend/api/ide_integration.py": 923,
     "autobot-backend/api/knowledge.py": 3254,
     "autobot-backend/api/knowledge_api_integration_test.py": 623,

@@ -48,7 +48,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
-from autobot_shared.security.ssrf_guard import SSRFError, pinned_request_with_redirects
+from autobot_shared.security.ssrf_guard import CREDENTIAL_HEADERS, SSRFError, pinned_request_with_redirects
 from autobot_shared.time_utils import now_utc
 from constants.network_constants import NetworkConstants
 from services.mcp_bridge_manifest import MCPBridgeManifest
@@ -108,15 +108,7 @@ ALLOWED_PARENT_DOMAINS = [
 
 # Headers that should never be sent (security risk): the canonical credential-header set (#17662), so a
 # header added there (x-internal-api-key included) is refused here too.
-BLOCKED_HEADERS = [
-    "authorization",
-    "cookie",
-    "set-cookie",
-    "x-api-key",
-    "x-auth-token",
-    "x-csrf-token",
-    "x-xsrf-token",
-]
+BLOCKED_HEADERS = frozenset(CREDENTIAL_HEADERS)
 
 # Redirects followed per request; each hop is re-validated (#17827). Registered in env_registry_security.
 MAX_REDIRECTS = env_int_clamped("AUTOBOT_MCP_HTTP_CLIENT_MAX_REDIRECTS", 3, min_v=0, max_v=10)

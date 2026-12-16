@@ -152,8 +152,10 @@ CREDENTIAL_HEADERS = frozenset(
         "proxy-authorization",
         "cookie",
         "cookie2",
+        "set-cookie",
         # widely used provider auth headers
         "x-api-key",
+        "x-internal-api-key",
         "api-key",
         "apikey",
         "x-auth-token",
