@@ -438,6 +438,9 @@ export class ChatController {
       // Agent Zero Pattern: Use backend message_id for stable identity
       const backendMessageId = data.metadata?.message_id || data.id
       let frontendMessageId: string
+      // #23258: delta appends, final/replace/cumulative replace; null = buffered, duplicate or after final, so no bubble
+      const content = data.type === 'command_approval_request' ? '' : streamState.frames.apply(backendMessageId, data)
+      if (content === null) return fallbackMessageId
 
       if (backendMessageId && messageIdMap.has(backendMessageId)) {
         frontendMessageId = messageIdMap.get(backendMessageId)!
@@ -481,10 +484,7 @@ export class ChatController {
         return fallbackMessageId
       }
 
-      // Issue #1312: Throttle store updates to ~12fps instead of per-chunk
-      // This reduces 200+ re-renders to ~20 per streaming response
-      const content = streamState.frames.apply(backendMessageId, data) // #23258: delta appends, final/replace/cumulative replace
-      if (content === null) return fallbackMessageId // a buffered or duplicate delta: nothing new to show
+      // Issue #1312: throttle store updates to ~12fps instead of per chunk (200+ re-renders -> ~20 per response)
       this._throttle.schedule({ sessionId: sid, messageId: frontendMessageId, content, type: messageType, metadata: data.metadata || {} })
 
       // Issue #1312: Throttle preview extraction to max every 200ms
