@@ -33,9 +33,17 @@ def _notif_config_key(workflow_id: str) -> str:
 async def save_notification_config(
     workflow_id: str,
     config: NotificationConfig | None,
+    *,
+    strict: bool = False,
 ) -> None:
-    """Persist *config* to Redis, or delete the key when *config* is None."""
+    """Persist *config* to Redis, or delete the key when *config* is None.
+
+    ``strict`` raises ``ConnectionError`` instead of returning quietly when Redis is unavailable,
+    for callers (restore) that must not report success without a durable write (#20711).
+    """
     redis = await get_async_redis_client(database="main")
+    if redis is None and strict:
+        raise ConnectionError("Redis unavailable - notification config not persisted")
     if redis is None:
         logger.warning(
             "Redis unavailable — notification config not persisted (workflow=%s)",
