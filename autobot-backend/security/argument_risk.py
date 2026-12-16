@@ -96,9 +96,8 @@ def _wrapper_and_script_risk(command: str, tokens: Sequence[str]) -> Risk:
     if container_findings:
         return (CommandRisk.FORBIDDEN, container_findings)
     separators = len(command_segments(command)) > 1  # else every ``|`` / ``;`` token is a quoted file name
-    if script_findings := script_file_findings(
-        tokens, separators
-    ):  # an interpreter running an uninspected file (#22929, #23123)
+    # An interpreter running an uninspected file (#22929, #23123).
+    if script_findings := script_file_findings(tokens, separators):
         # HIGH is an approvable verdict: the blocking patterns still win, as they do for any other command.
         if dangerous := check_dangerous_patterns(command):
             return (CommandRisk.FORBIDDEN, [f"Dangerous pattern: {match[0]}" for match in dangerous])

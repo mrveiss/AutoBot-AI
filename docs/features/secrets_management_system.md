@@ -462,7 +462,8 @@ Common rules for all four:
   cannot reproduce. The legacy key each tool needs is named below.
   Take them from the secrets store or the service environment, never from a command line or a file in the repository.
 - **When.** Run before the reader cutover that repoints each legacy reader at the envelope store, so the unified store
-  is populated and verified first. **Freeze writes to the legacy store from the import until a verified replacement write path exists, not merely until the cutover is verified.**
+  is populated and verified first. **Freeze writes to the legacy store from the import until a verified replacement
+  write path exists, not merely until the cutover is verified.**
   An import copies a row once: a rerun skips every row that already carries its marker, and the unified readers prefer
   the vault copy over the legacy one. A secret changed in the legacy store after its import therefore stays stale in
   the vault and is returned stale once unified reads are on. A legacy delete is not carried over either: the vault

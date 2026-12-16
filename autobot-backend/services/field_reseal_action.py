@@ -231,9 +231,36 @@ async def execute_field_reseal(approval: "Approval", session: "AsyncSession") ->
         return
     outcomes = await _reseal_all(approval, session, previous)
     lines = [o.describe() for o in outcomes] + _not_here()
-    await _record(record_as, session, not any(o.failed for o in outcomes), "; ".join(lines))
-    if any(_RESET_FAILED in o.failed for o in outcomes):
-        await session.refresh(approval)  # the commit above proves the database is back: the dispatcher reads this
+    reset_failed = any(_RESET_FAILED in o.failed for o in outcomes)
+    done = not any(o.failed for o in outcomes)
+    await _record_then_reload(record_as, approval, session, done, "; ".join(lines), reset_failed)
+
+
+async def _record_then_reload(
+    record_as: _RecordedApproval, approval: "Approval", session: "AsyncSession", done: bool, reason: str, reload: bool
+) -> None:
+    """Record the outcome; after a failed reset, reload the approval the dispatcher reads next.
+
+    A record that commits proves the database is back, so the reload runs plainly. A record that raises is re-raised
+    unchanged; the reload is still attempted so the dispatcher's own error path can read the approval, but its
+    failure is only logged, never allowed to mask the record's error.
+    """
+    try:
+        await _record(record_as, session, done, reason)
+    except BaseException:
+        if reload:
+            await _reload_after_failed_record(approval, session)
+        raise
+    if reload:
+        await session.refresh(approval)
+
+
+async def _reload_after_failed_record(approval: "Approval", session: "AsyncSession") -> None:
+    try:
+        await session.rollback()
+        await session.refresh(approval)
+    except Exception as exc:  # noqa: BLE001 -- the record's own error is re-raised by the caller; this must not mask it
+        logger.error("Reload of the approval after a failed outcome record also failed: %s", type(exc).__name__)
 
 
 async def _record(approval: Any, session: "AsyncSession", done: bool, reason: str) -> None:

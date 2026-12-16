@@ -297,6 +297,32 @@ async def test_a_failed_transaction_reset_is_named_and_the_redis_sites_still_res
 
 
 @pytest.mark.asyncio
+async def test_a_failed_outcome_record_still_reloads_the_approval_and_raises_its_own_error(rotation, monkeypatch):
+    """Reset and record both fail: the record's error reaches the dispatcher, after one more reload attempt."""
+    from sqlalchemy.exc import DBAPIError
+
+    attempts = []
+
+    def _down(_instance):  # the reset's reload fails; the retry after the failed record succeeds
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ConnectionError("still down")
+
+    async def _record_fails(*_args, **_kwargs):
+        raise ConnectionError("record could not commit")
+
+    monkeypatch.setattr(action, "_record", _record_fails)
+    lost = DBAPIError("SELECT 1", {}, ConnectionError("gone"), connection_invalidated=True)
+    session = FakeAsyncSession(results=[lost], on_refresh=_down)
+    approval = session._loaded(_approval())
+
+    with pytest.raises(ConnectionError, match="record could not commit"):
+        await action.execute_field_reseal(approval, session)
+    assert session.rollbacks == 4  # savepoint, outer reset, failed reload's transaction, the failed record's
+    assert session.refreshed == [approval, approval]  # the dispatcher's error path can read the approval
+
+
+@pytest.mark.asyncio
 async def test_the_outcome_is_recorded_even_when_the_approval_stays_expired_after_a_failed_reload(rotation):
     """After the outer rollback the ORM approval is expired; when the reload fails, reading it would raise
     (``MissingGreenlet`` on a real session), so the record must come from values captured before the reset."""
