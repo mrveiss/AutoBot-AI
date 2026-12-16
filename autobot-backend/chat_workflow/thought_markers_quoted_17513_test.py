@@ -27,6 +27,7 @@ from chat_workflow.thought_markers import (
     find_last_tag_positions,
     find_new_segment_start,
     mask_code_regions,
+    split_reasoning_blocks,
     unwrap_invented_tags,
 )
 
@@ -227,3 +228,10 @@ class TestInventedTagsLeaveProseAlone:
 
     def test_mismatched_names_are_not_a_pair(self) -> None:
         assert unwrap_invented_tags("[ERROR] a [/OK]") == "[ERROR] a [/OK]"
+
+
+def test_a_finished_reply_uses_the_exact_mask_on_its_last_line() -> None:
+    """A stored reply is complete: a stray backtick on its unterminated last line hides no block (#23257)."""
+    blocks, _rest = split_reasoning_blocks("x `stray [THOUGHT]y[/THOUGHT]")
+
+    assert blocks == [("thought", "y")]

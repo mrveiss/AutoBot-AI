@@ -281,9 +281,10 @@ def split_reasoning_blocks(text: str) -> tuple[list[tuple[str, str]], str]:
     text inline, and a reload strips only the markers, so the reasoning showed as part of the answer. Markers in
     code regions are not blocks (#17513). A block ends at its closing marker, at the next opener, or at a
     ``TOOL_CALL_MARK`` (#21880: a thought left open before its tool call). An unclosed block with none stays in
-    the text: live it runs to the end, but storing it that way would swallow the answer.
+    the text: live it runs to the end, but storing it that way would swallow the answer. The text is a finished
+    reply, so the exact mask applies: an unterminated last line is complete, not still arriving (#23257).
     """
-    masked = mask_code_regions(text, streaming=True)
+    masked = mask_code_regions(text)
     blocks: list[tuple[str, str]] = []
     rest: list[str] = []
     pos = 0
