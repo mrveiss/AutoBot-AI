@@ -14,12 +14,23 @@ import fakeredis
 import pytest
 import pytest_asyncio
 
-from api.codebase_analytics import index_dedup, progress_tracker
+from api.codebase_analytics import index_dedup
+from api.codebase_analytics import index_queue_reservation as reservation
+from api.codebase_analytics import progress_tracker
 from api.codebase_analytics.endpoints import indexing, queue
 
 SHORT_TTL_S = 5  # a claim written with this TTL, before the renewal
 ONE_SECOND_MS = 1000
 LAPSE_MS = 1  # a TTL that lapses at once
+MS_PER_S = 1000
+RENEW_SLACK_MS = 2000  # how far a TTL read just after a write may have run down
+LAST_OWNER_SLACK_MS = 5000
+
+
+async def _assert_ttl_just_set(redis, key, ttl_s, slack_ms=RENEW_SLACK_MS):
+    """The key's remaining TTL is its full TTL, run down by no more than the slack."""
+    pttl = await redis.pttl(key)
+    assert ttl_s * MS_PER_S - slack_ms < pttl <= ttl_s * MS_PER_S
 
 
 @pytest_asyncio.fixture
@@ -36,11 +47,12 @@ async def started(monkeypatch):
     states = {}  # task id -> the task state Redis holds; absent = not saved yet
     monkeypatch.setattr(progress_tracker, "_load_task_from_redis", AsyncMock(side_effect=states.get))
     monkeypatch.setattr(progress_tracker, "get_async_redis_client", AsyncMock(return_value=redis))
+    monkeypatch.setattr(reservation, "get_async_redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(indexing, "_current_indexing_task_id", None)
     monkeypatch.setattr(indexing, "_active_tasks", {})
     indexing._index_queue.clear()
     monkeypatch.setattr(indexing, "_persist_queue_entry", AsyncMock(wraps=progress_tracker._persist_queue_entry))
-    monkeypatch.setattr(indexing, "_pop_queue_entry_redis", AsyncMock(wraps=progress_tracker._pop_queue_entry_redis))
+    monkeypatch.setattr(indexing, "_pop_queue_entry_redis", AsyncMock(wraps=reservation.pop_queue_entry_redis))
     gate, launched = asyncio.Event(), []
 
     async def fake_run(task_id, root_path, source_id=None):
@@ -50,9 +62,9 @@ async def started(monkeypatch):
     monkeypatch.setattr(indexing, "_run_indexing_subprocess", fake_run)
     yield type("S", (), {"redis": redis, "gate": gate, "launched": launched, "states": states})
     gate.set()
-    await redis.aclose()
     for beat in list(index_dedup._keepalives.values()):
         beat.cancel()
+    await redis.aclose()
     indexing._index_queue.clear()
     for task in _FAKE_TASKS:
         task.cancel()
@@ -278,9 +290,11 @@ async def test_the_keepalive_refreshes_the_claim_ttl_and_stamps_a_beat_not_the_s
     index_dedup.start_keepalive("source:atlas", "t1", job)
 
     async def renewed():
-        return await started.redis.ttl(claim) > 50 and await started.redis.exists(beat)
+        return await started.redis.pttl(claim) > index_dedup.INDEX_CLAIM_TTL_S * MS_PER_S - RENEW_SLACK_MS
 
     await wait_until(renewed)
+    await _assert_ttl_just_set(started.redis, claim, index_dedup.INDEX_CLAIM_TTL_S)
+    assert 0 < await started.redis.ttl(beat) <= index_dedup.INDEX_CLAIM_TTL_S  # the beat has its own claim-TTL lease
     assert await started.redis.get(task_key) == child_state and task_key not in written  # a renewal never writes it
 
 
@@ -299,7 +313,7 @@ async def test_a_won_claim_writes_the_last_owner_with_its_ttl(started):
     assert await index_dedup.claim_run("source:atlas", "t1") is None
     last = f"{index_dedup._LAST_PREFIX}source:atlas"
     assert await started.redis.get(last) == "t1"
-    assert 0 < await started.redis.ttl(last) <= index_dedup.INDEX_LAST_OWNER_TTL_S
+    await _assert_ttl_just_set(started.redis, last, index_dedup.INDEX_LAST_OWNER_TTL_S, LAST_OWNER_SLACK_MS)
     assert index_dedup.INDEX_LAST_OWNER_TTL_S > 10 * index_dedup.INDEX_CLAIM_TTL_S  # outlives any claim lapse
 
 
@@ -356,10 +370,13 @@ async def test_the_enqueue_mark_is_released_by_its_owner_and_lapses_by_ttl(start
     token = await index_dedup.claim_admission("source:cirrus")
     cirrus = f"{index_dedup._QUEUED_PREFIX}source:cirrus"
     assert token and await started.redis.exists(cirrus)
-    assert 0 < await started.redis.ttl(cirrus) <= index_dedup.INDEX_ENQUEUE_MARK_TTL_S  # it lapses by its TTL
+    await _assert_ttl_just_set(started.redis, cirrus, index_dedup.INDEX_ENQUEUE_MARK_TTL_S)  # it lapses by its TTL
     await started.redis.pexpire(cirrus, LAPSE_MS)
-    await asyncio.sleep(0.01)
-    assert not await started.redis.exists(cirrus)
+
+    async def lapsed():
+        return not await started.redis.exists(cirrus)
+
+    await wait_until(lapsed)
 
 
 async def _queue_both(redis, entries):
@@ -447,7 +464,7 @@ async def test_refresh_after_expiry_reclaims_the_source(started):
     await started.redis.delete(claim)  # the claim lapsed; the last-owner mark is still there
     await index_dedup.refresh_run("source:atlas", "t1")
     assert await started.redis.get(claim) == "t1"
-    assert 0 < await started.redis.ttl(last) <= index_dedup.INDEX_LAST_OWNER_TTL_S  # revived with a TTL
+    await _assert_ttl_just_set(started.redis, last, index_dedup.INDEX_LAST_OWNER_TTL_S, LAST_OWNER_SLACK_MS)  # revived
 
 
 @pytest.mark.asyncio

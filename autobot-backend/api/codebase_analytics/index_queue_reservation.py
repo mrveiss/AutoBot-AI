@@ -9,31 +9,48 @@ launched the job; a worker that died in between left the request nowhere. Now on
 the queue list into a sorted set scored by its expiry (ms). The drain acknowledges (``ZREM``) after the job
 launched, or after a deliberate drop or re-queue, and nowhere else. A reservation that expired is put back on
 the queue by recovery and by the drain, but only when no live run claim names its source: a live job is
-never launched twice. Every function takes the Redis client, so the callers keep their one accessor.
+never launched twice.
+
+Time is Redis's: the scripts stamp an expiry and read "now" from ``TIME``, so workers on nodes with skewed
+clocks agree on when a reservation lapsed.
 """
 
 import json
-import time
+from typing import Dict
 
 from api.codebase_analytics.index_dedup import LOCAL_ONLY, claim_redis, entry_key, running_task_for
 from autobot_shared.env_registry_analytics import INDEX_RESERVATION_TTL_DEFAULT_S
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_client import get_async_redis_client
 
 logger = get_logger(__name__)
 
 QUEUE_REDIS_KEY = "codebase:index_queue"  # the durable queue list (#1717)
 RESERVED_REDIS_KEY = "codebase:index_queue_reserved"  # sorted set: raw entry -> expiry (ms)
+MS_PER_S = 1000
 INDEX_RESERVATION_TTL_S = env_int_clamped(
     "AUTOBOT_CODEBASE_INDEX_RESERVATION_TTL_S", INDEX_RESERVATION_TTL_DEFAULT_S, 1
 )
 
-# KEYS[1] = queue list, KEYS[2] = reserved set; ARGV[1] = raw entry, ARGV[2] = expiry. Returns the entry, or nil
-# when it is already gone (another worker consumed it). The removal and the reservation are one step.
-_RESERVE_LUA = """
+# The Redis clock in ms, as a script prefix.
+_NOW_MS_LUA = """
+local t = redis.call('TIME')
+local now = t[1] * 1000 + math.floor(t[2] / 1000)
+"""
+
+# KEYS[1] = queue list, KEYS[2] = reserved set; ARGV[1] = raw entry, ARGV[2] = the reservation's length (ms). Returns
+# the entry, or nil when it is already gone (another worker consumed it). The removal and the reservation, scored
+# by its expiry on the Redis clock, are one step.
+_RESERVE_LUA = _NOW_MS_LUA + """
 if redis.call('LREM', KEYS[1], 1, ARGV[1]) == 0 then return nil end
-redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1])
+redis.call('ZADD', KEYS[2], now + ARGV[2], ARGV[1])
 return ARGV[1]
+"""
+
+# KEYS[1] = reserved set. The reservations whose expiry the Redis clock has passed.
+_LAPSED_LUA = _NOW_MS_LUA + """
+return redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now)
 """
 
 # KEYS[1] = reserved set, KEYS[2] = queue list; ARGV[1] = raw entry. 1 = this call moved it back, 0 = it was not
@@ -50,18 +67,14 @@ def entry_raw(entry: dict) -> str:
     return json.dumps({k: v for k, v in entry.items() if k != LOCAL_ONLY}, default=str)
 
 
-def _now_ms() -> float:
-    return time.time() * 1000
-
-
 def _text(value) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else value
 
 
 async def reserve_entry(redis, entry: dict) -> bool:
     """Move the entry from the queue into the reserved set, atomically. False = it was already gone."""
-    expiry = _now_ms() + INDEX_RESERVATION_TTL_S * 1000
-    moved = await redis.eval(_RESERVE_LUA, 2, QUEUE_REDIS_KEY, RESERVED_REDIS_KEY, entry_raw(entry), expiry)
+    length_ms = INDEX_RESERVATION_TTL_S * MS_PER_S
+    moved = await redis.eval(_RESERVE_LUA, 2, QUEUE_REDIS_KEY, RESERVED_REDIS_KEY, entry_raw(entry), length_ms)
     return moved is not None
 
 
@@ -83,7 +96,8 @@ async def _settle_expired(redis, raw: str) -> int:
     try:
         entry = json.loads(raw)
     except ValueError:
-        logger.warning("Reserved index entry is not readable and stays reserved: %.80s", raw)
+        logger.warning("Reserved index entry is not readable and is dropped: %.80s", raw)
+        await redis.zrem(RESERVED_REDIS_KEY, raw)  # logged once: acknowledged, so no later pass meets it again
         return 0
     live = await _source_is_live(entry)
     if live is None:
@@ -98,8 +112,39 @@ async def _settle_expired(redis, raw: str) -> int:
 async def requeue_expired(redis) -> int:
     """Put the lapsed reservations of sources that do not run back on the queue; returns how many."""
     requeued = 0
-    for raw in await redis.zrangebyscore(RESERVED_REDIS_KEY, "-inf", _now_ms()):
+    for raw in await redis.eval(_LAPSED_LUA, 1, RESERVED_REDIS_KEY):
         requeued += await _settle_expired(redis, _text(raw))
     if requeued:
         logger.warning("Re-queued %d index entries whose reservation lapsed (#23264)", requeued)
     return requeued
+
+
+async def _on_queue_redis(operation, *args):
+    """Run a reservation operation on the analytics Redis. None = Redis could not be asked (non-fatal)."""
+    try:
+        redis = await get_async_redis_client(database="analytics")
+        if redis:
+            return await operation(redis, *args)
+    except Exception as e:
+        logger.warning("Redis queue reservation failed (non-fatal): %s", e)
+    return None
+
+
+async def pop_queue_entry_redis(entry: Dict) -> bool | None:
+    """Reserve an entry out of the Redis queue, by value, never another worker's head (#1717, #23264).
+
+    The reservation is the claim: True = this call moved the entry into the reserved set, so this worker alone may
+    start it (and must acknowledge it with ``ack_queue_entry_redis``); False = the entry is already gone (another
+    worker consumed it); None = Redis could not be asked (the entry is local only).
+    """
+    return await _on_queue_redis(reserve_entry, entry)
+
+
+async def ack_queue_entry_redis(entry: Dict) -> None:
+    """Acknowledge a reservation once its job launched, or the entry was deliberately dropped or re-queued (#23264)."""
+    await _on_queue_redis(ack_entry, entry)
+
+
+async def requeue_lapsed() -> None:
+    """Put back the entries a drain reserved and died holding, when no live run claim names their source (#23264)."""
+    await _on_queue_redis(requeue_expired)

@@ -18,10 +18,11 @@ from typing import Dict, List, Tuple
 from api.codebase_analytics.index_dedup import entry_key, running_task_for, unique_entries
 from api.codebase_analytics.index_fence import ensure_lease
 from api.codebase_analytics.index_queue_reservation import QUEUE_REDIS_KEY as _QUEUE_REDIS_KEY
+from api.codebase_analytics.index_queue_reservation import (  # noqa: F401 (scanner re-exports it)
+    pop_queue_entry_redis as _pop_queue_entry_redis,
+)
 from api.codebase_analytics.index_queue_reservation import (
-    ack_entry,
-    requeue_expired,
-    reserve_entry,
+    requeue_lapsed,
 )
 from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, RunKilled
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
@@ -245,37 +246,6 @@ return removed
 """
 
 
-async def _on_queue_redis(operation, *args):
-    """Run a queue-reservation operation on the analytics Redis. None = Redis could not be asked (non-fatal)."""
-    try:
-        redis = await get_async_redis_client(database="analytics")
-        if redis:
-            return await operation(redis, *args)
-    except Exception as e:
-        logger.warning("Redis queue reservation failed (non-fatal): %s", e)
-    return None
-
-
-async def _pop_queue_entry_redis(entry: Dict) -> bool | None:
-    """Reserve an entry out of the Redis queue, by value, never another worker's head (#1717, #23264).
-
-    The reservation is the claim: True = this call moved the entry into the reserved set, so this worker alone may
-    start it (and must acknowledge it with ``_ack_queue_entry_redis``); False = the entry is already gone (another
-    worker consumed it); None = Redis could not be asked (the entry is local only).
-    """
-    return await _on_queue_redis(reserve_entry, entry)
-
-
-async def _ack_queue_entry_redis(entry: Dict) -> None:
-    """Acknowledge a reservation once its job launched, or the entry was deliberately dropped or re-queued (#23264)."""
-    await _on_queue_redis(ack_entry, entry)
-
-
-async def _requeue_lapsed() -> None:
-    """Put back the entries a drain reserved and died holding, when no live run claim names their source (#23264)."""
-    await _on_queue_redis(requeue_expired)
-
-
 async def _queue_entry_in_redis(entry: Dict) -> bool | None:
     """Whether the shared queue still holds this entry, by value: None = Redis could not be asked."""
     try:
@@ -343,7 +313,7 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
 
     Returns the number of recovered entries.
     """
-    await _requeue_lapsed()
+    await requeue_lapsed()
     raw = await _load_queue_from_redis()
     if not raw:
         return 0

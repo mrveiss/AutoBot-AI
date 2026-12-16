@@ -18,19 +18,19 @@ from api.codebase_analytics.endpoints import indexing
 from api.codebase_analytics.index_dedup import CONTENDED
 
 ATLAS = {"source_id": "atlas", "root_path": "/clone/atlas"}
-TTL_MS = res.INDEX_RESERVATION_TTL_S * 1000
+TTL_MS = res.INDEX_RESERVATION_TTL_S * res.MS_PER_S
 
 
 @pytest_asyncio.fixture
 async def env(monkeypatch):
-    """A real-Lua fake Redis behind every accessor, a settable clock, the sources whose run claim is live."""
+    """A real-Lua fake Redis behind every accessor, the sources whose run claim is live."""
     redis = fakeredis.FakeAsyncRedis(server=fakeredis.FakeServer(), decode_responses=True)  # the production default
-    live, clock = {}, {"now": 1_000_000.0}
+    live = {}
     monkeypatch.setattr(progress_tracker, "get_async_redis_client", AsyncMock(return_value=redis))
+    monkeypatch.setattr(res, "get_async_redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(res, "claim_redis", AsyncMock(return_value=redis))
     monkeypatch.setattr(res, "running_task_for", AsyncMock(side_effect=live.get))
     monkeypatch.setattr(progress_tracker, "running_task_for", AsyncMock(side_effect=live.get))
-    monkeypatch.setattr(res, "_now_ms", lambda: clock["now"])
     monkeypatch.setattr(indexing, "_index_queue", deque())
     monkeypatch.setattr(indexing, "claim_run", AsyncMock(return_value=None))
     monkeypatch.setattr(indexing, "_launch_job", AsyncMock())
@@ -39,7 +39,7 @@ async def env(monkeypatch):
     monkeypatch.setattr(indexing, "_current_indexing_task_id", None)
     queue_raw = res.entry_raw(ATLAS)
     await redis.rpush(res.QUEUE_REDIS_KEY, queue_raw)
-    yield type("Env", (), {"redis": redis, "live": live, "clock": clock, "raw": queue_raw})
+    yield type("Env", (), {"redis": redis, "live": live, "raw": queue_raw})
     await redis.aclose()
 
 
@@ -52,6 +52,17 @@ async def _reserved(env):
     return dict(await env.redis.zrange(res.RESERVED_REDIS_KEY, 0, -1, withscores=True))
 
 
+async def _lapse(env):
+    """Put every reservation's expiry in the past: the Redis clock is the only clock, so the score is set."""
+    for raw in await _reserved(env):
+        await env.redis.zadd(res.RESERVED_REDIS_KEY, {raw: 0})
+
+
+async def _now_ms(env) -> int:
+    seconds, micros = await env.redis.time()
+    return seconds * res.MS_PER_S + micros // res.MS_PER_S
+
+
 async def _dequeue_and_start() -> bool:
     assert await progress_tracker._pop_queue_entry_redis(ATLAS) is True
     return await indexing._start_queued_entry(dict(ATLAS))
@@ -59,8 +70,12 @@ async def _dequeue_and_start() -> bool:
 
 @pytest.mark.asyncio
 async def test_dequeue_moves_the_entry_into_a_reservation_scored_by_its_expiry(env):
+    before = await _now_ms(env)
     assert await progress_tracker._pop_queue_entry_redis(ATLAS) is True
-    assert (await _queue(env)) == [] and (await _reserved(env)) == {env.raw: env.clock["now"] + TTL_MS}
+    after = await _now_ms(env)
+    reserved = await _reserved(env)
+    assert (await _queue(env)) == [] and list(reserved) == [env.raw]
+    assert before + TTL_MS <= reserved[env.raw] <= after + TTL_MS  # scored by its expiry on the Redis clock
     assert await progress_tracker._pop_queue_entry_redis(ATLAS) is False  # gone: another worker's copy is stale
 
 
@@ -109,7 +124,7 @@ async def test_a_killed_drain_is_recovered_by_the_next_drain_and_runs_once(env):
     indexing._launch_job.reset_mock()
     await indexing._drain_pass()  # not expired yet: another worker may still be launching it
     assert not indexing._launch_job.await_count
-    env.clock["now"] += TTL_MS + 1
+    await _lapse(env)
     await indexing._drain_pass()
     await indexing._drain_pass()
     assert indexing._launch_job.await_count == 1
@@ -121,7 +136,7 @@ async def test_recovery_requeues_an_expired_reservation_with_no_live_claim(env):
     await progress_tracker._pop_queue_entry_redis(ATLAS)
     local = deque()
     assert await progress_tracker.recover_index_queue_into(asyncio.Lock(), local) == 0  # not expired
-    env.clock["now"] += TTL_MS + 1
+    await _lapse(env)
     assert await progress_tracker.recover_index_queue_into(asyncio.Lock(), local) == 1
     assert [e["source_id"] for e in local] == ["atlas"] and (await _reserved(env)) == {}
 
@@ -130,7 +145,7 @@ async def test_recovery_requeues_an_expired_reservation_with_no_live_claim(env):
 async def test_an_expired_reservation_with_a_live_claim_is_never_requeued_or_launched(env):
     await progress_tracker._pop_queue_entry_redis(ATLAS)
     env.live["source:atlas"] = "task-of-the-running-job"
-    env.clock["now"] += TTL_MS + 1
+    await _lapse(env)
     assert await progress_tracker.recover_index_queue_into(asyncio.Lock(), deque()) == 0
     await indexing._drain_pass()
     assert (await _queue(env)) == [] and not indexing._launch_job.await_count
@@ -140,7 +155,19 @@ async def test_an_expired_reservation_with_a_live_claim_is_never_requeued_or_lau
 @pytest.mark.asyncio
 async def test_a_claim_that_cannot_be_read_keeps_the_reservation(env, monkeypatch):
     await progress_tracker._pop_queue_entry_redis(ATLAS)
-    env.clock["now"] += TTL_MS + 1
+    await _lapse(env)
     monkeypatch.setattr(res, "claim_redis", AsyncMock(return_value=None))
     assert await res.requeue_expired(env.redis) == 0
     assert list(await _reserved(env)) == [env.raw] and (await _queue(env)) == []
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_reservation_is_logged_once_and_acknowledged(env, caplog):
+    await env.redis.zadd(res.RESERVED_REDIS_KEY, {"not json": 0})
+    with caplog.at_level("WARNING"):
+        assert await res.requeue_expired(env.redis) == 0
+        assert await res.requeue_expired(env.redis) == 0
+    assert list(await _reserved(env)) == [] and await _queue(env) == [env.raw]
+    assert [r.getMessage() for r in caplog.records].count(
+        "Reserved index entry is not readable and is dropped: not json"
+    ) == 1

@@ -69,6 +69,7 @@ from ..index_dedup import (
     source_key,
     start_keepalive,
 )
+from ..index_queue_reservation import ack_queue_entry_redis, requeue_lapsed
 from ..index_target import (
     _already_running_body,
     _idle_job_body,
@@ -78,7 +79,7 @@ from ..index_target import (
     remote_running_body,
     running_body,
 )
-from ..progress_tracker import _ack_queue_entry_redis, _load_queue_from_redis, _remove_queue_key_redis, _requeue_lapsed
+from ..progress_tracker import _load_queue_from_redis, _remove_queue_key_redis
 from ..scanner import (
     _active_tasks,
     _index_queue,
@@ -263,10 +264,10 @@ async def _start_queued_entry(job: dict) -> bool:
         if holder == CONTENDED:  # the winner has not named its task: not a live holder, keep the entry for a retry
             logger.info("Queued job for %s kept: its claim is contended", path)
             await _store_entry(job)  # back behind the others, here and in Redis; only then is it acknowledged
-            await _ack_queue_entry_redis(job)
+            await ack_queue_entry_redis(job)
         else:
             logger.info("Dropped queued job for %s: already running as %s", path, holder)
-            await _ack_queue_entry_redis(job)  # a deliberate drop
+            await ack_queue_entry_redis(job)  # a deliberate drop
         return False
     await _purge_queued_duplicates(key, entry_key(job))
     try:
@@ -274,9 +275,9 @@ async def _start_queued_entry(job: dict) -> bool:
     except Exception as exc:
         logger.warning("Launching the queued index job for %s failed, entry re-queued: %s", key, exc)
         await _store_entry(job)  # back behind the others, here and in Redis; only then is it acknowledged
-        await _ack_queue_entry_redis(job)
+        await ack_queue_entry_redis(job)
         return False
-    await _ack_queue_entry_redis(job)  # launched: the reservation has done its work (#23264)
+    await ack_queue_entry_redis(job)  # launched: the reservation has done its work (#23264)
     logger.info("Auto-started queued job %s for %s", task_id, path)
     return True
 
@@ -320,7 +321,7 @@ async def _drain_once() -> bool:
 async def _drain_pass() -> bool:
     """One drain under the lock. True = entries still wait (here or in Redis) and nothing runs."""
     async with _tasks_lock:
-        await _requeue_lapsed()  # what a drain that died after reserving left (#23264)
+        await requeue_lapsed()  # what a drain that died after reserving left (#23264)
         running = await _drain_once()
         return not running and bool(_index_queue or await _load_queue_from_redis())
 
