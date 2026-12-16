@@ -59,6 +59,18 @@ _RUNS_ON = (
     "github.event_name) && !endsWith(github.actor, '[bot]'))) && "
     "fromJSON('[\"self-hosted\",\"autobot-heavy\"]') || 'ubuntu-latest' }}"
 )
+# #23247: the same trust guard, light-pool label. Every heavy runner also carries `autobot-light`, so a light job can
+# still land anywhere, but the light-only runners are idle while stack CI saturates the heavy pool.
+_RUNS_ON_LIGHT = _RUNS_ON.replace("autobot-heavy", "autobot-light")
+# Trivial gates (sparse checkout, `gh` calls, a short script) that pr-coordinator and stack-land wait on synchronously.
+# Test and build jobs never belong here: they take a heavy slot on purpose.
+_LIGHT_WORKFLOWS = {
+    "pr-blocking-findings.yml",
+    "pr-template-check.yml",
+    "pr-issue-validation.yml",
+    "pr-structure.yml",
+    "no-commit-trailers.yml",
+}
 _CALLED = "${{ fromJSON(inputs.runner) }}"  # a reusable workflow ci.yml calls: the gated runner arrives as an input
 _POOL = ["self-hosted", "autobot-heavy"]
 _REASONS = {
@@ -133,6 +145,8 @@ def test_every_job_routes_through_the_shared_expression_or_is_listed_hosted(path
             assert runs_on in {"ubuntu-latest", "ubuntu-24.04"}, f"{path.name}:{name} is hosted on purpose, not literal"
         elif path.name in _HOSTED_ONLY:
             assert runs_on in {"ubuntu-latest", "ubuntu-24.04"}, f"{path.name}:{name} is hosted-only but says otherwise"
+        elif path.name in _LIGHT_WORKFLOWS:
+            assert runs_on == _norm(_RUNS_ON_LIGHT), f"{path.name}:{name} is not the light trust expression"
         else:
             assert runs_on in {_norm(_RUNS_ON), _CALLED}, f"{path.name}:{name} is not the shared trust expression"
 
@@ -144,6 +158,11 @@ def test_hosted_only_list_is_current_and_every_reason_is_declared() -> None:
     for fname in _HOSTED_ONLY:
         literal = [_runs_on(j) for j in _doc(_WORKFLOWS / fname)["jobs"].values() if "uses" not in j]
         assert literal and all(r in {"ubuntu-latest", "ubuntu-24.04"} for r in literal), f"{fname}: not literal hosted"
+
+
+def test_light_workflow_list_is_current_and_disjoint_from_hosted_only() -> None:
+    assert _LIGHT_WORKFLOWS <= {p.name for p in _files()}, "stale light entries"
+    assert not _LIGHT_WORKFLOWS & set(_HOSTED_ONLY), "a workflow is either hosted-only or light"
 
 
 def test_no_workflow_has_a_pull_request_target_job_on_the_pool() -> None:
