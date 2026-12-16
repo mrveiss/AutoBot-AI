@@ -80,6 +80,11 @@ _VALUE_FREE: dict[str, tuple[int, str]] = {
         "undeclared_credential_reads classifies config KEY NAMES read from connector source via the AST (no "
         "value exists), and the alias test pins that the vocabulary misses the name 'session'; neither has a value",
     ),
+    "autobot-backend/api/integration_credential_ref.py": (
+        1,
+        "CLOUD_FIELDS classifies the FIELD NAMES of the IntegrationConfig schema at import (#17337, #22637); "
+        "no value is read at the site, and CLOUD_FIELDS only selects which stored keys are kept (a miss drops a key)",
+    ),
 }
 
 
