@@ -292,6 +292,7 @@ async def _acquire_outcome(key: str, task_id: str, won, *, retried: bool) -> boo
     if won == -1:
         logger.warning("Index claim on %s by task %s refused: a former holder's write is in flight", key, task_id)
         return False
+    # Own-claim recovery follows an exception on attempt 1 only: a reply lost on attempt 2 reads as CONTENDED.
     if not won and retried and await _redis_holder(key) == task_id:
         return True  # an earlier attempt was applied but its reply lost: the claim already names this (unique) task
     return bool(won)

@@ -90,6 +90,7 @@ from ..scanner import (
     _tasks_sync_lock,
     indexing_tasks,
 )
+from .shared import RetryChain
 
 logger = get_logger(__name__)
 
@@ -104,7 +105,7 @@ def current_indexing_task_id() -> str | None:
     return _current_indexing_task_id
 
 
-_drain_retry: asyncio.Task | None = None  # the one pending retry chain: it ends only when nothing waits or runs
+_drain_chain = RetryChain("codebase-index-drain-retry")  # the one retry chain: it ends only when nothing waits
 
 _NO_JOB_FOR_SOURCE = "No indexing job is currently running for this source"
 
@@ -324,21 +325,12 @@ async def _start_next_queued_job() -> None:
 
     An entry whose source already runs is dropped, and so is any later entry of the source that
     starts (#22435). One that fails to launch or is contended goes to the back of the queue. A pass
-    that leaves entries queued with nothing running starts ONE ``_retry_drain`` chain.
+    that leaves entries queued with nothing running starts ONE ``RetryChain``: it never gives up.
     """
-    global _drain_retry
-    if await _drain_pass() and (_drain_retry is None or _drain_retry.done()):
-        _drain_retry = fire_and_forget(_retry_drain(), name="codebase-index-drain-retry")
-
-
-async def _retry_drain() -> None:
-    """Re-run the drain while entries wait and nothing runs: the delay doubles up to the claim TTL, never gives up."""
-    delay = KEEPALIVE_INTERVAL_S
-    while True:
-        await asyncio.sleep(delay)
-        if not await _drain_pass():
-            return
-        delay = min(delay * 2, INDEX_CLAIM_TTL_S)
+    if await _drain_pass():
+        _drain_chain.start(
+            _drain_pass, KEEPALIVE_INTERVAL_S, INDEX_CLAIM_TTL_S
+        )  # the delay doubles up to the claim TTL
 
 
 async def _finish_job(task_id: str, key: str) -> None:

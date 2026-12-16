@@ -6,12 +6,16 @@
 Shared utilities and constants for codebase analytics endpoints
 """
 
+import asyncio
 import os
 from pathlib import Path
+from typing import Awaitable, Callable
 
 from fastapi import HTTPException, Response, status
 from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocket
+
+from autobot_shared.async_compat import fire_and_forget
 
 # Issue #13470: ImportContext, STDLIB_MODULES, COMMON_THIRD_PARTY,
 # INTERNAL_MODULE_PREFIXES and is_external_module moved to
@@ -457,3 +461,35 @@ def filter_problems_by_file_existence(
         )
 
     return validated
+
+
+class RetryChain:
+    """At most one background chain that re-runs ``attempt`` with a doubling delay until it returns False (#22435).
+
+    ``attempt()`` returns True while work still waits. An attempt that raises is logged and retried at the next,
+    longer delay: ``fire_and_forget`` only logs a failure, so an unguarded chain would end and strand the work.
+    """
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self._task: asyncio.Task | None = None
+
+    def pending(self) -> bool:
+        """Whether a chain is live on the running loop; a task left by a closed loop is finished, not pending."""
+        task = self._task
+        return task is not None and not task.done() and task.get_loop() is asyncio.get_running_loop()
+
+    def start(self, attempt: Callable[[], Awaitable[bool]], first_delay: float, max_delay: float) -> None:
+        """Start the chain unless one is pending."""
+        if not self.pending():
+            self._task = fire_and_forget(self._run(attempt, first_delay, max_delay), name=self._name)
+
+    async def _run(self, attempt: Callable[[], Awaitable[bool]], delay: float, max_delay: float) -> None:
+        while True:
+            await asyncio.sleep(delay)
+            try:
+                if not await attempt():
+                    return
+            except Exception:  # not BaseException: a cancel still ends the chain
+                logger.warning("%s: attempt failed, retrying", self._name, exc_info=True)
+            delay = min(delay * 2, max_delay)

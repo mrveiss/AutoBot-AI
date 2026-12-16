@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from api.codebase_analytics import index_dedup, index_fence, index_target, progress_tracker
-from api.codebase_analytics.endpoints import indexing, queue
+from api.codebase_analytics.endpoints import indexing, queue, shared
 from api.codebase_analytics.index_one_job_per_source_22435_test import (  # noqa: F401 (fixture)
     SHORT_TTL_S,
     _fake_task,
@@ -138,35 +138,52 @@ async def test_a_drain_that_leaves_work_queued_and_nothing_running_schedules_a_r
         return False
 
     monkeypatch.setattr(indexing, "_start_queued_entry", fail_and_requeue)
-    retry = MagicMock()
-    monkeypatch.setattr(indexing, "fire_and_forget", retry)
-    monkeypatch.setattr(indexing, "_retry_drain", MagicMock())
-    monkeypatch.setattr(indexing, "_drain_retry", None)
+    chain = MagicMock()
+    monkeypatch.setattr(indexing, "_drain_chain", chain)
     await _queue_both(started.redis, [ATLAS])
     await indexing._start_next_queued_job()
-    retry.assert_called_once()
-    retry.reset_mock()
-    monkeypatch.setattr(indexing, "_drain_retry", MagicMock(done=MagicMock(return_value=False)))  # a chain is pending
-    await indexing._start_next_queued_job()
-    retry.assert_not_called()  # one chain at a time, however many passes stall
+    chain.start.assert_called_once_with(indexing._drain_pass, indexing.KEEPALIVE_INTERVAL_S, indexing.INDEX_CLAIM_TTL_S)
 
 
 @pytest.mark.asyncio
-async def test_the_retry_chain_outlives_the_old_retry_bound_and_stops_when_nothing_waits(monkeypatch):
-    results, delays, passes = iter([True] * 7 + [False]), [], []
+async def test_the_retry_chain_outlives_the_old_bound_survives_a_raising_pass_and_stops_when_nothing_waits(monkeypatch):
+    outcomes = iter([True] * 3 + [ConnectionError("redis down")] + [True] * 3 + [False])
+    delays, passes = [], []
 
-    async def stalled_pass():
+    async def attempt():
         passes.append(1)
-        return next(results)
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome  # one failing pass must not end the chain
+        return outcome
 
     async def record_sleep(delay):
         delays.append(delay)
 
-    monkeypatch.setattr(indexing, "_drain_pass", stalled_pass)
-    monkeypatch.setattr(indexing.asyncio, "sleep", record_sleep)
-    await indexing._retry_drain()
-    assert len(passes) == 8 and max(delays) == index_dedup.INDEX_CLAIM_TTL_S  # backs off to the claim TTL, no give-up
-    assert delays == sorted(delays)
+    monkeypatch.setattr(shared.asyncio, "sleep", record_sleep)
+    ttl = index_dedup.INDEX_CLAIM_TTL_S
+    await shared.RetryChain("t")._run(attempt, index_dedup.KEEPALIVE_INTERVAL_S, ttl)
+    assert len(passes) == 8 and max(delays) == ttl and delays == sorted(delays)  # backs off to the TTL, no give-up
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_pass_still_ends_the_chain(monkeypatch):
+    async def cancelled():
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(shared.asyncio, "sleep", AsyncMock())
+    with pytest.raises(asyncio.CancelledError):  # CancelledError is not swallowed by the retry guard
+        await shared.RetryChain("t")._run(cancelled, 0, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_chain_task_of_a_closed_loop_does_not_block_a_new_chain_and_a_live_one_does():
+    chain = shared.RetryChain("t")
+    assert not chain.pending()  # no chain yet
+    chain._task = MagicMock(done=lambda: False, get_loop=lambda: object())  # left behind by another (closed) loop
+    assert not chain.pending()
+    chain._task = MagicMock(done=lambda: False, get_loop=asyncio.get_running_loop)  # control: live on this loop
+    assert chain.pending()
 
 
 @pytest.mark.asyncio
@@ -183,15 +200,13 @@ async def test_a_scoped_request_finds_a_dev_root_entry_queued_before_the_scope_e
 @pytest.mark.asyncio
 async def test_an_idle_worker_with_only_shared_work_left_retries_the_drain(started, monkeypatch):
     monkeypatch.setattr(indexing, "_drain_once", AsyncMock(return_value=False))
-    retry = MagicMock()
-    monkeypatch.setattr(indexing, "fire_and_forget", retry)
-    monkeypatch.setattr(indexing, "_retry_drain", MagicMock())
-    monkeypatch.setattr(indexing, "_drain_retry", None)
+    chain = MagicMock()
+    monkeypatch.setattr(indexing, "_drain_chain", chain)
     await indexing._start_next_queued_job()
-    retry.assert_not_called()  # nothing anywhere: no retry
+    chain.start.assert_not_called()  # nothing anywhere: no retry
     _seed_queue(started.redis, [ATLAS])  # an empty deque must not hide an entry only Redis holds
     await indexing._start_next_queued_job()
-    retry.assert_called_once()
+    chain.start.assert_called_once()
 
 
 @pytest.mark.asyncio
