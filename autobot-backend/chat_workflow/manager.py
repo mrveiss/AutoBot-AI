@@ -19,15 +19,13 @@ from contextlib import aclosing
 from contextvars import ContextVar
 from typing import Any, Dict, FrozenSet, List
 
-import redis.asyncio as async_redis
-
 import chat_workflow.limits as limits
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY
 from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import error_boundary, get_error_boundary_manager
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client as get_redis_manager
+from autobot_shared.redis_client import get_async_redis_client
 from browser_tool_prompt import render_tool_name_reminder_lines
 from chat_workflow.generation_timing import log_generation_timing
 from chat_workflow.invalid_call_abort import abort_message, should_abort
@@ -304,10 +302,8 @@ class ChatWorkflowManager(
     async def _init_redis_client(self) -> None:
         """Initialize Redis client for conversation history."""
         try:
-            client = get_redis_manager(async_client=True, database="main")
-            if isinstance(client, async_redis.Redis):  # an async client is connected by awaiting it
-                client = await client
-            self.redis_client = client
+            # #23287: the awaited accessor; the sync one returns a coroutine that an isinstance guard never awaits
+            self.redis_client = await get_async_redis_client(database="main")
             logger.info("✅ Redis client initialized for conversation history")
         except Exception as redis_error:
             logger.warning(
