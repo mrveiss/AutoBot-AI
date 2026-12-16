@@ -131,5 +131,5 @@ async def remote_running_body(source_id: str) -> dict | None:
     task_id = await peek_running_task(source_key(source_id, None))
     if task_id is None:
         return None
-    task_data = await progress_tracker.load_task_from_redis(task_id) or {}
+    task_data = await progress_tracker._load_task_from_redis(task_id) or {}
     return running_body(task_id, {"source_id": source_id, **task_data})

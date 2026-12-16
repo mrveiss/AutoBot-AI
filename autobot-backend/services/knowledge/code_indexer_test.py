@@ -340,6 +340,8 @@ async def test_index_code_indexes_the_sources_own_checkout_stamped_with_its_id(t
         patch("api.codebase_analytics.endpoints.shared.authorize_source_access", AsyncMock()),
         patch("api.codebase_analytics.endpoints.shared.resolve_scan_root", AsyncMock(return_value=checkout)),
         patch("services.knowledge.task_status_manager.TaskStatusManager.create_task", AsyncMock()),
+        # a free claim (None = won): with Redis enabled and no client the gate refuses by design (#22435)
+        patch("api.codebase_analytics.index_dedup.claim_run", AsyncMock(return_value=None)),
         patch("api.knowledge_code_indexing.start_code_indexing", started),
     ):
         response = await index_code({"source_id": "src-a", "force": True}, {"username": "admin"})

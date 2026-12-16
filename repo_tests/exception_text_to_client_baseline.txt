@@ -146,7 +146,7 @@ autobot-backend/knowledge/connectors/onedrive.py::OneDriveConnector._graph_reque
 autobot-backend/knowledge/connectors/slack.py::SlackConnector._slack_post::return-dict::f198836b
 autobot-backend/knowledge/metadata.py::MetadataMixin._validate_field_definitions::return-dict::a3534277
 autobot-backend/knowledge/stats.py::StatsMixin.get_data_quality_metrics::return-dict::760f6653
-autobot-backend/mcp_server/code_graph_tools.py::CodeGraphToolsMixin._code_similar::return-dict::d393e469
+autobot-backend/mcp_server/code_graph_tools.py::CodeGraphToolsMixin._unauthorised::return-dict::d393e469
 autobot-backend/orchestration/dag_executor.py::_execute_on_node::return-dict::f198836b
 autobot-backend/orchestration/orchestrator_legacy_api.py::_DeprecatedRequestMixin.process_user_request::return-dict::760f6653
 autobot-backend/orchestration/workflow_executor.py::LegacyWorkflowExecutor.execute_coordinated_workflow::return-dict::760f6653
