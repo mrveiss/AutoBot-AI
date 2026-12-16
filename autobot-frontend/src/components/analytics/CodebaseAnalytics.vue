@@ -61,6 +61,7 @@
       :analyzing="analyzing"
       :analyzing-code-smells="analyzingCodeSmells"
       :progress-status="progressStatus"
+      :progress-state="progressState"
       :progress-percent="progressPercent"
       :current-job-id="currentJobId"
       :job-phases="jobPhases"
@@ -524,7 +525,6 @@ const {
   addToKnowledgeBase,
   STORAGE_KEY_PATH,
 } = useSourceRegistry({ t, showToast, notify })
-// GH#11129: the Company OS project name labelling each source
 const { codeSourceProjectMap, selectedSourceProject, loadProjectRepoMap } = useProjectRepoLabels(selectedSource)
 
 const analyzing = ref(false)
@@ -561,7 +561,7 @@ const {
   importTreeLoading,
   importTreeError,
   progressPercent,
-  progressStatus,
+  progressStatus, progressState, reportStatus, reportScanRun,
   hasAnyResults,
   availableCategories,
   smellsForPanel, smellsExport, smellsStale, smellsError, smellsLoading, smellCategory, selectSmellCategory, loadSmellProblems, resetSmells,
@@ -725,7 +725,7 @@ const {
   rootPath,
   analyzing,
   progressPercent,
-  progressStatus,
+  progressStatus, reportStatus,
   selectedSource,
   withSourceId,
   sourceKey: () => sourceIdParam.value,
@@ -789,7 +789,7 @@ const { exportReport, exportSection } = useCodebaseExport({
     'hardcodes': hardcodeAnalysis as Ref<unknown>,
   },
   exportingReport,
-  progressStatus,
+  progressStatus, reportStatus,
   withSourceId,
   notify,
   t,
@@ -878,9 +878,7 @@ const runFullAnalysis = async () => {
       run: () => runCrossLanguageAnalysis(),
     },
   ])
-  const succeeded = scanRunner.completedCount.value
-  const total = scanRunner.totalCount.value
-  progressStatus.value = t('analytics.codebase.status.analysisComplete', { succeeded, total })
+  reportScanRun(scanRunner)
   if (scanRunner.failedCount.value > 0) {
     const failedNames = scanRunner.results.value
       .filter(r => r.status === 'failed')

@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from api import agent as agent_api
+from api import agent_local_registry
 from services.ai_stack_client import AIStackError
 from tests._agent_behaviour_doubles import BASE, agent_client, install_agent_doubles
 from tests._behaviour_app import LEAK, assert_error_envelope
@@ -61,7 +62,7 @@ def _registry_error(ns, error: Exception) -> None:
     def broken():
         raise error
 
-    ns.monkeypatch.setattr(agent_api, "local_registry_agents", broken)
+    ns.monkeypatch.setattr(agent_local_registry, "local_registry_agents", broken)
 
 
 # (operation, call, breaker): the route and how to make its AI Stack call fail

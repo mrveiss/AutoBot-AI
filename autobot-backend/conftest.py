@@ -37,9 +37,8 @@ sys.path.insert(0, str(shared_root))
 sys.path.insert(0, str(backend_root))
 from testkit.audit_drain import pytest_runtest_call  # noqa: F401 -- hook: drain audit writes (#23031)
 
-# #16483: both moved to testkit/module_stubs.py — reusable, not conftest-specific
-# (78 call sites across this file alone); keeps this file under the file-size
-# ratchet without a raised ceiling every time a new module needs real-loading.
+# #16483: both moved to testkit/module_stubs.py — reusable, not conftest-specific (78 call sites across this
+# file alone); keeps this file under the file-size ratchet without a raised ceiling for every new real-loaded module.
 from testkit.data_tree_isolation import isolate_chat_data_paths  # noqa: F401 -- autouse
 from testkit.data_tree_isolation import register_data_tree_guard
 from testkit.llm_failover_modules import load_coordinator as _load_coordinator
@@ -49,6 +48,7 @@ from testkit.provider_key_vault_state import empty_reachable_provider_key_vault 
 from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
 from testkit.singleton_state import fake_session_lease, reset_feature_flags_singleton  # noqa: F401 -- autouse
 from testkit.torch_stub import configure_absent_torch_stub, install_absent_torch_stubs
+from testkit.workspace_registries import empty_workspace_registries  # noqa: F401 -- autouse (#23221)
 
 # Stub chromadb before it is imported. chromadb hangs at import time on
 # machines without a local Chroma server (it fires gRPC keep-alive probes via

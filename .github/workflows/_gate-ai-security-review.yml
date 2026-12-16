@@ -116,7 +116,7 @@ jobs:
           set -uo pipefail
           if claude -p "Use the secreview skill to review the diff between ${BASE_SHA} and ${HEAD_SHA}. Output the findings table and the verdict line only — no preamble. If there are no findings, say so in one line." \
               --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)" \
-              > /tmp/secreview.md; then
+              > "${RUNNER_TEMP}/secreview.md"; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
             # Advisory job — a transient API failure must not red the PR.
@@ -132,13 +132,13 @@ jobs:
             echo "<!-- ai-security-review -->"
             echo "## AI Security Review"
             echo
-            cat /tmp/secreview.md
+            cat "${RUNNER_TEMP}/secreview.md"
             echo
             echo "---"
             echo "_Advisory only — this reviewer is probabilistic and does not gate merge._"
             echo "_Findings are leads to confirm, not verdicts. Static scanning lives in \`security.yml\`._"
             echo "_Anything worth keeping should be filed as an issue — a PR comment is not tracking._"
-          } > /tmp/comment.md
+          } > "${RUNNER_TEMP}/secreview-comment.md"
 
       # #14155 review (finding D): the PR comment was the ONLY place these
       # findings ever surfaced — no job summary, no artifact. Making the post
@@ -153,7 +153,7 @@ jobs:
       # regardless of who owns the head repo.
       - name: Publish findings to the run summary
         if: steps.key.outputs.configured == 'true' && steps.review.outputs.ok == 'true'
-        run: cat /tmp/comment.md >> "$GITHUB_STEP_SUMMARY"
+        run: cat "${RUNNER_TEMP}/secreview-comment.md" >> "$GITHUB_STEP_SUMMARY"
 
       # Upsert by marker (#12984: the one shared action, every page of comments)
       # so repeated pushes update one comment instead of appending a new one.
@@ -167,5 +167,5 @@ jobs:
         uses: ./.github/actions/upsert-pr-comment
         with:
           marker: '<!-- ai-security-review -->'
-          body-file: /tmp/comment.md
+          body-file: ${{ runner.temp }}/secreview-comment.md
           number: ${{ inputs.pr_number }}

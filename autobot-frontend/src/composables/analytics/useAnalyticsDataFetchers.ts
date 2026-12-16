@@ -28,6 +28,7 @@ import { useAnalyticsScanRunner } from '@/composables/useAnalyticsScanRunner'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import type { ToastType } from '@autobot/ui'
+import { useAnalyticsProgressState } from './useAnalyticsProgressState'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { clearDuplicateResults, duplicateSummary, readDuplicatePayload, type DuplicateScanState } from './duplicatePayload'
 import { useCodeSmellProblems } from './useCodeSmellProblems'
@@ -147,6 +148,8 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   const showAllDuplicates = ref(false)
   const progressPercent = ref(0)
   const progressStatus = ref('Ready')
+  const { progressState, reportStatus, reportPanelLoads, reportScanRun, reportPanelLoadFailed } =
+    useAnalyticsProgressState(progressStatus, t)
 
   // --- Generic endpoint-backed fetchers (#5112) ---
 
@@ -552,21 +555,12 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   ) => {
     try {
       await scanRunner.runAll([...buildScanList(useFullScans), ...extraScans])
-      if (scanRunner.failedCount.value > 0) {
-        progressStatus.value = t(
-          'analytics.codebase.status.loadPartialFailed',
-          { failed: scanRunner.failedCount.value, total: scanRunner.totalCount.value },
-        )
-      } else {
-        progressStatus.value = t('analytics.codebase.status.loadComplete')
-      }
+      reportPanelLoads(scanRunner)
     } catch (error: unknown) {
       const errorMessage =
         error instanceof Error ? error.message : String(error)
       logger.error(failLogPrefix, error)
-      progressStatus.value = t('analytics.codebase.status.loadFailed', {
-        error: errorMessage,
-      })
+      reportPanelLoadFailed(errorMessage)
     }
   }
 
@@ -636,6 +630,9 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     showAllDuplicates,
     progressPercent,
     progressStatus,
+    progressState,
+    reportStatus,
+    reportScanRun,
     // Computed
     hasAnyResults,
     availableCategories,

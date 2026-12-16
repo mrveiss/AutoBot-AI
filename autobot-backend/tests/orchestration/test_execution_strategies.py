@@ -18,11 +18,8 @@ import pytest
 
 from autobot_shared.workflow import ExecutionStrategy
 from orchestration.execution_strategies import ExecutionStrategyHandler
-from orchestration.types import (
-    AgentTask,
-    WorkflowDependencies,
-    WorkflowPlan,
-)
+from orchestration.types import AgentTask, WorkflowDependencies, WorkflowPlan
+from orchestration.workflow_planning import StrategyPlanner
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -78,7 +75,7 @@ def _make_handler(execute_fn=None, deps_met_fn=None, max_parallel=5, group_stage
 
     deps = WorkflowDependencies(
         execute_single_task=execute_fn,
-        topological_sort_tasks=lambda tasks, graph: tasks,
+        topological_sort_tasks=StrategyPlanner(agent_capabilities={}).topological_sort_tasks,
         dependencies_met=deps_met_fn,
         group_pipeline_stages=group_stages_fn,
         enhance_task_for_collaboration=lambda task, channel: task,
@@ -310,7 +307,7 @@ async def test_collaborative_records_failed_result_when_task_raises():
 
     deps = WorkflowDependencies(
         execute_single_task=execute,
-        topological_sort_tasks=lambda tasks, graph: tasks,
+        topological_sort_tasks=StrategyPlanner(agent_capabilities={}).topological_sort_tasks,
         dependencies_met=lambda task, results: True,
         group_pipeline_stages=lambda tasks, graph: [tasks],
         enhance_task_for_collaboration=lambda task, channel: task,
@@ -544,7 +541,7 @@ async def test_collaborative_coordinator_awaited_on_cancel():
 
     deps = WorkflowDependencies(
         execute_single_task=execute,
-        topological_sort_tasks=lambda tasks, graph: tasks,
+        topological_sort_tasks=StrategyPlanner(agent_capabilities={}).topological_sort_tasks,
         dependencies_met=lambda task, results: True,
         group_pipeline_stages=lambda tasks, graph: [tasks],
         enhance_task_for_collaboration=lambda task, channel: task,
