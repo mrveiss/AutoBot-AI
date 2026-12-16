@@ -111,4 +111,8 @@ describe('ChatController consumes delta frames (#23258)', () => {
     const noSeq = (c: string): Frame => ({ type: 'response', content: c, metadata: { message_id: 'm1', content_mode: 'delta' } })
     expect(await run(wire([noSeq('a'), noSeq('b')]))).toEqual(['ab'])
   })
+
+  it('an empty final for a message not shown yet creates no message and later deltas for it are ignored', async () => {
+    expect(await run(wire([frame('', 'final', 1), frame('late', 'delta', 2)]))).toEqual([])
+  })
 })
