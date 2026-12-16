@@ -327,7 +327,8 @@ _ACTIVE_UNRECORDED_DETAIL = (
 
 
 _SUPERSEDED_DETAIL = (
-    "a newer rotation request for this field superseded this one; its status stands, check the rotation status"
+    "the submitted value was promoted and is active, but a newer rotation request for this field superseded this "
+    "one's status stamp; its status stands, check the rotation status"
 )
 
 

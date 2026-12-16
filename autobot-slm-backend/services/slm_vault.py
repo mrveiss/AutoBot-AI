@@ -345,7 +345,7 @@ async def _audit(name: str, operation: str, actor: str, **details: str) -> None:
 
 async def get_secret(db: AsyncSession | None, name: str) -> str | None:
     """The plaintext of *name*, or ``None`` when the vault holds none. Read on every use, never cached."""
-    _refuse_reserved(name)
+    refuse_reserved_vault_name(name)
     async with _scoped(db) as session:
         row = await _find(session, name)
         return None if row is None else _open(row)
@@ -353,7 +353,7 @@ async def get_secret(db: AsyncSession | None, name: str) -> str | None:
 
 async def has_secret(db: AsyncSession | None, name: str) -> bool:
     """Whether the vault holds *name* (a metadata read; the value is not opened)."""
-    _refuse_reserved(name)
+    refuse_reserved_vault_name(name)
     async with _scoped(db) as session:
         return await _find(session, name) is not None
 
@@ -367,7 +367,7 @@ async def list_secrets(db: AsyncSession | None) -> list[SlmVaultSecret]:
         return [row for row in await _list(session) if not row.name.endswith(PENDING_SUFFIX)]
 
 
-def _refuse_reserved(name: str) -> None:
+def refuse_reserved_vault_name(name: str) -> None:
     """Refuse the vault's own names: the marker and a staged value are state, not entries a caller may address.
 
     A staged value lives under ``<name>:pending``; a caller-chosen name with that suffix could collide with it and be
@@ -409,7 +409,7 @@ async def set_secret(
     new entry; a rotation keeps the type the entry already has. *create_only* never replaces a stored value:
     an entry found there raises ``SlmVaultEntryExists`` (a write that landed after the caller's own check).
     """
-    _refuse_reserved(name)
+    refuse_reserved_vault_name(name)
     return await _write_secret(db, name, value, secret_type, actor, category, description, operation, create_only)
 
 
@@ -438,7 +438,7 @@ async def _write_secret(
 
 async def delete_secret(db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR) -> bool:
     """Remove *name*; ``False`` when it was not there (nothing is audited then)."""
-    _refuse_reserved(name)
+    refuse_reserved_vault_name(name)
     return await _delete_row(db, name, actor)
 
 
@@ -467,13 +467,13 @@ async def set_pending(
 
     A retry replaces the earlier pending value. :func:`promote_pending` makes it current. Audited (``pending``).
     """
-    _refuse_reserved(name)
+    refuse_reserved_vault_name(name)
     return await _write_secret(db, pending_name(name), value, secret_type, actor, operation=OP_PENDING)
 
 
 async def delete_pending(db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR) -> bool:
     """Drop *name*'s staged value (a two-phase write's transient copy), audited, when *name* itself is being deleted."""
-    _refuse_reserved(name)
+    refuse_reserved_vault_name(name)
     return await _delete_row(db, pending_name(name), actor)
 
 
@@ -580,7 +580,7 @@ async def update_metadata(
     db: AsyncSession | None, name: str, *, category: str | None, description: str | None
 ) -> SlmVaultSecret | None:
     """Edit an entry's category and description; the sealed value is untouched, so nothing is audited."""
-    _refuse_reserved(name)
+    refuse_reserved_vault_name(name)
     async with _scoped(db) as session:
         row = await _find(session, name)
         if row is None:
@@ -593,6 +593,6 @@ async def update_metadata(
 
 async def get_entry(db: AsyncSession | None, name: str) -> SlmVaultSecret | None:
     """The entry's metadata row for *name*, or ``None``."""
-    _refuse_reserved(name)
+    refuse_reserved_vault_name(name)
     async with _scoped(db) as session:
         return await _find(session, name)
