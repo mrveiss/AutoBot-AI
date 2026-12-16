@@ -22,7 +22,7 @@ from api.codebase_analytics.endpoints import indexing, queue
 SHORT_TTL_S = 5  # a claim written with this TTL, before the renewal
 ONE_SECOND_MS = 1000
 LAPSE_MS = 1  # a TTL that lapses at once
-MS_PER_S = 1000
+MS_PER_S = reservation.MS_PER_S
 RENEW_SLACK_MS = 2000  # how far a TTL read just after a write may have run down
 LAST_OWNER_SLACK_MS = 5000
 
