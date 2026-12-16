@@ -97,9 +97,10 @@ async def _mark_rotation(session: AsyncSession, new_kek: bytes, *, moving: bool)
     """Check the marker against *new_kek* and, when *moving* an entry now, create it and record that one moved.
 
     The caller holds the exclusive lock. A rotation already marked to a different key is refused
-    (``SlmVaultBadRotationKey``), before any entry moves. Without *moving* (a retry that finds the entry already
-    under the key) no marker is created, so a finished rotation is not re-opened. ``MOVED`` is written in the
-    transaction of the first successful rewrap and outlives the moved rows, so abort stays refused (#23198).
+    (``SlmVaultBadRotationKey``). Without *moving* (a retry that finds the entry already
+    under the key) no marker is created, so a finished rotation is not re-opened. The marker is created only when
+    an entry moves, in the same transaction that writes ``MOVED``, so no marker exists "before any entry moves";
+    ``MOVED`` outlives the moved rows, so abort stays refused (#23198, #23283).
 
     It is taken before any entry row lock, so a writer holding the shared lock cannot deadlock with the rewrap.
     """
@@ -141,8 +142,10 @@ async def _drop_marker(session: AsyncSession, marker: slm_vault.SlmVaultSecret, 
 async def abort_rotation(
     db: AsyncSession | None, new_root_key_b64: str, *, actor: str = slm_vault.SERVICE_ACTOR
 ) -> bool:
-    """Lift the write block of a rotation abandoned before any entry moved; ``False`` when none is marked.
+    """Lift the write block of a marked rotation; ``False`` when none is marked.
 
+    The marker is created only when an entry moves, so through the supported workflow a marker implies a move and
+    this refuses; the success branch is reachable only from a hand-built marker (tracked in #23283).
     A rewrapped entry opens ONLY under the new KEK, so once any was rewrapped ``SlmVaultRotationNotAbortable``
     (listing those still sealed under it) refuses, even when they were since deleted: a worker on the new key may
     already have acted on the move, so the rotation must be finished (``finish_rotation``) instead.

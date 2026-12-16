@@ -371,6 +371,26 @@ def test_dropping_a_staged_value_leaves_the_active_one_and_is_audited(vault):
     assert vault.audit[-1]["operation"] == "delete" and vault.audit[-1]["resource"] == vault.module.pending_name(KEY)
 
 
+def test_save_stage_drop_and_promote_each_take_the_per_name_lock(vault):
+    steps = (
+        lambda: vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"),
+        lambda: vault.module.set_pending(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"),
+        lambda: vault.module.delete_pending(None, KEY, actor="admin-1"),
+        lambda: vault.module.set_pending(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"),
+        lambda: vault.module.promote_pending(None, KEY, actor="admin-1"),
+    )
+    for step in steps:
+        vault.name_locks.clear()
+        _run(step())
+        assert vault.name_locks == [KEY]
+
+
+def test_the_marker_name_is_as_long_as_a_name_can_be_and_is_refused_as_an_entry_name(vault):
+    assert len(vault.module.ROTATION_MARKER) == vault.module.NAME_MAX_LENGTH
+    with pytest.raises(vault.module.SlmVaultReservedName):
+        vault.module.refuse_reserved_vault_name(vault.module.ROTATION_MARKER)
+
+
 def test_a_guard_check_before_an_external_delete_refuses_while_a_rotation_is_in_progress(vault):
     _rotating(vault)
     with pytest.raises(vault.module.SlmVaultRotationInProgress):
