@@ -176,6 +176,7 @@ async def _fan_out_stream(
     finally:
         for t in tasks:
             t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)  # retrieve every task's outcome
 
 
 # ---------------------------------------------------------------------------
