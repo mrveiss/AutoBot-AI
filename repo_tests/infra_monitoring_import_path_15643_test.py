@@ -49,35 +49,47 @@ MIN_SCRIPTS = 1
 MIN_REQUIREMENTS_CHECKED = 3
 
 
-def _resolve_path_expr(node: ast.AST, script: Path) -> Path:
+def _resolve_path_expr(node: ast.AST, script: Path, names: dict[str, ast.AST] | None = None) -> Path:
     """Evaluate the small path grammar these scripts use, or fail loudly.
 
     Deliberately NOT a general evaluator. An unsupported form raises, because silently skipping
     an expression this guard cannot read would turn an unparsed root into a pass -- the guard
     would then be measuring "roots I happened to understand", not "roots the script inserts".
+    *names* (module-level assignments) let a bare name bound to a ``Path(__file__)`` chain be
+    followed, once per name so a cycle raises (``backend_root = _REPO_ROOT / "x"``, #18101).
     """
+    names = names or {}
+    if isinstance(node, ast.Name) and node.id in names:
+        rest = {k: v for k, v in names.items() if k != node.id}  # a name is followed once: no cycles
+        return _resolve_path_expr(names[node.id], script, rest)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
         right = node.right
         if not (isinstance(right, ast.Constant) and isinstance(right.value, str)):
             raise AssertionError(f"{script.name}: joined a non-literal onto a sys.path root")
-        return _resolve_path_expr(node.left, script) / right.value
+        return _resolve_path_expr(node.left, script, names) / right.value
     if isinstance(node, ast.Subscript):  # .parents[N]
         value, index = node.value, node.slice
         if not (isinstance(value, ast.Attribute) and value.attr == "parents"):
             raise AssertionError(f"{script.name}: unsupported subscript in a sys.path root")
         if not (isinstance(index, ast.Constant) and isinstance(index.value, int)):
             raise AssertionError(f"{script.name}: non-literal parents[] index")
-        return _resolve_path_expr(value.value, script).parents[index.value]
+        return _resolve_path_expr(value.value, script, names).parents[index.value]
     if isinstance(node, ast.Attribute) and node.attr == "parent":
-        return _resolve_path_expr(node.value, script).parent
+        return _resolve_path_expr(node.value, script, names).parent
     if isinstance(node, ast.Call):
-        func = node.func
-        if isinstance(func, ast.Attribute) and func.attr == "resolve":
-            return _resolve_path_expr(func.value, script)
-        if isinstance(func, ast.Name) and func.id == "Path":
-            if len(node.args) == 1 and isinstance(node.args[0], ast.Name) and node.args[0].id == "__file__":
-                return script.resolve()
-            raise AssertionError(f"{script.name}: Path() built from something other than __file__")
+        return _resolve_path_call(node, script, names)
+    raise AssertionError(f"{script.name}: cannot statically resolve a sys.path root ({ast.dump(node)[:80]})")
+
+
+def _resolve_path_call(node: ast.Call, script: Path, names: dict[str, ast.AST]) -> Path:
+    """``<expr>.resolve()`` or ``Path(__file__)``; any other call raises."""
+    func = node.func
+    if isinstance(func, ast.Attribute) and func.attr == "resolve":
+        return _resolve_path_expr(func.value, script, names)
+    if isinstance(func, ast.Name) and func.id == "Path":
+        if len(node.args) == 1 and isinstance(node.args[0], ast.Name) and node.args[0].id == "__file__":
+            return script.resolve()
+        raise AssertionError(f"{script.name}: Path() built from something other than __file__")
     raise AssertionError(f"{script.name}: cannot statically resolve a sys.path root ({ast.dump(node)[:80]})")
 
 
@@ -107,7 +119,7 @@ def _inserted_roots(tree: ast.Module, script: Path) -> list[Path]:
                 if assigned is None:
                     raise AssertionError(f"{script.name}: sys.path root {expr.id} has no module-level assignment")
                 expr = assigned
-            roots.append(_resolve_path_expr(expr, script))
+            roots.append(_resolve_path_expr(expr, script, _assignments(tree)))
     return roots
 
 

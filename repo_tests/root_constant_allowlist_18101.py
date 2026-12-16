@@ -254,7 +254,7 @@ ROOTS_ALLOWLIST: dict[str, str] = {
     "autobot-infrastructure/shared/scripts/utilities/settings_diagnostic_utility.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/utilities/test-authentication-security.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/utilities/validate-security-config.py::_REPO_ROOT": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/utilities/validate_chat_knowledge.py::_REPO_ROOT": _BOOT_ROOT,
+    "autobot-infrastructure/shared/scripts/utilities/validate_chat_knowledge.py::_BOOTSTRAP_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/utilities/vectorize_existing_docs.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/utilities/verify_backend_config.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/utilities/verify_ssh_manager.py::_REPO_ROOT": _BOOT_ROOT,

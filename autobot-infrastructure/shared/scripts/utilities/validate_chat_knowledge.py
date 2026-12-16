@@ -17,12 +17,16 @@ from pathlib import Path
 
 # A backend tool (#18288, #18289): it puts the backend and the repository root (for `autobot_shared`)
 # on its own path, so it runs from any directory with no PYTHONPATH.
-_REPO_ROOT = Path(__file__).resolve().parents[4]
-for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
+_BOOTSTRAP_ROOT = Path(__file__).resolve().parents[4]
+for _root in (_BOOTSTRAP_ROOT / "autobot-backend", _BOOTSTRAP_ROOT):
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
 
 from autobot_shared.paths import project_root  # noqa: E402
+
+# The data root: resolved once at import, never inside a check's try, so an undeterminable root propagates
+# rather than reading as a failed check (#18101). Module-level so a test can point it at another tree.
+_REPO_ROOT = project_root()
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
@@ -107,18 +111,18 @@ async def test_chat_knowledge_components():
 def test_frontend_components():
     """Test frontend component compilation"""
     logger.info("🧪 Testing Frontend Components")
-    # Relative to the repository root, not the caller's directory; the frontend is
-    # ``autobot-frontend/`` (it was ``autobot-vue/``) and ``useToast`` is TypeScript (#18289).
-    root = project_root()  # outside the try: an undeterminable root propagates, not a failed check (#18101)
-    components_to_check = [
-        str(root / "autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue"),
-        str(root / "autobot-frontend/src/components/terminal/SSHTerminal.vue"),
-        str(root / "autobot-frontend/src/composables/useToast.ts"),
-    ]
 
     try:
         # Check if Vue components exist and have correct structure
         import os
+
+        # Relative to the repository root, not the caller's directory; the frontend is
+        # ``autobot-frontend/`` (it was ``autobot-vue/``) and ``useToast`` is TypeScript (#18289).
+        components_to_check = [
+            str(_REPO_ROOT / "autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue"),
+            str(_REPO_ROOT / "autobot-frontend/src/components/terminal/SSHTerminal.vue"),
+            str(_REPO_ROOT / "autobot-frontend/src/composables/useToast.ts"),
+        ]
 
         for component_path in components_to_check:
             if os.path.exists(component_path):

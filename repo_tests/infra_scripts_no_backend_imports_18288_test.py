@@ -96,7 +96,7 @@ def _path_root(arg: ast.AST, tree: ast.Module, path: Path) -> Path | None:
     if expr is None:
         return None
     try:
-        return _resolve_path_expr(expr, path)
+        return _resolve_path_expr(expr, path, _assignments(tree))
     except AssertionError:
         return None
 
