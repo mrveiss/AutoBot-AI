@@ -560,9 +560,8 @@ async def test_a_hung_write_stops_renewing_its_mark_past_the_cap_and_warns(monke
             assert not write._renewer.done() and redis.evals > 1  # control: under the cap it renews
             await eventually(write._renewer.done)
             assert write._renewer.done()  # past the cap it stopped, so the mark lapses
-            renewing = [
-                t for t in asyncio.all_tasks() if not t.done() and "_renew" in getattr(t.get_coro(), "__qualname__", "")
-            ]
+            renewer_name = index_fence.InflightWrite._renew.__qualname__  # exact: the test's own name holds "renew"
+            renewing = [t for t in asyncio.all_tasks() if not t.done() and t.get_coro().__qualname__ == renewer_name]
             assert not renewing  # no second renewer was spawned, so no further evals can run
     text = " ".join(r.getMessage() for r in caplog.records)
     assert KEY in text and "mine" in text and "no longer renewed" in text
