@@ -37,6 +37,7 @@ if __name__ == "__main__":
 
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.subprocess_reap import kill_and_reap
+from intelligence.stream_queue import new_chunk_queue
 from utils.command_validator import CommandValidator
 
 logger = get_logger(__name__)
@@ -233,20 +234,18 @@ class StreamingCommandExecutor:
 
         Handle process output streaming, completion, and timeout handling.
         """
-        # #7246: original code passed an async generator to
-        # `asyncio.wait_for(...)`, which raises
-        # "An asyncio.Future, a coroutine or an awaitable is required" because
-        # async generators aren't awaitable. Use a queue-based pattern so we
-        # can both forward streamed chunks AND apply the deadline.
+        # #7246: passing an async generator to `asyncio.wait_for(...)` raises "An asyncio.Future, a coroutine or an
+        # awaitable is required". Use a queue so we can both forward streamed chunks AND apply the deadline.
+        # #23256: bounded, blocking producer; only the sentinel is admitted past the bound.
         sentinel = object()
-        chunk_queue: asyncio.Queue = asyncio.Queue()
+        chunk_queue = new_chunk_queue()
 
         async def _produce_chunks() -> None:
             try:
                 async for c in self._stream_process_output(process, process_id, user_goal, provide_commentary):
                     await chunk_queue.put(c)
             finally:
-                await chunk_queue.put(sentinel)
+                chunk_queue.put_overbound(sentinel)
 
         producer = asyncio.create_task(_produce_chunks())
         loop = asyncio.get_event_loop()

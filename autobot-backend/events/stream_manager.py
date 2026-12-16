@@ -34,41 +34,19 @@ Usage:
     events = await manager.get_task_events("task-123")
 """
 
-import asyncio
 import json
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from collections import deque
 from typing import Any, AsyncIterator, Callable
 
+from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_EVENT_SUBSCRIBER_DROPPED
 from autobot_shared.redis_client import get_async_redis_client
+from events.stream_config import MEMORY_MAX_EVENTS, SUBSCRIBER_QUEUE_MAX, EventStreamConfig
 from events.types import AgentEvent, EventType, ObservationContent, TaskArtifact
 
 logger = get_logger(__name__)
-
-
-# =============================================================================
-# Configuration
-# =============================================================================
-
-
-@dataclass
-class EventStreamConfig:
-    """Event stream configuration"""
-
-    # Redis key patterns
-    stream_key: str = "autobot:events:stream"
-    task_stream_prefix: str = "autobot:events:task:"
-    pubsub_channel: str = "autobot:events:live"
-    event_hash_prefix: str = "autobot:events:data:"
-
-    # Retention settings
-    max_stream_length: int = 10000  # Maximum events in main stream
-    task_stream_ttl: int = 86400  # 24 hours TTL for task streams
-    event_data_ttl: int = 86400 * 7  # 7 days TTL for event data
-
-    # Performance
-    batch_size: int = 100  # Events per batch for queries
 
 
 # =============================================================================
@@ -177,6 +155,8 @@ class RedisEventStreamManager(EventStreamManager):
                 await redis_client.xadd(
                     task_stream,
                     {"event_id": event.event_id, "type": event.event_type.name},
+                    maxlen=self.config.max_task_stream_length,
+                    approximate=True,
                 )
                 await redis_client.expire(task_stream, self.config.task_stream_ttl)
 
@@ -551,8 +531,8 @@ class InMemoryEventStreamManager(EventStreamManager):
     def __init__(self):
         self._events: dict[str, AgentEvent] = {}
         self._task_events: dict[str, list[str]] = {}
-        self._stream: list[str] = []
-        self._subscribers: list[asyncio.Queue] = []
+        self._stream: deque[str] = deque()
+        self._subscribers: list[BoundedEventQueue] = []
 
     async def publish(self, event: AgentEvent) -> None:
         """Store event in memory and notify subscribers"""
@@ -564,9 +544,21 @@ class InMemoryEventStreamManager(EventStreamManager):
                 self._task_events[event.task_id] = []
             self._task_events[event.task_id].append(event.event_id)
 
-        # Notify subscribers
+        self._evict_overflow()
+        # Notify subscribers: progress-class events, the oldest dropped (counted) at the bound (#23256)
         for queue in self._subscribers:
-            await queue.put(event)
+            queue.put_droppable(event)
+
+    def _evict_overflow(self) -> None:
+        """Keep at most MEMORY_MAX_EVENTS events, evicting the oldest from every index (#23256)."""
+        while len(self._stream) > MEMORY_MAX_EVENTS:
+            old_id = self._stream.popleft()
+            old = self._events.pop(old_id, None)
+            ids = self._task_events.get(old.task_id) if old and old.task_id else None
+            if ids is not None and old_id in ids:
+                ids.remove(old_id)
+                if not ids:
+                    del self._task_events[old.task_id]
 
     async def subscribe(
         self,
@@ -574,7 +566,12 @@ class InMemoryEventStreamManager(EventStreamManager):
         task_id: str | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """Subscribe to events"""
-        queue: asyncio.Queue = asyncio.Queue()
+        queue = BoundedEventQueue(
+            SUBSCRIBER_QUEUE_MAX,
+            drop_namespace=DROP_NS_QUEUES,
+            drop_reason=DROP_REASON_EVENT_SUBSCRIBER_DROPPED,
+            name="event stream subscriber queue",
+        )
         self._subscribers.append(queue)
 
         type_filter = set(event_types) if event_types else None

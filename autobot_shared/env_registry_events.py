@@ -80,3 +80,81 @@ register_env_var(
         range=(0.1, 300.0),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_TURN_QUEUE_MAX",
+        type=int,
+        default=2000,
+        description=(
+            "Messages buffered between a chat turn and its SSE consumer. Progress messages are dropped "
+            "oldest-first at the bound; content is never dropped (#23256)."
+        ),
+        component="events",
+        range=(1, 1000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_EVENT_STREAM_TASK_MAX_LENGTH",
+        type=int,
+        default=1000,
+        description=("Approximate MAXLEN of each per-task Redis event stream (#23256)."),
+        component="events",
+        range=(1, 1000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_EVENT_STREAM_MEMORY_MAX_EVENTS",
+        type=int,
+        default=10000,
+        description=("Events the in-memory event stream retains before the oldest are evicted (#23256)."),
+        component="events",
+        range=(1, 1000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_EVENT_STREAM_SUBSCRIBER_QUEUE_MAX",
+        type=int,
+        default=1000,
+        description=(
+            "Events buffered per in-memory event-stream subscriber; the oldest are dropped, counted, "
+            "at the bound (#23256)."
+        ),
+        component="events",
+        range=(1, 1000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_A2A_SSE_QUEUE_MAX",
+        type=int,
+        default=1000,
+        description=(
+            "Pub/sub messages buffered per A2A task SSE stream; artifacts block the reader, state "
+            "changes drop oldest (#23256)."
+        ),
+        component="events",
+        range=(1, 1000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_EXEC_STREAM_CHUNK_QUEUE_MAX",
+        type=int,
+        default=1000,
+        description=(
+            "Output chunks buffered between a streamed command and its consumer; the producer blocks "
+            "at the bound (#23256)."
+        ),
+        component="events",
+        range=(1, 1000000),
+    )
+)
