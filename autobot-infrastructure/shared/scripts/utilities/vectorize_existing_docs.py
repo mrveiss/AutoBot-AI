@@ -23,9 +23,6 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
-# Add project root to path
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
 _REPO_ROOT = Path(__file__).resolve().parents[4]  # the repository root: provides ``autobot_shared``
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
@@ -33,7 +30,9 @@ if str(_REPO_ROOT) not in sys.path:
 # Load environment variables from .env file
 from dotenv import load_dotenv
 
-load_dotenv(PROJECT_ROOT / ".env")
+from autobot_shared.paths import project_root  # noqa: E402
+
+load_dotenv(project_root() / "autobot-infrastructure" / "shared" / ".env")  # the one beside `shared/`, as before
 
 from autobot_shared.fact_key_families import fact_keys_only
 from knowledge_base import KnowledgeBase
