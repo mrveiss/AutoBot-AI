@@ -62,7 +62,8 @@ _RUNS_ON = (
 # #23247: the same trust guard, light-pool label. Every heavy runner also carries `autobot-light`, so a light job can
 # still land anywhere, but the light-only runners are idle while stack CI saturates the heavy pool.
 _RUNS_ON_LIGHT = _RUNS_ON.replace("autobot-heavy", "autobot-light")
-# Trivial gates (sparse checkout, `gh` calls, a short script) that pr-coordinator and stack-land wait on synchronously.
+# Trivial gates (sparse checkout, `gh` calls, a short script) that pr-coordinator dispatches. Only pr-blocking-findings
+# is waited on synchronously (stack-land runs `pr-coordinator --findings-gate`); the rest are cheap and ride along.
 # Test and build jobs never belong here: they take a heavy slot on purpose.
 _LIGHT_WORKFLOWS = {
     "pr-blocking-findings.yml",
