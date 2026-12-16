@@ -38,10 +38,9 @@ logger = get_logger(__name__)
 
 #: Messages queued per client before the client is treated as stalled and dropped.
 CLIENT_QUEUE_MAX = env_int_clamped("AUTOBOT_WS_CLIENT_QUEUE_MAX", 256, 1, 100_000)
-#: Seconds one send may take before the client is treated as stalled and dropped.
 #: Close code for a server-side drop of a stalled client: anything but 1000/4001 makes the client reconnect.
 WS_CLOSE_TRY_AGAIN_LATER = 1013
-
+#: Seconds one send may take before the client is treated as stalled and dropped.
 CLIENT_SEND_TIMEOUT_S = env_float_clamped("AUTOBOT_WS_CLIENT_SEND_TIMEOUT_S", 5.0, 0.1, 300.0, positive_finite=True)
 
 SendFn = Callable[[Any], Awaitable[None]]

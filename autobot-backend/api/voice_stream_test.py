@@ -164,7 +164,7 @@ class TestSentenceQueueBound:
 
         queue.put_overbound(None)  # flush sentinel never blocks
         assert queue.get_nowait() == ("one", "v", "en")
-        assert not blocked.done()  # the sentinel still fills the bound: the blocked producer is not woken yet
+        assert queue.waiting_putters  # the sentinel still fills the bound: the producer stays parked
         assert queue.get_nowait() is None  # consuming the sentinel frees the room
         await asyncio.wait_for(blocked, 0.5)
 

@@ -108,6 +108,30 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_EVENT_DATA_TTL_SECONDS",
+        type=int,
+        default=604800,
+        description=("Seconds an event payload hash and its id in the per-task deletion index live in Redis (#23255)."),
+        component="events",
+        range=(1, 31536000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_EVENT_TASK_INDEX_LENGTH_FACTOR",
+        type=int,
+        default=10,
+        description=(
+            "Per-task deletion index keeps at most this multiple of the task stream's MAXLEN event ids (#23255)."
+        ),
+        component="events",
+        range=(1, 1000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_EVENT_STREAM_MEMORY_MAX_EVENTS",
         type=int,
         default=10000,

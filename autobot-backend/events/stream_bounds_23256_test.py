@@ -10,10 +10,29 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from autobot_shared.eventually import eventually
-from events import stream_manager
+from events import stream_config, stream_manager
 from events.stream_config import EventStreamConfig
 from events.stream_manager import InMemoryEventStreamManager, RedisEventStreamManager
 from events.types import AgentEvent, EventType
+
+
+class _FakePipeline:
+    """Records the queued commands of a Redis pipeline; ``execute`` is a no-op."""
+
+    def __init__(self):
+        self.commands: list = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: self.commands.append((name, args, kwargs))
+
+    async def execute(self):
+        return []
 
 
 @pytest.mark.asyncio
@@ -21,8 +40,9 @@ async def test_per_task_xadd_carries_an_approximate_maxlen():
     config = EventStreamConfig(max_task_stream_length=7)
     manager = RedisEventStreamManager(config)
     redis = MagicMock()
-    for name in ("hset", "expire", "xadd", "publish", "sadd"):
+    for name in ("hset", "expire", "xadd", "publish"):
         setattr(redis, name, AsyncMock())
+    redis.pipeline = lambda **_: _FakePipeline()
     manager._redis = redis
 
     await manager.publish(AgentEvent(event_type=EventType.MESSAGE, task_id="t1"))
@@ -76,7 +96,7 @@ async def test_delete_task_events_removes_payloads_whose_stream_entry_was_trimme
     manager = RedisEventStreamManager(config)
     redis = MagicMock()
     redis.xrange = AsyncMock(return_value=[("1-0", {"event_id": "kept"})])  # "trimmed" is gone from the stream
-    redis.smembers = AsyncMock(return_value={b"kept", b"trimmed"})
+    redis.zrange = AsyncMock(return_value=[b"kept", b"trimmed"])
     redis.delete = AsyncMock()
     manager._redis = redis
 
@@ -87,19 +107,61 @@ async def test_delete_task_events_removes_payloads_whose_stream_entry_was_trimme
     assert f"{config.task_index_prefix}t1" in deleted
 
 
-@pytest.mark.asyncio
-async def test_publish_indexes_the_event_id_for_deletion_beside_the_task_stream():
-    config = EventStreamConfig()
+def _publishing_manager(config, pipe):
     manager = RedisEventStreamManager(config)
     redis = MagicMock()
-    for name in ("hset", "expire", "xadd", "publish", "sadd"):
+    for name in ("hset", "expire", "xadd", "publish"):
         setattr(redis, name, AsyncMock())
+    redis.pipeline = lambda **_: pipe
     manager._redis = redis
+    return manager, redis
+
+
+@pytest.mark.asyncio
+async def test_publish_indexes_the_event_id_in_one_bounded_pipeline_with_a_ttl():
+    config = EventStreamConfig(max_task_stream_length=7)
+    pipe = _FakePipeline()
+    manager, _ = _publishing_manager(config, pipe)
     event = AgentEvent(event_type=EventType.MESSAGE, task_id="t1")
 
     await manager.publish(event)
 
-    redis.sadd.assert_awaited_once_with(f"{config.task_index_prefix}t1", event.event_id)
+    key = f"{config.task_index_prefix}t1"
+    by_name = {name: (args, kwargs) for name, args, kwargs in pipe.commands}
+    assert [name for name, _, _ in pipe.commands] == ["zadd", "zremrangebyscore", "zremrangebyrank", "expire"]
+    assert list(by_name["zadd"][0][1]) == [event.event_id] and by_name["zadd"][0][0] == key
+    assert by_name["expire"][0] == (key, config.event_data_ttl), "the index key must carry a TTL"
+
+
+@pytest.mark.asyncio
+async def test_the_index_is_trimmed_by_age_and_by_the_cap():
+    config = EventStreamConfig(max_task_stream_length=7, event_data_ttl=100)
+    pipe = _FakePipeline()
+    manager, _ = _publishing_manager(config, pipe)
+
+    await manager.publish(AgentEvent(event_type=EventType.MESSAGE, task_id="t1"))
+
+    by_name = {name: args for name, args, _ in pipe.commands}
+    key, low, cutoff = by_name["zremrangebyscore"]
+    assert (key, low) == (f"{config.task_index_prefix}t1", "-inf")
+    assert cutoff == pytest.approx(by_name["zadd"][1][next(iter(by_name["zadd"][1]))] - 100), "older than the TTL"
+    cap = 7 * stream_config.TASK_INDEX_LENGTH_FACTOR
+    assert by_name["zremrangebyrank"] == (f"{config.task_index_prefix}t1", 0, -(cap + 1)), "keeps the newest `cap`"
+
+
+@pytest.mark.asyncio
+async def test_an_index_write_failure_is_logged_and_does_not_stop_the_pubsub_publish(caplog):
+    class _Failing(_FakePipeline):
+        async def execute(self):
+            raise ConnectionError("redis down")
+
+    manager, redis = _publishing_manager(EventStreamConfig(), _Failing())
+
+    with caplog.at_level("WARNING"):
+        await manager.publish(AgentEvent(event_type=EventType.MESSAGE, task_id="t1"))
+
+    redis.publish.assert_awaited_once()
+    assert "Task event index write failed" in caplog.text
 
 
 @pytest.mark.asyncio
