@@ -48,13 +48,18 @@ _STARTERS = _SUBPROCESS_CALLS | _ASYNC_SUBPROCESS_CALLS
 
 
 def _bindings(tree: ast.Module) -> tuple[set[str], set[str]]:
-    """``(module names, bare function names)`` bound to ``subprocess``/``asyncio`` in this file."""
+    """``(module names, bare function names)`` bound to ``subprocess``/``asyncio`` in this file.
+
+    ``import asyncio.subprocess as sp`` and ``from asyncio import subprocess as sp`` bind a module alias too.
+    """
     modules, functions = set(_STDLIB_MODULES), set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            modules.update(a.asname for a in node.names if a.name in _STDLIB_MODULES and a.asname)
+            modules.update(a.asname for a in node.names if a.name in _STARTER_SOURCES and a.asname)
         elif isinstance(node, ast.ImportFrom) and node.module in _STARTER_SOURCES:
             functions.update(a.asname or a.name for a in node.names if a.name in _STARTERS)
+            if node.module == "asyncio":
+                modules.update(a.asname for a in node.names if a.name == "subprocess" and a.asname)
     return modules, functions
 
 

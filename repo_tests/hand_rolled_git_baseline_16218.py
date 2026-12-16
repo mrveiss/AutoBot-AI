@@ -33,7 +33,7 @@ BASELINE: dict[str, int] = {
     "pipeline-scripts/targeted_tests.py": 1,
     "repo_tests/_guard_import.py": 1,
     "repo_tests/_ratchet_base.py": 3,
-    "repo_tests/_reach_base.py": 2,
+    "repo_tests/_reach_base.py": 1,
     "repo_tests/fixture_fixed_path_teardown_guard.py": 1,
     "repo_tests/unprefixed_placeholder_scan.py": 1,
     "scripts/ci/build_wiki.py": 2,

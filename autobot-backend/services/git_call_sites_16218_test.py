@@ -15,6 +15,7 @@ import asyncio
 import fcntl
 import os
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,8 @@ def repo(tmp_path, monkeypatch):
     _git(tmp_path, "init", "-q")
     _git(tmp_path, "config", "user.email", "a@b.c")
     _git(tmp_path, "config", "user.name", "t")
+    _git(tmp_path, "config", "commit.gpgsign", "false")  # start_git drops GIT_CONFIG_*; keep a global signing key out
+    _git(tmp_path, "config", "tag.gpgsign", "false")
     (tmp_path / "f.txt").write_text("1\n", encoding="utf-8")
     _git(tmp_path, "add", "-A")
     _git(tmp_path, "commit", "-qm", "one")
@@ -344,18 +347,41 @@ def test_release_leaves_an_allocation_guard_file_an_allocation_holds(repo, monke
     assert not lock.exists()
 
 
-def test_a_waiter_on_a_removed_guard_file_locks_the_new_one(repo):
-    """A lock taken on a file unlinked meanwhile is dropped, so two allocations never hold two different files."""
+def test_a_waiter_on_a_removed_guard_file_locks_the_new_one(repo, monkeypatch):
+    """A waiter blocked on a file unlinked meanwhile drops it and ends up holding the replacement's inode."""
     lock = repo / "g.lock"
     first, held = task_workspace._lock_file(lock, True)
     assert held
+    opened_original = threading.Event()
+    real_flock = fcntl.flock
+
+    def flock_after_open(fd, operation):
+        opened_original.set()  # the waiter has already opened the ORIGINAL inode when it reaches flock
+        return real_flock(fd, operation)
+
+    monkeypatch.setattr(task_workspace.fcntl, "flock", flock_after_open)
+    result: list[tuple[int, bool, int]] = []
+
+    def wait_for_the_guard() -> None:
+        fd, acquired = task_workspace._lock_file(lock, True)
+        result.append((fd, acquired, os.fstat(fd).st_ino))
+
+    waiter = threading.Thread(target=wait_for_the_guard)
+    waiter.start()
+    assert opened_original.wait(timeout=10)
+    original_inode = os.fstat(first).st_ino
     lock.unlink()
-    os.close(first)
-    second, held = task_workspace._lock_file(lock, True)
+    lock.touch()
+    replacement_inode = lock.stat().st_ino
+    assert replacement_inode != original_inode
+    os.close(first)  # releases the original's flock; the waiter now acquires the unlinked file
+    waiter.join(timeout=10)
+    assert not waiter.is_alive()
+    fd, acquired, inode = result[0]
     try:
-        assert held and os.fstat(second).st_ino == lock.stat().st_ino
+        assert acquired and inode == replacement_inode
     finally:
-        os.close(second)
+        os.close(fd)
 
 
 def test_a_pre_existing_directory_after_an_add_timeout_is_kept_and_the_next_allocate_fails(repo, monkeypatch):
