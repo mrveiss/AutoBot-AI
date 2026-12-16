@@ -393,11 +393,12 @@ class _HungGit:
 
 @pytest.fixture
 def hung_git(monkeypatch):
-    """Tiny probe timeout, a recorded kill/reap and a recorded warning; returns (killed, warnings)."""
-    killed, warnings = [], []
+    """Tiny probe timeout, recorded kills, warnings and group flags; returns (killed, warnings, groups)."""
+    killed, warnings, groups = [], [], []
 
     async def fake_kill(proc, **kwargs):
         killed.append(proc)
+        groups.append(kwargs.get("process_group", False))
 
     async def fake_start(*argv, **kwargs):
         return _HungGit()
@@ -407,11 +408,11 @@ def hung_git(monkeypatch):
     monkeypatch.setattr(git_probe.logger, "warning", lambda msg, *a: warnings.append(msg % a))
     monkeypatch.setattr("skills.promoter.start_git", fake_start)
     monkeypatch.setattr("utils.branch_metrics.start_git", fake_start)
-    return killed, warnings
+    return killed, warnings, groups
 
 
 def test_a_hung_promoter_git_is_killed_logged_and_raised(hung_git):
-    killed, warnings = hung_git
+    killed, warnings, _ = hung_git
 
     with pytest.raises(RuntimeError, match="git commit timed out"):
         asyncio.run(_run_git_must_succeed("-C", "/repo", "commit", "-m", "x"))
@@ -421,7 +422,7 @@ def test_a_hung_promoter_git_is_killed_logged_and_raised(hung_git):
 
 
 def test_a_hung_branch_metrics_git_is_killed_logged_and_fails_softly(hung_git):
-    killed, warnings = hung_git
+    killed, warnings, _ = hung_git
     collector = BranchMetricsCollector(repo_path="/repo")
 
     result = asyncio.run(collector._run_git_cmd("rev-list", "--count", "main..x"))
@@ -432,7 +433,7 @@ def test_a_hung_branch_metrics_git_is_killed_logged_and_fails_softly(hung_git):
 
 
 def test_a_cancelled_git_wait_kills_the_git_and_stays_cancelled(hung_git):
-    killed, warnings = hung_git
+    killed, warnings, _ = hung_git
     proc = _HungGit()
 
     async def cancel_mid_wait():
@@ -446,3 +447,22 @@ def test_a_cancelled_git_wait_kills_the_git_and_stays_cancelled(hung_git):
 
     assert killed == [proc]
     assert not warnings  # a cancellation is not a timeout
+
+
+def test_a_git_started_in_its_own_session_is_stopped_as_a_group(hung_git, monkeypatch):
+    """A timeout signals the whole group of a session-leading git (the default), only the git otherwise."""
+
+    async def fake_exec(*argv, **kwargs):
+        return _HungGit()
+
+    monkeypatch.setattr(git_probe.asyncio, "create_subprocess_exec", fake_exec)
+
+    async def time_out(**start_kwargs):
+        proc = await git_probe.start_git("fetch", **start_kwargs)
+        with pytest.raises(asyncio.TimeoutError):
+            await git_probe.communicate_git(proc, "fetch")
+
+    asyncio.run(time_out())  # the default, as run_git: its own session
+    asyncio.run(time_out(start_new_session=False))
+
+    assert hung_git[2] == [True, False]

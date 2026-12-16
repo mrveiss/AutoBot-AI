@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess  # nosec B404  # fixed argv, shell=False, scrubbed env
+import weakref
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -165,9 +166,22 @@ async def start_git(*argv: str, strict: bool = True, **kwargs: Any) -> asyncio.s
     options: dict[str, Any] = {
         "stdout": asyncio.subprocess.PIPE,
         "stderr": asyncio.subprocess.PIPE,
+        "start_new_session": True,  # as run_git: its own group, so a kill also stops its hook children
     }
     options.update(kwargs)
-    return await asyncio.create_subprocess_exec("git", *argv, env=_env_for(strict), **options)
+    proc = await asyncio.create_subprocess_exec("git", *argv, env=_env_for(strict), **options)
+    if options.get("start_new_session"):
+        _GROUP_LEADERS.add(proc)  # communicate_git stops its whole group, hook children included
+    return proc
+
+
+# Gits started in their own session: a kill signals the group, so a hook child cannot outlive its git.
+_GROUP_LEADERS: "weakref.WeakSet[asyncio.subprocess.Process]" = weakref.WeakSet()
+
+
+async def _stop_git(proc: asyncio.subprocess.Process) -> None:
+    """Kill and reap *proc*; its whole process group when :func:`start_git` gave it its own session."""
+    await kill_and_reap(proc, bounded=True, process_group=proc in _GROUP_LEADERS)
 
 
 def git_verb(argv: Sequence[str]) -> str:
@@ -186,7 +200,8 @@ async def communicate_git(
 ) -> tuple[bytes, bytes]:
     """``proc.communicate()`` bounded by *timeout* (default ``GIT_PROBE_TIMEOUT_SECONDS``) (#16218 AC3).
 
-    On a timeout the git is killed and reaped (it must not outlive its caller), a warning naming *verb*
+    On a timeout the git is killed and reaped (it must not outlive its caller; started with
+    ``start_new_session=True`` its whole group goes, so a hook child cannot outlive it either), a warning naming *verb*
     is logged, and ``asyncio.TimeoutError`` is re-raised for the caller to map onto its own failure value.
     A cancelled caller kills and reaps it too, then the cancellation propagates unchanged.
     """
@@ -195,8 +210,8 @@ async def communicate_git(
         return await asyncio.wait_for(proc.communicate(), timeout=limit)
     except asyncio.TimeoutError:
         logger.warning("git %s timed out after %.1fs; killing it", verb, limit)
-        await kill_and_reap(proc, bounded=True)
+        await _stop_git(proc)
         raise
     except asyncio.CancelledError:
-        await kill_and_reap(proc, bounded=True)
+        await _stop_git(proc)
         raise
