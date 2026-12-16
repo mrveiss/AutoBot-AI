@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from api import agent as agent_api
+from api import agent_local_registry
 from tests._behaviour_app import behaviour_client, build_app
 
 #: Where the agent router is mounted in these tests.
@@ -84,7 +85,7 @@ def install_agent_doubles(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(agent_api, "get_ai_stack_client", AsyncMock(return_value=ns.ai))
     monkeypatch.setattr(agent_api, "prometheus_metrics", ns.metrics)
     monkeypatch.setattr(agent_api, "_enhance_context_with_kb", AsyncMock(return_value=None))
-    monkeypatch.setattr(agent_api, "local_registry_agents", lambda: ns.registry)
+    monkeypatch.setattr(agent_local_registry, "local_registry_agents", lambda: ns.registry)
     return ns
 
 

@@ -29,6 +29,7 @@ function deps(): UseIndexingJobDeps {
     analyzing: ref(false),
     progressPercent: ref(0),
     progressStatus: ref(''),
+    reportStatus: vi.fn(),
     selectedSource: ref({ id: 'autobot' }),
     withSourceId: (url: string) => `${url}?source_id=autobot`,
     sourceKey: () => 'source_id=autobot',

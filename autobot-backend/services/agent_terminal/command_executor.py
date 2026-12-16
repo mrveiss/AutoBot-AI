@@ -22,6 +22,7 @@ import asyncio
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import TimingConstants
+from llc.exceptions import refusal_text_keeping_public_reason
 
 # Names, not the module: this package is imported first by its own conftest, before `services.pty_command` is bound on
 # the backend conftest's `services` stub, and `from services import pty_command` would then be a MagicMock.
@@ -48,6 +49,7 @@ from .session_workspace import (
     shell_in_workspace,
 )
 from .utils import is_interactive_command
+from .workspace_confirm import confirm_hold
 
 logger = get_logger(__name__)
 
@@ -189,12 +191,12 @@ class CommandExecutor:
                 f"agent:{session.session_id}",
             )
         except WorkspaceUnavailable as exc:
-            session.metadata[REFUSAL_KEY] = f"command not run: {exc}"
+            session.metadata[REFUSAL_KEY] = refusal_text_keeping_public_reason(exc, "command not run")
             logger.error("Not running in PTY session %s: %s", pty_session_id, exc)
             return None
         session.metadata[WORKSPACE_KEY] = workspace_dir
         session.metadata.pop(REFUSAL_KEY, None)
-        pty = shell_in_workspace(pty_session_id, workspace_dir)
+        pty = shell_in_workspace(pty_session_id, workspace_dir, holder=f"agent:{session.session_id}")
         if pty is None:
             logger.error("Failed to create PTY session %s", pty_session_id)
             await release_workspace_hold(
@@ -205,6 +207,32 @@ class CommandExecutor:
         if session.conversation_id:  # as at creation: the owner gate and the logging linkage read this entry
             register_pty_with_terminal_manager(pty_session_id, session.conversation_id, session.owner)
         return pty
+
+    async def write_restored_history(self, session: AgentTerminalSession, chunks: list[str]) -> bool:
+        """Show restored chat-history text on the session's terminal, once its workspace grant is confirmed (#23221).
+
+        Confirms the hold it already has (``confirm_hold``, generation-carrying, never taking a lease) and shows text
+        only for the shell that exists (``_alive_pty``, never creating one): a fenced holder gets nothing shown. The
+        text goes to the terminal's output only, never its input, so nothing in it can run. False if refused, holding
+        nothing, or with no live shell.
+        """
+        try:
+            await confirm_hold(
+                self.chat_history_manager,
+                session.conversation_id,
+                session.owner,
+                session.principal_id,
+                f"agent:{session.session_id}",
+            )
+        except WorkspaceUnavailable as exc:
+            session.metadata[REFUSAL_KEY] = refusal_text_keeping_public_reason(exc, "command not run")
+            return False
+        pty = self._alive_pty(session)
+        if pty is None:
+            return False
+        for chunk in chunks:  # shown, never typed: the shell's input would run every stored line (#23221)
+            pty.output_queue.put(("output", chunk))
+        return True
 
     def _write_to_pty(self, session: AgentTerminalSession, text: str) -> bool:
         """
