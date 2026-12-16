@@ -323,7 +323,7 @@ def test_each_gate_scans_its_declared_scope_and_applies_its_own_pin(step_id, tre
     run = _step(step_id)["run"]
 
     assert trees in run
-    assert f'scripts/duplication_gate.py {log} "${{{pin}}}"' in run
+    assert f'scripts/duplication_gate.py "{log}" "${{{pin}}}"' in run
     assert "--threshold" not in run
 
 

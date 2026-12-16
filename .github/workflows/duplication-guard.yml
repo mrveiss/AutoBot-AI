@@ -230,8 +230,8 @@ jobs:
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee ${DUP_LOG_DIR}/main-dup.log
-          python3 scripts/duplication_gate.py ${DUP_LOG_DIR}/main-dup.log "${MAX_DUP_LINES}"
+            -r console 2>&1 | tee "${DUP_LOG_DIR}/main-dup.log"
+          python3 scripts/duplication_gate.py "${DUP_LOG_DIR}/main-dup.log" "${MAX_DUP_LINES}"
 
       # The report-only scan that used to run before this one existed to print the
       # figure for an UNMEASURED pin. The gate prints it on every run now, and an
@@ -250,8 +250,8 @@ jobs:
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee ${DUP_LOG_DIR}/slm-gate.log
-          python3 scripts/duplication_gate.py ${DUP_LOG_DIR}/slm-gate.log "${SLM_MAX_DUP_LINES}"
+            -r console 2>&1 | tee "${DUP_LOG_DIR}/slm-gate.log"
+          python3 scripts/duplication_gate.py "${DUP_LOG_DIR}/slm-gate.log" "${SLM_MAX_DUP_LINES}"
 
       - name: Gate the tooling trees (#18461)
         id: tooling_scope
@@ -262,8 +262,8 @@ jobs:
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee ${DUP_LOG_DIR}/tooling-gate.log
-          python3 scripts/duplication_gate.py ${DUP_LOG_DIR}/tooling-gate.log "${TOOLING_MAX_DUP_LINES}"
+            -r console 2>&1 | tee "${DUP_LOG_DIR}/tooling-gate.log"
+          python3 scripts/duplication_gate.py "${DUP_LOG_DIR}/tooling-gate.log" "${TOOLING_MAX_DUP_LINES}"
 
       - name: Gate the GUIs and the UI kit together (#18559)
         id: cross_gui_scope
@@ -274,8 +274,8 @@ jobs:
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee ${DUP_LOG_DIR}/cross-gui-gate.log
-          python3 scripts/duplication_gate.py ${DUP_LOG_DIR}/cross-gui-gate.log "${CROSS_GUI_MAX_DUP_LINES}"
+            -r console 2>&1 | tee "${DUP_LOG_DIR}/cross-gui-gate.log"
+          python3 scripts/duplication_gate.py "${DUP_LOG_DIR}/cross-gui-gate.log" "${CROSS_GUI_MAX_DUP_LINES}"
 
       - name: Gate the backends and shared together (#18559)
         id: cross_backend_scope
@@ -286,8 +286,8 @@ jobs:
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee ${DUP_LOG_DIR}/cross-backend-gate.log
-          python3 scripts/duplication_gate.py ${DUP_LOG_DIR}/cross-backend-gate.log "${CROSS_BACKEND_MAX_DUP_LINES}"
+            -r console 2>&1 | tee "${DUP_LOG_DIR}/cross-backend-gate.log"
+          python3 scripts/duplication_gate.py "${DUP_LOG_DIR}/cross-backend-gate.log" "${CROSS_BACKEND_MAX_DUP_LINES}"
 
       # #16324: hand the measured logs to the `lower-pins` job. Only on the nightly run of main,
       # where the count is the merged tree's; a PR or stack run measures a tree that may not land.
@@ -295,7 +295,7 @@ jobs:
         if: ${{ github.event_name == 'schedule' }}
         run: |
           mkdir -p dup-logs
-          cp ${DUP_LOG_DIR}/main-dup.log ${DUP_LOG_DIR}/slm-gate.log ${DUP_LOG_DIR}/tooling-gate.log ${DUP_LOG_DIR}/cross-gui-gate.log ${DUP_LOG_DIR}/cross-backend-gate.log dup-logs/
+          cp "${DUP_LOG_DIR}/main-dup.log" "${DUP_LOG_DIR}/slm-gate.log" "${DUP_LOG_DIR}/tooling-gate.log" "${DUP_LOG_DIR}/cross-gui-gate.log" "${DUP_LOG_DIR}/cross-backend-gate.log" dup-logs/
 
       - name: Upload the measured logs
         if: ${{ github.event_name == 'schedule' }}
