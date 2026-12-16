@@ -55,7 +55,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import timedelta
 from enum import Enum
 from types import MappingProxyType
@@ -354,7 +354,8 @@ def _text(raw: bytes | str) -> str:
 def decode_claim(raw: bytes | str) -> WorkClaim:
     if isinstance(raw, bytes):
         raw = raw.decode()
-    return WorkClaim(**json.loads(raw))
+    known = {f.name for f in fields(WorkClaim)}  # a newer writer's extra key is skipped
+    return WorkClaim(**{k: v for k, v in json.loads(raw).items() if k in known})
 
 
 def build_claim(
@@ -471,7 +472,9 @@ async def release_hold(scope: str | Scope, *, agent_id: str, task_id: str) -> bo
     Concurrent holds of one ``(agent_id, task_id)`` on a scope (siblings, or nested) share a
     claim, each re-acquire counted in ``holds``. :func:`release_scope` deletes it outright and
     stays for a caller that took the claim once; a hold that may overlap another uses this.
-    True when a hold was given back, False when the holder had none.
+    True when a hold was given back, False when the holder had none. If a claim expires mid-hold and
+    a sibling re-acquires it fresh, the first hold's release can delete the sibling's claim; the renew loop
+    makes that unlikely.
     """
     parsed = Scope.parse(scope)
     require_holder(agent_id, task_id)

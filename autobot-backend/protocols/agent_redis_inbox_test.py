@@ -75,10 +75,23 @@ async def test_a_higher_priority_queued_behind_lower_ones_is_taken_first(redis_s
 
 
 @pytest.mark.asyncio
-async def test_equal_priorities_are_delivered_fifo_even_with_identical_payloads(redis_server):
+async def test_equal_priorities_are_delivered_fifo(redis_server):
     await _send_all([(f"m{n}", NORMAL) for n in range(12)])
 
     assert _tags_at_rest(redis_server) == [f"m{n}" for n in range(12)]
+
+
+@pytest.mark.asyncio
+async def test_byte_identical_messages_are_each_kept_not_deduplicated(redis_server):
+    sender = RedisCommunicationChannel("sender")
+    sender.bind("agent_s")
+    same = _msg("same", NORMAL)
+
+    for _ in range(5):
+        assert await sender.send(same)
+
+    assert redis_server.zcard(queue_key("agent_x")) == 5
+    assert _tags_at_rest(redis_server) == ["same"] * 5
 
 
 @pytest.mark.asyncio

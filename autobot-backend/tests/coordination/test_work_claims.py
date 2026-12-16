@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
+from dataclasses import asdict
 
 import pytest
 import pytest_asyncio
@@ -39,6 +41,7 @@ from autobot_shared.coordination.work_claims import (
     Scope,
     ScopeError,
     WorkClaim,
+    decode_claim,
     list_claims,
     release_hold,
     release_scope,
@@ -306,6 +309,15 @@ async def test_a_sibling_work_claim_exiting_first_does_not_release_the_scope_the
     assert isinstance(await _acquire("path:a/b", "agent-2", "t2"), ClaimConflict)
     await second.__aexit__(None, None, None)
     assert isinstance(await _acquire("path:a/b", "agent-2", "t2"), WorkClaim)
+
+
+def test_decode_claim_ignores_a_key_a_newer_writer_added():
+    claim = WorkClaim(
+        scope="path:a/b", agent_id="a", task_id="t", mode="exclusive", intent="i", acquired_at="x", expires_at="y"
+    )
+    raw = json.dumps({**asdict(claim), "a_future_field": 7})
+
+    assert decode_claim(raw) == claim
 
 
 @pytest.mark.asyncio

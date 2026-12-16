@@ -85,7 +85,7 @@ local held = cjson.decode(raw)
 local holds = held.holds or 1
 if holds > 1 then
   held.holds = holds - 1
-  redis.call('SET', key, cjson.encode(held), 'PX', redis.call('PTTL', key))
+  redis.call('SET', key, cjson.encode(held), 'KEEPTTL')
   return 2
 end
 redis.call('SREM', idx, mine)

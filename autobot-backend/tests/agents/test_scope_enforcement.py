@@ -240,7 +240,8 @@ async def test_a_nested_hold_exiting_keeps_the_outer_holds_scope(redis):
     async with hold_scopes(["path:b"], agent_id="agent-1", task_id="t1", intent="outer"):
         async with hold_scopes(["path:a", "path:b"], agent_id="agent-1", task_id="t1", intent="inner") as inner:
             assert inner.granted
-        assert {c.scope for c in await list_claims()} == {"path:b"}
+            assert {c.scope: c.holds for c in await list_claims()} == {"path:a": 1, "path:b": 2}
+        assert {c.scope: c.holds for c in await list_claims()} == {"path:b": 1}
     assert await list_claims() == []
 
 
