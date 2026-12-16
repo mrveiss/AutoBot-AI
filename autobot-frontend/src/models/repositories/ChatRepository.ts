@@ -9,6 +9,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { clearStoredAuth } from '@/utils/authToken'
 import { storedMessageText } from '@/utils/attachmentNotice'
+import { readSseLines, sseData } from '@/utils/sseReader'
 import { toSource, type StoredSource } from '@/utils/messageCitations'
 import type { ApiResponse } from '@/types/models'
 import type { ChatMessage } from '@/types/api'
@@ -193,7 +194,8 @@ export class ChatRepository {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: message,
-          context: metadata
+          context: metadata,
+          stream_format: 'delta' // #23258: new text per frame, not the whole reply each time
         })
       })
 
@@ -244,32 +246,17 @@ export class ChatRepository {
         throw new Error('Streaming response has no readable body')
       }
 
-      // Handle streaming response
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-
-      while (true) {
-        const { done, value } = await reader.read()
-
-        if (done) break
-
-        const chunk = decoder.decode(value)
-        const lines = chunk.split('\n').filter(line => line.trim())
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const data = line.slice(6)
-            if (data === '[DONE]') continue
-
-            try {
-              const parsed = JSON.parse(data)
-              if (onChunk) onChunk(parsed)
-            } catch (e) {
-              logger.warn('Failed to parse streaming chunk:', e)
-            }
-          }
+      // The one SSE reader folds split frames (#23260)
+      await readSseLines(response.body.getReader(), (line) => {
+        const data = sseData(line)
+        if (data === null || data === '[DONE]') return
+        try {
+          const parsed = JSON.parse(data)
+          if (onChunk) onChunk(parsed)
+        } catch (e) {
+          logger.warn('Failed to parse streaming chunk:', e)
         }
-      }
+      })
     } catch (error: unknown) {
       logger.error('Failed to send streaming message:', error)
       throw error

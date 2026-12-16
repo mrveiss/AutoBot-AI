@@ -13,6 +13,7 @@
  */
 
 import { ref, onUnmounted, type Ref } from 'vue'
+import { readSseLines, sseData } from '@/utils/sseReader'
 import { getBackendUrl, getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
@@ -142,49 +143,30 @@ export function useMultiModelCompare(): UseMultiModelCompareReturn {
     }
 
     const reader = fetchResponse.body.getReader()
-    const decoder = new TextDecoder('utf-8')
-    let buffer = ''
 
     try {
-      while (true) {
-        const { value, done } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-
-        // SSE lines are separated by "\n\n"
-        let boundary = buffer.indexOf('\n\n')
-        while (boundary !== -1) {
-          const chunk = buffer.slice(0, boundary)
-          buffer = buffer.slice(boundary + 2)
-
-          for (const line of chunk.split('\n')) {
-            if (!line.startsWith('data: ')) continue
-            try {
-              const event = JSON.parse(line.slice(6)) as {
-                model: string
-                delta?: string
-                done?: boolean
-                error?: string
-              }
-              const current = responses.value.get(event.model) ?? { content: '', done: false }
-              if (event.error) {
-                responses.value.set(event.model, { ...current, done: true, error: event.error })
-              } else if (event.delta !== undefined) {
-                responses.value.set(event.model, {
-                  ...current,
-                  content: current.content + event.delta,
-                })
-              } else if (event.done) {
-                responses.value.set(event.model, { ...current, done: true })
-              }
-            } catch {
-              // malformed JSON — skip
-            }
+      await readSseLines(reader, (line) => {
+        const payload = sseData(line)
+        if (payload === null) return
+        try {
+          const event = JSON.parse(payload) as {
+            model: string
+            delta?: string
+            done?: boolean
+            error?: string
           }
-
-          boundary = buffer.indexOf('\n\n')
+          const current = responses.value.get(event.model) ?? { content: '', done: false }
+          if (event.error) {
+            responses.value.set(event.model, { ...current, done: true, error: event.error })
+          } else if (event.delta !== undefined) {
+            responses.value.set(event.model, { ...current, content: current.content + event.delta })
+          } else if (event.done) {
+            responses.value.set(event.model, { ...current, done: true })
+          }
+        } catch {
+          // malformed JSON — skip
         }
-      }
+      })
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return
       logger.error('compare stream read error:', err)
