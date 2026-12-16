@@ -12,7 +12,7 @@ import asyncio
 from typing import Any, Callable, Dict
 
 from autobot_shared.logging_manager import get_logger
-from constants.threshold_constants import TimingConstants
+from exceptions import WorkflowValidationError
 
 from ..types import AgentTask, WorkflowPlan
 from ._base import BaseExecutionStrategy
@@ -65,14 +65,20 @@ class SequentialStrategy(BaseExecutionStrategy):
         return results
 
     async def _wait_for_dependencies(self, task: AgentTask, results: Dict[str, Any]) -> None:
-        """Wait for task dependencies to complete, or raise if a dep is in any terminal non-completed state."""
-        while not self._dependencies_met(task, results):
-            terminal_deps = [
-                dep for dep in task.dependencies if dep in results and results[dep].get("status") != "completed"
-            ]
-            if terminal_deps:
-                status = results[terminal_deps[0]].get("status")
-                raise RuntimeError(
-                    f"Task {task.task_id} cannot run: dependency {terminal_deps[0]}" f" is terminal (status={status})"
-                )
-            await asyncio.sleep(TimingConstants.SHORT_DELAY)
+        """Check the task's dependencies, raising instead of waiting on one that can never finish.
+
+        Tasks run in dependency order, so every dependency scheduled earlier already has
+        a result. A dependency that failed raises RuntimeError (the task is recorded as
+        failed); one with no result was never scheduled earlier, or is not in the
+        workflow, and raises WorkflowValidationError (#23252).
+        """
+        if self._dependencies_met(task, results):
+            return
+        failed = [dep for dep in task.dependencies if dep in results and results[dep].get("status") != "completed"]
+        if failed:
+            status = results[failed[0]].get("status")
+            raise RuntimeError(f"Task {task.task_id} cannot run: dependency {failed[0]} is terminal (status={status})")
+        missing = [dep for dep in task.dependencies if dep not in results]
+        raise WorkflowValidationError(
+            f"Task {task.task_id} depends on {missing[0]}, which is not scheduled before it or not in the workflow"
+        )
