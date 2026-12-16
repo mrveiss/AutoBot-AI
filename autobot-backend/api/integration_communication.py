@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from api.integration_credential_headers import PatHeader
 from api.schemas_workflows import (
     CommProviderInfo,
     SendMessageRequest,
@@ -114,7 +115,7 @@ async def list_providers() -> List[CommProviderInfo]:
 )
 async def list_channels(
     provider: str,
-    token: str,
+    token: PatHeader,
     guild_id: str | None = None,
     team_id: str | None = None,
 ) -> Dict[str, Any]:
@@ -166,7 +167,7 @@ async def list_channels(
 )
 async def send_message(
     provider: str,
-    token: str,
+    token: PatHeader,
     message: SendMessageRequest,
 ) -> Dict[str, Any]:
     """Send a message to the specified provider channel.
@@ -242,7 +243,7 @@ async def send_message(
 async def get_channel_history(
     provider: str,
     channel_id: str,
-    token: str,
+    token: PatHeader,
     limit: int = 100,
 ) -> Dict[str, Any]:
     """Get message history from a channel (Slack only)."""
