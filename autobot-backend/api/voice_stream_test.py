@@ -167,3 +167,35 @@ class TestSentenceQueueBound:
         queue.put_overbound(None)  # flush sentinel never blocks
         assert queue.get_nowait() == ("one", "v", "en")
         await asyncio.wait_for(blocked, 0.5)
+
+    @pytest.mark.asyncio
+    async def test_speak_sentence_on_a_full_queue_returns_promptly_with_an_error_frame_and_barge_in_still_works(self):
+        from api.voice_stream import _handle_ws_message
+        from autobot_shared.bounded_queue import BoundedEventQueue
+
+        ws = _FakeWebSocket()
+        queue = BoundedEventQueue(1)
+        queue.put_nowait(("one", "v", "en"))
+        states: list[str] = []
+
+        async def set_state(state):
+            states.append(state)
+
+        ctx = {
+            "cancel_tts": asyncio.Event(),
+            "tts_task": None,
+            "sentence_queue": queue,
+            "queue_worker_task": None,
+            "set_state": set_state,
+            "get_state": lambda: "idle",
+        }
+
+        await asyncio.wait_for(_handle_ws_message({"type": "speak_sentence", "text": "two"}, ws, ctx), 0.5)
+        assert ws.sent[-1]["type"] == "error" and ws.sent[-1]["code"] == "sentence_queue_full"
+        assert queue.qsize() == 1  # nothing was dropped or replaced
+
+        await asyncio.wait_for(_handle_ws_message({"type": "barge_in"}, ws, ctx), 0.5)
+        assert queue.empty() and states[-1] == "listening"
+        ctx["queue_worker_task"].cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await ctx["queue_worker_task"]

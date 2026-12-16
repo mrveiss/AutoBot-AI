@@ -213,3 +213,44 @@ async def test_subscribe_from_a_closed_socket_creates_no_sender(manager):
 
     assert await manager.subscribe(ws, "global") is False
     assert manager._senders == {}
+
+
+@pytest.mark.asyncio
+async def test_drain_waits_for_a_message_in_flight_to_finish_sending():
+    release, delivered = asyncio.Event(), []
+
+    async def slow_send(message):
+        await release.wait()
+        delivered.append(message)
+
+    sender = client_sender.ClientSender(slow_send, namespace="live_events", failure_reason="x", on_drop=AsyncMock())
+    sender.enqueue({"m": 1})
+    await asyncio.sleep(0.01)  # the writer has taken the message and is mid-send
+    draining = asyncio.ensure_future(sender.drain())
+    await asyncio.sleep(0.01)
+    assert not draining.done()
+
+    release.set()
+    await asyncio.wait_for(draining, 0.5)
+    assert delivered == [{"m": 1}]
+    await sender.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_message_enqueued_during_a_drain_is_delivered_before_drain_returns():
+    release, delivered = asyncio.Event(), []
+
+    async def gated_send(message):
+        await release.wait()
+        delivered.append(message)
+
+    sender = client_sender.ClientSender(gated_send, namespace="live_events", failure_reason="x", on_drop=AsyncMock())
+    sender.enqueue({"m": 1})
+    draining = asyncio.ensure_future(sender.drain())
+    await asyncio.sleep(0.01)
+    sender.enqueue({"m": 2})
+    release.set()
+
+    await asyncio.wait_for(draining, 0.5)
+    assert delivered == [{"m": 1}, {"m": 2}]
+    await sender.aclose()

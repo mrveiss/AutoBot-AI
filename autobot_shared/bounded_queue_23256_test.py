@@ -171,3 +171,29 @@ def test_overbound_warning_is_rearmed_when_the_queue_drops_below_the_bound(caplo
         queue.put_nowait("d")
         queue.put_overbound("e")  # new episode
     assert len(caplog.records) == 2
+
+
+@pytest.mark.asyncio
+async def test_put_nowait_wakes_a_waiting_getter():
+    queue = _queue(2)
+    getter = asyncio.ensure_future(queue.get())
+    await asyncio.sleep(0)
+    assert not getter.done()
+
+    queue.put_nowait("x")
+
+    assert await asyncio.wait_for(getter, 0.5) == "x"
+
+
+def test_overbound_warning_is_rearmed_when_a_droppable_eviction_brings_it_below_the_bound(caplog):
+    queue = _queue(3)
+    queue.put_droppable("p1")
+    queue.put_droppable("p2")
+    queue.put_nowait("c1")
+    with caplog.at_level("WARNING"):
+        queue.put_overbound("c2")  # 4 items in a bound of 3: episode 1
+        assert len(caplog.records) == 1
+        queue.put_droppable("p3")  # evicts p1 and p2 (len 2, below the bound) before admitting p3
+        assert queue.qsize() == 3
+        queue.put_overbound("c3")  # full again: a new episode warns again
+    assert len(caplog.records) == 2

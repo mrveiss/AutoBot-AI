@@ -246,6 +246,18 @@ async def _handle_barge_in(ws: WebSocket, ctx: dict, tts_task: "asyncio.Task | N
     await ctx["set_state"]("listening")
 
 
+async def _queue_sentence(msg: dict, ws: WebSocket, queue: BoundedEventQueue) -> None:
+    """Queue a sentence without waiting: a full queue must not stall the receive loop (barge-in drains it)."""
+    text = msg.get("text", "").strip()
+    if not text:
+        return
+    language = msg.get("language", "")
+    try:
+        queue.put_nowait((text, resolve_voice_id(msg.get("voice_id", ""), language), language))
+    except asyncio.QueueFull:
+        await _send_json(ws, {"type": "error", "code": "sentence_queue_full", "message": "Sentence queue is full"})
+
+
 async def _handle_ws_message(
     msg: dict,
     ws: WebSocket,
@@ -290,11 +302,7 @@ async def _handle_ws_message(
             tts_task = result
 
     elif msg_type == "speak_sentence":
-        text = msg.get("text", "").strip()
-        language = msg.get("language", "")
-        voice_id = resolve_voice_id(msg.get("voice_id", ""), language)
-        if text:
-            await ctx["sentence_queue"].put((text, voice_id, language))
+        await _queue_sentence(msg, ws, ctx["sentence_queue"])
 
     elif msg_type == "flush":
         ctx["sentence_queue"].put_overbound(None)  # sentinel: never blocks the receive loop

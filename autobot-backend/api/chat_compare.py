@@ -157,9 +157,11 @@ async def _fan_out_stream(
     sentinel_count = 0
 
     async def _drain(gen: AsyncIterator[str]) -> None:
-        async for item in gen:
-            await queue.put(item)
-        queue.put_overbound(None)  # done sentinel: must reach the reader even when the queue is full
+        try:
+            async for item in gen:
+                await queue.put(item)
+        finally:
+            queue.put_overbound(None)  # done sentinel: always sent, even if the generator raised or the queue is full
 
     # Launch all model streams concurrently
     tasks = [asyncio.create_task(_drain(_stream_single_model(spec, messages, user_id))) for spec in model_specs]
