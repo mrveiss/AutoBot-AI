@@ -165,6 +165,7 @@ async function goBack(): Promise<void> {
     if (seq !== navSeq) return
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.backFailed'))
   } finally {
+    // Only guards non-UI callers: the history buttons are disabled while loading.
     if (seq === navSeq) loading.value = false
   }
 }
@@ -180,6 +181,7 @@ async function goForward(): Promise<void> {
     if (seq !== navSeq) return
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.forwardFailed'))
   } finally {
+    // Only guards non-UI callers: the history buttons are disabled while loading.
     if (seq === navSeq) loading.value = false
   }
 }
@@ -195,6 +197,7 @@ async function refresh(): Promise<void> {
     if (seq !== navSeq) return
     error.value = autobotApiErrorMessage(e, t('tools.admin.browserTool.refreshFailed'))
   } finally {
+    // Only guards non-UI callers: the history buttons are disabled while loading.
     if (seq === navSeq) loading.value = false
   }
 }

@@ -264,13 +264,18 @@ describe('BrowserTool drops replies that a newer action superseded (#22142)', ()
     expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,UkVG')
   })
 
-  it('drops the screenshot of an older navigate once a newer one started', async () => {
+  it('drops the screenshot of an older navigate once a newer one started, and keeps loading for the newer one', async () => {
     const wrapper = await startWith('https://example.test/')
     const firstShot = deferred<Record<string, unknown>>()
+    const secondNav = deferred<Record<string, unknown>>()
+    let navs = 0
     let shots = 0
     backendClient.post.mockReset()
     backendClient.post.mockImplementation((path: string) => {
-      if (path !== '/browser/mcp/screenshot') return Promise.resolve({})
+      if (path === '/browser/mcp/navigate') {
+        navs += 1
+        return navs === 1 ? Promise.resolve({}) : secondNav.promise
+      }
       shots += 1
       return shots === 1 ? firstShot.promise : Promise.resolve({ base64_image: 'TkVX' })
     })
@@ -283,8 +288,13 @@ describe('BrowserTool drops replies that a newer action superseded (#22142)', ()
     await flushPromises()
     firstShot.resolve({ base64_image: 'T0xE' })
     await flushPromises()
-    expect(go().attributes('disabled')).toBeUndefined()
+    // The older navigate must neither paint its screenshot nor end the newer one's loading state.
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(go().attributes('disabled')).toBeDefined()
+    secondNav.resolve({})
+    await flushPromises()
     expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+    expect(go().attributes('disabled')).toBeUndefined()
   })
 
   it('leaves loading false and the buttons enabled after a navigate supersedes a pending Back', async () => {
@@ -315,7 +325,7 @@ describe('BrowserTool drops replies that a newer action superseded (#22142)', ()
     expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
   })
 
-  it('drops a stale startBrowser reply once a newer start began', async () => {
+  it('a second Start click while the first is loading posts nothing', async () => {
     const wrapper = await mountWithStatus({ browser_vm: { status: 'unavailable' } })
     const first = deferred<Record<string, unknown>>()
     let navs = 0
@@ -323,19 +333,20 @@ describe('BrowserTool drops replies that a newer action superseded (#22142)', ()
     backendClient.post.mockImplementation((path: string) => {
       if (path === '/browser/mcp/navigate') {
         navs += 1
-        return navs === 1 ? first.promise : Promise.resolve({})
+        return first.promise
       }
       return Promise.resolve({ base64_image: 'TkVX' })
     })
     const start = () => wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.startBrowser)!
     await wrapper.get('input[type="text"]').setValue('https://a.test/')
     await start().trigger('click')
-    await wrapper.get('input[type="text"]').setValue('https://b.test/')
+    await flushPromises()
+    expect(start().attributes('disabled')).toBeDefined()
     await start().trigger('click')
     await flushPromises()
+    expect(navs).toBe(1)
     first.resolve({})
     await flushPromises()
     expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
-    expect(backendClient.post.mock.calls.filter((c) => c[0] === '/browser/mcp/screenshot')).toHaveLength(1)
   })
 })
