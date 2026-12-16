@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+import autobot_shared.git_probe as git_probe
 import services.task_workspace as task_workspace
 from api.analytics_precommit import get_file_content, get_staged_files
 from autobot_shared.isolated_git import isolated_git_env
@@ -378,3 +379,53 @@ def test_a_pre_existing_directory_after_an_add_timeout_is_kept_and_the_next_allo
         task_workspace.allocate("t29", "agent", repo_root=repo)
     assert (workspace / "keep.txt").read_text(encoding="utf-8") == "work"
     assert not (workspace / ".workspace-meta.json").exists()
+
+
+class _HungGit:
+    """A git whose ``communicate`` never completes; records that it was killed."""
+
+    returncode = None
+    pid = 0
+
+    async def communicate(self):
+        await asyncio.Event().wait()
+
+
+@pytest.fixture
+def hung_git(monkeypatch):
+    """Tiny probe timeout, a recorded kill/reap and a recorded warning; returns (killed, warnings)."""
+    killed, warnings = [], []
+
+    async def fake_kill(proc, **kwargs):
+        killed.append(proc)
+
+    async def fake_start(*argv, **kwargs):
+        return _HungGit()
+
+    monkeypatch.setattr(git_probe, "GIT_PROBE_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(git_probe, "kill_and_reap", fake_kill)
+    monkeypatch.setattr(git_probe.logger, "warning", lambda msg, *a: warnings.append(msg % a))
+    monkeypatch.setattr("skills.promoter.start_git", fake_start)
+    monkeypatch.setattr("utils.branch_metrics.start_git", fake_start)
+    return killed, warnings
+
+
+def test_a_hung_promoter_git_is_killed_logged_and_raised(hung_git):
+    killed, warnings = hung_git
+
+    with pytest.raises(RuntimeError, match="git commit timed out"):
+        asyncio.run(_run_git_must_succeed("-C", "/repo", "commit", "-m", "x"))
+
+    assert len(killed) == 1
+    assert any("git commit timed out" in w for w in warnings)
+
+
+def test_a_hung_branch_metrics_git_is_killed_logged_and_fails_softly(hung_git):
+    killed, warnings = hung_git
+    collector = BranchMetricsCollector(repo_path="/repo")
+
+    result = asyncio.run(collector._run_git_cmd("rev-list", "--count", "main..x"))
+
+    assert result == ("", 1)
+    assert len(killed) == 1
+    assert any("git rev-list timed out" in w for w in warnings)

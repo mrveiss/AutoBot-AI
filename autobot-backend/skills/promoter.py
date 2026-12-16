@@ -14,7 +14,7 @@ import os
 import re
 from typing import List
 
-from autobot_shared.git_probe import start_git
+from autobot_shared.git_probe import communicate_git, git_verb, start_git
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 
@@ -81,7 +81,12 @@ class SkillPromoter:
 
 async def _run_git_must_succeed(*argv: str) -> None:
     """Run ``git <argv>`` through the canonical strict-env start (#16218); RuntimeError on failure."""
-    await _finish_cmd(await start_git(*argv), "git", must_succeed=True)
+    proc = await start_git(*argv)
+    try:
+        _, stderr = await communicate_git(proc, git_verb(argv))
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError(f"Command git {git_verb(argv)} timed out") from exc
+    _check_exit(proc, "git", stderr, must_succeed=True)
 
 
 async def _run_cmd(cmd: List[str], must_succeed: bool = False) -> None:
@@ -100,6 +105,11 @@ async def _run_cmd(cmd: List[str], must_succeed: bool = False) -> None:
 async def _finish_cmd(proc: "asyncio.subprocess.Process", name: str, must_succeed: bool) -> None:
     """Wait for *proc*; log (or raise when *must_succeed*) its stderr on a non-zero exit."""
     _, stderr = await proc.communicate()
+    _check_exit(proc, name, stderr, must_succeed)
+
+
+def _check_exit(proc: "asyncio.subprocess.Process", name: str, stderr: bytes, must_succeed: bool) -> None:
+    """Log (or raise when *must_succeed*) *stderr* of a command that exited non-zero."""
     if proc.returncode != 0:
         msg = f"Command {name} failed: {stderr.decode('utf-8', errors='replace')}"
         if must_succeed:

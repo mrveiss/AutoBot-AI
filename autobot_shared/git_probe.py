@@ -35,7 +35,11 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from autobot_shared.env_utils import env_int
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import scrubbed_git_env, strict_git_env
+from autobot_shared.subprocess_reap import kill_and_reap
+
+logger = get_logger(__name__)
 
 #: Ceiling for a probe that would otherwise hang on a lock or a prompt. Env-var
 #: backed rather than literal, per the repository's TTL rule.
@@ -112,3 +116,31 @@ async def start_git(*argv: str, strict: bool = True, **kwargs: Any) -> asyncio.s
     }
     options.update(kwargs)
     return await asyncio.create_subprocess_exec("git", *argv, env=_env_for(strict), **options)
+
+
+def git_verb(argv: Sequence[str]) -> str:
+    """The subcommand in *argv*, skipping ``-C <path>`` / ``-c <k=v>`` so a log line names the verb, not a path."""
+    args = iter(argv)
+    for arg in args:
+        if arg in ("-C", "-c"):
+            next(args, None)
+        elif not arg.startswith("-"):
+            return arg
+    return "git"
+
+
+async def communicate_git(
+    proc: asyncio.subprocess.Process, verb: str, *, timeout: float | None = None
+) -> tuple[bytes, bytes]:
+    """``proc.communicate()`` bounded by *timeout* (default ``GIT_PROBE_TIMEOUT_SECONDS``) (#16218 AC3).
+
+    On a timeout the git is killed and reaped (it must not outlive its caller), a warning naming *verb*
+    is logged, and ``asyncio.TimeoutError`` is re-raised for the caller to map onto its own failure value.
+    """
+    limit = GIT_PROBE_TIMEOUT_SECONDS if timeout is None else timeout
+    try:
+        return await asyncio.wait_for(proc.communicate(), timeout=limit)
+    except asyncio.TimeoutError:
+        logger.warning("git %s timed out after %.1fs; killing it", verb, limit)
+        await kill_and_reap(proc, bounded=True)
+        raise

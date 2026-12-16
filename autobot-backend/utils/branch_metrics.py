@@ -9,11 +9,12 @@ Monitors branch health including divergence, file conflicts,
 age, and activity to enable early detection of problematic branches.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import List, Tuple
 
-from autobot_shared.git_probe import start_git
+from autobot_shared.git_probe import communicate_git, git_verb, start_git
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import now_utc, parse_utc_iso
@@ -64,8 +65,10 @@ class BranchMetricsCollector:
         """Run git command and return (output, returncode)."""
         try:
             proc = await start_git("-C", self.repo_path, *args)  # strict env scrub (#16218)
-            stdout, _ = await proc.communicate()
+            stdout, _ = await communicate_git(proc, git_verb(args))
             return stdout.decode(encoding="utf-8").strip(), proc.returncode
+        except asyncio.TimeoutError:
+            return "", 1  # communicate_git already killed the git and logged the verb
         except Exception as e:
             logger.error("Git command failed: %s", e)
             return "", 1
