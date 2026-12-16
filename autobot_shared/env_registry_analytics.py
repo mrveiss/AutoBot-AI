@@ -399,6 +399,26 @@ register_env_var(
     )
 )
 
+# A drain reserves a queued entry for this long before launching it; a reservation a dead worker left
+# is re-queued once it has lapsed and no live run claim names its source. Above the claim TTL on purpose.
+INDEX_RESERVATION_TTL_DEFAULT_S = 300
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_RESERVATION_TTL_S",
+        type=int,
+        default=INDEX_RESERVATION_TTL_DEFAULT_S,
+        description=(
+            "Seconds a queued codebase index entry stays reserved while a drain takes its run claim and "
+            "launches it. A reservation left by a worker that died in between is re-queued once this has "
+            "passed and no live run claim exists for its source; a source that runs is never launched twice "
+            "(#23264). Minimum 1. Read by api/codebase_analytics/index_queue_reservation.py."
+        ),
+        component="analytics",
+        range=(1, None),
+    )
+)
+
 # One short re-read when two workers race for the same source and the winner has not written its claim yet.
 INDEX_CONTENDED_RETRY_DEFAULT_S = 0.5
 
