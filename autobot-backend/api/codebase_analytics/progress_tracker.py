@@ -313,12 +313,13 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
         return 0
     kept = []
     async with tasks_lock:
-        for entry in unique_entries(raw, running_keys=[entry_key(e) for e in index_queue]):
+        local_keys = {entry_key(e) for e in index_queue}  # queued here since startup: recovery must not append twice
+        for entry in unique_entries(raw, running_keys=list(local_keys)):
             if await running_task_for(entry_key(entry)):
                 continue
             kept.append(entry)
             index_queue.append(entry)
-    kept_keys = {entry_key(e) for e in kept}
+    kept_keys = {entry_key(e) for e in kept} | local_keys  # a locally queued source keeps its durable copy too
     # One atomic filter per source, by position: a source recovery kept keeps its FIRST entry in Redis too (a
     # by-value LREM from the head would remove that one when the copies are byte-identical, #22435); a source
     # it dropped loses every entry. An entry of another source, queued since the snapshot, is untouched.

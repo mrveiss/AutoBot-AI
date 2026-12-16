@@ -166,6 +166,12 @@ _POPEN = "import subprocess\nsubprocess.Popen(['git', 'pull'])\n"
 _CHECK_OUTPUT = "import subprocess as sp\nsp.check_output(['git', 'ls-remote', 'o'])\n"
 _FROM_IMPORT = "from subprocess import run\nrun(['git', 'push'])\n"
 _ASYNC_EXEC = "import asyncio\nasyncio.create_subprocess_exec('git', 'fetch')\n"
+_ASYNC_SUBMODULE_IMPORT = (
+    "from asyncio.subprocess import create_subprocess_exec\ncreate_subprocess_exec('git', 'fetch')\n"
+)
+_ASYNC_SUBMODULE_OTHER = (
+    "from asyncio.subprocess import PIPE\nfrom asyncio.subprocess import Process\nPIPE('git', 'fetch')\n"
+)
 _ARGS_KEYWORD = "import subprocess\nsubprocess.run(args=['git', 'status'])\n"
 _RUN_GIT = "from autobot_shared.git_probe import run_git\nrun_git(['fetch'])\n"
 _NOT_GIT = "import subprocess\nsubprocess.run(['terraform', 'init'])\n"
@@ -184,6 +190,7 @@ def test_detector_flags_each_spawn_shape() -> None:
         _CHECK_OUTPUT,
         _FROM_IMPORT,
         _ASYNC_EXEC,
+        _ASYNC_SUBMODULE_IMPORT,
         _ARGS_KEYWORD,
         _CONCAT_GIT,
         _CONCAT_GIT_TUPLE_CHAIN,
@@ -192,7 +199,16 @@ def test_detector_flags_each_spawn_shape() -> None:
 
 
 def test_detector_leaves_alone_what_is_not_a_hand_rolled_spawn() -> None:
-    for source in (_RUN_GIT, _NOT_GIT, _MENTION, _FOREIGN_RUN, _CONCAT_NOT_GIT, _CONCAT_TAIL_ONLY, "def (:\n"):
+    for source in (
+        _RUN_GIT,
+        _NOT_GIT,
+        _ASYNC_SUBMODULE_OTHER,
+        _MENTION,
+        _FOREIGN_RUN,
+        _CONCAT_NOT_GIT,
+        _CONCAT_TAIL_ONLY,
+        "def (:\n",
+    ):
         assert count_git_spawns(source) == 0, source
 
 

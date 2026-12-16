@@ -335,7 +335,7 @@ def test_a_waiter_on_a_removed_guard_file_locks_the_new_one(repo):
     os.close(first)
     second, held = task_workspace._lock_file(lock, True)
     try:
-        assert held and task_workspace._is_same_file(second, lock)
+        assert held and os.fstat(second).st_ino == lock.stat().st_ino
     finally:
         os.close(second)
 

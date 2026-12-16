@@ -92,6 +92,7 @@ async def test_an_entry_another_worker_already_consumed_is_not_launched_from_a_s
     assert not started.launched and not indexing._index_queue
     indexing._index_queue.append({**ATLAS, "local_only": True})  # control: Redis never held this one
     await indexing._start_next_queued_job()
+    await wait_until(lambda: len(started.launched) == 1)  # the drain schedules the job; it launches when the task runs
     assert [s for _, s in started.launched] == ["atlas"]
 
 
@@ -99,6 +100,7 @@ async def test_an_entry_another_worker_already_consumed_is_not_launched_from_a_s
 async def test_an_entry_this_worker_wins_from_redis_is_launched_and_one_it_loses_is_not(started):
     await _queue_both(started.redis, [ATLAS])
     await indexing._start_next_queued_job()
+    await wait_until(lambda: len(started.launched) == 1)
     assert [s for _, s in started.launched] == ["atlas"] and not indexing._index_queue
 
 
@@ -108,6 +110,15 @@ async def test_recovery_keeps_the_first_of_byte_identical_entries_in_redis_and_i
     await progress_tracker.recover_index_queue_into(asyncio.Lock(), indexing._index_queue)
     assert [e["source_id"] for e in indexing._index_queue] == ["atlas", "borealis"]
     assert _shared(started.redis) == ["source:atlas", "source:borealis"]  # not [borealis, atlas]: the first stays
+
+
+@pytest.mark.asyncio
+async def test_recovery_keeps_the_durable_copy_of_a_source_already_queued_in_memory(started):
+    indexing._index_queue.append(dict(BOREALIS))  # queued here after startup, before recovery ran
+    _seed_queue(started.redis, [BOREALIS, ATLAS])
+    await progress_tracker.recover_index_queue_into(asyncio.Lock(), indexing._index_queue)
+    assert [e["source_id"] for e in indexing._index_queue] == ["borealis", "atlas"]  # borealis is not appended twice
+    assert _shared(started.redis) == ["source:borealis", "source:atlas"]  # and its Redis entry survives
 
 
 @pytest.mark.asyncio

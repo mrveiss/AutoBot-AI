@@ -42,6 +42,8 @@ from tools.lint._subprocess_ast import (
 CANONICAL_HOME = "autobot_shared/git_probe.py"
 
 _STDLIB_MODULES = frozenset({"subprocess", "asyncio"})
+#: Modules a spawn function can be imported from: ``asyncio.subprocess`` re-exports the asyncio starters.
+_STARTER_SOURCES = _STDLIB_MODULES | {"asyncio.subprocess"}
 _STARTERS = _SUBPROCESS_CALLS | _ASYNC_SUBPROCESS_CALLS
 
 
@@ -51,7 +53,7 @@ def _bindings(tree: ast.Module) -> tuple[set[str], set[str]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             modules.update(a.asname for a in node.names if a.name in _STDLIB_MODULES and a.asname)
-        elif isinstance(node, ast.ImportFrom) and node.module in _STDLIB_MODULES:
+        elif isinstance(node, ast.ImportFrom) and node.module in _STARTER_SOURCES:
             functions.update(a.asname or a.name for a in node.names if a.name in _STARTERS)
     return modules, functions
 

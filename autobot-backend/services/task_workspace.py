@@ -21,7 +21,7 @@ import fcntl
 import json
 import os
 import subprocess
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -263,7 +263,9 @@ def _remove_alloc_lock(workspace_base: Path, task_id: str) -> None:
         except OSError:
             logger.debug("Allocation guard %s is held: left in place", lock)
             return
-        lock.unlink(missing_ok=True)
+        with suppress(FileNotFoundError):
+            if os.stat(str(lock)).st_ino == os.fstat(fd).st_ino:  # else a replacement guard: an allocation's, kept
+                lock.unlink(missing_ok=True)
     finally:
         os.close(fd)
 
