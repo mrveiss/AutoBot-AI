@@ -23,7 +23,6 @@ from datetime import datetime, timezone
 
 import aiohttp
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import fire_and_forget
@@ -64,6 +63,9 @@ async def _insert_absent(db: AsyncSession, copy_id: str, provider_name: str, act
     that save's other settings. ``ON CONFLICT DO NOTHING`` waits for a concurrent uncommitted insert and then skips;
     it neither commits nor touches the existing row.
     """
+    # Local on purpose: the unit tests load this module by path under a ``sqlalchemy`` stub that is not a package.
+    from sqlalchemy.dialects.postgresql import insert
+
     row = {"copy_id": copy_id, "provider_name": provider_name, "actor": actor, "attempts": 0}
     await db.execute(insert(PendingBackendCopyDelete).values(**row).on_conflict_do_nothing(index_elements=["copy_id"]))
 

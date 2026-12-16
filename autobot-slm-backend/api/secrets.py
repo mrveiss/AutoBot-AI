@@ -116,7 +116,12 @@ async def _legacy_row(db: AsyncSession, key: str) -> SystemSecret | None:
 
 async def _entry_for(db: AsyncSession, key: str) -> _Entry | None:
     """The key's metadata: the SLM vault's entry, else a not-yet-migrated legacy row."""
-    vault_row = await slm_vault.get_entry(db, key)
+    try:
+        vault_row = await slm_vault.get_entry(db, key)
+    except (
+        slm_vault.SlmVaultError
+    ) as exc:  # a reserved name (422) or an unreachable vault (503), never an unhandled 500
+        raise slm_vault.refusal_http(exc) from exc
     if vault_row is not None:
         return _entry_of(vault_row, key)
     legacy = await _legacy_row(db, key)

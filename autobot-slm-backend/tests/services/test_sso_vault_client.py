@@ -46,10 +46,8 @@ if "aiohttp" not in sys.modules:
     sys.modules["aiohttp.ClientTimeout"] = MagicMock()
     sys.modules["aiohttp.ClientSession"] = MagicMock()
 
-# Pre-stub autobot_shared.http_client with the real sign_request signature.
-# get_http_client is a placeholder here (#13134: vault_client._request() now
-# routes through it) — individual tests replace it via
-# patch.object(_vault_client_mod, "get_http_client", ...) for real behavior.
+# Pre-stub autobot_shared.http_client with the real sign_request signature; get_http_client is a placeholder
+# (#13134) that individual tests replace via patch.object(_vault_client_mod, "get_http_client", ...).
 _hs_mod = types.ModuleType("autobot_shared.http_client")
 
 
@@ -71,8 +69,7 @@ if "autobot_shared" not in sys.modules:
 _sso_model_stub = MagicMock()
 sys.modules.setdefault("user_management.models.sso", _sso_model_stub)
 
-# Pre-stub user_management.services.vault_client (lazy-imported in rotation)
-# We set real AsyncMock placeholders; individual tests replace them via patch.object.
+# Pre-stub user_management.services.vault_client (lazy-imported in rotation); tests replace its AsyncMocks.
 _uvc_stub = types.ModuleType("user_management.services.vault_client")
 _uvc_stub.vault_rewrap_kek = AsyncMock()  # type: ignore[attr-defined]
 _uvc_stub.vault_rotate = AsyncMock()  # type: ignore[attr-defined]
@@ -482,15 +479,18 @@ class TestRotateValue:
         assert slm.module._open(staged_row) == "new-super-secret"  # staged names are not addressable by get_secret
 
     @pytest.mark.asyncio
-    async def test_a_locked_provider_load_refreshes_a_stale_cached_row_so_the_stamp_compare_sees_the_db(self):
+    async def test_a_locked_provider_load_refreshes_a_stale_cached_row(self, monkeypatch):
         """``expire_on_commit=False`` keeps a cached ``config``: FOR UPDATE alone would not refresh it (#23223)."""
-        pid = uuid.uuid4()
-        session = _make_session_with_provider(_mock_provider(pid, {"client_secret_rotation_staged_at": "t1"}))
+        query = MagicMock()
+        query.where.return_value = query.with_for_update.return_value = query.execution_options.return_value = query
+        monkeypatch.setattr(_sso_rotation_mod, "select", lambda *_: query)  # the stub's select is an inert mock chain
+        session, pid = _make_session_with_provider(_mock_provider(uuid.uuid4(), {})), uuid.uuid4()
         await _sso_rotation_mod._load_provider(session, pid, lock=True)
-        locked = session.execute.await_args.args[0]
-        assert locked._for_update_arg is not None and locked.get_execution_options()["populate_existing"] is True
+        query.with_for_update.assert_called_once_with()
+        query.execution_options.assert_called_once_with(populate_existing=True)
+        query.reset_mock()
         await _sso_rotation_mod._load_provider(session, pid)
-        assert session.execute.await_args.args[0]._for_update_arg is None
+        assert not (query.with_for_update.called or query.execution_options.called)
 
     @pytest.mark.asyncio
     async def test_a_failed_provider_save_leaves_current_unchanged_and_nothing_rotated(self, monkeypatch):

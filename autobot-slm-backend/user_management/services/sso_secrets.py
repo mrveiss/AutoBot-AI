@@ -124,6 +124,8 @@ class SSOSecretsManager:
         """Seal one field in the SLM vault (in *vault_db*) and swap its plaintext in *sanitized* for the vault name."""
         name = _vault_name(provider_id, field)
         try:
+            # A save is the newest write: a value staged by an earlier rotation must not be promoted over it later.
+            await slm_vault.delete_pending(vault_db, name, actor=actor or slm_vault.SERVICE_ACTOR)
             await slm_vault.set_secret(
                 vault_db,  # the vault's transaction: the request's own session is the users database
                 name,

@@ -11,22 +11,14 @@ envelope over in-memory rows, ``tests/test_slm_vault_double.py``) and checked by
 
 Tests SSOSecretsManager for:
 - Creating and encrypting SSO provider secrets
-- Updating encrypted secrets
-- Deleting provider secrets
+- Updating and deleting provider secrets
 - Migrating plaintext to encrypted storage
 - Handling decryption failures gracefully
 
-The slm-backend root conftest stubs ``sqlalchemy`` / ``models.database`` /
-``services.encryption`` as MagicMocks for api/* tests, so bare imports here
-would run against inert mock chains (``create_async_engine`` returning a
-MagicMock that cannot be awaited — the exact never-run failure #11798 fixed).
-Following the established real-load pattern (tests/services/code_version_test.py,
-#11737/#11794), this module swaps in the REAL sqlalchemy + product modules at
-import time, binds what it needs, then restores the stubs so sibling test
-files are unaffected.  The swap is re-activated for each test via the
-``async_session`` fixture (``_real_modules_swapped()``) because
-SSOSecretsManager resolves ``models.database`` / ``services.encryption`` /
-``user_management.services.vault_client`` through sys.modules at call time.
+The slm-backend root conftest stubs ``sqlalchemy`` / ``models.database`` / ``services.encryption`` as MagicMocks
+(#11798), so this module swaps in the REAL ones at import time (the pattern of tests/services/code_version_test.py),
+then restores the stubs. The swap is re-activated per test by ``async_session`` (``_real_modules_swapped()``),
+because SSOSecretsManager resolves those modules through sys.modules at call time.
 """
 
 import contextlib
@@ -596,3 +588,13 @@ async def test_a_failed_listing_refuses_a_delete(async_session, provider_id, slm
     with pytest.raises(_real_vc.VaultClientError):
         await manager.delete_secrets(provider_id)
     assert slm.names() == [f"sso:provider:{provider_id}:client_secret"] and slm.audit[0]["actor"] == "a-9"
+
+    @pytest.mark.asyncio
+    async def test_a_save_after_a_stage_voids_the_stage(self, provider_id, oauth_config, slm):
+        """A later credential save (value B) must not be replaced by an earlier rotation's staged value (#23223)."""
+        name = f"sso:provider:{provider_id}:client_secret"
+        await slm.module.set_pending(None, name, "staged-A", secret_type="sso-credential")  # pragma: allowlist secret
+        await SSOSecretsManager(None).store_secrets(provider_id, oauth_config, actor="admin-1")
+        with pytest.raises(slm.module.SlmVaultStagedSuperseded):
+            await slm.module.promote_pending(None, name, staged=slm.module.staged_token("staged-A"))
+        assert await slm.module.get_secret(None, name) == oauth_config["client_secret"]

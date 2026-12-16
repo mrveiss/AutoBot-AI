@@ -15,7 +15,7 @@ import asyncio
 import importlib.util
 import sys
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -298,10 +298,23 @@ def test_a_finishing_pass_leaves_a_replacement_task_in_place(env, monkeypatch):
     assert env.mod._save_pass is sentinel
 
 
-def test_the_recording_insert_is_one_conflict_safe_statement_that_never_commits(env):
-    """Two saves recording one copy must not both insert: the statement skips on a conflict instead of raising."""
-    from sqlalchemy.dialects import postgresql
+@contextmanager
+def _real_sqlalchemy():
+    """The REAL ``sqlalchemy`` while the block runs (the SLM conftest stubs it); the stubs are put back after."""
+    owned = lambda n: n == "sqlalchemy" or n.startswith("sqlalchemy.")  # noqa: E731
+    saved = {n: m for n, m in sys.modules.items() if owned(n)}
+    for name in saved:
+        del sys.modules[name]
+    try:
+        yield
+    finally:
+        for name in [n for n in sys.modules if owned(n)]:
+            del sys.modules[name]
+        sys.modules.update(saved)
 
+
+def test_the_recording_insert_is_one_conflict_safe_statement_that_never_commits(env, monkeypatch):
+    """Two saves recording one copy must not both insert: the statement skips on a conflict instead of raising."""
     statements = []
 
     class _Capture:
@@ -310,7 +323,22 @@ def test_the_recording_insert_is_one_conflict_safe_statement_that_never_commits(
         async def execute(self, stmt):
             statements.append(stmt)
 
-    asyncio.run(env.real_insert(_Capture(), str(uuid.uuid4()), "gone", "admin"))
+    with _real_sqlalchemy():
+        from sqlalchemy import Column, Integer, String
+        from sqlalchemy.dialects import postgresql
+        from sqlalchemy.orm import declarative_base
+
+        class _Model(declarative_base()):  # a real mapped table with the model's unique ``copy_id``
+            __tablename__ = "slm_pending_backend_copy_deletes"
+            id = Column(Integer, primary_key=True)
+            copy_id = Column(String(36), unique=True, nullable=False)
+            provider_name = Column(String(255), nullable=False)
+            actor = Column(String(255))
+            attempts = Column(Integer)
+
+        monkeypatch.setattr(env.mod, "PendingBackendCopyDelete", _Model)
+        asyncio.run(env.real_insert(_Capture(), str(uuid.uuid4()), "gone", "admin"))
+        sql = str(statements[0].compile(dialect=postgresql.dialect()))
 
     assert len(statements) == 1 and _Capture.commits == 0
-    assert "ON CONFLICT (copy_id) DO NOTHING" in str(statements[0].compile(dialect=postgresql.dialect()))
+    assert "ON CONFLICT (copy_id) DO NOTHING" in sql

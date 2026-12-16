@@ -321,14 +321,14 @@ async def rotate_secret_kek(
 
 _NOT_ACTIVE_DETAIL = "the rotation was recorded but the new value is not yet active; retry the rotation"
 _ACTIVE_UNRECORDED_DETAIL = (
-    "the new value is active but its completion could not be recorded; the credential works, retry the rotation "
-    "to refresh the rotation status"
+    "the new value was promoted but its completion could not be recorded, and a newer rotation may have replaced it; "
+    "the credential works, retry the rotation to refresh the rotation status"
 )
 
 
 _SUPERSEDED_DETAIL = (
-    "the submitted value was promoted and is active, but a newer rotation request for this field superseded this "
-    "one's status stamp; its status stands, check the rotation status"
+    "the submitted value was promoted, but a newer rotation request for this field superseded this one's status "
+    "stamp and may have replaced the value; check the rotation status"
 )
 
 
