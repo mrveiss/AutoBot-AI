@@ -80,6 +80,7 @@ def test_no_sso_vault_write_goes_through_the_users_session(relative: str) -> Non
         ("slm_vault.promote_pending(db, 'n')", True),
         ("slm_vault.rotation().rewrap_secret(session, 'n', 'k')", True),  # the rotation writers, via the accessor
         ("slm_vault.rotation().rewrap_secret(None, 'n', 'k')", False),
+        ("other.rotation().rewrap_secret(session, 'n', 'k')", False),  # not the vault's accessor
         ("slm_vault.get_secret(session, 'n')", False),  # a read is not a write
         ("from services.slm_vault import set_pending", True),  # a bare call would escape the attribute matcher
         ("from services.slm_vault import get_secret", False),
