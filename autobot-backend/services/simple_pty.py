@@ -18,7 +18,7 @@ import time
 from autobot_shared.fd_poll import poll_readable, seconds_to_poll_timeout_ms
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import TimingConstants
-from services.pty_process_group import kill_group
+from services.pty_process_group import ShellGroup
 
 logger = get_logger(__name__)
 
@@ -123,7 +123,7 @@ class SimplePTY:
         self.start_cwd: str | None = None  # the directory the shell was started in (#23105)
         self.master_fd: int | None = None
         self.process: subprocess.Popen[bytes] | None = None
-        self._pgid: int | None = None  # the shell's group and session id, recorded at spawn (#23221)
+        self._group: ShellGroup | None = None  # the shell's group and session, recorded at spawn (#23221)
         self.output_queue: queue.Queue[tuple[str, str]] = queue.Queue()
         self.input_queue: queue.Queue[str | None] = queue.Queue()
         # #17074: a bounded copy of the output, addressed by absolute offset.
@@ -204,7 +204,7 @@ class SimplePTY:
                 preexec_fn=os.setsid,
             )
         )
-        self._pgid = self.process.pid  # preexec_fn=os.setsid: the shell leads a group and session numbered by its pid
+        self._group = ShellGroup.of_leader(self.process.pid, self.session_id)  # setsid: it leads both
         os.close(slave_fd)
         if self.master_fd is not None:
             os.set_blocking(self.master_fd, False)
@@ -475,18 +475,21 @@ class SimplePTY:
             logger.error("Error resizing PTY: %s", e)
             return False
 
-    def send_signal(self, sig: int) -> bool:
-        """Signal the shell's whole process group and session (never the backend's own); False if none is left."""
-        return kill_group(self._pgid, sig, self.session_id)
+    def send_signal(self, sig: int, whole_session: bool = False) -> bool:
+        """Signal the shell's process group (a user's signal), and with *whole_session* its session too (a fence)."""
+        return bool(self._group and self._group.send(sig, whole_session))
 
     def is_alive(self) -> bool:
-        """Check if PTY is alive"""
-        return bool(self.running and self.process and self.process.poll() is None and self.master_fd is not None)
+        """Check if PTY is alive; a shell that ended with nothing of its group left forgets the group."""
+        alive = bool(self.running and self.process and self.process.poll() is None and self.master_fd is not None)
+        if not alive and self._group and self.process and self.process.poll() is not None and self._group.is_empty():
+            self._group = None
+        return alive
 
     def cleanup(self) -> None:
         """Clean up PTY"""
         self.running = False
-        pgid, self._pgid = self._pgid, None  # stragglers die after the grace period, leader or not
+        group, self._group = self._group, None  # stragglers die after the grace period, leader or not
         # Signal writer thread to stop
         try:
             self.input_queue.put(None)
@@ -518,7 +521,8 @@ class SimplePTY:
                     self.process.wait()
             except Exception as e:
                 logger.debug("Failed to terminate process: %s", e)
-            kill_group(pgid, signal.SIGKILL, self.session_id)  # whatever the leader left running, exited or not
+            if group:  # whatever the leader left running, exited or not, in one pass
+                group.send(signal.SIGKILL, whole_session=True)
             self.process = None
 
         # #17355: this does NOT wait, and the comments here used to say it did.

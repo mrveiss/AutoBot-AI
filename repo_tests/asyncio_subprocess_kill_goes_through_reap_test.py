@@ -212,11 +212,11 @@ _ALLOWED_ROWS = (
         "SIGWINCH window-size notice, not a stop",
     ),
     ("autobot-backend/services/pty_process_group.py", "_killpg", "os.killpg(pgid, sig)", 1, _PTY),
-    ("autobot-backend/services/pty_process_group.py", "_kill_session_members", "os.kill(pid, sig)", 1, _PTY),
+    ("autobot-backend/services/pty_process_group.py", "_kill_pid", "os.kill(pid, sig)", 1, _PTY),
     (
         "autobot-backend/services/agent_terminal/workspace_fence.py",
         "_signal_group",
-        "if not pty.send_signal(signal.SIGKILL) and pty.is_alive():",
+        "if not pty.send_signal(signal.SIGKILL, whole_session=True) and pty.is_alive():",
         1,
         _PTY,
     ),

@@ -28,6 +28,7 @@ from services.agent_terminal.session_workspace import WorkspaceUnavailable, gran
 from services.agent_terminal.workspace_fence import CHAT_NOT_YOURS, FENCED_REFUSAL, stop_holder_commands, tracked_run
 from services.command_approval_manager import AgentRole
 from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats
+from testkit.fake_proc import fake_proc
 
 EXCEPTION_DETAIL = "generation 1 vs 2 at /srv/internal/path"
 
@@ -458,12 +459,12 @@ async def test_a_failed_group_signal_is_logged_by_session_and_the_shell_is_still
 
 
 def _spawned(monkeypatch, pid=4242):
-    """A ``SimplePTY`` whose bash spawn is a mock: nothing real is started, and no real process is looked up."""
+    """A ``SimplePTY`` whose bash spawn is a mock over a fake process table: nothing real is started or looked up."""
     popen = MagicMock()
     popen.return_value.pid = pid
+    fake_proc(monkeypatch, {pid: (pid, pid, 1000)})
     monkeypatch.setattr(simple_pty.subprocess, "Popen", popen)
     monkeypatch.setattr(simple_pty.os, "close", MagicMock())
-    monkeypatch.setattr(pty_process_group, "_session_members", lambda sid: [])
     shell = simple_pty.SimplePTY("s")
     shell._spawn_bash_process(5, {}, "/ws")
     return shell, popen
@@ -504,7 +505,7 @@ async def test_a_fenced_holders_whole_process_group_is_signalled_before_its_shel
     manager = MagicMock()
     manager.get_session.return_value = pty
     order = []
-    pty.send_signal.side_effect = lambda sig: order.append(("signal", sig))
+    pty.send_signal.side_effect = lambda sig, whole_session=False: order.append(("signal", sig))
     manager.close_session.side_effect = lambda sid: order.append(("close", sid))
     workspace_fence.bind_shell("agent:s-1", "conv-1", manager)
 

@@ -81,7 +81,7 @@ def tracked_run(holder: str) -> Iterator[None]:
 
 def _signal_group(pty: Any, pty_session_id: str) -> None:
     """SIGKILL *pty*'s process group and session; recorded at spawn: reached after the leader exits."""
-    if not pty.send_signal(signal.SIGKILL) and pty.is_alive():
+    if not pty.send_signal(signal.SIGKILL, whole_session=True) and pty.is_alive():
         logger.warning("Could not signal the process group of shell %s; closing it anyway", pty_session_id)
 
 

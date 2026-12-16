@@ -2,19 +2,59 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The processes of a PTY shell: its group, recorded at spawn, and its session, signalled on demand (#23221).
+"""The processes of a PTY shell: its group and session, recorded at spawn and verified before every signal (#23221).
 
-A PTY shell is spawned with ``preexec_fn=os.setsid``, so it leads a session and a group, both numbered by its pid. That
-number is recorded when the shell starts: the group outlives the shell while a member runs, so it can still be
-signalled after the leader has exited, and it is never recovered from a pid that may since have been reused.
+A PTY shell is spawned with ``preexec_fn=os.setsid``, so it leads a session and a group, both numbered by its pid. The
+number and the leader's start time are recorded when the shell starts: the group outlives the shell while a member
+runs, so it can still be signalled after the leader exited. A pid number can be handed out again once no process of the
+group is left, so a signal goes only to processes that are verifiably the shell's: in the group (or, for a fence, the
+session) and started no earlier than the shell, and the process numbered like the leader only if it IS the leader.
 """
 
 import os
+import signal
 from typing import Optional
 
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
+
+_STARTTIME = 19  # field 22 of /proc/<pid>/stat, counted from the field after the command name (the state is 0)
+
+
+def _list_pids() -> list[str]:
+    try:
+        return os.listdir("/proc")
+    except OSError:
+        return []
+
+
+def _stat(pid: str) -> Optional[list[str]]:
+    """The fields of ``/proc/<pid>/stat`` after the command name (state, ppid, pgrp, session, ...), or None."""
+    if not pid.isdigit():
+        return None
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as stat:
+            fields = stat.read().rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return None
+    return fields if len(fields) > _STARTTIME else None
+
+
+def _start_time(pid: object) -> Optional[int]:
+    fields = _stat(str(pid))
+    return int(fields[_STARTTIME]) if fields else None
+
+
+def _kill_pid(pid: int, sig: int, session_id: str) -> bool:
+    try:
+        os.kill(pid, sig)
+        return True
+    except ProcessLookupError:  # exited since it was listed
+        return False
+    except Exception as e:
+        logger.error("Error signalling process %s of PTY %s: %s", pid, session_id, e)
+        return False
 
 
 def _killpg(pgid: int, sig: int, session_id: str) -> bool:
@@ -28,49 +68,49 @@ def _killpg(pgid: int, sig: int, session_id: str) -> bool:
     return False
 
 
-def _session_members(sid: int) -> list[int]:
-    """The pids of session *sid* (Linux ``/proc``): with job control (``set -m``) each job leads a group of its own."""
-    members = []
-    try:
-        names = os.listdir("/proc")
-    except OSError:
-        return members
-    for name in names:
-        try:
-            with open(f"/proc/{name}/stat", encoding="utf-8") as stat:
-                fields = stat.read().rsplit(")", 1)[1].split()  # state, ppid, pgrp, session
-        except (OSError, IndexError):
-            continue
-        if name.isdigit() and int(fields[3]) == sid:
-            members.append(int(name))
-    return members
+class ShellGroup:
+    """The group and session of one PTY shell, as recorded at its spawn."""
 
+    def __init__(self, pgid: object, since: Optional[int], session_id: str) -> None:
+        self.pgid, self.since, self.session_id = pgid, since, session_id
+        self.swept = False  # a whole-session SIGKILL already went out: closing scans once
 
-def _kill_session_members(sid: int, sig: int, session_id: str) -> bool:
-    killed = False
-    for pid in _session_members(sid):
-        try:
-            os.kill(pid, sig)
-            killed = True
-        except ProcessLookupError:  # exited since it was listed
-            continue
-        except Exception as e:
-            logger.error("Error signalling process %s of PTY %s: %s", pid, session_id, e)
-    return killed
+    @classmethod
+    def of_leader(cls, pid: object, session_id: str) -> "ShellGroup":
+        """The group of the shell *pid* just spawned with ``setsid`` (its pid numbers both group and session)."""
+        return cls(pid, _start_time(pid), session_id)
 
+    def members(self, whole_session: bool = False) -> list[tuple[int, int]]:
+        """``(pid, pgrp)`` of the verified processes: in the group (or session), not older than the shell."""
+        found = []
+        for name in _list_pids() if self.since is not None else ():
+            fields = _stat(name)
+            if fields is None or not (int(fields[2]) == self.pgid or (whole_session and int(fields[3]) == self.pgid)):
+                continue
+            started = int(fields[_STARTTIME])
+            if started >= self.since and (int(name) != self.pgid or started == self.since):
+                found.append((int(name), int(fields[2])))
+        return found
 
-def kill_group(pgid: Optional[int], sig: int, session_id: str) -> bool:
-    """Signal the group *pgid* and every process of the session it leads; False if nothing was there to signal.
+    def is_empty(self) -> bool:
+        """No verified process is left: the recorded group is no longer to be signalled."""
+        return not self.members(whole_session=True)
 
-    *pgid* is the number recorded while the leader was unreaped. The kernel does not reuse a pid while any process of
-    its group or session lives, so it names the same processes until the last of them exits; after that the group is
-    gone (ESRCH, not an error here). Only a pid counter wrapping around since then could name another group: a residual,
-    accepted risk. Never the backend's own group.
-    """
-    if pgid is None:
-        return False
-    if pgid == os.getpgrp():
-        logger.error("Refusing to signal PTY %s: its group is the backend's own", session_id)
-        return False
-    signalled = _killpg(pgid, sig, session_id)
-    return _kill_session_members(pgid, sig, session_id) or signalled
+    def send(self, sig: int, whole_session: bool = False) -> bool:
+        """Signal the shell's group, and with *whole_session* every verified process of its session (jobs of
+        ``set -m`` lead groups of their own). False if no verified process is there, or this one is the backend's own.
+        """
+        if self.swept:
+            return False
+        if self.pgid in (os.getpgrp(), os.getsid(0), os.getpid()):
+            logger.error("Refusing to signal PTY %s: its group is the backend's own", self.session_id)
+            return False
+        members = self.members(whole_session)
+        if not members:
+            return False
+        sent = _killpg(self.pgid, sig, self.session_id)
+        for pid, pgrp in members:
+            if pgrp != self.pgid:  # a job of its own group
+                sent = _kill_pid(pid, sig, self.session_id) or sent
+        self.swept = whole_session and sig == signal.SIGKILL
+        return sent
