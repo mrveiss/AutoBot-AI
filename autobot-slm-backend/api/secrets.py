@@ -274,7 +274,7 @@ async def abort_vault_rotation(
 
     409 lists the entries already sealed under the new key: the rotation must then be finished, not aborted.
     """
-    await _rotation_step(slm_vault.abort_rotation, body, db, user)
+    await _rotation_step(slm_vault.rotation().abort_rotation, body, db, user)
     return {"aborted": True}
 
 
@@ -285,7 +285,7 @@ async def finish_vault_rotation(
     user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
 ) -> dict[str, bool]:
     """End a completed root-key rotation once every worker runs the new key: removes the write block (audited)."""
-    await _rotation_step(slm_vault.finish_rotation, body, db, user)
+    await _rotation_step(slm_vault.rotation().finish_rotation, body, db, user)
     return {"finished": True}
 
 

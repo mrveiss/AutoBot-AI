@@ -232,7 +232,9 @@ async def rotate_kek(
 
     name = sso_vault_name(provider_id, field)
     try:
-        if await slm_vault.rewrap_secret(None, name, new_root_key_b64, actor=actor_id or slm_vault.SERVICE_ACTOR):
+        if await slm_vault.rotation().rewrap_secret(
+            None, name, new_root_key_b64, actor=actor_id or slm_vault.SERVICE_ACTOR
+        ):
             located = await _slm_located(name)
             return await _finish_rewrap(session, provider_id, field, actor_id, located)
         # Not in the SLM vault: an entry saved by an earlier version, held under an id in the main backend.

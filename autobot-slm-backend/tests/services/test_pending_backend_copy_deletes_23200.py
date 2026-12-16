@@ -23,26 +23,14 @@ from unittest.mock import AsyncMock
 import pytest
 from test_slm_vault_double import import_seams  # noqa: E402
 
+from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
+
 _BACKEND = Path(__file__).parent.parent.parent
 _UVC_KEY = "user_management.services.vault_client"
 
 
 class _Row(SimpleNamespace):
     pass
-
-
-class _Db:
-    """Counts commits; ``added`` is what ``record_pending`` put in the session."""
-
-    def __init__(self):
-        self.added: list[_Row] = []
-        self.commits = 0
-
-    def add(self, row: _Row) -> None:
-        self.added.append(row)
-
-    async def commit(self) -> None:
-        self.commits += 1
 
 
 @pytest.fixture()
@@ -59,7 +47,7 @@ def env(monkeypatch):
     with import_seams():
         spec.loader.exec_module(mod)
     table: list[_Row] = []
-    db = _Db()
+    db = FakeAsyncSession()  # ``added`` is what ``record_pending`` put in the session; ``commits`` counts commits
 
     async def _insert_absent(_db, copy_id, provider_name, actor):  # the real one is ON CONFLICT DO NOTHING
         if all(r.copy_id != copy_id for r in [*table, *db.added]):
@@ -315,13 +303,7 @@ def _real_sqlalchemy():
 
 def test_the_recording_insert_is_one_conflict_safe_statement_that_never_commits(env, monkeypatch):
     """Two saves recording one copy must not both insert: the statement skips on a conflict instead of raising."""
-    statements = []
-
-    class _Capture:
-        commits = 0
-
-        async def execute(self, stmt):
-            statements.append(stmt)
+    session = FakeAsyncSession()
 
     with _real_sqlalchemy():
         from sqlalchemy import Column, Integer, String
@@ -337,8 +319,8 @@ def test_the_recording_insert_is_one_conflict_safe_statement_that_never_commits(
             attempts = Column(Integer)
 
         monkeypatch.setattr(env.mod, "PendingBackendCopyDelete", _Model)
-        asyncio.run(env.real_insert(_Capture(), str(uuid.uuid4()), "gone", "admin"))
-        sql = str(statements[0].compile(dialect=postgresql.dialect()))
+        asyncio.run(env.real_insert(session, str(uuid.uuid4()), "gone", "admin"))
+        sql = str(session.statements[0].compile(dialect=postgresql.dialect()))
 
-    assert len(statements) == 1 and _Capture.commits == 0
+    assert len(session.statements) == 1 and session.commits == 0
     assert "ON CONFLICT (copy_id) DO NOTHING" in sql

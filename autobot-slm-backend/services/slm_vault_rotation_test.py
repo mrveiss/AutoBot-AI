@@ -39,7 +39,7 @@ def _rotating(vault):
     """A vault holding KEY whose rewrap pass has run; returns the new root key (not yet loaded)."""
     _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
     new_root = _new_root()
-    assert _run(vault.module.rewrap_secret(None, KEY, new_root, actor="admin-2")) is True
+    assert _run(vault.rotation.rewrap_secret(None, KEY, new_root, actor="admin-2")) is True
     return new_root
 
 
@@ -88,20 +88,20 @@ def test_a_rewrap_to_another_key_is_refused_while_a_rotation_is_marked_and_a_ret
     marker = dict(vault.rows[vault.module.ROTATION_MARKER].sealed_value)
 
     with pytest.raises(vault.module.SlmVaultBadRotationKey):
-        _run(vault.module.rewrap_secret(None, KEY, _new_root(), actor="admin-2"))
+        _run(vault.rotation.rewrap_secret(None, KEY, _new_root(), actor="admin-2"))
 
     assert vault.rows[vault.module.ROTATION_MARKER].sealed_value == marker  # the first rotation is unchanged
-    assert _run(vault.module.rewrap_secret(None, KEY, first_root, actor="admin-2")) is True  # same target: a retry
+    assert _run(vault.rotation.rewrap_secret(None, KEY, first_root, actor="admin-2")) is True  # same target: a retry
 
 
 def test_finish_removes_the_marker_audits_it_and_needs_the_marked_key(vault):
     new_root = _rotating(vault)
     os.environ[ROOT_KEY_ENV] = new_root  # this process has cut over (the fixture's monkeypatch restores it)
     with pytest.raises(vault.module.SlmVaultBadRotationKey):
-        _run(vault.module.finish_rotation(None, _new_root(), actor="admin-3"))
+        _run(vault.rotation.finish_rotation(None, _new_root(), actor="admin-3"))
     assert vault.module.ROTATION_MARKER in vault.rows
-    assert _run(vault.module.finish_rotation(None, new_root, actor="admin-3")) is True
-    assert _run(vault.module.finish_rotation(None, new_root, actor="admin-3")) is False
+    assert _run(vault.rotation.finish_rotation(None, new_root, actor="admin-3")) is True
+    assert _run(vault.rotation.finish_rotation(None, new_root, actor="admin-3")) is False
     assert vault.audit[-1]["operation"] == "rotation-finish" and new_root not in repr(vault.audit)
     assert vault.module.ROTATION_MARKER not in vault.rows
 
@@ -123,7 +123,7 @@ async def _mark(vault, new_root):
 def test_abort_is_refused_while_an_entry_is_sealed_under_the_new_key_and_lists_it(vault):
     new_root = _rotating(vault)
     with pytest.raises(vault.module.SlmVaultRotationNotAbortable) as refused:
-        _run(vault.module.abort_rotation(None, new_root, actor="admin-3"))
+        _run(vault.rotation.abort_rotation(None, new_root, actor="admin-3"))
     assert refused.value.names == [KEY] and KEY in str(refused.value)
     assert vault.module.ROTATION_MARKER in vault.rows  # the block stays
 
@@ -132,8 +132,8 @@ def test_abort_lifts_a_rotation_marked_before_any_entry_moved_and_audits_it(vaul
     _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
     new_root = _new_root()
     _run(_mark(vault, new_root))
-    assert _run(vault.module.abort_rotation(None, new_root, actor="admin-3")) is True
-    assert _run(vault.module.abort_rotation(None, new_root, actor="admin-3")) is False
+    assert _run(vault.rotation.abort_rotation(None, new_root, actor="admin-3")) is True
+    assert _run(vault.rotation.abort_rotation(None, new_root, actor="admin-3")) is False
     _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"))
     assert [e["operation"] for e in vault.audit][-2:] == ["rotation-abort", "rotate"]
 
@@ -145,17 +145,17 @@ def test_abort_stays_refused_after_a_rewrapped_entry_was_deleted(vault, monkeypa
     monkeypatch.setenv(ROOT_KEY_ENV, new_root)  # a worker on the new key deletes the only entry
     assert _run(vault.module.delete_secret(None, KEY, actor="admin-1")) is True
     with pytest.raises(vault.module.SlmVaultRotationNotAbortable) as refused:
-        _run(vault.module.abort_rotation(None, new_root, actor="admin-3"))
+        _run(vault.rotation.abort_rotation(None, new_root, actor="admin-3"))
     assert refused.value.names == [] and vault.module.ROTATION_MARKER in vault.rows
 
 
 def test_a_same_target_retry_after_finish_leaves_no_marker_so_another_rotation_is_not_refused(vault, monkeypatch):
     new_root = _rotating(vault)
     monkeypatch.setenv(ROOT_KEY_ENV, new_root)
-    assert _run(vault.module.finish_rotation(None, new_root, actor="admin-3")) is True
-    assert _run(vault.module.rewrap_secret(None, KEY, new_root, actor="admin-2")) is True  # nothing to move
+    assert _run(vault.rotation.finish_rotation(None, new_root, actor="admin-3")) is True
+    assert _run(vault.rotation.rewrap_secret(None, KEY, new_root, actor="admin-2")) is True  # nothing to move
     assert vault.module.ROTATION_MARKER not in vault.rows
-    assert _run(vault.module.rewrap_secret(None, KEY, _new_root(), actor="admin-2")) is True  # a later rotation
+    assert _run(vault.rotation.rewrap_secret(None, KEY, _new_root(), actor="admin-2")) is True  # a later rotation
 
 
 def test_finish_lists_an_entry_whose_dek_moved_but_whose_value_does_not_open(vault, monkeypatch):
@@ -163,7 +163,7 @@ def test_finish_lists_an_entry_whose_dek_moved_but_whose_value_does_not_open(vau
     monkeypatch.setenv(ROOT_KEY_ENV, new_root)
     vault.rows[KEY].sealed_value = {}  # a malformed payload: the DEK check alone would pass it
     with pytest.raises(vault.module.SlmVaultRotationNotFinishable) as refused:
-        _run(vault.module.finish_rotation(None, new_root, actor="admin-3"))
+        _run(vault.rotation.finish_rotation(None, new_root, actor="admin-3"))
     assert refused.value.names == [KEY] and vault.module.ROTATION_MARKER in vault.rows
 
 
@@ -171,7 +171,7 @@ def test_abort_refuses_a_key_the_marker_does_not_name(vault):
     new_root = _new_root()
     _run(_mark(vault, new_root))
     with pytest.raises(vault.module.SlmVaultError):
-        _run(vault.module.abort_rotation(None, _new_root(), actor="admin-3"))
+        _run(vault.rotation.abort_rotation(None, _new_root(), actor="admin-3"))
     assert vault.module.ROTATION_MARKER in vault.rows
 
 
@@ -304,7 +304,7 @@ def test_a_writer_that_read_no_marker_commits_before_the_marker_can_and_is_rewra
         tasks = [writer]
         try:
             await _spin_until(lambda: bool(events), tasks)  # an early-exiting writer fails here, not in a hang
-            tasks.append(asyncio.create_task(vault.module.rewrap_secret(None, KEY, new_root, actor="admin-2")))
+            tasks.append(asyncio.create_task(vault.rotation.rewrap_secret(None, KEY, new_root, actor="admin-2")))
             for _ in range(20):
                 await asyncio.sleep(0)
             events.append(f"marker present while writer open: {vault.module.ROTATION_MARKER in vault.rows}")
@@ -326,7 +326,7 @@ def test_a_writer_that_read_no_marker_commits_before_the_marker_can_and_is_rewra
 
 def test_a_writer_and_the_rewrap_take_the_lock_in_the_modes_the_race_needs(vault):
     _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
-    _run(vault.module.rewrap_secret(None, KEY, _new_root(), actor="admin-2"))
+    _run(vault.rotation.rewrap_secret(None, KEY, _new_root(), actor="admin-2"))
     assert vault.locks == [("rotation", False), ("rotation", True)]  # shared for the write, exclusive for the rewrap
 
 

@@ -374,7 +374,7 @@ class TestRotateKEK:
     async def test_rotate_kek_raises_when_the_entry_vanishes_after_the_rewrap(self, monkeypatch):
         slm = _install_vault(monkeypatch)
         pid = uuid.uuid4()
-        monkeypatch.setattr(slm.module, "rewrap_secret", AsyncMock(return_value=True))
+        monkeypatch.setattr(slm.rotation, "rewrap_secret", AsyncMock(return_value=True))
         monkeypatch.setattr(slm.module, "get_entry", AsyncMock(return_value=None))
         session = _make_session_with_provider(_mock_provider(pid, {}))
 
@@ -518,7 +518,7 @@ class TestRotateValue:
         pid = uuid.uuid4()
         name = f"sso:provider:{pid}:client_secret"
         await slm.module.set_secret(None, name, "old-secret", secret_type=_TYPE_SSO, actor="admin")
-        await slm.module.rewrap_secret(None, name, _NEW_ROOT_KEY)
+        await slm.rotation.rewrap_secret(None, name, _NEW_ROOT_KEY)
         monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
         session = _make_session_with_provider(_mock_provider(pid, {}))
 

@@ -34,6 +34,13 @@ _WRITERS = frozenset(
 _VAULT_SESSION = "vault_db"
 
 
+def _is_vault(receiver: ast.expr) -> bool:
+    """``slm_vault`` itself, or ``slm_vault.rotation()`` (where the root-key rotation writers live)."""
+    if isinstance(receiver, ast.Call) and isinstance(receiver.func, ast.Attribute):
+        receiver = receiver.func.value if receiver.func.attr == "rotation" else receiver
+    return isinstance(receiver, ast.Name) and receiver.id == "slm_vault"
+
+
 def _writes_through_another_session(source: str) -> list[str]:
     """Each ``slm_vault`` write through another session, and each by-name import of a writer the matcher cannot see."""
     bad = []
@@ -47,7 +54,7 @@ def _writes_through_another_session(source: str) -> list[str]:
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
             continue
         target = node.func
-        if not (isinstance(target.value, ast.Name) and target.value.id == "slm_vault" and target.attr in _WRITERS):
+        if not (_is_vault(target.value) and target.attr in _WRITERS):
             continue
         session = node.args[0] if node.args else None
         own = isinstance(session, ast.Constant) and session.value is None
@@ -71,6 +78,8 @@ def test_no_sso_vault_write_goes_through_the_users_session(relative: str) -> Non
         ("slm_vault.set_secret(vault_db, 'n', 'v')", False),
         ("slm_vault.set_pending(session, 'n', 'v')", True),
         ("slm_vault.promote_pending(db, 'n')", True),
+        ("slm_vault.rotation().rewrap_secret(session, 'n', 'k')", True),  # the rotation writers, via the accessor
+        ("slm_vault.rotation().rewrap_secret(None, 'n', 'k')", False),
         ("slm_vault.get_secret(session, 'n')", False),  # a read is not a write
         ("from services.slm_vault import set_pending", True),  # a bare call would escape the attribute matcher
         ("from services.slm_vault import get_secret", False),

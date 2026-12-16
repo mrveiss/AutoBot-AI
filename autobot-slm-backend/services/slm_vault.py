@@ -24,8 +24,8 @@ leaves an intent row and no change, which is the true state; it never leaves a r
 Audit action: ``AuditAction.CONFIG_UPDATE`` (``config.update``), resource type ``slm_secret``.
 
 Root-key rotation (the write block between the rewrap pass and the cutover, #23198) lives in
-``services.slm_vault_rotation``; this module keeps its marker name, its exceptions and the public
-``rewrap_secret`` / ``abort_rotation`` / ``finish_rotation`` entry points.
+``services.slm_vault_rotation``; this module keeps its marker name, its exceptions and
+``rotation()``, the one way to reach ``rewrap_secret`` / ``abort_rotation`` / ``finish_rotation`` (no facade copies).
 
 Rows are reached through ``_find`` / ``_list`` / ``_add`` / ``_remove`` only, which is the one seam a
 test replaces to run the real envelope without a database.
@@ -426,7 +426,7 @@ async def _write_secret(
 ) -> str:
     """The write behind :func:`set_secret` and :func:`set_pending`, past the reserved-name check."""
     async with _scoped(db) as session:
-        await _rotation().refuse_during_rotation(session)
+        await rotation().refuse_during_rotation(session)
         row, verb = await _row_for_write(session, name, secret_type, create_only)
         row.category = category or row.category or "system"
         row.description = description if description is not None else row.description
@@ -445,7 +445,7 @@ async def delete_secret(db: AsyncSession | None, name: str, *, actor: str = SERV
 async def _delete_row(db: AsyncSession | None, name: str, actor: str) -> bool:
     """The delete behind :func:`delete_secret` and :func:`delete_pending`, past the reserved-name check."""
     async with _scoped(db) as session:
-        await _rotation().refuse_during_rotation(session)
+        await rotation().refuse_during_rotation(session)
         row = await _find(session, name)
         if row is None:
             return False
@@ -479,7 +479,7 @@ async def delete_pending(db: AsyncSession | None, name: str, *, actor: str = SER
 
 async def ensure_writable(session: AsyncSession) -> None:
     """Raise ``SlmVaultRotationInProgress`` if writes are refused, for a caller that must know BEFORE a side effect."""
-    await _rotation().refuse_during_rotation(session)
+    await rotation().refuse_during_rotation(session)
 
 
 #: Keys :func:`staged_token`; random per process, so a token cannot be checked offline and means nothing elsewhere.
@@ -512,7 +512,7 @@ async def promote_pending(
     pending value that differs raises ``SlmVaultStagedSuperseded``: another request's value is never activated here.
     """
     async with _scoped(db) as session:
-        await _rotation().refuse_during_rotation(session)
+        await rotation().refuse_during_rotation(session)
         pending = await _find(session, pending_name(name), lock=True)
         if pending is None:  # an earlier promotion landed: it must be this request's own, not a rival's
             _refuse_superseded(await _find(session, name), staged)
@@ -527,33 +527,13 @@ async def promote_pending(
         return row.secret_id
 
 
-def _rotation():
-    """The rotation module, imported on first use: it imports this module, so this one cannot import it at the top."""
+def rotation():
+    """The root-key rotation module (``rewrap_secret``, ``abort_rotation``, ``finish_rotation``), imported on first use.
+
+    It imports this module, so this one cannot import it at the top: callers reach those three through here."""
     from services import slm_vault_rotation
 
     return slm_vault_rotation
-
-
-async def rewrap_secret(
-    db: AsyncSession | None, name: str, new_root_key_b64: str, *, actor: str = SERVICE_ACTOR
-) -> bool:
-    """Re-wrap *name*'s DEK to the KEK a new root key derives; ``False`` when the vault holds no such entry.
-
-    Idempotent, audited (``rewrap``), and the first rewrap marks the rotation so writes are refused until the
-    cutover (``services.slm_vault_rotation``, #23198). The entry opens only once the process runs with the new
-    root key: rewrap every entry, then switch (#22658 is the bulk pass).
-    """
-    return await _rotation().rewrap_secret(db, name, new_root_key_b64, actor=actor)
-
-
-async def abort_rotation(db: AsyncSession | None, new_root_key_b64: str, *, actor: str = SERVICE_ACTOR) -> bool:
-    """Lift the write block of a rotation abandoned before any entry moved (``services.slm_vault_rotation``)."""
-    return await _rotation().abort_rotation(db, new_root_key_b64, actor=actor)
-
-
-async def finish_rotation(db: AsyncSession | None, new_root_key_b64: str, *, actor: str = SERVICE_ACTOR) -> bool:
-    """End a completed rotation by removing its marker (``services.slm_vault_rotation``); audited."""
-    return await _rotation().finish_rotation(db, new_root_key_b64, actor=actor)
 
 
 async def record_legacy_delete(name: str, actor: str, *, operation: str = OP_DELETE, store: str = "legacy") -> None:

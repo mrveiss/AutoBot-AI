@@ -14,8 +14,9 @@ the first rewrap there is no marker row to lock.
 
 This module imports ``services.slm_vault`` and reaches its seams (``_find``, ``_scoped``, ``_audit``...) through
 it at call time, so the one place a test replaces them stays ``slm_vault``. ``slm_vault`` imports this module
-lazily, on first use, and keeps ``rewrap_secret``, ``abort_rotation`` and ``finish_rotation`` as its public entry
-points. The new root key is only ever turned into a KEK and hashed here: never logged, audited or stored.
+lazily, on first use (``slm_vault.rotation()``); ``rewrap_secret``, ``abort_rotation`` and ``finish_rotation`` are
+defined here only, and callers reach them through that accessor. The new root key is only ever turned into a KEK
+and hashed here: never logged, audited or stored.
 """
 
 from __future__ import annotations

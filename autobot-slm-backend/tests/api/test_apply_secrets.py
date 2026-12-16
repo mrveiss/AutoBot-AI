@@ -517,7 +517,7 @@ def test_the_abort_route_is_a_409_naming_the_entries_already_under_the_new_key(v
         )
     )
     new_root = _new_root()
-    _run(vault_routes.module.rewrap_secret(None, _KEY, new_root, actor="admin"))
+    _run(vault_routes.rotation.rewrap_secret(None, _KEY, new_root, actor="admin"))
     db = FakeAsyncSession()
     db.rollback = AsyncMock()
 
