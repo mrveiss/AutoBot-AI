@@ -15,7 +15,7 @@ and is named in the outcome. The outcome records site names and counts, never a 
 from __future__ import annotations
 
 import binascii
-import types
+import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -196,13 +196,24 @@ def _not_here() -> list[str]:
     return [f"{site.name}: not re-sealed here ({site.reseal_note})" for site in FIELD_SITES if not site.resealable]
 
 
+@dataclass(frozen=True)
+class _RecordedApproval:
+    """The approval fields the outcome recorder reads, captured before any reset can expire the ORM object.
+
+    record_cleanup_outcome is annotated with the ORM Approval but reads only these two fields, so _record takes Any.
+    """
+
+    id: uuid.UUID
+    decided_by_user: str | None
+
+
 async def execute_field_reseal(approval: "Approval", session: "AsyncSession") -> None:
     """Re-seal every registered value the approved gate named, and record what happened.
 
     The outcome is recorded from a plain snapshot of the approval, taken before any reset: a rollback expires the
     ORM object, and if reloading it then fails the record must still be written (#17038 paper trail).
     """
-    record_as = types.SimpleNamespace(id=approval.id, decided_by_user=approval.decided_by_user)
+    record_as = _RecordedApproval(id=approval.id, decided_by_user=approval.decided_by_user)
     try:
         previous = load_previous_root_key()
     except RuntimeError:
