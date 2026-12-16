@@ -14,7 +14,6 @@ import asyncio
 import json
 import time
 import uuid
-from collections import deque
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, List
@@ -56,6 +55,7 @@ from protocols.agent_channels import (  # noqa: E402,F401 -- #16986: channels an
     INBOX_MAX_LENGTH,
     CommunicationChannel,
     DirectCommunicationChannel,
+    PriorityBacklog,
     RedisCommunicationChannel,
 )
 from protocols.agent_kind import AgentKind  # noqa: E402
@@ -63,7 +63,7 @@ from protocols.agent_kind import AgentKind  # noqa: E402
 logger = get_logger(__name__)
 
 #: Most inbound messages one agent handles at once (#16986). The rest wait in a backlog
-#: of up to ``INBOX_MAX_LENGTH``, in arrival order; beyond that the newest is dropped.
+#: of up to ``INBOX_MAX_LENGTH``, highest priority first, FIFO within one; beyond that the newest is dropped.
 MAX_INFLIGHT_HANDLERS = env_int("AUTOBOT_AGENT_COMM_MAX_INFLIGHT_HANDLERS", 32)
 
 
@@ -205,7 +205,7 @@ class AgentCommunicationProtocol:
         self.heartbeat_task = None
         self.message_processor_task = None
         self._handling: set = set()  # in-flight inbound messages, one task each (#16986)
-        self._backlog: deque = deque()  # inbound messages waiting for a handler slot
+        self._backlog = PriorityBacklog()  # inbound messages waiting for a handler slot, by priority (#23261)
         self._dropped = 0  # messages dropped in the current overload, logged once when it starts and ends
 
     async def start(self):
