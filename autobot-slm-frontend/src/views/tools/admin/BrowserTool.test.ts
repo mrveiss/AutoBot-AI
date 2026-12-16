@@ -297,6 +297,31 @@ describe('BrowserTool drops replies that a newer action superseded (#22142)', ()
     expect(go().attributes('disabled')).toBeUndefined()
   })
 
+  it('requests no screenshot for a navigate whose own post resolves after a newer navigate started', async () => {
+    const wrapper = await startWith('https://example.test/')
+    const firstNav = deferred<Record<string, unknown>>()
+    let navs = 0
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) => {
+      if (path === '/browser/mcp/navigate') {
+        navs += 1
+        return navs === 1 ? firstNav.promise : Promise.resolve({})
+      }
+      return Promise.resolve({ base64_image: 'TkVX' })
+    })
+    await wrapper.get('input[type="text"]').setValue('https://a.test/')
+    await wrapper.get('input[type="text"]').trigger('keydown', { key: 'Enter' })
+    await wrapper.get('input[type="text"]').setValue('https://b.test/')
+    await wrapper.get('input[type="text"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    const shotsBefore = backendClient.post.mock.calls.filter((c) => c[0] === '/browser/mcp/screenshot').length
+    expect(shotsBefore).toBe(1)
+    firstNav.resolve({})
+    await flushPromises()
+    expect(backendClient.post.mock.calls.filter((c) => c[0] === '/browser/mcp/screenshot')).toHaveLength(1)
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+  })
+
   it('leaves loading false and the buttons enabled after a navigate supersedes a pending Back', async () => {
     // Back is only reachable first: while navigate runs, the history buttons are disabled.
     const wrapper = await startWith('https://example.test/')
