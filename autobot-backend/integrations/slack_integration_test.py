@@ -343,6 +343,21 @@ class TestCheckApprovalResponse:
         assert result["decided_by"] == "U67890"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("reply", ["do not approve", "not approved", "never approve this", "ok but wait", "lgtm?"])
+    async def test_check_approval_response_a_negated_or_hedged_reply_never_approves(self, slack_integration, reply):
+        """The thread matcher reads replies with the shared fail-closed parser (#17494)."""
+        slack_integration._load_approval_thread = AsyncMock(
+            return_value={"channel": "C67890", "thread_ts": "1234567890.0"}
+        )
+        slack_integration._make_slack_request = AsyncMock(
+            return_value={"ok": True, "messages": [{"text": "Approval Required"}, {"text": reply, "user": "U1"}]}
+        )
+
+        result = await slack_integration.check_approval_response({"approval_id": "approval-789"})
+
+        assert result["decision"] != "approved"
+
+    @pytest.mark.asyncio
     async def test_check_approval_response_not_found_in_redis(self, slack_integration):
         """Approval check handles missing Redis entry."""
         slack_integration._load_approval_thread = AsyncMock(return_value=None)

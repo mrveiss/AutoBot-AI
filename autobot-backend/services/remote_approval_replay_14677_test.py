@@ -129,3 +129,36 @@ class TestChannelIdsAreNotLogged:
         logged = " ".join(str(c) for c in log.warning.call_args_list + log.info.call_args_list)
         assert "C-ATTACKER-77" not in logged and "C-SECRET-99" not in logged
         assert log.warning.called
+
+
+class TestMismatchGraceIsNotAHardcodedWindow:
+    def test_the_gate_uses_the_grace_constant_and_no_3590(self):
+        src = Path(__file__).parents[1].joinpath("chat_workflow/tool_handler.py").read_text("utf-8")
+        tree = ast.parse(src)
+        fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_check_command_mismatch")
+        names = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+        assert "APPROVAL_MISMATCH_GRACE_SECONDS" in names
+        assert "3590" not in ast.get_source_segment(src, fn)
+
+    def test_the_lifetime_constant_is_imported_from_its_home_module(self):
+        tree = ast.parse(Path(__file__).parents[1].joinpath("chat_workflow/tool_handler.py").read_text("utf-8"))
+        homes = {
+            n.module
+            for n in ast.walk(tree)
+            if isinstance(n, ast.ImportFrom) and any(a.name == "APPROVAL_LIFETIME_SECONDS" for a in n.names)
+        }
+        assert homes == {"services.remote_approval"}
+
+
+class TestRedisFailureFailsClosed:
+    @pytest.mark.asyncio
+    async def test_a_client_that_raises_resolves_nothing_instead_of_crashing(self):
+        async def _boom():
+            raise ConnectionError("down")
+
+        with patch.object(remote_approval, "get_async_redis_client", side_effect=_boom):
+            store = RemoteApprovalStore()
+            assert await store.consume("a1b2c3") is False
+            assert await store.get_delivery("a1b2c3") is None
+            assert await store.record_delivery(_DELIVERY) is False
+            await store.forget("a1b2c3")

@@ -85,7 +85,8 @@ from chat_workflow.tool_dispatch_guards import (
 )
 from chat_workflow.tool_permission_gate import caller_identity, permission_denial
 from llc.agent_tools import LLC_TOOL_NAMES, LLC_TOOL_SCHEMAS, LLCToolError, dispatch_llc_tool
-from services.remote_approval_sender import APPROVAL_LIFETIME_SECONDS, mirror_approval_request
+from services.remote_approval import APPROVAL_LIFETIME_SECONDS, APPROVAL_MISMATCH_GRACE_SECONDS
+from services.remote_approval_sender import mirror_approval_request
 from tools.code_interpreter import CODE_INTERPRETER_SCHEMA
 from tools.tool_records import permission_value_for, tool_names_in_category
 from utils.errors import RepairableException
@@ -1387,13 +1388,12 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         command: str,
         last_command: dict[str, Any],
         elapsed_time: float,
-        max_wait_time: float,
     ) -> tuple | None:
         """Check for command mismatch in history. Issue #620."""
         if last_command.get("command") == command:
             return None  # Command matched, continue processing
 
-        if elapsed_time > max_wait_time - 3590:
+        if elapsed_time > APPROVAL_MISMATCH_GRACE_SECONDS:
             logger.warning(
                 "Timeout: pending_approval is None but command not found. "
                 "Expected: '%s', Last: '%s'. Breaking after %.1fs.",
@@ -1429,7 +1429,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             return self._check_empty_command_history(elapsed_time)
 
         last_command = command_history[-1]
-        mismatch_result = self._check_command_mismatch(command, last_command, elapsed_time, max_wait_time)
+        mismatch_result = self._check_command_mismatch(command, last_command, elapsed_time)
         if mismatch_result is not None:
             return mismatch_result
 

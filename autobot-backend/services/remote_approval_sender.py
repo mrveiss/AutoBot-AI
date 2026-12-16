@@ -21,7 +21,6 @@ decision, denied on timeout. There is no path through here that approves.
 from __future__ import annotations
 
 from autobot_shared.logging_manager import get_logger
-from services.remote_approval import APPROVAL_LIFETIME_SECONDS
 from services.remote_approval_routing import RemoteApprovalRouting, deliver_approval
 
 logger = get_logger(__name__)
@@ -96,4 +95,4 @@ async def mirror_approval_request(
         return False
 
 
-__all__ = ["APPROVAL_LIFETIME_SECONDS", "gateway_sender", "mirror_approval_request"]
+__all__ = ["gateway_sender", "mirror_approval_request"]

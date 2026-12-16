@@ -52,6 +52,11 @@ REMOTE_APPROVAL_TTL_SECONDS = env_int("AUTOBOT_REMOTE_APPROVAL_TTL_SECONDS", 864
 #: not outlive it (#14677).
 APPROVAL_LIFETIME_SECONDS = env_int("AUTOBOT_APPROVAL_POLL_MAX_WAIT_SECONDS", 3600)
 
+#: How long after a poll starts a missing-from-history command is given up on
+#: (the former ``max_wait_time - 3590`` in the in-app gate, which went negative
+#: whenever the lifetime above was set below 3590).
+APPROVAL_MISMATCH_GRACE_SECONDS = env_int("AUTOBOT_APPROVAL_MISMATCH_GRACE_SECONDS", 10)
+
 #: The delivery record lives for the shorter of the two lifetimes.
 _DELIVERY_TTL_SECONDS = min(REMOTE_APPROVAL_TTL_SECONDS, APPROVAL_LIFETIME_SECONDS)
 
@@ -95,7 +100,9 @@ def parse_decision(text: str) -> Optional[bool]:
     reply made only of affirmative words, so "do not approve" denies and
     contradictions, double negatives, hedges and questions resolve nothing.
     """
-    return parse_reply(text)
+    if not isinstance(text, str):
+        return None
+    return parse_reply(_TOKEN_RE.sub(" ", text))
 
 
 @dataclass(frozen=True)
@@ -130,11 +137,11 @@ class RemoteApprovalStore:
 
     async def record_delivery(self, delivery: DeliveredApproval) -> bool:
         """Remember that *delivery* went out. False when Redis is unavailable."""
-        redis = await get_async_redis_client()
-        if redis is None:
-            logger.warning("Redis unavailable — approval %s delivered uncorrelated", delivery.approval_id)
-            return False
         try:
+            redis = await get_async_redis_client()
+            if redis is None:
+                logger.warning("Redis unavailable — approval %s delivered uncorrelated", delivery.approval_id)
+                return False
             await redis.hset(
                 f"{_DELIVERY_KEY_PREFIX}{delivery.approval_id}",
                 mapping={
@@ -151,10 +158,10 @@ class RemoteApprovalStore:
 
     async def get_delivery(self, approval_id: str) -> Optional[DeliveredApproval]:
         """The recorded delivery for *approval_id*, or None if unknown/expired."""
-        redis = await get_async_redis_client()
-        if redis is None:
-            return None
         try:
+            redis = await get_async_redis_client()
+            if redis is None:
+                return None
             data = await redis.hgetall(f"{_DELIVERY_KEY_PREFIX}{approval_id}")
         except Exception as exc:  # noqa: BLE001
             logger.error("Failed to read approval delivery %s: %s", approval_id, exc)
@@ -180,10 +187,10 @@ class RemoteApprovalStore:
         approver racing the first, or Redis being unavailable all see False and
         resolve nothing.
         """
-        redis = await get_async_redis_client()
-        if redis is None:
-            return False
         try:
+            redis = await get_async_redis_client()
+            if redis is None:
+                return False
             return await redis.delete(f"{_DELIVERY_KEY_PREFIX}{approval_id}") == 1
         except Exception as exc:  # noqa: BLE001
             logger.error("Failed to consume approval delivery %s: %s", approval_id, exc)
@@ -191,10 +198,10 @@ class RemoteApprovalStore:
 
     async def forget(self, approval_id: str) -> None:
         """Drop the correlation once the approval is resolved."""
-        redis = await get_async_redis_client()
-        if redis is None:
-            return
         try:
+            redis = await get_async_redis_client()
+            if redis is None:
+                return
             await redis.delete(f"{_DELIVERY_KEY_PREFIX}{approval_id}")
         except Exception as exc:  # noqa: BLE001
             logger.error("Failed to clear approval delivery %s: %s", approval_id, exc)
@@ -302,6 +309,7 @@ __all__ = [
     "RemoteApprovalStore",
     "ResolvedReply",
     "APPROVAL_LIFETIME_SECONDS",
+    "APPROVAL_MISMATCH_GRACE_SECONDS",
     "REMOTE_APPROVAL_TTL_SECONDS",
     "embed_token",
     "extract_token",

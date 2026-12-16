@@ -16,6 +16,7 @@ negatives, hedges, questions, unknown text), never approval.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import NamedTuple, Optional
 
 _APPROVE_WORDS = frozenset({"approve", "approved", "yes", "ok", "okay", "lgtm", "go", "allow", "allowed"})
@@ -29,10 +30,17 @@ _NEGATORS = frozenset(
 _HEDGES = frozenset({"maybe", "but", "unless", "if", "only", "except", "wait", "hold", "later", "perhaps", "until"})
 #: Neutral words allowed around an affirmative without making it conditional.
 _FILLER = frozenset({"ahead", "this", "that", "it", "please", "thanks", "thank", "you", "the", "request", "sure"})
-_APPROVE_EMOJI = ("👍", "✅", "☑️", "✔️")
-_DENY_EMOJI = ("👎", "❌", "🛑", "✖️")
-_APOSTROPHES = re.compile(r"['’ʼ`]")
-_WORD_RE = re.compile(r"[^\W\d_]+")
+#: Emoji are matched as bare code points: variation selectors and skin tones are
+#: stripped first, so "👎🏽" and "✖️" read as "👎" and "✖".
+_APPROVE_EMOJI = ("👍", "✅", "☑", "✔")
+_DENY_EMOJI = ("👎", "❌", "🛑", "✖", "⛔", "🚫")
+_EMOJI_MODIFIERS = frozenset("\ufe0e\ufe0f") | frozenset(chr(c) for c in range(0x1F3FB, 0x1F400))
+#: Unicode categories of symbols we cannot read the polarity of (So, Sk). Any left
+#: over after the known emoji are removed make the reply undecidable.
+_UNKNOWN_SYMBOL_CATEGORIES = frozenset({"So", "Sk"})
+_APOSTROPHES = re.compile(r"['\u2019\u02bc`]")
+#: Letters and digits together: "ok2" is one unknown token, not "ok" plus a digit.
+_WORD_RE = re.compile(r"[^\W_]+")
 
 
 class _Reply(NamedTuple):
@@ -40,15 +48,30 @@ class _Reply(NamedTuple):
     approve_emoji: bool
     deny_emoji: bool
     questioning: bool
+    unknown_symbol: bool
+
+
+def _normalise(text: str) -> str:
+    """NFKC, then drop format characters (zero-width etc.) and emoji modifiers.
+
+    Fullwidth text folds to ASCII and a zero-width character can no longer split
+    or hide a word. Cross-script homoglyphs ("nоt" with a Cyrillic о) are left as
+    they are: the token is then unknown, which never approves.
+    """
+    text = unicodedata.normalize("NFKC", text)
+    return "".join(c for c in text if unicodedata.category(c) != "Cf" and c not in _EMOJI_MODIFIERS)
 
 
 def _scan(text: str) -> _Reply:
+    text = _normalise(text)
     approve_emoji = any(e in text for e in _APPROVE_EMOJI)
     deny_emoji = any(e in text for e in _DENY_EMOJI)
     for emoji in _APPROVE_EMOJI + _DENY_EMOJI:
         text = text.replace(emoji, " ")
+    unknown_symbol = any(unicodedata.category(c) in _UNKNOWN_SYMBOL_CATEGORIES for c in text)
     cleaned = _APOSTROPHES.sub("", text.casefold())
-    return _Reply(tuple(_WORD_RE.findall(cleaned)), approve_emoji, deny_emoji, "?" in text)
+    words = tuple(_WORD_RE.findall(cleaned))
+    return _Reply(words, approve_emoji, deny_emoji, "?" in text, unknown_symbol)
 
 
 def _is_unconditional_yes(reply: _Reply) -> bool:
@@ -63,6 +86,8 @@ def parse_reply(text: str) -> Optional[bool]:
     if not isinstance(text, str) or not text.strip():
         return None
     reply = _scan(text)
+    if reply.unknown_symbol:
+        return None  # a symbol we cannot read may be the opposite of what we can
     negators = sum(w in _NEGATORS for w in reply.words)
     denies = sum(w in _DENY_WORDS for w in reply.words)
     approves = sum(w in _APPROVE_WORDS for w in reply.words)

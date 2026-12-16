@@ -159,6 +159,51 @@ class TestNegatedApproval17494:
         assert parse_decision(text) is True
 
 
+class TestTokenIsNotPartOfTheReply:
+    """The delivered message ends in ``[ab:<id>]``; it must not decide the reading."""
+
+    def test_a_yes_carrying_the_token_approves(self):
+        assert parse_decision(embed_token("yes", "a1b2c3")) is True
+
+    def test_a_negated_approval_carrying_the_token_never_approves(self):
+        assert parse_decision(embed_token("do not approve", "a1b2c3")) is not True
+
+    def test_a_denial_carrying_the_token_denies(self):
+        assert parse_decision(embed_token("no", "a1b2c3")) is False
+
+
+class TestUnreadableSymbolsFailClosed:
+    @pytest.mark.parametrize("text", ["⛔ ✅", "🚫 yes", "yes ✖", "yes ✖️", "✅ 🚫", "yes 🤷", "ok ⚠"])
+    def test_an_approve_with_a_deny_or_unknown_symbol_decides_nothing(self, text):
+        assert parse_decision(text) is None
+
+    @pytest.mark.parametrize("text", ["⛔", "🚫", "✖", "✖️", "👎🏽", "👎🏿", "👎️"])
+    def test_deny_symbols_with_and_without_variation_selectors_deny(self, text):
+        assert parse_decision(text) is False
+
+    @pytest.mark.parametrize("text", ["✔", "✔️", "👍🏽", "✅🏻"])
+    def test_approve_symbols_with_modifiers_approve(self, text):
+        assert parse_decision(text) is True
+
+
+class TestNormalisation:
+    def test_a_cyrillic_homoglyph_never_approves(self):
+        assert parse_decision("n\u043ft approve") is not True  # Cyrillic letter inside "not"
+        assert parse_decision("n\u043et approve") is not True  # Cyrillic o inside "not"
+
+    def test_a_zero_width_character_cannot_hide_a_negation(self):
+        assert parse_decision("no\u200bt approve") is False
+        assert parse_decision("do n\u2060ot approve") is False
+
+    def test_fullwidth_text_is_folded(self):
+        assert parse_decision("ＮＯＴ ＡＰＰＲＯＶＥ") is False
+        assert parse_decision("ＹＥＳ") is True
+
+    @pytest.mark.parametrize("text", ["ok2", "yes1", "2ok", "ok 2"])
+    def test_a_token_mixing_letters_and_digits_is_unknown(self, text):
+        assert parse_decision(text) is None
+
+
 class TestResolveFromReply:
     @pytest.mark.asyncio
     async def test_a_well_formed_reply_resolves(self):
