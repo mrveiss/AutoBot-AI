@@ -28,7 +28,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from integrations.base import IntegrationAction
 from integrations.communication_integration import SlackIntegration
-from services.approval_reply_parser import parse_reply
+from services.approval_reply_parser import explicit_thread_verdict
 
 logger = get_logger(__name__)
 
@@ -503,10 +503,10 @@ class SlackNotificationIntegration(SlackIntegration):
             messages = result.get("messages", [])
             # Skip the first message (the original approval request)
             for msg in messages[1:]:
-                decision = parse_reply(msg.get("text") or "")
-                if decision is None:
+                # No sender allowlist on a thread reply: only the explicit word approves (#17494).
+                label = explicit_thread_verdict(msg.get("text") or "")
+                if label is None:
                     continue
-                label = "approved" if decision else "rejected"
                 logger.info("Approval response found for approval_id=%s: %s", approval_id, label)
                 return {"found": True, "decision": label, "decided_by": msg.get("user")}
 

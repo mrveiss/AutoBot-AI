@@ -16,6 +16,7 @@ negatives, hedges, questions, unknown text), never approval.
 from __future__ import annotations
 
 import re
+import string
 import unicodedata
 from typing import NamedTuple, Optional
 
@@ -62,6 +63,11 @@ def _normalise(text: str) -> str:
     return "".join(c for c in text if unicodedata.category(c) != "Cf" and c not in _EMOJI_MODIFIERS)
 
 
+def normalise_explicit(text: str) -> str:
+    """The reply folded for an exact-word comparison: NFKC, lowercase, trimmed, no trailing punctuation."""
+    return _normalise(text).casefold().strip().rstrip(string.punctuation + string.whitespace)
+
+
 def _scan(text: str) -> _Reply:
     text = _normalise(text)
     approve_emoji = any(e in text for e in _APPROVE_EMOJI)
@@ -72,6 +78,30 @@ def _scan(text: str) -> _Reply:
     cleaned = _APOSTROPHES.sub("", text.casefold())
     words = tuple(_WORD_RE.findall(cleaned))
     return _Reply(words, approve_emoji, deny_emoji, "?" in text, unknown_symbol)
+
+
+_EXPLICIT_APPROVE = frozenset({"approve", "approved"})
+_EXPLICIT_REJECT = frozenset({"reject", "rejected"})
+
+
+def explicit_thread_verdict(text: str) -> Optional[str]:
+    """ "approved", "rejected", or None (stay pending) for a reply in a channel thread.
+
+    For threads that carry no sender allowlist (Slack). Approval needs the explicit
+    word AND :func:`parse_reply` agreeing, so it is a strict subset of an exact-match
+    reader: a casual "ok", a thumbs-up or "lgtm" never approves. Rejection is the
+    safe superset: anything the parser reads as a refusal, or the exact words.
+
+    NOTE: such a thread has no sender allowlist -- any participant can answer. The
+    remote-delivery path closes that with ``allowed_senders`` (#14068).
+    """
+    word = normalise_explicit(text)
+    decision = parse_reply(text)
+    if decision is True and word in _EXPLICIT_APPROVE:
+        return "approved"
+    if decision is False or word in _EXPLICIT_REJECT:
+        return "rejected"
+    return None
 
 
 def _is_unconditional_yes(reply: _Reply) -> bool:
