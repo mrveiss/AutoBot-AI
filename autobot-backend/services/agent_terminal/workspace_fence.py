@@ -61,10 +61,18 @@ def bind_shell(holder: str, pty_session_id: str, manager: Optional[Any] = None, 
     _shells.setdefault(holder, set()).add((manager, pty_session_id, pty or manager.get_session(pty_session_id)))
 
 
+def _current_task() -> Optional["asyncio.Task[Any]"]:
+    """The running task, or None when called with no event loop (a synchronous caller has no task to exempt)."""
+    try:
+        return asyncio.current_task()
+    except RuntimeError:
+        return None
+
+
 @contextlib.contextmanager
 def tracked_run(holder: str) -> Iterator[None]:
     """Register the current task as running a subprocess command for *holder*, for the length of the block."""
-    task = asyncio.current_task()
+    task = _current_task()
     if task is None:
         yield
         return
@@ -124,7 +132,7 @@ def stop_holder_commands(holder: str) -> int:
     for manager, pty_session_id, pty in _shells.pop(holder, set()):
         _kill_shell(manager, pty_session_id, pty)
         stopped += 1
-    current = asyncio.current_task()
+    current = _current_task()  # None with no loop: every run is cancelled
     for task in _runs.pop(holder, set()):
         if task is not current and not task.done():
             task.cancel()

@@ -74,3 +74,14 @@ async def test_a_hold_closed_elsewhere_stops_the_shell_the_holder_still_runs_at_
     shell.send_signal.assert_called_once()
     manager.close_session.assert_called_once_with("conv-1")
     assert "agent:s-1" not in workspace_fence._shells
+
+
+def test_stopping_a_holder_with_no_event_loop_stops_its_shells_without_error():
+    """``stop_holder_commands`` reads the running task to exempt it; a caller with no loop has none to exempt."""
+    manager = _manager()
+    shell = session_workspace.shell_in_workspace("conv-1", "/ws", manager, "agent:a")
+
+    assert stop_holder_commands("agent:a") == 1
+
+    shell.send_signal.assert_called_once()
+    assert workspace_fence._current_task() is None
