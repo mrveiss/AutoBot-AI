@@ -143,10 +143,7 @@ class TestTtsQueueWorker:
 
         with patch("api.voice_stream.get_tts_client", return_value=fake_client):
             worker_task = asyncio.create_task(_tts_queue_worker(ws, queue, cancel_event))
-            for _ in range(50):
-                if any(m["type"] == "tts_end" for m in ws.sent):
-                    break
-                await asyncio.sleep(0.01)
+            await eventually(lambda: any(m["type"] == "tts_end" for m in ws.sent), watch=worker_task)
             worker_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await worker_task

@@ -132,13 +132,35 @@ async def test_a_blocked_putter_is_woken_when_a_get_makes_room_below_the_bound()
     await eventually(lambda: queue.waiting_putters, watch=blocked)  # the producer is parked waiting for room
     parked = queue._putters[0]  # the one capture of the parked future, to prove a wake below
 
-    queue.get_nowait()
-    # the old future resolved (a real wake) and a fresh one is parked (re-checked the bound)
-    await eventually(lambda: parked.done() and queue.waiting_putters, watch=blocked)
-    assert not blocked.done(), "still at the bound after one get"
-    queue.get_nowait()
+    queue.get_nowait()  # 1 item, still at the bound: no wake
+    assert not parked.done() and queue.waiting_putters == 1
+    queue.get_nowait()  # 0 items: below the bound, the parked putter is woken
+    assert parked.done()
+    queue.put_overbound("d")  # refill before the woken putter runs, so it re-checks and parks afresh
+    await eventually(lambda: queue.waiting_putters, watch=blocked)
+    assert not blocked.done(), "the woken putter re-checked the bound and parked again"
+    assert queue.get_nowait() == "d"
     await asyncio.wait_for(blocked, 1)
     assert queue.get_nowait() == "c"
+
+
+@pytest.mark.asyncio
+async def test_waiting_putters_counts_only_parked_putters():
+    queue = _queue(1)
+    assert queue.waiting_putters == 0
+    await queue.put("a")
+    blocked = asyncio.create_task(queue.put("b"))
+    await eventually(lambda: queue.waiting_putters == 1, watch=blocked)
+    queue.get_nowait()
+    await asyncio.wait_for(blocked, 1)
+    assert queue.waiting_putters == 0
+
+    cancelled = asyncio.create_task(queue.put("c"))
+    await eventually(lambda: queue.waiting_putters == 1, watch=cancelled)
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    assert queue.waiting_putters == 0
 
 
 @pytest.mark.asyncio
