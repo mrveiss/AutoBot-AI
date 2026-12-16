@@ -343,9 +343,9 @@ class AgentCommunicationProtocol:
         original_request: StandardMessage,
         channel_id: str | None = None,
     ) -> bool:
-        """Send a response to a request"""
-
-        response.header.message_type = MessageType.RESPONSE
+        """Send a response to a request; an error answer keeps its ERROR type so the requester can tell (#23261)."""
+        if response.header.message_type != MessageType.ERROR:
+            response.header.message_type = MessageType.RESPONSE
         response.header.correlation_id = original_request.header.correlation_id
         response.header.recipient = original_request.header.reply_to
 
@@ -466,7 +466,7 @@ class AgentCommunicationProtocol:
 
     def _resolve_reply(self, message: StandardMessage) -> bool:
         """Hand a reply to the request waiting for it. True if *message* was that reply."""
-        if message.header.message_type != MessageType.RESPONSE:
+        if message.header.message_type not in (MessageType.RESPONSE, MessageType.ERROR):
             return False
         future = self.pending_requests.get(message.header.correlation_id)
         if future is None:

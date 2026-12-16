@@ -120,8 +120,8 @@ def test_the_protocol_backlog_is_a_priority_backlog():
     ("raw", "expected"),
     [
         (None, NORMAL),
-        (3, HIGH),
-        ("3", HIGH),
+        (2, HIGH),
+        ("2", HIGH),
         ("MessagePriority.URGENT", URGENT),
         ("junk", NORMAL),
         (99, NORMAL),
