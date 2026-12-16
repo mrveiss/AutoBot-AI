@@ -104,46 +104,8 @@ def _pydantic_model(name: str) -> type:
 
 
 # ---------------------------------------------------------------------------
-# Module-level stubs — must execute before any api.* import
+# Stubs — installed by the module-scoped fixture below, before any api.* import
 # ---------------------------------------------------------------------------
-
-# --- utils.error_catalog / utils.catalog_http_exceptions --------------------
-# These files use  ``"SomeType" | None``  in function annotations at module
-# level under Python 3.10 (missing ``from __future__ import annotations``
-# guard), causing a TypeError at import time.  Stub the entire chain.
-_leaf_stub("utils.error_catalog", get_error=MagicMock())
-_leaf_stub("utils.catalog_http_exceptions", raise_auth_error=MagicMock(), raise_http_error=MagicMock())
-_pkg_stub("utils")
-
-# --- auth_middleware ----------------------------------------------------------
-_leaf_stub("auth_middleware", get_current_user=MagicMock())
-
-# --- autobot_shared.redis_management.config ----------------------------------
-_pkg_stub("autobot_shared.redis_management.config", REDIS_DATABASES=MagicMock(), DEFAULT_MAX_CONNECTIONS=20)
-
-# --- autobot_shared.redis_client ---------------------------------------------
-# Stub the whole module so the real file (which tries to open sockets) is
-# never executed.  Per-test monkeypatching then replaces get_async_redis_client
-# on the api.batch_jobs namespace directly.
-if "autobot_shared.redis_client" not in sys.modules:
-    _rc = types.ModuleType("autobot_shared.redis_client")
-    _rc.__package__ = "autobot_shared"
-    _rc.get_async_redis_client = AsyncMock(return_value=None)  # type: ignore[attr-defined]
-    _rc.get_redis_client = MagicMock(return_value=None)  # type: ignore[attr-defined]
-    sys.modules["autobot_shared.redis_client"] = _rc
-
-# --- autobot_shared.error_boundaries -----------------------------------------
-from testkit.module_stubs import install_error_boundaries_stub  # noqa: E402
-
-install_error_boundaries_stub()
-
-# --- autobot_shared.models.pagination ----------------------------------------
-_pkg_stub("autobot_shared.models")
-_leaf_stub("autobot_shared.models.pagination", PaginationParams=MagicMock())
-
-# --- autobot_shared.security.path_validator ----------------------------------
-_pkg_stub("autobot_shared.security")
-_leaf_stub("autobot_shared.security.path_validator", validate_path=MagicMock())
 
 # --- api.schemas_workflows ---------------------------------------------------
 # FastAPI evaluates response_model= and Query-parameter type annotations at
@@ -241,19 +203,104 @@ def _real_load_schemas_workflows() -> None:
             sys.modules["api"].schemas_workflows = mod  # type: ignore[attr-defined]
 
 
-_real_load_schemas_workflows()
+def _install_leaf_stubs() -> None:
+    """Install the leaf/package stubs (called from the module fixture, #23287)."""
+    # --- utils.error_catalog / utils.catalog_http_exceptions --------------------
+    # These files use  ``"SomeType" | None``  in function annotations at module
+    # level under Python 3.10 (missing ``from __future__ import annotations``
+    # guard), causing a TypeError at import time.  Stub the entire chain.
+    _leaf_stub("utils.error_catalog", get_error=MagicMock())
+    _leaf_stub("utils.catalog_http_exceptions", raise_auth_error=MagicMock(), raise_http_error=MagicMock())
+    _pkg_stub("utils")
 
-# --- constants.path_constants / constants.threshold_constants ----------------
-# Imported by long_running_operations at module level.
-_pkg_stub("constants")
-_leaf_stub(
-    "constants.path_constants",
-    PATH=types.SimpleNamespace(PROJECT_ROOT="/tmp"),  # nosec B108  # test/controlled code uses tmpdir intentionally
-)
-_leaf_stub("constants.threshold_constants", TimingConstants=MagicMock())
+    # --- auth_middleware ----------------------------------------------------------
+    _leaf_stub("auth_middleware", get_current_user=MagicMock())
+
+    # --- autobot_shared.redis_management.config ----------------------------------
+    _pkg_stub("autobot_shared.redis_management.config", REDIS_DATABASES=MagicMock(), DEFAULT_MAX_CONNECTIONS=20)
+
+    # --- autobot_shared.redis_client ---------------------------------------------
+    # Stub the whole module so the real file (which tries to open sockets) is
+    # never executed.  Per-test monkeypatching then replaces get_async_redis_client
+    # on the api.batch_jobs namespace directly.
+    if "autobot_shared.redis_client" not in sys.modules:
+        _rc = types.ModuleType("autobot_shared.redis_client")
+        _rc.__package__ = "autobot_shared"
+        _rc.get_async_redis_client = AsyncMock(return_value=None)  # type: ignore[attr-defined]
+        _rc.get_redis_client = MagicMock(return_value=None)  # type: ignore[attr-defined]
+        sys.modules["autobot_shared.redis_client"] = _rc
+
+    # --- autobot_shared.error_boundaries -----------------------------------------
+    from testkit.module_stubs import install_error_boundaries_stub
+
+    install_error_boundaries_stub()
+
+    # --- autobot_shared.models.pagination ----------------------------------------
+    _pkg_stub("autobot_shared.models")
+    _leaf_stub("autobot_shared.models.pagination", PaginationParams=MagicMock())
+
+    # --- autobot_shared.security.path_validator ----------------------------------
+    _pkg_stub("autobot_shared.security")
+    _leaf_stub("autobot_shared.security.path_validator", validate_path=MagicMock())
 
 
-import pytest  # noqa: E402  (intentionally after sys.modules setup)
+def _install_constants_stubs() -> None:
+    """Stub the constants package imported by long_running_operations."""
+    # --- constants.path_constants / constants.threshold_constants ----------------
+    # Imported by long_running_operations at module level.
+    _pkg_stub("constants")
+    _leaf_stub(
+        "constants.path_constants",
+        PATH=types.SimpleNamespace(PROJECT_ROOT="/tmp"),  # nosec B108  # test/controlled code uses tmpdir intentionally
+    )
+    _leaf_stub("constants.threshold_constants", TimingConstants=MagicMock())
+
+
+import pytest  # noqa: E402
+
+_PROBE_MODULES = ("api.batch_jobs", "api.long_running_operations")
+
+
+def _is_synthetic(module) -> bool:
+    """A hand-built stub has no ``__spec__``; anything the import system loaded does."""
+    return getattr(module, "__spec__", None) is None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _scoped_probe_stubs():
+    """Install the stubs for this module's tests only, then put sys.modules back (#23287).
+
+    The stubs used to be installed at collection time and never removed, so a
+    stub ``autobot_shared.redis_client`` (``get_async_redis_client`` returning
+    None) outlived this file and was bound by ``chat_workflow.manager`` when it
+    happened to be imported afterwards. Only the names this fixture replaced or
+    added as synthetic modules are restored, plus the probe modules imported
+    against them -- NOT a ``patch.dict`` over the whole import, which evicts every
+    real module the import loaded and splits identity for other holders (#18618).
+    """
+    before = dict(sys.modules)
+    _install_leaf_stubs()
+    _real_load_schemas_workflows()
+    _install_constants_stubs()
+    try:
+        yield
+    finally:
+        for name in [n for n in sys.modules if n not in before or sys.modules[n] is not before[n]]:
+            if name in _PROBE_MODULES or (_is_synthetic(sys.modules[name]) and name != "api"):
+                _restore(name, before)
+
+
+def _restore(name: str, before: dict) -> None:
+    """Put one sys.modules entry (and its binding on the parent package) back."""
+    if name in before:
+        sys.modules[name] = before[name]
+    else:
+        sys.modules.pop(name, None)
+    parent, _, leaf = name.rpartition(".")
+    holder = sys.modules.get(parent)
+    if holder is not None and name not in before and hasattr(holder, "__dict__"):
+        holder.__dict__.pop(leaf, None)
+
 
 # ---------------------------------------------------------------------------
 # probe_batch_jobs — data contract
