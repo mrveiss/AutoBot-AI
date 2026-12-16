@@ -33,6 +33,7 @@ from services.agent_terminal.command_executor import CommandExecutor
 from services.agent_terminal.models import REFUSAL_KEY, WORKSPACE_KEY, AgentTerminalSession
 from services.agent_terminal.session_manager import SessionManager
 from services.agent_terminal.session_workspace import GENERIC_REFUSAL
+from services.agent_terminal.workspace_fence import CHAT_NOT_YOURS
 from services.command_approval_manager import AgentRole
 from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats, config_for
 
@@ -188,7 +189,7 @@ async def test_a_non_owner_gets_no_workspace_and_no_renewal(leasing, pty_manager
     assert await _setup(Chats(COMPANY, owner="bob"), metadata, owner=ALICE) is None
     leasing.taken.assert_not_awaited()
     pty_manager.create_session.assert_not_called()
-    assert "yours" in metadata[REFUSAL_KEY]
+    assert metadata[REFUSAL_KEY] == f"command not run: {CHAT_NOT_YOURS}"
 
 
 @pytest.mark.asyncio

@@ -170,6 +170,7 @@ async def test_acquire_reclaims_expired_leases_before_counting_capacity(monkeypa
     assert expired.released_at == NOW, "the blocking lease must have been reclaimed"
     assert lease in session.added
     assert lease.expires_at == NOW + timedelta(seconds=svc.LEASE_TTL_SECONDS)
+    assert lease.generation == 1, "the first grant on a path carries the first fencing token (#23221)"
 
 
 @pytest.mark.asyncio

@@ -11,6 +11,7 @@ import { saveTextFile, isoTimestampStamp } from '@autobot/ui'
 import type { Ref } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { createLogger } from '@/utils/debugUtils'
+import type { AnalyticsProgressState } from './useAnalyticsProgressState'
 import { generateSectionMarkdown, type SectionType } from './sectionMarkdown'
 
 const logger = createLogger('CodebaseExport')
@@ -29,6 +30,7 @@ export function useCodebaseExport(deps: {
   sectionData: Record<SectionType, Ref<unknown>>
   exportingReport: Ref<boolean>
   progressStatus: Ref<string>
+  reportStatus: (text: string, state: AnalyticsProgressState) => void
   /**
    * URL wrapper that appends `?source_id=<id>` for per-project scoping.
    * #5266: previously missing \u2014 both `/report` and `/env-analysis/export`
@@ -78,9 +80,7 @@ export function useCodebaseExport(deps: {
           deps.t('analytics.codebase.notify.reportExportFailed', { error: msg }),
           'error',
         )
-        deps.progressStatus.value = deps.t(
-          'analytics.codebase.status.reportExportFailed',
-        )
+        deps.reportStatus(deps.t('analytics.codebase.status.reportExportFailed'), 'exportFailed')
       },
       onResponse: async (response) => {
         // Preserve the original "Status N: <body-text>" error shape.
