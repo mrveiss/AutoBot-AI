@@ -54,13 +54,13 @@ class FakeRedis:
 def analytics(monkeypatch, tmp_path):
     """The registry, the index root and the dependency result stood in; the summary store runs for real on FakeRedis."""
     redis = FakeRedis()
-    state = {"root": None, "deps_error": {BETA.id}, "sources": [BETA, SYNCING, ALPHA]}
+    state = {"indexed": set(), "deps_error": {BETA.id}, "sources": [BETA, SYNCING, ALPHA]}
 
     async def listing(owner):
         return state["sources"]
 
-    async def index_root():
-        return state["root"]
+    async def indexed_ids():
+        return state["indexed"]
 
     async def cached_deps(prefix, source_id):
         if source_id in state["deps_error"]:
@@ -71,7 +71,7 @@ def analytics(monkeypatch, tmp_path):
         return redis
 
     monkeypatch.setattr(cb, "list_sources", listing)
-    monkeypatch.setattr(cb, "provenance_root_dir", index_root)
+    monkeypatch.setattr(cb, "graphed_source_ids", indexed_ids)
     monkeypatch.setattr(cb, "cached_task_result", cached_deps)
     monkeypatch.setattr(store, "get_async_redis_client", get_redis)
     state["redis"], state["tmp"] = redis, tmp_path
@@ -111,18 +111,11 @@ async def test_a_rebuild_overwrites_the_summary(analytics):
     assert (await store.load_call_graph_summary(ALPHA.id))["total_functions"] == 11
 
 
-def _clone(analytics, source, name):
-    path = analytics["tmp"] / name
-    path.mkdir()
-    return source.model_copy(update={"clone_path": str(path)})
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("root_of, expected", (("beta", "src-beta"), ("alpha", "src-alpha")))
-async def test_the_source_cloned_at_the_provenance_root_is_first(analytics, root_of, expected):
-    alpha, beta = _clone(analytics, ALPHA, "alpha"), _clone(analytics, BETA, "beta")
-    analytics["sources"] = [beta, SYNCING, alpha]
-    analytics["root"] = str(analytics["tmp"] / root_of)
+@pytest.mark.parametrize("indexed, expected", (("src-beta", "src-beta"), ("src-alpha", "src-alpha")))
+async def test_the_source_with_a_persisted_graph_is_first(analytics, indexed, expected):
+    analytics["sources"] = [BETA, SYNCING, ALPHA]
+    analytics["indexed"] = {indexed}
     nodes, _ = await cb.codebase_nodes_for_graph(None, viewer(admin=True))
     assert [n["metadata"]["source_id"] for n in nodes][0] == expected
     assert len(nodes) == 2  # the source still syncing is not an indexed codebase
