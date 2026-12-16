@@ -16,7 +16,6 @@ from orchestration.success_criteria import SuccessCriteriaEvaluator
 from orchestrator import Orchestrator
 from orchestrator import get_orchestrator_sync as get_orchestrator
 from services.notification_service import NotificationService
-from services.workflow_versioning import WorkflowVersionStore
 from type_defs.common import Metadata
 
 from .controller import WorkflowController
@@ -31,6 +30,7 @@ from .models import (
     WorkflowStep,
 )
 from .templates import AutomationStepTemplateManager
+from .versioning import INITIAL_VERSION_NOTE, evict_workflow_lock, hold_workflow_lock, record_version
 from .workflow_ownership import is_owner_or_admin
 
 logger = get_logger(__name__)
@@ -224,16 +224,9 @@ class WorkflowAutomationManager:
 
         self.active_workflows[workflow_id] = workflow
 
-        # Snapshot initial state for rollback/audit (#2145)
-        try:
-            version_store = WorkflowVersionStore()
-            await version_store.save_version(
-                workflow_id,
-                workflow.to_status_dict() if hasattr(workflow, "to_status_dict") else {"name": name},
-                notes="initial version",
-            )
-        except Exception:
-            logger.warning("workflow_versioning: could not snapshot workflow %s", workflow_id)
+        # Snapshot initial state for rollback/audit (#2145); edits record theirs through the same hook (#20711)
+        async with hold_workflow_lock(workflow_id):  # a concurrent notification edit takes the same lock
+            await record_version(workflow, INITIAL_VERSION_NOTE)
 
         logger.info("Created automated workflow %s: %s", workflow_id, name)
         return workflow_id
@@ -292,6 +285,7 @@ class WorkflowAutomationManager:
         while len(self.completed_workflows) > self.MAX_COMPLETED_HISTORY:
             oldest_key = next(iter(self.completed_workflows))
             del self.completed_workflows[oldest_key]
+            evict_workflow_lock(oldest_key)  # the workflow is gone for good (#20711)
         logger.info("Archived workflow %s to completed history", workflow_id)
 
     def get_completed_workflows(self, user: dict | None) -> List[Metadata]:
