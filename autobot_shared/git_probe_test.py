@@ -182,8 +182,10 @@ def test_a_timeout_ends_the_children_git_started_not_only_git(tmp_path, monkeypa
     with pytest.raises(subprocess.TimeoutExpired):
         run_git(["checkout"], timeout=1)
 
-    child = int(pidfile.read_text(encoding="utf-8"))
     deadline = time.monotonic() + 5
+    while not pidfile.exists() and time.monotonic() < deadline:  # a loaded runner may start the script late
+        time.sleep(0.05)
+    child = int(pidfile.read_text(encoding="utf-8"))
     while _alive(child) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not _alive(child), "the child git started survived the timeout"
@@ -200,3 +202,19 @@ def test_check_and_capture_keep_the_subprocess_run_contract(tmp_path):
 
     with pytest.raises(ValueError):
         run_git(["--version"], stdout=subprocess.PIPE)
+    with pytest.raises(ValueError):
+        run_git(["hash-object", "--stdin"], input="x", stdin=subprocess.DEVNULL)
+
+
+def test_an_interrupt_during_the_wait_stops_the_group_before_it_propagates(monkeypatch):
+    """Not only a timeout: any exception while git runs stops its session, as ``subprocess.run`` killed git."""
+    stopped = []
+    monkeypatch.setattr(git_probe, "stop_process_group", lambda proc: stopped.append(proc.pid))
+
+    def _interrupted(self, *_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(git_probe.subprocess.Popen, "communicate", _interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run_git(["--version"])
+    assert len(stopped) == 1, "the session was left running after the interrupt"

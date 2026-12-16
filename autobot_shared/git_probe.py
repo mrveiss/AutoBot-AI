@@ -97,24 +97,48 @@ def _run_in_session(
 
     ``subprocess.run`` kills only the direct child on timeout; a ``post-checkout`` hook git started keeps running
     and can write into a checkout the caller has already discarded and recreated. Same contract otherwise: the
-    ``TimeoutExpired`` carries what was captured, and ``check`` raises ``CalledProcessError``.
+    ``TimeoutExpired`` carries what was captured, ``check`` raises ``CalledProcessError``, and any other exception
+    (a ``KeyboardInterrupt`` included, which no longer reaches git's own session from a terminal) stops the group
+    before it propagates. The stop is ``stop_process_group``'s SIGTERM, then SIGKILL after its grace period.
     """
-    if capture_output:
-        if "stdout" in popen or "stderr" in popen:
-            raise ValueError("stdout and stderr arguments may not be used with capture_output.")
-        popen["stdout"] = popen["stderr"] = subprocess.PIPE
-    if input is not None:
-        popen["stdin"] = subprocess.PIPE
+    _pipe_options(popen, capture_output=capture_output, has_input=input is not None)
     with subprocess.Popen(cmd, start_new_session=True, **popen) as proc:  # nosec B603 B607  # fixed argv, no shell
         try:
             out, err = proc.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired as exc:
             stop_process_group(proc)  # the whole session: git's pid is its group id
-            exc.output, exc.stderr = proc.communicate()
+            exc.output, exc.stderr = _captured_after_stop(proc, timeout)
+            raise
+        except BaseException:
+            stop_process_group(proc)
             raise
     if check and proc.returncode:
         raise subprocess.CalledProcessError(proc.returncode, cmd, out, err)
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def _pipe_options(popen: dict[str, Any], *, capture_output: bool, has_input: bool) -> None:
+    """The pipe arguments ``subprocess.run`` derives, refusing the same conflicting combinations it refuses."""
+    if capture_output:
+        if "stdout" in popen or "stderr" in popen:
+            raise ValueError("stdout and stderr arguments may not be used with capture_output.")
+        popen["stdout"] = popen["stderr"] = subprocess.PIPE
+    if has_input:
+        if "stdin" in popen:
+            raise ValueError("stdin and input arguments may not both be used.")
+        popen["stdin"] = subprocess.PIPE
+
+
+def _captured_after_stop(proc: subprocess.Popen, bound: float) -> tuple[Any, Any]:
+    """What git wrote before it was stopped, read for at most *bound* seconds (the caller's own timeout).
+
+    Bounded because a process that left the group (``setsid``, a daemonising hook) can still hold the pipes open;
+    reading to EOF would then never return. Past the bound the output is reported as not captured (``None``).
+    """
+    try:
+        return proc.communicate(timeout=bound)
+    except subprocess.TimeoutExpired:
+        return None, None
 
 
 def committed_text(commit: str, path: str, *, cwd: str | Path | None = None) -> str:
