@@ -26,7 +26,7 @@ from fastapi.responses import JSONResponse
 
 from api.agent_events import BROADCAST_CHANNEL, owner_channel, publish_event_safe, publish_goal_events
 from api.agent_kb_context import _enhance_context_with_kb
-from api.agent_local_registry import local_registry_agents
+from api.agent_local_registry import merged_agent_roster
 from api.schemas_agent import (
     AgentCommandApprovalResponse,
     AgentCommandExecuteResponse,
@@ -1197,33 +1197,18 @@ async def analyze_development_task(
         await handle_ai_stack_error(e, "Development analysis")
 
 
-async def _ai_stack_available_agents() -> List[dict]:
-    """Return AI Stack agents as capability-info dicts; empty list when unreachable.
+async def _ai_stack_agents_info() -> dict:
+    """AI Stack agent listing; empty when unreachable.
 
     #6828: AI Stack unavailability degrades to the local registry instead of a
     503 (same precedent as the #10511 PG fallback in api/agent_org.py).
     """
     try:
         ai_client = await get_ai_stack_client()
-        agents_info = await ai_client.list_available_agents()
+        return await ai_client.list_available_agents()
     except AIStackError as e:
         logger.warning("AI Stack unavailable for /agents/available — serving local registry only: %s", e)
-        return []
-
-    agents_with_caps = []
-    for agent in agent_names(agents_info):
-        # Issue #281: capabilities from module constant, with fallback for unknown agents
-        agent_info = AGENT_CAPABILITIES.get(
-            agent,
-            {
-                "description": f"AI agent: {agent}",
-                "capabilities": ["general_processing"],
-            },
-        ).copy()  # Copy to avoid modifying the constant
-        agent_info["name"] = agent
-        agent_info["status"] = "available"
-        agents_with_caps.append(agent_info)
-    return agents_with_caps
+        return {}
 
 
 @router.get("/agents/available", response_model=DataResponse[AgentAvailableData])
@@ -1242,9 +1227,7 @@ async def list_available_agents(capability: str | None = None):
     AgentCapabilityRegistry profiles; optional ``capability`` query filters to
     agents that can do X (case-insensitive substring on capability names).
     """
-    agents_with_caps = await _ai_stack_available_agents()
-    known = {a["name"] for a in agents_with_caps}
-    agents_with_caps.extend(a for a in local_registry_agents() if a["name"] not in known)
+    agents_with_caps = merged_agent_roster(await _ai_stack_agents_info(), AGENT_CAPABILITIES)
 
     if capability:
         needle = capability.lower()
@@ -1284,7 +1267,7 @@ async def get_agents_status():
         return create_success_response(
             {
                 "ai_stack_status": health_status["status"],
-                "total_agents": len(names),
+                "total_agents": len(merged_agent_roster(agents_info, AGENT_CAPABILITIES)),
                 "available_agents": agents_info.get("agents", []),
                 "multi_agent_coordination": True,
                 "npu_acceleration": "npu_code_search" in names,

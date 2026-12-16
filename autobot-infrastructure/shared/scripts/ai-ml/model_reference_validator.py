@@ -26,8 +26,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-# Add project root to path
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from autobot_shared.paths import project_root  # noqa: E402
+
+# The scan root is `autobot-infrastructure/shared`, as before; resolved from the canonical root.
+PROJECT_ROOT = str(project_root() / "autobot-infrastructure" / "shared")
 
 logger = logging.getLogger(__name__)
 
