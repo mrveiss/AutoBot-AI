@@ -146,7 +146,7 @@ async def test_wait_for_dependencies_raises_on_dependency_outside_the_workflow()
 
 @pytest.mark.asyncio
 async def test_a_plan_with_an_unknown_dependency_is_refused_before_any_task_runs():
-    """A completed task's result is never lost to a later refusal: the check runs before the first task (#23262)."""
+    """A completed task's result is never lost to a later refusal: the check runs before the first task (#23252)."""
     strategy = _handler()._strategies[ExecutionStrategy.SEQUENTIAL]
     ran = []
 
