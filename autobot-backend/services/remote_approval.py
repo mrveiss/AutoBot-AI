@@ -34,6 +34,7 @@ from typing import Optional
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.security.redaction import safe_log_text
 from services.approval_reply_parser import parse_reply
 
 logger = get_logger(__name__)
@@ -44,6 +45,15 @@ _DELIVERY_KEY_PREFIX = "approval:delivery:"
 #: How long a delivered approval stays correlatable. Beyond this the reply can
 #: no longer be tied to a request, and fail-closed means it resolves nothing.
 REMOTE_APPROVAL_TTL_SECONDS = env_int("AUTOBOT_REMOTE_APPROVAL_TTL_SECONDS", 86400)
+
+#: How long the in-app approval gate waits for a decision before it denies (the
+#: poll window in ``chat_workflow/tool_handler``). A remote reply arriving after
+#: this answers a request that has already been decided, so the correlation must
+#: not outlive it (#14677).
+APPROVAL_LIFETIME_SECONDS = env_int("AUTOBOT_APPROVAL_POLL_MAX_WAIT_SECONDS", 3600)
+
+#: The delivery record lives for the shorter of the two lifetimes.
+_DELIVERY_TTL_SECONDS = min(REMOTE_APPROVAL_TTL_SECONDS, APPROVAL_LIFETIME_SECONDS)
 
 #: The correlation token, embedded in the delivered message.
 #: Deliberately narrow: the id charset is bounded so a token cannot be forged by
@@ -133,7 +143,7 @@ class RemoteApprovalStore:
                     "allowed_senders": _join_senders(delivery.allowed_senders),
                 },
             )
-            await redis.expire(f"{_DELIVERY_KEY_PREFIX}{delivery.approval_id}", REMOTE_APPROVAL_TTL_SECONDS)
+            await redis.expire(f"{_DELIVERY_KEY_PREFIX}{delivery.approval_id}", _DELIVERY_TTL_SECONDS)
             return True
         except Exception as exc:  # noqa: BLE001 - a correlation we cannot store is not a crash
             logger.error("Failed to record approval delivery %s: %s", delivery.approval_id, exc)
@@ -161,6 +171,23 @@ class RemoteApprovalStore:
             channel_id=channel_id,
             allowed_senders=_split_senders(_decoded(data, "allowed_senders")),
         )
+
+    async def consume(self, approval_id: str) -> bool:
+        """Atomically spend the correlation: True for exactly one caller (#14677).
+
+        Redis ``DEL`` returns how many keys it removed, so of any number of
+        concurrent or repeated replies only one sees ``1``. A replay, a second
+        approver racing the first, or Redis being unavailable all see False and
+        resolve nothing.
+        """
+        redis = await get_async_redis_client()
+        if redis is None:
+            return False
+        try:
+            return await redis.delete(f"{_DELIVERY_KEY_PREFIX}{approval_id}") == 1
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to consume approval delivery %s: %s", approval_id, exc)
+            return False
 
     async def forget(self, approval_id: str) -> None:
         """Drop the correlation once the approval is resolved."""
@@ -191,6 +218,29 @@ def _decoded(mapping: dict, key: str) -> str:
     if isinstance(value, bytes):
         value = value.decode("utf-8", errors="replace")
     return value if isinstance(value, str) else ""
+
+
+def _reply_is_authorised(delivery: DeliveredApproval, platform: str, channel_id: str, sender_id: str) -> bool:
+    """Sender on the allowlist and reply on the channel the question went to.
+
+    Channel ids are never logged (#14677): they identify a person or a private
+    conversation, so only the platform names appear in the log line.
+    """
+    if not sender_id or sender_id not in delivery.allowed_senders:
+        logger.warning(
+            "Approval reply for %s from a sender outside the allowlist — ignored, request stays pending",
+            delivery.approval_id,
+        )
+        return False
+    if delivery.platform != platform or delivery.channel_id != channel_id:
+        logger.warning(
+            "Approval reply for %s arrived on %s but was delivered to %s — ignored",
+            delivery.approval_id,
+            safe_log_text(platform),
+            safe_log_text(delivery.platform),
+        )
+        return False
+    return True
 
 
 async def resolve_from_reply(
@@ -227,27 +277,15 @@ async def resolve_from_reply(
         logger.info("Approval reply for %s carried no clear decision", approval_id)
         return None
 
-    delivery = await (store or RemoteApprovalStore()).get_delivery(approval_id)
+    reply_store = store or RemoteApprovalStore()
+    delivery = await reply_store.get_delivery(approval_id)
     if delivery is None:
         logger.info("Approval reply names unknown or expired approval %s", approval_id)
         return None
-
-    if not sender_id or sender_id not in delivery.allowed_senders:
-        logger.warning(
-            "Approval reply for %s from a sender outside the allowlist — ignored, request stays pending",
-            approval_id,
-        )
+    if not _reply_is_authorised(delivery, platform, channel_id, sender_id):
         return None
-
-    if delivery.platform != platform or delivery.channel_id != channel_id:
-        logger.warning(
-            "Approval reply for %s arrived on %s:%s but was delivered to %s:%s — ignored",
-            approval_id,
-            platform,
-            channel_id,
-            delivery.platform,
-            delivery.channel_id,
-        )
+    if not await reply_store.consume(approval_id):
+        logger.warning("Approval reply for %s lost the race or replayed a spent token — ignored", approval_id)
         return None
 
     return ResolvedReply(
@@ -263,6 +301,7 @@ __all__ = [
     "DeliveredApproval",
     "RemoteApprovalStore",
     "ResolvedReply",
+    "APPROVAL_LIFETIME_SECONDS",
     "REMOTE_APPROVAL_TTL_SECONDS",
     "embed_token",
     "extract_token",

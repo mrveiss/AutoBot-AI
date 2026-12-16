@@ -35,6 +35,9 @@ class _Store(RemoteApprovalStore):
             return self._delivery
         return None
 
+    async def consume(self, approval_id):
+        return True
+
 
 _DELIVERY = DeliveredApproval(approval_id="a1b2c3", platform="slack", channel_id="C42", allowed_senders=("U-operator",))
 

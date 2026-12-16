@@ -85,7 +85,7 @@ from chat_workflow.tool_dispatch_guards import (
 )
 from chat_workflow.tool_permission_gate import caller_identity, permission_denial
 from llc.agent_tools import LLC_TOOL_NAMES, LLC_TOOL_SCHEMAS, LLCToolError, dispatch_llc_tool
-from services.remote_approval_sender import mirror_approval_request
+from services.remote_approval_sender import APPROVAL_LIFETIME_SECONDS, mirror_approval_request
 from tools.code_interpreter import CODE_INTERPRETER_SCHEMA
 from tools.tool_records import permission_value_for, tool_names_in_category
 from utils.errors import RepairableException
@@ -1493,7 +1493,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         self,
         terminal_session_id: str,
         command: str,
-        max_wait_time: int = 3600,
+        max_wait_time: int = APPROVAL_LIFETIME_SECONDS,
         poll_interval: float = 0.5,
         command_id: str | None = None,
     ):

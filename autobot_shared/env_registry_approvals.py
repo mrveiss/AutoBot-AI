@@ -108,3 +108,16 @@ register_env_var(
         component="approvals",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_APPROVAL_POLL_MAX_WAIT_SECONDS",
+        type=int,
+        default=3600,
+        description=(
+            "How long the in-app approval gate waits for a decision before denying. A remote "
+            "approval reply is correlatable for no longer than this (#14677)."
+        ),
+        component="approvals",
+    )
+)
