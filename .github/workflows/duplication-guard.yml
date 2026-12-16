@@ -215,6 +215,12 @@ jobs:
         with:
           node-version-file: .nvmrc
 
+      # #23274: the measured logs live in a directory made for THIS job. They were fixed /tmp
+      # files, which a persistent runner keeps after the job; the next job on that machine then
+      # found `/tmp/main-dup.log` already there and the #17377 test skipped, failing the evidence gate.
+      - name: Make this job's log directory
+        run: echo "DUP_LOG_DIR=$(mktemp -d "${RUNNER_TEMP}/duplication-guard.XXXXXX")" >> "$GITHUB_ENV"
+
       - name: Run duplication detector
         id: main_scope
         run: |
@@ -224,8 +230,8 @@ jobs:
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee /tmp/main-dup.log
-          python3 scripts/duplication_gate.py /tmp/main-dup.log "${MAX_DUP_LINES}"
+            -r console 2>&1 | tee ${DUP_LOG_DIR}/main-dup.log
+          python3 scripts/duplication_gate.py ${DUP_LOG_DIR}/main-dup.log "${MAX_DUP_LINES}"
 
       # The report-only scan that used to run before this one existed to print the
       # figure for an UNMEASURED pin. The gate prints it on every run now, and an
@@ -244,8 +250,8 @@ jobs:
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee /tmp/slm-gate.log
-          python3 scripts/duplication_gate.py /tmp/slm-gate.log "${SLM_MAX_DUP_LINES}"
+            -r console 2>&1 | tee ${DUP_LOG_DIR}/slm-gate.log
+          python3 scripts/duplication_gate.py ${DUP_LOG_DIR}/slm-gate.log "${SLM_MAX_DUP_LINES}"
 
       - name: Gate the tooling trees (#18461)
         id: tooling_scope
@@ -256,8 +262,8 @@ jobs:
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee /tmp/tooling-gate.log
-          python3 scripts/duplication_gate.py /tmp/tooling-gate.log "${TOOLING_MAX_DUP_LINES}"
+            -r console 2>&1 | tee ${DUP_LOG_DIR}/tooling-gate.log
+          python3 scripts/duplication_gate.py ${DUP_LOG_DIR}/tooling-gate.log "${TOOLING_MAX_DUP_LINES}"
 
       - name: Gate the GUIs and the UI kit together (#18559)
         id: cross_gui_scope
@@ -268,8 +274,8 @@ jobs:
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee /tmp/cross-gui-gate.log
-          python3 scripts/duplication_gate.py /tmp/cross-gui-gate.log "${CROSS_GUI_MAX_DUP_LINES}"
+            -r console 2>&1 | tee ${DUP_LOG_DIR}/cross-gui-gate.log
+          python3 scripts/duplication_gate.py ${DUP_LOG_DIR}/cross-gui-gate.log "${CROSS_GUI_MAX_DUP_LINES}"
 
       - name: Gate the backends and shared together (#18559)
         id: cross_backend_scope
@@ -280,8 +286,8 @@ jobs:
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee /tmp/cross-backend-gate.log
-          python3 scripts/duplication_gate.py /tmp/cross-backend-gate.log "${CROSS_BACKEND_MAX_DUP_LINES}"
+            -r console 2>&1 | tee ${DUP_LOG_DIR}/cross-backend-gate.log
+          python3 scripts/duplication_gate.py ${DUP_LOG_DIR}/cross-backend-gate.log "${CROSS_BACKEND_MAX_DUP_LINES}"
 
       # #16324: hand the measured logs to the `lower-pins` job. Only on the nightly run of main,
       # where the count is the merged tree's; a PR or stack run measures a tree that may not land.
@@ -289,7 +295,7 @@ jobs:
         if: ${{ github.event_name == 'schedule' }}
         run: |
           mkdir -p dup-logs
-          cp /tmp/main-dup.log /tmp/slm-gate.log /tmp/tooling-gate.log /tmp/cross-gui-gate.log /tmp/cross-backend-gate.log dup-logs/
+          cp ${DUP_LOG_DIR}/main-dup.log ${DUP_LOG_DIR}/slm-gate.log ${DUP_LOG_DIR}/tooling-gate.log ${DUP_LOG_DIR}/cross-gui-gate.log ${DUP_LOG_DIR}/cross-backend-gate.log dup-logs/
 
       - name: Upload the measured logs
         if: ${{ github.event_name == 'schedule' }}
@@ -335,27 +341,27 @@ jobs:
           failed=0
           if [ "${MAIN_OUTCOME}" = "failure" ]; then
             failed=1
-            report "The backend/frontend duplication scope" "${MAIN_LOG:-/tmp/main-dup.log}" "${MAX_DUP_LINES}" \
+            report "The backend/frontend duplication scope" "${MAIN_LOG:-${DUP_LOG_DIR}/main-dup.log}" "${MAX_DUP_LINES}" \
               "autobot-backend + autobot-frontend/src" MAX_DUP_LINES
           fi
           if [ "${SLM_OUTCOME}" = "failure" ]; then
             failed=1
-            report "The shared/SLM duplication scope" "${SLM_LOG:-/tmp/slm-gate.log}" "${SLM_MAX_DUP_LINES}" \
+            report "The shared/SLM duplication scope" "${SLM_LOG:-${DUP_LOG_DIR}/slm-gate.log}" "${SLM_MAX_DUP_LINES}" \
               "autobot_shared + autobot-slm-backend + autobot-slm-frontend/src" SLM_MAX_DUP_LINES
           fi
           if [ "${TOOLING_OUTCOME}" = "failure" ]; then
             failed=1
-            report "The tooling duplication scope" "${TOOLING_LOG:-/tmp/tooling-gate.log}" "${TOOLING_MAX_DUP_LINES}" \
+            report "The tooling duplication scope" "${TOOLING_LOG:-${DUP_LOG_DIR}/tooling-gate.log}" "${TOOLING_MAX_DUP_LINES}" \
               "scripts + tools + pipeline-scripts" TOOLING_MAX_DUP_LINES
           fi
           if [ "${CROSS_GUI_OUTCOME}" = "failure" ]; then
             failed=1
-            report "The cross-GUI duplication scope" "${CROSS_GUI_LOG:-/tmp/cross-gui-gate.log}" "${CROSS_GUI_MAX_DUP_LINES}" \
+            report "The cross-GUI duplication scope" "${CROSS_GUI_LOG:-${DUP_LOG_DIR}/cross-gui-gate.log}" "${CROSS_GUI_MAX_DUP_LINES}" \
               "autobot-frontend/src + autobot-slm-frontend/src + autobot-plugins + libs/autobot-ui" CROSS_GUI_MAX_DUP_LINES
           fi
           if [ "${CROSS_BACKEND_OUTCOME}" = "failure" ]; then
             failed=1
-            report "The cross-backend duplication scope" "${CROSS_BACKEND_LOG:-/tmp/cross-backend-gate.log}" "${CROSS_BACKEND_MAX_DUP_LINES}" \
+            report "The cross-backend duplication scope" "${CROSS_BACKEND_LOG:-${DUP_LOG_DIR}/cross-backend-gate.log}" "${CROSS_BACKEND_MAX_DUP_LINES}" \
               "autobot-backend + autobot-slm-backend + autobot_shared + plugins" CROSS_BACKEND_MAX_DUP_LINES
           fi
           if [ "${failed}" = "0" ]; then

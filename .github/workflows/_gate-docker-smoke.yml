@@ -217,7 +217,7 @@ jobs:
             out="$(jq -n --arg p "$SLM_ADMIN_PASSWORD" '{username: "admin", password: $p}' \
               | fe_http --header 'Content-Type: application/json' "$url/auth/login")"
             # no newline in out means an empty body (the status alone), never the status as body
-            case "$out" in *$'\n'*) printf '%s\n' "${out#*$'\n'}" ;; *) printf '\n' ;; esac > /tmp/slm-login.json
+            case "$out" in *$'\n'*) printf '%s\n' "${out#*$'\n'}" ;; *) printf '\n' ;; esac > "${RUNNER_TEMP}/slm-login.json"
             out="${out%%$'\n'*}"; printf '%s' "${out:-000}"
           }
           read_users() {
@@ -227,7 +227,7 @@ jobs:
           }
           code="$(login)"
           [ "$code" = 200 ] || { echo "::error::SLM login answered $code with autobot_users up"; exit 1; }
-          token="$(jq -r .access_token /tmp/slm-login.json)"
+          token="$(jq -r .access_token "${RUNNER_TEMP}/slm-login.json")"
           echo "::add-mask::$token"
           code="$(read_users)"
           [ "$code" = 200 ] || { echo "::error::autobot-users answered $code with autobot_users up"; exit 1; }
