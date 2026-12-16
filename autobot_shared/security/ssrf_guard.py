@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import socket
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Awaitable, Callable
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
@@ -140,9 +140,12 @@ async def pinned_connector(url: str) -> aiohttp.TCPConnector:
 # harvest them (#13624). Per-hop IP pinning already blocks redirects to private
 # addresses; it does nothing about this case.
 #
+# This is the ONE credential-header set: ``api/http_client_mcp.py`` builds its refused-header list from it
+# (#17662), so a header added here is refused on the LLM HTTP tool and dropped on a cross-origin redirect.
+#
 # An explicit list, deliberately not a pattern: ``*-token``/``*-key`` would also
 # strip ``idempotency-key`` and ``x-correlation-id``, which are not credentials.
-_CREDENTIAL_HEADERS = frozenset(
+CREDENTIAL_HEADERS = frozenset(
     {
         # fetch-spec set
         "authorization",
@@ -214,7 +217,7 @@ def _headers_for_hop(headers: dict | None, from_url: str, to_url: str, *, drop_b
     kept = {}
     for name, value in headers.items():
         lowered = name.lower()
-        if cross_origin and lowered in _CREDENTIAL_HEADERS:
+        if cross_origin and lowered in CREDENTIAL_HEADERS:
             continue
         if drop_body and lowered in _BODY_HEADERS:
             continue
@@ -232,6 +235,23 @@ def _method_for_hop(method: str, status: int) -> str:
     return method
 
 
+HopCheck = Callable[[str], Awaitable[None]]
+
+
+async def _open_hop_session(
+    url: str, timeout: aiohttp.ClientTimeout | None, hop_check: HopCheck | None, trust_internal: bool
+) -> aiohttp.ClientSession:
+    """Run the caller's *hop_check*, then open a session whose connector is safe for *url* (one hop)."""
+    if hop_check is not None:
+        await hop_check(url)
+    if trust_internal:
+        from autobot_shared.egress_allowlist import is_internal_origin
+
+        if await is_internal_origin(url):
+            return aiohttp.ClientSession(timeout=timeout)
+    return aiohttp.ClientSession(connector=await pinned_connector(url), timeout=timeout)
+
+
 @asynccontextmanager
 async def pinned_request_with_redirects(
     method: str,
@@ -241,6 +261,9 @@ async def pinned_request_with_redirects(
     timeout: aiohttp.ClientTimeout | None = None,
     max_redirects: int = 5,
     ssl: Any = None,
+    hop_check: HopCheck | None = None,
+    trust_internal: bool = False,
+    body: dict | None = None,
 ) -> AsyncIterator[aiohttp.ClientResponse]:
     """SSRF-safe request that follows redirects, re-pinning EACH hop (#13019).
 
@@ -256,6 +279,15 @@ async def pinned_request_with_redirects(
     :class:`SSRFError` instead of being followed, exactly like the initial
     URL would be.
 
+    *hop_check* (#17827) is awaited with EVERY hop URL, the first included, before that hop connects; a caller
+    with its own destination policy (an allowlist) raises from it and the chain stops there. With
+    *trust_internal* a hop whose origin is on the operator's internal-origin allowlist
+    (:func:`autobot_shared.egress_allowlist.is_internal_origin`) skips IP pinning, since such an origin is
+    legitimately private; every other hop is still pinned to a public address.
+
+    *body* (``json=``/``data=`` kwargs for the request) rides every hop that keeps the method, and is dropped
+    once a redirect rewrites the method (a 301/302 POST or 303 becomes a GET).
+
     Bounded by *max_redirects*: an exhausted chain raises :class:`SSRFError`
     (distinguishable from a natural network failure) rather than silently
     truncating.
@@ -269,18 +301,14 @@ async def pinned_request_with_redirects(
     current_method = method
     current_headers = headers
     for _ in range(max_redirects + 1):
-        connector = await pinned_connector(current_url)
-        session = aiohttp.ClientSession(connector=connector, timeout=timeout)
+        session = await _open_hop_session(current_url, timeout, hop_check, trust_internal)
         try:
-            # SSRF mitigated: pinned_connector(current_url) above runs the real
-            # resolve_safe_ip guard on THIS hop's URL and pins the resolved public
-            # IP (defeats DNS-rebind); redirects are disabled so every hop is
-            # re-validated here rather than followed by aiohttp.
-            # py/full-ssrf here is a false positive; inline codeql[...] comments do
-            # NOT dismiss alerts (#12307); the alert is dismissed citing the
-            # reason documented in .github/codeql/codeql-config.yml.
+            # SSRF mitigated: _open_hop_session ran the real resolve_safe_ip guard on THIS hop's URL and
+            # pinned the resolved public IP (defeats DNS-rebind); redirects are disabled so every hop is
+            # re-validated rather than followed by aiohttp. py/full-ssrf here is a false positive; inline
+            # codeql[...] comments do NOT dismiss alerts (#12307); see .github/codeql/codeql-config.yml.
             resp = await session.request(
-                current_method, current_url, headers=current_headers, allow_redirects=False, ssl=ssl
+                current_method, current_url, headers=current_headers, allow_redirects=False, ssl=ssl, **(body or {})
             )
         except Exception:
             await session.close()
@@ -302,6 +330,7 @@ async def pinned_request_with_redirects(
         current_headers = _headers_for_hop(
             current_headers, current_url, next_url, drop_body=next_method != current_method
         )
+        body = body if next_method == current_method else None
         current_method = next_method
         current_url = next_url
 

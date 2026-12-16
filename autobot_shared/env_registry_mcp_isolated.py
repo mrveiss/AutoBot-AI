@@ -22,3 +22,17 @@ register_env_var(
         component="backend",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MCP_HTTP_CLIENT_MAX_REDIRECTS",
+        type=int,
+        default=3,
+        description=(
+            "Most redirects the HTTP client MCP bridge follows for one request (#17827). Every hop is "
+            "re-checked against the domain allowlist and the SSRF guard before it connects; a chain "
+            "longer than this is refused (HTTP 403). 0 refuses any redirect. Clamped to 0-10."
+        ),
+        component="security",
+    )
+)

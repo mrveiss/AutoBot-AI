@@ -32,6 +32,7 @@ from urllib.parse import urlparse
 
 import aiohttp
 from fastapi import APIRouter, Depends, HTTPException
+from yarl import URL
 
 from api.schemas_workflows import (
     HTTPClientMCPTool,
@@ -45,9 +46,9 @@ from api.schemas_workflows import (
 from auth_middleware import check_admin_permission
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
-from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
+from autobot_shared.security.ssrf_guard import SSRFError, pinned_request_with_redirects
 from autobot_shared.time_utils import now_utc
 from constants.network_constants import NetworkConstants
 from services.mcp_bridge_manifest import MCPBridgeManifest
@@ -105,7 +106,8 @@ ALLOWED_PARENT_DOMAINS = [
     "githubusercontent.com",  # Allows *.githubusercontent.com
 ]
 
-# Headers that should never be sent (security risk)
+# Headers that should never be sent (security risk): the canonical credential-header set (#17662), so a
+# header added there (x-internal-api-key included) is refused here too.
 BLOCKED_HEADERS = [
     "authorization",
     "cookie",
@@ -115,6 +117,9 @@ BLOCKED_HEADERS = [
     "x-csrf-token",
     "x-xsrf-token",
 ]
+
+# Redirects followed per request; each hop is re-validated (#17827). Registered in env_registry_security.
+MAX_REDIRECTS = env_int_clamped("AUTOBOT_MCP_HTTP_CLIENT_MAX_REDIRECTS", 3, min_v=0, max_v=10)
 
 # Rate limiting
 MAX_REQUESTS_PER_MINUTE = env_int_clamped("AUTOBOT_MCP_HTTP_CLIENT_RATE_LIMIT", 120, min_v=1, max_v=1_000_000)
@@ -141,45 +146,20 @@ def _try_parse_json(body: str | None) -> JSONObject | None:
         return None
 
 
-def _build_request_kwargs(
-    url: str,
-    headers: Dict[str, str],
-    timeout: int,
-    params: Dict[str, str] | None = None,
-    json_body: JSONObject | None = None,
-    form_data: Dict[str, str] | None = None,
-) -> Dict[str, Any]:
-    """
-    Build request kwargs dictionary for aiohttp session.request.
-
-    Issue #665: Extracted from execute_http_request to reduce function length.
-
-    Args:
-        url: Target URL
-        headers: Request headers
-        timeout: Timeout in seconds
-        params: Optional query parameters
-        json_body: Optional JSON body
-        form_data: Optional form data
-
-    Returns:
-        Dictionary of kwargs for session.request
-    """
-    request_kwargs = {
-        "url": url,
-        "headers": headers,
-        "timeout": aiohttp.ClientTimeout(total=timeout),
-        "ssl": True,  # Enforce SSL verification
-    }
-
-    if params:
-        request_kwargs["params"] = params
+def _build_body_kwargs(json_body: JSONObject | None, form_data: Dict[str, str] | None) -> Dict[str, Any]:
+    """The ``json=``/``data=`` kwargs for the request, if any (#17827: the guarded fetch owns the rest)."""
+    body_kwargs: Dict[str, Any] = {}
     if json_body:
-        request_kwargs["json"] = json_body
+        body_kwargs["json"] = json_body
     if form_data:
-        request_kwargs["data"] = form_data
+        body_kwargs["data"] = form_data
+    return body_kwargs
 
-    return request_kwargs
+
+async def _assert_hop_allowed(url: str) -> None:
+    """Per-hop gate (#17827): the domain allowlist, applied to every URL the chain visits, not just the first."""
+    if not is_domain_allowed(url):
+        raise HTTPException(status_code=403, detail="Domain not allowed (redirect target or URL not on allowlist)")
 
 
 def _build_http_response(
@@ -575,7 +555,7 @@ async def execute_http_request(
     """
     Execute HTTP request with security controls.
 
-    Issue #665: Refactored to use _build_request_kwargs and _build_http_response helpers.
+    Issue #665: Refactored to use _build_body_kwargs and _build_http_response helpers.
 
     This is the core HTTP execution layer with:
     - Timeout management
@@ -588,30 +568,38 @@ async def execute_http_request(
         if "User-Agent" not in request_headers:
             request_headers["User-Agent"] = "AutoBot-HTTP-Client/1.0"
 
-        # Build request kwargs (Issue #665: uses extracted helper)
-        http_client = get_http_client()
-        # Issue #12119: tracked_session() so this MCP HTTP request counts as
-        # in-flight; a concurrent pool resize cannot close the session mid-request.
-        async with http_client.tracked_session() as session:
-            request_kwargs = _build_request_kwargs(url, request_headers, timeout, params, json_body, form_data)
+        target = str(URL(url).update_query(params)) if params else url
+        # #17827: every redirect hop is re-checked by the shared guarded fetch (allowlist via hop_check, public
+        # address via per-hop IP pinning unless the origin is on the internal allowlist) and the chain is capped.
+        async with pinned_request_with_redirects(
+            method,
+            target,
+            headers=request_headers,
+            timeout=aiohttp.ClientTimeout(total=timeout),
+            max_redirects=MAX_REDIRECTS,
+            ssl=True,  # Enforce SSL verification
+            hop_check=_assert_hop_allowed,
+            trust_internal=True,
+            body=_build_body_kwargs(json_body, form_data),
+        ) as response:
+            # Check response size before reading (if Content-Length provided)
+            content_length = response.headers.get("Content-Length")
+            if content_length and int(content_length) > MAX_RESPONSE_SIZE:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Response too large: {content_length} bytes (max: {MAX_RESPONSE_SIZE})",
+                )
 
-            # Execute the request
-            async with session.request(method, **request_kwargs) as response:
-                # Check response size before reading (if Content-Length provided)
-                content_length = response.headers.get("Content-Length")
-                if content_length and int(content_length) > MAX_RESPONSE_SIZE:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"Response too large: {content_length} bytes (max: {MAX_RESPONSE_SIZE})",
-                    )
+            # Read response body (Issue #315 - uses helper)
+            body = None if method.upper() == "HEAD" else await _read_response_body_chunked(response)
+            json_response = _try_parse_json(body)
 
-                # Read response body (Issue #315 - uses helper)
-                body = None if method.upper() == "HEAD" else await _read_response_body_chunked(response)
-                json_response = _try_parse_json(body)
+            # Build response (Issue #665: uses extracted helper)
+            return _build_http_response(response, method, body, json_response)
 
-                # Build response (Issue #665: uses extracted helper)
-                return _build_http_response(response, method, body, json_response)
-
+    except SSRFError as e:
+        logger.warning("HTTP request refused by the SSRF guard: %s", e)
+        raise HTTPException(status_code=403, detail="Request target refused (redirect or address not allowed)")
     except asyncio.TimeoutError:
         logger.error("HTTP request timed out after %s seconds: %s", timeout, url)
         raise HTTPException(status_code=504, detail=f"Request timed out after {timeout} seconds")
