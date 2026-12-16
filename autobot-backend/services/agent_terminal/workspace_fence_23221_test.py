@@ -70,7 +70,7 @@ def _shell_manager():
         return shells[pty_session_id]
 
     manager.create_session.side_effect = _create
-    manager.close_session.side_effect = shells.pop
+    manager.close_session.side_effect = lambda sid: shells.pop(sid, None)
     return manager
 
 

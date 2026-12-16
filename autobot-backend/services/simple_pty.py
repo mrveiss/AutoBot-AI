@@ -18,6 +18,7 @@ import time
 from autobot_shared.fd_poll import poll_readable, seconds_to_poll_timeout_ms
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import TimingConstants
+from services.pty_process_group import group_of, kill_group
 
 logger = get_logger(__name__)
 
@@ -495,12 +496,12 @@ class SimplePTY:
     def cleanup(self) -> None:
         """Clean up PTY"""
         self.running = False
+        pgid = group_of(self.process)  # recorded before any wait: stragglers are killed after the grace period
         # Signal writer thread to stop
         try:
             self.input_queue.put(None)
         except Exception as e:
             logger.debug("Failed to signal writer thread: %s", e)
-
         # Close file descriptor
         if self.master_fd:
             # Publish None FIRST, then close the fd we took (#17381). The old
@@ -515,8 +516,6 @@ class SimplePTY:
 
         # Terminate process
         if self.process:
-            if self.process.poll() is None:  # the leader's children die with it: a reaped pid may be reused
-                self.send_signal(signal.SIGKILL)
             try:
                 self.process.terminate()
                 # Wait briefly for graceful shutdown; avoids blocking sleep on event loop
@@ -529,6 +528,7 @@ class SimplePTY:
                     self.process.wait()
             except Exception as e:
                 logger.debug("Failed to terminate process: %s", e)
+            kill_group(pgid, signal.SIGKILL, self.session_id)  # whatever the leader left running, exited or not
             self.process = None
 
         # #17355: this does NOT wait, and the comments here used to say it did.

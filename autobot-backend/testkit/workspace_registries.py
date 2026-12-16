@@ -13,7 +13,12 @@ already imported them: a test that never loaded them has nothing registered.
 import asyncio
 import sys
 
+import pytest
 import pytest_asyncio
+
+from autobot_shared.logging_manager import get_logger
+
+logger = get_logger(__name__)
 
 _SESSION_WORKSPACE = "services.agent_terminal.session_workspace"
 _WORKSPACE_FENCE = "services.agent_terminal.workspace_fence"
@@ -35,25 +40,31 @@ def _clear(module_name: str, registries: tuple) -> None:
         getattr(module, name).clear()
 
 
-async def _stop_beats() -> None:
+def _beats() -> list:
     module = sys.modules.get(_SESSION_WORKSPACE)
     if module is None:
-        return
-    beats = [*module._heartbeats.values(), *module._retries.values(), *module._unscoped_retries.values()]
-    for beat in beats:
-        beat.cancel()
-    await asyncio.gather(*beats, return_exceptions=True)
+        return []
+    return [*module._heartbeats.values(), *module._retries.values(), *module._unscoped_retries.values()]
 
 
-def _clear_all() -> None:
+@pytest.fixture(autouse=True)
+def empty_workspace_registries():
+    """Every registry empty at setup and at teardown (sync: a sync test gets no event loop from it)."""
+    _clear(_SESSION_WORKSPACE, _SESSION_REGISTRIES)
+    _clear(_WORKSPACE_FENCE, _FENCE_REGISTRIES)
+    yield
     _clear(_SESSION_WORKSPACE, _SESSION_REGISTRIES)
     _clear(_WORKSPACE_FENCE, _FENCE_REGISTRIES)
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def empty_workspace_registries():
-    """Every registry empty at setup and at teardown, the beats cancelled in between."""
-    _clear_all()
+async def stop_workspace_beats(empty_workspace_registries):
+    """Cancel and await the beats a test left (a beat is a task on that test's loop), before the registries clear."""
     yield
-    await _stop_beats()
-    _clear_all()
+    beats = _beats()  # nothing to await unless the module is loaded and has beats
+    for beat in beats:
+        beat.cancel()
+    try:
+        await asyncio.gather(*beats, return_exceptions=True)
+    except RuntimeError as e:  # a beat of another test's loop cannot be awaited on this one
+        logger.warning("Could not await a workspace beat of another event loop: %s", e)

@@ -79,6 +79,12 @@ def tracked_run(holder: str) -> Iterator[None]:
                 _runs.pop(holder, None)
 
 
+def _signal_group(pty: Any, pty_session_id: str) -> None:
+    """SIGKILL *pty*'s process group if its shell is alive (a dead shell's pid may be reused: never signal it)."""
+    if pty.is_alive() and not pty.send_signal(signal.SIGKILL):
+        logger.warning("Could not signal the process group of shell %s; closing it anyway", pty_session_id)
+
+
 def _kill_shell(manager: Any, pty_session_id: str, bound: Any = None) -> None:
     """SIGKILL the shell's whole process group, then close the session.
 
@@ -87,13 +93,14 @@ def _kill_shell(manager: Any, pty_session_id: str, bound: Any = None) -> None:
     ``close_session`` alone only terminates the leader, and a child in the group would keep writing.
     """
     pty = manager.get_session(pty_session_id)
-    if bound is not None and pty is not bound:  # the id names another holder's shell, or none: ours is not to close
-        if pty is None and bound.process is not None and bound.is_alive():  # ours, still running, no longer listed
-            bound.send_signal(signal.SIGKILL)
+    if bound is not None and pty is not bound:
+        # None: the manager already cleaned a shell it no longer lists; another instance: the id is not ours to close.
+        if pty is None and bound.is_alive():  # ours, still running, but unlisted: nothing else will stop it
+            _signal_group(bound, pty_session_id)
+            bound.cleanup()  # releases its fd and threads, which the manager's close would have
         return
-    if pty is not None and pty.is_alive():  # a dead shell's pid may be reused: never signal it
-        if not pty.send_signal(signal.SIGKILL):
-            logger.warning("Could not signal the process group of shell %s; closing it anyway", pty_session_id)
+    if pty is not None:
+        _signal_group(pty, pty_session_id)
     manager.close_session(pty_session_id)
 
 

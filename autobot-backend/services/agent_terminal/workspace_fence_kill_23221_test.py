@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from services import simple_pty
+from services import pty_process_group, simple_pty
 from services.agent_terminal import workspace_fence
 from services.agent_terminal.workspace_fence import stop_holder_commands
 
@@ -24,19 +24,54 @@ def _running_shell(monkeypatch, order):
     popen.return_value.pid = 4242
     popen.return_value.poll.return_value = None
     popen.return_value.terminate.side_effect = lambda: order.append("terminate")
+    popen.return_value.wait.side_effect = lambda timeout=None: order.append("wait")
+    popen.return_value.kill.side_effect = lambda: order.append("kill")
     monkeypatch.setattr(simple_pty.os, "getpgid", lambda pid: pid)
     monkeypatch.setattr(simple_pty.os, "getpgrp", lambda: 1)
     monkeypatch.setattr(simple_pty.os, "killpg", lambda pgid, sig: order.append(("killpg", pgid, sig)))
     return shell
 
 
-def test_cleanup_kills_the_process_group_before_it_terminates_the_leader(monkeypatch):
+def test_cleanup_terminates_the_leader_and_waits_before_it_kills_the_stragglers_of_the_group(monkeypatch):
     order = []
     shell = _running_shell(monkeypatch, order)
 
     shell.cleanup()
 
-    assert order == [("killpg", 4242, signal.SIGKILL), "terminate"]
+    assert order == ["terminate", "wait", ("killpg", 4242, signal.SIGKILL)]
+
+
+def test_cleanup_kills_the_group_even_when_the_leader_had_to_be_killed_too(monkeypatch):
+    order = []
+    shell = _running_shell(monkeypatch, order)
+    waits = iter([TimeoutError, None])
+
+    def _wait(timeout=None):
+        order.append("wait")
+        if next(waits):
+            raise TimeoutError
+
+    shell.process.wait.side_effect = _wait
+
+    shell.cleanup()
+
+    assert order == ["terminate", "wait", "kill", "wait", ("killpg", 4242, signal.SIGKILL)]
+
+
+def test_a_group_that_already_ended_is_a_debug_line_not_an_error(monkeypatch):
+    shell = _running_shell(monkeypatch, [])
+    logged = MagicMock()
+    monkeypatch.setattr(pty_process_group, "logger", logged)
+
+    def _gone(pgid, sig):
+        raise ProcessLookupError
+
+    monkeypatch.setattr(simple_pty.os, "killpg", _gone)
+
+    shell.cleanup()
+
+    logged.error.assert_not_called()
+    logged.debug.assert_called_once()
 
 
 def test_cleanup_leaves_the_group_of_an_already_exited_leader_alone(monkeypatch):
@@ -89,3 +124,36 @@ async def test_an_id_that_now_names_another_holders_shell_leaves_that_shell_and_
     manager.close_session.assert_not_called()
     other.send_signal.assert_not_called()
     stale.send_signal.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_an_unlisted_running_shell_is_signalled_then_cleaned_up_to_release_its_fd_and_threads():
+    bound = MagicMock()
+    bound.is_alive.return_value = True
+    manager = MagicMock()
+    manager.get_session.return_value = None
+    workspace_fence.bind_shell("h", "conv-1", manager, bound)
+
+    stop_holder_commands("h")
+
+    bound.send_signal.assert_called_once_with(signal.SIGKILL)
+    bound.cleanup.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_signal_to_an_unlisted_shell_warns_and_it_is_still_cleaned_up(monkeypatch):
+    bound = MagicMock()
+    bound.is_alive.return_value = True
+    bound.send_signal.return_value = False
+    manager = MagicMock()
+    manager.get_session.return_value = None
+    logged = MagicMock()
+    monkeypatch.setattr(workspace_fence, "logger", logged)
+    workspace_fence.bind_shell("h", "conv-1", manager, bound)
+
+    stop_holder_commands("h")
+
+    assert [c.args[1:] for c in logged.warning.call_args_list if c.args[0].startswith("Could not signal")] == [
+        ("conv-1",)
+    ]
+    bound.cleanup.assert_called_once_with()
