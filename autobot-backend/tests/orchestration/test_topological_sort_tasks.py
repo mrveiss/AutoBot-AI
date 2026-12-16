@@ -142,3 +142,19 @@ async def test_wait_for_dependencies_raises_on_dependency_outside_the_workflow()
     strategy = _handler()._strategies[ExecutionStrategy.SEQUENTIAL]
     with pytest.raises(WorkflowValidationError, match="not in the workflow"):
         await asyncio.wait_for(strategy._wait_for_dependencies(_task("B", ["ghost"]), {}), timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_a_plan_with_an_unknown_dependency_is_refused_before_any_task_runs():
+    """A completed task's result is never lost to a later refusal: the check runs before the first task (#23262)."""
+    strategy = _handler()._strategies[ExecutionStrategy.SEQUENTIAL]
+    ran = []
+
+    async def _record(task, ctx):
+        ran.append(task.task_id)
+        return {"status": "completed", "output": {}, "execution_time": 0.0, "agent": "test_agent"}
+
+    strategy._execute_single_task = _record
+    with pytest.raises(WorkflowValidationError, match="not in the workflow"):
+        await asyncio.wait_for(strategy.execute(_plan([_task("A"), _task("B", ["ghost"])])), timeout=5)
+    assert ran == []

@@ -50,7 +50,7 @@ the SLM, the workers, the proxy config, the frontend WebSocket client.
 | A1 | Acyclic dependency order → `orchestration/workflow_planning.py` `topological_sort_tasks` | In-degree is counted on the dependency but decremented on the dependent, so dependents sort before their dependencies and `SequentialStrategy` waits forever. Cycles are appended silently. Tests stub the sort with identity. | adopt (defect fix) | #23252 |
 | A2 | Total acquisition order → `agents/scope_enforcement.py` `_acquire_all` | All-or-nothing, so no deadlock, but taken in caller order, so overlapping sets can livelock | adopt | #23253 |
 | A3 | Refuse a cyclic route → `message_origin.py` `chain` | Documented "for cycle detection", but nothing reads it; A→B→A is stopped only by depth or timeout | adopt | #23254 |
-| A4 | Isolate lanes and receivers → `live_event_manager.py` `_send_to_clients` | Serial `send_json` with no timeout, so one slow client stalls every publish, approvals included | adopt with conditions (per-client bounded queue plus timeout first; a priority lane only if measured) | #23255 |
+| A4 | Isolate lanes and receivers → `live_event_manager.py` `_send_to_clients` | Serial `send_json` with no timeout (sent after the publish lock is released), so one slow client stalls every publish it receives and that publish's later recipients, approvals included | adopt with conditions (per-client bounded queue plus timeout first; a priority lane only if measured) | #23255 |
 | A5 | Per-lane back-pressure → `turn_control.py`, `events/stream_manager.py`, `api/a2a.py`, `intelligence/streaming_executor.py` | Unbounded queues and uncapped per-task streams on hot paths | adopt with conditions (full-queue policy per event class) | #23256 |
 | A6 | Forward units, not snapshots → `models.py` `to_workflow_message`, `ChatController.ts` | Each token re-sends and re-cleans the whole reply, which is O(n²) | adopt with conditions (paired BE and FE contract) | #23257, #23258 |
 | A7 | Route carried in the message | Routing is central (gateway router plus registry) | **rejected on hidden metrics**: a route carried in the message can be forged, and it would bypass central policy, RBAC and egress checks | — |
@@ -82,7 +82,7 @@ Issues this research produced or is the analysis for (#18967). Each one links ba
 - #23252 — bug(orchestration): sequential workflows hang — topological_sort_tasks orders dependents before their dependencies
 - #23253 — fix(agents): _acquire_all takes scopes in caller order — overlapping sets can livelock
 - #23254 — fix(agents): the message chain header claims cycle detection but nothing reads it — A→B→A is refused only by depth or timeout
-- #23255 — bug(live-events): one slow /ws/live client stalls publish for every subscriber, approvals included
+- #23255 — bug(live-events): one slow /ws/live client stalls every publish it receives and that publish's later recipients, approvals included
 - #23256 — fix(streaming): unbounded queues on hot paths — turn queue, per-task streams, a2a SSE, streaming executor
 - #23257 — perf(chat-stream): backend re-sends the full accumulated reply per token — switch to delta framing (BE)
 - #23258 — perf(chat-stream): frontend consumes delta frames instead of cumulative content (FE)
