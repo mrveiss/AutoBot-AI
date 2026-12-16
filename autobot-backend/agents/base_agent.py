@@ -475,7 +475,7 @@ class BaseAgent(ABC):
             )
 
     async def send_message_to_agent(self, recipient_id: str, message_data: Any, timeout: float = 30.0) -> Any | None:
-        """Send a message to another agent"""
+        """Send a message to another agent; raises ChainCycleError for a self or in-chain recipient (#23254)."""
         if not self.communication_protocol:
             logger.error("Communication not initialized for agent %s", self.agent_id)
             return None

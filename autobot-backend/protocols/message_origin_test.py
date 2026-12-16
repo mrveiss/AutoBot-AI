@@ -274,6 +274,11 @@ class TestCycleRefusal:
             with pytest.raises(ChainCycleError):
                 stamp(_header(recipient="relay_b", message_type=kind), "relay_b")
 
+    def test_a_self_hop_inside_a_handled_request_is_refused(self):
+        with acting_for(Origin("x", ("a",))):
+            with pytest.raises(ChainCycleError):
+                stamp(_header(recipient="b", message_type=MessageType.REQUEST), "b")
+
     def test_a_to_b_to_c_is_allowed(self):
         header = _header(recipient="agent_c", message_type=MessageType.REQUEST)
         with acting_for(Origin("agent_a", ("agent_a",))):
