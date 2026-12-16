@@ -12,8 +12,9 @@ like Datadog and New Relic.
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
+from api.integration_credential_headers import HEADER_API_KEY, HEADER_APP_KEY
 from api.schemas_code import (
     MonitoringAlertsResponse,
     MonitoringConnectionTestResponse,
@@ -111,8 +112,8 @@ async def list_providers() -> Dict[str, List[Dict[str, str]]]:
 )
 async def list_hosts(
     provider: str,
-    api_key: str = Query(..., description="API key"),
-    app_key: str | None = Query(None, description="Application key (Datadog)"),
+    api_key: str = Header(..., alias=HEADER_API_KEY, description="API key"),
+    app_key: str | None = Header(None, alias=HEADER_APP_KEY, description="Application key (Datadog)"),
 ) -> Dict[str, Any]:
     """List monitored hosts or applications.
 
@@ -154,8 +155,8 @@ async def list_hosts(
 async def query_metrics(
     provider: str,
     request: MetricsQueryRequest,
-    api_key: str = Query(..., description="API key"),
-    app_key: str | None = Query(None, description="Application key (Datadog)"),
+    api_key: str = Header(..., alias=HEADER_API_KEY, description="API key"),
+    app_key: str | None = Header(None, alias=HEADER_APP_KEY, description="Application key (Datadog)"),
     account_id: str | None = Query(None, description="Account ID (New Relic)"),
 ) -> Dict[str, Any]:
     """Query metrics from monitoring provider.
@@ -197,8 +198,8 @@ async def query_metrics(
 )
 async def list_alerts(
     provider: str,
-    api_key: str = Query(..., description="API key"),
-    app_key: str | None = Query(None, description="Application key (Datadog)"),
+    api_key: str = Header(..., alias=HEADER_API_KEY, description="API key"),
+    app_key: str | None = Header(None, alias=HEADER_APP_KEY, description="Application key (Datadog)"),
 ) -> Dict[str, Any]:
     """List active alerts and monitors.
 
@@ -240,8 +241,8 @@ async def list_alerts(
 async def get_events(
     provider: str,
     request: EventsQueryRequest,
-    api_key: str = Query(..., description="API key"),
-    app_key: str | None = Query(None, description="Application key (Datadog)"),
+    api_key: str = Header(..., alias=HEADER_API_KEY, description="API key"),
+    app_key: str | None = Header(None, alias=HEADER_APP_KEY, description="Application key (Datadog)"),
 ) -> Dict[str, Any]:
     """Get recent events from monitoring provider.
 
