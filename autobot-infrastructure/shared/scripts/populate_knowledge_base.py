@@ -40,7 +40,7 @@ logger = get_logger(__name__)
 # the way the other operator entry points in this tree do (#14129), and import
 # the canonical ``knowledge`` package rather than the ``knowledge_base``
 # backward-compatibility shim, whose own docstring points new code here.
-_BACKEND_DIR = Path(__file__).resolve().parents[3] / "autobot-backend"
+_BACKEND_DIR = project_root() / "autobot-backend"
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
