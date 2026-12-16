@@ -281,3 +281,17 @@ register_env_var(
         component="redis",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_DELTA_HOLD_MAX_CHARS",
+        type=int,
+        default=4096,
+        description=(
+            "Delta reply stream (#23257): the longest tail held back for one open construct (an unpaired tag opener "
+            "or an unclosed code span) before it is released as literal text so deltas keep flowing. Past it the "
+            "final frame, not the concatenated deltas, is authoritative."
+        ),
+        component="chat",
+    )
+)
