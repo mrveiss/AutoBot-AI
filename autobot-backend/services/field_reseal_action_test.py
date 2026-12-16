@@ -266,3 +266,24 @@ async def test_a_lost_connection_on_the_pm_site_resets_the_transaction_before_th
     assert session.rollbacks == 2  # the savepoint, then the outer transaction
     assert session.refreshed == [approval]
     assert "did NOT run" in _outcome(session)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_transaction_reset_is_named_and_the_redis_sites_still_reseal(rotation):
+    """The database is still down when the reset reloads the approval: no swallowing, and Redis is not skipped."""
+    from sqlalchemy.exc import DBAPIError
+
+    def _down(_instance):
+        raise ConnectionError("still down")
+
+    lost = DBAPIError("SELECT 1", {}, ConnectionError("gone"), connection_invalidated=True)
+    session = FakeAsyncSession(results=[lost], on_refresh=_down)
+
+    await action.execute_field_reseal(_approval(), session)
+
+    for site in redis_sites():
+        assert (
+            open_tagged(rotation.redis.data[site.location], context=storage_context("redis", site.location)) == _VALUE
+        )
+    body = _outcome(session)
+    assert "did NOT run" in body and f"{action.PM_SITE} (transaction reset failed)" in body

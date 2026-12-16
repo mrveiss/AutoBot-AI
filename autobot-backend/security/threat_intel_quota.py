@@ -147,14 +147,14 @@ async def consume_quota(
 async def _refund_reservation(spent: Dict[str, str]) -> None:
     """Give back the counter units a request reserved (best effort, like the quota itself: fail-open).
 
-    Each unit leaves ``spent`` once it is decremented, so a later cleanup that refunds the same ledger again
-    cannot return it twice; a unit that could not be returned stays in it.
+    Each unit leaves ``spent`` before it is decremented, so a later cleanup that refunds the same ledger again
+    cannot return it twice, even when this one is cancelled mid-decrement.
     """
     try:
         redis = await get_async_redis_client(database="main")
         for period in list(spent) if redis else ():
-            await redis.decr(spent[period])
-            spent.pop(period, None)
+            key = spent.pop(period)  # out of the ledger first: a cancel mid-decrement loses one decrement (fail-open)
+            await redis.decr(key)  # and never returns the unit twice
     except Exception as exc:
         logger.warning("threat-intel quota: refund failed (%s)", type(exc).__name__)
 
@@ -185,7 +185,12 @@ async def _reserve_rolled_over(provider: str, spent: Dict[str, str]) -> str | No
     if not changed:
         return None
     fresh: Dict[str, str] = {}
-    if period := await consume_quota(provider, changed, spent_keys=fresh):
+    try:
+        period = await consume_quota(provider, changed, spent_keys=fresh)
+    except BaseException:  # cancelled mid-way: the units already incremented are in no ledger the caller can see
+        await _refund_reservation(fresh)
+        raise
+    if period:
         await _refund_reservation(spent)  # nothing is sent, so the first reservation is returned too
         return period
     spent.update(fresh)

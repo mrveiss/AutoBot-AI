@@ -178,3 +178,13 @@ def test_nested_find_exec_is_assessed_in_linear_work(monkeypatch):
     monkeypatch.setattr(container_cli_check, "_line_findings", _counted)
     container_cli_check.container_cli_findings("find . -exec " * 30 + "true")
     assert len(calls) < 200
+
+
+def test_find_exec_operands_are_cut_exactly_where_find_ends_them():
+    """The operand scan alone (no whole-line scan can mask it): a literal ``+`` stays in, ``{} +`` ends it."""
+    from security.docker_unwrap import find_exec_operands
+
+    literal = ["find", ".", "-exec", "env", "-u", "+", "docker", "run", "alpine", ";", "-name", "x"]
+    assert find_exec_operands(literal) == [["env", "-u", "+", "docker", "run", "alpine"]]
+    placeholder = ["find", ".", "-exec", "echo", "{}", "+", "-name", "docker"]
+    assert find_exec_operands(placeholder) == [["echo", "{}"]]

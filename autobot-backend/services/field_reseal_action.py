@@ -149,6 +149,19 @@ async def _reset_after_lost_connection(approval: "Approval", session: "AsyncSess
     await session.refresh(approval)  # a rollback expires the loaded approval; the outcome record reads it
 
 
+async def _reset_failure(approval: "Approval", session: "AsyncSession") -> list[str]:
+    """Reset the transaction; a reset that fails (database still down) is named as a site failure, never swallowed.
+
+    The Redis sites still run, and the outcome record that follows fails visibly if the database is still gone.
+    """
+    try:
+        await _reset_after_lost_connection(approval, session)
+    except Exception as exc:  # noqa: BLE001 -- any database error; CancelledError still propagates
+        logger.error("Reset of the transaction after a lost connection failed: %s", type(exc).__name__)
+        return [f"{PM_SITE} (transaction reset failed)"]
+    return []
+
+
 async def _reseal_pm_isolated(approval: "Approval", session: "AsyncSession", previous: bytes) -> SiteOutcome:
     """A database error on the PM site is that site's failure, never the batch's, like the Redis sites (#22994).
 
@@ -161,9 +174,10 @@ async def _reseal_pm_isolated(approval: "Approval", session: "AsyncSession", pre
             return await _reseal_pm_configs(session, previous)
     except Exception as exc:  # noqa: BLE001 -- any database error; CancelledError still propagates
         logger.error("Re-seal of %s failed: %s", PM_SITE, type(exc).__name__)
+        failed = [f"{PM_SITE} (database error)"]
         if getattr(exc, "connection_invalidated", False):  # SQLAlchemy DBAPIError: the connection is gone
-            await _reset_after_lost_connection(approval, session)
-        return SiteOutcome(PM_SITE, failed=[f"{PM_SITE} (database error)"])
+            failed += await _reset_failure(approval, session)
+        return SiteOutcome(PM_SITE, failed=failed)
 
 
 async def _reseal_all(approval: "Approval", session: "AsyncSession", previous: bytes) -> list[SiteOutcome]:

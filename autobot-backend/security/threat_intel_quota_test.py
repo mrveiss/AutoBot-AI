@@ -404,3 +404,23 @@ class TestReservationLedger:
         await quota.refund_unbilled(held)
         await quota.refund_unbilled(held)  # a later cleanup refunding the same ledger
         assert held == {} and all(count == 0 for count in redis.counts.values())
+
+
+class TestRolloverCancel:
+    @pytest.mark.asyncio
+    async def test_a_cancel_during_the_rollover_consume_returns_the_fresh_units(self, redis):
+        spent = {
+            "day": "threat_intel:quota:virustotal:day:20261210",
+            "month": "threat_intel:quota:virustotal:month:202612",
+        }
+
+        async def _cancelled(provider, only=None, spent_keys=None):
+            key = "threat_intel:quota:virustotal:day:20261211"
+            redis.counts[key] = 1  # incremented, then cancelled before the result came back
+            spent_keys["day"] = key
+            raise asyncio.CancelledError
+
+        redis.counts[spent["day"]] = 1
+        with patch.object(quota, "consume_quota", _cancelled), pytest.raises(asyncio.CancelledError):
+            await quota._reserve_rolled_over(quota.VIRUSTOTAL, spent)
+        assert redis.counts["threat_intel:quota:virustotal:day:20261211"] == 0
