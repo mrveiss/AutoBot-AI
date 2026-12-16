@@ -3382,6 +3382,19 @@
       "retry": "Retry",
       "tabPath": "Connection Path"
     },
+    "orgModelConfig": {
+      "title": "Organisation model preference",
+      "description": "The LLM provider, LLM model and embedding model this organisation prefers. A field left empty uses the system default shown in it.",
+      "notSet": "This organisation has not saved a preference yet; the system defaults apply.",
+      "refresh": "Refresh",
+      "save": "Save preference",
+      "saved": "Organisation model preference saved.",
+      "fields": {
+        "llm_provider": "LLM provider",
+        "llm_model": "LLM model",
+        "embedding_model": "Embedding model"
+      }
+    },
     "embeddingSwitch": {
       "title": "Embedding Model Switch",
       "description": "Rebuild the knowledge base with another embedding model. Search keeps using the current model until the rebuild completes without failures.",
