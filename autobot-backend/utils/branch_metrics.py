@@ -9,13 +9,12 @@ Monitors branch health including divergence, file conflicts,
 age, and activity to enable early detection of problematic branches.
 """
 
-import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import List, Tuple
 
+from autobot_shared.git_probe import start_git
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 
@@ -63,16 +62,9 @@ class BranchMetricsCollector:
 
     async def _run_git_cmd(self, *args: str) -> Tuple[str, int]:
         """Run git command and return (output, returncode)."""
-        cmd = ["git", "-C", self.repo_path, *args]
-
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=scrubbed_git_env(),  # #16179
-            )
-            stdout, stderr = await proc.communicate()
+            proc = await start_git("-C", self.repo_path, *args)  # strict env scrub (#16218)
+            stdout, _ = await proc.communicate()
             return stdout.decode(encoding="utf-8").strip(), proc.returncode
         except Exception as e:
             logger.error("Git command failed: %s", e)

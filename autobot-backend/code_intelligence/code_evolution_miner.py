@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from autobot_shared.env_utils import env_int
+from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import strict_git_env
 from code_intelligence.anti_pattern_detector import AntiPatternDetector
@@ -89,12 +90,12 @@ class PatternLifecycle:
 
 
 def git_env() -> dict:
-    """The canonical scrub, narrowed to every ``GIT_`` name (#13882, #13983).
+    """The environment every ``_run_git`` call gets: the canonical scrub, narrowed to every ``GIT_`` name (#13882).
 
-    Why any scrub at all, and why wholesale beats a hand-written denylist, is
-    recorded once in :func:`autobot_shared.paths.scrubbed_git_env` — which this
-    composes since #15783 rather than repeating (the previous copy of that
-    reasoning lived here, and a fifth author still re-derived it).
+    Since #16218 ``_run_git`` goes through :func:`autobot_shared.git_probe.run_git`, whose strict default applies
+    exactly this, so nothing here passes it to a subprocess any more. It stays as this module's named rule: the
+    reasoning ``autobot_shared.paths.scrubbed_git_env`` records cites it, ``co_change_test`` pins the rule, and
+    ``services/git_call_sites_16218_test`` pins it against what ``run_git`` applies, so the two cannot drift apart.
 
     Narrowing further is safe *here* specifically: every caller is read-only and
     local — ``_run_git`` passes ``-C`` and runs ``log``/``show`` against a path
@@ -102,10 +103,6 @@ def git_env() -> dict:
     ``GIT_SSH_*`` or credential variable is load-bearing.
     """
     return strict_git_env()
-
-
-#: Back-compat alias — this module's own call site and the tests both import it.
-_git_env = git_env
 
 
 class GitCommandError(RuntimeError):
@@ -147,20 +144,15 @@ def _run_git(repo_path: str, *args: str) -> str:
     failure too.
     """
     try:
-        completed = subprocess.run(  # nosec B603 B607  # fixed argv, shell=False, no user-supplied option
+        completed = run_git(
             # -c core.quotepath=false: without it git C-quotes any non-ASCII path
             # ("lat\\303\\253le.py"), so the key depends on the reader's git config
             # and can never match a filesystem-derived path. errors="replace"
             # because a path byte that is not valid UTF-8 must not raise a
             # ValueError that the except clause below does not even catch.
-            ["git", "-c", "core.quotepath=false", "-C", repo_path, *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
+            ["-c", "core.quotepath=false", "-C", repo_path, *args],
             errors="replace",
             timeout=_GIT_TIMEOUT_SECONDS,
-            check=False,
-            env=git_env(),
         )
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         logger.warning("git %s failed in %s: %s", args, repo_path, exc)
