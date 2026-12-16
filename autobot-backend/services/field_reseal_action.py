@@ -14,6 +14,7 @@ and is named in the outcome. The outcome records site names and counts, never a 
 
 from __future__ import annotations
 
+import asyncio
 import binascii
 import uuid
 from dataclasses import dataclass, field
@@ -247,7 +248,7 @@ async def _record_then_reload(
     """
     try:
         await _record(record_as, session, done, reason)
-    except BaseException:
+    except (Exception, asyncio.CancelledError):  # not SystemExit / KeyboardInterrupt: no database IO on those
         if reload:
             await _reload_after_failed_record(approval, session)
         raise
