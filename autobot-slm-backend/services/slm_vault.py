@@ -88,8 +88,11 @@ OP_PENDING, OP_PROMOTE, OP_ROTATION_ABORT, OP_ROTATION_FINISH = (
 )
 OP_REMOTE_COPY_POSSIBLE, OP_DELETE_SCHEDULED = "remote-copy-possible", "delete-scheduled"
 #: The reserved row marking a root-key rotation in progress (#23198); it holds no secret, only the fingerprint of
-#: the KEK the pass is rewrapping to. Durable and in the vault's own table, so every worker sees it.
-ROTATION_MARKER, MARKER_TYPE = "slm-vault:rotation-in-progress", "vault-marker"
+#: the KEK the pass is rewrapping to. Durable and in the vault's own table, so every worker sees it. Its name is padded
+#: to the column width (255), past the 128 characters the secrets API accepts for a key, so no administrator-named
+#: secret, including one stored before the marker existed, can occupy or be mistaken for it (#22630).
+MARKER_TYPE = "vault-marker"
+ROTATION_MARKER = "slm-vault:rotation-in-progress:".ljust(NAME_MAX_LENGTH, "-")
 #: Appended to an entry's name for a value written but not yet promoted to current (#23201).
 PENDING_SUFFIX = ":pending"
 
@@ -428,6 +431,7 @@ async def _write_secret(
     """The write behind :func:`set_secret` and :func:`set_pending`, past the reserved-name check."""
     async with _scoped(db) as session:
         await rotation().refuse_during_rotation(session)
+        await rotation().serialise_name(session, name)
         row, verb = await _row_for_write(session, name, secret_type, create_only)
         row.category = category or row.category or "system"
         row.description = description if description is not None else row.description
@@ -447,6 +451,7 @@ async def _delete_row(db: AsyncSession | None, name: str, actor: str) -> bool:
     """The delete behind :func:`delete_secret` and :func:`delete_pending`, past the reserved-name check."""
     async with _scoped(db) as session:
         await rotation().refuse_during_rotation(session)
+        await rotation().serialise_name(session, name)
         row = await _find(session, name)
         if row is None:
             return False
@@ -514,6 +519,7 @@ async def promote_pending(
     """
     async with _scoped(db) as session:
         await rotation().refuse_during_rotation(session)
+        await rotation().serialise_name(session, name)
         pending = await _find(session, pending_name(name), lock=True)
         if pending is None:  # an earlier promotion landed: it must be this request's own, not a rival's
             _refuse_superseded(await _find(session, name), staged)

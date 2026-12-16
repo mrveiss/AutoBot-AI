@@ -24,6 +24,7 @@ _WRITERS = frozenset(
         "set_secret",
         "delete_secret",
         "set_pending",
+        "delete_pending",
         "promote_pending",
         "rewrap_secret",
         "update_metadata",
@@ -78,6 +79,10 @@ def test_no_sso_vault_write_goes_through_the_users_session(relative: str) -> Non
         ("slm_vault.set_secret(vault_db, 'n', 'v')", False),
         ("slm_vault.set_pending(session, 'n', 'v')", True),
         ("slm_vault.promote_pending(db, 'n')", True),
+        ("slm_vault.delete_pending(session, 'n')", True),
+        ("slm_vault.delete_pending(vault_db, 'n')", False),
+        ("slm_vault.delete_pending(None, 'n')", False),
+        ("from services.slm_vault import delete_pending", True),
         ("slm_vault.rotation().rewrap_secret(session, 'n', 'k')", True),  # the rotation writers, via the accessor
         ("slm_vault.rotation().rewrap_secret(None, 'n', 'k')", False),
         ("other.rotation().rewrap_secret(session, 'n', 'k')", False),  # not the vault's accessor

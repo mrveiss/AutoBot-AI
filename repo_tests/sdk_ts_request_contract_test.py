@@ -203,10 +203,30 @@ def _sent_names(body_text: str) -> frozenset[str]:
     assignment in the method rather than modelling control flow."""
     names: set[str] = set()
     body_text = _without_comments(body_text)  # a comment before a key is not part of the key (#23231)
-    for literal in re.findall(r"(?<!\$)\{([^{}]*)\}", body_text):
-        names.update(_literal_keys(literal))
+    masked = _mask_strings(body_text)  # braces inside a string (`console.debug("{offset}")`) delimit no literal
+    for found in re.finditer(r"(?<!\$)\{([^{}]*)\}", masked):
+        names.update(_literal_keys(body_text[found.start(1) : found.end(1)]))
     names.update(re.findall(r"\w+\[[\"']([\w$]+)[\"']\]\s*=(?!=)", body_text))
     return frozenset(names)
+
+
+def _mask_strings(text: str) -> str:
+    """*text* with the inside of every quoted string blanked (same length, quotes kept), so a delimiter search skips it."""
+    masked: list[str] = []
+    quote, chars = "", iter(text)
+    for char in chars:
+        if quote:
+            if char == "\\":
+                masked.append(" " + (" " if next(chars, "") else ""))  # an escaped character never closes the string
+            elif char == quote:
+                quote = ""
+                masked.append(char)
+            else:
+                masked.append(" ")
+        else:
+            quote = char if char in "\"'`" else ""
+            masked.append(char)
+    return "".join(masked)
 
 
 def _split_top_level(text: str) -> list[str]:
@@ -234,16 +254,16 @@ def _split_top_level(text: str) -> list[str]:
 
 def _literal_keys(literal: str) -> set[str]:
     """The keys of one leaf object literal's body: `key: value` gives `key`, a
-    shorthand `scope` gives `scope`, a quoted `"x-y": v` gives `x-y` (never
+    shorthand `scope` gives `scope`, a quoted `"x-y": v` or constant computed `["x-y"]: v` gives `x-y` (never
     dropped, so it cannot slip past the row); a `...spread` names no key.
     Commas inside a value's call, array or quoted string (`key: fn(a, b)`, `q: "a, b"`) do not split it."""
     keys: set[str] = set()
     for entry in (part.strip() for part in _split_top_level(literal)):
         if not entry or entry.startswith("..."):
             continue
-        quoted = re.match(r"""^(["'])(.+?)\1\s*:""", entry)
+        quoted = re.match(r"""^(?:(["'])(.+?)\1|\[\s*(["'])(.+?)\3\s*\])\s*:""", entry)
         if quoted:
-            keys.add(quoted.group(2))
+            keys.add(quoted.group(2) or quoted.group(4))  # `"k": v` and the constant computed `["k"]: v`
             continue
         key = entry.split(":", 1)[0].strip() if ":" in entry else entry
         if _IDENT_RE.match(key):
@@ -440,3 +460,28 @@ def test_a_double_slash_inside_a_quoted_string_is_not_a_comment() -> None:
     body = '{\n    return this.client.get("/x", { url: "http://h/p", scope });\n  }'
 
     assert _sent_names(body) == frozenset({"url", "scope"})
+
+
+def test_a_brace_inside_a_string_is_not_an_object_literal() -> None:
+    """``console.debug("{offset}")`` beside an unchanged request must not make ``offset`` a sent name (#23223)."""
+    row = TsRequest("sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope"}))
+    plain = '{\n    return this.client.get("/chat/sessions", { scope });\n  }'
+    logged = '{\n    console.debug("{offset}");\n    return this.client.get("/chat/sessions", { scope });\n  }'
+    escaped = '{\n    log("a\\"{b}", \'{c}\');\n    return this.client.get("/x", { scope, "x-y": 1 });\n  }'
+
+    assert _sent_names(logged) == _sent_names(plain) == frozenset({"scope"})
+    assert _unpinned_names(row, logged) == frozenset()
+    assert _sent_names(escaped) == frozenset({"scope", "x-y"})  # a quoted key is still found
+
+
+def test_a_constant_computed_key_is_the_same_name_as_a_plain_or_quoted_one() -> None:
+    """``limit: 50``, ``"limit": 50`` and ``["limit"]: 50`` all send ``limit``, so none escapes the row (#23223)."""
+    row = TsRequest("sessions.ts", "list", "GET", "/chat/sessions", query_params=frozenset({"scope"}))
+    forms = ("limit: 50", '"limit": 50', '["limit"]: 50', "['limit'] : 50")
+    results = {
+        _unpinned_names(row, '{\n    return this.client.get("/chat/sessions", { scope, %s });\n  }' % form)
+        for form in forms
+    }
+
+    assert results == {frozenset({"limit"})}
+    assert _literal_keys("[dynamic]: 1, [`t`]: 2") == set()  # a non-constant key names nothing the scan can pin

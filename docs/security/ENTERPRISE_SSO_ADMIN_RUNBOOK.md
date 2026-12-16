@@ -122,10 +122,13 @@ If you are upgrading from a build that stored secrets in plaintext config:
 Once the first vault entry is re-wrapped to a new root key, the SLM vault refuses writes from a process still on the
 old key until the rotation is ended. There is no screen for this yet, so an SLM administrator ends it over HTTP, with
 the new root key in the body (it proves which rotation, and is never echoed):
+- Both routes take the JSON body `{"new_root_key": "<the new root key>"}`; any other field name is answered 422.
 - `POST /api/secrets/vault/rotation/finish` once every worker runs the new key: removes the write block (audited as
   `rotation-finish`). Answers 409 when an entry is still sealed under another key, 404 when no rotation is marked.
-- `POST /api/secrets/vault/rotation/abort` only while no entry has been re-wrapped: lifts the write block (audited as
-  `rotation-abort`). Answers 409 once any entry moved; the rotation must then be finished, not aborted.
+- `POST /api/secrets/vault/rotation/abort` lifts the write block (audited as `rotation-abort`) only for a marked
+  rotation in which no entry was ever re-wrapped. The block is marked by the first re-wrap itself, so through the
+  supported workflow abort answers 404 before it (nothing is marked, so nothing blocks writes) and 409 after it (an
+  entry moved): a started rotation is always ended with `finish`, never `abort`.
 
 ## 6. Troubleshooting
 

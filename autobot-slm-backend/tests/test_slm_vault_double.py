@@ -75,6 +75,7 @@ class Double:
         self.audit: list[dict] = []
         self.audit_fails = False
         self.locks: list[tuple[str, bool]] = []  # (what, exclusive): the rotation advisory locks taken
+        self.name_locks: list[str] = []  # the names whose stage/save/promote advisory lock was taken
         self.rotation = None  # the loaded ``services.slm_vault_rotation`` (set by ``install``)
 
     def names(self) -> list[str]:
@@ -157,7 +158,11 @@ def _load_rotation(monkeypatch, double: Double) -> None:
     async def lock_rotation(_db, *, exclusive):
         double.locks.append(("rotation", exclusive))
 
+    async def serialise_name(_db, name):
+        double.name_locks.append(name.removesuffix(":pending"))
+
     monkeypatch.setattr(module, "_lock_rotation", lock_rotation)
+    monkeypatch.setattr(module, "serialise_name", serialise_name)
     double.rotation = module
 
 

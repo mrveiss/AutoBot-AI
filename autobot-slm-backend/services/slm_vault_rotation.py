@@ -43,6 +43,8 @@ from services import slm_vault
 TARGET_KEY, MOVED_KEY = "target_kek_sha256", "moved"
 #: Advisory lock id ordering writes (shared) against the rotation marker (rewrap and abort: exclusive).
 ROTATION_LOCK_ID = 23198
+#: Advisory lock namespace serialising one secret name's stage, save and promote (#22630); the name is the second key.
+NAME_LOCK_NAMESPACE = 23201
 
 
 def _kek_fingerprint(kek: bytes) -> str:
@@ -59,6 +61,21 @@ async def _lock_rotation(session: AsyncSession, *, exclusive: bool) -> None:
 
     function = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
     await session.execute(text(f"SELECT {function}(:lock_id)"), {"lock_id": ROTATION_LOCK_ID})  # nosec B608
+
+
+async def serialise_name(session: AsyncSession, name: str) -> None:
+    """Hold an advisory lock on *name* (its pending copy counts as the same name) until the transaction ends.
+
+    A stage, a save's invalidation plus active write, and a promotion for one name then run one at a time. A row
+    lock cannot do it: with no pending row yet there is nothing to lock, so a save could check "nothing staged",
+    a rotation stage, and the promotion then overwrite the save. Always taken after ``refuse_during_rotation``,
+    so the two locks have one order (#22630).
+    """
+    from sqlalchemy import text  # lazy: the vault double loads this module with sqlalchemy stubbed
+
+    base = name.removesuffix(slm_vault.PENDING_SUFFIX)
+    statement = text("SELECT pg_advisory_xact_lock(:namespace, hashtext(:name))")  # nosec B608
+    await session.execute(statement, {"namespace": NAME_LOCK_NAMESPACE, "name": base})
 
 
 async def refuse_during_rotation(session: AsyncSession) -> None:
