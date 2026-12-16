@@ -179,9 +179,48 @@ async def test_a_malformed_later_scope_frees_the_ones_already_taken(redis):
     to parse. The raise must not strand `path:a` until its TTL -- the same
     every-scope-or-none rule as a conflict, on the raising path."""
     with pytest.raises(ScopeError):
-        async with hold_scopes(["path:a", "not a scope"], agent_id="agent-1", task_id="t1", intent="write"):
+        async with hold_scopes(["path:b not a scope", "path:a"], agent_id="agent-1", task_id="t1", intent="write"):
             pass
     assert await list_claims() == [], "a scope taken before the malformed one must be released"
+
+
+@pytest.mark.asyncio
+async def test_overlapping_sets_in_opposite_order_acquire_in_the_same_sorted_order(redis, monkeypatch):
+    """#23253: caller order must not decide acquisition order."""
+    import autobot_shared.coordination.work_claims as wc
+
+    seen: list[list[str]] = []
+    real = wc.try_acquire
+
+    async def _recording(scope, **kwargs):
+        seen[-1].append(scope)
+        return await real(scope, **kwargs)
+
+    monkeypatch.setattr(wc, "try_acquire", _recording)
+    for declared in (["path:c", "path:a", "path:b"], ["path:b", "path:c", "path:a"]):
+        seen.append([])
+        async with hold_scopes(declared, agent_id="agent-1", task_id="t1", intent="write") as held:
+            assert held.granted
+    assert seen[0] == seen[1] == ["path:a", "path:b", "path:c"]
+
+
+@pytest.mark.asyncio
+async def test_a_conflict_on_a_sorted_later_scope_releases_everything_taken_in_reverse(redis, monkeypatch):
+    import autobot_shared.coordination.work_claims as wc
+
+    await try_acquire("path:c", agent_id="other", task_id="t9", mode=ClaimMode.EXCLUSIVE, intent="incumbent")
+    released: list[str] = []
+    real = wc.release_scope
+
+    async def _recording(scope, **kwargs):
+        released.append(scope)
+        return await real(scope, **kwargs)
+
+    monkeypatch.setattr(wc, "release_scope", _recording)
+    async with hold_scopes(["path:c", "path:b", "path:a"], agent_id="agent-1", task_id="t1", intent="w") as held:
+        assert not held.granted
+    assert released == ["path:b", "path:a"], "taken in sorted order, given back in reverse"
+    assert {c.scope for c in await list_claims()} == {"path:c"}
 
 
 # ---------------------------------------------------------------------------
