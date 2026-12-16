@@ -17,6 +17,8 @@ import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
 import { StreamThrottle } from './streamThrottle'
 import { mapMessageType } from './streamFormat'
+import { DeltaAssembler } from './deltaFrames'
+import { readSseLines } from '@/utils/sseReader'
 import { closeOnCompanyRefusal, CompanyRefusalHandled } from './companyRefusal'
 
 const logger = createLogger('ChatController')
@@ -58,7 +60,10 @@ interface SendMessageRequest {
 interface StreamState {
   reportedError: boolean
   sessionId?: string
+  frames?: DeltaAssembler // #23258: rebuilds each reply from its delta / final / cumulative frames
 }
+
+const FALLBACK_FRAME_KEY = '' // frames of a message without a backend id share one text, as they share one fallback message
 
 export class ChatController {
   // FIXED: Lazy initialization - stores only created when accessed, not at module load
@@ -327,7 +332,7 @@ export class ChatController {
     sessionId: string | undefined = this.chatStore.currentSessionId ?? undefined, // #21357: bound once, at start
     registered = false // the caller already counts this stream (sendMessage registers before the POST)
   ): Promise<boolean> {
-    const streamState: StreamState = { reportedError: false, sessionId } // per stream: overlapping streams must not share it
+    const streamState: StreamState = { reportedError: false, sessionId, frames: new DeltaAssembler() } // per stream: overlapping streams must not share it
     const reader = response.body?.getReader()
     if (!reader) {
       throw new Error('No response stream available')
@@ -338,34 +343,17 @@ export class ChatController {
     const messageIdMap = new Map<string, string>() // backend_id -> frontend_id
     let fallbackMessageId: string | null = null // For messages without backend ID
 
-    const decoder = new TextDecoder()
-    let buffer = ''
     if (!registered) this._activeStreams.begin(sessionId)
 
     try {
       logger.debug('Starting to read streaming response (Agent Zero pattern)')
 
-      while (true) {
-        const { done, value } = await reader.read()
-
-        if (done) {
-          logger.debug('Stream completed')
-          break
+      await readSseLines(reader, (line) => { // one reader for every SSE stream (#23260)
+        if (line.startsWith('data: ')) {
+          fallbackMessageId = this._processStreamLine(line, messageIdMap, fallbackMessageId, streamState)
         }
-
-        const chunk = decoder.decode(value, { stream: true })
-        buffer += chunk
-
-        const lines = buffer.split('\n')
-        buffer = lines.pop() || ''
-
-        for (const line of lines) {
-          if (!line.trim()) continue
-          if (line.startsWith('data: ')) {
-            fallbackMessageId = this._processStreamLine(line, messageIdMap, fallbackMessageId, streamState)
-          }
-        }
-      }
+      })
+      logger.debug('Stream completed')
 
       this._finalizeStreamMessages(messageIdMap, fallbackMessageId, sessionId)
 
@@ -490,14 +478,18 @@ export class ChatController {
         return fallbackMessageId
       }
 
-      // Agent Zero Pattern: Backend sends CUMULATIVE content - just replace
+      // #23258: delta frames append in seq order; final/replace/cumulative frames replace (DeltaAssembler)
       // Issue #1312: Throttle store updates to ~12fps instead of per-chunk
       // This reduces 200+ re-renders to ~20 per streaming response
-      this._throttle.schedule({ sessionId: sid, messageId: frontendMessageId, content: data.content, type: messageType, metadata: data.metadata || {} })
+      const content = streamState.frames
+        ? streamState.frames.apply(backendMessageId || FALLBACK_FRAME_KEY, data)
+        : data.content
+      if (content === null) return fallbackMessageId // a buffered or duplicate delta: nothing new to show
+      this._throttle.schedule({ sessionId: sid, messageId: frontendMessageId, content, type: messageType, metadata: data.metadata || {} })
 
       // Issue #1312: Throttle preview extraction to max every 200ms
-      if (data.content && this.chatStore.isTyping && this.isOpenChat(sid)) {
-        this._throttle.schedulePreview(data.content, messageType, sid)
+      if (content && this.chatStore.isTyping && this.isOpenChat(sid)) {
+        this._throttle.schedulePreview(content, messageType, sid)
       }
 
     } catch (e) {
