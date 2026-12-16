@@ -21,6 +21,8 @@ one root share an entry.
 
 import threading
 from collections import OrderedDict
+from contextvars import ContextVar, Token
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -34,7 +36,38 @@ BUG_PREDICTOR_CACHE_SIZE = env_int_clamped("AUTOBOT_BUG_PREDICTOR_CACHE_SIZE", 8
 HIGH_RISK_THRESHOLD = 70
 CRITICAL_RISK_THRESHOLD = 85
 
+# Programming and contract errors (a predictor whose result lacks a field the scan reads) are bugs, not
+# per-file failures: they propagate so the scan fails loudly instead of reading as a clean [] (#22142).
+CONTRACT_ERRORS = (AttributeError, TypeError, NameError)
+
 _cache: "OrderedDict[str, Any]" = OrderedDict()
+
+
+@dataclass
+class ScanRun:
+    """Bug-prediction failures of ONE scan run; two scans of one root never share it (#22142)."""
+
+    failed_files: int = 0
+    contract_errors: int = 0
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _token: "Optional[Token]" = field(default=None, repr=False)
+
+    def count_failed_file(self) -> None:
+        with self._lock:
+            self.failed_files += 1
+
+    def count_contract_error(self) -> int:
+        """Record one contract error; return the running count."""
+        with self._lock:
+            self.contract_errors += 1
+            return self.contract_errors
+
+
+# The scan run of the current task: per-file analysis runs in tasks and `to_thread` calls that inherit it.
+# It is only inherited by `asyncio.to_thread` and tasks: `run_in_executor` and `submit` do not copy the context.
+_scan_run: "ContextVar[Optional[ScanRun]]" = ContextVar("bug_prediction_scan_run", default=None)
+# Contract errors that reach no scan run (a call outside a scan, or one that lost the context) land here, loudly.
+_unscoped_run = ScanRun()
 _cache_lock = threading.Lock()
 
 
@@ -67,10 +100,37 @@ def _cache_key(scan_root: Path) -> str:
         return str(scan_root)
 
 
-def begin_scan(scan_root: Path) -> None:
-    """Forget `scan_root`'s cached predictor or rejection so this scan re-validates it."""
+def begin_scan(scan_root: Path) -> ScanRun:
+    """Start a scan run: forget `scan_root`'s cached predictor or rejection so this scan re-validates it.
+
+    Returns this run's own failure counts, which the calling task and everything it spawns report into.
+    The caller ends it with `end_scan` (try/finally), so a stale run never outlives its scan.
+    """
     with _cache_lock:
         _cache.pop(_cache_key(scan_root), None)
+    run = ScanRun()
+    run._token = _scan_run.set(run)
+    return run
+
+
+def end_scan(run: ScanRun) -> None:
+    """Leave `run`'s scope: the current-run variable returns to what it was before `begin_scan`."""
+    token, run._token = run._token, None
+    if token is not None:
+        _scan_run.reset(token)
+
+
+def record_contract_error() -> int:
+    """Count a contract error against the current scan run and return its running count.
+
+    With no scan run in this context, the error is counted in a process-wide fallback and a WARNING names it each time,
+    so bug prediction moved onto a context-dropping executor cannot read as clean.
+    """
+    run = _scan_run.get()
+    if run is not None:
+        return run.count_contract_error()
+    logger.warning("Bug prediction contract error outside any scan run: counted in the process-wide fallback")
+    return _unscoped_run.count_contract_error()
 
 
 def predictor_for_root(scan_root: Path, factory: Callable[[str], Any]) -> Optional[Any]:
@@ -89,16 +149,17 @@ def predictor_for_root(scan_root: Path, factory: Callable[[str], Any]) -> Option
 
 def _problem_from(risk_assessment: Any) -> Optional[Dict]:
     """The scan finding for a high-risk assessment, else None."""
-    risk = risk_assessment.overall_risk
+    risk = risk_assessment.risk_score
     if risk < HIGH_RISK_THRESHOLD:
         return None
-    recommendations = risk_assessment.recommendations
+    tips = [risk_assessment.recommendation] if risk_assessment.recommendation else []
+    tips += risk_assessment.prevention_tips
     return {
         "type": "bug_prediction_high_risk",
         "severity": (Severity.HIGH if risk >= CRITICAL_RISK_THRESHOLD else Severity.MEDIUM).value,
         "line": 1,
         "description": (f"High bug risk score: {risk:.0f}/100. Risk level: {risk_assessment.risk_level.value}"),
-        "suggestion": "; ".join(recommendations[:3]) if recommendations else "Review code complexity",
+        "suggestion": "; ".join(tips[:3]) if tips else "Review code complexity",
     }
 
 
@@ -112,7 +173,27 @@ def run_bug_prediction(file_path: str, scan_root: Optional[Path], factory: Calla
         return []
     try:
         problem = _problem_from(predictor.analyze_file(file_path))
-    except Exception as e:
-        logger.warning("Bug prediction failed for %s under source root %s: %s", file_path, scan_root, e)
+    except CONTRACT_ERRORS:
+        raise  # a bug in the predictor or this module: the caller reports it once (`run_bug_prediction_reporting`)
+    except Exception:
+        run = _scan_run.get()
+        if run is not None:
+            run.count_failed_file()
+        logger.exception("Bug prediction failed for %s under source root %s", file_path, scan_root)
         return []
     return [problem] if problem else []
+
+
+def run_bug_prediction_reporting(
+    file_path: str, scan_root: Optional[Path], factory: Callable[[str], Any]
+) -> List[Dict]:
+    """`run_bug_prediction`, keeping the file's other results when bug prediction itself is broken.
+
+    A contract error is a bug in bug prediction, not in the file: it is counted in the scan stats and logged once.
+    """
+    try:
+        return run_bug_prediction(file_path, scan_root, factory)
+    except CONTRACT_ERRORS:
+        if record_contract_error() == 1:
+            logger.exception("Bug prediction is broken (contract error), first seen on %s", file_path)
+        return []

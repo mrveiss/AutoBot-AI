@@ -180,6 +180,7 @@ celery_app.autodiscover_tasks(
     ["tasks", "workers", "llc.scheduler.celery_tasks", "services.pricing_refresh"], related_name=None
 )
 from llc.storage_root import LLC_ATTACHMENT_SWEEP_INTERVAL_SECONDS  # noqa: E402
+from llc.sweep_cadence import STALLED_SWEEP_MINUTE  # noqa: E402
 from llm_shared.pricing.redis_store import REFRESH_INTERVAL_HOURS as _PRICING_REFRESH_INTERVAL_HOURS  # noqa: E402
 from services.trigger_secrets import TRIGGER_SECRET_AUDIT_SCHEDULE  # noqa: E402
 from user_management.legacy_email_audit import USER_EMAIL_AUDIT_SCHEDULE  # noqa: E402
@@ -232,7 +233,7 @@ celery_app.conf.beat_schedule = {
     # late is a workspace nobody can reclaim until someone spots it by hand.
     "llc-stalled-run-sweep": {
         "task": "llc.scheduler.stalled_run_sweep.run_stalled_run_sweep",
-        "schedule": crontab(minute=20),
+        "schedule": crontab(minute=STALLED_SWEEP_MINUTE),  # hourly: see llc.sweep_cadence
     },
     # #16818: reclaim workspace leases past their deadline and *propose* disposal
     # of the workspaces whose work reached the remote. It does not dispose: under
