@@ -18,7 +18,10 @@ from repo_tests import _reach, _reach_base
 from repo_tests._ratchet_base import BaseUnavailable
 from repo_tests._reach import Reach
 
-_CALL = 'declare("same-name", discover=lambda root: [], what="things", floor=5, growth=1)'
+# `self-check::`: the coverage sweep (reach_declarations_test) git-greps every literal declare() name and skips
+# test-local ones by this prefix. Keep the name a literal in _CALL so that grep reads it.
+_NAME = "self-check::same-name"
+_CALL = 'declare("self-check::same-name", discover=lambda root: [], what="things", floor=5, growth=1)'
 
 
 def _declare_from(module: str, filename: str) -> None:
@@ -37,14 +40,14 @@ def test_a_second_declaration_of_a_name_from_another_module_fails(registry) -> N
     _declare_from("guard_one", "/guards/one.py")
     with pytest.raises(ValueError) as caught:
         _declare_from("guard_two", "/guards/two.py")
-    assert "same-name" in str(caught.value) and "guard_one" in str(caught.value) and "guard_two" in str(caught.value)
-    assert registry["same-name"].module == "guard_one", "the first declaration must stay in place"
+    assert _NAME in str(caught.value) and "guard_one" in str(caught.value) and "guard_two" in str(caught.value)
+    assert registry[_NAME].module == "guard_one", "the first declaration must stay in place"
 
 
 def test_one_module_declaring_its_name_again_is_not_a_collision(registry) -> None:
     _declare_from("guard_one", "/guards/one.py")
     _declare_from("guard_one", "/guards/one.py")
-    assert list(registry) == ["same-name"]
+    assert list(registry) == [_NAME]
 
 
 def test_the_same_file_imported_under_two_module_names_is_one_declaration(registry, monkeypatch) -> None:
@@ -53,7 +56,7 @@ def test_the_same_file_imported_under_two_module_names_is_one_declaration(regist
     monkeypatch.setitem(sys.modules, "guard_one", held)
     _declare_from("guard_one", "/guards/one.py")
     _declare_from("repo_tests.guard_one", "/guards/one.py")
-    assert registry["same-name"].module == "repo_tests.guard_one"
+    assert registry[_NAME].module == "repo_tests.guard_one"
 
 
 def _hung(*_args, **kwargs):
