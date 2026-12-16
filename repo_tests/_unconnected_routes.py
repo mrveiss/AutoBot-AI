@@ -121,6 +121,9 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #22630: moving a legacy system secret into the SLM vault is an admin's explicit run after a human approval in
     # the Approvals inbox; the SLM secrets page links to it in the frontend half of the same group.
     "/api/secrets/migration": "an SLM administrator, over HTTP (no UI yet; the frontend half of #22630)",
+    # #23198: ending or abandoning a root-key rotation is an admin's explicit step after rotating the SLM root key
+    # (abort lifts the write block before any entry moved, finish ends a completed rotation); no screen calls it yet.
+    "/api/secrets/vault/rotation": "an SLM administrator, over HTTP after a root-key rotation (no UI yet; #22630)",
     # #22613: the knowledge-base backup scheduler's health (#3294) is read by an administrator over HTTP; no screen
     # calls it. It only looked wired while the removed main-GUI `deleteBackup` (`/system/backup/${id}`) matched its
     # shape. The SLM's backup screens use the unrelated `/stateful/backups`, so there is no SLM equivalent to rewire.

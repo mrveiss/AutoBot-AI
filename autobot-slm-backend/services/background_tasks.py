@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 
-logger = logging.getLogger(__name__)
+from autobot_shared.logging_manager import get_logger
+
+logger = get_logger(__name__)
 
 
 async def cancel_and_wait(*tasks: tuple[asyncio.Task, str]) -> None:

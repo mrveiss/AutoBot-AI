@@ -13,12 +13,12 @@ MATCHER: a dict literal with the key ``"num_ctx"`` bound to an int literal, or `
 literal (read from the syntax tree, so a comment or docstring is not a site). A value that is a name, attribute or
 call (``ModelConfig.CHAT_NUM_CTX``, ``request.metadata.get(...)``) is the helper's own path and is not a site.
 
-BOUNDARY: tracked non-test ``.py`` files (a test module is one ``autobot_shared.testfile_names.is_test_filename`` names,
-or any file under a ``tests`` directory). A discovered file the scanner cannot
-parse fails the guard, so the scan is complete or red. Exempt by design: ``autobot_shared/chat_model_context.py``, the helper
-module. NOT seen: ``num_ctx=4096`` as a call keyword, ``payload["num_ctx"] = 4096`` assignments, and payloads built
-by string. ALLOWLIST (exact, with the reason): ``autobot-backend/knowledge/base.py`` sends ``num_ctx`` to an
-embedding/indexing client, not the chat model. A new site fails; an allowlisted one that left the tree fails too.
+BOUNDARY: tracked non-test ``.py`` files under ``_ROOTS`` (a test module is one
+``autobot_shared.testfile_names.is_test_filename`` names, or any file under a ``tests`` directory). A discovered file
+the scanner cannot parse fails the guard, so the scan is complete or red. Exempt by design:
+``autobot_shared/chat_model_context.py``, the helper module. NOT seen: ``num_ctx=4096`` as a call keyword,
+``payload["num_ctx"] = 4096`` assignments, and payloads built by string. ALLOWLIST (exact, with the reason): ``autobot-backend/knowledge/base.py`` sends
+``num_ctx`` to an embedding/indexing client, not the chat model. A new site fails; an allowlisted one that left the tree fails too.
 """
 
 from __future__ import annotations
@@ -35,6 +35,15 @@ from tools.lint._parse_cache import parse
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _HELPER = "autobot_shared/chat_model_context.py"
+#: The components that can build a chat request (a literal ``"num_ctx"`` / ``"keep_alive"`` elsewhere is a docs
+#: example or a script, and none exists today). A new top-level component that talks to the chat model is added here.
+_ROOTS = (
+    "autobot-backend/",
+    "autobot_shared/",
+    "autobot-slm-backend/",
+    "autobot-npu-worker/",
+    "autobot-infrastructure/",
+)
 _ALLOWED = {"autobot-backend/knowledge/base.py": 1}  # embedding kwarg ``ollama_additional_kwargs``, not a chat call
 _UNPARSEABLE = (SyntaxError, ValueError)  # ValueError covers UnicodeDecodeError and a source with a null byte
 
@@ -74,14 +83,15 @@ def _population(root: Path) -> list[str]:
         paths = tracked_paths(root, "*.py")
     except EmptyEnumeration:  # a tree with no files is an empty population: the declared floor rejects it
         return []
-    return [p for p in paths if p != _HELPER and not _is_test_source(p)]
+    return [p for p in paths if p.startswith(_ROOTS) and p != _HELPER and not _is_test_source(p)]
 
 
 REACH = declare(
     "no-literal-chat-num-ctx",
     discover=_population,
     what="non-test python source",
-    floor=4576,  # the live population is 4726: pinned mid-window (``FloorWindow.window``), explicit until base has it
+    roots=_ROOTS,
+    floor=4135,  # the live population is 4285: pinned mid-window (``FloorWindow.window``), explicit until base has it
     growth=300,
 )
 

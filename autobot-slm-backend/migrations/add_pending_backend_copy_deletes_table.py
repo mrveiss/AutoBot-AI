@@ -10,11 +10,10 @@ been deleted yet (see models/pending_backend_copy_delete.py). Idempotent: skippe
 Reversible: removing the table loses only the list of pending deletes; nothing references it.
 """
 
-import logging
-
+from autobot_shared.logging_manager import get_logger
 from migrations.utils import get_connection, table_exists
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _CREATE_TABLE = """
     CREATE TABLE slm_pending_backend_copy_deletes (

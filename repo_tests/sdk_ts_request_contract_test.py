@@ -52,6 +52,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_lines
 from tools.lint._scan_helpers import tracked_paths
 
 _REPO = repo_root()
@@ -176,18 +177,12 @@ def _method_body(source: str, method: str) -> str:
     raise AssertionError(f"unbalanced braces scanning `{method}`'s body")  # pragma: no cover
 
 
-_STRING_OR_COMMENT_RE = re.compile(
-    r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*.*?\*/""", re.DOTALL
-)
-
-
 def _without_comments(source: str) -> str:
-    """*source* with every ``//`` and ``/* */`` comment removed; a quoted string keeps its text, even a ``//`` in it.
+    """*source* with every ``//`` and ``/* */`` comment removed, by the one shared comment scanner (#17941).
 
-    Limitation: a regex literal containing a quote or ``//``, and a backtick nested inside a template's ``${}``, are not
-    understood; neither occurs in the SDK's request methods.
+    A quoted string keeps its text, even a ``//`` in it; lines that were only a comment drop out.
     """
-    return _STRING_OR_COMMENT_RE.sub(lambda match: match.group(1) or "", source)
+    return "\n".join(line.text for line in code_lines(source, name="request_method.ts", strip_trailing=True))
 
 
 def _sent_names(body_text: str) -> frozenset[str]:

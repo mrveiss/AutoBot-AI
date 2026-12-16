@@ -10,11 +10,10 @@ models/backend_copy_tombstone.py). Idempotent: skipped when the table exists. Re
 that a dropped table makes any such copy readable again through the fallback read.
 """
 
-import logging
-
+from autobot_shared.logging_manager import get_logger
 from migrations.utils import get_connection, table_exists
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _CREATE_TABLE = """
     CREATE TABLE slm_backend_copy_tombstones (

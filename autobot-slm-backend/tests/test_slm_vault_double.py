@@ -168,7 +168,8 @@ def _patch_rows(monkeypatch, double: Double) -> None:
         return double.rows.get(name)
 
     async def list_(_db):
-        return [double.rows[n] for n in sorted(double.rows)]
+        # like the real _list: the rotation marker is a row with no secret, never listed
+        return [double.rows[n] for n in sorted(double.rows) if n != double.module.ROTATION_MARKER]
 
     def add(_db, row):
         row.id = len(double.rows) + 1

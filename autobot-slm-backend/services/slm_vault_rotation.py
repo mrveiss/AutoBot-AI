@@ -26,7 +26,6 @@ import binascii
 import hashlib
 import uuid
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.secrets_envelope import (
@@ -56,6 +55,8 @@ async def _lock_rotation(session: AsyncSession, *, exclusive: bool) -> None:
     A row lock cannot serve: before the first rewrap there is no marker row, so a writer that read "no marker"
     could commit after the marker did. This lock exists regardless, so a writer is refused or commits first (#23198).
     """
+    from sqlalchemy import text  # lazy: the vault double loads this module with sqlalchemy stubbed
+
     function = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
     await session.execute(text(f"SELECT {function}(:lock_id)"), {"lock_id": ROTATION_LOCK_ID})  # nosec B608
 

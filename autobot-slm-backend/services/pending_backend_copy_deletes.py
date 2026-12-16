@@ -17,7 +17,6 @@ the row is its durable paper trail. It holds the copy id only, and the log line 
 from __future__ import annotations
 
 import asyncio
-import logging
 import uuid
 from datetime import datetime, timezone
 
@@ -27,11 +26,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.logging_manager import get_logger
 from models.pending_backend_copy_delete import PendingBackendCopyDelete
 from services import slm_vault
 from user_management.services import vault_client
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 #: Seconds between retry passes; registered in ``env_registry_slm_client`` (#23200).
 RETRY_INTERVAL_SECONDS = env_int_clamped("SLM_PENDING_COPY_DELETE_INTERVAL_SECONDS", 60, min_v=5, max_v=86400)

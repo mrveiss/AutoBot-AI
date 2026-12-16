@@ -131,10 +131,12 @@ def test_the_tombstone_joins_the_deletes_transaction_and_the_helper_never_commit
 
 def test_a_failed_audit_rolls_the_tombstone_back_with_the_delete(route):
     route.slm_vault.record_remote_copy_possible = AsyncMock(side_effect=_VaultError("audit store down"))
-    db = FakeAsyncSession()
+    db = FakeAsyncSession(assign_ids=True)  # a flushed object is then visible in ``db.rows``
 
     with pytest.raises(HTTPException):
         _run(route._record_possible_remote_copy(db, _KEY, "admin-1"))
 
     assert db.rollbacks == 1 and db.commits == 0
-    assert db.added == []  # the rollback discarded the tombstone: no delete committed, so no tombstone either
+    assert db.added  # ``added`` is the double's call record: it keeps the tombstone the route asked to add
+    _run(db.commit())  # the rollback discarded it, so committing now persists no tombstone (no delete, no tombstone)
+    assert db.rows == {}

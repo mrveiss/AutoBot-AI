@@ -60,6 +60,7 @@ from autobot_shared.secrets_envelope import (
     wrap_dek,
 )
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from autobot_shared.security.constant_time import secure_compare
 from models.slm_vault_secret import SlmVaultSecret
 from services.rollback_audit import SUCCESS, AuditRowUnavailable, record_audit_step
 from user_management.services.vault_client import VaultClientError
@@ -497,7 +498,7 @@ def staged_token(value: str) -> str:
 
 def _refuse_superseded(row: SlmVaultSecret | None, staged: str | None) -> None:
     """Refuse a *row* (the pending value, or the active one when none is pending) other than the one staged."""
-    if staged is not None and row is not None and not hmac.compare_digest(staged_token(_open(row)), staged):
+    if staged is not None and row is not None and not secure_compare(staged_token(_open(row)), staged):
         raise SlmVaultStagedSuperseded("the value was replaced by a later request")
 
 
