@@ -4,13 +4,20 @@
 # Author: mrveiss
 """A fake ``/proc`` for the PTY process-group tests: no real process of the host is ever looked up or signalled."""
 
+import os
+
 from services import pty_process_group
 
 
-def fake_proc(monkeypatch, procs: dict) -> dict:
-    """Serve *procs* (``pid -> (pgrp, session, start time)``) as the process table; the dict may change afterwards."""
+def fake_proc(monkeypatch, procs: dict, own_group: int | None = None) -> dict:
+    """Serve *procs* (``pid -> (pgrp, session, start time)``) as the process table; the dict may change afterwards.
+
+    The backend itself is readable too, in its own group unless *own_group* says it is not (a foreign pid namespace).
+    """
 
     def _stat(pid: str):
+        if pid == str(os.getpid()) and int(pid) not in procs:
+            return ["S", "1", str(os.getpgrp() if own_group is None else own_group), "1"] + ["0"] * 15 + ["1"]
         if not pid.isdigit() or int(pid) not in procs:
             return None
         pgrp, session, started = procs[int(pid)]

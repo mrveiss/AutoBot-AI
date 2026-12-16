@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from services import simple_pty
+from services import pty_process_group, simple_pty
 from services.agent_terminal import workspace_fence
 from testkit.fake_proc import fake_proc
 
@@ -30,16 +30,20 @@ def sent(monkeypatch):
     return calls
 
 
-def _shell(monkeypatch, procs):
+def _shell(monkeypatch, procs, own_group=None):
     popen = MagicMock()
     popen.return_value.pid = 4242
     popen.return_value.poll.return_value = None
-    fake_proc(monkeypatch, dict(procs))
+    fake_proc(monkeypatch, dict(procs), own_group)
     monkeypatch.setattr(simple_pty.subprocess, "Popen", popen)
     monkeypatch.setattr(simple_pty.os, "close", MagicMock())
     shell = simple_pty.SimplePTY("s")
     shell._spawn_bash_process(5, {}, "/ws")
     return shell, popen
+
+
+def _leader_gone(popen):
+    popen.return_value.poll.return_value = 0
 
 
 @pytest.mark.parametrize(
@@ -48,10 +52,14 @@ def _shell(monkeypatch, procs):
         pytest.param({}, id="nothing-is-left-of-the-group"),
         pytest.param({4242: (4242, 4242, 2000)}, id="the-number-went-to-a-newer-process"),
         pytest.param({4300: (4242, 4242, 500)}, id="a-member-older-than-the-shell"),
+        pytest.param(
+            {4242: (900, 900, 2000), 4300: (4242, 4242, 1100)}, id="the-number-went-elsewhere-so-the-group-is-empty"
+        ),
     ],
 )
 def test_a_recorded_group_with_no_verified_member_is_never_signalled(monkeypatch, sent, table):
-    shell, _ = _shell(monkeypatch, LEADER)
+    shell, popen = _shell(monkeypatch, LEADER)
+    _leader_gone(popen)
     fake_proc(monkeypatch, table)
 
     assert shell.send_signal(signal.SIGKILL, whole_session=True) is False
@@ -61,7 +69,8 @@ def test_a_recorded_group_with_no_verified_member_is_never_signalled(monkeypatch
 
 
 def test_a_member_started_after_the_shell_is_signalled_even_when_the_leader_is_gone(monkeypatch, sent):
-    shell, _ = _shell(monkeypatch, LEADER)
+    shell, popen = _shell(monkeypatch, LEADER)
+    _leader_gone(popen)
     fake_proc(monkeypatch, {4300: (4242, 4242, 1100)})
 
     assert shell.send_signal(signal.SIGKILL) is True
@@ -77,18 +86,46 @@ def test_a_user_signal_reaches_the_group_but_not_the_other_groups_of_the_session
     assert sent == [("killpg", 4242, signal.SIGINT)]
 
 
-def test_a_fence_signals_the_group_and_the_jobs_of_other_groups_in_one_pass(monkeypatch, sent):
-    shell, popen = _shell(monkeypatch, {**LEADER, 4301: (4301, 4242, 1100)})
+def test_a_signal_to_a_live_shell_needs_no_proc_at_all(monkeypatch, sent):
+    shell, _ = _shell(monkeypatch, LEADER)
+
+    def _unreadable():
+        raise AssertionError("the group of an unreaped leader is signalled without a /proc look-up")
+
+    monkeypatch.setattr(pty_process_group, "_list_pids", _unreadable)
+
+    assert shell.send_signal(signal.SIGINT) is True
+
+    assert sent == [("killpg", 4242, signal.SIGINT)]
+
+
+def test_a_fence_signals_the_group_and_the_jobs_of_other_groups_and_the_close_sweeps_once_more(monkeypatch, sent):
+    """What forked between the fence's scan and its kill is found by the scan of the close that follows."""
+    shell, _ = _shell(monkeypatch, {**LEADER, 4301: (4301, 4242, 1100)})
 
     assert shell.send_signal(signal.SIGKILL, whole_session=True) is True
-    shell.cleanup()  # the close that follows a fence does not sweep again
-
     assert sent == [("killpg", 4242, signal.SIGKILL), ("kill", 4301, signal.SIGKILL)]
+    fake_proc(monkeypatch, {**LEADER, 4301: (4301, 4242, 1100), 4400: (4301, 4242, 1200)})  # the job forked
+    shell.cleanup()
+
+    assert ("kill", 4400, signal.SIGKILL) in sent
+
+
+def test_a_fence_that_found_nothing_leaves_the_close_nothing_to_sweep(monkeypatch, sent):
+    shell, popen = _shell(monkeypatch, LEADER)
+    _leader_gone(popen)
+    fake_proc(monkeypatch, {})
+    assert shell.send_signal(signal.SIGKILL, whole_session=True) is False
+
+    fake_proc(monkeypatch, {4300: (4242, 4242, 1100)})
+    shell.cleanup()
+
+    assert sent == []
 
 
 def test_a_shell_whose_leader_exited_with_a_verified_member_is_still_signalled_by_the_fence(monkeypatch, sent):
     shell, popen = _shell(monkeypatch, LEADER)
-    popen.return_value.poll.return_value = 0
+    _leader_gone(popen)
     fake_proc(monkeypatch, {4300: (4242, 4242, 1100)})
 
     assert shell.is_alive() is False and shell._group is not None
@@ -97,12 +134,25 @@ def test_a_shell_whose_leader_exited_with_a_verified_member_is_still_signalled_b
     assert sent == [("killpg", 4242, signal.SIGKILL)]
 
 
-def test_a_shell_that_exited_with_nothing_of_its_group_left_forgets_the_group(monkeypatch, sent):
+def test_is_alive_never_scans_proc(monkeypatch, sent):
     shell, popen = _shell(monkeypatch, LEADER)
-    popen.return_value.poll.return_value = 0
-    fake_proc(monkeypatch, {})
+    _leader_gone(popen)
+
+    def _unreadable():
+        raise AssertionError("is_alive is asked often: it does not look at /proc")
+
+    monkeypatch.setattr(pty_process_group, "_list_pids", _unreadable)
 
     assert shell.is_alive() is False
 
-    assert shell._group is None and shell.send_signal(signal.SIGKILL, whole_session=True) is False
+
+def test_in_a_foreign_pid_namespace_a_gone_leaders_group_fails_closed_but_a_live_one_is_signalled(monkeypatch, sent):
+    shell, popen = _shell(monkeypatch, LEADER, own_group=999)  # the backend's group number is not the one it reads
+    assert shell._group.since is None
+    assert shell.send_signal(signal.SIGINT) is True
+    sent.clear()
+    _leader_gone(popen)
+
+    assert shell.send_signal(signal.SIGKILL, whole_session=True) is False
+
     assert sent == []

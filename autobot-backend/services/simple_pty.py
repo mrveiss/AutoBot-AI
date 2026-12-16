@@ -477,14 +477,12 @@ class SimplePTY:
 
     def send_signal(self, sig: int, whole_session: bool = False) -> bool:
         """Signal the shell's process group (a user's signal), and with *whole_session* its session too (a fence)."""
-        return bool(self._group and self._group.send(sig, whole_session))
+        leader_alive = bool(self.process and self.process.poll() is None)
+        return bool(self._group and self._group.send(sig, whole_session, leader_alive))
 
     def is_alive(self) -> bool:
-        """Check if PTY is alive; a shell that ended with nothing of its group left forgets the group."""
-        alive = bool(self.running and self.process and self.process.poll() is None and self.master_fd is not None)
-        if not alive and self._group and self.process and self.process.poll() is not None and self._group.is_empty():
-            self._group = None
-        return alive
+        """Check if PTY is alive"""
+        return bool(self.running and self.process and self.process.poll() is None and self.master_fd is not None)
 
     def cleanup(self) -> None:
         """Clean up PTY"""
@@ -519,10 +517,10 @@ class SimplePTY:
                     self.process.kill()
                     # Wait without timeout for kill to complete
                     self.process.wait()
+                if group:  # whatever the leader left running, now that it is gone
+                    group.send(signal.SIGKILL, whole_session=True)
             except Exception as e:
                 logger.debug("Failed to terminate process: %s", e)
-            if group:  # whatever the leader left running, exited or not, in one pass
-                group.send(signal.SIGKILL, whole_session=True)
             self.process = None
 
         # #17355: this does NOT wait, and the comments here used to say it did.

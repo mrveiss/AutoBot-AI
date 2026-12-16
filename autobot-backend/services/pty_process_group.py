@@ -77,40 +77,55 @@ class ShellGroup:
 
     @classmethod
     def of_leader(cls, pid: object, session_id: str) -> "ShellGroup":
-        """The group of the shell *pid* just spawned with ``setsid`` (its pid numbers both group and session)."""
-        return cls(pid, _start_time(pid), session_id)
+        """The group of the shell *pid* just spawned with ``setsid`` (its pid numbers both group and session).
+
+        Without a start time (``/proc`` unreadable, or a pid namespace that is not the backend's own) nothing can be
+        verified, so a signal to a group whose leader is gone fails closed.
+        """
+        own = _stat(str(os.getpid()))
+        in_our_namespace = own is not None and int(own[2]) == os.getpgrp()
+        return cls(pid, _start_time(pid) if in_our_namespace else None, session_id)
 
     def members(self, whole_session: bool = False) -> list[tuple[int, int]]:
-        """``(pid, pgrp)`` of the verified processes: in the group (or session), not older than the shell."""
-        found = []
-        for name in _list_pids() if self.since is not None else ():
+        """``(pid, pgrp)`` of the verified processes: in the group (or session), not older than the shell.
+
+        A process numbered like the leader that is not the leader means the number was handed out again, which the
+        kernel does only once the shell's group and session are empty: then nothing is verified.
+        """
+        if self.since is None:
+            return []
+        found, foreign = [], False
+        for name in _list_pids():
             fields = _stat(name)
-            if fields is None or not (int(fields[2]) == self.pgid or (whole_session and int(fields[3]) == self.pgid)):
+            if fields is None:
                 continue
-            started = int(fields[_STARTTIME])
-            if started >= self.since and (int(name) != self.pgid or started == self.since):
-                found.append((int(name), int(fields[2])))
-        return found
+            pid, pgrp, started = int(name), int(fields[2]), int(fields[_STARTTIME])
+            if pid == self.pgid and started != self.since:
+                foreign = True
+            elif started >= self.since and (pgrp == self.pgid or (whole_session and int(fields[3]) == self.pgid)):
+                found.append((pid, pgrp))
+        return [] if foreign else found
 
-    def is_empty(self) -> bool:
-        """No verified process is left: the recorded group is no longer to be signalled."""
-        return not self.members(whole_session=True)
-
-    def send(self, sig: int, whole_session: bool = False) -> bool:
+    def send(self, sig: int, whole_session: bool = False, leader_alive: bool = False) -> bool:
         """Signal the shell's group, and with *whole_session* every verified process of its session (jobs of
-        ``set -m`` lead groups of their own). False if no verified process is there, or this one is the backend's own.
+        ``set -m`` lead groups of their own). False if there is nothing to signal, or this is the backend's own group.
+
+        While the leader is unreaped its pid, so the group number, cannot have been handed out again: the group is
+        signalled without a ``/proc`` look-up. Once it is gone only verified members are signalled. A fence that finds
+        none leaves nothing for the close that follows to sweep; one that found some leaves it a second pass, for what
+        forked between the scan and the kill.
         """
         if self.swept:
             return False
         if self.pgid in (os.getpgrp(), os.getsid(0), os.getpid()):
             logger.error("Refusing to signal PTY %s: its group is the backend's own", self.session_id)
             return False
-        members = self.members(whole_session)
-        if not members:
+        members = self.members(whole_session) if whole_session or not leader_alive else []
+        if not (members or leader_alive):
+            self.swept = whole_session and sig == signal.SIGKILL
             return False
         sent = _killpg(self.pgid, sig, self.session_id)
         for pid, pgrp in members:
             if pgrp != self.pgid:  # a job of its own group
                 sent = _kill_pid(pid, sig, self.session_id) or sent
-        self.swept = whole_session and sig == signal.SIGKILL
         return sent
