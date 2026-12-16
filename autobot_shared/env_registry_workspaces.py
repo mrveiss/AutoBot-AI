@@ -61,6 +61,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="LLC_RUN_LEASE_MARGIN_SECONDS",
+        type=int,
+        default=30 * 60,
+        description=(
+            "How much longer than the run-stall timeout (LLC_RUN_STALL_TIMEOUT_SECONDS) a run's workspace lease "
+            "lives, in seconds (#23221): the stall sweep releases a stalled run's lease before it can expire and "
+            "be granted to another agent mid-run. Clamped to 60 .. 86400 seconds."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="LLC_SECRET_MASTER_KEY",
         type=str,
         default="",

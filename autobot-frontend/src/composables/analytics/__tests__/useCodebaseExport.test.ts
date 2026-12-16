@@ -118,6 +118,7 @@ function makeExport() {
     sectionData,
     exportingReport: ref(false),
     progressStatus: ref(''),
+    reportStatus: vi.fn(),
     withSourceId: (u) => u,
     notify,
     t: (k) => k,

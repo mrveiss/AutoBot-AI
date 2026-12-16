@@ -10,7 +10,12 @@ that there exists **no** call shape which inherits the ambient environment.
 
 from __future__ import annotations
 
+import asyncio
+import os
 import subprocess
+import sys
+import time
+from pathlib import Path
 
 import pytest
 
@@ -33,6 +38,29 @@ def _init_repo(root, monkeypatch=None) -> None:
     (root / "tracked.txt").write_text("committed\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, env=env)
     subprocess.run(["git", "-C", str(root), "commit", "-qm", "seed"], check=True, env=env)
+
+
+def _capture_popen(monkeypatch) -> dict:
+    """Stand in for the spawn and record the argv and env it was handed (the spawn is ``Popen``, #23263)."""
+    captured: dict = {}
+
+    class _Popen:
+        returncode, pid = 0, 0
+
+        def __init__(self, argv, **kwargs):
+            captured["argv"], captured["env"] = argv, kwargs["env"]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def communicate(self, _input=None, timeout=None):
+            return "", ""
+
+    monkeypatch.setattr(git_probe.subprocess, "Popen", _Popen)
+    return captured
 
 
 def test_run_git_answers_about_cwd_not_an_inherited_git_dir(tmp_path, monkeypatch):
@@ -74,7 +102,7 @@ async def test_start_git_answers_about_the_repository_it_was_given(tmp_path, mon
     elsewhere = tmp_path.parent / "elsewhere_async"
     elsewhere.mkdir()
     _init_repo(elsewhere)
-    (elsewhere / "dirty.txt").write_text("noise\n", encoding="utf-8")
+    await asyncio.to_thread((elsewhere / "dirty.txt").write_text, "noise\n", encoding="utf-8")
     monkeypatch.setenv("GIT_DIR", str(elsewhere / ".git"))
 
     proc = await start_git("-C", str(tmp_path), "status", "--porcelain")
@@ -94,14 +122,7 @@ def test_the_child_environment_is_asserted_directly(monkeypatch):
     """
     for name in (*AMBIENT_GIT_VARS, "GIT_SSH_COMMAND", "GIT_CONFIG_COUNT", "GIT_NAMESPACE"):
         monkeypatch.setenv(name, "should-not-survive")
-    captured = {}
-
-    def _capture(argv, **kwargs):
-        captured["argv"] = argv
-        captured["env"] = kwargs["env"]
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
-    monkeypatch.setattr(git_probe.subprocess, "run", _capture)
+    captured = _capture_popen(monkeypatch)
     run_git(["status"])
 
     leaked = [name for name in captured["env"] if name.startswith("GIT_")]
@@ -118,13 +139,7 @@ def test_the_ambient_scrub_is_still_reachable_and_narrower(monkeypatch):
     """
     monkeypatch.setenv("GIT_DIR", "/should-not-survive")
     monkeypatch.setenv("GIT_SSH_COMMAND", "ssh -o Foo=bar")
-    captured = {}
-
-    def _capture(argv, **kwargs):
-        captured["env"] = kwargs["env"]
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
-    monkeypatch.setattr(git_probe.subprocess, "run", _capture)
+    captured = _capture_popen(monkeypatch)
     run_git(["status"], strict=False)
 
     assert "GIT_DIR" not in captured["env"], "the ambient scrub still applies"
@@ -137,3 +152,69 @@ def test_git_still_runs_under_the_strict_environment():
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith("git version")
+
+
+def _alive(pid: int) -> bool:
+    """Running, not merely a zombie waiting for its new parent to reap it."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def _fake_git_with_a_lingering_child(tmp_path, monkeypatch) -> Path:
+    """A ``git`` on PATH that starts a long child (a hook stand-in), records its pid, then waits on it."""
+    pidfile, bindir = tmp_path / "child.pid", tmp_path / "bin"
+    bindir.mkdir()
+    script = bindir / "git"
+    script.write_text(f'#!/bin/sh\nsleep 60 &\necho $! > "{pidfile}"\nwait\n', encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    return pidfile
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc for the child's state")
+def test_a_timeout_ends_the_children_git_started_not_only_git(tmp_path, monkeypatch):
+    """#23263: ``subprocess.run`` killed only git; a hook git started outlived the timeout and kept writing."""
+    pidfile = _fake_git_with_a_lingering_child(tmp_path, monkeypatch)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_git(["checkout"], timeout=1)
+
+    deadline = time.monotonic() + 5
+    while not pidfile.exists() and time.monotonic() < deadline:  # a loaded runner may start the script late
+        time.sleep(0.05)
+    child = int(pidfile.read_text(encoding="utf-8"))
+    while _alive(child) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(child), "the child git started survived the timeout"
+
+
+def test_check_and_capture_keep_the_subprocess_run_contract(tmp_path):
+    """The contrast: a git that finishes in time returns exactly what ``subprocess.run`` returned."""
+    result = run_git(["rev-parse", "--is-inside-work-tree"], cwd=tmp_path)
+    assert result.returncode != 0 and result.stdout == "" and "not a git repository" in result.stderr
+
+    with pytest.raises(subprocess.CalledProcessError) as raised:
+        run_git(["rev-parse", "--is-inside-work-tree"], cwd=tmp_path, check=True)
+    assert raised.value.returncode == result.returncode and raised.value.stderr == result.stderr
+
+    with pytest.raises(ValueError):
+        run_git(["--version"], stdout=subprocess.PIPE)
+    with pytest.raises(ValueError):
+        run_git(["hash-object", "--stdin"], input="x", stdin=subprocess.DEVNULL)
+
+
+def test_an_interrupt_during_the_wait_stops_the_group_before_it_propagates(monkeypatch):
+    """Not only a timeout: any exception while git runs stops its session, as ``subprocess.run`` killed git."""
+    stopped = []
+    monkeypatch.setattr(git_probe, "stop_process_group", lambda proc: stopped.append(proc.pid))
+
+    def _interrupted(self, *_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(git_probe.subprocess.Popen, "communicate", _interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run_git(["--version"])
+    assert len(stopped) == 1, "the session was left running after the interrupt"
