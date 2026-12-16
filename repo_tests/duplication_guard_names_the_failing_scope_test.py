@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -84,10 +85,9 @@ def _run_explain(main_outcome: str, slm_outcome: str, **extra_env: str) -> str:
                 "TOOLING_MAX_DUP_LINES": "230",
                 "CROSS_GUI_MAX_DUP_LINES": "9616",
                 "CROSS_BACKEND_MAX_DUP_LINES": "4107",
-                # The step's default log paths sit in DUP_LOG_DIR, which a stray scan could still have filled; a
-                # leftover one turned "no captured log" into a measured verdict (#17377). Each
-                # run gets its own empty directory; a test that wants a log passes it in
-                # ``extra_env``, which wins.
+                # The fixture overrides every ``*_LOG`` path with a file in its own empty directory
+                # (#17377); a test that wants the step's default path passes ``MAIN_LOG=""``, and one that
+                # wants a log passes it in ``extra_env``, which wins.
                 "MAIN_LOG": str(Path(scratch) / "main-dup.log"),
                 "SLM_LOG": str(Path(scratch) / "slm-gate.log"),
                 "TOOLING_LOG": str(Path(scratch) / "tooling-gate.log"),
@@ -224,36 +224,77 @@ def test_a_missing_log_reports_no_figure_rather_than_a_guessed_one() -> None:
     assert "OVER BY" not in output, "reported an overage with no log to measure from"
 
 
+def _explain_with_default_log_dir(runner_temp: Path, job_dir: Path) -> str:
+    """Run the step with ``MAIN_LOG`` unset (empty), so it falls back to its own default under ``DUP_LOG_DIR``.
+
+    The pin sits one line under the stray row's 4729 duplicated lines: a log that is read shows an overage.
+    """
+    return _run_explain(
+        main_outcome="failure",
+        slm_outcome="success",
+        MAIN_LOG="",
+        MAX_DUP_LINES="4728",
+        DUP_LOG_DIR=str(job_dir),
+        RUNNER_TEMP=str(runner_temp),
+        TMPDIR=str(runner_temp),
+    )
+
+
 def test_a_stray_tmp_log_cannot_change_the_verdict(tmp_path) -> None:
     """#17377, #23274: a leftover ``main-dup.log`` outside the job's own directory must not be read.
 
-    The stray file holds a real jscpd row over the pin; were the step to read it, the
-    output would carry a measured overage instead of "no captured log". It sits in the
-    runner temp root, where a persistent runner keeps files between jobs; the job's own
-    ``DUP_LOG_DIR`` is a fresh empty directory beneath it. Nothing here touches a shared
-    ``/tmp`` path, so the test never skips on runner state.
+    ``tmp_path`` stands in for the runner temp root, where a persistent runner keeps files between
+    jobs. The stray over-pin log sits directly in it, which is where a default regressed to
+    ``${RUNNER_TEMP}/main-dup.log`` would look; the job's ``DUP_LOG_DIR`` is a fresh empty directory
+    beneath it. Nothing touches the real ``/tmp``, so the test never skips on runner state.
     """
     (tmp_path / "main-dup.log").write_text(_REAL_JSCPD_TOTAL_ROW + "\n", encoding="utf-8")
     job_dir = tmp_path / "duplication-guard.fresh"
     job_dir.mkdir()
-    # An empty MAIN_LOG makes the step fall back to its own default under DUP_LOG_DIR.
-    output = _run_explain(
-        main_outcome="failure",
-        slm_outcome="success",
-        MAIN_LOG="",
-        DUP_LOG_DIR=str(job_dir),
-        RUNNER_TEMP=str(tmp_path),
-        TMPDIR=str(tmp_path),
-    )
+
+    output = _explain_with_default_log_dir(tmp_path, job_dir)
+
     assert "no captured log" in output
     assert "OVER BY" not in output, "the explain step read a stray log outside the job's directory"
 
 
-def test_no_gating_step_writes_a_fixed_tmp_path() -> None:
-    """#23274: the logs live under the per-job ``DUP_LOG_DIR``; a fixed /tmp file outlives the job."""
-    text = (repo_root() / WORKFLOW).read_text(encoding="utf-8")
-    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-    assert "/tmp/" not in code, "a duplication-guard step names a fixed /tmp path again"
+def test_the_default_log_is_the_one_in_the_job_directory(tmp_path) -> None:
+    """The control for the test above: a log placed IN ``DUP_LOG_DIR`` is read, so that directory is the default."""
+    job_dir = tmp_path / "duplication-guard.fresh"
+    job_dir.mkdir()
+    (job_dir / "main-dup.log").write_text(_REAL_JSCPD_TOTAL_ROW + "\n", encoding="utf-8")
+
+    output = _explain_with_default_log_dir(tmp_path, job_dir)
+
+    assert "OVER BY:   1 lines" in output
+
+
+#: A fixed temp path in any spelling: ``/tmp``, ``/var/tmp``, ``${RUNNER_TEMP:-/tmp}``, ``> /tmp``, ``"/tmp"``.
+_FIXED_TMP = re.compile(r"(?<![\w.])/(?:var/)?tmp\b")
+
+
+def _without_comments(text: str) -> str:
+    return "\n".join(re.sub(r"(^|\s)#.*$", "", line) for line in text.splitlines())
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        "duplication-guard.yml",
+        "_gate-ai-security-review.yml",
+        "_gate-docker-smoke.yml",
+        "co-located-smoke.yml",
+    ],
+)
+def test_no_workflow_step_writes_a_fixed_tmp_path(workflow) -> None:
+    """#23274: files under a fixed /tmp outlive the job on a persistent runner and are read by the next one."""
+    code = _without_comments((repo_root() / ".github" / "workflows" / workflow).read_text(encoding="utf-8"))
+    assert _FIXED_TMP.search(code) is None, f"{workflow} names a fixed /tmp path again"
+
+
+@pytest.mark.parametrize("spelling", ["/tmp/x.log", '"/tmp"', "> /tmp", "${RUNNER_TEMP:-/tmp}", "/var/tmp/x"])
+def test_the_fixed_tmp_matcher_sees_every_spelling(spelling) -> None:
+    assert _FIXED_TMP.search(_without_comments(f"run: tee {spelling}")) is not None
 
 
 #: One real jscpd Total row, captured verbatim from run 34414434867 -- the run

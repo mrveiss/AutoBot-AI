@@ -197,6 +197,12 @@ jobs:
       # lines, 274 clones, 933,488 lines in 3,003 files (#18559).
       JSCPD_VERSION: '5.0.6'
     steps:
+      # #23274: the measured logs live in a directory made for THIS job. They were fixed /tmp
+      # files, which a persistent runner keeps after the job; the next job on that machine then
+      # found `/tmp/main-dup.log` already there and the #17377 test skipped, failing the evidence gate.
+      - name: Make this job's log directory
+        run: echo "DUP_LOG_DIR=$(mktemp -d "${RUNNER_TEMP}/duplication-guard.XXXXXX")" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v7
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
@@ -214,12 +220,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-
-      # #23274: the measured logs live in a directory made for THIS job. They were fixed /tmp
-      # files, which a persistent runner keeps after the job; the next job on that machine then
-      # found `/tmp/main-dup.log` already there and the #17377 test skipped, failing the evidence gate.
-      - name: Make this job's log directory
-        run: echo "DUP_LOG_DIR=$(mktemp -d "${RUNNER_TEMP}/duplication-guard.XXXXXX")" >> "$GITHUB_ENV"
 
       - name: Run duplication detector
         id: main_scope
