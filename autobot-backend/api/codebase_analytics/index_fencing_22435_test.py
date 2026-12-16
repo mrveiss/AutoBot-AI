@@ -561,7 +561,7 @@ async def test_a_hung_write_stops_renewing_its_mark_past_the_cap_and_warns(monke
             await eventually(write._renewer.done)
             assert write._renewer.done()  # past the cap it stopped, so the mark lapses
             settled = redis.evals
-            await asyncio.sleep(0)  # one loop turn: a stopped renewer has nothing left to run
+            await asyncio.gather(write._renewer, return_exceptions=True)  # settled: a done task runs no more evals
             assert redis.evals == settled
     text = " ".join(r.getMessage() for r in caplog.records)
     assert KEY in text and "mine" in text and "no longer renewed" in text

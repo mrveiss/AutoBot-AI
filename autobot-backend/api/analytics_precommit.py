@@ -10,6 +10,7 @@ Features fast pattern checking, clear error messages, and bypass mechanism.
 """
 
 import asyncio
+import subprocess  # nosec B404
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,8 +33,8 @@ from api.schemas_analytics import (
 )
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
-from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import scrubbed_git_env
 from code_intelligence.precommit_analyzer import BUILTIN_CHECKS as _ENGINE_BUILTIN_CHECKS
 from code_intelligence.precommit_analyzer import PrecommitAnalyzer
 from code_intelligence.precommit_analyzer import PrecommitCheckDefinition as _EngineCheckDefinition
@@ -102,7 +103,13 @@ _config_lock = threading.Lock()
 def get_staged_files() -> list[str]:
     """Get list of staged files from git."""
     try:
-        result = run_git(["diff", "--cached", "--name-only", "--diff-filter=ACMR"], timeout=5)
+        result = subprocess.run(  # nosec B603 B607  # fixed argv, no user input
+            ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env=scrubbed_git_env(),
+        )
         if result.returncode == 0:
             return [f for f in result.stdout.strip().split("\n") if f]
         return []
@@ -115,7 +122,9 @@ def get_file_content(filepath: str) -> str | None:
     """Get content of a file."""
     try:
         # Try to get staged content first
-        result = run_git(["show", f":{filepath}"], timeout=5)
+        result = subprocess.run(  # nosec B603 B607  # fixed argv, no user input
+            ["git", "show", f":{filepath}"], capture_output=True, text=True, timeout=5, env=scrubbed_git_env()
+        )
         if result.returncode == 0:
             return result.stdout
         # Fall back to file system
