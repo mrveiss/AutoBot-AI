@@ -37,6 +37,9 @@ Usage:
     deleted = await store.delete_version("wf-abc123", version=1)
 """
 
+import asyncio
+import dataclasses
+import functools
 import json
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List
@@ -54,9 +57,18 @@ logger = get_logger(__name__)
 _KEY_PREFIX = "workflow:versions"
 
 
+class VersionStoreUnavailable(Exception):
+    """The version history could not be reached (routes answer 503, never an empty or missing result)."""
+
+
 def _list_key(workflow_id: str) -> str:
     """Sorted-set key that tracks all version numbers for *workflow_id*."""
     return f"{_KEY_PREFIX}:{workflow_id}:list"
+
+
+def _floor_key(workflow_id: str) -> str:
+    """Highest version number ever deleted; numbers at or below it are never handed out again."""
+    return f"{_KEY_PREFIX}:{workflow_id}:floor"
 
 
 def _version_key(workflow_id: str, version: int) -> str:
@@ -78,10 +90,14 @@ class WorkflowVersion:
     data: Dict[str, Any]
     created_at: str  # ISO-8601 UTC timestamp
     notes: str = ""
+    pending: bool = False  # written but not yet applied (a restore in flight): never listed, read or diffed
 
     def to_dict(self) -> Dict[str, Any]:
-        """Return a JSON-serializable representation."""
-        return asdict(self)
+        """Return a JSON-serializable representation; ``pending`` is stored only while it is true."""
+        raw = asdict(self)
+        if not self.pending:
+            del raw["pending"]
+        return raw
 
     @classmethod
     def from_dict(cls, raw: Dict[str, Any]) -> "WorkflowVersion":
@@ -92,6 +108,7 @@ class WorkflowVersion:
             data=raw.get("data", {}),
             created_at=raw["created_at"],
             notes=raw.get("notes", ""),
+            pending=bool(raw.get("pending", False)),
         )
 
 
@@ -118,6 +135,8 @@ class WorkflowVersionStore:
         workflow_id: str,
         data: Dict[str, Any],
         notes: str = "",
+        *,
+        pending: bool = False,
     ) -> int | None:
         """
         Persist *data* as the next version of *workflow_id* (#2145).
@@ -130,6 +149,7 @@ class WorkflowVersionStore:
             workflow_id: Workflow being snapshotted.
             data: Full workflow data dict to store.
             notes: Optional human-readable annotation for this version.
+            pending: Store the row hidden from list/get/diff until ``publish_version`` (a restore not yet applied).
 
         Returns:
             The new version number on success, None when Redis is unavailable.
@@ -140,27 +160,26 @@ class WorkflowVersionStore:
             return None
 
         version = await self._next_version(redis, workflow_id)
-        created_at = _utc_now()
-
         record = WorkflowVersion(
-            workflow_id=workflow_id,
-            version=version,
-            data=data,
-            created_at=created_at,
-            notes=notes,
+            workflow_id=workflow_id, version=version, data=data, created_at=_utc_now(), notes=notes, pending=pending
         )
-
-        payload = json.dumps(record.to_dict(), ensure_ascii=False)
-        await redis.set(_version_key(workflow_id, version), payload)
-        await redis.zadd(_list_key(workflow_id), {str(version): float(version)})
-
-        logger.info(
-            "Saved version %d for workflow %s (notes=%r)",
-            version,
-            workflow_id,
-            notes,
-        )
+        await self._write_record(redis, record)
+        logger.info("Saved version %d for workflow %s (notes=%r)", version, workflow_id, notes)
         return version
+
+    async def publish_version(self, workflow_id: str, version: int) -> None:
+        """Make a pending row visible; raises ``VersionStoreUnavailable`` when it cannot be published.
+
+        A pending row that is never published (the restore failed and its cleanup delete failed too) stays
+        hidden from list/get/diff and only leaves a gap in the version numbering.
+        """
+        redis = await get_async_redis_client(database="workflows")
+        raw = await redis.get(_version_key(workflow_id, version)) if redis is not None else None
+        if raw is None:
+            raise VersionStoreUnavailable("version history is unavailable")
+        record = json.loads(raw)
+        record.pop("pending", None)
+        await redis.set(_version_key(workflow_id, version), json.dumps(record, ensure_ascii=False))
 
     async def delete_version(self, workflow_id: str, version: int) -> bool:
         """
@@ -178,7 +197,12 @@ class WorkflowVersionStore:
             logger.error("delete_version: Redis unavailable for workflow %s", workflow_id)
             return False
 
-        deleted = await redis.delete(_version_key(workflow_id, version))
+        key = _version_key(workflow_id, version)
+        # Reserve the number BEFORE the record goes, so a cancel between the two can never let it be reissued; only
+        # a version whose record exists has one (a list entry with no record is dropped without reserving it).
+        if await redis.get(key) is not None:
+            await self._raise_floor(redis, workflow_id, version)
+        deleted = await redis.delete(key)
         await redis.zrem(_list_key(workflow_id), str(version))
 
         if deleted:
@@ -196,7 +220,7 @@ class WorkflowVersionStore:
     # Read
     # ------------------------------------------------------------------
 
-    async def list_versions(self, workflow_id: str) -> List[Dict[str, Any]]:
+    async def list_versions(self, workflow_id: str, *, strict: bool = False) -> List[Dict[str, Any]]:
         """
         Return version summaries for *workflow_id*, newest first (#2145).
 
@@ -205,14 +229,18 @@ class WorkflowVersionStore:
 
         Args:
             workflow_id: Target workflow.
+            strict: Raise ``VersionStoreUnavailable`` instead of returning ``[]`` when Redis is down,
+                so a route can tell an outage from a workflow with no versions (#20711).
 
         Returns:
             List of summary dicts sorted by version descending.  Empty list
-            when no versions exist or Redis is unavailable.
+            when no versions exist (or Redis is unavailable and ``strict`` is false).
         """
         redis = await get_async_redis_client(database="workflows")
         if redis is None:
             logger.error("list_versions: Redis unavailable for workflow %s", workflow_id)
+            if strict:
+                raise VersionStoreUnavailable("version history is unavailable")
             return []
 
         # zrevrange returns members ordered by score descending (newest version first)
@@ -232,17 +260,20 @@ class WorkflowVersionStore:
                 )
                 continue
             record = json.loads(raw)
+            if record.get("pending"):
+                continue  # a restore that is not applied yet
             summaries.append(_summary(record))
 
         return summaries
 
-    async def get_version(self, workflow_id: str, version: int) -> WorkflowVersion | None:
+    async def get_version(self, workflow_id: str, version: int, *, strict: bool = False) -> WorkflowVersion | None:
         """
         Retrieve the full snapshot for *workflow_id* at *version* (#2145).
 
         Args:
             workflow_id: Target workflow.
             version: Specific version number to retrieve.
+            strict: Raise ``VersionStoreUnavailable`` when Redis is down instead of returning None.
 
         Returns:
             WorkflowVersion dataclass, or None when not found.
@@ -250,6 +281,8 @@ class WorkflowVersionStore:
         redis = await get_async_redis_client(database="workflows")
         if redis is None:
             logger.error("get_version: Redis unavailable for workflow %s", workflow_id)
+            if strict:
+                raise VersionStoreUnavailable("version history is unavailable")
             return None
 
         raw = await redis.get(_version_key(workflow_id, version))
@@ -261,7 +294,8 @@ class WorkflowVersionStore:
             )
             return None
 
-        return WorkflowVersion.from_dict(json.loads(raw))
+        record = WorkflowVersion.from_dict(json.loads(raw))
+        return None if record.pending else record
 
     async def restore_version(self, workflow_id: str, version: int) -> Dict[str, Any] | None:
         """
@@ -291,6 +325,8 @@ class WorkflowVersionStore:
         workflow_id: str,
         v1: int,
         v2: int,
+        *,
+        strict: bool = False,
     ) -> Dict[str, Any] | None:
         """
         Compare two versions of *workflow_id* and return a diff (#2145).
@@ -304,13 +340,15 @@ class WorkflowVersionStore:
             workflow_id: Target workflow.
             v1: First (older) version number.
             v2: Second (newer) version number.
+            strict: Raise ``VersionStoreUnavailable`` when Redis is down instead of returning None.
 
         Returns:
-            Dict with keys ``added``, ``removed``, ``modified`` when both
-            versions exist; None when either version is missing.
+            Dict with keys ``added``, ``removed``, ``modified`` (steps) and
+            ``changed_fields`` (every other top-level field, {key: {from, to}})
+            when both versions exist; None when either version is missing.
         """
-        wv1 = await self.get_version(workflow_id, v1)
-        wv2 = await self.get_version(workflow_id, v2)
+        wv1 = await self.get_version(workflow_id, v1, strict=strict)
+        wv2 = await self.get_version(workflow_id, v2, strict=strict)
 
         if wv1 is None or wv2 is None:
             missing = v1 if wv1 is None else v2
@@ -321,7 +359,9 @@ class WorkflowVersionStore:
             )
             return None
 
-        return _diff_step_lists(wv1.data.get("steps", []), wv2.data.get("steps", []))
+        diff = _diff_step_lists(wv1.data.get("steps", []), wv2.data.get("steps", []))
+        diff["changed_fields"] = _changed_fields(_without_steps(wv1.data), _without_steps(wv2.data))
+        return diff
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -329,11 +369,37 @@ class WorkflowVersionStore:
 
     @staticmethod
     async def _next_version(redis: Any, workflow_id: str) -> int:
-        """Return version = max existing version + 1, starting at 1 (#2145)."""
+        """Return one above the highest version that exists or ever existed, starting at 1 (#2145, #20711)."""
         members = await redis.zrevrange(_list_key(workflow_id), 0, 0)
-        if not members:
-            return 1
-        return int(members[0]) + 1
+        highest = int(members[0]) if members else 0
+        floor = await redis.get(_floor_key(workflow_id))
+        return max(highest, int(floor) if floor else 0) + 1
+
+    @staticmethod
+    async def _raise_floor(redis: Any, workflow_id: str, version: int) -> None:
+        """Remember that *version* was used, so deleting the newest row never lets its number be reissued."""
+        floor = await redis.get(_floor_key(workflow_id))
+        if not floor or int(floor) < version:
+            await redis.set(_floor_key(workflow_id), version)
+
+    @staticmethod
+    async def _write_record(redis: Any, record: WorkflowVersion) -> None:
+        """Write the record, then list it; a failure between the two leaves neither behind."""
+        key = _version_key(record.workflow_id, record.version)
+        try:
+            await redis.set(key, json.dumps(record.to_dict(), ensure_ascii=False))
+            await redis.zadd(_list_key(record.workflow_id), {str(record.version): float(record.version)})
+        except BaseException:  # the list may or may not have applied it (e.g. a timeout): undo both
+            await asyncio.shield(WorkflowVersionStore._drop_orphan(redis, record))
+            raise
+
+    @staticmethod
+    async def _drop_orphan(redis: Any, record: WorkflowVersion) -> None:
+        try:
+            await redis.delete(_version_key(record.workflow_id, record.version))
+            await redis.zrem(_list_key(record.workflow_id), str(record.version))
+        except Exception:
+            logger.error("save_version: could not drop the unlisted record %s", record.version, exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -383,11 +449,61 @@ def _diff_step_lists(
 
     modified: List[Dict[str, Any]] = []
     for sid in sorted(ids_v1 & ids_v2):
-        changed = _changed_fields(index_v1[sid], index_v2[sid])
+        changed = _changed_fields(_without_step_progress(index_v1[sid]), _without_step_progress(index_v2[sid]))
         if changed:
             modified.append({"step_id": sid, "changed_fields": changed})
 
     return {"added": added, "removed": removed, "modified": modified}
+
+
+# Run progress that snapshots written at creation before #20711 carried (the ``to_status_dict`` shape).
+# They are not part of the definition a restore applies, so a diff must not report them as changes.
+_RUN_PROGRESS_FIELDS = frozenset(
+    {
+        "workflow_id",
+        "session_id",
+        "current_step",
+        "total_steps",
+        "is_paused",
+        "is_cancelled",
+        "phase",
+        "active_service",
+        "created_at",
+        "started_at",
+        "completed_at",
+        "user_interventions",
+        "trigger_payload",
+        "status",
+    }
+)
+
+
+_STEP_PROGRESS_FIELDS = frozenset({"status", "started_at", "completed_at", "risk_tier"})
+
+
+# Definition fields a pre-#20711 creation snapshot (``to_status_dict``) never stored. A restore applies
+# the model defaults for them, so an absent value compares as that default, not as an edit.
+_LEGACY_ABSENT_STEP_FIELDS = ("estimated_duration", "step_type", "step_config")
+
+
+@functools.lru_cache(maxsize=1)
+def _legacy_step_defaults() -> Dict[str, Any]:
+    """The ``WorkflowStep`` defaults for the fields old snapshots lack (one source: the model)."""
+    from services.workflow_automation.models import WorkflowStep  # here: avoids a package import cycle
+
+    found = {f.name: f.default for f in dataclasses.fields(WorkflowStep)}
+    return {name: found[name] for name in _LEGACY_ABSENT_STEP_FIELDS}
+
+
+def _without_step_progress(step: Dict[str, Any]) -> Dict[str, Any]:
+    """A step snapshot minus run progress, with legacy-absent definition fields defaulted (#20711)."""
+    kept = {k: v for k, v in step.items() if k not in _STEP_PROGRESS_FIELDS}
+    return {**_legacy_step_defaults(), **kept}
+
+
+def _without_steps(data: Dict[str, Any]) -> Dict[str, Any]:
+    """The definition fields of a version payload other than its step list (#20711)."""
+    return {k: v for k, v in data.items() if k != "steps" and k not in _RUN_PROGRESS_FIELDS}
 
 
 def _changed_fields(
