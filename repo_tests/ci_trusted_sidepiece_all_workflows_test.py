@@ -127,7 +127,7 @@ WORKFLOW_REACH = declare(
     discover=lambda root: sorted(p for p in root.glob(".github/workflows/*.yml") if p.name != "ci.yml"),
     what="workflow files (all but ci.yml) checked for the shared trust expression",
     roots=(".github/workflows",),
-    floor=81,  # kept: never lowered (owner, #23154); 82 measured 2026-12-14, mid 77 is lower
+    floor=81,  # mid-window: population 82; kept: never lowered (owner, #23154)
     growth=10,
 )
 
@@ -308,7 +308,7 @@ SPARSE_REACH = declare(
     discover=lambda root: sorted([*root.glob(".github/workflows/*.yml"), *_action_files(root)]),
     what="workflows and composite actions checked for cone-compatible sparse checkouts",
     roots=(".github/workflows", ".github/actions"),
-    floor=98,  # kept: never lowered (owner, #23154); 99 measured 2026-12-14, mid 94 is lower
+    floor=98,  # mid-window: population 99; kept: never lowered (owner, #23154)
     growth=10,
 )
 
@@ -367,7 +367,7 @@ SETUP_CACHE_REACH = declare(
     ],
     what="workflows and composites with a setup-node or setup-python built-in cache that a pool job can run",
     roots=(".github/workflows", ".github/actions"),
-    floor=14,  # kept: never lowered (owner, #23154); 15 measured 2026-12-14, mid 10 is lower
+    floor=14,  # mid-window: population 15; kept: never lowered (owner, #23154)
     growth=10,
 )
 

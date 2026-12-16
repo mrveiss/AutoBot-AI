@@ -13,7 +13,8 @@ THIS MAPPING ONLY SHRINKS. Never add an entry to make a new file pass; split
 the file instead. This is the ONLY record of
 these ceilings (#19544): the ratchet test compares it against the same table at
 the base commit, so "no entry added" and "no ceiling raised" need no second copy.
-Lower an entry here when its file shrinks; the audit fails until you do.
+A shrink needs no edit here: the ratchet test locks it in by the merge base (#19673), and
+`check_python_file_size.py --repin-ceilings` is the optional tidy that rewrites the ints to current lengths.
 """
 
 from __future__ import annotations
@@ -70,7 +71,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/batch_jobs.py": 856,  # #21653: 909 -> 867
     "autobot-backend/api/browser_mcp.py": 1320,
     "autobot-backend/api/cache_management.py": 670,
-    "autobot-backend/api/chat.py": 2607,  # #20195, #20852; #21664: 2625 -> 2624
+    "autobot-backend/api/chat.py": 2604,  # #20195, #20852; #21664: 2625 -> 2624; #23259: 2607 -> 2604
     "autobot-backend/api/chat_sessions.py": 1653,  # #21664: 1859 -> 1794; #18890: -> 1714; #21898: -> 1712
     "autobot-backend/api/code_intelligence.py": 2113,
     "autobot-backend/api/code_search.py": 736,
@@ -278,7 +279,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/plugin_manager.py": 654,
     "autobot-backend/project_state_manager.py": 998,
     "autobot-backend/prompt_manager.py": 1462,
-    "autobot-backend/protocols/agent_communication.py": 648,
+    "autobot-backend/protocols/agent_communication.py": 646,
     "autobot-backend/research_browser_manager.py": 704,
     "autobot-backend/secure_command_executor.py": 1051,
     "autobot-backend/secure_sandbox_executor.py": 1017,

@@ -88,8 +88,8 @@ def _population(root: Path) -> list[str]:
         return []
 
 
-#: Non-test backend ``.py`` files this scan reads (3258 on this branch, 3266 on stack 20261215-1020); mid-window floor,
-#: so a moved folder is not a clean 0.
+#: Non-test backend ``.py`` files this scan reads (3258 on this branch, 3266 on stack 20261215-1020). The floor, pinned
+#: or computed from the base (#19676), keeps a moved folder from reading as a clean 0.
 REACH = declare(
     "exception-text-to-client-scan",
     discover=_population,

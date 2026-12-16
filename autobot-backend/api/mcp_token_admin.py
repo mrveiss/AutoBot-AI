@@ -49,11 +49,11 @@ class CreateTokenRequest(BaseModel):
     scopes: List[str] = Field(
         ...,
         description=(
-            "List of scopes: kb, memory, agents, code. The code scope grants "
-            "read access to the code graph across ALL indexed sources "
-            "(equivalent to the admin-gated analytics routes); code.similar "
-            "reads unowned, public and shared sources and refuses another "
-            "owner's private source."
+            "List of scopes: kb, memory, agents, code. The code scope is per "
+            "source: source_id is required, and only sources readable without "
+            "an owner identity (unowned and public) are served, until "
+            "the token records its minting principal (#22437); an owned "
+            "private or shared source is refused."
         ),
     )
     label: str = Field(default="", description="Human-readable label for this token")
@@ -136,10 +136,10 @@ async def create_mcp_token(
     Redis as a lookup key.  Callers must save the token immediately.
 
     Valid scopes: ``kb``, ``memory``, ``agents``, ``code``.  The ``code``
-    scope is admin-equivalent: it reads the code graph (symbols, callers,
-    paths) across all indexed sources, like the admin-gated analytics
-    routes.  ``code.similar`` reads unowned, public and shared sources and
-    refuses another owner's private source.
+    scope is per source: ``source_id`` is required, and only sources
+    readable without an owner identity (unowned and public) are
+    served, until the token records its minting principal (#22437); an
+    owned private or shared source is refused.
     """
     invalid = set(body.scopes) - _VALID_SCOPES
     if invalid:

@@ -48,6 +48,9 @@ class _Store:
             return self._delivery
         return None
 
+    async def consume(self, approval_id):
+        return True
+
     async def record_delivery(self, delivery):
         self.recorded.append(delivery)
         return True

@@ -58,6 +58,8 @@ def try_acquire_sync(
     verdict = outcome[0].decode() if isinstance(outcome[0], bytes) else outcome[0]
     if verdict == "conflict":
         return ClaimConflict(requested=str(parsed), holder=decode_claim(outcome[1]))
+    if verdict == "renewed":  # the stored claim carries its renewal count, as in the async path (#23253)
+        return decode_claim(outcome[1])
     return claim
 
 
