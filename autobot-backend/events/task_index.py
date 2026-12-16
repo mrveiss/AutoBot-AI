@@ -6,7 +6,7 @@
 
 The Redis task stream is trimmed to a bounded history, so it cannot be the only record of which event
 payloads a task owns: ``delete_task_events`` would miss the payload of every trimmed event until its TTL
-expires. The set kept here is independent of that trim. Split out of ``stream_manager`` (at its file-size
+expires. The sorted set kept here is independent of that trim. Split out of ``stream_manager`` (at its file-size
 ceiling).
 """
 
