@@ -106,7 +106,7 @@ async def test_a_get_failure_is_logged_with_its_error_on_load(caplog):
     assert any(
         r.levelno >= logging.ERROR
         and "Failed to load conversation history" in r.getMessage()
-        and "get" in r.getMessage()
+        and "attribute 'get'" in r.getMessage()
         for r in caplog.records
     )
 
