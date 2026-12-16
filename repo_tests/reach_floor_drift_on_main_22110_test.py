@@ -140,8 +140,11 @@ def _evaluate(expr: str, **context: str) -> bool:
     for name in ("head_ref", "event_name", "ref"):
         expr = expr.replace(f"github.{name}", name)
     expr = re.sub(r"steps\.repin\.outputs\.(\w+)", r"out_\1", expr)
+    # Main is still the measured commit here; reach_floor_bot_workflow_test holds the moved case (#23280).
+    expr = expr.replace("steps.tip.outputs.current", "tip_current")
     expr = expr.replace("&&", " and ").replace("||", " or ")
     values = {"head_ref": "", "event_name": "", "ref": "", "out_changed": "", "out_stale_left": ""}
+    values["tip_current"] = "true"
     functions = {"startsWith": lambda text, prefix: text.startswith(prefix), "always": lambda: True}
     return bool(
         eval(expr, {"__builtins__": {}}, {**values, **functions, **context})
