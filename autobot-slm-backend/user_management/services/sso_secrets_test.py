@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""
-Integration tests for SSO encrypted credential storage (MVA-3883, GH#9685, #22630).
+"""Integration tests for SSO encrypted credential storage (MVA-3883, GH#9685, #22630).
 
 #22630: provider secrets are sealed in the SLM's own vault (the real ``services/slm_vault.py`` and its
 envelope over in-memory rows, ``tests/test_slm_vault_double.py``) and checked by KEY NAME; the legacy
@@ -589,12 +588,13 @@ async def test_a_failed_listing_refuses_a_delete(async_session, provider_id, slm
         await manager.delete_secrets(provider_id)
     assert slm.names() == [f"sso:provider:{provider_id}:client_secret"] and slm.audit[0]["actor"] == "a-9"
 
-    @pytest.mark.asyncio
-    async def test_a_save_after_a_stage_voids_the_stage(self, provider_id, oauth_config, slm):
-        """A later credential save (value B) must not be replaced by an earlier rotation's staged value (#23223)."""
-        name = f"sso:provider:{provider_id}:client_secret"
-        await slm.module.set_pending(None, name, "staged-A", secret_type="sso-credential")  # pragma: allowlist secret
-        await SSOSecretsManager(None).store_secrets(provider_id, oauth_config, actor="admin-1")
-        with pytest.raises(slm.module.SlmVaultStagedSuperseded):
-            await slm.module.promote_pending(None, name, staged=slm.module.staged_token("staged-A"))
-        assert await slm.module.get_secret(None, name) == oauth_config["client_secret"]
+
+@pytest.mark.asyncio
+async def test_a_save_after_a_stage_voids_the_stage(async_session, provider_id, oauth_config, slm):
+    """A later credential save (value B) must not be replaced by an earlier rotation's staged value (#23223)."""
+    name = f"sso:provider:{provider_id}:client_secret"
+    await slm.module.set_pending(None, name, "staged-A", secret_type="sso-credential")  # pragma: allowlist secret
+    await SSOSecretsManager(async_session).store_secrets(provider_id, oauth_config, actor="admin-1")
+    with pytest.raises(slm.module.SlmVaultStagedSuperseded):
+        await slm.module.promote_pending(None, name, staged=slm.module.staged_token("staged-A"))
+    assert await slm.module.get_secret(None, name) == oauth_config["client_secret"]

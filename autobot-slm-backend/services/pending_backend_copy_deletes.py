@@ -63,7 +63,7 @@ async def _insert_absent(db: AsyncSession, copy_id: str, provider_name: str, act
     that save's other settings. ``ON CONFLICT DO NOTHING`` waits for a concurrent uncommitted insert and then skips;
     it neither commits nor touches the existing row.
     """
-    # Local on purpose: the unit tests load this module by path under a ``sqlalchemy`` stub that is not a package.
+    # Local until #21208 scopes the SLM conftest's global ``sqlalchemy`` stub (not a package): tests load this by path.
     from sqlalchemy.dialects.postgresql import insert
 
     row = {"copy_id": copy_id, "provider_name": provider_name, "actor": actor, "attempts": 0}
