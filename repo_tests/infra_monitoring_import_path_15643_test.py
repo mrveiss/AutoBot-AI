@@ -94,12 +94,14 @@ def _resolve_path_call(node: ast.Call, script: Path, names: dict[str, ast.AST]) 
 
 
 def _assignments(tree: ast.Module) -> dict[str, ast.AST]:
+    """Module-level ``name = value`` bindings; the last one wins and function-local shadowing is not seen."""
     return {t.id: n.value for n in tree.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
 
 
 def _inserted_roots(tree: ast.Module, script: Path) -> list[Path]:
     """Paths handed to ``sys.path.insert`` / ``sys.path.append``, resolved."""
     roots: list[Path] = []
+    names = _assignments(tree)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
@@ -115,11 +117,11 @@ def _inserted_roots(tree: ast.Module, script: Path) -> list[Path]:
             if isinstance(expr, ast.Constant):
                 continue
             if isinstance(expr, ast.Name):
-                assigned = _assignments(tree).get(expr.id)
+                assigned = names.get(expr.id)
                 if assigned is None:
                     raise AssertionError(f"{script.name}: sys.path root {expr.id} has no module-level assignment")
                 expr = assigned
-            roots.append(_resolve_path_expr(expr, script, _assignments(tree)))
+            roots.append(_resolve_path_expr(expr, script, names))
     return roots
 
 

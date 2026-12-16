@@ -92,8 +92,8 @@ _ALLOWED = {
         "classified backend tool; nothing there runs the indexer"
     ),
     "repo_tests/root_constant_allowlist_18101.py": (
-        "data, not an invocation: the #18101 root-constant allowlist keys the infra script's "
-        "`_REPO_ROOT` bootstrap constant by its PATH; nothing there runs the indexer"
+        "data, not an invocation: the #18101 root-constant allowlist keys the infra script by its "
+        "PATH, one entry among many scripts; nothing there runs the indexer"
     ),
 }
 
