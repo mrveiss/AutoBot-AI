@@ -28,14 +28,7 @@ from pathlib import Path
 
 import redis
 
-# Add project root to path
-project_root = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(project_root))
-
-# Load .env file
 from dotenv import load_dotenv
-
-load_dotenv(project_root / ".env")
 
 # Runs from any directory with no PYTHONPATH: the repository root provides `autobot_shared`
 # (#18289; #14518 had put autobot-backend on the path for this one import, which now lives in
@@ -46,7 +39,11 @@ if str(_REPO_ROOT) not in sys.path:
 
 from autobot_shared.fact_key_families import fact_keys_only  # noqa: E402
 from autobot_shared.knowledge_categories import get_category_for_source  # noqa: E402
+from autobot_shared.paths import project_root  # noqa: E402
 from autobot_shared.redis_client import require_redis_client  # noqa: E402
+
+# Load .env file (the one beside `shared/`, as before)
+load_dotenv(project_root() / "autobot-infrastructure" / "shared" / ".env")
 
 # Configure logging
 logging.basicConfig(

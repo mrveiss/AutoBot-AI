@@ -91,6 +91,10 @@ _ALLOWED = {
         "data, not an invocation: the #18288 class guard lists the infra script's PATH as a "
         "classified backend tool; nothing there runs the indexer"
     ),
+    "repo_tests/root_constant_allowlist_18101.py": (
+        "data, not an invocation: the #18101 root-constant allowlist keys the infra script by its "
+        "PATH, one entry among many scripts; nothing there runs the indexer"
+    ),
 }
 
 #: Below this the sweep collapsed rather than the tree being clean. Bound to files

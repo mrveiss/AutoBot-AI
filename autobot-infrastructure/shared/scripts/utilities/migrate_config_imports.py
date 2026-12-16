@@ -24,9 +24,17 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
-# Add project root to path
-project_root = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(project_root))
+# Runs from any directory with no PYTHONPATH: the repository root provides `autobot_shared`, and
+# autobot-backend the backend modules this script imports (the old `shared/` insert provided neither).
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
+    if str(_root) not in sys.path:
+        sys.path.insert(0, str(_root))
+
+from autobot_shared.paths import project_root  # noqa: E402
+
+# the tree the glob patterns below are read from, as before
+_SHARED_DIR = project_root() / "autobot-infrastructure" / "shared"
 
 # Setup logger
 logging.basicConfig(level=logging.INFO)
@@ -255,17 +263,17 @@ class ConfigMigrator:
             if "**" in pattern:
                 # Recursive glob
                 base_path = pattern.split("**")[0]
-                for file_path in Path(project_root / base_path).rglob("*.py"):
+                for file_path in Path(_SHARED_DIR / base_path).rglob("*.py"):
                     if not self.should_skip(str(file_path)):
                         files.append(str(file_path))
             elif "*" in pattern:
                 # Single-level glob
-                for file_path in Path(project_root).glob(pattern):
+                for file_path in Path(_SHARED_DIR).glob(pattern):
                     if file_path.is_file() and not self.should_skip(str(file_path)):
                         files.append(str(file_path))
             else:
                 # Exact file
-                file_path = project_root / pattern
+                file_path = _SHARED_DIR / pattern
                 if file_path.exists() and not self.should_skip(str(file_path)):
                     files.append(str(file_path))
 
