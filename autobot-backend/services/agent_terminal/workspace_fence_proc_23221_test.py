@@ -156,3 +156,22 @@ def test_in_a_foreign_pid_namespace_a_gone_leaders_group_fails_closed_but_a_live
     assert shell.send_signal(signal.SIGKILL, whole_session=True) is False
 
     assert sent == []
+
+
+def test_a_close_with_no_verifiable_group_kills_it_while_the_leader_is_alive(monkeypatch, sent):
+    """With ``/proc`` unreadable nothing can be verified once the leader is gone, so the close signals first."""
+    shell, _ = _shell(monkeypatch, LEADER, own_group=999)
+
+    shell.cleanup()
+
+    assert sent == [("killpg", 4242, signal.SIGKILL)]
+
+
+def test_an_error_while_stopping_the_leader_does_not_skip_the_sweep(monkeypatch, sent):
+    shell, popen = _shell(monkeypatch, LEADER)
+    popen.return_value.wait.side_effect = RuntimeError("wait failed")
+    popen.return_value.kill.side_effect = RuntimeError("kill failed")
+
+    shell.cleanup()
+
+    assert ("killpg", 4242, signal.SIGKILL) in sent and shell.process is None

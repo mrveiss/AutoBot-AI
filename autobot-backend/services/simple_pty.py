@@ -507,6 +507,8 @@ class SimplePTY:
 
         # Terminate process
         if self.process:
+            if group and group.since is None and self.process.poll() is None:  # unverifiable once it is gone: now
+                group.sweep(leader_alive=True)
             try:
                 self.process.terminate()
                 # Wait briefly for graceful shutdown; avoids blocking sleep on event loop
@@ -517,10 +519,10 @@ class SimplePTY:
                     self.process.kill()
                     # Wait without timeout for kill to complete
                     self.process.wait()
-                if group:  # whatever the leader left running, now that it is gone
-                    group.send(signal.SIGKILL, whole_session=True)
             except Exception as e:
                 logger.debug("Failed to terminate process: %s", e)
+            if group:  # whatever the leader left running, now that it is gone; an error above does not skip it
+                group.sweep()
             self.process = None
 
         # #17355: this does NOT wait, and the comments here used to say it did.

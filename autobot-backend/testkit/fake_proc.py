@@ -16,6 +16,7 @@ def fake_proc(monkeypatch, procs: dict, own_group: int | None = None) -> dict:
     """
 
     def _stat(pid: str):
+        # own_group=None: the backend is in the group it really has; the start time 1 is arbitrary, nothing compares it
         if pid == str(os.getpid()) and int(pid) not in procs:
             return ["S", "1", str(os.getpgrp() if own_group is None else own_group), "1"] + ["0"] * 15 + ["1"]
         if not pid.isdigit() or int(pid) not in procs:

@@ -9,6 +9,7 @@ number and the leader's start time are recorded when the shell starts: the group
 runs, so it can still be signalled after the leader exited. A pid number can be handed out again once no process of the
 group is left, so a signal goes only to processes that are verifiably the shell's: in the group (or, for a fence, the
 session) and started no earlier than the shell, and the process numbered like the leader only if it IS the leader.
+A pid counter wrapping around after the shell's group is gone is a residual risk that is accepted.
 """
 
 import os
@@ -105,6 +106,13 @@ class ShellGroup:
             elif started >= self.since and (pgrp == self.pgid or (whole_session and int(fields[3]) == self.pgid)):
                 found.append((pid, pgrp))
         return [] if foreign else found
+
+    def sweep(self, leader_alive: bool = False) -> None:
+        """SIGKILL everything of the shell's session as it closes; never raises, a failed sweep is a debug line."""
+        try:
+            self.send(signal.SIGKILL, whole_session=True, leader_alive=leader_alive)
+        except Exception as e:
+            logger.debug("Could not sweep the process group of PTY %s: %s", self.session_id, e)
 
     def send(self, sig: int, whole_session: bool = False, leader_alive: bool = False) -> bool:
         """Signal the shell's group, and with *whole_session* every verified process of its session (jobs of
