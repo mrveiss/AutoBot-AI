@@ -64,17 +64,32 @@ async def stop_beats() -> None:
         logger.warning("Could not await a workspace beat of another event loop: %s", e)
 
 
+def fail_on_left_beats() -> None:
+    """Fail if a lease heartbeat is still running: its test left it, and its loop is gone by the time the test ends."""
+    left = [beat for beat in _beats() if not beat.done()]
+    if left:
+        pytest.fail(
+            f"{len(left)} workspace heartbeat task(s) left running by this test. Add "
+            "`from testkit.workspace_registries import stop_workspace_beats  # noqa: F401 -- autouse` "
+            "to the conftest.py of the directory this test is in (it awaits the beats before the loop closes).",
+            pytrace=False,
+        )
+
+
 @pytest.fixture(autouse=True)
 def empty_workspace_registries():
-    """Every registry empty at setup and at teardown. Sync, and in the root conftest: it costs no loop anywhere."""
+    """Every registry empty at setup and at teardown, and no beat left running. Sync: it costs no loop anywhere."""
     clear_registries()
     yield
-    clear_registries()
+    try:
+        fail_on_left_beats()
+    finally:
+        clear_registries()
 
 
 @pytest_asyncio.fixture(autouse=True)
 async def stop_workspace_beats(empty_workspace_registries):
-    """Await the beats a test left, before the registries clear. Imported only by the conftests of the directories
-    whose tests start beats (``services/agent_terminal``, ``agents/overseer``), so no other test gets a loop for it."""
+    """Await the beats a test left, before the guard checks and the registries clear. Imported only by the conftests of
+    the directories whose tests start beats (``services/agent_terminal``), so no other test gets a loop for it."""
     yield
     await stop_beats()

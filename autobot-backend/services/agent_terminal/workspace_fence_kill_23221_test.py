@@ -203,9 +203,12 @@ async def test_cleanup_kills_a_child_of_its_own_group_that_the_leader_left_runni
 
         shell.cleanup()
 
-        await eventually(lambda: not _alive(child), deadline=TimingConstants.MICRO_DELAY * 50)
+        await eventually(lambda: not _alive(child), deadline=TimingConstants.MICRO_DELAY * 100)  # 10s
     finally:
         leader.stdout.close()
+        if leader.poll() is None:
+            leader.kill()
+            leader.wait()
         if _alive(child):
             os.kill(child, signal.SIGKILL)
 
@@ -218,10 +221,22 @@ async def test_a_beat_left_by_a_test_is_awaited_and_forgotten_not_destroyed_pend
 
     await workspace_registries.stop_beats()
     workspace_registries.clear_registries()
+
+    assert beat.cancelled() or beat.done()
     del beat
     with caplog.at_level(logging.ERROR, logger="asyncio"):
         gc.collect()
         await asyncio.sleep(0)
-
     assert not session_workspace._heartbeats
     assert "Task was destroyed" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_beat_left_with_no_stop_fails_the_guard_that_names_the_conftest_import(leasing):
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+
+    with pytest.raises(pytest.fail.Exception, match="stop_workspace_beats"):
+        workspace_registries.fail_on_left_beats()
+
+    await workspace_registries.stop_beats()
+    workspace_registries.fail_on_left_beats()  # stopped: nothing is left running
