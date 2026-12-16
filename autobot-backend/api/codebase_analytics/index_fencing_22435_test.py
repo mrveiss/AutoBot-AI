@@ -26,6 +26,7 @@ from api.codebase_analytics.index_fence import (
 )
 from api.codebase_analytics.index_graph_claim_22435_test import _real_redis
 from api.source_scope import analysis_scope
+from autobot_shared.eventually import eventually
 from constants.path_constants import PATH
 
 KEY = "source:src-1"
@@ -555,12 +556,12 @@ async def test_a_hung_write_stops_renewing_its_mark_past_the_cap_and_warns(monke
     _mark_redis(monkeypatch, redis, cap=0.3)  # wide margins: a loaded shard must not flake the under-cap control
     with caplog.at_level(logging.WARNING):
         async with index_fence.InflightWrite(KEY, "mine") as write:
-            await asyncio.sleep(0.1)
+            await eventually(lambda: redis.evals > 1)
             assert not write._renewer.done() and redis.evals > 1  # control: under the cap it renews
-            await asyncio.sleep(0.4)
+            await eventually(write._renewer.done)
             assert write._renewer.done()  # past the cap it stopped, so the mark lapses
             settled = redis.evals
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)  # one loop turn: a stopped renewer has nothing left to run
             assert redis.evals == settled
     text = " ".join(r.getMessage() for r in caplog.records)
     assert KEY in text and "mine" in text and "no longer renewed" in text

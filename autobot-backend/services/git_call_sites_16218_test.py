@@ -287,12 +287,29 @@ def test_the_miners_run_git_hands_git_exactly_its_git_env_rule(monkeypatch, tmp_
 
     seen: list[dict] = []
 
-    def capture(argv, **kwargs):
-        seen.append(kwargs["env"])
-        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+    class _CapturingPopen:
+        """The seam both ``subprocess.run`` and ``run_git``'s own session spawn go through: ``Popen``."""
+
+        returncode = 0
+
+        def __init__(self, argv, **kwargs):
+            seen.append(kwargs["env"])
+            self.args = argv
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def communicate(self, *_args, **_kwargs):
+            return "", ""
+
+        def poll(self):
+            return 0
 
     monkeypatch.setenv("GIT_DIR", "/somewhere/else")
-    monkeypatch.setattr(git_probe.subprocess, "run", capture)
+    monkeypatch.setattr(git_probe.subprocess, "Popen", _CapturingPopen)
     miner_run_git(str(tmp_path), "log", "-1")
 
     assert seen == [git_env()] and "GIT_DIR" not in seen[0]

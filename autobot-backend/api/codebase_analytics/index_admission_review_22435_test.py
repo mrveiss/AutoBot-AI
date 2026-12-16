@@ -26,6 +26,7 @@ from api.codebase_analytics.index_one_job_per_source_22435_test import (  # noqa
     wait_until,
 )
 from api.source_scope import analysis_scope
+from autobot_shared.eventually import eventually
 
 
 @pytest.mark.asyncio
@@ -49,7 +50,7 @@ async def test_a_source_queued_by_another_worker_is_promoted_by_an_idle_worker(s
     assert (answer["status"], answer["position"]) == ("queued", 1)
     indexing._persist_queue_entry.assert_not_awaited()  # no duplicate enqueue
     await wait_until(lambda: len(started.launched) == 1)  # the scheduled promotion runs and starts it
-    await asyncio.sleep(0.02)
+    await eventually(lambda: _shared(started.redis) == [])  # the entry has left Redis: the promotion is done
     assert [s for _, s in started.launched] == ["atlas"] and _shared(started.redis) == []  # once, out of Redis
 
 
@@ -82,7 +83,7 @@ async def test_an_idle_worker_starts_nothing_while_another_worker_holds_the_sour
     del started.redis.data[mark]
     assert (await indexing.start_or_queue_index("borealis", "/clone/borealis"))["status"] == "queued"
     await wait_until(lambda: len(started.launched) == 1)
-    await asyncio.sleep(0.02)
+    await eventually(lambda: _shared(started.redis) == [])  # the entry has left Redis: the promotion is done
     assert [s for _, s in started.launched] == ["borealis"]  # one accepted job for the concurrent requests
 
 
@@ -345,10 +346,11 @@ async def test_a_job_survives_one_failed_beat_but_not_a_run_of_them(started, mon
     monkeypatch.setattr(index_dedup, "KEEPALIVE_INTERVAL_S", 0.01)
     monkeypatch.setattr(index_dedup, "INDEX_CLAIM_TTL_S", 0.08)
     answers = iter([None, True, True, True])
-    monkeypatch.setattr(index_dedup, "refresh_run", AsyncMock(side_effect=lambda *_: next(answers, True)))
+    refresh = AsyncMock(side_effect=lambda *_: next(answers, True))
+    monkeypatch.setattr(index_dedup, "refresh_run", refresh)
     survivor = _fake_task()
     index_dedup.start_keepalive("source:atlas", "t1", survivor)
-    await asyncio.sleep(0.1)
+    await eventually(lambda: refresh.await_count >= 4)  # the failed beat and the three that followed it all ran
     assert not survivor.cancelled()  # one transient failure is not a loss
     monkeypatch.setattr(index_dedup, "refresh_run", AsyncMock(return_value=None))
     cut_off = _fake_task()
