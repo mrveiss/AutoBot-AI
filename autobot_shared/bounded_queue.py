@@ -17,9 +17,9 @@ depends on what the item is, so each producer states its class:
   one dropped, and counted).
 * **content from a synchronous producer** (a callback that cannot ``await``) --
   ``queue.put_overbound(item)``: it can neither block nor be dropped, so it is
-  admitted past the bound with a one-time warning. Also used for the terminal
-  sentinel, which must reach the consumer even if the queue is full and nothing
-  is reading (a blocked ``put`` in a cancelled task's ``finally`` would hang it).
+  admitted past the bound with a warning once per over-bound episode (re-armed when the queue
+  drains below the bound). Also used for the terminal sentinel, which must reach the consumer even
+  if the queue is full and nothing is reading (a blocked ``put`` in a cancelled task's ``finally`` would hang it).
 
 The queue is self-contained (a ``deque`` plus futures for waiting getters and
 putters); it uses no private ``asyncio.Queue`` attributes. Over-bound content
@@ -125,8 +125,20 @@ class BoundedEventQueue:
             self._record_drop()
             if not self._evict_oldest_droppable():
                 return False
+            self._rearm_overbound_warning()
         self._append(True, item)
         return True
+
+    def put_nowait(self, item: Any) -> None:
+        """Queue content without waiting; ``asyncio.QueueFull`` when at the bound (caller decides the policy)."""
+        if self.full():
+            raise asyncio.QueueFull
+        self._append(False, item)
+
+    def _rearm_overbound_warning(self) -> None:
+        """Once the queue is back below its bound, the next over-bound episode warns again."""
+        if not self.full():
+            self._overbound_warned = False
 
     def put_overbound(self, item: Any) -> None:
         """Queue *item* even when full (synchronous content producer, or a terminal sentinel)."""
@@ -137,6 +149,7 @@ class BoundedEventQueue:
 
     def _pop(self) -> Any:
         _, item = self._items.popleft()
+        self._rearm_overbound_warning()
         if not self.full():
             self._wake(self._putters)
         return item

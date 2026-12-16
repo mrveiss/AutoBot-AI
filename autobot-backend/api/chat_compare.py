@@ -26,6 +26,8 @@ from fastapi.responses import StreamingResponse
 
 from api.schemas_chat import CompareRequest
 from auth_middleware import get_current_user
+from autobot_shared.bounded_queue import BoundedEventQueue
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
@@ -130,6 +132,10 @@ async def _stream_single_model(
         yield _sse({"model": model_spec, "error": "Model comparison failed", "done": True})
 
 
+#: SSE events buffered between the model streams and the response; the streams block at the bound (#23256).
+COMPARE_QUEUE_MAX = env_int_clamped("AUTOBOT_CHAT_COMPARE_QUEUE_MAX", 1000, 1, 1_000_000)
+
+
 def _sse(payload: Dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
@@ -140,20 +146,20 @@ async def _fan_out_stream(
     user_id: str | None = None,
 ) -> AsyncIterator[str]:
     """
-    Interleave SSE events from all models concurrently using asyncio queues.
+    Interleave SSE events from all models concurrently using a bounded queue (content blocks the model stream; #23256).
 
     Each model gets its own async generator.  A coordinator task drains all
     generators round-robin via a shared asyncio.Queue so results are
     interleaved as they arrive rather than sequentially.
     """
-    queue: asyncio.Queue[str | None] = asyncio.Queue()
+    queue = BoundedEventQueue(COMPARE_QUEUE_MAX, name="chat compare queue")
     n_models = len(model_specs)
     sentinel_count = 0
 
     async def _drain(gen: AsyncIterator[str]) -> None:
         async for item in gen:
             await queue.put(item)
-        await queue.put(None)  # signal this model is done
+        queue.put_overbound(None)  # done sentinel: must reach the reader even when the queue is full
 
     # Launch all model streams concurrently
     tasks = [asyncio.create_task(_drain(_stream_single_model(spec, messages, user_id))) for spec in model_specs]

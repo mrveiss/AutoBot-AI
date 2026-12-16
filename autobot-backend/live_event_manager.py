@@ -106,6 +106,9 @@ class LiveEventManager:
         if not _is_valid_channel(channel):
             logger.warning("Rejected invalid channel subscription: %s", channel)
             return False
+        if getattr(ws, "client_state", None) == WebSocketState.DISCONNECTED:
+            logger.debug("Ignoring subscribe from a closed socket")
+            return False
         async with self._lock:
             if channel not in self._subscriptions:
                 self._subscriptions[channel] = set()

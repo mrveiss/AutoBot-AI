@@ -149,3 +149,25 @@ async def test_a_cancelled_getter_does_not_swallow_the_wakeup():
     first.cancel()
 
     assert await asyncio.wait_for(second, 1) == "x"
+
+
+def test_put_nowait_raises_queue_full_at_the_bound():
+    queue = _queue(1)
+    queue.put_nowait("a")
+
+    with pytest.raises(asyncio.QueueFull):
+        queue.put_nowait("b")
+
+
+def test_overbound_warning_is_rearmed_when_the_queue_drops_below_the_bound(caplog):
+    queue = _queue(1)
+    queue.put_nowait("a")
+    with caplog.at_level("WARNING"):
+        queue.put_overbound("b")
+        queue.put_overbound("c")  # same episode: no second warning
+        assert len(caplog.records) == 1
+        for _ in range(3):
+            queue.get_nowait()  # back below the bound
+        queue.put_nowait("d")
+        queue.put_overbound("e")  # new episode
+    assert len(caplog.records) == 2

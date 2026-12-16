@@ -193,3 +193,23 @@ async def test_a_failing_on_drop_is_logged_and_does_not_escape_the_writer():
     await _until(lambda: sender._task.done())
     assert sender._task.exception() is None
     assert sender.closed
+
+
+@pytest.mark.asyncio
+async def test_drain_returns_at_once_when_the_writer_task_died_without_closing():
+    sender = client_sender.ClientSender(AsyncMock(), namespace="live_events", failure_reason="x", on_drop=AsyncMock())
+    sender.enqueue({"m": 1})
+    sender._task.cancel()
+    await asyncio.gather(sender._task, return_exceptions=True)
+    sender._closed = False  # the writer died but the sender was never marked closed
+
+    await asyncio.wait_for(sender.drain(), 0.5)  # far below CLIENT_SEND_TIMEOUT_S
+
+
+@pytest.mark.asyncio
+async def test_subscribe_from_a_closed_socket_creates_no_sender(manager):
+    ws = _ws()
+    ws.client_state = WebSocketState.DISCONNECTED
+
+    assert await manager.subscribe(ws, "global") is False
+    assert manager._senders == {}

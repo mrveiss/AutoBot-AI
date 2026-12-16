@@ -177,28 +177,32 @@ class EventManager:
         """
         event_data = {"type": event_type, "payload": payload}
 
-        # #14814: persist first and exactly once, independent of how many
-        # clients are attached.  A persistence failure must not stop delivery.
-        if self._persistence_hook is not None:
-            try:
-                await self._persistence_hook(event_data)
-            except Exception as exc:
-                logger.error("Event persistence hook failed: %s", exc)
+        await self._persist(event_data)
+        self._fan_out(event_data)
+        self._notify_listeners(event_type, event_data)
 
-        # #14814: fan out to every registered connection (iterate a copy -- a
-        # failing callback is removed mid-loop).
+    async def _persist(self, event_data: Dict[str, Any]) -> None:
+        """#14814: persist first and exactly once; a failure must not stop delivery."""
+        if self._persistence_hook is None:
+            return
+        try:
+            await self._persistence_hook(event_data)
+        except Exception as exc:
+            logger.error("Event persistence hook failed: %s", exc)
+
+    def _fan_out(self, event_data: Dict[str, Any]) -> None:
+        """#14814: queue for every registered connection (iterate a copy; a stalled one is removed)."""
         for callback in list(self._websocket_broadcast_callbacks):
             self._broadcast_to(callback, event_data)
 
-        # Notify local listeners (if any)
-        if event_type in self._listeners:
-            for listener in self._listeners[event_type]:
-                # Run listeners in a non-blocking way if they are async
-                if inspect.iscoroutinefunction(listener):
-                    listener_name = getattr(listener, "__name__", "listener")
-                    fire_and_forget(listener(event_data), name=f"event-listener-{event_type}-{listener_name}")
-                else:
-                    listener(event_data)
+    def _notify_listeners(self, event_type: str, event_data: Dict[str, Any]) -> None:
+        """Notify local listeners; async ones run without blocking the publisher."""
+        for listener in self._listeners.get(event_type, ()):
+            if inspect.iscoroutinefunction(listener):
+                listener_name = getattr(listener, "__name__", "listener")
+                fire_and_forget(listener(event_data), name=f"event-listener-{event_type}-{listener_name}")
+            else:
+                listener(event_data)
 
     async def debug_publish(self, event_type: str, payload: Dict[str, Any]):
         """Publishes an event only if debug mode is enabled."""

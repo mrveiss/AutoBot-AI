@@ -11,7 +11,7 @@ reading therefore stalled every later recipient of the publish and the caller
 awaiting it.
 
 A :class:`ClientSender` owns one client's delivery: ``enqueue`` is a
-non-blocking ``put_nowait``; a writer task drains the queue in FIFO order (so
+non-blocking ``put_nowait`` on a shared :class:`BoundedEventQueue`; a writer task drains the queue in FIFO order (so
 per-client message order is kept) and bounds each send with a timeout. A client
 whose queue overflows, whose send times out, or whose send raises is dropped:
 the drop is counted through ``record_message_dropped`` and the owner's
@@ -25,6 +25,7 @@ synchronous code), so it cannot outlive its client.
 import asyncio
 from typing import Any, Awaitable, Callable, Optional
 
+from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import (
@@ -52,7 +53,9 @@ class ClientSender:
         self._namespace = namespace
         self._failure_reason = failure_reason
         self._on_drop = on_drop
-        self._queue: asyncio.Queue = asyncio.Queue(maxsize=CLIENT_QUEUE_MAX)
+        self._queue = BoundedEventQueue(CLIENT_QUEUE_MAX, drop_namespace=namespace, name="client send queue")
+        self._idle = asyncio.Event()  # set while nothing is queued or in flight (drain waits on it)
+        self._idle.set()
         self._task: Optional[asyncio.Task] = None
         self._closed = False
 
@@ -72,6 +75,7 @@ class ClientSender:
         if self._task is None:
             self._task = asyncio.create_task(self._run(), name="client-sender")
         try:
+            self._idle.clear()
             self._queue.put_nowait(message)
         except asyncio.QueueFull:
             self._closed = True
@@ -86,7 +90,8 @@ class ClientSender:
             while True:
                 message = await self._queue.get()
                 await asyncio.wait_for(self._send(message), CLIENT_SEND_TIMEOUT_S)
-                self._queue.task_done()
+                if self._queue.empty():
+                    self._idle.set()
         except asyncio.TimeoutError:
             await self._fail(DROP_REASON_CLIENT_SEND_TIMEOUT)
         except Exception as exc:
@@ -105,13 +110,18 @@ class ClientSender:
     async def drain(self) -> None:
         """Wait until every queued message has been handed to the socket, bounded by the send timeout.
 
-        A client that does not drain in time is reported and left; its undelivered messages are lost.
+        Returns at once when the writer is gone (it can never drain). A client that does not drain in
+        time is reported and left; its undelivered messages are lost.
         """
-        if self._task is None or self._closed:
+        task = self._task
+        if task is None or self._closed or task.done():
             return
+        idle = asyncio.ensure_future(self._idle.wait())
         try:
-            await asyncio.wait_for(self._queue.join(), CLIENT_SEND_TIMEOUT_S)
-        except asyncio.TimeoutError:
+            await asyncio.wait({idle, task}, timeout=CLIENT_SEND_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            idle.cancel()
+        if not self._idle.is_set() and not task.done():
             logger.warning(
                 "Client did not drain %d queued message(s) within %ss", self._queue.qsize(), CLIENT_SEND_TIMEOUT_S
             )

@@ -66,3 +66,12 @@ def test_a_message_object_is_classified_like_its_dict():
 
     assert turn_control._is_progress(WorkflowMessage(type="debug", content="d")) is True
     assert turn_control._is_progress(WorkflowMessage(type="approval_required", content="a")) is False
+
+
+@pytest.mark.parametrize("metadata", [None, "streaming", ["streaming"], 7])
+def test_non_dict_metadata_is_not_streaming(metadata):
+    assert turn_control._is_progress({"type": "thought", "metadata": metadata}) is True
+
+
+def test_streaming_metadata_is_content():
+    assert turn_control._is_progress({"type": "thought", "metadata": {"streaming": True}}) is False

@@ -151,3 +151,19 @@ class TestTtsQueueWorker:
                 await worker_task
 
         assert [m["type"] for m in ws.sent] == ["tts_start", "tts_audio", "tts_audio", "tts_end"]
+
+
+class TestSentenceQueueBound:
+    @pytest.mark.asyncio
+    async def test_a_full_sentence_queue_blocks_content_and_never_the_flush_sentinel(self):
+        from autobot_shared.bounded_queue import BoundedEventQueue
+
+        queue = BoundedEventQueue(1)
+        await queue.put(("one", "v", "en"))
+        blocked = asyncio.ensure_future(queue.put(("two", "v", "en")))
+        await asyncio.sleep(0.01)
+        assert not blocked.done()  # content waits, is not dropped
+
+        queue.put_overbound(None)  # flush sentinel never blocks
+        assert queue.get_nowait() == ("one", "v", "en")
+        await asyncio.wait_for(blocked, 0.5)

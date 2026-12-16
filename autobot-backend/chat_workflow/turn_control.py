@@ -159,8 +159,9 @@ def _is_progress(data: Any) -> bool:
     """True for a whole progress message. A ``streaming`` chunk is LLM token data even when it is typed
     ``thought``/``planning`` (``manager.py`` types reasoning chunks that way), so it is content, never progress."""
     get = data.get if isinstance(data, dict) else lambda key, default=None: getattr(data, key, default)
-    metadata = get("metadata", None) or {}
-    return get("type", None) in PROGRESS_TYPES and not metadata.get("streaming", False)
+    metadata = get("metadata", None)
+    streaming = isinstance(metadata, dict) and metadata.get("streaming", False)  # non-dict metadata: not streaming
+    return get("type", None) in PROGRESS_TYPES and not streaming
 
 
 def emit_turn_message(queue: BoundedEventQueue, data: Any) -> None:

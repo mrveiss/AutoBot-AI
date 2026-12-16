@@ -158,3 +158,31 @@ register_env_var(
         range=(1, 1000000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_COMPARE_QUEUE_MAX",
+        type=int,
+        default=1000,
+        description=(
+            "SSE events buffered between the model streams of a chat comparison and the response; "
+            "the model streams block at the bound (#23256)."
+        ),
+        component="events",
+        range=(1, 1000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_SENTENCE_QUEUE_MAX",
+        type=int,
+        default=256,
+        description=(
+            "Sentences queued per voice WebSocket for speech synthesis; a client that sends more "
+            "waits at the bound (#23256)."
+        ),
+        component="events",
+        range=(1, 100000),
+    )
+)

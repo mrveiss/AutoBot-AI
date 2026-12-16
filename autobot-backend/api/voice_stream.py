@@ -38,7 +38,9 @@ from starlette.websockets import WebSocketState
 from api.ws_security import enforce_ws_origin
 from auth_middleware import authenticate_websocket
 from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.websocket_subprotocol import accept_websocket
@@ -47,6 +49,9 @@ from services.tts_client import get_tts_client
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+#: Sentences queued per connection for synthesis; a client sending more waits at the bound (#23256).
+SENTENCE_QUEUE_MAX = env_int_clamped("AUTOBOT_VOICE_SENTENCE_QUEUE_MAX", 256, 1, 100_000)
 
 
 async def _send_json(ws: WebSocket, data: dict) -> bool:
@@ -139,7 +144,7 @@ async def _synthesize_and_stream(
 
 async def _tts_queue_worker(
     ws: WebSocket,
-    queue: asyncio.Queue,
+    queue: BoundedEventQueue,
     cancel_event: asyncio.Event,
 ) -> None:
     """Drain sentence queue, streaming each sentence's audio as it arrives (#1319, #12501).
@@ -214,7 +219,7 @@ async def _start_tts_stream(
     return task
 
 
-async def _drain_sentence_queue(queue: asyncio.Queue) -> None:
+async def _drain_sentence_queue(queue: BoundedEventQueue) -> None:
     """Clear pending sentences from queue on barge-in (#1319)."""
     while not queue.empty():
         try:
@@ -292,7 +297,7 @@ async def _handle_ws_message(
             await ctx["sentence_queue"].put((text, voice_id, language))
 
     elif msg_type == "flush":
-        await ctx["sentence_queue"].put(None)  # sentinel
+        ctx["sentence_queue"].put_overbound(None)  # sentinel: never blocks the receive loop
 
     elif msg_type == "ping":
         await _send_json(ws, {"type": "pong"})
@@ -340,7 +345,7 @@ async def voice_stream_ws(websocket: WebSocket) -> None:
 
     cancel_tts = asyncio.Event()
     tts_task: asyncio.Task | None = None
-    sentence_queue: asyncio.Queue = asyncio.Queue()
+    sentence_queue = BoundedEventQueue(SENTENCE_QUEUE_MAX, name="voice sentence queue")
     queue_worker_task: asyncio.Task | None = None
     current_state = "idle"
 
