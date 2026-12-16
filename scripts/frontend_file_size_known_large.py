@@ -28,7 +28,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/analytics/CodeGenerationDashboard.vue": 1108,
     "autobot-frontend/src/components/analytics/CodeQualityDashboard.vue": 1780,
     "autobot-frontend/src/components/analytics/CodeReviewDashboard.vue": 1216,
-    "autobot-frontend/src/components/analytics/CodebaseAnalytics.vue": 1147,
+    "autobot-frontend/src/components/analytics/CodebaseAnalytics.vue": 1126,
     "autobot-frontend/src/components/analytics/CodebaseAnalyticsLanding.vue": 756,
     "autobot-frontend/src/components/analytics/ConversationFlowDashboard.vue": 909,
     "autobot-frontend/src/components/analytics/LLMPatternDashboard.vue": 1078,
@@ -47,7 +47,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/charts/BaseChart.vue": 602,
     "autobot-frontend/src/components/charts/FunctionCallGraph.vue": 2153,  # #19906: 2165 -> 2153
     "autobot-frontend/src/components/charts/ImportTreeChart.vue": 1353,  # #19906: 1365 -> 1353
-    "autobot-frontend/src/components/chat/ChatInterface.vue": 1457,
+    "autobot-frontend/src/components/chat/ChatInterface.vue": 1456,
     "autobot-frontend/src/components/chat/DocumentationSearchSidebar.vue": 766,
     "autobot-frontend/src/components/chat/VisionAnalysisModal.vue": 610,  # #18225: 693 -> 610
     "autobot-frontend/src/components/chat/VisualBrowserPanel.vue": 628,
@@ -69,7 +69,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/knowledge/KnowledgeVerificationQueue.vue": 797,
     "autobot-frontend/src/components/knowledge/SystemKnowledgeManager.vue": 1018,  # #19906: 1034 -> 1018
     "autobot-frontend/src/components/knowledge/WebResearchPanel.vue": 779,
-    "autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue": 1624,  # #18849: 1627 -> 1626
+    "autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue": 1620,  # #18849: 1627 -> 1626
     "autobot-frontend/src/components/knowledge/modals/BulkEditModal.vue": 615,  # #18849: 616 -> 615
     "autobot-frontend/src/components/knowledge/modals/CategoryEditModal.vue": 726,  # #18849: 727 -> 726
     "autobot-frontend/src/components/llc/TemplateBrowser.vue": 806,
@@ -107,12 +107,12 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/composables/useWorkflowBuilder.ts": 1269,  # #17677: 1293 -> 1292 -> 1284; #21033: -> 1278
     "autobot-frontend/src/config/__tests__/ssot-config.spec.ts": 626,
     "autobot-frontend/src/config/ssot-config.ts": 772,  # #22750 -31
-    "autobot-frontend/src/models/controllers/ChatController.ts": 1083,
+    "autobot-frontend/src/models/controllers/ChatController.ts": 1082,
     "autobot-frontend/src/models/repositories/ChatRepository.ts": 636,
     "autobot-frontend/src/models/repositories/KnowledgeRepository.ts": 865,
     "autobot-frontend/src/router/index.ts": 1288,  # #20605 + #20631: 1385 -> 1305
-    "autobot-frontend/src/services/GlobalWebSocketService.ts": 905,
-    "autobot-frontend/src/stores/useChatStore.ts": 1143,
+    "autobot-frontend/src/services/GlobalWebSocketService.ts": 901,
+    "autobot-frontend/src/stores/useChatStore.ts": 1122,
     "autobot-frontend/src/stores/useKnowledgeStore.ts": 806,
     "autobot-frontend/src/utils/RumAgent.ts": 851,
     "autobot-frontend/src/utils/debugUtils.ts": 620,
@@ -149,13 +149,13 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-frontend/src/components/AddNodeModal.vue": 1066,  # #14777 batch 2: 1111 -> 1067
     "autobot-slm-frontend/src/components/fleet/NodeLifecyclePanel.vue": 932,
     "autobot-slm-frontend/src/composables/useAutobotApi.ts": 1832,  # #19217 factory in; #12363 formatter out
-    "autobot-slm-frontend/src/composables/useCodeSync.ts": 1075,
+    "autobot-slm-frontend/src/composables/useCodeSync.ts": 1073,
     "autobot-slm-frontend/src/composables/useOrchestrationManagement.ts": 691,
     "autobot-slm-frontend/src/composables/useSlmApi.ts": 1393,
     "autobot-slm-frontend/src/stores/fleet.ts": 961,
     "autobot-slm-frontend/src/types/slm.ts": 829,
     "autobot-slm-frontend/src/views/AgentsView.vue": 709,
-    "autobot-slm-frontend/src/views/CodeSyncView.vue": 1955,  # #18819: 2080 -> 2069; #20201: poll loop extracted
+    "autobot-slm-frontend/src/views/CodeSyncView.vue": 1918,  # #18819: 2080 -> 2069; #20201: poll loop extracted
     "autobot-slm-frontend/src/views/DeploymentsView.vue": 1611,  # #18819 + #14777: 1703 -> 1623; #20003: -> 1614
     "autobot-slm-frontend/src/views/FleetOverview.vue": 703,  # #14780: 786 -> 708
     "autobot-slm-frontend/src/views/MaintenanceView.vue": 782,  # #14777 batch 2: 817 -> 794; #20003: -> 790
