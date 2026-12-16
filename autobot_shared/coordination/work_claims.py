@@ -405,6 +405,8 @@ async def _acquire(
         await record_expired_members(client, parsed.kind, [_text(m) for m in outcome[2]])
     if verdict == "conflict":
         return verdict, ClaimConflict(requested=str(parsed), holder=decode_claim(outcome[1]))
+    if verdict == "renewed":  # the stored claim carries its renewal count, so callers can tell (#23253)
+        return verdict, decode_claim(outcome[1])
     return verdict, claim
 
 
