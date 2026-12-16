@@ -453,9 +453,13 @@ class CodeIndexer:
         """``collection.get`` for a sync or an async collection (#22435)."""
         return await call_collection(self._collection.get, **kwargs)
 
-    async def _write(self, method: str, **kwargs: Any) -> None:
-        """A graph write, fenced on the build's lease and drained if cancelled (#22435, window: call_collection)."""
-        await call_collection(getattr(self._collection, method), lease=self._lease, **kwargs)
+    async def _write(self, write: Callable[..., Any], **kwargs: Any) -> None:
+        """A graph write, fenced on the build's lease and drained if cancelled (#22435, window: call_collection).
+
+        Callers pass the bound collection method (``self._collection.upsert``), never its name: the raw-vector-write
+        guard (retrieval_invalidation_20958_test) finds writes by that attribute.
+        """
+        await call_collection(write, lease=self._lease, **kwargs)
 
     def _cache_key(self, rel_path: str) -> str:
         """The hash-cache key of *rel_path* in THIS source: two sources share one cache file (#21010)."""
@@ -623,7 +627,7 @@ class CodeIndexer:
     ) -> None:
         """Write the refreshed records; on failure clear the stored fingerprint."""
         try:
-            await self._write("update", ids=ids, documents=documents, metadatas=metadatas)
+            await self._write(self._collection.update, ids=ids, documents=documents, metadatas=metadatas)
             result.success += node_count
         except WriteFenced:
             raise
@@ -737,7 +741,7 @@ class CodeIndexer:
             return
         try:
             await self._write(
-                "upsert",
+                self._collection.upsert,
                 ids=[provenance_id(self._source_id)],
                 embeddings=[embedding],
                 documents=[document],
@@ -917,7 +921,7 @@ class CodeIndexer:
         try:
             embedding = await asyncio.to_thread(self._embed_model.get_text_embedding, content)
             await self._write(
-                "upsert",
+                self._collection.upsert,
                 ids=[node["id"]],
                 embeddings=[embedding],
                 documents=[content],
@@ -943,7 +947,9 @@ class CodeIndexer:
         if not ids:
             return True
         try:
-            await self._write("upsert", ids=ids, embeddings=embeddings, documents=documents, metadatas=metadatas)
+            await self._write(
+                self._collection.upsert, ids=ids, embeddings=embeddings, documents=documents, metadatas=metadatas
+            )
             return True
         except WriteFenced:
             raise
