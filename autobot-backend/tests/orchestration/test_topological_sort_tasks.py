@@ -44,6 +44,11 @@ def test_dependency_comes_before_dependent():
     assert _ids([_task("B", ["A"]), _task("A")]) == ["A", "B"]
 
 
+def test_a_declared_dependency_missing_from_the_graph_is_still_ordered_first():
+    """The run waits on ``task.dependencies``, so the sort honours them even when the plan graph omits the edge."""
+    assert _ids([_task("B", ["A"]), _task("A")], graph={}) == ["A", "B"]
+
+
 def test_chain_given_in_reverse_is_ordered():
     tasks = [_task("D", ["C"]), _task("C", ["B"]), _task("B", ["A"]), _task("A")]
     assert _ids(tasks) == ["A", "B", "C", "D"]

@@ -366,7 +366,8 @@ class StrategyPlanner:
     def topological_sort_tasks(self, tasks: List[AgentTask], dependencies: Dict[str, List[str]]) -> List[AgentTask]:
         """Order tasks so every task follows its dependencies (Kahn's algorithm, #23252).
 
-        ``dependencies`` maps a task id to the ids it depends on. Among tasks that are
+        ``dependencies`` maps a task id to the ids it depends on; each task's own declared
+        dependencies are added to it. Among tasks that are
         ready together, higher priority goes first and ties keep the input order.
         Dependency ids that are not tasks in this plan are ignored here; the sequential
         strategy rejects them when the task runs.
@@ -375,6 +376,7 @@ class StrategyPlanner:
             WorkflowValidationError: the dependencies contain a cycle.
         """
         task_map = {task.task_id: task for task in tasks}
+        dependencies = self._merged_dependencies(task_map, dependencies)
         self._raise_on_dependency_cycle(task_map, dependencies)
         position = {task_id: index for index, task_id in enumerate(task_map)}
         remaining = {tid: {d for d in dependencies.get(tid, []) if d in task_map} for tid in task_map}
@@ -387,6 +389,15 @@ class StrategyPlanner:
                 deps.discard(next_id)
             sorted_tasks.append(task_map[next_id])
         return sorted_tasks
+
+    @staticmethod
+    def _merged_dependencies(
+        task_map: Dict[str, AgentTask], dependencies: Dict[str, List[str]]
+    ) -> Dict[str, List[str]]:
+        """The graph's edges plus each task's declared ones: the sort orders every dependency the run waits on."""
+        return {
+            tid: list(dict.fromkeys([*dependencies.get(tid, []), *task.dependencies])) for tid, task in task_map.items()
+        }
 
     @staticmethod
     def _raise_on_dependency_cycle(task_map: Dict[str, AgentTask], dependencies: Dict[str, List[str]]) -> None:
