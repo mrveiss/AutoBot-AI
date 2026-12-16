@@ -67,8 +67,19 @@ def _list_key(workflow_id: str) -> str:
 
 
 def _floor_key(workflow_id: str) -> str:
-    """Highest version number ever deleted; numbers at or below it are never handed out again."""
+    """High-water mark: the highest version number ever issued; numbers at or below it are never issued again."""
     return f"{_KEY_PREFIX}:{workflow_id}:floor"
+
+
+#: Reserves the next version number atomically (#23222): max(top of the list, high-water mark) + 1, stored as the
+#: new mark. KEYS[1] is the version list (a ZSET), KEYS[2] the high-water mark (a counter only ever raised).
+_RESERVE_VERSION_LUA = """
+local top = redis.call('ZREVRANGE', KEYS[1], 0, 0)
+local highest = tonumber(redis.call('GET', KEYS[2]) or '0')
+if top[1] and tonumber(top[1]) > highest then highest = tonumber(top[1]) end
+redis.call('SET', KEYS[2], highest + 1)
+return highest + 1
+"""
 
 
 def _version_key(workflow_id: str, version: int) -> str:
@@ -197,12 +208,8 @@ class WorkflowVersionStore:
             logger.error("delete_version: Redis unavailable for workflow %s", workflow_id)
             return False
 
-        key = _version_key(workflow_id, version)
-        # Reserve the number BEFORE the record goes, so a cancel between the two can never let it be reissued; only
-        # a version whose record exists has one (a list entry with no record is dropped without reserving it).
-        if await redis.get(key) is not None:
-            await self._raise_floor(redis, workflow_id, version)
-        deleted = await redis.delete(key)
+        # Every issued number is already under the high-water mark (_next_version), so deleting never frees one.
+        deleted = await redis.delete(_version_key(workflow_id, version))
         await redis.zrem(_list_key(workflow_id), str(version))
 
         if deleted:
@@ -369,18 +376,12 @@ class WorkflowVersionStore:
 
     @staticmethod
     async def _next_version(redis: Any, workflow_id: str) -> int:
-        """Return one above the highest version that exists or ever existed, starting at 1 (#2145, #20711)."""
-        members = await redis.zrevrange(_list_key(workflow_id), 0, 0)
-        highest = int(members[0]) if members else 0
-        floor = await redis.get(_floor_key(workflow_id))
-        return max(highest, int(floor) if floor else 0) + 1
+        """Reserve one above the highest version that exists or was ever issued, starting at 1 (#2145, #20711, #23222).
 
-    @staticmethod
-    async def _raise_floor(redis: Any, workflow_id: str, version: int) -> None:
-        """Remember that *version* was used, so deleting the newest row never lets its number be reissued."""
-        floor = await redis.get(_floor_key(workflow_id))
-        if not floor or int(floor) < version:
-            await redis.set(_floor_key(workflow_id), version)
+        One Lua script reads the list's top and the high-water mark and stores the new number as the mark, so two
+        workers can never be issued the same number, and a deleted number is never issued again.
+        """
+        return int(await redis.eval(_RESERVE_VERSION_LUA, 2, _list_key(workflow_id), _floor_key(workflow_id)))
 
     @staticmethod
     async def _write_record(redis: Any, record: WorkflowVersion) -> None:
