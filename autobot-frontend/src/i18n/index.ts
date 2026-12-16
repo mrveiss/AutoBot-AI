@@ -52,6 +52,18 @@ const i18n = createI18n<[MessageSchema], string>({
 })
 
 /**
+ * The active locale code. createI18n<..., string> types `locale` as a plain string, but with
+ * legacy:false it is a ref at runtime, so every read/write goes through these two accessors.
+ */
+export function activeLocale(): string {
+  return (i18n.global.locale as unknown as { value: string }).value
+}
+
+export function setActiveLocale(locale: string): void {
+  ;(i18n.global.locale as unknown as { value: string }).value = locale
+}
+
+/**
  * Dynamically load a locale's messages at runtime.
  * Returns true if the locale was loaded successfully.
  */
@@ -85,7 +97,7 @@ export function getLocaleDir(locale: string): 'rtl' | 'ltr' {
  */
 export async function setLocale(locale: string): Promise<void> {
   await loadLocaleMessages(locale)
-  ;(i18n.global.locale as unknown as { value: string }).value = locale
+  setActiveLocale(locale)
   localStorage.setItem('autobot-language', locale)
   document.documentElement.setAttribute('lang', locale)
   document.documentElement.setAttribute('dir', getLocaleDir(locale))
@@ -97,7 +109,7 @@ export async function setLocale(locale: string): Promise<void> {
  * missing strings even when the active locale isn't English (#12342).
  */
 export async function initI18n(): Promise<void> {
-  const active = (i18n.global.locale as unknown as { value: string }).value
+  const active = activeLocale()
   await Promise.all([
     loadLocaleMessages('en'),
     active === 'en' ? Promise.resolve(true) : loadLocaleMessages(active),

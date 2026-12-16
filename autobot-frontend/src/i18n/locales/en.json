@@ -1346,6 +1346,7 @@
       "progress": {
         "indexingInProgress": "Indexing in Progress",
         "indexingStatus": "Indexing Status",
+        "panelsStatus": "Analysis Panels",
         "job": "Job",
         "batchProgress": "Batch Progress",
         "files": "files",
@@ -1669,7 +1670,8 @@
         "step3CrossLanguage": "Step 3/3: Cross-language analysis...",
         "analysisComplete": "Analysis complete: {succeeded}/{total} passed",
         "loadPartialFailed": "{failed} of {total} scans failed",
-        "loadComplete": "All scans completed successfully"
+        "loadComplete": "All scans completed successfully",
+        "panelsLoaded": "Analysis panels loaded: {loaded} / {total}"
       },
       "notify": {
         "codeIntelComplete": "Code Intelligence analysis complete: {count} suggestions",
@@ -1768,6 +1770,15 @@
         "overview": "Overview",
         "ariaLabel": "Project analytics"
       },
+      "rebuildGraph": {
+        "action": "Rebuild code graph",
+        "running": "Rebuilding code graph…",
+        "done": "Code graph rebuilt.",
+        "failed": "The code graph rebuild failed.",
+        "partial": "Code graph rebuilt with failed files: {message}",
+        "startFailed": "Could not start the code graph rebuild. Please try again.",
+        "statusLost": "Lost track of the rebuild: its status could not be read. Check again in a moment."
+      },
       "impact": {
         "title": "Impact Analysis",
         "hint": "What transitively calls a node — use it before changing or removing one.",
@@ -1776,7 +1787,7 @@
         "analyze": "Analyze",
         "analyzing": "Analyzing…",
         "notIndexedTitle": "Code graph not built",
-        "notIndexedBody": "Run an index for this source before analysing impact.",
+        "notIndexedBody": "Use Rebuild code graph for this source before analysing impact.",
         "partialTitle": "Partial result — this is a lower bound",
         "partialDepth": "The walk stopped at depth {depth} with {frontier} node(s) still unexpanded. There may be more callers than shown.",
         "partialUnresolved": "{count} edge(s) could not be resolved, so some callers may be missing.",
@@ -1788,7 +1799,9 @@
         "depth": "depth reached",
         "noCallersTitle": "No callers found",
         "noCallersBody": "Nothing in the indexed graph calls this node.",
-        "skippedHeading": "Show {count} unresolved edge(s)"
+        "skippedHeading": "Show {count} unresolved edge(s)",
+        "needsNodeId": "A node id is required.",
+        "needsSource": "Select a code source first."
       },
       "shared": {
         "lines": "{count} line | {count} lines",

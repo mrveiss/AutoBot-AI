@@ -100,7 +100,7 @@ def _install(sweep, monkeypatch, *, reclaimed=(), landed=None, approvals=(), dis
         return (landed or {}).get(path, DisposalCheck(DisposalVerdict.LANDED, "on a remote"))
 
     async def _dispose(path, branch):
-        assert session.committed is False, "disposal runs inside the sweep transaction"
+        assert session.locked_paths, "the path lock is taken before the directory is touched (#23221)"
         return (disposals or {}).get(path, DisposalCheck(DisposalVerdict.LANDED, "on a remote"))
 
     requested = []
@@ -120,6 +120,12 @@ def _install(sweep, monkeypatch, *, reclaimed=(), landed=None, approvals=(), dis
     async def _lease_for_path(_s, path):
         return (leases or {}).get(path)
 
+    session.locked_paths = []
+
+    async def _lock(_s, path):
+        session.locked_paths.append(path)
+
+    monkeypatch.setattr(sweep, "lock_workspace_path", _lock)
     monkeypatch.setattr(sweep, "lease_for_path", _lease_for_path)
     monkeypatch.setattr(sweep, "reclaim_expired", _reclaim)
     monkeypatch.setattr(sweep, "work_landed", _landed)
@@ -558,3 +564,22 @@ async def test_the_aged_out_count_query_bounds_decided_at_from_above(sweep):
         "the aged-out query has only one bound, so it reads all approval history and "
         f"re-reports rows that aged out arbitrarily long ago:\n{sql}"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_publish_failure_is_logged_and_does_not_starve_the_execution_of_approved_proposals(sweep, monkeypatch):
+    _, _ = _install(sweep, monkeypatch, reclaimed=[_lease()], approvals=[_approval(["/w/ok"])])
+    logged = []
+    monkeypatch.setattr(sweep.logger, "exception", lambda *args, **kw: logged.append(args))
+    real = sweep.ApprovalService
+
+    class _Failing(real):
+        async def publish_requested(self, approval):
+            raise RuntimeError("bus down")
+
+    monkeypatch.setattr(sweep, "ApprovalService", _Failing)
+
+    result = await sweep._async_sweep()
+
+    assert result["disposed"] == 1 and result["proposed"] == 1
+    assert logged, "the failure is logged with its traceback, not swallowed"
