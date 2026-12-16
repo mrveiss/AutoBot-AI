@@ -18,7 +18,7 @@ import time
 from autobot_shared.fd_poll import poll_readable, seconds_to_poll_timeout_ms
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import TimingConstants
-from services.pty_process_group import group_of, kill_group
+from services.pty_process_group import kill_group
 
 logger = get_logger(__name__)
 
@@ -123,6 +123,7 @@ class SimplePTY:
         self.start_cwd: str | None = None  # the directory the shell was started in (#23105)
         self.master_fd: int | None = None
         self.process: subprocess.Popen[bytes] | None = None
+        self._pgid: int | None = None  # the shell's group and session id, recorded at spawn (#23221)
         self.output_queue: queue.Queue[tuple[str, str]] = queue.Queue()
         self.input_queue: queue.Queue[str | None] = queue.Queue()
         # #17074: a bounded copy of the output, addressed by absolute offset.
@@ -203,6 +204,7 @@ class SimplePTY:
                 preexec_fn=os.setsid,
             )
         )
+        self._pgid = self.process.pid  # preexec_fn=os.setsid: the shell leads a group and session numbered by its pid
         os.close(slave_fd)
         if self.master_fd is not None:
             os.set_blocking(self.master_fd, False)
@@ -474,8 +476,8 @@ class SimplePTY:
             return False
 
     def send_signal(self, sig: int) -> bool:
-        """Signal the shell's whole process group (never the backend's own); False if there is none to signal."""
-        return kill_group(group_of(self.process), sig, self.session_id)
+        """Signal the shell's whole process group and session (never the backend's own); False if none is left."""
+        return kill_group(self._pgid, sig, self.session_id)
 
     def is_alive(self) -> bool:
         """Check if PTY is alive"""
@@ -484,7 +486,7 @@ class SimplePTY:
     def cleanup(self) -> None:
         """Clean up PTY"""
         self.running = False
-        pgid = group_of(self.process)  # recorded before any wait: stragglers are killed after the grace period
+        pgid, self._pgid = self._pgid, None  # stragglers die after the grace period, leader or not
         # Signal writer thread to stop
         try:
             self.input_queue.put(None)

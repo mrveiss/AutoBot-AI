@@ -80,28 +80,42 @@ def tracked_run(holder: str) -> Iterator[None]:
 
 
 def _signal_group(pty: Any, pty_session_id: str) -> None:
-    """SIGKILL *pty*'s process group if its shell is alive (a dead shell's pid may be reused: never signal it)."""
-    if pty.is_alive() and not pty.send_signal(signal.SIGKILL):
+    """SIGKILL *pty*'s process group and session; recorded at spawn: reached after the leader exits."""
+    if not pty.send_signal(signal.SIGKILL) and pty.is_alive():
         logger.warning("Could not signal the process group of shell %s; closing it anyway", pty_session_id)
 
 
 def _kill_shell(manager: Any, pty_session_id: str, bound: Any = None) -> None:
-    """SIGKILL the shell's whole process group, then close the session.
+    """SIGKILL the shell's whole process group and session, then close the session.
 
-    A PTY shell is spawned with ``preexec_fn=os.setsid`` (``services.simple_pty``), so it leads its own group and
-    ``SimplePTY.send_signal`` signals that group (``os.killpg``): the commands it started die with it.
-    ``close_session`` alone only terminates the leader, and a child in the group would keep writing.
+    A PTY shell is spawned with ``preexec_fn=os.setsid`` (``services.simple_pty``), so it leads its own session and
+    group, and ``SimplePTY.send_signal`` signals that group and every process of the session (jobs of ``set -m``
+    lead groups of their own): the commands it started die with it, even after the leader exited.
+    ``close_session`` alone only terminates the leader, and a child would keep writing.
     """
     pty = manager.get_session(pty_session_id)
     if bound is not None and pty is not bound:
         # None: the manager already cleaned a shell it no longer lists; another instance: the id is not ours to close.
-        if pty is None and bound.is_alive():  # ours, still running, but unlisted: nothing else will stop it
+        if pty is None:  # ours, but unlisted: nothing else will stop what it left running
             _signal_group(bound, pty_session_id)
             bound.cleanup()  # releases its fd and threads, which the manager's close would have
         return
     if pty is not None:
         _signal_group(pty, pty_session_id)
     manager.close_session(pty_session_id)
+
+
+def shared_across_grants(pty: Any, holder: str, generations: dict) -> bool:
+    """Whether *pty* also serves a holder of a different grant than *holder*'s (``generations``: (key, holder) -> n).
+
+    Such a shell is never reused: the fence of the other grant would stop the commands of this one.
+    """
+
+    def _grant(who: str) -> Optional[int]:
+        return next((n for (_, name), n in generations.items() if name == who), None)
+
+    others = (name for name, shells in _shells.items() if name != holder and any(p is pty for _, _, p in shells))
+    return any(_grant(name) not in (None, _grant(holder)) for name in others)
 
 
 def stop_holder_commands(holder: str) -> int:

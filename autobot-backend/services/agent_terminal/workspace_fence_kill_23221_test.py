@@ -27,18 +27,18 @@ from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats
 def _running_shell(monkeypatch, order):
     """A ``SimplePTY`` over a mocked, still-running bash that records the order of the group kill and the leader's."""
     popen = MagicMock()
-    monkeypatch.setattr(simple_pty.subprocess, "Popen", popen)
-    monkeypatch.setattr(simple_pty.os, "close", MagicMock())
-    shell = simple_pty.SimplePTY("s")
-    shell._spawn_bash_process(5, {}, "/ws")
     popen.return_value.pid = 4242
     popen.return_value.poll.return_value = None
     popen.return_value.terminate.side_effect = lambda: order.append("terminate")
     popen.return_value.wait.side_effect = lambda timeout=None: order.append("wait")
     popen.return_value.kill.side_effect = lambda: order.append("kill")
-    monkeypatch.setattr(simple_pty.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(simple_pty.subprocess, "Popen", popen)
+    monkeypatch.setattr(simple_pty.os, "close", MagicMock())
     monkeypatch.setattr(simple_pty.os, "getpgrp", lambda: 1)
     monkeypatch.setattr(simple_pty.os, "killpg", lambda pgid, sig: order.append(("killpg", pgid, sig)))
+    monkeypatch.setattr(pty_process_group, "_session_members", lambda sid: [])  # never a real process of this host
+    shell = simple_pty.SimplePTY("s")
+    shell._spawn_bash_process(5, {}, "/ws")
     return shell
 
 
@@ -84,14 +84,27 @@ def test_a_group_that_already_ended_is_a_debug_line_not_an_error(monkeypatch):
     logged.debug.assert_called_once()
 
 
-def test_cleanup_leaves_the_group_of_an_already_exited_leader_alone(monkeypatch):
+def test_cleanup_kills_the_recorded_group_after_the_leader_has_already_exited(monkeypatch):
+    """A background writer outlives its shell: the group recorded at spawn is signalled, not looked up from the pid."""
     order = []
     shell = _running_shell(monkeypatch, order)
-    shell.process.poll.return_value = 0  # reaped: its pid may name something else now
+    shell.process.poll.return_value = 0
 
     shell.cleanup()
 
-    assert order == ["terminate"]
+    assert order == ["terminate", "wait", ("killpg", 4242, signal.SIGKILL)]
+
+
+def test_a_cleaned_up_shell_signals_no_group_again(monkeypatch):
+    order = []
+    shell = _running_shell(monkeypatch, order)
+    shell.cleanup()
+    order.clear()
+
+    assert shell.send_signal(signal.SIGKILL) is False
+    shell.cleanup()
+
+    assert not [step for step in order if isinstance(step, tuple)]
 
 
 @pytest.mark.asyncio
@@ -109,16 +122,21 @@ async def test_a_shell_no_longer_listed_but_still_running_is_killed_by_its_own_h
 
 
 @pytest.mark.asyncio
-async def test_a_shell_no_longer_listed_and_already_dead_is_not_signalled():
+async def test_a_dead_unlisted_shell_still_has_its_group_signalled_quietly_and_is_cleaned_up(monkeypatch):
     bound = MagicMock()
     bound.is_alive.return_value = False
+    bound.send_signal.return_value = False  # the group had ended too
     manager = MagicMock()
     manager.get_session.return_value = None
+    logged = MagicMock()
+    monkeypatch.setattr(workspace_fence, "logger", logged)
     workspace_fence.bind_shell("h", "conv-1", manager, bound)
 
     stop_holder_commands("h")
 
-    bound.send_signal.assert_not_called()
+    bound.send_signal.assert_called_once_with(signal.SIGKILL)
+    bound.cleanup.assert_called_once_with()
+    assert not [c for c in logged.warning.call_args_list if c.args[0].startswith("Could not signal")]
 
 
 @pytest.mark.asyncio
@@ -169,16 +187,25 @@ async def test_a_failed_signal_to_an_unlisted_shell_warns_and_it_is_still_cleane
     bound.cleanup.assert_called_once_with()
 
 
-def test_a_group_that_is_the_backends_own_is_never_returned(monkeypatch):
-    process = MagicMock(pid=4242)
-    process.poll.return_value = None
-    logged = MagicMock()
+def test_the_backends_own_group_is_never_signalled(monkeypatch):
+    logged, killpg = MagicMock(), MagicMock()
     monkeypatch.setattr(pty_process_group, "logger", logged)
-    monkeypatch.setattr(pty_process_group.os, "getpgid", lambda pid: 77)
     monkeypatch.setattr(pty_process_group.os, "getpgrp", lambda: 77)
+    monkeypatch.setattr(pty_process_group.os, "killpg", killpg)
 
-    assert pty_process_group.group_of(process) is None
+    assert pty_process_group.kill_group(77, signal.SIGKILL, "s") is False
+    killpg.assert_not_called()
     logged.error.assert_called_once()
+
+
+def _spawn(script: str, shell_name: str = "sh"):
+    """A real leader of its own session running *script*, and the pid of the background job it printed."""
+    leader = subprocess.Popen(  # noqa: S603 -- a fixed argv, no input
+        [shell_name, "-c", script], stdout=subprocess.PIPE, text=True, start_new_session=True
+    )
+    shell = simple_pty.SimplePTY("s")
+    shell.process, shell._pgid = leader, leader.pid
+    return shell, leader, int(leader.stdout.readline())
 
 
 def _alive(pid: int) -> bool:
@@ -188,30 +215,6 @@ def _alive(pid: int) -> bool:
             return stat.read().rsplit(")", 1)[1].split()[0] != "Z"
     except OSError:
         return False
-
-
-@pytest.mark.asyncio
-async def test_cleanup_kills_a_child_of_its_own_group_that_the_leader_left_running():
-    """A real ``setsid`` leader that started a background ``sleep``: ``terminate`` kills only the leader."""
-    leader = subprocess.Popen(  # noqa: S603 -- a fixed argv, no input
-        ["sh", "-c", "sleep 30 & echo $!; wait"], stdout=subprocess.PIPE, text=True, start_new_session=True
-    )
-    child = int(leader.stdout.readline())
-    shell = simple_pty.SimplePTY("s")
-    shell.process = leader
-    try:
-        assert _alive(child)
-
-        shell.cleanup()
-
-        await eventually(lambda: not _alive(child), deadline=TimingConstants.MICRO_DELAY * 100)  # 10s
-    finally:
-        leader.stdout.close()
-        if leader.poll() is None:
-            leader.kill()
-            leader.wait()
-        if _alive(child):
-            os.kill(child, signal.SIGKILL)
 
 
 @pytest.mark.asyncio
@@ -242,3 +245,42 @@ async def test_a_beat_left_with_no_stop_fails_the_guard_that_names_the_conftest_
 
     await workspace_registries.stop_beats()
     workspace_registries.fail_on_left_beats()  # stopped: nothing is left running
+
+
+async def _killed_by(shell, leader, child, stop):
+    try:
+        assert _alive(child)
+        stop()
+        await eventually(lambda: not _alive(child), deadline=TimingConstants.MICRO_DELAY * 100)  # 10s
+    finally:
+        leader.stdout.close()
+        if leader.poll() is None:
+            leader.kill()
+            leader.wait()
+        if _alive(child):
+            os.kill(child, signal.SIGKILL)
+
+
+@pytest.mark.asyncio
+async def test_a_job_of_set_m_in_a_group_of_its_own_is_killed_with_the_shell():
+    """With job control a background job leads its own group: the shell's group alone would miss it."""
+    shell, leader, child = _spawn("set -m; sleep 30 & echo $!; wait", "bash")
+    assert os.getpgid(child) != leader.pid and os.getsid(child) == leader.pid
+
+    await _killed_by(shell, leader, child, lambda: shell.send_signal(signal.SIGKILL))
+
+
+@pytest.mark.asyncio
+async def test_a_writer_left_by_an_exited_shell_is_killed_through_the_recorded_group():
+    shell, leader, child = _spawn("sleep 30 & echo $!", "sh")
+    leader.wait()  # the shell is gone and reaped; its background job is not
+
+    await _killed_by(shell, leader, child, lambda: shell.send_signal(signal.SIGKILL))
+
+
+@pytest.mark.asyncio
+async def test_cleanup_kills_a_child_of_its_own_group_that_the_leader_left_running():
+    """A real leader that started a background ``sleep``: ``terminate`` kills only the leader."""
+    shell, leader, child = _spawn("sleep 30 & echo $!; wait", "sh")
+
+    await _killed_by(shell, leader, child, shell.cleanup)

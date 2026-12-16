@@ -296,9 +296,11 @@ async def _confirm_known(key: WorkspaceKey, root: Path, holder: str, known: int)
     """
     try:
         return await _take_lease(key[0], key[1], root, holder, renew_only=True, generation=known)
-    except WorkspaceFenced:
+    except (WorkspaceFenced, WorkspaceHolderReleased) as exc:
         _forget_holder(key, holder)
         fence.stop_holder_commands(holder)
+        if not isinstance(exc, WorkspaceFenced):
+            raise  # closed elsewhere: the caller decides, what it still ran here has no grant either
         logger.warning("Workspace of %s was granted again since %s took it; refusing this command", key[1], holder)
         raise WorkspaceUnavailable(fence.FENCED_REFUSAL) from None
 
@@ -315,8 +317,7 @@ async def _confirm_or_take(key: WorkspaceKey, root: Path, holder: str):
         return await _take_lease(key[0], key[1], root, holder)
     try:
         return await _confirm_known(key, root, holder, known)
-    except WorkspaceHolderReleased:
-        _generations.pop((key, holder), None)
+    except WorkspaceHolderReleased:  # forgotten and stopped by _confirm_known
         return await _take_lease(key[0], key[1], root, holder)
 
 
@@ -419,9 +420,10 @@ def shell_in_workspace(
     """
     manager = manager or simple_pty_manager
     pty = manager.get_session(pty_session_id)
-    if not (pty and pty.is_alive() and pty.start_cwd == workspace_dir):
+    reusable = pty and pty.is_alive() and pty.start_cwd == workspace_dir
+    if not (reusable and not (holder and fence.shared_across_grants(pty, holder, _generations))):
         if pty:
-            logger.warning("PTY session %s is dead or outside its workspace; recreating", pty_session_id)
+            logger.warning("PTY session %s is dead, misplaced or of another grant; recreating", pty_session_id)
             manager.close_session(pty_session_id)
         pty = manager.create_session(pty_session_id, initial_cwd=workspace_dir, pipefail=True) or None
     if pty and holder:  # recorded, with its instance, so a fence of the holder closes this shell only (#23221)

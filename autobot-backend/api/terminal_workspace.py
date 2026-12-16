@@ -147,9 +147,10 @@ class TerminalWorkspaceMixin:
         """
         if self.pty_process.is_alive():
             return True
-        self.pty_process = self._create_shell(simple_pty_manager)
-        if not self.pty_process:
+        new_pty = self._create_shell(simple_pty_manager)
+        if not new_pty:  # the old handle stays, so the next input retries the rejoin
             return False
+        self.pty_process = new_pty
         reader = getattr(self, "pty_output_task", None)
         if reader is None or reader.done():
             self.pty_output_task = asyncio.create_task(self._read_pty_output())

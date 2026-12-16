@@ -45,6 +45,5 @@ async def confirm_hold(
             raise _unavailable(f"{holder} holds no workspace of {owner} to confirm")
         try:
             await _confirm_known(known[0], _workspaces_root(), holder, known[1])
-        except WorkspaceHolderReleased:
-            _generations.pop((known[0], holder), None)
+        except WorkspaceHolderReleased:  # its commands were stopped with its hold
             raise _unavailable(f"the hold of {holder} on {owner} was closed on another worker") from None

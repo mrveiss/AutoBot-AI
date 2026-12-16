@@ -62,6 +62,23 @@ async def test_a_fenced_holder_that_rejoins_gets_a_new_shell(leasing, pty_manage
 
 
 @pytest.mark.asyncio
+async def test_a_failed_rejoin_keeps_the_old_handle_so_the_next_input_retries(leasing, pty_manager):
+    terminal = _terminal()
+    await terminal._init_pty_process()
+    dead = terminal.pty_process
+    dead.is_alive.return_value = False
+    pty_manager.create_session.return_value = None
+
+    assert await terminal._renew_workspace(True) is False
+    assert terminal.pty_process is dead, "a failed start must not leave the terminal with no shell to retry on"
+
+    fresh = MagicMock()
+    pty_manager.create_session.return_value = fresh
+    assert await terminal._renew_workspace(True) is True
+    assert terminal.pty_process is fresh
+
+
+@pytest.mark.asyncio
 async def test_the_last_gate_refuses_a_line_whose_grant_was_lost_after_the_first_check(leasing, pty_manager):
     terminal = _terminal()
     await terminal._init_pty_process()

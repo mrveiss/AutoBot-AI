@@ -66,7 +66,7 @@ def _shell_manager():
     manager.get_session.side_effect = shells.get
 
     def _create(pty_session_id, **_kwargs):
-        shells[pty_session_id] = MagicMock()
+        shells[pty_session_id] = MagicMock(start_cwd=_kwargs.get("initial_cwd"))
         return shells[pty_session_id]
 
     manager.create_session.side_effect = _create
@@ -457,11 +457,13 @@ async def test_a_failed_group_signal_is_logged_by_session_and_the_shell_is_still
     manager.close_session.assert_called_once_with("sess-9")
 
 
-def _spawned(monkeypatch):
-    """A ``SimplePTY`` whose bash spawn is a mock: nothing real is started."""
+def _spawned(monkeypatch, pid=4242):
+    """A ``SimplePTY`` whose bash spawn is a mock: nothing real is started, and no real process is looked up."""
     popen = MagicMock()
+    popen.return_value.pid = pid
     monkeypatch.setattr(simple_pty.subprocess, "Popen", popen)
     monkeypatch.setattr(simple_pty.os, "close", MagicMock())
+    monkeypatch.setattr(pty_process_group, "_session_members", lambda sid: [])
     shell = simple_pty.SimplePTY("s")
     shell._spawn_bash_process(5, {}, "/ws")
     return shell, popen
@@ -473,12 +475,9 @@ def test_the_shell_is_spawned_as_its_own_session_leader(monkeypatch):
     assert popen.call_args.kwargs["preexec_fn"] is simple_pty.os.setsid
 
 
-def test_send_signal_signals_the_childs_own_process_group(monkeypatch):
-    shell, popen = _spawned(monkeypatch)
-    popen.return_value.pid = 4242
-    popen.return_value.poll.return_value = None
+def test_send_signal_signals_the_group_recorded_at_spawn(monkeypatch):
+    shell, _ = _spawned(monkeypatch)
     killpg = MagicMock()
-    monkeypatch.setattr(simple_pty.os, "getpgid", lambda pid: pid)
     monkeypatch.setattr(simple_pty.os, "getpgrp", lambda: 1)
     monkeypatch.setattr(simple_pty.os, "killpg", killpg)
 
@@ -487,11 +486,8 @@ def test_send_signal_signals_the_childs_own_process_group(monkeypatch):
 
 
 def test_send_signal_refuses_the_backends_own_process_group(monkeypatch):
-    shell, popen = _spawned(monkeypatch)
-    popen.return_value.pid = 4242
-    popen.return_value.poll.return_value = None
+    shell, _ = _spawned(monkeypatch, pid=77)
     killpg, logged = MagicMock(), MagicMock()
-    monkeypatch.setattr(simple_pty.os, "getpgid", lambda pid: 77)
     monkeypatch.setattr(simple_pty.os, "getpgrp", lambda: 77)
     monkeypatch.setattr(simple_pty.os, "killpg", killpg)
     monkeypatch.setattr(pty_process_group, "logger", logged)
