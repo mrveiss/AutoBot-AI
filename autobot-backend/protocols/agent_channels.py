@@ -207,6 +207,8 @@ class PriorityBacklog(_PriorityHeap):
         The scan and re-heapify are O(n), at most once per arrival and only while the backlog
         is at its cap, so the cost is bounded by ``INBOX_MAX_LENGTH`` (the protocol's cap).
         """
+        if not self._heap:  # a zero-length cap: nothing to evict, the arrival is the one dropped
+            return entry
         worst = max(range(len(self._heap)), key=lambda i: self._heap[i][:2])
         if _priority_rank(entry[0]) >= self._heap[worst][0]:
             return entry

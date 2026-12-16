@@ -223,6 +223,27 @@ async def test_a_conflict_on_a_sorted_later_scope_releases_everything_taken_in_r
     assert {c.scope for c in await list_claims()} == {"path:c"}
 
 
+@pytest.mark.asyncio
+async def test_a_nested_hold_rolling_back_keeps_the_outer_holds_renewed_scope(redis):
+    await try_acquire("path:c", agent_id="other", task_id="t9", mode=ClaimMode.EXCLUSIVE, intent="incumbent")
+    async with hold_scopes(["path:b"], agent_id="agent-1", task_id="t1", intent="outer") as outer:
+        assert outer.granted
+        async with hold_scopes(["path:c", "path:b", "path:a"], agent_id="agent-1", task_id="t1", intent="w") as inner:
+            assert not inner.granted
+        held = {(c.scope, c.agent_id) for c in await list_claims()}
+        assert ("path:b", "agent-1") in held, "the rollback renewed path:b, so it is the outer hold's to release"
+        assert ("path:a", "agent-1") not in held
+
+
+@pytest.mark.asyncio
+async def test_a_nested_hold_exiting_keeps_the_outer_holds_scope(redis):
+    async with hold_scopes(["path:b"], agent_id="agent-1", task_id="t1", intent="outer"):
+        async with hold_scopes(["path:a", "path:b"], agent_id="agent-1", task_id="t1", intent="inner") as inner:
+            assert inner.fresh == ("path:a",)
+        assert {c.scope for c in await list_claims()} == {"path:b"}
+    assert await list_claims() == []
+
+
 # ---------------------------------------------------------------------------
 # Renewal follows progress (#15950 AC4, owner ruling)
 #

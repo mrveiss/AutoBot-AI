@@ -163,6 +163,12 @@ def test_a_full_backlog_drops_an_arrival_that_does_not_outrank_its_lowest(queued
     assert "late" not in [backlog.popleft()[0].payload.content for _ in range(2)]
 
 
+def test_an_empty_backlog_drops_the_arrival_instead_of_raising():
+    arriving = (_msg("only", MessagePriority.CRITICAL), "ch")
+
+    assert PriorityBacklog().displace(arriving) is arriving
+
+
 class _Capture(CommunicationChannel):
     def __init__(self) -> None:
         super().__init__("capture")
