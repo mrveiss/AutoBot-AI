@@ -14,25 +14,7 @@ from events import stream_config, stream_manager
 from events.stream_config import EventStreamConfig
 from events.stream_manager import InMemoryEventStreamManager, RedisEventStreamManager
 from events.types import AgentEvent, EventType
-
-
-class _FakePipeline:
-    """Records the queued commands of a Redis pipeline; ``execute`` is a no-op."""
-
-    def __init__(self):
-        self.commands: list = []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: self.commands.append((name, args, kwargs))
-
-    async def execute(self):
-        return []
+from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 
 @pytest.mark.asyncio
@@ -42,7 +24,7 @@ async def test_per_task_xadd_carries_an_approximate_maxlen():
     redis = MagicMock()
     for name in ("hset", "expire", "xadd", "publish"):
         setattr(redis, name, AsyncMock())
-    redis.pipeline = lambda **_: _FakePipeline()
+    redis.pipeline = lambda **_: FakeAsyncPipeline()
     manager._redis = redis
 
     await manager.publish(AgentEvent(event_type=EventType.MESSAGE, task_id="t1"))
@@ -120,28 +102,28 @@ def _publishing_manager(config, pipe):
 @pytest.mark.asyncio
 async def test_publish_indexes_the_event_id_in_one_bounded_pipeline_with_a_ttl():
     config = EventStreamConfig(max_task_stream_length=7)
-    pipe = _FakePipeline()
+    pipe = FakeAsyncPipeline()
     manager, _ = _publishing_manager(config, pipe)
     event = AgentEvent(event_type=EventType.MESSAGE, task_id="t1")
 
     await manager.publish(event)
 
     key = f"{config.task_index_prefix}t1"
-    by_name = {name: (args, kwargs) for name, args, kwargs in pipe.commands}
-    assert [name for name, _, _ in pipe.commands] == ["zadd", "zremrangebyscore", "zremrangebyrank", "expire"]
-    assert list(by_name["zadd"][0][1]) == [event.event_id] and by_name["zadd"][0][0] == key
-    assert by_name["expire"][0] == (key, config.event_data_ttl), "the index key must carry a TTL"
+    by_name = {name: args for name, *args in pipe.executed[0]}
+    assert [name for name, *_ in pipe.executed[0]] == ["zadd", "zremrangebyscore", "zremrangebyrank", "expire"]
+    assert list(by_name["zadd"][1]) == [event.event_id] and by_name["zadd"][0] == key
+    assert by_name["expire"] == [key, config.event_data_ttl], "the index key must carry a TTL"
 
 
 @pytest.mark.asyncio
 async def test_the_index_is_trimmed_by_age_and_by_the_cap():
     config = EventStreamConfig(max_task_stream_length=7, event_data_ttl=100)
-    pipe = _FakePipeline()
+    pipe = FakeAsyncPipeline()
     manager, _ = _publishing_manager(config, pipe)
 
     await manager.publish(AgentEvent(event_type=EventType.MESSAGE, task_id="t1"))
 
-    by_name = {name: args for name, args, _ in pipe.commands}
+    by_name = {name: tuple(args) for name, *args in pipe.executed[0]}
     key, low, cutoff = by_name["zremrangebyscore"]
     assert (key, low) == (f"{config.task_index_prefix}t1", "-inf")
     assert cutoff == pytest.approx(by_name["zadd"][1][next(iter(by_name["zadd"][1]))] - 100), "older than the TTL"
@@ -151,11 +133,8 @@ async def test_the_index_is_trimmed_by_age_and_by_the_cap():
 
 @pytest.mark.asyncio
 async def test_an_index_write_failure_is_logged_and_does_not_stop_the_pubsub_publish(caplog):
-    class _Failing(_FakePipeline):
-        async def execute(self):
-            raise ConnectionError("redis down")
-
-    manager, redis = _publishing_manager(EventStreamConfig(), _Failing())
+    failing = FakeAsyncPipeline(execute_error=ConnectionError("redis down"))
+    manager, redis = _publishing_manager(EventStreamConfig(), failing)
 
     with caplog.at_level("WARNING"):
         await manager.publish(AgentEvent(event_type=EventType.MESSAGE, task_id="t1"))
