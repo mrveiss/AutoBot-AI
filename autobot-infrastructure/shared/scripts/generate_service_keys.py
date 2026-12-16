@@ -74,12 +74,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from autobot_shared.paths import project_root  # noqa: E402
 from autobot_shared.ssot_config import config  # noqa: E402
 
 
 def _load_backend():
     """The Redis client factory and the backend's key manager, imported at run time."""
-    backend_dir = str(PROJECT_ROOT / "autobot-backend")
+    backend_dir = str(project_root() / "autobot-backend")
     if backend_dir not in sys.path:
         sys.path.insert(0, backend_dir)
     from autobot_shared.redis_client import get_async_redis_client  # noqa: PLC0415
