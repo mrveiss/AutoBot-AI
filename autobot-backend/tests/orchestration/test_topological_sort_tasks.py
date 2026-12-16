@@ -84,6 +84,12 @@ def test_cycle_raises_and_is_never_appended(tasks):
         _PLANNER.topological_sort_tasks(tasks, _graph(tasks))
 
 
+def test_a_cycle_only_in_the_declared_dependencies_still_raises():
+    """The plan graph is empty, but the tasks declare A -> B -> A: the merged edges are cycle-checked too."""
+    with pytest.raises(WorkflowValidationError, match="cycle"):
+        _PLANNER.topological_sort_tasks([_task("A", ["B"]), _task("B", ["A"])], {})
+
+
 def _handler() -> ExecutionStrategyHandler:
     async def _execute(task, ctx):
         return {"status": "completed", "output": {}, "execution_time": 0.0, "agent": "test_agent"}
