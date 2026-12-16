@@ -50,7 +50,8 @@ class ConversationHandlerMixin:
         """Try to load conversation history from Redis (Issue #332 - extracted helper).
 
         Returns:
-            History list if found, None if not found or error
+            History list if found, None if not found or on timeout. Non-timeout errors propagate
+            to the callers, which log them.
         """
         if self.redis_client is None:
             return None

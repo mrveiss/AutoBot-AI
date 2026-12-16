@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import fakeredis
 import fakeredis.aioredis
@@ -81,3 +81,46 @@ async def test_init_failure_logs_and_leaves_no_client(caplog):
         await manager._init_redis_client()
     assert manager.redis_client is None
     assert any("redis down" in r.getMessage() and r.levelno >= logging.WARNING for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_the_real_accessor_yields_a_client_with_get():
+    """Through the real get_async_redis_client; the un-awaited form stored a coroutine with no .get."""
+    redis = _fake_redis()
+    connection_manager = MagicMock()
+    connection_manager.get_async_client = AsyncMock(return_value=redis)
+    manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
+    with patch("autobot_shared.redis_client._get_connection_manager", return_value=connection_manager):
+        await manager._init_redis_client()
+    await redis.set("k", "v")
+    assert await manager.redis_client.get("k") == "v"
+
+
+@pytest.mark.asyncio
+async def test_a_get_failure_is_logged_with_its_error_on_load(caplog):
+    handler = ConversationHandlerMixin.__new__(ConversationHandlerMixin)
+    handler.redis_client = object()  # no .get
+    handler._project_from_chat_sessions = AsyncMock(return_value=None)
+    with caplog.at_level(logging.WARNING):
+        assert await handler._load_conversation_history("s1") == []
+    assert any(
+        r.levelno >= logging.ERROR
+        and "Failed to load conversation history" in r.getMessage()
+        and "get" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_get_failure_during_cache_comparison_is_logged_with_its_error(caplog):
+    handler = ConversationHandlerMixin.__new__(ConversationHandlerMixin)
+    handler.redis_client = object()
+    handler._project_from_chat_sessions = AsyncMock(return_value=HISTORY)
+    with caplog.at_level(logging.WARNING):
+        assert await handler._load_conversation_history("s1") == HISTORY
+    assert any(
+        r.levelno >= logging.WARNING
+        and "cache comparison failed" in r.getMessage()
+        and "AttributeError" in r.getMessage()
+        for r in caplog.records
+    )

@@ -302,7 +302,7 @@ class ChatWorkflowManager(
     async def _init_redis_client(self) -> None:
         """Initialize Redis client for conversation history."""
         try:
-            # #23287: the awaited accessor; the sync one returns a coroutine that an isinstance guard never awaits
+            # #23287: awaited accessor; the sync one returns a coroutine
             self.redis_client = await get_async_redis_client(database="main")
             logger.info("✅ Redis client initialized for conversation history")
         except Exception as redis_error:
