@@ -364,6 +364,7 @@ async def test_a_dropped_request_is_answered_with_an_error_at_once(redis_server,
         reply = await a.send_request(_to("agent_b"), timeout=5)
 
         assert reply is not None and reply.payload.content == {"error": "Agent overloaded", "error_type": "Overloaded"}
+        assert reply.header.message_type == MessageType.ERROR  # #23261: the requester can tell an error from a result
         assert asyncio.get_running_loop().time() - started < 2, "the requester waited instead of hearing no"
     finally:
         release.set()

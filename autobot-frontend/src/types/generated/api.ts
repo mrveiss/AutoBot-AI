@@ -4564,6 +4564,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/chroma/code-graph-unscoped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["count_unscoped_code_graph_rows_api_knowledge_chroma_code_graph_unscoped_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/chroma/code-graph-unscoped/cleanup-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_unscoped_code_graph_cleanup_api_knowledge_chroma_code_graph_unscoped_cleanup_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge/chroma/collections": {
         parameters: {
             query?: never;
@@ -78024,6 +78056,28 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** UnscopedCodeGraphCleanupResponse */
+        UnscopedCodeGraphCleanupResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+            /** Unscoped */
+            unscoped: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** UnscopedCodeGraphResponse */
+        UnscopedCodeGraphResponse: {
+            /** Available */
+            available: boolean;
+            /** Unscoped */
+            unscoped: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** UnsubscribeRequest */
         UnsubscribeRequest: {
             /** Endpoint */
@@ -90486,6 +90540,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    count_unscoped_code_graph_rows_api_knowledge_chroma_code_graph_unscoped_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnscopedCodeGraphResponse"];
+                };
+            };
+        };
+    };
+    propose_unscoped_code_graph_cleanup_api_knowledge_chroma_code_graph_unscoped_cleanup_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnscopedCodeGraphCleanupResponse"];
                 };
             };
         };
@@ -110418,7 +110510,8 @@ export interface operations {
     };
     analyze_impact_api_analytics_codebase_impact_get: {
         parameters: {
-            query?: {
+            query: {
+                source_id: string;
                 node_id?: string | null;
                 symbol?: string | null;
                 max_depth?: number | null;

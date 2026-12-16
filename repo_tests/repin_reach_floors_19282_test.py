@@ -9,6 +9,7 @@ the right call, the right line, the standard comment, an expression floor left f
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import re
 
@@ -494,3 +495,45 @@ def test_the_unpin_line_keeps_path_line_last_when_the_constant_stays_22806(monke
     monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 150)
     line = repin._unpin(reach)
     assert "(NOTE: " in line and re.search(r" in repo_tests/g_test\.py:4$", line), line
+
+
+def _population_comments(source: str) -> list[str]:
+    """Names of declared floors whose line comment states a population outside the mid-window stamp (#22108)."""
+    calls = [n for n in ast.walk(parse_cache.parse(source)) if repin._is_declare(n) and n.args]
+    names = [c.args[0].value for c in calls if isinstance(c.args[0], ast.Constant)]
+    found = []
+    for name in names:
+        node, _why = repin._int_literal(source, name)
+        if node is None:
+            continue
+        tail = source.encode("utf-8").splitlines()[node.lineno - 1][node.end_col_offset :].decode("utf-8")
+        comment = tail[tail.find("#") :] if "#" in tail else ""
+        if comment and "mid-window:" not in comment and repin.states_population(comment):
+            found.append(name)
+    return found
+
+
+def test_no_floor_comment_states_a_population_outside_the_stamp_22108() -> None:
+    offenders = {
+        path.name: bad
+        for path in sorted((repo_root() / "repo_tests").glob("*.py"))
+        if (bad := _population_comments(path.read_text(encoding="utf-8")))
+    }
+    assert not offenders, f"a free-form floor comment states a population; use the mid-window stamp: {offenders}"
+
+
+def test_the_guard_flags_a_free_form_population_and_passes_the_stamp_22108() -> None:
+    stamped = _SOURCE
+    free_form = _with_comment("# measured 1525")
+    assert _population_comments(free_form) == ["the-scan"]
+    assert _population_comments(stamped) == []
+    assert _population_comments(_with_comment("# see #123, 2026-12-14")) == []
+
+
+def test_a_repin_leaves_no_comment_stating_the_old_population_22108() -> None:
+    """Contrast pair: the free-form comment loses its old number; the one that states none is kept."""
+    stale, _ = repin.repin_source(_with_comment("# measured 1525"), "the-scan", mid=140, count=150, low=130, high=150)
+    assert "    floor=140,  # mid-window: population 150, window (130, 150)\n" in stale
+    assert "1525" not in stale
+    kept, _ = repin.repin_source(_with_comment("# see #123 for why"), "the-scan", mid=140, count=150, low=130, high=150)
+    assert "    floor=140,  # see #123 for why\n" in kept

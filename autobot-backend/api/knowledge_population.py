@@ -19,11 +19,10 @@ Related Issues: #185 (Split), #209 (Knowledge split)
 """
 
 import asyncio
-from pathlib import Path as PathLib
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import TimingConstants
@@ -846,46 +845,29 @@ async def get_populate_status(task_id: str):
 
 
 @router.post("/index/code")
-async def index_code(request: dict = None):
-    """Index source files in *root_dir* via AST-based CodeIndexer (#4835).
+async def index_code(request: dict = None, current_user: dict = Depends(get_current_user)):
+    """Index a registered code source's files via AST-based CodeIndexer (#4835, #21010).
 
     #4835 closed once with this body complete and undecorated — no HTTP trigger,
     while the status route below reported on a job nothing could start.
 
-    Body (all optional):
-      ``root_dir`` — directory to scan (default: project root)
-      ``force``    — skip hash cache and re-index everything (default: false)
+    Body:
+      ``source_id`` — REQUIRED: the registered code source to index; its checkout is the directory
+                      scanned, and every node and edge is stamped with it (#21010).
+      ``force``     — skip hash cache and re-index everything (default: false)
+
+    A source indexed before #21010 has no scoped rows: re-running this for it writes them.
 
     Returns immediately with task_id. Use /index/code/status/{task_id} to poll (#4912).
     """
-    import uuid
-
-    from constants.path_constants import PATH
-    from services.knowledge.task_status_manager import TaskStatusManager
+    from api.knowledge_code_indexing import queue_code_index, resolve_code_index_request
 
     params = request or {}
-    root_dir = str(params.get("root_dir") or PATH.PROJECT_ROOT)
+    source_id, root_dir = await resolve_code_index_request(params.get("source_id"), current_user)
     force = bool(params.get("force", False))
+    task_id = await queue_code_index(source_id, root_dir, force)  # #4835: extracted (#5060)
 
-    # Issue #4894: Prevent directory traversal — root_dir must be within PROJECT_ROOT.
-    root_dir_path = PathLib(root_dir).resolve()
-    allowed_root = PathLib(PATH.PROJECT_ROOT).resolve()
-    if not root_dir_path.is_relative_to(allowed_root):
-        raise HTTPException(status_code=400, detail="root_dir must be within the project root")
-
-    task_id = str(uuid.uuid4())
-
-    await TaskStatusManager.create_task(
-        task_id=task_id,
-        message="Code indexing started",
-        total_items=0,
-    )
-
-    from api.knowledge_code_indexing import start_code_indexing  # #4835: extracted (#5060)
-
-    start_code_indexing(task_id, root_dir, force)
-
-    logger.info("Queued code indexing task: %s (root=%s force=%s)", task_id, root_dir, force)
+    logger.info("Queued code indexing task: %s (source=%s force=%s)", task_id, source_id, force)
 
     return {
         "status": "queued",
