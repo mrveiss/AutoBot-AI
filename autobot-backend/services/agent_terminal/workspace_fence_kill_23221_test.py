@@ -10,6 +10,7 @@ import logging
 import os
 import signal
 import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -235,8 +236,9 @@ async def test_a_beat_left_by_a_test_is_awaited_and_forgotten_not_destroyed_pend
 async def test_a_beat_left_with_no_stop_fails_the_guard_that_names_the_conftest_import(leasing):
     await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
 
-    with pytest.raises(pytest.fail.Exception, match="stop_workspace_beats"):
-        workspace_registries.fail_on_left_beats()
+    with pytest.raises(pytest.fail.Exception, match="stop_workspace_beats") as failed:
+        workspace_registries.fail_on_left_beats(workspace_registries._relative(Path(__file__).parent))
+    assert "autobot-backend/services/agent_terminal/conftest.py" in str(failed.value)
 
     await workspace_registries.stop_beats()
     workspace_registries.fail_on_left_beats()  # stopped: nothing is left running
