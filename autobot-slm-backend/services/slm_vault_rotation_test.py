@@ -107,9 +107,17 @@ def test_finish_removes_the_marker_audits_it_and_needs_the_marked_key(vault):
 
 
 async def _mark(vault, new_root):
-    """Mark a rotation the way the first rewrap does, without moving any entry."""
+    """A marker that records no move (the shape an earlier marker may have): the key it names, no ``moved`` flag."""
+    target = vault.rotation._kek_fingerprint(vault.rotation._new_kek(new_root))
+    marker = vault.module.SlmVaultSecret(
+        secret_id="marker-id",
+        name=vault.module.ROTATION_MARKER,
+        secret_type=vault.module.MARKER_TYPE,
+        sealed_value={vault.rotation.TARGET_KEY: target},
+        wrapped_dek={},
+    )
     async with vault.module._scoped(None) as session:
-        await vault.rotation._mark_rotation(session, vault.rotation._new_kek(new_root))
+        vault.module._add(session, marker)
 
 
 def test_abort_is_refused_while_an_entry_is_sealed_under_the_new_key_and_lists_it(vault):
@@ -128,6 +136,35 @@ def test_abort_lifts_a_rotation_marked_before_any_entry_moved_and_audits_it(vaul
     assert _run(vault.module.abort_rotation(None, new_root, actor="admin-3")) is False
     _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"))
     assert [e["operation"] for e in vault.audit][-2:] == ["rotation-abort", "rotate"]
+
+
+def test_abort_stays_refused_after_a_rewrapped_entry_was_deleted(vault, monkeypatch):
+    """The scan finds nothing under the new key once the moved row is gone; the marker's own record still refuses."""
+    new_root = _rotating(vault)
+    assert vault.rows[vault.module.ROTATION_MARKER].sealed_value[vault.rotation.MOVED_KEY] is True
+    monkeypatch.setenv(ROOT_KEY_ENV, new_root)  # a worker on the new key deletes the only entry
+    assert _run(vault.module.delete_secret(None, KEY, actor="admin-1")) is True
+    with pytest.raises(vault.module.SlmVaultRotationNotAbortable) as refused:
+        _run(vault.module.abort_rotation(None, new_root, actor="admin-3"))
+    assert refused.value.names == [] and vault.module.ROTATION_MARKER in vault.rows
+
+
+def test_a_same_target_retry_after_finish_leaves_no_marker_so_another_rotation_is_not_refused(vault, monkeypatch):
+    new_root = _rotating(vault)
+    monkeypatch.setenv(ROOT_KEY_ENV, new_root)
+    assert _run(vault.module.finish_rotation(None, new_root, actor="admin-3")) is True
+    assert _run(vault.module.rewrap_secret(None, KEY, new_root, actor="admin-2")) is True  # nothing to move
+    assert vault.module.ROTATION_MARKER not in vault.rows
+    assert _run(vault.module.rewrap_secret(None, KEY, _new_root(), actor="admin-2")) is True  # a later rotation
+
+
+def test_finish_lists_an_entry_whose_dek_moved_but_whose_value_does_not_open(vault, monkeypatch):
+    new_root = _rotating(vault)
+    monkeypatch.setenv(ROOT_KEY_ENV, new_root)
+    vault.rows[KEY].sealed_value = {}  # a malformed payload: the DEK check alone would pass it
+    with pytest.raises(vault.module.SlmVaultRotationNotFinishable) as refused:
+        _run(vault.module.finish_rotation(None, new_root, actor="admin-3"))
+    assert refused.value.names == [KEY] and vault.module.ROTATION_MARKER in vault.rows
 
 
 def test_abort_refuses_a_key_the_marker_does_not_name(vault):
@@ -231,6 +268,20 @@ def _model_the_locks(vault, monkeypatch) -> _RotationLock:
     return lock
 
 
+async def _spin_until(condition, tasks, seconds: float = 5.0) -> None:
+    """Yield to the loop until *condition*; a task that ended first (raising its error) or the deadline fails."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while not condition():
+        for task in tasks:
+            if task.done():
+                task.result()  # re-raises the task's own failure
+                raise AssertionError("a task ended before the condition held")
+        if loop.time() > deadline:
+            raise AssertionError("the condition did not hold before the deadline")
+        await asyncio.sleep(0)
+
+
 def test_a_writer_that_read_no_marker_commits_before_the_marker_can_and_is_rewrapped(vault, monkeypatch):
     """The interleaving of #23198's race: write reads "no marker", rewrap tries to mark, write commits, then marks."""
     _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
@@ -250,14 +301,20 @@ def test_a_writer_that_read_no_marker_commits_before_the_marker_can_and_is_rewra
 
     async def scenario():
         writer = asyncio.create_task(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"))
-        while not events:
-            await asyncio.sleep(0)
-        rewrap = asyncio.create_task(vault.module.rewrap_secret(None, KEY, new_root, actor="admin-2"))
-        for _ in range(20):
-            await asyncio.sleep(0)
-        events.append(f"marker present while writer open: {vault.module.ROTATION_MARKER in vault.rows}")
-        gate.set()
-        await asyncio.gather(writer, rewrap)
+        tasks = [writer]
+        try:
+            await _spin_until(lambda: bool(events), tasks)  # an early-exiting writer fails here, not in a hang
+            tasks.append(asyncio.create_task(vault.module.rewrap_secret(None, KEY, new_root, actor="admin-2")))
+            for _ in range(20):
+                await asyncio.sleep(0)
+            events.append(f"marker present while writer open: {vault.module.ROTATION_MARKER in vault.rows}")
+            gate.set()
+            await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
     _run(scenario())
 
@@ -300,3 +357,35 @@ def test_a_late_promotion_finding_nothing_pending_is_refused_when_a_rival_promot
         _run(vault.module.promote_pending(None, KEY, staged=a_token))
 
     assert _run(vault.module.promote_pending(None, KEY, staged=b_token)) is None  # B's own retry stays idempotent
+
+
+def test_a_staged_value_is_never_an_entry_a_caller_can_address(vault):
+    """A caller-chosen name with the staging suffix could be overwritten by a stage or deleted by a promotion."""
+    staged = vault.module.pending_name(KEY)
+    calls = (
+        lambda: vault.module.set_secret(None, staged, SECOND, secret_type=_TYPE),
+        lambda: vault.module.delete_secret(None, staged),
+        lambda: vault.module.get_secret(None, staged),
+        lambda: vault.module.get_entry(None, staged),
+        lambda: vault.module.update_metadata(None, staged, category="x", description=None),
+    )
+    for call in calls:
+        with pytest.raises(vault.module.SlmVaultReservedName):
+            _run(call())
+    assert _run(vault.module.set_pending(None, KEY, SECOND, secret_type=_TYPE)) == "pending"  # staging still works
+    assert staged in vault.rows and _run(vault.module.list_secrets(None)) == []  # but it is not listed
+
+
+def test_dropping_a_staged_value_leaves_the_active_one_and_is_audited(vault):
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
+    _run(vault.module.set_pending(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"))
+    assert _run(vault.module.delete_pending(None, KEY, actor="admin-1")) is True
+    assert _run(vault.module.delete_pending(None, KEY, actor="admin-1")) is False  # nothing staged now
+    assert vault.names() == [KEY] and _run(vault.module.get_secret(None, KEY)) == FIRST
+    assert vault.audit[-1]["operation"] == "delete" and vault.audit[-1]["resource"] == vault.module.pending_name(KEY)
+
+
+def test_a_guard_check_before_an_external_delete_refuses_while_a_rotation_is_in_progress(vault):
+    _rotating(vault)
+    with pytest.raises(vault.module.SlmVaultRotationInProgress):
+        _run(vault.module.ensure_writable(None))

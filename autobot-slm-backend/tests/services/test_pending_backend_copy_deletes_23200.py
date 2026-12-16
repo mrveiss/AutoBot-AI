@@ -61,8 +61,9 @@ def env(monkeypatch):
     table: list[_Row] = []
     db = _Db()
 
-    async def _find(_db, copy_id):
-        return next((r for r in [*table, *db.added] if r.copy_id == copy_id), None)
+    async def _insert_absent(_db, copy_id, provider_name, actor):  # the real one is ON CONFLICT DO NOTHING
+        if all(r.copy_id != copy_id for r in [*table, *db.added]):
+            db.added.append(_Row(copy_id=copy_id, provider_name=provider_name, actor=actor, attempts=0))
 
     async def _all(_db):
         return list(table)
@@ -74,15 +75,17 @@ def env(monkeypatch):
     async def _session():
         yield db
 
-    monkeypatch.setattr(mod, "_find", _find)
+    real_insert = mod._insert_absent
+    monkeypatch.setattr(mod, "_insert_absent", _insert_absent)
     monkeypatch.setattr(mod, "_all", _all)
     monkeypatch.setattr(mod, "_remove", _remove)
-    monkeypatch.setattr(mod, "_new", lambda c, p, a: _Row(copy_id=c, provider_name=p, actor=a, attempts=0))
     monkeypatch.setitem(sys.modules, "services.database", SimpleNamespace(db_service=SimpleNamespace(session=_session)))
     audited = AsyncMock()  # the vault's audit entry for the delete (#23200): ``delete`` once it actually ran
     monkeypatch.setattr(mod, "slm_vault", SimpleNamespace(record_legacy_delete=audited, SERVICE_ACTOR="slm-backend"))
     monkeypatch.setattr(mod, "_audit_name", lambda provider: f"llm:provider:{provider}:api_key")
-    return SimpleNamespace(mod=mod, client=client, backend=backend, table=table, db=db, audited=audited)
+    return SimpleNamespace(
+        mod=mod, client=client, backend=backend, table=table, db=db, audited=audited, real_insert=real_insert
+    )
 
 
 def _pending(env, copy_id: uuid.UUID) -> _Row:
@@ -293,3 +296,21 @@ def test_a_finishing_pass_leaves_a_replacement_task_in_place(env, monkeypatch):
     asyncio.run(env.mod._save_pass_run())
 
     assert env.mod._save_pass is sentinel
+
+
+def test_the_recording_insert_is_one_conflict_safe_statement_that_never_commits(env):
+    """Two saves recording one copy must not both insert: the statement skips on a conflict instead of raising."""
+    from sqlalchemy.dialects import postgresql
+
+    statements = []
+
+    class _Capture:
+        commits = 0
+
+        async def execute(self, stmt):
+            statements.append(stmt)
+
+    asyncio.run(env.real_insert(_Capture(), str(uuid.uuid4()), "gone", "admin"))
+
+    assert len(statements) == 1 and _Capture.commits == 0
+    assert "ON CONFLICT (copy_id) DO NOTHING" in str(statements[0].compile(dialect=postgresql.dialect()))

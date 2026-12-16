@@ -214,15 +214,36 @@ def _sent_names(body_text: str) -> frozenset[str]:
     return frozenset(names)
 
 
+def _split_top_level(text: str) -> list[str]:
+    """*text* split on the commas outside quoted strings and outside ``()`` / ``[]`` (a value's own commas stay)."""
+    parts: list[str] = []
+    current: list[str] = []
+    depth, quote, chars = 0, "", iter(text)
+    for char in chars:
+        if quote:
+            current.append(char)
+            if char == "\\":
+                current.append(next(chars, ""))  # an escaped character never closes the string
+            elif char == quote:
+                quote = ""
+        elif char == "," and depth == 0:
+            parts.append("".join(current))
+            current = []
+        else:
+            quote = char if char in "\"'`" else ""
+            depth += (char in "([") - (char in ")]")
+            current.append(char)
+    parts.append("".join(current))
+    return parts
+
+
 def _literal_keys(literal: str) -> set[str]:
     """The keys of one leaf object literal's body: `key: value` gives `key`, a
     shorthand `scope` gives `scope`, a quoted `"x-y": v` gives `x-y` (never
     dropped, so it cannot slip past the row); a `...spread` names no key.
-    Commas inside a value's call or array (`key: fn(a, b)`) do not split it."""
+    Commas inside a value's call, array or quoted string (`key: fn(a, b)`, `q: "a, b"`) do not split it."""
     keys: set[str] = set()
-    while re.search(r"\([^()]*\)|\[[^\[\]]*\]", literal):
-        literal = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", "_", literal)
-    for entry in (part.strip() for part in literal.split(",")):
+    for entry in (part.strip() for part in _split_top_level(literal)):
         if not entry or entry.startswith("..."):
             continue
         quoted = re.match(r"""^(["'])(.+?)\1\s*:""", entry)
@@ -392,6 +413,17 @@ def test_a_quoted_key_is_counted_and_a_call_value_adds_no_key() -> None:
     inside the value, so ``b`` is not one (#23231)."""
     body = '{\n    return this.client.post("/x", { "x-trace": id, when: stamp(a, b), ids: [c, d] });\n  }'
     assert _sent_names(body) == frozenset({"x-trace", "when", "ids"})
+
+
+def test_a_comma_inside_a_quoted_string_value_does_not_split_the_entry() -> None:
+    """``query: "cats, offset, dogs"`` sends ``query`` and ``limit``; the words in the string are no keys (#23223)."""
+    body = '{\n    return this.client.get("/knowledge/search", { query: "cats, offset, dogs", limit });\n  }'
+    row = TsRequest("knowledge.ts", "search", "GET", "/knowledge/search", query_params=frozenset({"query", "limit"}))
+    escaped = "{\n    return this.client.get(\"/x\", { a: 'it\\'s, b', c });\n  }"
+
+    assert _sent_names(body) == frozenset({"query", "limit"})
+    assert _unpinned_names(row, body) == frozenset()
+    assert _sent_names(escaped) == frozenset({"a", "c"})
 
 
 def test_a_comment_before_a_key_neither_hides_a_pinned_key_nor_a_sent_one() -> None:

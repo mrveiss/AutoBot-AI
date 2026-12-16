@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 
 import aiohttp
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import fire_and_forget
@@ -47,28 +48,32 @@ _rerun = False  # a save joined the in-flight pass: it drains once more before i
 _drain_lock = asyncio.Lock()  # one pass at a time: the post-save drain and the worker must not race on a row
 
 
-async def _find(db: AsyncSession, copy_id: str) -> PendingBackendCopyDelete | None:
-    result = await db.execute(select(PendingBackendCopyDelete).where(PendingBackendCopyDelete.copy_id == copy_id))
-    return result.scalar_one_or_none()
-
-
 async def _all(db: AsyncSession) -> list[PendingBackendCopyDelete]:
     result = await db.execute(select(PendingBackendCopyDelete).order_by(PendingBackendCopyDelete.id))
     return list(result.scalars().all())
-
-
-def _new(copy_id: str, provider_name: str, actor: str | None) -> PendingBackendCopyDelete:
-    return PendingBackendCopyDelete(copy_id=copy_id, provider_name=provider_name, actor=actor, attempts=0)
 
 
 async def _remove(db: AsyncSession, row: PendingBackendCopyDelete) -> None:
     await db.delete(row)
 
 
+async def _insert_absent(db: AsyncSession, copy_id: str, provider_name: str, actor: str | None) -> None:
+    """INSERT the row unless one for *copy_id* exists: atomic, so two saves recording one copy never conflict.
+
+    A check-then-add would let both saves see no row and the second insert hit the unique ``copy_id``, rolling back
+    that save's other settings. ``ON CONFLICT DO NOTHING`` waits for a concurrent uncommitted insert and then skips;
+    it neither commits nor touches the existing row.
+    """
+    row = {"copy_id": copy_id, "provider_name": provider_name, "actor": actor, "attempts": 0}
+    await db.execute(insert(PendingBackendCopyDelete).values(**row).on_conflict_do_nothing(index_elements=["copy_id"]))
+
+
 async def record_pending(db: AsyncSession, copy_id: uuid.UUID, provider_name: str, actor: str | None) -> None:
-    """Add the pending delete to *db*'s transaction; the caller's commit makes it durable (never commits here)."""
-    if await _find(db, str(copy_id)) is None:  # re-recording a copy already pending is a no-op
-        db.add(_new(str(copy_id), provider_name, actor))
+    """Add the pending delete to *db*'s transaction; the caller's commit makes it durable (never commits here).
+
+    Re-recording a copy already pending is a no-op, also when a concurrent save records it.
+    """
+    await _insert_absent(db, str(copy_id), provider_name, actor)
 
 
 async def _fail(db: AsyncSession, row: PendingBackendCopyDelete, exc: Exception) -> None:

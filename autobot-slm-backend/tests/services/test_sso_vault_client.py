@@ -4,9 +4,7 @@
 # Author: mrveiss
 """Unit tests for SSO unified-vault client and rotation service (#10153, #10154).
 
-The conftest pre-stubs user_management.services.* so we load our modules the
-same way test_sso_service.py does: directly via importlib.util.spec_from_file_location
-so real module code executes without the MagicMock collision.
+The conftest pre-stubs user_management.services.*, so the modules are loaded by path (as test_sso_service.py does).
 """
 
 from __future__ import annotations
@@ -475,19 +473,23 @@ class TestRotateValue:
             None, name, "old-secret", secret_type=_TYPE_SSO, actor="admin"
         )  # pragma: allowlist secret
         monkeypatch.setattr(_sso_rotation_mod, "SSOProvider", MagicMock())
-        session = _make_session_with_provider(_mock_provider(pid, {}))
+        session = _make_session_with_provider(provider := _mock_provider(pid, {}))
 
         with _rotation_stubs() as stubs:
             result = await _sso_rotation_mod.rotate_value(
                 session, provider_id=pid, field="client_secret", new_value="new-super-secret", actor_id="admin-2"
             )
-            await _sso_rotation_mod.record_promoted_rotation(session, pid, "client_secret", result["rotated_at"])
+            record = _sso_rotation_mod.record_promoted_rotation
+            assert not await record(session, pid, "client_secret", result["rotated_at"])  # nothing staged: obsolete
+            provider.config["client_secret_rotation_staged_at"] = result["rotated_at"]  # what the staging write set
+            assert await record(session, pid, "client_secret", result["rotated_at"])
 
-        staged, stamped = (c.args[2] for c in stubs.update.await_args_list)  # staging stamps no rotated-at (#23201)
+        staged, stamped = (c.args[2] for c in stubs.update.await_args_list)  # the obsolete call wrote nothing (#23223)
         assert list(staged) == ["client_secret_rotation_staged_at"] and "client_secret_rotated_at" in stamped
         assert result["action"] == "rotate_value" and result["operation"] == "pending"
         assert await slm.module.get_secret(None, name) == "old-secret"
-        assert await slm.module.get_secret(None, slm.module.pending_name(name)) == "new-super-secret"
+        staged_row = await slm.module._find(None, slm.module.pending_name(name))
+        assert slm.module._open(staged_row) == "new-super-secret"  # staged names are not addressable by get_secret
 
     @pytest.mark.asyncio
     async def test_a_failed_provider_save_leaves_current_unchanged_and_nothing_rotated(self, monkeypatch):
@@ -573,9 +575,7 @@ class TestRotateValue:
         assert slm.names() == [] and slm.audit == []
 
 
-# ---------------------------------------------------------------------------
 # Module-level constant env override (SSO_SECRET_MAX_AGE_DAYS)
-# ---------------------------------------------------------------------------
 
 
 class TestMaxAgeDaysConstant:

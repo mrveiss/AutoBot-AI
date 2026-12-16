@@ -150,9 +150,10 @@ def _require_secret_field(field: str) -> None:
         raise SSORotationError(f"{field!r} is not an SSO secret field")
 
 
-async def _load_provider(session: AsyncSession, provider_id: uuid.UUID) -> Any:
-    """The provider row; ``SSORotationError`` when it does not exist."""
-    row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
+async def _load_provider(session: AsyncSession, provider_id: uuid.UUID, *, lock: bool = False) -> Any:
+    """The provider row (*lock*: held against a concurrent update until the commit); ``SSORotationError`` if absent."""
+    query = select(SSOProvider).where(SSOProvider.id == provider_id)
+    row = await session.execute(query.with_for_update() if lock else query)
     provider = row.scalar_one_or_none()
     if provider is None:
         raise SSORotationError(f"SSO provider {provider_id} not found")
@@ -160,8 +161,8 @@ async def _load_provider(session: AsyncSession, provider_id: uuid.UUID) -> Any:
 
 
 async def _update_provider_config(session: AsyncSession, provider_id: uuid.UUID, updates: dict[str, Any]) -> None:
-    """Merge *updates* into the provider's config JSONB and flush."""
-    provider = await _load_provider(session, provider_id)
+    """Merge *updates* into the provider's config JSONB and flush; the row is locked, so two merges never interleave."""
+    provider = await _load_provider(session, provider_id, lock=True)
     provider.config = {**provider.config, **updates}
     await session.flush()
 
@@ -287,13 +288,21 @@ async def rotate_value(
     return {"vault_id": None, "rotated_at": now_iso, "action": "rotate_value", "operation": operation, "staged": staged}
 
 
-async def record_promoted_rotation(session: AsyncSession, provider_id: uuid.UUID, field: str, rotated_at: str) -> None:
+async def record_promoted_rotation(session: AsyncSession, provider_id: uuid.UUID, field: str, rotated_at: str) -> bool:
     """Stamp the field rotated, once its promotion landed: the health report never shows a rotation that is not active.
 
-    The caller commits *session*. ``rotated_at`` is the staged timestamp :func:`rotate_value` returned.
+    The caller commits *session*. ``rotated_at`` is the staged timestamp :func:`rotate_value` returned, and it must
+    still be the provider's staged one (read under the row lock): a later request restaged it, or already completed
+    and cleared it, so this completion is obsolete and ``False`` is returned with the newer metadata untouched.
     """
-    updates = {_rotated_at_key(field): rotated_at, _staged_at_key(field): None}
-    await _update_provider_config(session, provider_id, updates)
+    provider = await _load_provider(session, provider_id, lock=True)
+    if provider.config.get(_staged_at_key(field)) != rotated_at:
+        logger.warning("SSO value rotation completion obsolete: provider=%s field=%s", provider_id, field)
+        return False
+    await _update_provider_config(
+        session, provider_id, {_rotated_at_key(field): rotated_at, _staged_at_key(field): None}
+    )
+    return True
 
 
 async def promote_rotation(

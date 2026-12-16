@@ -28,9 +28,19 @@ import uuid
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.secrets_envelope import DecryptionError, WrappedDek, derive_vault_key, rewrap_dek, unwrap_dek
+from autobot_shared.secrets_envelope import (
+    DecryptionError,
+    SealedSecret,
+    WrappedDek,
+    derive_vault_key,
+    open_secret,
+    rewrap_dek,
+    unwrap_dek,
+)
 from services import slm_vault
 
+#: The marker payload's keys: the KEK fingerprint the pass moves to, and that an entry was rewrapped to it.
+TARGET_KEY, MOVED_KEY = "target_kek_sha256", "moved"
 #: Advisory lock id ordering writes (shared) against the rotation marker (rewrap and abort: exclusive).
 ROTATION_LOCK_ID = 23198
 
@@ -60,30 +70,36 @@ async def refuse_during_rotation(session: AsyncSession) -> None:
     """
     await _lock_rotation(session, exclusive=False)
     marker = await slm_vault._find(session, slm_vault.ROTATION_MARKER)
-    if marker is not None and marker.sealed_value.get("target_kek_sha256") != _kek_fingerprint(slm_vault._kek()):
+    if marker is not None and marker.sealed_value.get(TARGET_KEY) != _kek_fingerprint(slm_vault._kek()):
         raise slm_vault.SlmVaultRotationInProgress("a root-key rotation is in progress")
 
 
-async def _mark_rotation(session: AsyncSession, new_kek: bytes) -> None:
-    """Record (idempotently) that entries are being rewrapped to *new_kek*; the caller holds the exclusive lock.
+async def _mark_rotation(session: AsyncSession, new_kek: bytes, *, moving: bool) -> None:
+    """Check the marker against *new_kek* and, when *moving* an entry now, create it and record that one moved.
 
-    A rotation already marked to a different key is refused (``SlmVaultBadRotationKey``), before any entry moves.
+    The caller holds the exclusive lock. A rotation already marked to a different key is refused
+    (``SlmVaultBadRotationKey``), before any entry moves. Without *moving* (a retry that finds the entry already
+    under the key) no marker is created, so a finished rotation is not re-opened. ``MOVED`` is written in the
+    transaction of the first successful rewrap and outlives the moved rows, so abort stays refused (#23198).
 
     It is taken before any entry row lock, so a writer holding the shared lock cannot deadlock with the rewrap.
     """
-    payload = {"target_kek_sha256": _kek_fingerprint(new_kek)}
+    target = _kek_fingerprint(new_kek)
     marker = await slm_vault._find(session, slm_vault.ROTATION_MARKER, lock=True)
+    if marker is not None and marker.sealed_value.get(TARGET_KEY) != target:
+        raise slm_vault.SlmVaultBadRotationKey("a rotation to another key is already marked")
+    if not moving:
+        return
+    payload = {TARGET_KEY: target, MOVED_KEY: True}
     if marker is None:
         marker = slm_vault.SlmVaultSecret(
             secret_id=str(uuid.uuid4()),
             name=slm_vault.ROTATION_MARKER,
             secret_type=slm_vault.MARKER_TYPE,
-            sealed_value=payload,
             wrapped_dek={},
         )
         slm_vault._add(session, marker)
-    elif marker.sealed_value.get("target_kek_sha256") != payload["target_kek_sha256"]:
-        raise slm_vault.SlmVaultBadRotationKey("a rotation to another key is already marked")
+    marker.sealed_value = payload  # a new value: the JSON column does not track an in-place edit
     await session.flush()
 
 
@@ -91,7 +107,7 @@ async def _locked_marker(session: AsyncSession, new_kek: bytes) -> slm_vault.Slm
     """The marker under the exclusive lock, ``None`` when no rotation is marked; the key must be the one it names."""
     await _lock_rotation(session, exclusive=True)
     marker = await slm_vault._find(session, slm_vault.ROTATION_MARKER, lock=True)
-    if marker is not None and marker.sealed_value.get("target_kek_sha256") != _kek_fingerprint(new_kek):
+    if marker is not None and marker.sealed_value.get(TARGET_KEY) != _kek_fingerprint(new_kek):
         raise slm_vault.SlmVaultBadRotationKey("the key given is not the one this rotation moves to")
     return marker
 
@@ -108,9 +124,10 @@ async def abort_rotation(
 ) -> bool:
     """Lift the write block of a rotation abandoned before any entry moved; ``False`` when none is marked.
 
-    A rewrapped entry opens ONLY under the new KEK, so while any is sealed under it ``SlmVaultRotationNotAbortable``
-    lists them and the rotation must be finished (``finish_rotation``) instead. *new_root_key_b64* must be the key
-    the marker names. Audited (``rotation-abort``).
+    A rewrapped entry opens ONLY under the new KEK, so once any was rewrapped ``SlmVaultRotationNotAbortable``
+    (listing those still sealed under it) refuses, even when they were since deleted: a worker on the new key may
+    already have acted on the move, so the rotation must be finished (``finish_rotation``) instead.
+    *new_root_key_b64* must be the key the marker names. Audited (``rotation-abort``).
     """
     new_kek = _new_kek(new_root_key_b64)
     async with slm_vault._scoped(db) as session:
@@ -118,7 +135,7 @@ async def abort_rotation(
         if marker is None:
             return False
         moved = sorted(row.name for row in await slm_vault._list(session) if _already_under(row, new_kek))
-        if moved:
+        if moved or marker.sealed_value.get(MOVED_KEY):  # the flag outlives a moved row that was since deleted
             raise slm_vault.SlmVaultRotationNotAbortable(moved)
         await _drop_marker(session, marker, slm_vault.OP_ROTATION_ABORT, actor)
         return True
@@ -132,7 +149,7 @@ async def finish_rotation(
     The operator calls it once every worker runs with the new root key: until then a worker still on the old key
     stays refused. Refused (``SlmVaultBadRotationKey``) unless the key matches the marker, (``SlmVaultRotationKeyNot
     Loaded``) unless THIS process runs with it, and (``SlmVaultRotationNotFinishable``, listing them) while any entry
-    is not sealed under it.
+    is not readable under it (its DEK and its sealed value both open).
     """
     new_kek = _new_kek(new_root_key_b64)
     async with slm_vault._scoped(db) as session:
@@ -141,7 +158,7 @@ async def finish_rotation(
             return False
         if _kek_fingerprint(slm_vault._kek()) != _kek_fingerprint(new_kek):
             raise slm_vault.SlmVaultRotationKeyNotLoaded("the loaded root key is not the new one")
-        stale = sorted(row.name for row in await slm_vault._list(session) if not _already_under(row, new_kek))
+        stale = sorted(row.name for row in await slm_vault._list(session) if not _opens_under(row, new_kek))
         if stale:
             raise slm_vault.SlmVaultRotationNotFinishable(stale)
         await _drop_marker(session, marker, slm_vault.OP_ROTATION_FINISH, actor)
@@ -171,6 +188,20 @@ def _already_under(row: slm_vault.SlmVaultSecret, new_kek: bytes) -> bool:
     return True
 
 
+def _opens_under(row: slm_vault.SlmVaultSecret, new_kek: bytes) -> bool:
+    """Whether the row's value opens under *new_kek*, the check ``get_secret`` will make after the cutover."""
+    try:
+        open_secret(
+            SealedSecret.from_dict(row.sealed_value),
+            WrappedDek.from_dict(row.wrapped_dek),
+            new_kek,
+            secret_id=row.secret_id,
+        )
+    except slm_vault._MALFORMED_ENVELOPE:
+        return False
+    return True
+
+
 def _rewrap_row(row: slm_vault.SlmVaultSecret, new_kek: bytes) -> None:
     """Move *row*'s DEK from the current KEK to *new_kek*; the sealed value is untouched."""
     try:
@@ -187,8 +218,9 @@ async def rewrap_secret(
 ) -> bool:
     """Re-wrap *name*'s DEK to the KEK a new root key derives; ``False`` when the vault holds no such entry.
 
-    Idempotent: an entry already under the new key is left as is (nothing audited), so a retry succeeds. It opens
-    only once the process runs with the new root key: rewrap every entry, then switch (#22658 is the bulk pass).
+    Idempotent: an entry already under the new key is left as is (nothing audited, no marker created), so a retry
+    succeeds, also after ``finish_rotation``. It opens only once the process runs with the new root key: rewrap
+    every entry, then switch (#22658 is the bulk pass).
     The first rewrap marks the rotation (``ROTATION_MARKER``): ``set_secret``, ``delete_secret`` and
     ``promote_pending`` are refused (503 at the APIs) for a process on the old key until ``finish_rotation``
     removes the marker; ``abort_rotation`` lifts it only while no entry has been rewrapped (#23198). Audited
@@ -202,8 +234,9 @@ async def rewrap_secret(
         )  # a concurrent rotation re-keys the row: wait, then read it
         if row is None:
             return False
-        await _mark_rotation(session, new_kek)  # from here until the cutover, ordinary writes are refused
-        if not _already_under(row, new_kek):
+        moving = not _already_under(row, new_kek)
+        await _mark_rotation(session, new_kek, moving=moving)  # from the first move until the cutover, writes refused
+        if moving:
             _rewrap_row(row, new_kek)
             await session.flush()
             await slm_vault._audit(name, slm_vault.OP_REWRAP, actor)

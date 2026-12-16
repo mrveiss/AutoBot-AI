@@ -13,7 +13,9 @@ MATCHER: a dict literal with the key ``"num_ctx"`` bound to an int literal, or `
 literal (read from the syntax tree, so a comment or docstring is not a site). A value that is a name, attribute or
 call (``ModelConfig.CHAT_NUM_CTX``, ``request.metadata.get(...)``) is the helper's own path and is not a site.
 
-BOUNDARY: tracked non-test ``.py`` files. Exempt by design: ``autobot_shared/chat_model_context.py``, the helper
+BOUNDARY: tracked non-test ``.py`` files (a test module is one ``autobot_shared.testfile_names.is_test_filename`` names,
+or any file under a ``tests`` directory). A discovered file the scanner cannot
+parse fails the guard, so the scan is complete or red. Exempt by design: ``autobot_shared/chat_model_context.py``, the helper
 module. NOT seen: ``num_ctx=4096`` as a call keyword, ``payload["num_ctx"] = 4096`` assignments, and payloads built
 by string. ALLOWLIST (exact, with the reason): ``autobot-backend/knowledge/base.py`` sends ``num_ctx`` to an
 embedding/indexing client, not the chat model. A new site fails; an allowlisted one that left the tree fails too.
@@ -22,17 +24,24 @@ embedding/indexing client, not the chat model. A new site fails; an allowlisted 
 from __future__ import annotations
 
 import ast
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
+from tools.lint._parse_cache import parse
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _HELPER = "autobot_shared/chat_model_context.py"
 _ALLOWED = {"autobot-backend/knowledge/base.py": 1}  # embedding kwarg ``ollama_additional_kwargs``, not a chat call
-_TEST_MARKERS = ("_test.py", "/tests/", "conftest.py")
+_UNPARSEABLE = (SyntaxError, ValueError)  # ValueError covers UnicodeDecodeError and a source with a null byte
+
+
+def _is_test_source(path: str) -> bool:
+    """A test module by the repo's one name rule (``is_test_filename``, as ``pytest.ini`` collects) or under ``tests``."""
+    return is_test_filename(path, include_js=False) or "tests" in PurePosixPath(path).parts[:-1]
 
 
 def _is_literal(key: str, value: ast.expr) -> bool:
@@ -48,7 +57,7 @@ def _is_literal(key: str, value: ast.expr) -> bool:
 def literal_sites(source: str) -> int:
     """How many dict literals bind ``num_ctx`` / ``keep_alive`` to a literal value."""
     count = 0
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(parse(source)):
         if isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values):
                 if (
@@ -65,29 +74,39 @@ def _population(root: Path) -> list[str]:
         paths = tracked_paths(root, "*.py")
     except EmptyEnumeration:  # a tree with no files is an empty population: the declared floor rejects it
         return []
-    return [p for p in paths if p != _HELPER and not any(m in f"/{p}" for m in _TEST_MARKERS)]
+    return [p for p in paths if p != _HELPER and not _is_test_source(p)]
 
 
 REACH = declare(
     "no-literal-chat-num-ctx",
     discover=_population,
     what="non-test python source",
-    floor=500,
-    growth=5000,
+    floor=4576,  # the live population is 4726: pinned mid-window (``FloorWindow.window``), explicit until base has it
+    growth=300,
 )
 
 
-def _live() -> dict[str, int]:
-    root = repo_root()
+def _scan(root: Path, rels) -> tuple[dict[str, int], dict[str, str]]:
+    """``(sites by file, error type by file)`` over *rels*; a file that cannot be parsed is reported, not skipped."""
     found: dict[str, int] = {}
-    for rel in REACH.examined(root):
+    failed: dict[str, str] = {}
+    for rel in rels:
         try:
             n = literal_sites((root / rel).read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
+        except _UNPARSEABLE as exc:
+            failed[rel] = type(exc).__name__
             continue
         if n:
             found[rel] = n
-    return found
+    return found, failed
+
+
+def _live() -> tuple[dict[str, int], dict[str, str]]:
+    root = repo_root()
+    rels = REACH.examined(root)
+    found, failed = _scan(root, rels)
+    REACH.completed(len(rels) - len(failed), root)  # the floor bounds what was parsed, not what was listed
+    return found, failed
 
 
 @pytest.mark.parametrize(
@@ -115,7 +134,38 @@ def test_the_matcher_reads_literal_payload_values_only(source, expected):
 
 
 def test_no_chat_payload_hardcodes_num_ctx_or_keep_alive_outside_the_helper():
-    assert _live() == _ALLOWED, (
+    found, failed = _live()
+    assert failed == {}, f"discovered files the scan could not parse, so it did not cover the tree: {failed}"
+    assert found == _ALLOWED, (
         "a literal num_ctx/keep_alive in a request payload: use chat_context_options / chat_keep_alive_field "
         "from autobot_shared.chat_model_context (#23217), or, for a non-chat call, justify it in _ALLOWED"
     )
+
+
+def test_a_file_the_scanner_cannot_parse_is_reported_not_skipped(tmp_path):
+    (tmp_path / "ok.py").write_text('r = {"num_ctx": 4096}\n', encoding="utf-8")
+    (tmp_path / "broken.py").write_text("def (:\n", encoding="utf-8")
+    (tmp_path / "binary.py").write_bytes(b"x = '\xff'\n")
+
+    found, failed = _scan(tmp_path, ["ok.py", "broken.py", "binary.py"])
+
+    assert found == {"ok.py": 1}
+    assert failed == {"broken.py": "SyntaxError", "binary.py": "UnicodeDecodeError"}
+
+
+@pytest.mark.parametrize(
+    ("path", "is_test"),
+    [
+        ("autobot-backend/test_chat.py", True),
+        ("autobot-backend/chat_test.py", True),
+        ("autobot-backend/conftest.py", True),
+        ("autobot-backend/tests/helpers.py", True),
+        ("autobot-backend/api/chat.py", False),
+        ("autobot-backend/tests_support/chat.py", False),  # a name that merely contains ``tests``
+        ("autobot-backend/latest_test_helper.py", False),  # contains ``_test`` but is neither prefix nor suffix
+        ("autobot-backend/tests.py", True),
+        ("autobot-backend/foo_test.py/real.py", False),  # a directory named like a test file
+    ],
+)
+def test_a_test_source_is_recognised_by_name_not_by_substring(path, is_test):
+    assert _is_test_source(path) is is_test

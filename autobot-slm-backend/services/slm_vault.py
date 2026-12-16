@@ -156,7 +156,8 @@ class SlmVaultRotationNotAbortable(SlmVaultError):
     """Entries are already sealed under the new key, so lifting the block would strand them (``names`` lists them)."""
 
     def __init__(self, names: list[str]):
-        super().__init__(f"{len(names)} entries are already sealed under the new root key: {', '.join(names)}")
+        listed = f"{len(names)} entries are already sealed under the new root key: {', '.join(names)}"
+        super().__init__(listed if names else "an entry was already rewrapped to the new root key (since deleted)")
         self.names = names
 
 
@@ -344,6 +345,7 @@ async def _audit(name: str, operation: str, actor: str, **details: str) -> None:
 
 async def get_secret(db: AsyncSession | None, name: str) -> str | None:
     """The plaintext of *name*, or ``None`` when the vault holds none. Read on every use, never cached."""
+    _refuse_reserved(name)
     async with _scoped(db) as session:
         row = await _find(session, name)
         return None if row is None else _open(row)
@@ -356,14 +358,21 @@ async def has_secret(db: AsyncSession | None, name: str) -> bool:
 
 
 async def list_secrets(db: AsyncSession | None) -> list[SlmVaultSecret]:
-    """Every entry's metadata row (name, type, category, timestamps); sealed columns stay sealed."""
+    """Every entry's metadata row (name, type, category, timestamps); sealed columns stay sealed.
+
+    A staged value (:func:`pending_name`) is not an entry a caller addresses, so it is not listed.
+    """
     async with _scoped(db) as session:
-        return await _list(session)
+        return [row for row in await _list(session) if not row.name.endswith(PENDING_SUFFIX)]
 
 
 def _refuse_reserved(name: str) -> None:
-    """Refuse the vault's own marker name: it is state, not an entry, so no API reads, edits or writes it."""
-    if name == ROTATION_MARKER:
+    """Refuse the vault's own names: the marker and a staged value are state, not entries a caller may address.
+
+    A staged value lives under ``<name>:pending``; a caller-chosen name with that suffix could collide with it and be
+    overwritten by a stage or deleted by a promotion, so the suffix is reserved for the stage/promote path (#23201).
+    """
+    if name == ROTATION_MARKER or name.endswith(PENDING_SUFFIX):
         raise SlmVaultReservedName("this name is reserved by the vault")
 
 
@@ -400,6 +409,21 @@ async def set_secret(
     an entry found there raises ``SlmVaultEntryExists`` (a write that landed after the caller's own check).
     """
     _refuse_reserved(name)
+    return await _write_secret(db, name, value, secret_type, actor, category, description, operation, create_only)
+
+
+async def _write_secret(
+    db: AsyncSession | None,
+    name: str,
+    value: str,
+    secret_type: str,
+    actor: str,
+    category: str | None = None,
+    description: str | None = None,
+    operation: str | None = None,
+    create_only: bool = False,
+) -> str:
+    """The write behind :func:`set_secret` and :func:`set_pending`, past the reserved-name check."""
     async with _scoped(db) as session:
         await _rotation().refuse_during_rotation(session)
         row, verb = await _row_for_write(session, name, secret_type, create_only)
@@ -414,6 +438,11 @@ async def set_secret(
 async def delete_secret(db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR) -> bool:
     """Remove *name*; ``False`` when it was not there (nothing is audited then)."""
     _refuse_reserved(name)
+    return await _delete_row(db, name, actor)
+
+
+async def _delete_row(db: AsyncSession | None, name: str, actor: str) -> bool:
+    """The delete behind :func:`delete_secret` and :func:`delete_pending`, past the reserved-name check."""
     async with _scoped(db) as session:
         await _rotation().refuse_during_rotation(session)
         row = await _find(session, name)
@@ -437,7 +466,19 @@ async def set_pending(
 
     A retry replaces the earlier pending value. :func:`promote_pending` makes it current. Audited (``pending``).
     """
-    return await set_secret(db, pending_name(name), value, secret_type=secret_type, actor=actor, operation=OP_PENDING)
+    _refuse_reserved(name)
+    return await _write_secret(db, pending_name(name), value, secret_type, actor, operation=OP_PENDING)
+
+
+async def delete_pending(db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR) -> bool:
+    """Drop *name*'s staged value (a two-phase write's transient copy), audited, when *name* itself is being deleted."""
+    _refuse_reserved(name)
+    return await _delete_row(db, pending_name(name), actor)
+
+
+async def ensure_writable(session: AsyncSession) -> None:
+    """Raise ``SlmVaultRotationInProgress`` if writes are refused, for a caller that must know BEFORE a side effect."""
+    await _rotation().refuse_during_rotation(session)
 
 
 #: Keys :func:`staged_token`; random per process, so a token cannot be checked offline and means nothing elsewhere.
@@ -465,10 +506,9 @@ async def promote_pending(
     """Make *name*'s pending value current and drop the pending entry, in one commit; returns the active ``secret_id``.
 
     ``None`` when nothing is pending (an earlier promotion already landed), so a retry is idempotent, but with
-    *staged* only if the active value is that one. The
-    previous value is replaced only here, never when the pending one is written. Audited (``promote``). With
-    *staged* (the :func:`staged_token` of the caller's own value) a pending value that differs raises
-    ``SlmVaultStagedSuperseded``: another request's value is never activated on this one's behalf.
+    *staged* only if the active value is that one. The previous value is replaced only here, never when the pending
+    one is written. Audited (``promote``). With *staged* (the :func:`staged_token` of the caller's own value) a
+    pending value that differs raises ``SlmVaultStagedSuperseded``: another request's value is never activated here.
     """
     async with _scoped(db) as session:
         await _rotation().refuse_during_rotation(session)
