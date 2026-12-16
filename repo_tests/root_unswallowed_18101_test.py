@@ -44,7 +44,17 @@ from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 #: The trees the two root-from-depth guards cover (`root_constant_single_source_18101_test._ROOTS`).
-_ROOTS = ("autobot-backend", "autobot-slm-backend", "autobot_shared", "pipeline-scripts", "scripts", "tools")
+_ROOTS = (
+    ".github",
+    "autobot-backend",
+    "autobot-infrastructure",
+    "autobot-slm-backend",
+    "autobot_shared",
+    "debug",
+    "pipeline-scripts",
+    "scripts",
+    "tools",
+)
 
 #: The resolvers that raise `ProjectRootUndeterminable` when no root can be placed.
 RAISERS = frozenset(
@@ -241,7 +251,7 @@ REACH = declare(
     discover=_population,
     what="non-test tracked python",
     roots=_ROOTS,
-    floor=4044,  # pinned: a guard new in its PR cannot be measured at the base (#19676); 4344 live, window 3744..4344, mid-window
+    floor=4240,
     growth=600,
 )
 
