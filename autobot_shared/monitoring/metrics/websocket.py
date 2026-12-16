@@ -36,6 +36,9 @@ DROP_REASON_QUEUE_FULL = "queue_full"
 DROP_REASON_NOTIFICATION_REDIS_UNAVAILABLE = "notification_redis_unavailable"
 DROP_REASON_CLIENT_NOT_CONNECTED = "client_not_connected"
 DROP_REASON_NOTIFICATION_PUBLISH_FAILED = "notification_publish_failed"
+# #23255: a client whose bounded send queue overflowed, or whose send timed out.
+DROP_REASON_CLIENT_QUEUE_FULL = "client_queue_full"
+DROP_REASON_CLIENT_SEND_TIMEOUT = "client_send_timeout"
 
 
 class WebSocketMetricsRecorder(BaseMetricsRecorder):

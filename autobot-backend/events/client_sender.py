@@ -1,0 +1,118 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""
+Per-client bounded send queue with its own writer task (#23255).
+
+``LiveEventManager`` and ``EventManager`` used to ``await`` each client's send
+inline, one client after another, with no timeout. One client that stopped
+reading therefore stalled every later recipient of the publish and the caller
+awaiting it.
+
+A :class:`ClientSender` owns one client's delivery: ``enqueue`` is a
+non-blocking ``put_nowait``; a writer task drains the queue in FIFO order (so
+per-client message order is kept) and bounds each send with a timeout. A client
+whose queue overflows, whose send times out, or whose send raises is dropped:
+the drop is counted through ``record_message_dropped`` and the owner's
+``on_drop`` removes the client.
+
+Both bounds are env-backed. The writer task is started on first ``enqueue`` and
+is cancelled and awaited by :meth:`aclose` (or cancelled by :meth:`cancel` from
+synchronous code), so it cannot outlive its client.
+"""
+
+import asyncio
+from typing import Any, Awaitable, Callable, Optional
+
+from autobot_shared.env_utils import env_float_clamped, env_int_clamped
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import (
+    DROP_REASON_CLIENT_QUEUE_FULL,
+    DROP_REASON_CLIENT_SEND_TIMEOUT,
+    record_message_dropped,
+)
+
+logger = get_logger(__name__)
+
+#: Messages queued per client before the client is treated as stalled and dropped.
+CLIENT_QUEUE_MAX = env_int_clamped("AUTOBOT_WS_CLIENT_QUEUE_MAX", 256, 1, 100_000)
+#: Seconds one send may take before the client is treated as stalled and dropped.
+CLIENT_SEND_TIMEOUT_S = env_float_clamped("AUTOBOT_WS_CLIENT_SEND_TIMEOUT_S", 5.0, 0.1, 300.0, positive_finite=True)
+
+SendFn = Callable[[Any], Awaitable[None]]
+DropFn = Callable[["ClientSender", str], Awaitable[None]]
+
+
+class ClientSender:
+    """One client's bounded FIFO send queue and writer task."""
+
+    def __init__(self, send: SendFn, *, namespace: str, failure_reason: str, on_drop: DropFn) -> None:
+        self._send = send
+        self._namespace = namespace
+        self._failure_reason = failure_reason
+        self._on_drop = on_drop
+        self._queue: asyncio.Queue = asyncio.Queue(maxsize=CLIENT_QUEUE_MAX)
+        self._task: Optional[asyncio.Task] = None
+        self._closed = False
+
+    @property
+    def closed(self) -> bool:
+        """True once the sender is closed or its client has been dropped."""
+        return self._closed
+
+    def enqueue(self, message: Any) -> bool:
+        """Queue *message* without awaiting the network; False means the client was dropped.
+
+        A full queue means the client is not reading: the drop is counted here
+        and the caller removes the client (it must not await a network close).
+        """
+        if self._closed:
+            return False
+        if self._task is None:
+            self._task = asyncio.create_task(self._run(), name="client-sender")
+        try:
+            self._queue.put_nowait(message)
+        except asyncio.QueueFull:
+            self._closed = True
+            record_message_dropped(self._namespace, DROP_REASON_CLIENT_QUEUE_FULL)
+            self.cancel()
+            return False
+        return True
+
+    async def _run(self) -> None:
+        """Drain the queue in order; a stalled or failing send drops the client."""
+        try:
+            while True:
+                message = await self._queue.get()
+                await asyncio.wait_for(self._send(message), CLIENT_SEND_TIMEOUT_S)
+                self._queue.task_done()
+        except asyncio.TimeoutError:
+            await self._fail(DROP_REASON_CLIENT_SEND_TIMEOUT)
+        except Exception as exc:
+            logger.debug("Client send failed: %s", exc)
+            await self._fail(self._failure_reason)
+
+    async def _fail(self, reason: str) -> None:
+        """Count the drop and hand the client to the owner for removal."""
+        self._closed = True
+        record_message_dropped(self._namespace, reason)
+        await self._on_drop(self, reason)
+
+    async def drain(self) -> None:
+        """Wait until every queued message has been handed to the socket, bounded by the send timeout."""
+        if self._task is not None and not self._closed:
+            await asyncio.wait_for(self._queue.join(), CLIENT_SEND_TIMEOUT_S)
+
+    def cancel(self) -> None:
+        """Stop the writer from synchronous code (never from inside the writer itself)."""
+        self._closed = True
+        if self._task is not None and self._task is not asyncio.current_task():
+            self._task.cancel()
+
+    async def aclose(self) -> None:
+        """Cancel the writer and wait for it to finish."""
+        self.cancel()
+        task = self._task
+        if task is not None and task is not asyncio.current_task():
+            await asyncio.gather(task, return_exceptions=True)

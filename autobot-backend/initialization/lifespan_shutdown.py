@@ -195,6 +195,19 @@ async def stop_gateway(app: FastAPI, report: "_ShutdownReport") -> None:
         report.failed("Gateway shutdown", gateway_error)
 
 
+async def stop_event_client_senders(report: "_ShutdownReport") -> None:
+    """Cancel and await every per-client event writer task (#23255)."""
+    from event_manager import get_event_manager
+    from live_event_manager import get_live_event_manager
+
+    try:
+        await get_live_event_manager().shutdown()
+        await get_event_manager().shutdown()
+        logger.info("✅ Event client senders stopped")
+    except Exception as sender_error:
+        report.failed("Event client sender shutdown", sender_error)
+
+
 async def drain_llc_monitors_and_mesh_scheduler(app: FastAPI, report: "_ShutdownReport") -> None:
     """Drain the LLC liveness, budget and checkpointer loops; stop MeshBrainScheduler."""
     # GH#9028: Stop LLC liveness monitor
