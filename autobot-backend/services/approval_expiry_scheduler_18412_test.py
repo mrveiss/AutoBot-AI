@@ -107,13 +107,17 @@ async def test_background_workers_starts_it(monkeypatch):
     ):
         monkeypatch.setattr(bw, name, lambda app: asyncio.sleep(0))
     monkeypatch.setattr(bw, "wire_llm_service", lambda app: None)
+    backfilled = []
+    monkeypatch.setattr("initialization.code_graph_backfill.start_code_graph_backfill", backfilled.append)
 
     async def start(app):
         started.append(app)
 
     monkeypatch.setattr(mod, "start_approval_expiry_scheduler", start)
-    await bw.start_background_workers("app")
-    assert started == ["app"]
+    app = SimpleNamespace(state=SimpleNamespace())
+    await bw.start_background_workers(app)
+    assert started == [app]
+    assert backfilled == [app]  # #21010: the code-graph backfill is wired into startup
 
 
 def test_the_interval_is_an_env_backed_registered_constant():

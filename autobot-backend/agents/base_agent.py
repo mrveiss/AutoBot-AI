@@ -52,7 +52,7 @@ from agents.declared_scope_check import malformed_scope_response
 # `BaseAgent`. Re-exported here so the existing import sites keep working.
 from agents.request_user import request_user_id
 from agents.scope_enforcement import hold_scopes, refused_response
-from protocols.message_origin import acting_for, origin_of
+from protocols.message_origin import ChainCycleError, acting_for, origin_of
 
 
 class BaseAgent(ABC):
@@ -475,7 +475,7 @@ class BaseAgent(ABC):
             )
 
     async def send_message_to_agent(self, recipient_id: str, message_data: Any, timeout: float = 30.0) -> Any | None:
-        """Send a message to another agent"""
+        """Send a message to another agent; raises ChainCycleError for a self or in-chain recipient (#23254)."""
         if not self.communication_protocol:
             logger.error("Communication not initialized for agent %s", self.agent_id)
             return None
@@ -484,6 +484,8 @@ class BaseAgent(ABC):
             from protocols.agent_communication import send_agent_request
 
             return await send_agent_request(self.agent_id, recipient_id, message_data, timeout)
+        except ChainCycleError:
+            raise  # #23254: a refused cycle is reported to the caller, not logged and lost
         except Exception as e:
             logger.error("Error sending message to %s: %s", recipient_id, e)
             return None

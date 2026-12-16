@@ -697,8 +697,8 @@ register_env_var(
         type=int,
         default=86400,
         description=(
-            "How long a remotely delivered approval stays correlatable with its reply. "
-            "After this the reply can no longer be tied to a request and resolves nothing."
+            "How long a remotely delivered approval stays correlatable with its reply, capped by "
+            "AUTOBOT_APPROVAL_POLL_MAX_WAIT_SECONDS; after that the reply resolves nothing."
         ),
         component="approvals",
     )

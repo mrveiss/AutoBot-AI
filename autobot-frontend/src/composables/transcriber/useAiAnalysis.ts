@@ -6,6 +6,7 @@ import { ref, toValue, type MaybeRefOrGetter } from 'vue'
 import { getBackendUrl } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
+import { readSseLines, sseData } from '@/utils/sseReader'
 
 const logger = createLogger('useAiAnalysis')
 
@@ -49,41 +50,28 @@ export function useAiAnalysis(recordingId: MaybeRefOrGetter<number>) {
       })
 
       const reader = resp.body?.getReader()
-      const decoder = new TextDecoder()
 
       if (!reader) {
         throw new Error('No response body reader available')
       }
 
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-
-        const text = decoder.decode(value)
-        for (const line of text.split('\n')) {
-          if (!line.startsWith('data:')) continue
-
-          const data = line.slice(5).trim()
-          if (data === '[DONE]') {
-            streaming.value = false
-            return
+      await readSseLines(reader, (line) => {
+        const data = sseData(line)?.trim()
+        if (data === undefined) return
+        if (data === '[DONE]') return false
+        try {
+          const parsed = JSON.parse(data)
+          if (parsed.content) {
+            content.value += parsed.content
           }
-
-          try {
-            const parsed = JSON.parse(data)
-            if (parsed.content) {
-              content.value += parsed.content
-            }
-            if (parsed.error) {
-              content.value = `Error: ${parsed.error}`
-              streaming.value = false
-              return
-            }
-          } catch {
-            // Ignore malformed JSON in SSE stream
+          if (parsed.error) {
+            content.value = `Error: ${parsed.error}`
+            return false
           }
+        } catch {
+          // Ignore malformed JSON in SSE stream
         }
-      }
+      })
     } catch (err) {
       logger.error('AI ask failed', err)
       content.value = 'Analysis failed. Please try again.'

@@ -120,6 +120,10 @@ class ScopesHeld:
 
     claims: tuple[WorkClaim, ...]
     conflict: ClaimConflict | None = None
+    #: The scopes this hold newly took, in acquisition order. A scope the same holder
+    #: already held (a nested hold) is renewed, not taken, and stays the outer hold's
+    #: to release (#23253).
+    fresh: tuple[str, ...] = ()
 
     @property
     def granted(self) -> bool:
@@ -201,31 +205,43 @@ async def _release_all(scopes: Sequence[str], *, agent_id: str, task_id: str) ->
             logger.warning("releasing scope %s failed; its TTL will expire it: %s", scope, exc)
 
 
+def _fresh(taken: Sequence[WorkClaim]) -> list[str]:
+    """The scopes in *taken* this call newly acquired; a renewed one belongs to an outer hold."""
+    return [c.scope for c in taken if c.renewals == 0]
+
+
 async def _acquire_all(scopes: Sequence[str], *, agent_id: str, task_id: str, intent: str) -> ScopesHeld:
     """Take every scope or none, reporting the first refusal with its holder.
 
     A raise part-way through releases the scopes already taken before it
     propagates, so a malformed later declaration strands nothing (#16213).
+
+    Scopes are taken in one canonical sorted order, whatever order the caller
+    declared them in, so two agents with overlapping sets in opposite order
+    contend on the same first scope instead of each holding the other's missing
+    one and retrying against each other (#23253). Releases run in reverse and
+    cover only the scopes this call newly took, so a rollback inside a nested
+    hold never frees a scope the outer hold still uses.
     """
     from autobot_shared.coordination.work_claims import try_acquire
 
     taken: list[WorkClaim] = []
     try:
-        for scope in scopes:
+        for scope in sorted(scopes):
             outcome = await try_acquire(
                 scope, agent_id=agent_id, task_id=task_id, mode=ClaimMode.EXCLUSIVE, intent=intent
             )
             if isinstance(outcome, ClaimConflict):
-                await _release_all([c.scope for c in taken], agent_id=agent_id, task_id=task_id)
+                await _release_all(_fresh(taken)[::-1], agent_id=agent_id, task_id=task_id)
                 return ScopesHeld(claims=(), conflict=outcome)
             taken.append(outcome)
     except BaseException:
         # A raise mid-loop -- a malformed later scope (ScopeError from Scope.parse)
         # or a store error -- must not strand the scopes already taken until their
         # TTL: "every scope or none" holds on the raising path too (#16213 review).
-        await _release_all([c.scope for c in taken], agent_id=agent_id, task_id=task_id)
+        await _release_all(_fresh(taken)[::-1], agent_id=agent_id, task_id=task_id)
         raise
-    return ScopesHeld(claims=tuple(taken))
+    return ScopesHeld(claims=tuple(taken), fresh=tuple(_fresh(taken)))
 
 
 def scope_segment(text: str) -> str:
@@ -291,8 +307,13 @@ async def _acquire_or_degrade(scopes: Sequence[str], *, agent_id: str, task_id: 
 
 
 @contextlib.asynccontextmanager
-async def _renewing(scopes: Sequence[str], *, agent_id: str, task_id: str, stop) -> AsyncIterator[None]:
-    """Bind a held run for the body, renew its scopes throughout, and release them on any exit.
+async def _renewing(
+    scopes: Sequence[str], *, release: Sequence[str], agent_id: str, task_id: str, stop
+) -> AsyncIterator[None]:
+    """Bind a held run for the body, renew its scopes throughout, and release *release* on any exit.
+
+    *release* is the subset this hold newly took; a scope an outer hold of the same
+    holder already had is renewed here but left for that outer hold to release (#23253).
 
     The run is marked ended before its scopes are released, so a task spawned
     inside it that outlives the body is refused by :func:`require_held` rather
@@ -308,7 +329,7 @@ async def _renewing(scopes: Sequence[str], *, agent_id: str, task_id: str, stop)
             renewer.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await renewer
-            await _release_all(scopes, agent_id=agent_id, task_id=task_id)
+            await _release_all(list(reversed(release)), agent_id=agent_id, task_id=task_id)
 
 
 @contextlib.asynccontextmanager
@@ -335,7 +356,7 @@ async def hold_scopes(
     elif not held.granted:
         yield held
     else:
-        async with _renewing(scopes, agent_id=agent_id, task_id=task_id, stop=stop):
+        async with _renewing(scopes, release=held.fresh, agent_id=agent_id, task_id=task_id, stop=stop):
             yield held
 
 

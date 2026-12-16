@@ -479,7 +479,7 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
   const _handleIndexResponseStatus = (
     data: Record<string, unknown>,
   ): boolean => {
-    if (data.status === 'syncing') {
+    if (data.status === 'syncing' || data.status === 'contended') {
       deps.progressStatus.value = deps.t('analytics.codebase.status.syncingRepo')
       deps.notify(deps.t('analytics.codebase.notify.syncStarted'), 'info')
       startJobPolling()
