@@ -525,7 +525,7 @@ async def test_a_fenced_holders_whole_process_group_is_signalled_before_its_shel
 
 
 @pytest.mark.asyncio
-async def test_a_shell_already_gone_is_just_closed_with_no_signal_sent():
+async def test_a_shell_already_gone_is_just_closed():
     manager = MagicMock()
     manager.get_session.return_value = None
     workspace_fence.bind_shell("h", "gone", manager)
