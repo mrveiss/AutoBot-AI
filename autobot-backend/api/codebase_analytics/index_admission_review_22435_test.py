@@ -177,6 +177,29 @@ async def test_a_cancelled_pass_still_ends_the_chain(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_second_start_while_a_chain_is_pending_runs_no_second_chain():
+    runs, gate = [], asyncio.Event()
+
+    async def attempt():
+        runs.append(1)
+        await gate.wait()  # the first chain stays pending
+        return False
+
+    chain = shared.RetryChain("t")
+    chain.start(attempt, 0, 0)
+    first = chain._task
+    await asyncio.sleep(0)
+    chain.start(attempt, 0, 0)
+    await asyncio.sleep(0)
+    assert chain._task is first and len(runs) == 1  # one chain, however many passes stall
+    gate.set()
+    await first
+    chain.start(attempt, 0, 0)  # contrast: once it has ended, a new chain may start
+    assert chain._task is not first
+    await chain._task
+
+
+@pytest.mark.asyncio
 async def test_a_chain_task_of_a_closed_loop_does_not_block_a_new_chain_and_a_live_one_does():
     chain = shared.RetryChain("t")
     assert not chain.pending()  # no chain yet
