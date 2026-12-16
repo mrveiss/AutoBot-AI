@@ -343,7 +343,7 @@ class AgentCommunicationProtocol:
         original_request: StandardMessage,
         channel_id: str | None = None,
     ) -> bool:
-        """Send a response to a request; an error answer keeps its ERROR type so the requester can tell (#23261)."""
+        """Send a reply to a request; an ERROR reply keeps its type (#23261)."""
         if response.header.message_type != MessageType.ERROR:
             response.header.message_type = MessageType.RESPONSE
         response.header.correlation_id = original_request.header.correlation_id
