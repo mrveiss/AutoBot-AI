@@ -5,9 +5,10 @@
 """Hand-rolled git spawns still outside `run_git` / `start_git`, per file (#16218).
 
 Frozen from `_hand_rolled_git_detect.count_git_spawns` over tracked non-test `.py` files on 2026-12-14
-(33 files, 48 spawns; `autobot_shared/git_probe.py` is the canonical home and is not counted). The table
-may only SHRINK: `hand_rolled_git_call_16218_test.py` fails on a file over its count, on a file not listed,
-and on an entry that no longer matches (migrate the call, then delete or lower the line).
+(33 files, 47 spawns after the 2026-12-17 re-measure; `autobot_shared/git_probe.py` is the canonical home
+and is not counted). The table may only SHRINK: `hand_rolled_git_call_16218_test.py` fails on a file over
+its count, on a file not listed, and on an entry that no longer matches (migrate the call, then delete or
+lower the line).
 Boundary: production Python only -- test files are the `check_git_write_env_scrubbed` gate's job (#15246).
 """
 
