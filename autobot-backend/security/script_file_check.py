@@ -135,6 +135,14 @@ def _is_option(tok: str, fam: _Family) -> bool:
     return tok.startswith("-") or (fam is _SHELL and tok.startswith("+") and len(tok) > 1)
 
 
+def _word_redirection(words: List[str], i: int, literal: FrozenSet[str]) -> tuple[str, int]:
+    """``(operator, tokens consumed)`` of the redirection at ``words[i]``; a quoted (``literal``) word is none."""
+    if words[i] in literal:
+        return "", 0
+    op, _fd, consumed = redirection(words[i], words[i + 1] if i + 1 < len(words) else None)
+    return op, consumed
+
+
 def _runs_operand_file(words: List[str], fam: _Family, literal: FrozenSet[str] = frozenset()) -> bool:
     """True when the words after the interpreter name a script file (or ``< file``) before any inline code.
 
@@ -142,8 +150,7 @@ def _runs_operand_file(words: List[str], fam: _Family, literal: FrozenSet[str] =
     i, stdin_mode, first = 1, False, True
     while i < len(words):
         tok = words[i]
-        nxt = words[i + 1] if i + 1 < len(words) else None
-        op, _fd, consumed = ("", "", 0) if tok in literal else redirection(tok, nxt)
+        op, consumed = _word_redirection(words, i, literal)
         if op == "<":
             return True
         if consumed:
