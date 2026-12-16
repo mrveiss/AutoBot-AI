@@ -87,7 +87,9 @@ def _kill_shell(manager: Any, pty_session_id: str, bound: Any = None) -> None:
     ``close_session`` alone only terminates the leader, and a child in the group would keep writing.
     """
     pty = manager.get_session(pty_session_id)
-    if bound is not None and pty is not bound:  # the id now names another holder's shell: this one is already gone
+    if bound is not None and pty is not bound:  # the id names another holder's shell, or none: ours is not to close
+        if pty is None and bound.process is not None and bound.is_alive():  # ours, still running, no longer listed
+            bound.send_signal(signal.SIGKILL)
         return
     if pty is not None and pty.is_alive():  # a dead shell's pid may be reused: never signal it
         if not pty.send_signal(signal.SIGKILL):

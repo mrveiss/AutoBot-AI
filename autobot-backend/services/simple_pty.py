@@ -495,7 +495,6 @@ class SimplePTY:
     def cleanup(self) -> None:
         """Clean up PTY"""
         self.running = False
-
         # Signal writer thread to stop
         try:
             self.input_queue.put(None)
@@ -516,6 +515,8 @@ class SimplePTY:
 
         # Terminate process
         if self.process:
+            if self.process.poll() is None:  # the leader's children die with it: a reaped pid may be reused
+                self.send_signal(signal.SIGKILL)
             try:
                 self.process.terminate()
                 # Wait briefly for graceful shutdown; avoids blocking sleep on event loop
