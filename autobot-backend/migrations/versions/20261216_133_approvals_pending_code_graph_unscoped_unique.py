@@ -8,8 +8,9 @@ The propose route reads for an open proposal and then creates one, so two reques
 partial unique index on the proposal's ``collection`` is the only thing that makes the second insert fail;
 the proposer reads that failure as "already proposed".
 
-Chain: this revision descends from ``20261213_131`` (LLC workspace lease holders, main's head). A single head
-is required, so this one is re-parented whenever the revisions before it change.
+Chain: this revision descends from ``20261215_132`` (LLC workspace lease generation, #23230), which descends from
+``20261213_131``. A single head is required, so this one is re-parented whenever the revisions before it change; it
+was ``20261124_127`` until #23230 took the next slot after ``_131`` (renumbered so ids stay monotonic).
 
 ``NO DATA REWRITE``: this adds one partial index only. No row or column is touched, and it constrains
 nothing except pending rows of its own action (none exist before the feature). If a dev install already
@@ -25,8 +26,8 @@ from alembic import op
 
 from migrations.guards import has_index, has_table
 
-revision: str = "20261124_127"
-down_revision: Union[str, None] = "20261213_131"
+revision: str = "20261216_133"
+down_revision: Union[str, None] = "20261215_132"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
