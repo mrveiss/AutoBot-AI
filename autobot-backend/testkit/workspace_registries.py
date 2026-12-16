@@ -47,24 +47,34 @@ def _beats() -> list:
     return [*module._heartbeats.values(), *module._retries.values(), *module._unscoped_retries.values()]
 
 
-@pytest.fixture(autouse=True)
-def empty_workspace_registries():
-    """Every registry empty at setup and at teardown (sync: a sync test gets no event loop from it)."""
-    _clear(_SESSION_WORKSPACE, _SESSION_REGISTRIES)
-    _clear(_WORKSPACE_FENCE, _FENCE_REGISTRIES)
-    yield
+def clear_registries() -> None:
+    """Empty every registry of the modules that are loaded."""
     _clear(_SESSION_WORKSPACE, _SESSION_REGISTRIES)
     _clear(_WORKSPACE_FENCE, _FENCE_REGISTRIES)
 
 
-@pytest_asyncio.fixture(autouse=True)
-async def stop_workspace_beats(empty_workspace_registries):
-    """Cancel and await the beats a test left (a beat is a task on that test's loop), before the registries clear."""
-    yield
+async def stop_beats() -> None:
+    """Cancel and await the beats a test left: a beat is a task on that test's loop, pending when the loop closes."""
     beats = _beats()  # nothing to await unless the module is loaded and has beats
     for beat in beats:
         beat.cancel()
     try:
         await asyncio.gather(*beats, return_exceptions=True)
-    except RuntimeError as e:  # a beat of another test's loop cannot be awaited on this one
+    except (RuntimeError, ValueError) as e:  # a beat of another test's loop cannot be awaited on this one
         logger.warning("Could not await a workspace beat of another event loop: %s", e)
+
+
+@pytest.fixture(autouse=True)
+def empty_workspace_registries():
+    """Every registry empty at setup and at teardown. Sync, and in the root conftest: it costs no loop anywhere."""
+    clear_registries()
+    yield
+    clear_registries()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def stop_workspace_beats(empty_workspace_registries):
+    """Await the beats a test left, before the registries clear. Imported only by the conftests of the directories
+    whose tests start beats (``services/agent_terminal``, ``agents/overseer``), so no other test gets a loop for it."""
+    yield
+    await stop_beats()

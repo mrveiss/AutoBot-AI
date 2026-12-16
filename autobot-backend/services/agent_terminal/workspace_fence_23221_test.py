@@ -20,7 +20,7 @@ from api.terminal_handlers import TerminalManager, TerminalWebSocket
 from api.terminal_workspace import message_submits_line, text_submits_line
 from autobot_shared.eventually import eventually
 from llc.services.workspace_lease import WorkspaceFenced, WorkspaceHolderReleased
-from services import simple_pty
+from services import pty_process_group, simple_pty
 from services.agent_terminal import session_workspace, workspace_fence
 from services.agent_terminal.command_executor import CommandExecutor
 from services.agent_terminal.models import REFUSAL_KEY, AgentTerminalSession
@@ -476,6 +476,7 @@ def test_the_shell_is_spawned_as_its_own_session_leader(monkeypatch):
 def test_send_signal_signals_the_childs_own_process_group(monkeypatch):
     shell, popen = _spawned(monkeypatch)
     popen.return_value.pid = 4242
+    popen.return_value.poll.return_value = None
     killpg = MagicMock()
     monkeypatch.setattr(simple_pty.os, "getpgid", lambda pid: pid)
     monkeypatch.setattr(simple_pty.os, "getpgrp", lambda: 1)
@@ -488,11 +489,12 @@ def test_send_signal_signals_the_childs_own_process_group(monkeypatch):
 def test_send_signal_refuses_the_backends_own_process_group(monkeypatch):
     shell, popen = _spawned(monkeypatch)
     popen.return_value.pid = 4242
+    popen.return_value.poll.return_value = None
     killpg, logged = MagicMock(), MagicMock()
     monkeypatch.setattr(simple_pty.os, "getpgid", lambda pid: 77)
     monkeypatch.setattr(simple_pty.os, "getpgrp", lambda: 77)
     monkeypatch.setattr(simple_pty.os, "killpg", killpg)
-    monkeypatch.setattr(simple_pty, "logger", logged)
+    monkeypatch.setattr(pty_process_group, "logger", logged)
 
     assert shell.send_signal(signal.SIGKILL) is False
     killpg.assert_not_called()

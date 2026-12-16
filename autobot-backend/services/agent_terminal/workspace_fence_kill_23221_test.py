@@ -4,14 +4,23 @@
 # Author: mrveiss
 """A fence kills the shell's whole process group, and only the shell instance its holder started (#23221)."""
 
+import asyncio
+import gc
+import logging
+import os
 import signal
+import subprocess
 from unittest.mock import MagicMock
 
 import pytest
 
+from autobot_shared.eventually import eventually
+from autobot_shared.ssot_constants import TimingConstants
 from services import pty_process_group, simple_pty
-from services.agent_terminal import workspace_fence
+from services.agent_terminal import session_workspace, workspace_fence
 from services.agent_terminal.workspace_fence import stop_holder_commands
+from testkit import workspace_registries
+from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats
 
 
 def _running_shell(monkeypatch, order):
@@ -157,3 +166,62 @@ async def test_a_failed_signal_to_an_unlisted_shell_warns_and_it_is_still_cleane
         ("conv-1",)
     ]
     bound.cleanup.assert_called_once_with()
+
+
+def test_a_group_that_is_the_backends_own_is_never_returned(monkeypatch):
+    process = MagicMock(pid=4242)
+    process.poll.return_value = None
+    logged = MagicMock()
+    monkeypatch.setattr(pty_process_group, "logger", logged)
+    monkeypatch.setattr(pty_process_group.os, "getpgid", lambda pid: 77)
+    monkeypatch.setattr(pty_process_group.os, "getpgrp", lambda: 77)
+
+    assert pty_process_group.group_of(process) is None
+    logged.error.assert_called_once()
+
+
+def _alive(pid: int) -> bool:
+    """Whether *pid* still runs (a zombie awaiting its parent's wait has ended)."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as stat:
+            return stat.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+@pytest.mark.asyncio
+async def test_cleanup_kills_a_child_of_its_own_group_that_the_leader_left_running():
+    """A real ``setsid`` leader that started a background ``sleep``: ``terminate`` kills only the leader."""
+    leader = subprocess.Popen(  # noqa: S603 -- a fixed argv, no input
+        ["sh", "-c", "sleep 30 & echo $!; wait"], stdout=subprocess.PIPE, text=True, start_new_session=True
+    )
+    child = int(leader.stdout.readline())
+    shell = simple_pty.SimplePTY("s")
+    shell.process = leader
+    try:
+        assert _alive(child)
+
+        shell.cleanup()
+
+        await eventually(lambda: not _alive(child), deadline=TimingConstants.MICRO_DELAY * 50)
+    finally:
+        leader.stdout.close()
+        if _alive(child):
+            os.kill(child, signal.SIGKILL)
+
+
+@pytest.mark.asyncio
+async def test_a_beat_left_by_a_test_is_awaited_and_forgotten_not_destroyed_pending(leasing, caplog):
+    await session_workspace.conversation_workspace(Chats(COMPANY), "conv-1", ALICE, "agent:s-1")
+    beat = next(iter(session_workspace._heartbeats.values()))
+    assert not beat.done()
+
+    await workspace_registries.stop_beats()
+    workspace_registries.clear_registries()
+    del beat
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        gc.collect()
+        await asyncio.sleep(0)
+
+    assert not session_workspace._heartbeats
+    assert "Task was destroyed" not in caplog.text

@@ -474,20 +474,8 @@ class SimplePTY:
             return False
 
     def send_signal(self, sig: int) -> bool:
-        """Send signal to PTY process"""
-        if not self.process or not self.process.pid:
-            return False
-
-        try:
-            pgid = os.getpgid(self.process.pid)
-            if pgid == os.getpgrp():  # never the backend's own group (#23221)
-                logger.error("Refusing to signal PTY %s: its group is the backend's own", self.session_id)
-                return False
-            os.killpg(pgid, sig)
-            return True
-        except Exception as e:
-            logger.error("Error sending signal: %s", e)
-            return False
+        """Signal the shell's whole process group (never the backend's own); False if there is none to signal."""
+        return kill_group(group_of(self.process), sig, self.session_id)
 
     def is_alive(self) -> bool:
         """Check if PTY is alive"""

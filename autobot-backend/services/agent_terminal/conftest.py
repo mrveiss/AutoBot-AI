@@ -14,6 +14,7 @@ from llc.services.workspace_lease import session_workspace_path
 from services.agent_terminal import session_workspace
 from services.command_line_risk import reset_shared_approval_manager
 from testkit.agent_terminal_workspace import config_for
+from testkit.workspace_registries import stop_workspace_beats  # noqa: F401 -- autouse: these tests start beats
 from user_management import platform_admin
 
 
