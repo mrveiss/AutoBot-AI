@@ -34,6 +34,7 @@ from autobot_shared.env_utils import env_float, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import delete_if_value
+from autobot_shared.ssot_config import config
 from constants.path_constants import PATH
 
 logger = get_logger(__name__)
@@ -299,13 +300,14 @@ async def _acquire_outcome(key: str, task_id: str, won, *, retried: bool) -> boo
 async def _try_set(key: str, task_id: str) -> bool | str | None:
     """Claim the source and record its last owner in one script.
 
-    True = won, False = held, None = no Redis client (the only case that may claim locally). A Redis that has a
-    client but fails the acquire is asked once more; if it fails again the answer is ``CONTENDED``: the source may
-    be held by a worker this one cannot see, so the request is refused, never given a process-local claim (#22435).
+    True = won, False = held, None = Redis is disabled by config (the only case that may claim locally). With Redis
+    enabled, no client (breaker open, unreachable) or an acquire that fails twice is ``CONTENDED``: the source may
+    be held by a worker this one cannot see, so the request is refused and retried, never given a process-local
+    claim (#22435).
     """
     redis = await _redis(key)
     if redis is None:
-        return None
+        return None if not config.redis.enabled else CONTENDED
     failure: Exception | None = None
     for attempt in (1, 2):
         if attempt == 2:
@@ -327,7 +329,7 @@ async def _try_set(key: str, task_id: str) -> bool | str | None:
 async def claim_run(key: str, task_id: str) -> str | None:
     """Atomically claim the right to run this source. None = claimed, else the holder's task id (or CONTENDED).
 
-    The process-local claim stands in only when there is no Redis client; a SET that Redis answered
+    The process-local claim stands in only when Redis is disabled by config; a SET that Redis answered
     with "no", or could not answer, never becomes a claim, however often it is retried.
     """
     for _ in range(2):  # a holder that expired between the failed SET and the read gets one retry

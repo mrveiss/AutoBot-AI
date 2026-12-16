@@ -103,10 +103,11 @@ async def test_holds_run_fails_closed_with_a_warning_when_redis_is_unavailable(m
     assert KEY in " ".join(r.getMessage() for r in caplog.records)
 
 
-async def test_a_claim_taken_without_redis_stays_owned_by_its_process_and_a_redis_one_still_fails_closed(monkeypatch):
+async def test_a_claim_taken_with_redis_disabled_stays_owned_by_its_process_and_others_fail_closed(monkeypatch):
     """Contrast: a no-Redis claim is process-local ownership, so its run keeps writing and renewing;
     a task that never claimed here still fails closed (#22435)."""
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
+    monkeypatch.setattr(index_dedup.config.redis, "enabled", False)  # only a disabled Redis permits a local claim
     monkeypatch.setattr(index_dedup, "_running", {})
     monkeypatch.setattr(index_dedup, "_local_only", {})
     assert await index_dedup.claim_run(KEY, "mine") is None

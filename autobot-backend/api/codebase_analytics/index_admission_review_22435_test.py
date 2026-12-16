@@ -330,9 +330,16 @@ async def test_an_acquire_exception_is_retried_once_then_refused_never_a_local_c
     monkeypatch.setattr(started.redis, "eval", AsyncMock(side_effect=lambda *_: _raise_or(next(answers))))
     assert await index_dedup.claim_run("source:borealis", "t2") is None
     assert "source:borealis" in index_dedup._running and "source:borealis" not in index_dedup._local_only
-    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))  # contrast: no client is local-only
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
+    monkeypatch.setattr(index_dedup.config.redis, "enabled", True)  # enabled but no client: refused, retryable
+    assert await index_dedup.claim_run("source:cirrus", "t3") == index_dedup.CONTENDED
+    assert "source:cirrus" not in index_dedup._local_only and "source:cirrus" not in index_dedup._running
+    monkeypatch.setattr(index_dedup.config.redis, "enabled", False)  # contrast: disabled by config is local-only
     assert await index_dedup.claim_run("source:cirrus", "t3") is None
     assert index_dedup._local_only["source:cirrus"] == "t3"
+    assert await index_dedup.holds_run("source:cirrus", "t3") is True
+    await index_dedup.release_run("source:cirrus", "t3")
+    assert "source:cirrus" not in index_dedup._local_only and "source:cirrus" not in index_dedup._running
 
 
 def _raise_or(answer):
@@ -414,3 +421,17 @@ async def test_a_run_that_cannot_be_checked_is_not_reported_as_superseded(starte
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
     with pytest.raises(index_fence.IndexLeaseUnverifiable):  # Redis cannot answer
         await fence.ensure()
+
+
+@pytest.mark.asyncio
+async def test_a_fenced_write_refuses_when_redis_is_enabled_but_has_no_client(monkeypatch):
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
+    monkeypatch.setattr(index_dedup, "_local_only", {})
+    monkeypatch.setattr(index_dedup.config.redis, "enabled", True)
+    with pytest.raises(index_fence.IndexLeaseUnverifiable):  # nothing is marked, nothing is written
+        async with index_fence.InflightWrite("source:atlas", "t-mine"):
+            pytest.fail("the write must not start")
+    monkeypatch.setattr(index_dedup.config.redis, "enabled", False)  # contrast: a local claim writes unmarked
+    monkeypatch.setattr(index_dedup, "_local_only", {"source:atlas": "t-mine"})
+    async with index_fence.InflightWrite("source:atlas", "t-mine"):
+        pass

@@ -445,8 +445,9 @@ async def test_a_contended_set_with_no_holder_to_name_is_never_a_claim(started, 
 
 
 @pytest.mark.asyncio
-async def test_redis_unavailable_still_claims_in_process(started, monkeypatch):
+async def test_redis_disabled_by_config_still_claims_in_process(started, monkeypatch):
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
+    monkeypatch.setattr(index_dedup.config.redis, "enabled", False)
     assert await index_dedup.claim_run("source:atlas", "t1") is None
     assert await index_dedup.claim_run("source:atlas", "t2") == "t1"
 
