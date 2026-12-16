@@ -342,6 +342,24 @@ describe('BrowserTool drops replies that a newer action superseded (#22142)', ()
     expect(wrapper.find('img').exists()).toBe(false)
   })
 
+  it('keeps a new session after Close and Start when an old pending history reply arrives late', async () => {
+    const wrapper = await startWith('https://example.test/')
+    const old = deferred<Record<string, unknown>>()
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) =>
+      path === '/playwright/back' ? old.promise : Promise.resolve({ base64_image: 'TkVX' }),
+    )
+    await wrapper.get(`button[title="${en.tools.admin.browserTool.back}"]`).trigger('click')
+    await wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.closeBrowser)!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.startBrowser)!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+    old.resolve({ url: 'https://older.test/', screenshot: 'QkFD' })
+    await flushPromises()
+    expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('https://example.test/')
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+  })
+
   it('leaves loading false and the buttons enabled after a navigate supersedes a pending Back', async () => {
     // Back is only reachable first: while navigate runs, the history buttons are disabled.
     const wrapper = await startWith('https://example.test/')
