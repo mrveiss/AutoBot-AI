@@ -139,9 +139,11 @@ class _FakeRedis:
         self.kv, self.zset, self.fail_zadd, self.zadd_applies = {}, {}, fail_zadd, zadd_applies
 
     async def set(self, key, value):
+        await asyncio.sleep(0)  # a round-trip: other writers run between two commands
         self.kv[key] = value
 
     async def get(self, key):
+        await asyncio.sleep(0)  # a round-trip: other writers run between two commands
         return self.kv.get(key)
 
     async def delete(self, key):
@@ -157,7 +159,15 @@ class _FakeRedis:
     async def zrem(self, key, member):
         self.zset.get(key, {}).pop(member, None)
 
+    async def eval(self, script, numkeys, list_key, mark_key):
+        """The reservation script, run as Redis would: atomically (no await inside), #23222."""
+        top = max((int(m) for m in self.zset.get(list_key, {})), default=0)
+        reserved = max(top, int(self.kv.get(mark_key) or 0)) + 1
+        self.kv[mark_key] = reserved
+        return reserved
+
     async def zrevrange(self, key, start, stop):
+        await asyncio.sleep(0)  # a round-trip: other writers run between two commands
         members = sorted(self.zset.get(key, {}), key=lambda m: int(m), reverse=True)
         return members[start : (None if stop == -1 else stop + 1)]
 
@@ -178,8 +188,10 @@ async def test_a_history_write_that_fails_after_the_record_leaves_no_record(monk
     monkeypatch.setattr("services.workflow_versioning.get_async_redis_client", AsyncMock(return_value=fake))
     with pytest.raises(ConnectionError):
         await WorkflowVersionStore().save_version("wf-x", {})
-    assert fake.kv == {}
+    assert [key for key in fake.kv if not key.endswith(":floor")] == []  # no record; only the reservation stays
     assert await WorkflowVersionStore().get_version("wf-x", 1) is None
+    fake.fail_zadd = False
+    assert await WorkflowVersionStore().save_version("wf-x", {}) == 2  # an abandoned number is never reissued
 
 
 @pytest.mark.asyncio
@@ -233,7 +245,7 @@ async def test_a_compensation_that_fails_while_cancelled_still_raises_the_cancel
 
 
 @pytest.mark.asyncio
-async def test_deleting_a_version_that_does_not_exist_does_not_raise_the_floor(monkeypatch):
+async def test_deleting_a_version_that_does_not_exist_does_not_change_numbering(monkeypatch):
     fake = _FakeRedis()
     monkeypatch.setattr("services.workflow_versioning.get_async_redis_client", AsyncMock(return_value=fake))
     store = WorkflowVersionStore()
@@ -330,3 +342,13 @@ async def test_a_notification_edit_is_503_and_changes_nothing_when_the_routing_w
     response = client.put("/notification_config/wf-1", json={"enabled": True, "email_recipients": ["a@example.com"]})
     assert response.status_code == 503
     assert workflow.notification_config is None and _MemoryStore.records == {}
+
+
+@pytest.mark.asyncio
+async def test_concurrent_saves_are_never_issued_the_same_number(monkeypatch):
+    """#23222: the reservation is one atomic script, so interleaving writers still get distinct numbers."""
+    fake = _FakeRedis()
+    monkeypatch.setattr("services.workflow_versioning.get_async_redis_client", AsyncMock(return_value=fake))
+    store = WorkflowVersionStore()
+    numbers = await asyncio.gather(*(store.save_version("wf-c", {"n": i}) for i in range(5)))
+    assert sorted(numbers) == [1, 2, 3, 4, 5]
