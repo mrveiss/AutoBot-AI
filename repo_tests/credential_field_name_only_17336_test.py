@@ -83,7 +83,7 @@ _VALUE_FREE: dict[str, tuple[int, str]] = {
     "autobot-backend/api/integration_credential_ref.py": (
         1,
         "CLOUD_FIELDS classifies the FIELD NAMES of the IntegrationConfig schema at import (#17337, #22637); "
-        "the model class carries no values, so a quantity-shaped name has nothing to unmask",
+        "no value is read at the site, and CLOUD_FIELDS only selects which stored keys are kept (a miss drops a key)",
     ),
 }
 
