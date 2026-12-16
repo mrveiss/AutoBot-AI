@@ -34,20 +34,21 @@ what is code, the scanners stay trivial, and because the mask preserves length
 every position found in the masked copy still indexes the original -- which
 matters, because the segment boundary is used to slice the real text.
 
-THE STREAMING CASE, which a naive mask gets wrong. Detection runs on text that
-is still arriving, so when the model has emitted ``` `[THOUGHT] ``` the opening
-backtick is present and the closing one is not. A mask that only handles CLOSED
-spans would still see a bare marker and still split, one chunk before the span
-completes -- and by then the message is already broken. So a trailing unclosed
-backtick masks to the end of the text: a real marker arriving after a stray
-backtick is missed for one chunk, which costs a late badge, where the opposite
-error costs the user a severed reply.
+THE STREAMING CASE. Detection runs on text that is still arriving. An unclosed
+FENCE masks to the end of the text (what follows an opener is code until its
+closer, however long it takes to arrive), which is also what makes the streamed
+reply and the stored one clean the same way (#23257). An unclosed inline backtick
+masks nothing (#23257): it is a literal backtick until a partner turns up on the
+same line, so a marker typed after ``` `[THOUGHT] ``` is seen for the chunks
+before the closing backtick arrives. The mask depends only on text up to the
+position in question, never on what comes later, which is the property the
+delta stream relies on.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Dict, FrozenSet
+from typing import Dict, FrozenSet, List, Optional, Tuple
 
 #: Segment types whose content is reasoning rather than answer.
 BLOCK_CONTENT_TYPES: FrozenSet[str] = frozenset({"thought", "planning"})
@@ -71,30 +72,99 @@ PLANNING_END_PATTERN = re.compile(r"\[/PLANNING\]", re.IGNORECASE)
 #: whereas rendering one that does is the defect.
 BRACKET_MARKER_FAMILIES: FrozenSet[str] = frozenset({"THOUGHT", "PLANNING"})
 
-#: Closed markdown code regions, longest delimiter first so a fence is consumed
-#: whole rather than as three inline spans.
-_CLOSED_CODE_REGION_RE = re.compile(r"```.*?```|~~~.*?~~~|``[^`]*``|`[^`\n]*`", re.DOTALL)
+#: One line with its newline (the last line may have none).
+_LINE_RE = re.compile(r"[^\n]*\n|[^\n]+")
 
-#: A backtick run with no partner, which streaming produces constantly.
-_TRAILING_BACKTICK_RE = re.compile(r"`+[^`]*\Z", re.DOTALL)
+#: A fence opener line: optional indent, then three or more backticks or tildes (CommonMark), then an info string.
+_FENCE_OPEN_RE = re.compile(r"[ \t]*(`{3,}|~{3,})([^\n]*)")
+
+_BACKTICK_RUN_RE = re.compile(r"`+")
 
 
-def _blank(match: re.Match) -> str:
+def _blank(line: str) -> str:
     """Spaces of the same width, so positions survive masking."""
-    return " " * (match.end() - match.start())
+    return " " * len(line)
+
+
+def _fence_opener(line: str) -> Optional[str]:
+    """The fence run (three or more backticks or tildes) a line opens, or None.
+
+    A backtick fence's info string cannot hold a backtick: ``` ```a``` ``` is an inline span.
+    """
+    opened = _FENCE_OPEN_RE.match(line)
+    if not opened or (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+        return None
+    return opened.group(1)
+
+
+def _closes_fence(line: str, fence: str) -> bool:
+    """True for a line of only the fence's character, at least as long as the opener, with only blanks around it."""
+    body = line.strip(" \t\r\n")
+    return len(body) >= len(fence) and not body.strip(fence[0])
+
+
+def backtick_runs(line: str) -> List[Tuple[int, int]]:
+    """``(start, end)`` of each backtick run in *line*."""
+    return [(m.start(), m.end()) for m in _BACKTICK_RUN_RE.finditer(line)]
+
+
+def pair_backtick_runs(runs: List[Tuple[int, int]]) -> List[Tuple[int, Optional[int]]]:
+    """``(opener index, partner index or None)`` in order: a run closes at the next run of exactly its width.
+
+    The runs between an opener and its partner are inside the span and take no part. A run with no partner is
+    literal (``None``) and the scan moves to the next run.
+    """
+    pairs, i = [], 0
+    while i < len(runs):
+        width = runs[i][1] - runs[i][0]
+        partner = next((k for k in range(i + 1, len(runs)) if runs[k][1] - runs[k][0] == width), None)
+        pairs.append((i, partner))
+        i = i + 1 if partner is None else partner + 1
+    return pairs
+
+
+def _mask_inline(line: str) -> str:
+    """*line* with its inline code spans blanked. A span never crosses the line; an unpartnered run masks nothing."""
+    runs = backtick_runs(line)
+    chars = list(line)
+    for opener, partner in pair_backtick_runs(runs):
+        if partner is not None:
+            start, end = runs[opener][0], runs[partner][1]
+            chars[start:end] = " " * (end - start)
+    return "".join(chars)
+
+
+def scan_code_regions(text: str, fence: Optional[str] = None) -> Tuple[str, Optional[str]]:
+    """``(masked, open fence)``: *text* with code regions blanked, and the fence run still open at its end.
+
+    *fence* is a fence already open where *text* starts. The rules are CommonMark's, less its multi-line spans:
+
+    * a fence opens on a line that starts (after blanks) with 3+ backticks or tildes and closes on a line of only
+      that character, at least as long; an unclosed fence masks from its opener to the end of the text;
+    * elsewhere a backtick run closes at the next run of exactly its length on the same line; a run with no
+      partner is a literal backtick and masks nothing.
+
+    A closed region is masked the same however much text follows it. Only a construct unfinished at the end of the
+    text can change when more arrives: a fence opener line (its info string may still gain a backtick), a partial
+    closer line, a backtick run that can still grow or still lacks its partner on the line.
+    """
+    out: List[str] = []
+    for match in _LINE_RE.finditer(text):
+        line = match.group()
+        if fence is not None:
+            out.append(_blank(line))
+            fence = None if _closes_fence(line, fence) else fence
+        elif opener := _fence_opener(line):
+            out.append(_blank(line))
+            fence = opener
+        else:
+            out.append(_mask_inline(line))
+    return "".join(out), fence
 
 
 def mask_code_regions(text: str) -> str:
-    """*text* with markdown code regions blanked, same length.
-
-    Closed spans and fences go first; whatever unclosed backtick run remains is
-    then masked to the end of the string, because during streaming the closing
-    delimiter has not arrived yet (see the module docstring).
-    """
-    masked = _CLOSED_CODE_REGION_RE.sub(_blank, text)
-    if masked.count("`") % 2:
-        masked = _TRAILING_BACKTICK_RE.sub(_blank, masked)
-    return masked
+    """*text* with markdown code regions blanked, same length (see ``scan_code_regions`` for the rules)."""
+    return scan_code_regions(text)[0]
 
 
 def find_last_tag_positions(content: str) -> Dict[str, int]:

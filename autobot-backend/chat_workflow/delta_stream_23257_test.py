@@ -94,8 +94,21 @@ CORPUS = [
     "unclosed `tick [XX]a[/XX] and ```fence [XX]b[/XX]",
     "unicode \u00e9\u4e2d [NOTE]\u00e9[/NOTE] \U0001f600 [ERR\u00d6R] x",
     "[A1]x[/A1](y) [A1]z[/A1]: w [TOOL_CALL]n[/TOOL_CALL] [DEBUG][XX]i[/XX][/DEBUG]",
+    "Here:\n```python\nx = 1\n[NOTE]a[/NOTE]\n```\nthen [NOTE]b[/NOTE] and `[NOTE]c[/NOTE]`",
+    "open fence\n~~~\n[NOTE]a[/NOTE]\n  ~~\nmore\n",
+    "it's a `stray\n[NOTE]a[/NOTE] and `x` [NOTE]b[/NOTE]\nit`s ``two\n[NOTE]c[/NOTE]",
+    "a `[NOTE]` b `` `[NOTE]`` c ``` d ``` e [NOTE]f[/NOTE]\n```py\n[NOTE]g[/NOTE]\n````\n```\n````\nh",
+    "```\n[NOTE]a[/NOTE]\n``` x\n[NOTE]b[/NOTE]\n~~~\n```\n[NOTE]c[/NOTE]",
+    "  ```\n  [NOTE]a[/NOTE]\n  ```\r\n[NOTE]b[/NOTE]\r\n~~~~\n~~~\n~~~~~\n[NOTE]c[/NOTE]",
 ]
 ATOMS = [
+    "```py\n",
+    "~~~\n",
+    "```\n",
+    "  ",
+    "~~",
+    "````",
+    "\r\n",
     "[A1]",
     "[/A1]",
     "[NOTE]",
@@ -136,8 +149,8 @@ def test_deltas_plus_tail_equal_the_cleaned_whole_for_every_chunking():
         _assert_exact(list(text))  # one character per chunk: every cut point
         for _ in range(150):
             _assert_exact(_random_chunking(rng, text))
-    for _ in range(4000):
-        text = "".join(rng.choice(ATOMS) for _ in range(rng.randint(1, 14)))
+    for _ in range(6000):
+        text = "".join(rng.choice(ATOMS) for _ in range(rng.randint(1, 18)))
         _assert_exact(_random_chunking(rng, text))
 
 
@@ -147,11 +160,11 @@ def test_an_earlier_opener_is_not_released_before_its_closer_arrives():
     assert "[RESULT]" not in sent and sent + tail == " out: [ERROR] failed  done"
 
 
-def test_open_code_regions_are_carried_raw_not_cleaned_on_a_guess():
-    sent, tail = _clean_in_chunks(["see ```\n[TAG]a", "[/TAG] still code"])
-    assert sent + tail == "see ```\n[TAG]a[/TAG] still code"
-    sent, tail = _clean_in_chunks(["~~~\n[XX]a", "[/XX]\n~~~ [YY]q[/YY]"])
-    assert sent + tail == "~~~\n[XX]a[/XX]\n~~~ q"
+def test_open_code_regions_are_exact_whatever_arrives_later():
+    sent, tail = _clean_in_chunks(["see\n```\n[TAG]a", "[/TAG] still code"])
+    assert sent + tail == "see\n```\n[TAG]a[/TAG] still code"
+    sent, tail = _clean_in_chunks(["~~~\n[XX]a", "[/XX]\n~~~\n[YY]q[/YY]"])
+    assert sent + tail == "~~~\n[XX]a[/XX]\n~~~\nq"
 
 
 def test_deltas_resume_past_the_hold_cap_after_an_unpaired_opener(monkeypatch):
@@ -246,7 +259,7 @@ def test_interleaved_messages_get_exactly_one_final_each():
     finals = [f for f in sent if f["metadata"].get("content_mode") == "final"]
     assert sorted(f["id"] for f in finals) == sorted([a.id, b.id])  # once each, however the chunks interleaved
     late = [f for f in sent if f["metadata"].get("after_final")]
-    assert {f["id"] for f in late} == {a.id, b.id}  # a chunk after its final is marked and carries the full text
+    assert {f["id"] for f in late} == {a.id}  # a chunk after its final is marked and carries the full text
     assert {f["content"] for f in late if f["id"] == a.id} == {"a1 a2 "}
     assert {f["metadata"]["content_mode"] for f in late} == {"replace"}
 
@@ -284,3 +297,33 @@ async def test_ai_stack_stream_sends_the_shared_sse_headers(monkeypatch):
     response = await chat_api.stream_ai_stack_chat(current_user={}, message=message, request=None, preferences=None)
     assert response.headers["x-accel-buffering"] == "no"
     assert response.headers["access-control-allow-origin"] == "*"
+
+
+def _sizes(text, width):
+    cleaner = IncrementalCleaner()
+    return [len(cleaner.feed(text[i : i + width])) for i in range(0, len(text), width)]
+
+
+def test_an_open_fence_streams_its_content_progressively_not_in_one_burst():
+    code = "Here:\n```python\n" + "".join(f"x{i} = {i}\n" for i in range(600))
+    sizes = _sizes(code, 10)
+    assert max(sizes) <= 10 + 12  # a chunk plus the opener line (held until its newline) at most
+    assert max(sizes[4:]) <= 10 + 4  # then a chunk and the few characters a possible closer line holds
+    assert sum(1 for n in sizes if n) >= len(sizes) - 3  # nearly every chunk sends something
+    assert sum(sizes) >= len(code) - 10
+
+
+def test_a_tilde_fence_streams_progressively_too():
+    sizes = _sizes("~~~\n" + "word " * 400, 10)
+    assert max(sizes) <= 10 + 4 and sum(1 for n in sizes if n) >= len(sizes) - 3
+
+
+def test_a_stray_backtick_holds_no_more_than_to_the_end_of_its_line():
+    cleaner, sent = IncrementalCleaner(), ""
+    for chunk in ("it's a `str", "ay words here"):
+        sent += cleaner.feed(chunk)
+    assert sent == "it's a "  # held from the backtick, because a partner may still arrive on the line
+    sent += cleaner.feed(" more\n")
+    assert sent == "it's a `stray words here more\n"  # the line ended: the backtick is literal and all of it is out
+    sent += cleaner.feed("next line ")
+    assert sent.endswith("next line ")  # nothing from a finished line holds the next one

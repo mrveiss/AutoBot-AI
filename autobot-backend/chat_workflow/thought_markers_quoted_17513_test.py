@@ -118,15 +118,17 @@ class TestFencedBlocks:
 
 
 class TestTheStreamingCase:
-    """Detection runs on text still arriving, so spans are often unclosed."""
+    """Detection runs on text still arriving, so spans are often unclosed (#23257: an unclosed one masks nothing)."""
 
-    def test_a_quoted_marker_is_ignored_before_its_span_closes(self) -> None:
-        # The chunk boundary that would otherwise break the reply one chunk
-        # early: the opening backtick has arrived, the closing one has not.
+    def test_a_span_is_literal_until_it_closes_and_a_quoted_marker_is_ignored_once_it_does(self) -> None:
+        # #23257 changed this: an unclosed inline backtick is a literal backtick and masks nothing (it used to mask
+        # to the end of the text, so the mask of an earlier region depended on later text and a stray backtick
+        # hid every marker after it). The span masks as soon as its closing backtick arrives on the same line.
         partial = "- Thinking tags (`[THOUGHT]"
 
-        assert detect_content_type(partial) == "response"
-        assert find_new_segment_start(partial, "thought") == ""
+        assert detect_content_type(partial) == "thought"
+        assert detect_content_type(partial + "`") == "response"
+        assert find_new_segment_start(partial + "`, [PLANNING]`) x", "thought") == ""
 
     def test_a_real_marker_is_still_seen_when_no_backtick_is_open(self) -> None:
         # The other half: an unclosed-span rule must not swallow real markers in

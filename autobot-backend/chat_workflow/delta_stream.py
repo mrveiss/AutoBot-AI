@@ -24,6 +24,10 @@ Exactness: the concatenated deltas plus the cleaned held-back tail equal ``unwra
 for every chunking, because the cleaner cuts only where no construct crosses the cut. The one exception is a
 construct that stays open longer than ``AUTOBOT_CHAT_DELTA_HOLD_MAX_CHARS``: it is then released as literal text so
 deltas keep flowing, and the ``final`` frame, not the deltas, is authoritative.
+
+What is held back: inside an open code fence nothing but a trailing line that could still be its closer, so code
+streams as it arrives; a backtick run that can still pair or grow, only to the end of its line; a possible fence
+line, to its newline; and an unpaired tag opener, to its closer or the cap.
 """
 
 import re
@@ -33,9 +37,10 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from autobot_shared.env_utils import env_int
 from chat_workflow.thought_markers import (
-    _CLOSED_CODE_REGION_RE,
     _INVENTED_PAIR_RE,
-    mask_code_regions,
+    backtick_runs,
+    pair_backtick_runs,
+    scan_code_regions,
     unwrap_invented_tags,
 )
 
@@ -54,70 +59,82 @@ HOLD_MAX_CHARS = env_int("AUTOBOT_CHAT_DELTA_HOLD_MAX_CHARS", 4096)
 _PARTIAL_TAG_RE = re.compile(r"\[/?(?:[A-Z][A-Z0-9_]{0,31})?\]?\Z")
 #: An opener the pair regex could pair with a later closer (same name and lookahead rules).
 _OPENER_RE = re.compile(r"\[([A-Z][A-Z0-9_]{1,31})\](?![(:])")
-_CODE_OPEN_RE = re.compile(r"`+|~~~")
-_PARTIAL_FENCE_RE = re.compile(r"~{1,2}\Z")  # the start of a ``~~~`` fence
+_BLANKS_RE = re.compile(r"[ \t]*\Z")
+_FENCE_START_RE = re.compile(r"[ \t]*(`{3,}|~{3,})")
+_PARTIAL_FENCE_RE = re.compile(r"[ \t]*~+\Z")  # a tilde run at a line start: its length still sets the closer
+#: What the line holding the cut is, once the text before it is gone: its start, or somewhere after a real character.
+_MID_LINE = "x"
 
 Hold = Tuple[int, int]  # (index the text is not settled from, length of the token that blocks it)
 
 
-def _region_is_stable(opening: str, region: Optional[re.Match]) -> bool:
-    """True when no later text can re-tokenise the code region that opens with *opening*.
+def _closer_like(line: str, fence: str) -> bool:
+    """True when a partial line in an open fence is still only blanks and the fence character: a closer may follow."""
+    return re.fullmatch(rf"[ \t]*{re.escape(fence[0])}*[ \t]*", line) is not None
 
-    The closed-region regex tries fence, double, then single span at each position, so a run of two or more
-    backticks matched by a lower-priority alternative (an empty double span) turns into a longer region once
-    its closer arrives; a run with no region at all may be closed later.
+
+def _unresolved_run(line: str) -> Optional[Hold]:
+    """The first backtick run of a partial *line* a later chunk could still pair, close or lengthen, or None."""
+    runs = backtick_runs(line)
+    growing = bool(runs) and runs[-1][1] == len(line)
+    decided = runs[:-1] if growing else runs
+    for opener, partner in pair_backtick_runs(decided):
+        if partner is None:
+            return decided[opener][0], decided[opener][1] - decided[opener][0]
+    return (runs[-1][0], runs[-1][1] - runs[-1][0]) if growing else None
+
+
+def _line_hold(text: str) -> Optional[Hold]:
+    """Where the unterminated last line of *text* is not settled: it may still be a fence line, closer or span."""
+    start = text.rfind("\n") + 1
+    line = text[start:]
+    if not line:
+        return None
+    fence = scan_code_regions(text[:start])[1]
+    if fence:
+        return (start, len(line)) if _closer_like(line, fence) else None
+    if _BLANKS_RE.fullmatch(line) or _PARTIAL_FENCE_RE.fullmatch(line):
+        return start, len(line)
+    if (opener := _FENCE_START_RE.match(line)) and opener.group(1)[0] == "`":
+        return start, len(opener.group(1))  # its info string may still gain a backtick: then it is an inline span
+    run = _unresolved_run(line)
+    return (start + run[0], run[1]) if run else None
+
+
+def _tag_hold(masked: str, at_end: bool) -> Optional[Hold]:
+    """The first tag construct in *masked* a later chunk could still change, or None.
+
+    A partial tag at the end, an opener outside every pair (its closer may yet arrive), or, when *masked* ends the
+    whole text (*at_end*), a pair ending there (the next character may be ``(`` or ``:``, which cancels the pair).
     """
-    if region is None:
-        return False
-    if opening[0] == "~" or len(opening) == 1:
-        return True
-    return len(region.group()) >= (4 if len(opening) == 2 else 6)  # 6: a fence, not an empty double span
-
-
-def _code_hold(raw: str) -> Optional[Hold]:
-    """Where the first code span or fence a later chunk could still re-tokenise or close begins in *raw*."""
-    pos = 0
-    while opening := _CODE_OPEN_RE.search(raw, pos):
-        region = _CLOSED_CODE_REGION_RE.match(raw, opening.start())
-        if not _region_is_stable(opening.group(), region):
-            return opening.start(), len(opening.group())
-        pos = region.end()
-    return None
-
-
-def _unresolved_hold(masked: str, limit: int) -> Optional[Hold]:
-    """The first tag construct in ``masked[:limit]`` a later chunk could still change, or None.
-
-    Either an opener outside every pair (its closer may yet arrive), or, when the text ends at *limit* with no
-    token after it, a pair ending there (the next character may be ``(`` or ``:``, which cancels the pair).
-    """
-    examined = masked[:limit]
-    spans = [(m.start(), m.end()) for m in _INVENTED_PAIR_RE.finditer(examined)]
     holds: List[Hold] = []
-    if limit == len(masked) and spans and spans[-1][1] == limit:
-        holds.append((spans[-1][0], len(_OPENER_RE.match(examined, spans[-1][0]).group())))
-    for opener in _OPENER_RE.finditer(examined):
+    if partial := _PARTIAL_TAG_RE.search(masked):
+        holds.append((partial.start(), len(partial.group())))
+    spans = [(m.start(), m.end()) for m in _INVENTED_PAIR_RE.finditer(masked)]
+    if at_end and spans and spans[-1][1] == len(masked):
+        holds.append((spans[-1][0], len(_OPENER_RE.match(masked, spans[-1][0]).group())))
+    for opener in _OPENER_RE.finditer(masked):
         if not any(start <= opener.start() < end for start, end in spans):
             holds.append((opener.start(), opener.end() - opener.start()))
             break
     return min(holds) if holds else None
 
 
-def hold_point(raw: str) -> Hold:
+def hold_point(raw: str, prefix: str = "") -> Hold:
     """``(cut, token length)``: ``raw[:cut]`` is settled (no construct crosses the cut), the rest is held.
 
-    ``cut == len(raw)`` means everything is settled (token length 0). A construct is a code span or fence still
-    open, a partial tag at the end, an opener with no confirmed closer, or a pair ending at the very end.
+    *prefix* is the state the text continues from: an open fence line, and ``_MID_LINE`` when the cut fell inside a
+    line. ``cut == len(raw)`` means everything is settled (token length 0). The cut moves back to the first
+    construct that the text before it leaves unfinished, until the text before it is finished on its own: an
+    unfinished line (a possible fence or closer line, a backtick run that can still pair or grow), a partial tag,
+    an opener with no confirmed closer, a pair ending at the very end. Inside an open fence only a line that could
+    still be its closer is held, so code streams as it arrives.
     """
-    masked = mask_code_regions(raw)
-    holds: List[Hold] = [h for h in (_code_hold(raw),) if h]
-    for partial in (_PARTIAL_TAG_RE.search(masked), _PARTIAL_FENCE_RE.search(masked)):
-        if partial:
-            holds.append((partial.start(), len(partial.group())))
-    limit = min([h[0] for h in holds] + [len(raw)])
-    if unresolved := _unresolved_hold(masked, limit):
-        holds.append(unresolved)
-    return min(holds) if holds else (len(raw), 0)
+    text = prefix + raw
+    cut, token = len(text), 0
+    while hold := _line_hold(text[:cut]) or _tag_hold(scan_code_regions(text[:cut])[0], cut == len(text)):
+        cut, token = hold
+    return max(cut - len(prefix), 0), token
 
 
 class IncrementalCleaner:
@@ -126,28 +143,41 @@ class IncrementalCleaner:
     Each feed re-analyses only the held-back raw tail plus the new chunk, cuts at the first construct that crosses
     the end (see ``hold_point``), emits the cleaned settled prefix and keeps the raw tail verbatim. No construct
     crosses a cut, so cleaning the prefix and the tail separately composes: ``"".join(feeds) + remainder()`` equals
-    ``unwrap_invented_tags`` of everything fed. A tail longer than ``HOLD_MAX_CHARS`` releases its blocking token as
-    literal (deltas then stop being exact; the final frame is authoritative), which bounds the work per chunk.
+    ``unwrap_invented_tags`` of everything fed. What the cut leaves behind (an open fence, a mid-line position) is
+    carried as a short prefix put in front of the next analysis, so line-anchored fences read as they do in the
+    whole text. A tail longer than ``HOLD_MAX_CHARS`` releases its blocking token as literal (deltas then stop being
+    exact; the final frame is authoritative), which bounds the work per chunk.
     """
 
     def __init__(self) -> None:
         self._held = ""
+        self._prefix = ""
 
     def feed(self, raw: str) -> str:
         """The cleaned text that *raw* settles, in order after everything fed before."""
         text, out = self._held + raw, []
-        cut, token = hold_point(text)
+        cut, token = hold_point(text, self._prefix)
         while token and len(text) - cut > HOLD_MAX_CHARS:
-            out += [unwrap_invented_tags(text[:cut]), text[cut : cut + token]]
+            out.append(self._settle(text[: cut + token], token))
             text = text[cut + token :]
-            cut, token = hold_point(text)
-        out.append(unwrap_invented_tags(text[:cut]))
+            cut, token = hold_point(text, self._prefix)
+        out.append(self._settle(text[:cut]))
         self._held = text[cut:]
         return "".join(out)
 
     def remainder(self) -> str:
         """The cleaned held-back tail: what the end of the stream still owes (the final frame carries it)."""
-        return unwrap_invented_tags(self._held)
+        return unwrap_invented_tags(self._prefix + self._held)[len(self._prefix) :]
+
+    def _settle(self, piece: str, literal: int = 0) -> str:
+        """*piece* cleaned (its last *literal* characters kept as they are), and the state it leaves behind."""
+        if not piece:
+            return ""
+        prefix, settled = self._prefix, piece[: len(piece) - literal]
+        cleaned = unwrap_invented_tags(prefix + settled)[len(prefix) :] + piece[len(settled) :]
+        fence = scan_code_regions(prefix + piece)[1]
+        self._prefix = (fence + "\n" if fence else "") + ("" if piece.endswith("\n") else _MID_LINE)
+        return cleaned
 
 
 class DeltaStream:
