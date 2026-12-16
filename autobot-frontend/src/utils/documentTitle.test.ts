@@ -10,8 +10,12 @@ import { setDocumentTitle } from '@/utils/documentTitle'
 
 const original = JSON.parse(JSON.stringify(i18n.global.getLocaleMessage('en')))
 
+const originalFr = JSON.parse(JSON.stringify(i18n.global.getLocaleMessage('fr')))
+
 afterEach(() => {
   i18n.global.setLocaleMessage('en', original)
+  i18n.global.setLocaleMessage('fr', originalFr)
+  i18n.global.locale = 'en'
 })
 
 describe('setDocumentTitle (#23102)', () => {
@@ -27,5 +31,17 @@ describe('setDocumentTitle (#23102)', () => {
     i18n.global.setLocaleMessage('en', { common: { appName: 'Renamed' } })
     await nextTick()
     expect(document.title).toBe('Login - Renamed')
+  })
+
+  it('updates when the fallback locale loads after the active locale lacks the key', async () => {
+    i18n.global.setLocaleMessage('en', {})
+    i18n.global.setLocaleMessage('fr', { common: {} })
+    i18n.global.locale = 'fr'
+    setDocumentTitle('Login')
+    expect(document.title).toContain('common.appName')
+
+    i18n.global.setLocaleMessage('en', { common: { appName: 'AutoBot' } })
+    await nextTick()
+    expect(document.title).toBe('Login - AutoBot')
   })
 })

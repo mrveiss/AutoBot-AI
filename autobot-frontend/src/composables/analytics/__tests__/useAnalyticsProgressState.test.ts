@@ -52,6 +52,26 @@ describe('useAnalyticsProgressState panel reporters', () => {
     expect(progressState.value).toBe('panelsPartial')
   })
 
+  it('reportPanelLoads with fewer loaded than total and no failure reports panelsPartial with the panelsLoaded text', () => {
+    const { progressStatus, progressState, reportPanelLoads } = setup()
+    reportPanelLoads(runner(0, 9, 12))
+    expect(progressStatus.value).toBe('analytics.codebase.status.panelsLoaded')
+    expect(progressState.value).toBe('panelsPartial')
+  })
+
+  it('reportScanRun on a cancelled run (succeeded < total, none failed) reports scansPartial, not scansCompleted', () => {
+    const { progressStatus, progressState, reportScanRun } = setup()
+    reportScanRun(runner(0, 2, 3))
+    expect(progressStatus.value).toBe('analytics.codebase.status.analysisComplete')
+    expect(progressState.value).toBe('scansPartial')
+  })
+
+  it('reportScanRun reports scansCompleted only when every scan completed', () => {
+    const { progressState, reportScanRun } = setup()
+    reportScanRun(runner(0, 3, 3))
+    expect(progressState.value).toBe('scansCompleted')
+  })
+
   it('reportPanelLoadFailed reports panelsFailed', () => {
     const { progressStatus, progressState, reportPanelLoadFailed } = setup()
     reportPanelLoadFailed('boom')

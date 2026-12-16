@@ -561,7 +561,7 @@ const {
   importTreeLoading,
   importTreeError,
   progressPercent,
-  progressStatus, progressState, reportStatus,
+  progressStatus, progressState, reportStatus, reportScanRun,
   hasAnyResults,
   availableCategories,
   smellsForPanel, smellsExport, smellsStale, smellsError, smellsLoading, smellCategory, selectSmellCategory, loadSmellProblems, resetSmells,
@@ -878,9 +878,7 @@ const runFullAnalysis = async () => {
       run: () => runCrossLanguageAnalysis(),
     },
   ])
-  const succeeded = scanRunner.completedCount.value
-  const total = scanRunner.totalCount.value
-  reportStatus(t('analytics.codebase.status.analysisComplete', { succeeded, total }), scanRunner.failedCount.value > 0 || succeeded < total ? 'scansPartial' : 'scansCompleted')
+  reportScanRun(scanRunner)
   if (scanRunner.failedCount.value > 0) {
     const failedNames = scanRunner.results.value
       .filter(r => r.status === 'failed')

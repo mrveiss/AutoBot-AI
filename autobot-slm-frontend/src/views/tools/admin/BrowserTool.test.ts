@@ -233,3 +233,57 @@ describe('BrowserTool shows the page and follows history (#22142)', () => {
     expect(goButton(wrapper).attributes('disabled')).toBeUndefined()
   })
 })
+
+describe('BrowserTool drops replies that a newer action superseded (#22142)', () => {
+  beforeEach(() => {
+    backendClient.get.mockReset()
+    backendClient.post.mockReset()
+  })
+
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((r) => { resolve = r })
+    return { promise, resolve }
+  }
+  const addressOf = (w: Awaited<ReturnType<typeof startWith>>) =>
+    (w.get('input[type="text"]').element as HTMLInputElement).value
+
+  it('keeps the Refresh address and screenshot when a delayed Back reply arrives after it', async () => {
+    const wrapper = await startWith('https://example.test/')
+    const back = deferred<Record<string, unknown>>()
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) =>
+      path === '/playwright/back' ? back.promise : Promise.resolve({ url: 'https://refreshed.test/', screenshot: 'UkVG' }),
+    )
+    await wrapper.get(`button[title="${en.tools.admin.browserTool.back}"]`).trigger('click')
+    await wrapper.get(`button[title="${en.tools.admin.browserTool.refresh}"]`).trigger('click')
+    await flushPromises()
+    back.resolve({ url: 'https://older.test/', screenshot: 'QkFD' })
+    await flushPromises()
+    expect(addressOf(wrapper)).toBe('https://refreshed.test/')
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,UkVG')
+  })
+
+  it('drops the screenshot of an older navigate once a newer one started', async () => {
+    const wrapper = await startWith('https://example.test/')
+    const firstShot = deferred<Record<string, unknown>>()
+    let shots = 0
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) => {
+      if (path !== '/browser/mcp/screenshot') return Promise.resolve({})
+      shots += 1
+      return shots === 1 ? firstShot.promise : Promise.resolve({ base64_image: 'TkVX' })
+    })
+    const go = () => wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.go)!
+    await wrapper.get('input[type="text"]').setValue('https://a.test/')
+    await wrapper.get('input[type="text"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    await wrapper.get('input[type="text"]').setValue('https://b.test/')
+    await wrapper.get('input[type="text"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    firstShot.resolve({ base64_image: 'T0xE' })
+    await flushPromises()
+    expect(go()).toBeDefined()
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+  })
+})

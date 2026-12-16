@@ -148,7 +148,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   const showAllDuplicates = ref(false)
   const progressPercent = ref(0)
   const progressStatus = ref('Ready')
-  const { progressState, reportStatus, reportPanelLoads, reportPanelLoadFailed } =
+  const { progressState, reportStatus, reportPanelLoads, reportScanRun, reportPanelLoadFailed } =
     useAnalyticsProgressState(progressStatus, t)
 
   // --- Generic endpoint-backed fetchers (#5112) ---
@@ -632,6 +632,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     progressStatus,
     progressState,
     reportStatus,
+    reportScanRun,
     // Computed
     hasAnyResults,
     availableCategories,

@@ -42,9 +42,17 @@ export function useAnalyticsProgressState(progressStatus: Ref<string>, t: Transl
     reportStatus(t('analytics.codebase.status.panelsLoaded', { loaded, total }), loaded < total ? 'panelsPartial' : 'panelsLoaded')
   }
 
+  /** Scan-run outcome: success only when every scan completed; a failed or skipped (cancelled) scan is partial. */
+  function reportScanRun(runner: PanelCounts): void {
+    const succeeded = runner.completedCount.value
+    const total = runner.totalCount.value
+    const unfinished = runner.failedCount.value > 0 || succeeded < total
+    reportStatus(t('analytics.codebase.status.analysisComplete', { succeeded, total }), unfinished ? 'scansPartial' : 'scansCompleted')
+  }
+
   function reportPanelLoadFailed(error: string): void {
     reportStatus(t('analytics.codebase.status.loadFailed', { error }), 'panelsFailed')
   }
 
-  return { progressState, reportStatus, reportPanelLoads, reportPanelLoadFailed }
+  return { progressState, reportStatus, reportPanelLoads, reportScanRun, reportPanelLoadFailed }
 }
