@@ -20,6 +20,11 @@ depends on what the item is, so each producer states its class:
   admitted past the bound with a one-time warning. Also used for the terminal
   sentinel, which must reach the consumer even if the queue is full and nothing
   is reading (a blocked ``put`` in a cancelled task's ``finally`` would hang it).
+
+The queue is self-contained (a ``deque`` plus futures for waiting getters and
+putters); it uses no private ``asyncio.Queue`` attributes. Over-bound content
+is legal state: every bound check is ``len >= maxsize``, so a queue above its
+bound simply has no room until it drains below it.
 """
 
 import asyncio
@@ -32,22 +37,8 @@ from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REA
 logger = get_logger(__name__)
 
 
-class _Droppable:
-    """Marks a queued item as evictable; unwrapped on ``get``."""
-
-    __slots__ = ("value",)
-
-    def __init__(self, value: Any) -> None:
-        self.value = value
-
-
-class BoundedEventQueue(asyncio.Queue):
-    """``asyncio.Queue`` whose bound has a per-item-class policy (see module docstring)."""
-
-    # CPython's asyncio.Queue internals this subclass relies on (typeshed does not declare them).
-    _queue: deque[Any]
-    _unfinished_tasks: int
-    _finished: asyncio.Event
+class BoundedEventQueue:
+    """FIFO queue whose bound has a per-item-class policy (see module docstring)."""
 
     def __init__(
         self,
@@ -57,44 +48,107 @@ class BoundedEventQueue(asyncio.Queue):
         drop_reason: str = DROP_REASON_QUEUE_FULL,
         name: str = "queue",
     ) -> None:
-        super().__init__(maxsize=maxsize)
+        self._maxsize = maxsize
         self._drop_namespace = drop_namespace
         self._drop_reason = drop_reason
         self._name = name
+        self._items: deque[tuple[bool, Any]] = deque()  # (droppable, value), oldest first
+        self._getters: deque[asyncio.Future] = deque()
+        self._putters: deque[asyncio.Future] = deque()
         self._overbound_warned = False
 
-    def _get(self) -> Any:
-        item = super()._get()
-        return item.value if isinstance(item, _Droppable) else item
+    @property
+    def maxsize(self) -> int:
+        """The bound; over-bound admissions may exceed it."""
+        return self._maxsize
+
+    def qsize(self) -> int:
+        """Items currently queued."""
+        return len(self._items)
+
+    def empty(self) -> bool:
+        """True when nothing is queued."""
+        return not self._items
+
+    def full(self) -> bool:
+        """True when there is no room for a bounded put."""
+        return len(self._items) >= self._maxsize
+
+    @staticmethod
+    def _wake(waiters: "deque[asyncio.Future]") -> None:
+        """Resolve the first waiter that is still waiting."""
+        while waiters:
+            waiter = waiters.popleft()
+            if not waiter.done():
+                waiter.set_result(None)
+                return
+
+    async def _wait(self, waiters: "deque[asyncio.Future]") -> None:
+        waiter = asyncio.get_running_loop().create_future()
+        waiters.append(waiter)
+        try:
+            await waiter
+        except asyncio.CancelledError:
+            if waiter in waiters:
+                waiters.remove(waiter)
+            if not waiter.cancelled():
+                self._wake(waiters)  # this waiter consumed a wake-up it will not use: pass it on
+            raise
+
+    def _append(self, droppable: bool, item: Any) -> None:
+        self._items.append((droppable, item))
+        self._wake(self._getters)
+
+    async def put(self, item: Any) -> None:
+        """Queue content; BLOCKS the producer while the queue is at its bound."""
+        while self.full():
+            await self._wait(self._putters)
+        self._append(False, item)
 
     def _record_drop(self) -> None:
         record_message_dropped(self._drop_namespace, self._drop_reason)
 
     def _evict_oldest_droppable(self) -> bool:
-        """Remove the oldest droppable item, if any. The deque is the documented subclass hook."""
-        for index, queued in enumerate(self._queue):
-            if isinstance(queued, _Droppable):
-                del self._queue[index]
-                self.task_done()
+        for index, (droppable, _) in enumerate(self._items):
+            if droppable:
+                del self._items[index]
                 return True
         return False
 
     def put_droppable(self, item: Any) -> bool:
-        """Queue a progress item; at the bound, evict the oldest droppable (counted). False: *item* was dropped."""
-        if self.full():
-            if not self._evict_oldest_droppable():
-                self._record_drop()
-                return False
+        """Queue a progress item, evicting the oldest droppables (counted) until there is room.
+
+        Queued content is never evicted: when no droppable can be evicted the arrival is the one
+        dropped (counted) and False is returned. Never raises, whatever the over-bound state.
+        """
+        while self.full():
             self._record_drop()
-        self.put_nowait(_Droppable(item))
+            if not self._evict_oldest_droppable():
+                return False
+        self._append(True, item)
         return True
 
     def put_overbound(self, item: Any) -> None:
         """Queue *item* even when full (synchronous content producer, or a terminal sentinel)."""
         if self.full() and not self._overbound_warned:
             self._overbound_warned = True
-            logger.warning("%s is full (max %d); admitting non-droppable items past it", self._name, self.maxsize)
-        self._put(item)
-        self._unfinished_tasks += 1
-        self._finished.clear()
-        self._wakeup_next(self._getters)  # type: ignore[attr-defined]
+            logger.warning("%s is full (max %d); admitting non-droppable items past it", self._name, self._maxsize)
+        self._append(False, item)
+
+    def _pop(self) -> Any:
+        _, item = self._items.popleft()
+        if not self.full():
+            self._wake(self._putters)
+        return item
+
+    def get_nowait(self) -> Any:
+        """Remove and return the oldest item; ``asyncio.QueueEmpty`` when there is none."""
+        if not self._items:
+            raise asyncio.QueueEmpty
+        return self._pop()
+
+    async def get(self) -> Any:
+        """Remove and return the oldest item, waiting for one."""
+        while not self._items:
+            await self._wait(self._getters)
+        return self._pop()

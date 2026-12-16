@@ -63,3 +63,22 @@ async def test_exec_chunk_queue_blocks_the_producer_and_never_drops():
     assert not blocked.done()
     queue.get_nowait()
     await asyncio.wait_for(blocked, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_pubsub_failure_ends_the_stream_with_an_error_event_then_the_sentinel():
+    from api.a2a import _pubsub_reader
+
+    class _BrokenPubSub:
+        async def listen(self):
+            raise ConnectionError("output buffer limit")
+            yield  # pragma: no cover
+
+    queue = BoundedEventQueue(1)
+    await queue.put("pending")
+
+    await _pubsub_reader(_BrokenPubSub(), queue, "t1")
+
+    assert queue.get_nowait() == "pending"
+    assert json.loads(queue.get_nowait()) == {"event": "error", "message": "Event stream interrupted"}
+    assert queue.get_nowait() is None

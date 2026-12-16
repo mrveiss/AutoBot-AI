@@ -43,7 +43,7 @@ from a2a.agent_card import build_agent_card
 from a2a.capability_verifier import verify_local_card, verify_remote_card
 from a2a.peer_identity import credential_subject, jwt_subject_for_audit, peer_trust_key
 from a2a.security import SecurityCardSigner
-from a2a.sse_queue import enqueue_pubsub_data, new_sse_queue
+from a2a.sse_queue import enqueue_pubsub_data, enqueue_stream_failure, new_sse_queue
 from a2a.task_executor import execute_a2a_task
 from a2a.task_manager import get_task_manager
 from a2a.tracing import extract_caller_id, new_trace_id
@@ -338,7 +338,7 @@ async def _pubsub_reader(pubsub, queue: BoundedEventQueue, task_id: str) -> None
                     return
     except Exception as exc:
         logger.warning("pubsub listener error for task %s: %s", task_id, exc)
-        queue.put_overbound(None)  # unblock the outer loop on Redis failure
+        enqueue_stream_failure(queue)  # error event, then unblock the outer loop on Redis failure
 
 
 async def _task_event_generator(task_id: str, manager):

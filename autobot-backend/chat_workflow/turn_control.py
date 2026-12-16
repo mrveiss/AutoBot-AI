@@ -52,8 +52,9 @@ CHAT_LLM_CALL_TIMEOUT_SECONDS: float = env_float_clamped(
 
 #: #23256: messages buffered between a turn and its SSE consumer. Full-queue policy per message class:
 #: progress (:data:`PROGRESS_TYPES`) drops the oldest progress message, counted; content is never dropped --
-#: ``await emit_async`` blocks the producer, and a synchronous ``emit`` (the graph's ``stream_callback`` cannot
-#: await) admits it past the bound with a warning. Terminal messages and the end sentinel are always admitted.
+#: ``await emit_turn_message_async`` blocks the producer, and a synchronous ``emit_turn_message`` (the graph's
+#: ``stream_callback`` cannot await) admits it past the bound with a warning (#23269 tracks making it block).
+#: Terminal messages and the end sentinel are always admitted. Streaming chunks are content, whatever their type.
 TURN_QUEUE_MAX = env_int_clamped("AUTOBOT_CHAT_TURN_QUEUE_MAX", 2000, 1, 1_000_000)
 PROGRESS_TYPES = frozenset({"thought", "planning", "debug", "utility", "progress"})
 REASON_DISCONNECT = "client_disconnect"
@@ -155,19 +156,26 @@ async def _finish_failed(turn: _Turn, queue: BoundedEventQueue, exc: Exception, 
 
 
 def _is_progress(data: Any) -> bool:
-    kind = data.get("type") if isinstance(data, dict) else getattr(data, "type", None)
-    return kind in PROGRESS_TYPES
+    """True for a whole progress message. A ``streaming`` chunk is LLM token data even when it is typed
+    ``thought``/``planning`` (``manager.py`` types reasoning chunks that way), so it is content, never progress."""
+    get = data.get if isinstance(data, dict) else lambda key, default=None: getattr(data, key, default)
+    metadata = get("metadata", None) or {}
+    return get("type", None) in PROGRESS_TYPES and not metadata.get("streaming", False)
 
 
-def emit(queue: BoundedEventQueue, data: Any) -> None:
-    """Queue *data* from a synchronous producer: progress drops oldest, content is never dropped (#23256)."""
+def emit_turn_message(queue: BoundedEventQueue, data: Any) -> None:
+    """Queue *data* from a synchronous producer: progress drops oldest, content is never dropped (#23256).
+
+    A synchronous producer (the graph's ``stream_callback``) cannot block, so content is admitted PAST the
+    bound by ``put_overbound``; making graph content block is #23269.
+    """
     if _is_progress(data):
         queue.put_droppable(data)
     else:
         queue.put_overbound(data)
 
 
-async def emit_async(queue: BoundedEventQueue, data: Any) -> None:
+async def emit_turn_message_async(queue: BoundedEventQueue, data: Any) -> None:
     """Queue *data* from an async producer: progress drops oldest, content blocks the producer (#23256)."""
     if _is_progress(data):
         queue.put_droppable(data)
@@ -261,12 +269,12 @@ def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> Asyn
     async def body(queue: BoundedEventQueue) -> None:
         if new_turn:
             await previous_turn_id(graph, session_id, prior)
-        callback = partial(emit, queue)
+        callback = partial(emit_turn_message, queue)
         config = {"configurable": {"thread_id": session_id, "manager": manager, "stream_callback": callback}}
         result = await graph.ainvoke(graph_input, config=config)
         # An interrupt (command approval needed) is the turn's last output.
         for intr in result.get("__interrupt__") or []:
-            emit(queue, intr.value)
+            emit_turn_message(queue, intr.value)
 
     def unfinished(reason: str) -> Awaitable[None]:
         return record_unfinished_turn(manager, graph, session_id, reason, prior if new_turn else None)
@@ -280,6 +288,6 @@ def stream_legacy_turn(manager, session_id: str, message: str, context: Any) -> 
     async def body(queue: BoundedEventQueue) -> None:
         async with aclosing(manager._process_message_stream_legacy(session_id, message, context)) as stream:
             async for msg in stream:
-                await emit_async(queue, msg)
+                await emit_turn_message_async(queue, msg)
 
     return stream_turn(session_id, body)

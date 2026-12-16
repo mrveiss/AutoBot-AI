@@ -7,6 +7,12 @@
 Full-queue policy per event class: a non-terminal ``state_change`` is status
 (the oldest is dropped, counted, at the bound); artifacts, terminal events and
 unparseable payloads are content and BLOCK the pub/sub reader.
+
+Blocking the reader stops it draining the Redis pub/sub connection, so a consumer
+that stays slow lets the server's client-output-buffer limit disconnect the
+subscriber. ``listen()`` then raises and :func:`enqueue_stream_failure` ends the
+SSE stream with an explicit ``error`` event (the same shape the stream uses for
+"Redis unavailable") instead of closing it silently with no terminal event.
 """
 
 import json
@@ -52,3 +58,13 @@ async def enqueue_pubsub_data(queue: BoundedEventQueue, data: str, task_id: str)
     if terminal:
         queue.put_overbound(None)  # sentinel — stop the loop
     return terminal
+
+
+#: The error event shape ``api/a2a.py`` already sends when Redis is unavailable.
+STREAM_INTERRUPTED_EVENT = json.dumps({"event": "error", "message": "Event stream interrupted"})
+
+
+def enqueue_stream_failure(queue: BoundedEventQueue) -> None:
+    """End the stream after a pub/sub failure: an error event, then the sentinel (both admitted past the bound)."""
+    queue.put_overbound(STREAM_INTERRUPTED_EVENT)
+    queue.put_overbound(None)

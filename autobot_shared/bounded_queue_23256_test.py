@@ -33,10 +33,11 @@ def test_drop_oldest_at_a_full_progress_queue_keeps_the_newest_and_counts():
     assert _dropped() == before + 1
 
 
-def test_content_is_never_evicted_by_progress():
+@pytest.mark.asyncio
+async def test_content_is_never_evicted_by_progress():
     queue, before = _queue(2), _dropped()
-    queue.put_nowait("token-1")
-    queue.put_nowait("token-2")
+    await queue.put("token-1")
+    await queue.put("token-2")
 
     assert queue.put_droppable("progress") is False
 
@@ -44,10 +45,11 @@ def test_content_is_never_evicted_by_progress():
     assert _dropped() == before + 1
 
 
-def test_progress_eviction_skips_content_and_drops_only_the_oldest_progress():
+@pytest.mark.asyncio
+async def test_progress_eviction_skips_content_and_drops_only_the_oldest_progress():
     queue = _queue(3)
     queue.put_droppable("p1")
-    queue.put_nowait("token")
+    await queue.put("token")
     queue.put_droppable("p2")
     queue.put_droppable("p3")
 
@@ -72,8 +74,78 @@ async def test_token_queue_blocks_the_producer_rather_than_dropping():
 @pytest.mark.asyncio
 async def test_overbound_admits_a_sentinel_into_a_full_queue_and_wakes_the_consumer():
     queue = _queue(1)
-    queue.put_nowait("t1")
+    await queue.put("t1")
     queue.put_overbound(None)
 
     assert queue.qsize() == 2
     assert [await queue.get(), await queue.get()] == ["t1", None]
+
+
+def test_put_droppable_after_overbound_items_never_raises_and_stays_correct():
+    queue, before = _queue(2), _dropped()
+    queue.put_droppable("p1")
+    for n in range(3):
+        queue.put_overbound(f"c{n}")  # 4 items in a bound of 2
+    assert queue.qsize() == 4
+
+    assert queue.put_droppable("p2") is False, "no droppable left to evict: the arrival is dropped"
+
+    assert [queue.get_nowait() for _ in range(queue.qsize())] == ["c0", "c1", "c2"]
+    assert _dropped() == before + 2, "one eviction (p1) and one dropped arrival (p2)"
+
+
+def test_put_droppable_over_bound_evicts_until_there_is_room():
+    queue = _queue(2)
+    for n in range(3):
+        queue.put_droppable(f"p{n}")
+    queue.put_overbound("c")
+
+    assert queue.put_droppable("p-new") is True, "both queued droppables are evicted to make room"
+    assert [queue.get_nowait(), queue.get_nowait()] == ["c", "p-new"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["put", "droppable", "overbound"])
+async def test_a_waiting_getter_is_woken_by_each_kind_of_put(kind):
+    queue = _queue(2)
+    getter = asyncio.create_task(queue.get())
+    await asyncio.sleep(0)
+    assert not getter.done()
+
+    if kind == "put":
+        await queue.put("x")
+    elif kind == "droppable":
+        queue.put_droppable("x")
+    else:
+        queue.put_overbound("x")
+
+    assert await asyncio.wait_for(getter, 1) == "x"
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_putter_is_woken_when_a_get_makes_room_below_the_bound():
+    queue = _queue(1)
+    await queue.put("a")
+    queue.put_overbound("b")  # 2 items, bound 1
+    blocked = asyncio.create_task(queue.put("c"))
+    await asyncio.sleep(0.01)
+
+    queue.get_nowait()
+    await asyncio.sleep(0.01)
+    assert not blocked.done(), "still at the bound after one get"
+    queue.get_nowait()
+    await asyncio.wait_for(blocked, 1)
+    assert queue.get_nowait() == "c"
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_getter_does_not_swallow_the_wakeup():
+    queue = _queue(2)
+    first = asyncio.create_task(queue.get())
+    second = asyncio.create_task(queue.get())
+    await asyncio.sleep(0)
+
+    queue.put_overbound("x")
+    first.cancel()
+
+    assert await asyncio.wait_for(second, 1) == "x"

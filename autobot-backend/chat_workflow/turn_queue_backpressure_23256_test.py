@@ -19,7 +19,7 @@ def _queue(maxsize: int) -> BoundedEventQueue:
 def test_progress_messages_drop_oldest_and_keep_the_newest():
     queue = _queue(2)
     for n in range(3):
-        turn_control.emit(queue, {"type": "thought", "content": str(n)})
+        turn_control.emit_turn_message(queue, {"type": "thought", "content": str(n)})
 
     assert [queue.get_nowait()["content"] for _ in range(2)] == ["1", "2"]
 
@@ -27,7 +27,7 @@ def test_progress_messages_drop_oldest_and_keep_the_newest():
 def test_sync_content_is_never_dropped_even_past_the_bound():
     queue = _queue(1)
     for n in range(3):
-        turn_control.emit(queue, {"type": "response", "content": str(n)})
+        turn_control.emit_turn_message(queue, {"type": "response", "content": str(n)})
 
     assert [queue.get_nowait()["content"] for _ in range(3)] == ["0", "1", "2"]
 
@@ -35,9 +35,9 @@ def test_sync_content_is_never_dropped_even_past_the_bound():
 @pytest.mark.asyncio
 async def test_async_content_blocks_the_producer_instead_of_dropping():
     queue = _queue(1)
-    await turn_control.emit_async(queue, {"type": "response", "content": "a"})
+    await turn_control.emit_turn_message_async(queue, {"type": "response", "content": "a"})
 
-    blocked = asyncio.create_task(turn_control.emit_async(queue, {"type": "response", "content": "b"}))
+    blocked = asyncio.create_task(turn_control.emit_turn_message_async(queue, {"type": "response", "content": "b"}))
     await asyncio.sleep(0.02)
     assert not blocked.done()
     assert (await queue.get())["content"] == "a"
@@ -47,3 +47,22 @@ async def test_async_content_blocks_the_producer_instead_of_dropping():
 
 def test_turn_queue_bound_is_env_backed_and_positive():
     assert turn_control.TURN_QUEUE_MAX >= 1
+
+
+@pytest.mark.parametrize("kind", ["approval_required", "error", "cancelled", "status", "response", "command_output"])
+def test_terminal_approval_and_content_types_are_never_progress(kind):
+    assert turn_control._is_progress({"type": kind, "content": "x"}) is False
+
+
+@pytest.mark.parametrize("kind", ["thought", "planning"])
+def test_a_streaming_reasoning_chunk_is_content_not_progress(kind):
+    """Reasoning tokens are typed thought/planning with metadata.streaming (manager.py); dropping one corrupts the text."""
+    assert turn_control._is_progress({"type": kind, "metadata": {"streaming": True}}) is False
+    assert turn_control._is_progress({"type": kind, "metadata": {}}) is True
+
+
+def test_a_message_object_is_classified_like_its_dict():
+    from async_chat_workflow import WorkflowMessage
+
+    assert turn_control._is_progress(WorkflowMessage(type="debug", content="d")) is True
+    assert turn_control._is_progress(WorkflowMessage(type="approval_required", content="a")) is False
