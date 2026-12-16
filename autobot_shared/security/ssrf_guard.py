@@ -348,6 +348,8 @@ async def pinned_request_with_redirects(
         status = resp.status
         await resp.release()
         await session.close()
+        # Trust ends at the first non-internal hop: internal -> public -> internal pins (and refuses) the last.
+        internal_start = internal_start and await _is_trusted_internal(current_url)
         current_url, current_method, current_headers, body = _next_hop(
             current_method, current_url, current_headers, body, status, location
         )

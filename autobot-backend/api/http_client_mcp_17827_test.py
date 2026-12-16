@@ -175,6 +175,16 @@ async def test_an_internal_start_may_reach_an_internal_hop_unpinned() -> None:
 
 
 @pytest.mark.asyncio
+async def test_trust_ends_at_the_first_public_hop_so_internal_public_internal_is_refused() -> None:
+    internal = ("http://127.0.0.1:8001", "http://localhost:8002")
+    hops = [_response(302, ALLOWED_2), _response(302, "http://localhost:8002/back"), _response(200)]
+    result, calls, _ = await _run(hops, url=INTERNAL, real_pin=True, internal=internal)
+    assert isinstance(result, HTTPException) and result.status_code == 403
+    assert [c["url"] for c in calls] == [INTERNAL, ALLOWED_2]  # the return to an internal origin never connected
+    assert calls[0]["connector"] is None and calls[1]["connector"] is not None
+
+
+@pytest.mark.asyncio
 async def test_a_public_start_redirecting_to_an_internal_origin_is_pinned_and_refused() -> None:
     internal = ("http://127.0.0.1:8001",)
     hop2 = "http://127.0.0.1:8001/start"  # on the tool allowlist AND internal, but the chain started public
