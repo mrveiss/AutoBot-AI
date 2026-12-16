@@ -107,8 +107,8 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/composables/useWorkflowBuilder.ts": 1269,  # #17677: 1293 -> 1292 -> 1284; #21033: -> 1278
     "autobot-frontend/src/config/__tests__/ssot-config.spec.ts": 626,
     "autobot-frontend/src/config/ssot-config.ts": 772,  # #22750 -31
-    "autobot-frontend/src/models/controllers/ChatController.ts": 1082,
-    "autobot-frontend/src/models/repositories/ChatRepository.ts": 636,
+    "autobot-frontend/src/models/controllers/ChatController.ts": 1074,
+    "autobot-frontend/src/models/repositories/ChatRepository.ts": 623,
     "autobot-frontend/src/models/repositories/KnowledgeRepository.ts": 865,
     "autobot-frontend/src/router/index.ts": 1288,  # #20605 + #20631: 1385 -> 1305
     "autobot-frontend/src/services/GlobalWebSocketService.ts": 901,
