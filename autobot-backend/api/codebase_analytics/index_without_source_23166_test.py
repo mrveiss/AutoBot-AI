@@ -1,0 +1,130 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""An index run with no source never deletes another source's rows (#23166).
+
+The Index button sent ``{root_path}`` with no source selected; the run then had ``source_id=None`` and
+``_recreate_chromadb_collection`` dropped the collection every source shares. Contrast: the fake collection
+below holds the rows of two sources, and the run that has none of its own must leave them all.
+"""
+
+from __future__ import annotations
+
+import ast
+import tokenize
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from api.codebase_analytics import chromadb_storage
+from api.codebase_analytics.endpoints import indexing
+from api.source_scope import analysis_scope, is_analysis_scope, require_source_id
+from autobot_shared.testfile_names import is_test_filename
+
+_PACKAGE = Path(__file__).parent
+
+
+class _SharedCollection:
+    """The one ``autobot_code`` collection: rows of several sources, ``where={"source_id": x}`` filtering."""
+
+    def __init__(self) -> None:
+        self.rows = {"a1": "src-a", "a2": "src-a", "b1": "src-b"}
+
+    async def get(self, where=None, include=None):
+        wanted = (where or {}).get("source_id")
+        return {"ids": [i for i, s in self.rows.items() if wanted is None or s == wanted]}
+
+    async def delete(self, ids):
+        for i in ids:
+            self.rows.pop(i, None)
+
+
+class _Client:
+    """A client whose ``delete_collection`` empties the shared collection, as ChromaDB's does."""
+
+    def __init__(self, collection: _SharedCollection) -> None:
+        self.collection = collection
+        self.dropped = False
+
+    async def delete_collection(self, name: str) -> None:
+        self.dropped = True
+        self.collection.rows.clear()
+
+    async def get_or_create_collection(self, name, metadata=None):
+        return self.collection
+
+
+@pytest.fixture
+def shared(monkeypatch):
+    collection = _SharedCollection()
+    client = _Client(collection)
+    monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(return_value=client))
+    return collection, client
+
+
+async def test_a_run_with_no_source_leaves_every_sources_rows_intact(shared):
+    collection, client = shared
+    with pytest.raises(ValueError):
+        await chromadb_storage._recreate_chromadb_collection("task", source_id=None)
+    assert collection.rows == {"a1": "src-a", "a2": "src-a", "b1": "src-b"}
+    assert client.dropped is False
+
+
+async def test_initialising_a_run_with_no_source_is_refused_before_any_cleanup(monkeypatch):
+    clear = AsyncMock()
+    monkeypatch.setattr(chromadb_storage, "_clear_redis_codebase_cache", clear)
+    update_phase = MagicMock()
+    with pytest.raises(ValueError):
+        await chromadb_storage._initialize_chromadb_collection("task", AsyncMock(), update_phase, source_id=None)
+    clear.assert_not_called()
+    update_phase.assert_not_called()
+
+
+async def test_a_scoped_run_deletes_only_its_own_rows(shared):
+    collection, client = shared
+    await chromadb_storage._recreate_chromadb_collection("task", source_id="src-a")
+    assert collection.rows == {"b1": "src-b"}
+    assert client.dropped is False
+
+
+def test_a_root_path_run_is_indexed_under_its_own_analysis_scope() -> None:
+    """Dev mode keeps working: the run gets a scope id of its own, which the storage layer accepts."""
+    scope = analysis_scope("/work/project")
+    assert is_analysis_scope(scope) and require_source_id(scope, "index run") == scope
+    assert scope != analysis_scope("/work/other")
+    assert "analysis_scope(root_path)" in Path(indexing.__file__).read_text(encoding="utf-8")
+
+
+def _calls_delete_collection(source: str) -> bool:
+    """True when the source calls ``delete_collection`` (bare or as an attribute): comments and strings never count."""
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if (isinstance(func, ast.Attribute) and func.attr == "delete_collection") or (
+            isinstance(func, ast.Name) and func.id == "delete_collection"
+        ):
+            return True
+    return False
+
+
+def test_the_collection_drop_detector_sees_calls_only() -> None:
+    """Control: a comment or a string naming it passes; a real call, awaited or not, trips the detector."""
+    assert not _calls_delete_collection("# never client.delete_collection(name)\nx = 1\n")
+    assert not _calls_delete_collection('"""delete_collection"""\nNAME = "delete_collection"\n')
+    assert _calls_delete_collection("async def f(c):\n    await c.delete_collection('x')\n")
+    assert _calls_delete_collection("delete_collection('x')\n")
+
+
+def test_no_code_in_the_indexing_package_drops_a_collection() -> None:
+    """The shared collection is never dropped from indexing code (#23166); a new `delete_collection` call fails here."""
+    files = [p for p in _PACKAGE.rglob("*.py") if not is_test_filename(p.name, include_js=False)]
+    assert len(files) >= 20, f"only {len(files)} modules found: the sweep did not look where it should"
+    found = []
+    for path in files:
+        with tokenize.open(path) as handle:
+            if _calls_delete_collection(handle.read()):
+                found.append(path.name)
+    assert sorted(found) == [], f"indexing code must delete a source's documents, never the collection: {sorted(found)}"

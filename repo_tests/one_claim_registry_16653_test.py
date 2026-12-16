@@ -188,6 +188,14 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "#11607 — Celery task dedup by task id.",
     ),
+    "autobot-backend/api/codebase_analytics/index_dedup.py": (
+        3,
+        "#22435, tracked fork until #23236 -- one index run per source across workers: the run claim "
+        "acquired with its last-owner mark (one script), its renew-or-revive script, and the holderless "
+        "admission mark. work_claims has no "
+        "fencing record that outlives a claim and no guarded write in the analytics database, so a lapsed run "
+        "could not be told from a superseded one.",
+    ),
     "autobot_shared/coordination/work_claims_lua.py": (
         2,
         "#15947 — THE claim registry (its Lua acquire/lease scripts, split out of work_claims.py). Every agent scope claim goes through it.",
