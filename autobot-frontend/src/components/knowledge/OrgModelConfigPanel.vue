@@ -10,7 +10,8 @@
       </BaseButton>
     </div>
     <p>{{ $t('knowledge.orgModelConfig.description') }}</p>
-    <p v-if="!hasStored" data-testid="org-config-unset">
+    <p v-if="!loaded && busy" data-testid="org-config-loading">{{ $t('common.loading') }}</p>
+    <p v-if="loaded && !hasStored" data-testid="org-config-unset">
       {{ $t('knowledge.orgModelConfig.notSet') }}
     </p>
 
@@ -47,7 +48,7 @@ import { useOrgModelConfig, type OrgModelForm } from '@/composables/knowledge/us
 
 const FIELDS: (keyof OrgModelForm)[] = ['llm_provider', 'llm_model', 'embedding_model']
 
-const { form, busy, error, saved, hasStored, load, save, effectiveText } = useOrgModelConfig()
+const { form, busy, error, saved, hasStored, loaded, load, save, effectiveText } = useOrgModelConfig()
 
 onMounted(load)
 </script>

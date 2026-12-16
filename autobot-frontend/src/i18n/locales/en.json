@@ -3389,6 +3389,8 @@
       "refresh": "Refresh",
       "save": "Save preference",
       "saved": "Organisation model preference saved.",
+      "loadFailed": "Could not load the organisation model preference.",
+      "saveFailed": "Could not save the organisation model preference.",
       "fields": {
         "llm_provider": "LLM provider",
         "llm_model": "LLM model",

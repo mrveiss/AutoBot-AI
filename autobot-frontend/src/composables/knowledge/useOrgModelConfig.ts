@@ -10,10 +10,13 @@
  * (`GET` and `PUT /api/knowledge_base/org-config`). Both calls go through the typed ApiClient, so the
  * paths and bodies are checked against the generated api.ts. `stored` is what the org persisted (null
  * when it never did); `effective` is that merged over the SSOT defaults, which is what the form shows
- * as placeholders. The PUT is admin-only; a refusal is surfaced verbatim in `error`.
+ * as placeholders. The PUT replaces the whole stored config, so a field the form does not edit
+ * (`embedding_dimension`) is sent back as it was stored. The PUT is admin-only; a refusal is surfaced
+ * verbatim in `error`, and an error with no message of its own gets a translated fallback.
  */
 
 import { ref } from 'vue'
+import i18n from '@/i18n'
 import apiClient from '@/utils/ApiClient'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
 import { createLogger } from '@/utils/debugUtils'
@@ -30,17 +33,24 @@ export interface OrgModelForm {
   embedding_model: string
 }
 
-/** An empty field means "no preference": the backend falls back to the SSOT default for it. */
-export function toPayload(form: OrgModelForm): OrgModelConfig {
+type StoredConfig = OrgModelConfigResponse['stored']
+
+/**
+ * An empty field means "no preference": the backend falls back to the SSOT default for it. The PUT is
+ * a full replace, so `embedding_dimension` (not on the form) is carried over from *stored* unchanged.
+ */
+export function toPayload(form: OrgModelForm, stored: StoredConfig = null): OrgModelConfig {
   const pick = (value: string): string | null => value.trim() || null
+  const dimension = stored?.embedding_dimension
   return {
     llm_provider: pick(form.llm_provider),
     llm_model: pick(form.llm_model),
     embedding_model: pick(form.embedding_model),
+    embedding_dimension: typeof dimension === 'number' ? dimension : null,
   }
 }
 
-function toForm(stored: OrgModelConfigResponse['stored']): OrgModelForm {
+function toForm(stored: StoredConfig): OrgModelForm {
   const text = (key: keyof OrgModelForm): string => String(stored?.[key] ?? '')
   return {
     llm_provider: text('llm_provider'),
@@ -56,11 +66,15 @@ export function useOrgModelConfig() {
   const error = ref('')
   const saved = ref(false)
   const hasStored = ref(false)
+  const loaded = ref(false)
+  let stored: StoredConfig = null
 
   function apply(res: OrgModelConfigResponse): void {
-    form.value = toForm(res.stored)
+    stored = res.stored ?? null
+    form.value = toForm(stored)
     effective.value = res.effective ?? {}
-    hasStored.value = !!res.stored
+    hasStored.value = !!stored
+    loaded.value = true
   }
 
   async function run(action: () => Promise<OrgModelConfigResponse>, label: string): Promise<boolean> {
@@ -71,7 +85,7 @@ export function useOrgModelConfig() {
       return true
     } catch (err) {
       logger.error(`Org model config ${label} failed:`, err)
-      error.value = extractApiErrorMessage(err, '')
+      error.value = extractApiErrorMessage(err, i18n.global.t(`knowledge.orgModelConfig.${label}Failed`))
       return false
     } finally {
       busy.value = false
@@ -85,7 +99,7 @@ export function useOrgModelConfig() {
 
   const save = async (): Promise<boolean> => {
     const ok = await run(
-      () => apiClient.call('put', '/api/knowledge_base/org-config', { body: toPayload(form.value) }),
+      () => apiClient.call('put', '/api/knowledge_base/org-config', { body: toPayload(form.value, stored) }),
       'save',
     )
     saved.value = ok
@@ -94,5 +108,5 @@ export function useOrgModelConfig() {
 
   const effectiveText = (key: keyof OrgModelForm): string => String(effective.value[key] ?? '')
 
-  return { form, effective, busy, error, saved, hasStored, load, save, effectiveText }
+  return { form, effective, busy, error, saved, hasStored, loaded, load, save, effectiveText }
 }
