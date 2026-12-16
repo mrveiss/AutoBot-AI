@@ -122,8 +122,12 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # the Approvals inbox; the SLM secrets page links to it in the frontend half of the same group.
     "/api/secrets/migration": "an SLM administrator, over HTTP (no UI yet; the frontend half of #22630)",
     # #23198: ending or abandoning a root-key rotation is an admin's explicit step after rotating the SLM root key
-    # (abort lifts the write block before any entry moved, finish ends a completed rotation); no screen calls it yet.
-    "/api/secrets/vault/rotation": "an SLM administrator, over HTTP after a root-key rotation (no UI yet; #22630)",
+    # (abort lifts the write block before any entry moved, finish ends a completed rotation); no screen calls it yet
+    # and no issue tracks one. The operator step is documented in docs/security/ENTERPRISE_SSO_ADMIN_RUNBOOK.md 5.4.
+    "/api/secrets/vault/rotation": (
+        "an SLM administrator, over HTTP after rotating the root key: finish when every worker runs the new key, abort "
+        "while no entry has moved (no UI yet; docs/security/ENTERPRISE_SSO_ADMIN_RUNBOOK.md 5.4)"
+    ),
     # #22613: the knowledge-base backup scheduler's health (#3294) is read by an administrator over HTTP; no screen
     # calls it. It only looked wired while the removed main-GUI `deleteBackup` (`/system/backup/${id}`) matched its
     # shape. The SLM's backup screens use the unrelated `/stateful/backups`, so there is no SLM equivalent to rewire.

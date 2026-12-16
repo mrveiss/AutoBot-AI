@@ -28,26 +28,18 @@ import importlib.util as _ilu  # noqa: E402
 import sys
 from pathlib import Path
 
-_ms_spec = _ilu.spec_from_file_location("_slm_module_stub", Path(__file__).parent / "tests" / "_module_stub.py")
-_ms_mod = _ilu.module_from_spec(_ms_spec)
-_ms_spec.loader.exec_module(_ms_mod)
-_PUBLISHED: list = []  # every ``sys.modules`` key this file writes at import, undone by ``pytest_unconfigure``
+from testkit.module_stubs import StubSet  # noqa: E402
 
-
-def _publish(name: str, mod) -> None:
-    """Put *mod* in ``sys.modules`` as *name* and remember it, so the session end takes it back out."""
-    sys.modules[name] = mod
-    _PUBLISHED.append(name)
+#: Every ``sys.modules`` key this file writes at import goes through it, so the session end takes them back out.
+_STUBS = StubSet()
 
 
 def pytest_unconfigure(config) -> None:
-    """Take back every module this file published, so none outlives the session that needed it."""
-    for _name in reversed(_PUBLISHED):
-        sys.modules.pop(_name, None)
-    _PUBLISHED.clear()
+    """Take back every module this file installed, so none outlives the session that needed it."""
+    _STUBS.restore()
 
 
-_publish("_slm_module_stub", _ms_mod)
+_ms_mod = _STUBS.real_load("_slm_module_stub", Path(__file__).parent / "tests" / "_module_stub.py")
 ModuleStub = _ms_mod.ModuleStub
 
 _SLM_ROOT = Path(__file__).resolve().parent
@@ -129,9 +121,7 @@ import importlib.util as _importlib_util  # noqa: E402
 # module with no NodeStatus. Production resolves the SLM's own; so does the suite.
 # service_status (#16019) is not on the suite's path at all (#20796).
 for _top in ("status_enums", "service_status"):
-    _top_spec = _importlib_util.spec_from_file_location(_top, Path(__file__).parent / f"{_top}.py")
-    _publish(_top, _importlib_util.module_from_spec(_top_spec))
-    _top_spec.loader.exec_module(sys.modules[_top])
+    _STUBS.real_load(_top, Path(__file__).parent / f"{_top}.py")
 
 _REAL_SERVICE_MODULES = (
     # #22211: code_sync's update paths run through it; a MagicMock here cannot be awaited.
@@ -225,11 +215,8 @@ for _name in _REAL_SERVICE_MODULES:
     _path = Path(__file__).parent / "services" / f"{_name}.py"
     if not _path.is_file():
         raise RuntimeError(f"conftest: services/{_name}.py is named here but does not exist")
-    _spec = _importlib_util.spec_from_file_location(f"services.{_name}", _path)
-    _mod = _importlib_util.module_from_spec(_spec)
-    _publish(f"services.{_name}", _mod)
     try:
-        _spec.loader.exec_module(_mod)
+        _mod = _STUBS.real_load(f"services.{_name}", _path)
     except ImportError as _exc:
         # A third-party dependency this module needs is absent here (#14326).
         # Bind a placeholder that raises ImportError naming BOTH this module and
@@ -259,7 +246,7 @@ for _name in _REAL_SERVICE_MODULES:
         # and then `aiohttp` (a2a_card_fetcher), taking down tests unrelated to
         # either.
         _mod = _unavailable_module(f"services.{_name}", _exc)
-        _publish(f"services.{_name}", _mod)
+        _STUBS.install_module(f"services.{_name}", _mod)
         print(f"conftest: services.{_name} not real-loaded ({_exc}) — bound as an unavailable-module placeholder")
     # Bound for BOTH paths: the placeholder has to be reachable through the
     # parent, or the MagicMock parent fabricates a child mock over it.

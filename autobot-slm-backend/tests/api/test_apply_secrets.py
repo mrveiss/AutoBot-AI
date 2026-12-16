@@ -482,11 +482,6 @@ def test_a_delete_that_could_consult_the_backend_files_no_proposal_and_records_n
     assert [e["operation"] for e in vault_routes.audit] == ["set", "delete"]
 
 
-async def _mark_rotation(vault, new_root):
-    async with vault.module._scoped(None) as session:
-        await vault.rotation._mark_rotation(session, vault.rotation._new_kek(new_root), moving=True)
-
-
 def _new_root() -> str:
     import base64
     import os
@@ -496,7 +491,7 @@ def _new_root() -> str:
 
 def test_the_abort_route_lifts_a_marked_rotation_audits_it_and_commits(vault_routes):
     new_root = _new_root()
-    _run(_mark_rotation(vault_routes, new_root))
+    _run(_slm_double.mark_rotation_unmoved(vault_routes, new_root))
     db = FakeAsyncSession()
     db.commit = AsyncMock()
 
@@ -550,7 +545,7 @@ def test_the_abort_route_is_a_404_when_no_rotation_is_marked_and_a_422_for_a_mal
 def test_the_finish_route_removes_the_marker_audits_it_and_commits(vault_routes, monkeypatch):
     new_root = _new_root()
     monkeypatch.setenv(_slm_double.ROOT_KEY_ENV, new_root)  # this process has cut over
-    _run(_mark_rotation(vault_routes, new_root))
+    _run(_slm_double.mark_rotation_unmoved(vault_routes, new_root))
     db = FakeAsyncSession()
     db.commit = AsyncMock()
 
@@ -571,7 +566,7 @@ def test_the_finish_route_is_a_404_without_a_rotation_and_a_422_for_a_key_that_i
                 _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
             )
         )
-    _run(_mark_rotation(vault_routes, _new_root()))
+    _run(_slm_double.mark_rotation_unmoved(vault_routes, _new_root()))
     with pytest.raises(HTTPException) as wrong:
         _run(
             _secrets_mod.finish_vault_rotation(

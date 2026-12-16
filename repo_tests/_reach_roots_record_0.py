@@ -390,6 +390,4 @@ REACH_ROOTS = {
         "autobot-slm-backend",
         "autobot_shared",
     ),
-    "repo_tests/one_content_digest_15722_test.py": ("autobot-backend", "autobot_shared"),
-    "repo_tests/one_deployment_mode_detector_12771_test.py": ("autobot-backend/", "autobot-infrastructure/"),
 }

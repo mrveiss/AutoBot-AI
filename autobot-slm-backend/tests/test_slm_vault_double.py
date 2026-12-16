@@ -255,3 +255,21 @@ def install(monkeypatch, *consumers) -> Double:
         if held is not None:
             _complete_held_client(held)
     return double
+
+
+async def mark_rotation_unmoved(vault, new_root: str) -> None:
+    """Put a rotation marker that records no move (the key it names, no ``moved`` flag) into the vault's rows.
+
+    The one shape both ``slm_vault_rotation_test`` and ``test_apply_secrets`` need for "a rotation is marked, nothing
+    has moved yet": abort lifts it, finish ends it. ``_mark_rotation(..., moving=True)`` would also set ``moved``.
+    """
+    target = vault.rotation._kek_fingerprint(vault.rotation._new_kek(new_root))
+    marker = vault.module.SlmVaultSecret(
+        secret_id="marker-id",
+        name=vault.module.ROTATION_MARKER,
+        secret_type=vault.module.MARKER_TYPE,
+        sealed_value={vault.rotation.TARGET_KEY: target},
+        wrapped_dek={},
+    )
+    async with vault.module._scoped(None) as session:
+        vault.module._add(session, marker)

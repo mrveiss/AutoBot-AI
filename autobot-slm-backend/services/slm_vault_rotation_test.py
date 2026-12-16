@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-from test_slm_vault_double import ROOT_KEY_ENV, install  # noqa: E402
+from test_slm_vault_double import ROOT_KEY_ENV, install, mark_rotation_unmoved  # noqa: E402
 
 _TYPE = "system-secret"
 KEY, FIRST, SECOND = "hf_token", "first-value-0123", "second-value-4567"  # pragma: allowlist secret
@@ -106,20 +106,6 @@ def test_finish_removes_the_marker_audits_it_and_needs_the_marked_key(vault):
     assert vault.module.ROTATION_MARKER not in vault.rows
 
 
-async def _mark(vault, new_root):
-    """A marker that records no move (the shape an earlier marker may have): the key it names, no ``moved`` flag."""
-    target = vault.rotation._kek_fingerprint(vault.rotation._new_kek(new_root))
-    marker = vault.module.SlmVaultSecret(
-        secret_id="marker-id",
-        name=vault.module.ROTATION_MARKER,
-        secret_type=vault.module.MARKER_TYPE,
-        sealed_value={vault.rotation.TARGET_KEY: target},
-        wrapped_dek={},
-    )
-    async with vault.module._scoped(None) as session:
-        vault.module._add(session, marker)
-
-
 def test_abort_is_refused_while_an_entry_is_sealed_under_the_new_key_and_lists_it(vault):
     new_root = _rotating(vault)
     with pytest.raises(vault.module.SlmVaultRotationNotAbortable) as refused:
@@ -131,7 +117,7 @@ def test_abort_is_refused_while_an_entry_is_sealed_under_the_new_key_and_lists_i
 def test_abort_lifts_a_rotation_marked_before_any_entry_moved_and_audits_it(vault):
     _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE, actor="admin-1"))
     new_root = _new_root()
-    _run(_mark(vault, new_root))
+    _run(mark_rotation_unmoved(vault, new_root))
     assert _run(vault.rotation.abort_rotation(None, new_root, actor="admin-3")) is True
     assert _run(vault.rotation.abort_rotation(None, new_root, actor="admin-3")) is False
     _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE, actor="admin-1"))
@@ -169,7 +155,7 @@ def test_finish_lists_an_entry_whose_dek_moved_but_whose_value_does_not_open(vau
 
 def test_abort_refuses_a_key_the_marker_does_not_name(vault):
     new_root = _new_root()
-    _run(_mark(vault, new_root))
+    _run(mark_rotation_unmoved(vault, new_root))
     with pytest.raises(vault.module.SlmVaultError):
         _run(vault.rotation.abort_rotation(None, _new_root(), actor="admin-3"))
     assert vault.module.ROTATION_MARKER in vault.rows
