@@ -95,6 +95,7 @@ class LiveEventManager:
         self._client_channels: Dict[int, Set[str]] = {}
         # #23255: one bounded queue + writer task per connected client.
         self._senders: Dict[int, ClientSender] = {}
+        self._dropping: Set[int] = set()  # clients with a drop in flight: ws.close() runs once (#23255)
         self._lock = asyncio.Lock()
 
     def _ws_key(self, ws: WebSocket) -> int:
@@ -160,20 +161,35 @@ class LiveEventManager:
         logger.debug("Client removed from all channel subscriptions")
 
     async def _drop_client(self, ws: WebSocket) -> None:
-        """Remove a stalled client, then close its socket within the send timeout (#23255)."""
-        await self.remove_client(ws)
+        """Remove a stalled client, then close its socket within the send timeout (#23255).
+
+        Idempotent: a client already removed, or with a drop in flight, is left alone, so a burst of
+        publishes that each see the overflow closes the socket once.
+        """
+        key = self._ws_key(ws)
+        if key not in self._senders or key in self._dropping:
+            return
+        self._dropping.add(key)
         try:
+            await self.remove_client(ws)
             await asyncio.wait_for(ws.close(), CLIENT_SEND_TIMEOUT_S)
         except Exception as exc:
             logger.debug("Closing dropped live-event client failed: %s", exc)
+        finally:
+            self._dropping.discard(key)
 
     async def drain(self) -> None:
-        """Wait until every client's queued messages have been handed to its socket."""
-        for sender in list(self._senders.values()):
-            await sender.drain()
+        """Wait until every client's queued messages have been handed to its socket (bounded per client)."""
+        await asyncio.gather(*(sender.drain() for sender in list(self._senders.values())))
 
     async def shutdown(self) -> None:
-        """Stop every client's writer task (app shutdown)."""
+        """Deliver what is queued, then stop every writer task (app shutdown).
+
+        Delivery is asynchronous, so messages published just before shutdown may still be queued: they
+        are drained first, each client bounded by the send timeout. What a stalled client had not
+        received by then is lost with its connection.
+        """
+        await self.drain()
         async with self._lock:
             senders = list(self._senders.values())
             self._senders.clear()
@@ -233,6 +249,10 @@ class LiveEventManager:
         workers.  It previously came from a process-local dict, which reset on
         restart and diverged across processes — an id a client trusts but which
         silently restarts is worse than no id at all.
+
+        Delivery is asynchronous: each client has its own bounded queue and writer, so the returned
+        count is the number of clients the message was QUEUED for, not the number that received it. A
+        client whose queue overflows or whose send times out is dropped and closed.
 
         ``durable`` additionally records the event in the channel's replay
         window so a reconnecting client can ask for what it missed (#14818).

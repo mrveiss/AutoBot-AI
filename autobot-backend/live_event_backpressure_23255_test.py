@@ -142,3 +142,54 @@ async def test_durable_publish_still_appends_to_the_replay_window(manager):
     stream.append.assert_awaited_once()
     assert ws.send_json.await_args.args[0]["event_id"] == stream.append.await_args.args[1]["event_id"]
     await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_delivers_queued_messages_before_cancelling_the_writers(manager):
+    async def slow_send(_message):
+        await asyncio.sleep(0.01)
+
+    ws = _ws(AsyncMock(side_effect=slow_send))
+    await manager.subscribe(ws, "global")
+    for n in range(5):
+        await manager.publish("global", "e", {"n": n})
+
+    await manager.shutdown()
+
+    assert ws.send_json.await_count == 5, "messages queued before shutdown must be delivered, not cancelled"
+    assert manager._senders == {}
+
+
+@pytest.mark.asyncio
+async def test_a_burst_of_publishes_after_overflow_closes_the_socket_once(manager):
+    stalled = _ws(_never_returns)
+    await manager.subscribe(stalled, "global")
+
+    with patch.object(client_sender, "CLIENT_QUEUE_MAX", 1):
+        manager._senders.clear()
+        manager._ensure_sender(stalled)
+        for n in range(6):
+            await manager.publish("global", "e", {"n": n})
+            await asyncio.sleep(0.01)
+
+    await _until(lambda: stalled.close.await_count >= 1)
+    await asyncio.sleep(0.05)
+    assert stalled.close.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failing_on_drop_is_logged_and_does_not_escape_the_writer():
+    async def failing_send(_message):
+        raise RuntimeError("socket closed")
+
+    async def failing_on_drop(_sender, _reason):
+        raise ValueError("removal failed")
+
+    sender = client_sender.ClientSender(
+        failing_send, namespace="live_events", failure_reason="client_send_failed", on_drop=failing_on_drop
+    )
+    sender.enqueue({"m": 1})
+
+    await _until(lambda: sender._task.done())
+    assert sender._task.exception() is None
+    assert sender.closed

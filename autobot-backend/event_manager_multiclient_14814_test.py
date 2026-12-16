@@ -202,3 +202,23 @@ async def test_never_returning_callback_does_not_block_publish_or_other_clients_
     await asyncio.wait_for(manager.publish("progress", {"pct": 1}), 0.5)
     await _until(lambda: len(good_received) == 1)
     await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_unregister_inside_a_loop_awaits_the_cancelled_writer_23255():
+    """Unregistering closes the sender through a tracked task, so the writer is awaited, not orphaned."""
+    manager = EventManager()
+
+    async def stalled(event):
+        await asyncio.Event().wait()
+
+    manager.register_websocket_broadcast(stalled)
+    await manager.publish("progress", {"pct": 1})
+    sender = manager._senders[stalled]
+    writer = sender._task
+
+    manager.unregister_websocket_broadcast(stalled)
+
+    await _until(writer.done)
+    assert sender.closed
+    assert stalled not in manager._senders

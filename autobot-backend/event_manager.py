@@ -10,6 +10,7 @@ Publishes named events to all registered async callbacks; supports
 both fire-and-forget and awaitable delivery patterns.
 """
 
+import asyncio
 import inspect
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Set
@@ -119,16 +120,27 @@ class EventManager:
         """Remove one connection's broadcast callback, leaving the others intact."""
         self._websocket_broadcast_callbacks.discard(callback)
         sender = self._senders.pop(callback, None)
-        if sender is not None:
-            sender.cancel()
+        if sender is None:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            sender.cancel()  # no loop: nothing to await on
+        else:
+            fire_and_forget(sender.aclose(), name="event-broadcast-sender-close")  # awaited, not just cancelled
 
     async def drain(self) -> None:
-        """Wait until every connection's queued events have been handed to its callback."""
-        for sender in list(self._senders.values()):
-            await sender.drain()
+        """Wait until every connection's queued events have been handed to its callback (bounded per client)."""
+        await asyncio.gather(*(sender.drain() for sender in list(self._senders.values())))
 
     async def shutdown(self) -> None:
-        """Stop every connection's writer task (app shutdown)."""
+        """Deliver what is queued, then stop every connection's writer task (app shutdown).
+
+        Delivery is asynchronous (``publish`` returns once the event is queued for each callback), so
+        queued events are drained first, bounded per client by the send timeout; what a stalled client
+        had not received by then is lost.
+        """
+        await self.drain()
         senders = list(self._senders.values())
         self._senders.clear()
         self._websocket_broadcast_callbacks.clear()
@@ -159,6 +171,9 @@ class EventManager:
     async def publish(self, event_type: str, payload: Dict[str, Any]):
         """Publishes an event to all registered listeners and broadcasts
         via WebSocket.
+
+        Broadcast delivery is asynchronous: the event is queued for each registered callback and sent
+        by that callback's own writer task, so a stalled client cannot delay the others or this call.
         """
         event_data = {"type": event_type, "payload": payload}
 

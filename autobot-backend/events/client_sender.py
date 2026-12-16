@@ -97,12 +97,24 @@ class ClientSender:
         """Count the drop and hand the client to the owner for removal."""
         self._closed = True
         record_message_dropped(self._namespace, reason)
-        await self._on_drop(self, reason)
+        try:
+            await self._on_drop(self, reason)
+        except Exception as exc:
+            logger.error("Removing a dropped client (%s) failed: %s", reason, exc, exc_info=True)
 
     async def drain(self) -> None:
-        """Wait until every queued message has been handed to the socket, bounded by the send timeout."""
-        if self._task is not None and not self._closed:
+        """Wait until every queued message has been handed to the socket, bounded by the send timeout.
+
+        A client that does not drain in time is reported and left; its undelivered messages are lost.
+        """
+        if self._task is None or self._closed:
+            return
+        try:
             await asyncio.wait_for(self._queue.join(), CLIENT_SEND_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Client did not drain %d queued message(s) within %ss", self._queue.qsize(), CLIENT_SEND_TIMEOUT_S
+            )
 
     def cancel(self) -> None:
         """Stop the writer from synchronous code (never from inside the writer itself)."""

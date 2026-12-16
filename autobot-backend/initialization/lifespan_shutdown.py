@@ -201,6 +201,8 @@ async def stop_event_client_senders(report: "_ShutdownReport") -> None:
     from live_event_manager import get_live_event_manager
 
     try:
+        # Drain first (bounded by the send timeout) so events queued just before shutdown are delivered.
+        await asyncio.gather(get_live_event_manager().drain(), get_event_manager().drain())
         await get_live_event_manager().shutdown()
         await get_event_manager().shutdown()
         logger.info("✅ Event client senders stopped")
