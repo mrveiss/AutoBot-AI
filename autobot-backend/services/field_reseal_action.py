@@ -138,22 +138,36 @@ async def _reseal_pm_configs(session: "AsyncSession", previous: bytes) -> SiteOu
     return out
 
 
-async def _reseal_pm_isolated(session: "AsyncSession", previous: bytes) -> SiteOutcome:
+async def _reset_after_lost_connection(approval: "Approval", session: "AsyncSession") -> None:
+    """Roll the outer transaction back and reload the approval: a savepoint rollback cannot repair it.
+
+    After a lost connection the next commit would raise ``PendingRollbackError``, so the outcome record (and the
+    dispatcher's failure record on this same session) would never be written. Nothing is lost by the rollback:
+    the PM site's writes were already undone, and the Redis sites have not been touched yet.
+    """
+    await session.rollback()
+    await session.refresh(approval)  # a rollback expires the loaded approval; the outcome record reads it
+
+
+async def _reseal_pm_isolated(approval: "Approval", session: "AsyncSession", previous: bytes) -> SiteOutcome:
     """A database error on the PM site is that site's failure, never the batch's, like the Redis sites (#22994).
 
     The savepoint undoes the site's partial writes and keeps the transaction usable for the sites and the outcome
-    record that follow, so the site is reported as failed with nothing re-sealed in it.
+    record that follow, so the site is reported as failed with nothing re-sealed in it. A database error that
+    invalidated the connection is the exception: the transaction is then unusable, so it is reset first.
     """
     try:
         async with session.begin_nested():
             return await _reseal_pm_configs(session, previous)
     except Exception as exc:  # noqa: BLE001 -- any database error; CancelledError still propagates
         logger.error("Re-seal of %s failed: %s", PM_SITE, type(exc).__name__)
+        if getattr(exc, "connection_invalidated", False):  # SQLAlchemy DBAPIError: the connection is gone
+            await _reset_after_lost_connection(approval, session)
         return SiteOutcome(PM_SITE, failed=[f"{PM_SITE} (database error)"])
 
 
-async def _reseal_all(session: "AsyncSession", previous: bytes) -> list[SiteOutcome]:
-    outcomes = [await _reseal_pm_isolated(session, previous)]
+async def _reseal_all(approval: "Approval", session: "AsyncSession", previous: bytes) -> list[SiteOutcome]:
+    outcomes = [await _reseal_pm_isolated(approval, session, previous)]
     redis = await get_async_redis_client()
     for site in redis_sites():
         if redis is None:
@@ -174,7 +188,7 @@ async def execute_field_reseal(approval: "Approval", session: "AsyncSession") ->
     except RuntimeError:
         await _record(approval, session, False, "AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS is not usable; nothing was changed")
         return
-    outcomes = await _reseal_all(session, previous)
+    outcomes = await _reseal_all(approval, session, previous)
     lines = [o.describe() for o in outcomes] + _not_here()
     await _record(approval, session, not any(o.failed for o in outcomes), "; ".join(lines))
 

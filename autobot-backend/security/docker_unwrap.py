@@ -24,9 +24,8 @@ CONTAINER_CLIS = DOCKER_BINARIES | FORBIDDEN_CLIS | frozenset({"kubectl"})
 SHELL_BINARIES = frozenset({"sh", "bash", "dash", "zsh", "ksh", "ash", "mksh", "fish", "csh", "tcsh"})
 # Run an inner command that cannot be known statically: denied when a container CLI follows.
 OPAQUE_WRAPPERS = frozenset({"xargs", "parallel", "watch", "eval"})
-# ``find`` runs the operand list of these as a command, up to a ``;`` or ``+`` terminator (#22929).
+# ``find`` runs the operand list of these as a command, up to a ``;`` or a ``+`` after ``{}`` (#22929).
 FIND_EXEC_FLAGS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
-_FIND_EXEC_END = frozenset({";", "+"})
 # Per wrapper: flags that take a value, and flags that take none. Anything else is unknown.
 _VALUE_FLAGS = {
     "sudo": frozenset(
@@ -287,7 +286,8 @@ def command_args(tokens: List[str], names: frozenset) -> Optional[List[str]]:
 def find_exec_operands(tokens: List[str]) -> List[List[str]]:
     """The command each ``-exec`` / ``-execdir`` / ``-ok`` / ``-okdir`` of a ``find`` line runs (tokens start at find).
 
-    An operand list ends at ``;`` or ``+`` (``\\;`` too: quotes and backslashes are stripped for the comparison).
+    An operand list ends at ``;`` or at a ``+`` right after ``{}`` (find's own rule: ``env -u +`` keeps going).
+    Quotes and backslashes are stripped for the comparison, so ``\\;`` ends it too.
     One that never ends is still returned, so a line that find would reject is judged anyway (fail closed).
     Only operands after an ``-exec`` word count: ``find . -name docker`` has none.
     """
@@ -297,7 +297,7 @@ def find_exec_operands(tokens: List[str]) -> List[List[str]]:
         word = strip_docker_quoting(tok)
         if current is None:
             current = [] if word in FIND_EXEC_FLAGS else None
-        elif word in _FIND_EXEC_END:
+        elif word == ";" or (word == "+" and current and strip_docker_quoting(current[-1]) == "{}"):
             found.append(current)
             current = None
         else:

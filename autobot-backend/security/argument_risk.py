@@ -12,6 +12,7 @@ Moved out of ``secure_command_executor`` (file-size ceiling, #22614). The execut
 from typing import List, Optional, Sequence, Tuple
 
 from autobot_shared.status_enums import CommandRisk
+from security.command_patterns import check_dangerous_patterns
 from security.container_cli_check import container_cli_findings
 from security.docker_exec_check import split_or_fallback
 from security.network_tool_commands import is_local_health_probe
@@ -94,6 +95,9 @@ def _wrapper_and_script_risk(command: str, tokens: Sequence[str]) -> Risk:
     if container_findings:
         return (CommandRisk.FORBIDDEN, container_findings)
     if script_findings := script_file_findings(tokens):  # an interpreter running an uninspected file (#22929, #23123)
+        # HIGH is an approvable verdict: the blocking patterns still win, as they do for any other command.
+        if dangerous := check_dangerous_patterns(command):
+            return (CommandRisk.FORBIDDEN, [f"Dangerous pattern: {match[0]}" for match in dangerous])
         return (CommandRisk.HIGH, script_findings)
     if is_local_health_probe(tokens):  # #22845: a loopback probe keeps SAFE; other network tools are MODERATE
         return (CommandRisk.SAFE, ["Local health probe (loopback URL, read-only options)"])

@@ -40,7 +40,6 @@ from security.threat_intel_quota import (
     VIRUSTOTAL,
     LazyProviderKey,
     acquire_provider_slot,
-    held_units,
     quota_status,
     refund_unbilled,
 )
@@ -355,9 +354,10 @@ class URLVoidClient:
         held: Dict[str, str] = {}  # the quota units this request holds once granted
 
         try:
-            if blocked := await acquire_provider_slot(self._rate_limiter, self._rl_key, URLVOID, self._rate_limit):
+            if blocked := await acquire_provider_slot(
+                self._rate_limiter, self._rl_key, URLVOID, self._rate_limit, held
+            ):
                 return blocked
-            held = held_units(URLVOID)
             request = {"headers": {"X-API-Key": api_key}, "json": {"host": domain}}  # key in a header, never the URL
             async with _guarded(self, "POST", NetworkConstants.APIVOID_DOMAIN_REPUTATION_URL, **request) as response:
                 return await self._handle_domain_response(response, domain, held)

@@ -438,31 +438,53 @@ This comprehensive secrets management system will provide secure, user-friendly 
 
 These four modules move legacy secret stores onto the envelope store (`autobot_shared.secrets_envelope`). They are
 **kept** as operator tools (owner decision, 2026-12-07; they handle credentials, so no agent removes them, #17038).
-Nothing in the running product imports them: only the migration tests do, which is why a sweep sees them as unwired.
-None has a CLI, a `__main__` block or an API route, and no builtin maintenance or updater step calls them yet. The
-supported invocation is therefore the entry function itself, awaited once inside a maintenance step that owns one
-database session and commits it after the call. Wiring them into the builtin maintenance path is not done by this section;
-it is tracked in #23122 (under #10088).
+Only the SQLite importer has a product caller: the approval action `connector_vault_import`
+([`connector_vault_import_action.py`](../../autobot-backend/services/connector_vault_import_action.py)), proposed from
+`api/admin_connector_credentials.py` and run only after an admin approves it. That action loads the root key with
+`secrets_envelope.load_root_key()`, awaits `import_sqlite_secrets`, commits the session itself and records counts only
+(never the per-row failure text) on the approval. The other three have no caller outside the migration tests, which is
+why a sweep sees them as unwired. None of the four has a CLI, a `__main__` block or an API route, and no builtin
+maintenance or updater step calls the other three yet. Their supported invocation is therefore the entry function
+itself, awaited once inside a maintenance step that owns one database session and commits it after the call. Wiring
+them into the builtin maintenance path is not done by this section; it is tracked in #23122 (under #10088).
 
 Common rules for all four:
 
 - **Additive and idempotent.** A re-run skips rows already imported (a marker in `extra_data`, or a populated
   `sealed_value`), so running twice is safe. No source row is deleted; the legacy store stays intact for rollback.
 - **Report, then commit.** Each returns a report with counts and a `failed` list of row ids with the reason (never a
-  value). Read the report, then commit the session once. A bad row is skipped in its own savepoint and never aborts the batch.
-- **Keys.** `root_key` is the value of `AUTOBOT_SECRETS_ROOT_KEY`; the legacy key each tool needs is named below.
+  value). Read the report, then commit the session once. A row that fails to decrypt, or whose insert raises a
+  SQLAlchemy error, is reported and skipped in its own savepoint. Other exceptions are not caught: a JSON row without
+  `name` or `type` raises `KeyError`, and an unreadable or malformed source file raises while it is read. Such a call
+  aborts with no report, so roll the session back, fix the source and run again (earlier runs stay committed).
+- **Keys.** `root_key` is the decoded 32-byte key: pass `secrets_envelope.load_root_key()`, never the text of
+  `AUTOBOT_SECRETS_ROOT_KEY` (url-safe base64) encoded as bytes, which would wrap every entry with a key the readers
+  cannot reproduce. The legacy key each tool needs is named below.
   Take them from the secrets store or the service environment, never from a command line or a file in the repository.
 - **When.** Run before the reader cutover that repoints each legacy reader at the envelope store, so the unified store
-  is populated and verified while the legacy store is still the one in use.
+  is populated and verified first. **Freeze writes to the legacy store from the import until the cutover is verified.**
+  An import copies a row once: a rerun skips every row that already carries its marker, and the unified readers prefer
+  the vault copy over the legacy one. A secret changed in the legacy store after its import therefore stays stale in
+  the vault and is returned stale once unified reads are on. The importers have no reconciliation path for such a row;
+  if a write slipped through, stop before the cutover and raise it as an issue rather than rerunning.
 
 | Tool | Imports (source store to target vault) | Precondition | Entry function |
 |------|----------------------------------------|--------------|----------------|
 | [`json_secrets_importer.py`](../../autobot-backend/services/json_secrets_importer.py) | Legacy JSON file store (`secrets.json`, behind `api/secrets.py`) to the System vault. Rows carry no owner, so every row gets the fixed system owner. | The file's own key (`secrets.key`) builds the `Fernet`. | `import_json_secrets(session, *, secrets_path, fernet, root_key)` |
 | [`legacy_secrets_migrator.py`](../../autobot-backend/services/legacy_secrets_migrator.py) | In place: legacy Fernet rows of the PostgreSQL `secrets` table to envelope crypto, same row id. `encrypted_value` is kept until a later cleanup. | Legacy `AUTOBOT_SECRETS_KEY` builds the `Fernet`. | `migrate_pg_legacy_secrets(session, *, fernet, root_key)` |
 | [`llc_secrets_importer.py`](../../autobot-backend/services/llc_secrets_importer.py) | Active rows of the legacy `llc_secrets` table (per-company HKDF plus Fernet) to envelope rows owned by the company vault. Revoked rows are not imported. | `LLC_SECRET_MASTER_KEY` bytes as `master_key`. | `import_llc_secrets(session, *, master_key, root_key)` |
-| [`sqlite_secrets_importer.py`](../../autobot-backend/services/sqlite_secrets_importer.py) | Legacy SQLite `secrets` table (`secrets.db`) to envelope rows owned by each creator's user vault. Rows whose creator is not a valid user id are skipped and reported, never given an invented owner. | Legacy `AUTOBOT_SECRETS_KEY` builds the `Fernet`; the SQLite file path as `sqlite_path`. | `import_sqlite_secrets(session, *, sqlite_path, fernet, root_key)` |
+| [`sqlite_secrets_importer.py`](../../autobot-backend/services/sqlite_secrets_importer.py) | Legacy SQLite `secrets` table (`secrets.db`) to envelope rows owned by each creator's user vault. Rows whose `created_by` is missing or does not parse as a UUID are skipped and reported, never given an invented owner. The check is the UUID syntax only: a well-formed id that matches no user is imported, so reconcile the owner ids against the users table before the cutover. | Legacy `AUTOBOT_SECRETS_KEY` builds the `Fernet`; the SQLite file path as `sqlite_path`. | `import_sqlite_secrets(session, *, sqlite_path, fernet, root_key)` |
 
 Verification: the call shape and the expected report for each tool are the tests under
 `autobot-backend/tests/migrations/` (`test_json_secrets_importer.py`, `test_legacy_secrets_migrator.py`,
-`test_llc_secrets_importer.py`, `test_sqlite_secrets_importer.py`). After a run, confirm `failed` is empty and every
-source row is accounted for in the report's counts (total, imported or migrated, skipped) before committing.
+`test_llc_secrets_importer.py`, `test_sqlite_secrets_importer.py`). After a run, confirm `failed` is empty, then
+reconcile the counts against the rows each tool actually reads; the reports do not cover the whole source store:
+
+- **JSON:** `total` is every entry of the file; reconcile it against `imported`, `skipped_existing` and `failed`.
+- **SQLite:** only active rows (`is_active = 1`) are read, so `total` counts those; reconcile `total` against
+  `imported`, `skipped_existing` and `failed`. Inactive rows are outside the report.
+- **LLC:** only rows with `revoked_at IS NULL` are read; reconcile `total` against `imported`, `skipped_existing` and
+  `failed`. Revoked rows are outside the report.
+- **PostgreSQL migrator:** the report has `total_legacy`, `migrated`, `failed` and `warnings`, and no skipped count.
+  Reconcile the candidate set (rows with `encrypted_value` and no `sealed_value`) against `total_legacy`, `migrated` and `failed`; read `warnings` separately, they do not
+  count rows.

@@ -133,17 +133,22 @@ async def test_one_failing_key_is_named_and_does_not_stop_the_others(monkeypatch
         return True  # the real capture returns True once it has stored the key
 
     monkeypatch.setattr(action, "capture_provider_key", _flaky)
-    await action.execute_provider_key_migration(approval, session)
+    with pytest.raises(RuntimeError, match=_NAME):  # the completion event must say failed, not done
+        await action.execute_provider_key_migration(approval, session)
 
     _op, done, reason = run.outcomes[0]
     assert done is False and f"failed: {_NAME}" in reason and f"migrated: {_OTHER}" in reason
+    # only the migrated key is named as safe to remove; the failed one is to be kept and retried
+    assert f"remove only the migrated keys ({_OTHER})" in reason
+    assert f"keep the environment values of the failed keys ({_NAME})" in reason
 
 
 @pytest.mark.asyncio
 async def test_no_verified_decider_changes_nothing_and_says_so(monkeypatch, run):
     monkeypatch.setenv(_NAME, _VALUE)
     approval = _approval([_NAME], decider=None)
-    await action.execute_provider_key_migration(approval, run.go(approval))
+    with pytest.raises(approval_execution.ActionRefused):  # the completion event reports refused
+        await action.execute_provider_key_migration(approval, run.go(approval))
     assert run.captured == {}
     _op, done, reason = run.outcomes[0]
     assert done is False and "no verified human decider" in reason
@@ -189,7 +194,11 @@ async def test_an_integrity_error_is_skipped_only_when_another_writer_now_holds_
 
     monkeypatch.setattr(action, "capture_provider_key", _conflict)
     monkeypatch.setattr(action, "_find_system_secret_id", _held)
-    await action.execute_provider_key_migration(approval, session)
+    if done_expected:
+        await action.execute_provider_key_migration(approval, session)
+    else:
+        with pytest.raises(RuntimeError):
+            await action.execute_provider_key_migration(approval, session)
 
     _op, done, reason = run.outcomes[0]
     assert done is done_expected and f"{label}: {_NAME}" in reason
@@ -206,7 +215,8 @@ async def test_the_approval_is_refreshed_after_a_rollback_so_the_outcome_can_be_
         raise RuntimeError("vault down")
 
     monkeypatch.setattr(action, "capture_provider_key", _boom)
-    await action.execute_provider_key_migration(approval, session)  # the recorder raises on an expired approval
+    with pytest.raises(RuntimeError):  # raised after the record; the recorder itself raises on an expired approval
+        await action.execute_provider_key_migration(approval, session)
 
     assert session.rollbacks == 1 and session.refreshed == [approval]
     assert run.outcomes[0][1] is False and f"failed: {_NAME}" in run.outcomes[0][2]

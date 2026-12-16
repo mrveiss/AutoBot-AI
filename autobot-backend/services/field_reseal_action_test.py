@@ -249,3 +249,20 @@ async def test_a_database_error_on_the_pm_site_is_its_failure_and_the_redis_site
     assert "did NOT run" in body
     assert f"{action.PM_SITE}: 0 re-sealed, 0 unchanged, FAILED {action.PM_SITE} (database error)" in body
     assert session.rollbacks == 1  # the savepoint undid the PM site's partial writes, nothing else
+
+
+@pytest.mark.asyncio
+async def test_a_lost_connection_on_the_pm_site_resets_the_transaction_before_the_outcome_is_recorded(rotation):
+    """A savepoint rollback cannot repair an invalidated connection: the outer transaction is rolled back and the
+    approval reloaded, so the outcome commit does not hit ``PendingRollbackError``."""
+    from sqlalchemy.exc import DBAPIError
+
+    lost = DBAPIError("SELECT 1", {}, ConnectionError("gone"), connection_invalidated=True)
+    session = FakeAsyncSession(results=[lost])
+    approval = _approval()
+
+    await action.execute_field_reseal(approval, session)
+
+    assert session.rollbacks == 2  # the savepoint, then the outer transaction
+    assert session.refreshed == [approval]
+    assert "did NOT run" in _outcome(session)

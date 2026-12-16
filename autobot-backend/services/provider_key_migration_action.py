@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.logging_manager import get_logger
-from services.approval_execution import register_post_approval_action, verified_decider
+from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
 from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
 from services.provider_key_vault import VAULT_RESOLVED_CREDENTIAL_NAMES, _find_system_secret_id, capture_provider_key
 
@@ -39,10 +39,7 @@ ACTION = "provider_key_env_migration"
 PROPOSED_BY = "api.admin_provider_key_migration"
 RESOURCE = "provider keys in the environment"
 NAMES_KEY = "names"
-_NEXT_STEP = (
-    "The environment values were NOT removed or changed: remove them from the environment file, "
-    "then restart the services"
-)
+_NOT_REMOVED = "The environment values were NOT removed or changed"
 
 
 def env_key_names() -> list[str]:
@@ -94,21 +91,35 @@ async def _migrate_all(
 
 
 def _describe(outcome: dict[str, list[str]]) -> str:
+    """The per-key results and the operator's next step: only a key the vault now holds is safe to remove."""
     parts = [f"{label}: {', '.join(found)}" for label, found in outcome.items() if found]
-    return "; ".join([*parts, _NEXT_STEP])
+    steps = [_NOT_REMOVED]
+    if outcome["migrated"]:
+        steps.append(
+            f"remove only the migrated keys ({', '.join(outcome['migrated'])}) from the environment file, "
+            "then restart the services"
+        )
+    if outcome["failed"]:
+        steps.append(f"keep the environment values of the failed keys ({', '.join(outcome['failed'])}) and retry them")
+    return "; ".join([*parts, *steps])
 
 
 async def execute_provider_key_migration(approval: "Approval", session: "AsyncSession") -> None:
-    """Move every named env key into the vault once approved, and record what happened."""
+    """Move every named env key into the vault once approved, and record what happened.
+
+    Raises after the record when the batch did not complete, so the completion event reports it (the keys already
+    written stay committed): ``ActionRefused`` with no verified decider, ``RuntimeError`` when a key failed.
+    """
     (names,) = require_context(approval, NAMES_KEY)
     actor = verified_decider(approval)  # never parsed from decided_by_user (approval_execution.py)
     if not isinstance(actor, uuid.UUID):
-        await _record(
-            approval, session, False, "no verified human decider to attribute the vault write to; nothing was changed"
-        )
-        return
+        reason = "no verified human decider to attribute the vault write to"
+        await _record(approval, session, False, f"{reason}; nothing was changed")
+        raise ActionRefused(reason)
     outcome = await _migrate_all(session, approval, [n for n in names if n in VAULT_RESOLVED_CREDENTIAL_NAMES], actor)
     await _record(approval, session, not outcome["failed"], _describe(outcome))
+    if outcome["failed"]:
+        raise RuntimeError(f"provider-key migration failed for: {', '.join(outcome['failed'])}")
 
 
 async def _record(approval: "Approval", session: "AsyncSession", done: bool, reason: str) -> None:

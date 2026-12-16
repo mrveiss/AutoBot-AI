@@ -9,6 +9,7 @@ VirusTotal daily and monthly quota exhaustion (no outbound call, surfaced on the
 result), and a vault key applying without a restart.
 """
 
+import asyncio
 import calendar
 import time
 import uuid
@@ -367,3 +368,39 @@ class TestUnavailableVaultAndKeyRedaction:
         assert result["success"] is False
         assert secret not in caplog.text and secret not in repr(result)
         assert "RuntimeError" in caplog.text
+
+
+class TestReservationLedger:
+    """#22614: the caller's ledger holds exactly what was reserved, and a unit is returned at most once."""
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_wait_returns_the_reserved_units(self, redis):
+        limiter = MagicMock(acquire_window=AsyncMock(side_effect=asyncio.CancelledError))
+        held: dict = {}
+        with pytest.raises(asyncio.CancelledError):
+            await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4, held)
+        assert all(count == 0 for count in redis.counts.values()) and held == {}
+
+    @pytest.mark.asyncio
+    async def test_a_granted_slot_reports_the_keys_it_incremented(self, redis):
+        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
+        held: dict = {}
+        assert await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4, held) is None
+        assert set(held.values()) == set(redis.counts)
+
+    @pytest.mark.asyncio
+    async def test_a_fail_open_acquisition_holds_nothing_so_a_refund_cannot_go_negative(self):
+        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
+        held: dict = {}
+        with patch(_REDIS, new=AsyncMock(return_value=None)), patch.dict(quota._QUOTAS, _LIMITS, clear=True):
+            assert await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4, held) is None
+        assert held == {}
+
+    @pytest.mark.asyncio
+    async def test_a_refunded_reservation_is_not_refunded_twice(self, redis):
+        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
+        held: dict = {}
+        await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4, held)
+        await quota.refund_unbilled(held)
+        await quota.refund_unbilled(held)  # a later cleanup refunding the same ledger
+        assert held == {} and all(count == 0 for count in redis.counts.values())

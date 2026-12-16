@@ -261,10 +261,12 @@ def container_cli_findings(command: str, depth: int = 0) -> List[str]:
     at the FIRST container CLI / shell / runner word, so ``docker`` named as data in an earlier segment would
     hide a runner in a later one. A single segment is judged too: ``command_segments`` strips the group
     openers (``(docker ...)``, ``{ docker ...; }``) that hide the CLI word from the whole-line scan.
+    A segment identical to the line is not judged twice: nested ``find -exec`` operands would double the work
+    at every level (2**depth calls).
     """
     found = _line_findings(command, depth) + piped_shell_findings(command)
     for segment in command_segments(command):
-        if segment != UNTERMINATED_HEREDOC:
+        if segment not in (UNTERMINATED_HEREDOC, command):
             found.extend(_line_findings(segment, depth))
     return list(dict.fromkeys(found))
 

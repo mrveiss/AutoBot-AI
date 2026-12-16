@@ -20,7 +20,7 @@ import os
 import re
 from typing import FrozenSet, List, NamedTuple
 
-from security.docker_unwrap import SHELL_BINARIES, command_args, strip_docker_quoting
+from security.docker_unwrap import SHELL_BINARIES, command_args, first_word_in, strip_docker_quoting
 
 _PYTHON_VERSIONS = frozenset(f"python3.{minor}" for minor in range(6, 20))
 INTERPRETERS = (
@@ -46,6 +46,7 @@ class _Family(NamedTuple):
 _SHELL = _Family("c", "oO", value_longs=frozenset({"--rcfile", "--init-file"}))
 _PYTHON = _Family("c", "WX", value_longs=frozenset({"--check-hash-based-pycs"}), modules=True)
 _NODE = _Family("ep", "r", frozenset({"--eval", "--print"}), frozenset({"--require", "--import", "--loader"}))
+_NO_OPTIONS = _Family("", "")  # a head that names no known interpreter: no option runs inline code
 _FAMILIES = {
     "node": _NODE,
     "nodejs": _NODE,
@@ -57,6 +58,7 @@ _FAMILIES = {
     "lua": _Family("e", "l"),
     "tclsh": _Family("", ""),
 }
+_NAME_RE = re.compile(r"[A-Za-z0-9_./-]+")
 _LINE_END = frozenset({"|", "||", "&&", ";", "&", "|&"})
 _REDIRECT_RE = re.compile(r"^(?:\d*|&)(?P<op><<<|<<|>>|<|>)(?P<target>.*)$")
 
@@ -67,7 +69,7 @@ def _family(base: str) -> _Family:
         return _SHELL
     if base.startswith("python"):
         return _PYTHON
-    return _FAMILIES[base]
+    return _FAMILIES.get(base, _NO_OPTIONS)
 
 
 def _read_option(tok: str, fam: _Family) -> tuple[bool, bool]:
@@ -128,13 +130,24 @@ def _runs_operand_file(words: List[str], fam: _Family) -> bool:
     return False
 
 
+def _interpreter_base(word: str) -> str:
+    """Basename of the interpreter ``word`` names; a head the wrapper walk left glued to more text (``node;foo``)
+    resolves to its first interpreter word, so ``_family`` only ever sees a name of ``INTERPRETERS``."""
+    base = os.path.basename(word)
+    if base in INTERPRETERS:
+        return base
+    hit = first_word_in(word, INTERPRETERS)
+    match = _NAME_RE.match(hit) if hit else None
+    return os.path.basename(match.group()) if match else base
+
+
 def script_file_findings(tokens: List[str]) -> List[str]:
     """``["<interpreter> runs a file that was not inspected"]`` when the command hands a file to an interpreter."""
     head = command_args(tokens, INTERPRETERS)
     if not head:
         return []
     words = [strip_docker_quoting(t) for t in itertools.takewhile(lambda t: t not in _LINE_END, head)]
-    base = os.path.basename(words[0])
+    base = _interpreter_base(words[0])
     if _runs_operand_file(words, _family(base)):
         return [f"{base} runs a file that was not inspected"]
     return []

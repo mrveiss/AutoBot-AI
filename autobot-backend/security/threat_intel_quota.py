@@ -145,11 +145,16 @@ async def consume_quota(
 
 
 async def _refund_reservation(spent: Dict[str, str]) -> None:
-    """Give back the counter units a refused request reserved (best effort, like the quota itself: fail-open)."""
+    """Give back the counter units a request reserved (best effort, like the quota itself: fail-open).
+
+    Each unit leaves ``spent`` once it is decremented, so a later cleanup that refunds the same ledger again
+    cannot return it twice; a unit that could not be returned stays in it.
+    """
     try:
         redis = await get_async_redis_client(database="main")
-        for key in spent.values() if redis else ():
-            await redis.decr(key)
+        for period in list(spent) if redis else ():
+            await redis.decr(spent[period])
+            spent.pop(period, None)
     except Exception as exc:
         logger.warning("threat-intel quota: refund failed (%s)", type(exc).__name__)
 
@@ -164,37 +169,54 @@ def _period_stamp(provider: str) -> Dict[str, str]:
     return {period: _counter_key(provider, period) for period in _QUOTAS.get(provider, {})}
 
 
-def held_units(provider: str) -> Dict[str, str]:
-    """The counter keys holding this request's units once ``acquire_provider_slot`` granted it (#23063)."""
-    return _period_stamp(provider)
-
-
 async def refund_unbilled(held: Dict[str, str]) -> None:
     """Return a granted request's units when the provider did not bill it: APIVoid charges only an HTTP 200 (#23063)."""
     if held:
         await _refund_reservation(held)
 
 
-async def acquire_provider_slot(limiter: Any, rl_key: str, provider: str, per_minute: int) -> Dict[str, Any] | None:
+async def _reserve_rolled_over(provider: str, spent: Dict[str, str]) -> str | None:
+    """The wait can cross UTC midnight: spend again in only the periods that rolled over; the exhausted period or None.
+
+    On success the new keys replace the rolled-over ones in ``spent``; on exhaustion everything is returned.
+    """
+    now = _period_stamp(provider)
+    changed = frozenset(period for period, key in spent.items() if now.get(period) != key)
+    if not changed:
+        return None
+    fresh: Dict[str, str] = {}
+    if period := await consume_quota(provider, changed, spent_keys=fresh):
+        await _refund_reservation(spent)  # nothing is sent, so the first reservation is returned too
+        return period
+    spent.update(fresh)
+    return None
+
+
+async def acquire_provider_slot(
+    limiter: Any, rl_key: str, provider: str, per_minute: int, held: Dict[str, str] | None = None
+) -> Dict[str, Any] | None:
     """Spend a quota unit, then take a per-minute slot; None when granted, else the error result to return.
 
     A non-positive minute limit is refused before any quota is spent, so refusals never drain it. The quota is
-    checked before the wait, so an exhausted quota never burns a per-minute slot (#22614). The wait can cross
-    UTC midnight: the request is then sent in a period it holds no unit for, so a unit is spent again there,
-    in only the periods that rolled over.
+    checked before the wait, so an exhausted quota never burns a per-minute slot (#22614). ``held`` (the caller's
+    reservation ledger, #23063) receives the counter keys really incremented: empty when Redis is down (fail-open
+    spends nothing) or when this returns an error. A wait that fails or is cancelled returns the unit before
+    propagating, so repeated cancelled lookups cannot drain the quota.
     """
     if per_minute < 1:
         logger.error("threat-intel: %s rate limit %s is not positive; refusing to call out", provider, per_minute)
         return _blocked(f"{provider} rate limit is misconfigured (must be greater than 0)", "rate_limit_misconfigured")
-    spent: Dict[str, str] = {}  # the counter keys the first reservation really incremented
+    spent: Dict[str, str] = held if held is not None else {}
     if period := await consume_quota(provider, spent_keys=spent):
+        spent.clear()  # the exhausted request spent nothing: its units were already returned
         return _exhausted(provider, period)
-    await limiter.acquire_window(rl_key, max_requests=per_minute, window_seconds=RATE_WINDOW_SECONDS, wait=True)
-    now = _period_stamp(provider)
-    changed = frozenset(period for period, key in spent.items() if now.get(period) != key)
-    if changed and (period := await consume_quota(provider, changed)):
-        await _refund_reservation(spent)  # nothing is sent, so the first reservation is returned too
-        return _exhausted(provider, period)
+    try:
+        await limiter.acquire_window(rl_key, max_requests=per_minute, window_seconds=RATE_WINDOW_SECONDS, wait=True)
+        if period := await _reserve_rolled_over(provider, spent):
+            return _exhausted(provider, period)
+    except BaseException:
+        await _refund_reservation(spent)
+        raise
     return None
 
 

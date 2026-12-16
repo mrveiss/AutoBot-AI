@@ -140,3 +140,41 @@ def test_a_chained_line_is_rated_by_its_script_segment():
 def test_a_container_escape_still_outranks_a_script_file():
     risk, _ = _rated("bash -c 'docker run --privileged alpine'")
     assert risk == CommandRisk.FORBIDDEN
+
+
+def test_a_script_file_still_meets_the_blocking_patterns_before_it_is_rated_high():
+    risk, reasons = _rated(
+        "python /tmp/job.py > /dev/" + "sd" + "a"
+    )  # a raw-disk redirect: FORBIDDEN, never approvable
+    assert risk == CommandRisk.FORBIDDEN
+    assert any(r.startswith("Dangerous pattern") for r in reasons)
+
+
+def test_a_head_that_only_contains_an_interpreter_name_gets_a_verdict_not_a_keyerror():
+    from security.script_file_check import script_file_findings
+
+    assert script_file_findings(["env", "--help", "node;foo"]) == []
+    assert script_file_findings(["node", "x.js"]) == [f"node {_REASON}"]
+
+
+def test_a_find_exec_operand_ends_at_plus_only_after_the_placeholder():
+    """GNU find: ``+`` ends an operand only as ``{} +``; a literal ``+`` (``env -u +``) keeps the operand going."""
+    forbidden = lambda cmd: (_rated(cmd) or (None,))[0] == CommandRisk.FORBIDDEN  # noqa: E731
+    assert forbidden("find . -maxdepth 0 -exec env -u + docker run --privileged alpine \\;")
+    assert forbidden("find . -exec docker run --privileged alpine {} +")
+
+
+def test_nested_find_exec_is_assessed_in_linear_work(monkeypatch):
+    """An operand identical to its own segment is judged once, not twice per level (2**depth calls)."""
+    from security import container_cli_check
+
+    calls = []
+    real = container_cli_check._line_findings
+
+    def _counted(cmd, depth):
+        calls.append(depth)
+        return real(cmd, depth)
+
+    monkeypatch.setattr(container_cli_check, "_line_findings", _counted)
+    container_cli_check.container_cli_findings("find . -exec " * 30 + "true")
+    assert len(calls) < 200
