@@ -24,7 +24,7 @@ from autobot_shared.error_boundaries import error_boundary  # noqa: E402
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.threshold_constants import RetryConfig, TimingConstants  # noqa: E402
-from protocols.message_origin import stamp  # noqa: E402
+from protocols.message_origin import ChainCycleError, stamp  # noqa: E402
 
 
 def _parse_message_type(msg_type: Any) -> "MessageType":
@@ -304,26 +304,24 @@ class AgentCommunicationProtocol:
     ) -> StandardMessage | None:
         """Send a request and wait for response"""
 
-        # Set up response correlation
         correlation_id = str(uuid.uuid4())
         request.header.correlation_id = correlation_id
         request.header.message_type = MessageType.REQUEST
         request.header.reply_to = self.agent_identity.agent_id
 
-        # Create future for response
         response_future = asyncio.Future()
         self.pending_requests[correlation_id] = response_future
 
         try:
-            # Send the request
             if await self.send_message(request, channel_id):
-                # Wait for response
                 response = await asyncio.wait_for(response_future, timeout=timeout)
                 return response
             else:
                 logger.error("Failed to send request")
                 return None
 
+        except ChainCycleError:
+            raise  # #23254: a refused cycle is the sender's error, not a lost request
         except asyncio.TimeoutError:
             logger.error(
                 "Request timeout after %ss for correlation_id: %s",
