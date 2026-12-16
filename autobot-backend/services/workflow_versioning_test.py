@@ -441,7 +441,7 @@ class TestDiffVersions:
         with patch_async_redis("services.workflow_versioning.get_async_redis_client", redis=mock_redis):
             diff = await store.diff_versions("wf-same", v1=1, v2=2)
 
-        assert diff == {"added": [], "removed": [], "modified": []}
+        assert diff == {"added": [], "removed": [], "modified": [], "changed_fields": {}}
 
 
 # ---------------------------------------------------------------------------
