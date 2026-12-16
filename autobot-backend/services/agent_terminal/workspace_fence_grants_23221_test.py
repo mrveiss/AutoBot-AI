@@ -11,7 +11,7 @@ import pytest
 
 from llc.services.workspace_lease import WorkspaceHolderReleased
 from services.agent_terminal import session_workspace, workspace_fence
-from services.agent_terminal.workspace_fence import stop_holder_commands
+from services.agent_terminal.workspace_fence import stop_holder_commands, tracked_run
 from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats
 
 KEY = (uuid.UUID(COMPANY), "chat:conv-1")
@@ -85,3 +85,10 @@ def test_stopping_a_holder_with_no_event_loop_stops_its_shells_without_error():
 
     shell.send_signal.assert_called_once()
     assert workspace_fence._current_task() is None
+
+
+def test_a_tracked_run_with_no_event_loop_registers_nothing_and_does_not_raise():
+    with tracked_run("h"):
+        pass
+
+    assert "h" not in workspace_fence._runs
