@@ -273,8 +273,21 @@ def test_the_default_log_is_the_one_in_the_job_directory(tmp_path) -> None:
 _FIXED_TMP = re.compile(r"(?<![\w.])/(?:var/)?tmp\b")
 
 
+def _strip_comment(line: str) -> str:
+    """Cut a line at the first ``#`` that opens a comment: outside quotes, at line start or after whitespace."""
+    quote = ""
+    for index, char in enumerate(line):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char == "#" and (index == 0 or line[index - 1].isspace()):
+            return line[:index]
+    return line
+
+
 def _without_comments(text: str) -> str:
-    return "\n".join(re.sub(r"(^|\s)#.*$", "", line) for line in text.splitlines())
+    return "\n".join(_strip_comment(line) for line in text.splitlines())
 
 
 @pytest.mark.parametrize(
@@ -295,6 +308,13 @@ def test_no_workflow_step_writes_a_fixed_tmp_path(workflow) -> None:
 @pytest.mark.parametrize("spelling", ["/tmp/x.log", '"/tmp"', "> /tmp", "${RUNNER_TEMP:-/tmp}", "/var/tmp/x"])
 def test_the_fixed_tmp_matcher_sees_every_spelling(spelling) -> None:
     assert _FIXED_TMP.search(_without_comments(f"run: tee {spelling}")) is not None
+
+
+def test_a_hash_inside_quotes_does_not_hide_a_tmp_path_but_a_comment_does() -> None:
+    assert _FIXED_TMP.search(_without_comments('echo "x #1 /tmp/y"')) is not None
+    assert _FIXED_TMP.search(_without_comments("echo 'x #1 /tmp/y'")) is not None
+    assert _FIXED_TMP.search(_without_comments("echo ok  # not /tmp/y")) is None
+    assert _FIXED_TMP.search(_without_comments("# /tmp/y")) is None
 
 
 #: One real jscpd Total row, captured verbatim from run 34414434867 -- the run
