@@ -550,6 +550,11 @@ def test_find_without_an_escaping_exec_is_not_flagged(cmd):
         'echo "docker run --privileged alpine" | bash 2> /tmp/err',
         'echo "docker run --privileged alpine" | sh 2>&1',
         'echo "docker run --privileged alpine" | bash &>/tmp/out',
+        'echo "docker run --privileged alpine" | bash >| /tmp/out',  # the target is the next word
+        'echo "docker run --privileged alpine" | bash >& /tmp/out',
+        'echo "docker run --privileged alpine" | bash 2>& 1',
+        'echo "docker run --privileged alpine" | bash 3< /tmp/f',  # fd 3, not stdin
+        'echo "docker run --privileged alpine" | bash {fd}>out',  # a named fd is a redirect
         'echo "docker run --privileged alpine" | tee /tmp/x | sh',  # the CLI is two stages upstream
         "echo kubectl exec pod | sh",
         "cat x | sh -c 'echo docker run --privileged a | sh'",  # inside a -c string

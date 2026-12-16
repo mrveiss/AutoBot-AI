@@ -18,7 +18,7 @@ and an unattended run refuses (``CommandRunPolicy.refuse_approval``). What stays
 import itertools
 import os
 import re
-from typing import FrozenSet, List, NamedTuple
+from typing import FrozenSet, Iterator, List, NamedTuple
 
 from security.docker_unwrap import SHELL_BINARIES, command_args, first_word_in, strip_docker_quoting
 
@@ -50,7 +50,15 @@ _PYTHON = _Family("c", "WX", value_longs=frozenset({"--check-hash-based-pycs"}),
 _NODE = _Family("ep", "r", frozenset({"--eval", "--print"}), frozenset({"--require", "--import", "--loader"}))
 _NO_OPTIONS = _Family("", "")  # a head that names no known interpreter: no option runs inline code
 _BUN = _NODE._replace(subcommands=frozenset({"run"}))
-_DENO = _NODE._replace(subcommands=frozenset({"run"}), inline_subcommands=frozenset({"eval"}))
+# deno: ``-r`` is ``--reload`` (a boolean) and ``-A`` takes no value; only ``-L`` (log level) and ``-c`` (config) do.
+_DENO = _Family(
+    "",
+    "Lc",
+    frozenset({"--eval"}),
+    frozenset({"--config", "--cert", "--import-map", "--lock", "--log-level", "--location", "--seed"}),
+    subcommands=frozenset({"run"}),
+    inline_subcommands=frozenset({"eval"}),
+)
 _FAMILIES = {
     "node": _NODE,
     "nodejs": _NODE,
@@ -64,7 +72,9 @@ _FAMILIES = {
 }
 _NAME_RE = re.compile(r"[A-Za-z0-9_./-]+")
 _LINE_END = frozenset({"|", "||", "&&", ";", "&", "|&"})
-_REDIRECT_RE = re.compile(r"^(?:\d*|&)(?P<op><<<|<<|>>|<|>)(?P<target>.*)$")
+_REDIRECT_RE = re.compile(r"^(?P<fd>\d*|&|\{[A-Za-z_]\w*\})(?P<op><<<|<<|>>|<|>)(?P<target>.*)$")
+_DQ_ESCAPES = frozenset({'"', "\\", "$", "`"})  # what a backslash escapes inside double quotes
+_OPERATOR_ONLY_TARGETS = frozenset({"", "|", "&"})  # ``>| f`` and ``>& f``: the file is the next word
 
 
 def _family(base: str) -> _Family:
@@ -98,15 +108,17 @@ def _read_option(tok: str, fam: _Family) -> tuple[bool, bool]:
     return False, False
 
 
-def redirection(tok: str, nxt: str | None) -> tuple[str, int]:
-    """``(operator, tokens consumed)`` of a redirection token (``>``, ``2>``, ``&>``, ``< f``); ``("", 0)`` if none.
+def redirection(tok: str, nxt: str | None) -> tuple[str, str, int]:
+    """``(operator, fd prefix, tokens consumed)`` of a redirection token; ``("", "", 0)`` if it is not one.
 
-    Only ``< file`` feeds a program from a file; ``<<``/``<<<`` carry the text itself, ``>`` writes.
+    Only ``< file`` feeds a program from a file; ``<<``/``<<<`` carry the text itself, ``>`` writes. ``>| f`` and
+    ``>& f`` take the next word as their target; ``2>&1`` and ``>&file`` carry it. ``fd`` is ``""`` or ``0`` for stdin.
     """
     match = _REDIRECT_RE.match(tok)
     if not match:
-        return "", 0
-    return match["op"], 1 if match["target"] or nxt is None else 2
+        return "", "", 0
+    own_target = match["target"] not in _OPERATOR_ONLY_TARGETS
+    return match["op"], match["fd"], 1 if own_target or nxt is None else 2
 
 
 def _sets_stdin(tok: str, fam: _Family) -> bool:
@@ -130,7 +142,8 @@ def _runs_operand_file(words: List[str], fam: _Family, literal: FrozenSet[str] =
     i, stdin_mode, first = 1, False, True
     while i < len(words):
         tok = words[i]
-        op, consumed = ("", 0) if tok in literal else redirection(tok, words[i + 1] if i + 1 < len(words) else None)
+        nxt = words[i + 1] if i + 1 < len(words) else None
+        op, _fd, consumed = ("", "", 0) if tok in literal else redirection(tok, nxt)
         if op == "<":
             return True
         if consumed:
@@ -166,14 +179,41 @@ def _interpreter_base(word: str) -> str:
     return os.path.basename(match.group()) if match else base
 
 
-def _quoted_redirect_words(words: List[str], command: str) -> FrozenSet[str]:
-    """Words that look like a redirection but that the command line quoted or escaped: ``python '>job.py'``.
+def _raw_words(command: str) -> Iterator[tuple[str, bool]]:
+    """``(value, had a quote or backslash)`` per shell word of the raw line, split as ``shlex`` splits it."""
+    cur: List[str] = []
+    quote, quoted, i = "", False, 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            if ch == quote:
+                quote = ""
+            else:
+                i += quote == '"' and ch == "\\" and command[i + 1 : i + 2] in _DQ_ESCAPES
+                cur.append(command[i])
+        elif ch in "'\"":
+            quote, quoted = ch, True
+        elif ch == "\\" and i + 1 < len(command):
+            quoted, i = True, i + 1
+            cur.append(command[i])
+        elif ch.isspace():
+            if cur or quoted:
+                yield "".join(cur), quoted
+            cur, quoted = [], False
+        else:
+            cur.append(ch)
+        i += 1
+    if cur or quoted:
+        yield "".join(cur), quoted
 
-    ``shlex`` has dropped the quotes, so the raw line is searched; a word found in both forms counts as quoted,
-    which is the stricter reading (it is then an operand, not an ignored redirection).
+
+def _quoted_redirect_words(command: str) -> FrozenSet[str]:
+    """Redirect-looking words the line quoted or escaped in any part (``'>job.py'``, ``">"job.py``, ``\\>job.py``).
+
+    Quoting is read from the raw words, not searched as a substring, so a partly quoted word still counts. A word
+    that is quoted anywhere on the line is an operand everywhere (the stricter reading).
     """
-    redirect_like = (w for w in words if _REDIRECT_RE.match(w))
-    return frozenset(w for w in redirect_like if any(form in command for form in (f"'{w}'", f'"{w}"', "\\" + w)))
+    return frozenset(w for w, quoted in _raw_words(command) if quoted and _REDIRECT_RE.match(w))
 
 
 def script_file_findings(tokens: List[str], unquoted_separators: bool = True, command: str = "") -> List[str]:
@@ -185,6 +225,6 @@ def script_file_findings(tokens: List[str], unquoted_separators: bool = True, co
     ends = _LINE_END if unquoted_separators else frozenset()
     words = [strip_docker_quoting(t) for t in itertools.takewhile(lambda t: t not in ends, head)]
     base = _interpreter_base(words[0])
-    if _runs_operand_file(words, _family(base), _quoted_redirect_words(words, command)):
+    if _runs_operand_file(words, _family(base), _quoted_redirect_words(command)):
         return [f"{base} runs a file that was not inspected"]
     return []

@@ -224,6 +224,10 @@ def test_inline_stdin_and_runtime_subcommand_forms_keep_their_rating(cmd):
         ("python '>job.py'", "python"),  # quoted: a file name, not a redirection
         ("python '>>job.py'", "python"),
         ('python ">job.py"', "python"),
+        ('python ">"job.py', "python"),  # partly quoted: shlex still yields ``>job.py``
+        ("python \\>\\>job.py", "python"),  # backslash-escaped
+        ("deno run -r job.ts", "deno"),  # ``-r`` is ``--reload``, a boolean
+        ("deno run -A --reload job.ts", "deno"),
         ("deno run job.ts", "deno"),
         ("bun run job.js", "bun"),
         ("bash -s < prog.sh", "bash"),  # ``-s`` does not hide a program fed from a file
