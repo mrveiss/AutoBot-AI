@@ -94,6 +94,9 @@ async function startBrowser(): Promise<void> {
 }
 
 function closeBrowser(): void {
+  // Invalidate any pending navigation or history reply so it cannot restore the address or picture after Close.
+  navSeq++
+  loading.value = false
   isConnected.value = false
   screenshot.value = null
   browserStatus.value = 'disconnected'
