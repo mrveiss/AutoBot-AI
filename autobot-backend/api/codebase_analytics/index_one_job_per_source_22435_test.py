@@ -116,7 +116,7 @@ class FakeRedis:
 
     def _refresh_or_revive(self, claim, last, task, ttl, last_ttl):
         holder = self.data.get(claim)
-        if holder is not None and holder != task or holder is None and self.data.get(last, task) != task:
+        if holder is not None and holder != task or holder is None and self.data.get(last) != task:
             return 0
         self.data[claim], self.data[last], self.expires[claim] = task, task, self.now + int(ttl)
         self.expires[last] = self.now + int(last_ttl)  # the last owner's mark is renewed with the claim
@@ -558,11 +558,12 @@ async def test_a_launch_failure_requeues_the_entry_and_the_next_one_starts(start
 @pytest.mark.asyncio
 async def test_refresh_after_expiry_reclaims_the_source(started):
     claim = f"{index_dedup._RUN_PREFIX}source:atlas"
+    last = f"{index_dedup._LAST_PREFIX}source:atlas"
     await started.redis.set(claim, "t1", nx=True, ex=SHORT_TTL_S)
+    await started.redis.set(last, "t1", ex=index_dedup.INDEX_LAST_OWNER_TTL_S)  # what the acquire script records
     started.redis.now = 10.0
     await index_dedup.refresh_run("source:atlas", "t1")
     assert started.redis.data[claim] == "t1"
-    last = f"{index_dedup._LAST_PREFIX}source:atlas"
     assert started.redis.expires[last] == started.redis.now + index_dedup.INDEX_LAST_OWNER_TTL_S  # revived with a TTL
 
 

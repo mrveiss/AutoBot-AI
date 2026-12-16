@@ -31,9 +31,9 @@ from api.codebase_analytics.index_dedup import (
     OWNER_GUARD_LUA,
     claim_redis,
     holds_local_claim,
-    holds_run,
     inflight_key,
     owner_keys,
+    run_ownership,
     source_key,
 )
 from autobot_shared.env_registry_analytics import (
@@ -78,6 +78,14 @@ class IndexLeaseLost(Exception):
     """Another run holds this source's claim: this run must stop writing."""
 
 
+class IndexLeaseUnverifiable(IndexLeaseLost):
+    """Redis could not confirm this run's ownership (or take its write mark): the write stops, no one took the source.
+
+    A subclass, so every handler that lets ``IndexLeaseLost`` through lets this through too; the scanner ends such a
+    run as failed, naming the infrastructure, where a confirmed takeover ends it as superseded.
+    """
+
+
 class RunFence:
     """One run's view of its lease on a source."""
 
@@ -87,7 +95,10 @@ class RunFence:
 
     async def ensure(self) -> None:
         """Raise ``IndexLeaseLost`` unless this run still holds its claim."""
-        if not await holds_run(self.key, self.task_id):
+        owned = await run_ownership(self.key, self.task_id)
+        if owned is None:
+            raise IndexLeaseUnverifiable(self.key)
+        if not owned:
             raise IndexLeaseLost(self.key)
 
 
@@ -170,11 +181,11 @@ class InflightWrite:
             return self
         self._redis = await claim_redis(self.key)
         if self._redis is None:
-            raise self._refuse("Redis is unavailable, ownership cannot be confirmed")
+            raise self._refuse("Redis is unavailable, ownership cannot be confirmed", confirmed=False)
         try:
             marked = await self._redis.eval(OWNER_GUARD_LUA + _MARK_BODY, 3, *owner_keys(self.key), *self._mark_args())
         except Exception as exc:
-            raise self._refuse(f"the write could not be marked ({exc})") from exc
+            raise self._refuse(f"the write could not be marked ({exc})", confirmed=False) from exc
         if marked is None:
             raise self._refuse("the claim was lost")
         self._renewer = asyncio.ensure_future(self._renew())
@@ -183,9 +194,12 @@ class InflightWrite:
     def _mark_args(self) -> tuple:
         return (inflight_key(self.key), self.task_id, self._member, INFLIGHT_TTL_S * 1000)
 
-    def _refuse(self, reason: str) -> Exception:
+    def _refuse(self, reason: str, *, confirmed: bool = True) -> Exception:
+        """The error that stops the write: a confirmed rejection is ``lost``; an unanswered Redis is distinct."""
         logger.warning("Chroma write of task %s on %s refused: %s", self.task_id, self.key, reason)
-        return self._lost(self.key)
+        if confirmed or self._lost is not IndexLeaseLost:
+            return self._lost(self.key)
+        return IndexLeaseUnverifiable(self.key)
 
     async def _renew(self) -> None:
         """Keep the mark live while the write runs, up to ``INFLIGHT_MAX_S`` (a loop stalled past the TTL is a gap).

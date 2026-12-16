@@ -53,6 +53,7 @@ from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_h
 
 from ..index_dedup import (
     CONTENDED,
+    INDEX_CLAIM_TTL_S,
     INDEX_CONTENDED_RETRY_S,
     KEEPALIVE_INTERVAL_S,
 )
@@ -103,7 +104,7 @@ def current_indexing_task_id() -> str | None:
     return _current_indexing_task_id
 
 
-_DRAIN_RETRY_MAX = 5  # passes, one claim-expiry apart, before the queue waits for the next finished job
+_drain_retry: asyncio.Task | None = None  # the one pending retry chain: it ends only when nothing waits or runs
 
 _NO_JOB_FOR_SOURCE = "No indexing job is currently running for this source"
 
@@ -191,11 +192,19 @@ async def _start_now(key: str, source_id: str | None, root_path: str) -> dict | 
     }
 
 
+async def _queued_position(key: str, source_id: str | None, root_path: str) -> int | None:
+    """This source's queue position, under its key or under the key of a dev-root entry queued before #23166."""
+    position = await find_queued(key, _index_queue)
+    if position is None and source_id == analysis_scope(root_path):  # that entry has no source id: ``path:<root>``
+        position = await find_queued(source_key(None, root_path), _index_queue)
+    return position
+
+
 async def _decide(key: str, source_id: str | None, root_path: str, requested_by: str) -> dict | None:
     """Follow the running job, report the queued entry, queue behind a busy worker, or start. None = contended."""
     if holder := await running_task_for(key):
         return _already_running_body(holder)
-    if (position := await find_queued(key, _index_queue)) is not None:  # possibly another worker's entry
+    if (position := await _queued_position(key, source_id, root_path)) is not None:  # maybe another worker's entry
         body = _queued_body(position)
     elif _job_is_running() or _index_queue:  # FIFO: a newcomer joins behind entries a finished job has not started
         body = await _enqueue(source_id, root_path, requested_by)
@@ -303,28 +312,33 @@ async def _drain_once() -> bool:
     return await _drain_local() or await _drain_shared() or _job_is_running()
 
 
-async def _start_next_queued_job(attempt: int = 0) -> None:
-    """Dequeue and start the next pending indexing job (#1133, #1717).
-
-    An entry whose source already runs is dropped, and so is any later entry of the source
-    that starts, so a duplicate never causes a second run (#22435). An entry that fails to
-    launch or whose claim is contended goes to the back of the queue and the next one is
-    tried; a pass that leaves entries queued, here or in Redis, with nothing running is retried
-    after a delay, a bounded number of times, so an accepted job is not left waiting for a finish
-    that never comes.
-    """
+async def _drain_pass() -> bool:
+    """One drain under the lock. True = entries still wait (here or in Redis) and nothing runs."""
     async with _tasks_lock:
         running = await _drain_once()
-        stalled = not running and bool(_index_queue or await _load_queue_from_redis())
-    if stalled and attempt < _DRAIN_RETRY_MAX:
-        fire_and_forget(_retry_drain(attempt + 1), name="codebase-index-drain-retry")
-    elif stalled:
-        logger.warning("Queued index jobs still waiting after %d retries; the next finished job starts them", attempt)
+        return not running and bool(_index_queue or await _load_queue_from_redis())
 
 
-async def _retry_drain(attempt: int) -> None:
-    await asyncio.sleep(KEEPALIVE_INTERVAL_S)
-    await _start_next_queued_job(attempt)
+async def _start_next_queued_job() -> None:
+    """Dequeue and start the next pending indexing job (#1133, #1717).
+
+    An entry whose source already runs is dropped, and so is any later entry of the source that
+    starts (#22435). One that fails to launch or is contended goes to the back of the queue. A pass
+    that leaves entries queued with nothing running starts ONE ``_retry_drain`` chain.
+    """
+    global _drain_retry
+    if await _drain_pass() and (_drain_retry is None or _drain_retry.done()):
+        _drain_retry = fire_and_forget(_retry_drain(), name="codebase-index-drain-retry")
+
+
+async def _retry_drain() -> None:
+    """Re-run the drain while entries wait and nothing runs: the delay doubles up to the claim TTL, never gives up."""
+    delay = KEEPALIVE_INTERVAL_S
+    while True:
+        await asyncio.sleep(delay)
+        if not await _drain_pass():
+            return
+        delay = min(delay * 2, INDEX_CLAIM_TTL_S)
 
 
 async def _finish_job(task_id: str, key: str) -> None:

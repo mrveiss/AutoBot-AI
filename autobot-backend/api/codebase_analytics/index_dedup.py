@@ -92,7 +92,8 @@ _local_tasks: dict[str, asyncio.Task] = {}  # task_id -> its task, this process 
 _keepalives: dict[str, asyncio.Task] = {}
 
 # KEYS = claim, last owner; ARGV = task id, claim TTL, last-owner TTL. 1 = renewed, 2 = lapsed and taken again
-# (nobody claimed it since), 0 = another task holds it or held it since: this run is superseded and is never revived.
+# (its own last-owner mark is still there: nobody claimed it since), 0 = another task holds it or held it since, or
+# the mark is gone: this run is superseded and is never revived.
 _REFRESH_OR_REVIVE = """
 local holder = redis.call('get', KEYS[1])
 if holder == ARGV[1] then
@@ -101,8 +102,7 @@ if holder == ARGV[1] then
   return 1
 end
 if holder then return 0 end
-local last = redis.call('get', KEYS[2])
-if last and last ~= ARGV[1] then return 0 end
+if redis.call('get', KEYS[2]) ~= ARGV[1] then return 0 end
 redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
 redis.call('set', KEYS[2], ARGV[1], 'EX', ARGV[3])
 return 2
@@ -128,10 +128,7 @@ OWNER_GUARD_LUA = """
 local holder = redis.call('get', KEYS[1])
 if holder then
   if holder ~= ARGV[1] then return false end
-else
-  local last = redis.call('get', KEYS[2])
-  if last and last ~= ARGV[1] then return false end
-end
+elseif redis.call('get', KEYS[2]) ~= ARGV[1] then return false end
 local K, A = {unpack(KEYS, 3)}, {unpack(ARGV, 2)}
 """
 
@@ -312,6 +309,8 @@ async def _try_set(key: str, task_id: str) -> bool | str | None:
         if won == -1:
             logger.warning("Index claim on %s by task %s refused: a former holder's write is in flight", key, task_id)
             return False
+        if not won and failure is not None and await _redis_holder(key) == task_id:
+            return True  # attempt 1 was applied but its reply lost: the claim already names this (unique) task
         return bool(won)
     logger.warning(
         "Index claim on %s by task %s refused: Redis could not answer the acquire twice (last error: %s)",
@@ -396,31 +395,35 @@ async def refresh_run(key: str, task_id: str) -> bool | None:
         return None
 
 
-async def holds_run(key: str, task_id: str) -> bool:
-    """Fencing check: whether this task may still write for this source (#22435).
+async def run_ownership(key: str, task_id: str) -> bool | None:
+    """Fencing check: True = this task may write for this source, False = it may not, None = Redis cannot say (#22435).
 
-    Read-only, so it never touches the new owner's state. False when another task holds the claim, and
-    also when the claim lapsed and a later task claimed it since: that task may have finished and
-    released it, and an empty claim must not authorise the older run to overwrite its results. A claim
-    that lapsed with no new owner is not a loss: nobody else is writing, and the job's keepalive re-claims it
-    or cancels the job. An unreachable Redis is a loss: ownership cannot be confirmed, and a run cut off from
-    Redis but not from Chroma must not write beside the worker that claims the source next, so it fails closed.
+    Read-only, so it never touches the new owner's state. False when another task holds the claim, and also
+    when the claim is empty and the last-owner mark is not this task's: a later task may have claimed it, finished
+    and released it, and an empty claim (or a mark that expired) must not authorise the older run to overwrite its
+    results. A claim that lapsed with its own mark still in place is not a loss: nobody else is writing, and the
+    job's keepalive re-claims it or cancels the job. An unreachable Redis is None: ownership cannot be confirmed,
+    and a run cut off from Redis but not from Chroma must not write beside the worker that claims the source next.
     """
     if _local_only.get(key) == task_id:
         return True  # claimed without Redis: process-local ownership, nothing shared to confirm
     redis = await _redis(key)
     if redis is None:
         _warn_unverifiable(key, task_id, "no Redis client")
-        return False
+        return None
     try:
         holder = _decode(await redis.get(f"{_RUN_PREFIX}{key}"))
         if holder is not None:
             return holder == task_id
-        last = _decode(await redis.get(f"{_LAST_PREFIX}{key}"))
+        return _decode(await redis.get(f"{_LAST_PREFIX}{key}")) == task_id
     except Exception as exc:
         _warn_unverifiable(key, task_id, exc)
-        return False
-    return last is None or last == task_id
+        return None
+
+
+async def holds_run(key: str, task_id: str) -> bool:
+    """Whether this task may still write for this source: False also when that cannot be confirmed (fail closed)."""
+    return await run_ownership(key, task_id) is True
 
 
 async def _renewal_outcome(key: str, task_id: str, confirmed_at: float) -> tuple[bool, float]:

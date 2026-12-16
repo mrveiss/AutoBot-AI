@@ -60,7 +60,7 @@ from .file_counter import (
     _log_incremental_stats,
 )
 from .file_pipeline import _iterate_and_process_files
-from .index_fence import IndexLeaseLost, bind_run, ensure_lease
+from .index_fence import IndexLeaseLost, IndexLeaseUnverifiable, bind_run, ensure_lease
 from .indexing_executor import _get_indexing_executor  # noqa: F401
 from .indexing_executor import _run_in_indexing_thread
 from .indexing_phases import _create_progress_updater as _ip_create_progress_updater
@@ -414,6 +414,15 @@ async def _end_superseded(task_id: str, key: str) -> None:
     await _save_task_to_redis_bound(task_id)
 
 
+async def _end_failed(task_id: str, source_id: str | None, error: Exception) -> None:
+    """End a run that failed: log it, mark and save the task, record the run as failed. Call inside the handler."""
+    logger.error("[Task %s] Indexing failed: %s", task_id, error, exc_info=True)
+    _mark_task_failed_bound(task_id, error)
+    await _save_task_to_redis_bound(task_id)
+    # The reason is served to readers, so it names the failure class only; the text is logged above.
+    await record_run_finished(source_id, task_id, STATUS_FAILED, f"indexing failed ({type(error).__name__})")
+
+
 async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str | None = None):
     """Background task: Index codebase with real-time progress updates.
 
@@ -472,11 +481,9 @@ async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str
         await record_run_finished(source_id, task_id, STATUS_COMPLETED)
         logger.info("[Task %s] Indexing completed successfully", task_id)
 
+    except IndexLeaseUnverifiable as unverified:  # Redis could not answer: an infrastructure failure, not a takeover
+        await _end_failed(task_id, source_id, unverified)
     except IndexLeaseLost as lost:
         await _end_superseded(task_id, str(lost))
     except Exception as e:
-        logger.error("[Task %s] Indexing failed: %s", task_id, e, exc_info=True)
-        _mark_task_failed_bound(task_id, e)
-        await _save_task_to_redis_bound(task_id)
-        # The reason is served to readers, so it names the failure class only; the text is logged above.
-        await record_run_finished(source_id, task_id, STATUS_FAILED, f"indexing failed ({type(e).__name__})")
+        await _end_failed(task_id, source_id, e)

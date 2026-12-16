@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from api.codebase_analytics import index_dedup, index_target, progress_tracker
+from api.codebase_analytics import index_dedup, index_fence, index_target, progress_tracker
 from api.codebase_analytics.endpoints import indexing, queue
 from api.codebase_analytics.index_one_job_per_source_22435_test import (  # noqa: F401 (fixture)
     SHORT_TTL_S,
@@ -25,6 +25,7 @@ from api.codebase_analytics.index_one_job_per_source_22435_test import (  # noqa
     started,
     wait_until,
 )
+from api.source_scope import analysis_scope
 
 
 @pytest.mark.asyncio
@@ -140,12 +141,43 @@ async def test_a_drain_that_leaves_work_queued_and_nothing_running_schedules_a_r
     retry = MagicMock()
     monkeypatch.setattr(indexing, "fire_and_forget", retry)
     monkeypatch.setattr(indexing, "_retry_drain", MagicMock())
+    monkeypatch.setattr(indexing, "_drain_retry", None)
     await _queue_both(started.redis, [ATLAS])
     await indexing._start_next_queued_job()
     retry.assert_called_once()
     retry.reset_mock()
-    await indexing._start_next_queued_job(attempt=indexing._DRAIN_RETRY_MAX)
-    retry.assert_not_called()
+    monkeypatch.setattr(indexing, "_drain_retry", MagicMock(done=MagicMock(return_value=False)))  # a chain is pending
+    await indexing._start_next_queued_job()
+    retry.assert_not_called()  # one chain at a time, however many passes stall
+
+
+@pytest.mark.asyncio
+async def test_the_retry_chain_outlives_the_old_retry_bound_and_stops_when_nothing_waits(monkeypatch):
+    results, delays, passes = iter([True] * 7 + [False]), [], []
+
+    async def stalled_pass():
+        passes.append(1)
+        return next(results)
+
+    async def record_sleep(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr(indexing, "_drain_pass", stalled_pass)
+    monkeypatch.setattr(indexing.asyncio, "sleep", record_sleep)
+    await indexing._retry_drain()
+    assert len(passes) == 8 and max(delays) == index_dedup.INDEX_CLAIM_TTL_S  # backs off to the claim TTL, no give-up
+    assert delays == sorted(delays)
+
+
+@pytest.mark.asyncio
+async def test_a_scoped_request_finds_a_dev_root_entry_queued_before_the_scope_existed(started):
+    root = "/dev/tree"
+    _seed_queue(started.redis, [{"source_id": None, "root_path": root}])  # the pre-#23166 shape: no source id
+    answer = await indexing.start_or_queue_index(analysis_scope(root), root)
+    assert (answer["status"], answer["position"]) == ("queued", 1)  # not started beside the queued entry
+    indexing._persist_queue_entry.assert_not_awaited()
+    await wait_until(lambda: len(started.launched) == 1)
+    assert [s for _, s in started.launched] == [analysis_scope(root)]  # the one run, from the legacy entry
 
 
 @pytest.mark.asyncio
@@ -154,6 +186,7 @@ async def test_an_idle_worker_with_only_shared_work_left_retries_the_drain(start
     retry = MagicMock()
     monkeypatch.setattr(indexing, "fire_and_forget", retry)
     monkeypatch.setattr(indexing, "_retry_drain", MagicMock())
+    monkeypatch.setattr(indexing, "_drain_retry", None)
     await indexing._start_next_queued_job()
     retry.assert_not_called()  # nothing anywhere: no retry
     _seed_queue(started.redis, [ATLAS])  # an empty deque must not hide an entry only Redis holds
@@ -349,3 +382,35 @@ async def test_the_second_acquire_attempt_waits_the_contended_retry_delay(monkey
     monkeypatch.setattr(index_dedup, "_backoff", backoff)
     assert await index_dedup._try_set("source:atlas", "mine") is True
     assert sleeps == [index_dedup.INDEX_CONTENDED_RETRY_S]  # one backoff, only between the two attempts
+
+
+@pytest.mark.asyncio
+async def test_an_acquire_applied_by_redis_whose_reply_was_lost_is_won_on_the_retry(started, monkeypatch):
+    monkeypatch.setattr(index_dedup, "INDEX_CONTENDED_RETRY_S", 0)
+    real_eval, calls = started.redis.eval, []
+
+    async def apply_then_lose_the_reply(script, numkeys, *args):
+        calls.append(script)
+        result = await real_eval(script, numkeys, *args)
+        if len(calls) == 1:
+            raise ConnectionError("reply lost")
+        return result
+
+    monkeypatch.setattr(started.redis, "eval", apply_then_lose_the_reply)
+    assert await index_dedup.claim_run("source:atlas", "t-mine") is None  # the claim names this task: it is ours
+    assert started.redis.data[f"{index_dedup._RUN_PREFIX}source:atlas"] == "t-mine"
+    started.redis.data[f"{index_dedup._RUN_PREFIX}source:borealis"] = "t-other"  # contrast: another task's claim
+    started.states["t-other"] = _state("running", 1)
+    assert await index_dedup.claim_run("source:borealis", "t-mine") == "t-other"
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_cannot_be_checked_is_not_reported_as_superseded(started, monkeypatch):
+    fence = index_fence.RunFence("atlas", None, "t-mine")
+    await started.redis.set(f"{index_dedup._RUN_PREFIX}source:atlas", "t-other")
+    with pytest.raises(index_fence.IndexLeaseLost) as taken:  # a confirmed takeover
+        await fence.ensure()
+    assert not isinstance(taken.value, index_fence.IndexLeaseUnverifiable)
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
+    with pytest.raises(index_fence.IndexLeaseUnverifiable):  # Redis cannot answer
+        await fence.ensure()

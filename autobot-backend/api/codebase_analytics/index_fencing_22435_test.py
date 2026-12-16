@@ -44,7 +44,7 @@ class FakeRedis:
         """The guarded in-flight mark: refused (None) once another task owns the claim, like ``OWNER_GUARD_LUA``."""
         if script.startswith(index_dedup.OWNER_GUARD_LUA):
             owner, holder, last = args[numkeys], index_dedup._decode(self.holder), index_dedup._decode(self.last)
-            if holder not in (None, owner) or holder is None and last not in (None, owner):
+            if holder not in (None, owner) or holder is None and last != owner:
                 return None
         return 1
 
@@ -70,11 +70,13 @@ async def _in(ctx, coro_fn, *args, **kwargs):
     return await asyncio.get_running_loop().create_task(coro_fn(*args, **kwargs), context=ctx)
 
 
-async def test_holds_run_true_for_owner_bytes_and_unowned(monkeypatch):
+async def test_holds_run_true_for_owner_bytes_and_false_for_an_unowned_source_with_no_last_owner(monkeypatch):
+    """An expired last-owner mark is no licence: a paused run cannot tell a later run took the source and left."""
     _holder(monkeypatch, b"mine")
     assert await index_dedup.holds_run(KEY, "mine") is True
     _holder(monkeypatch, None)
-    assert await index_dedup.holds_run(KEY, "mine") is True
+    assert await index_dedup.holds_run(KEY, "mine") is False
+    assert await index_dedup.run_ownership(KEY, "mine") is False  # a confirmed answer, not an unverifiable one
 
 
 async def test_holds_run_false_when_another_task_holds_it(monkeypatch):
