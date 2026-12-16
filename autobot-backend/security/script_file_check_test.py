@@ -296,6 +296,10 @@ def test_a_duplicated_stdin_fd_is_still_rated_high_for_an_interpreter(cmd):
         ('python ">"out.txt', "python"),  # the operator itself is quoted: a file name
         ("python '>job.py'", "python"),
         ("python \\>\\>job.py", "python"),
+        ('python ">">x', "python"),  # a quoted operator before a bare one: still a file name
+        ('python \\>"x"', "python"),
+        ('python 2">"x', "python"),  # the fd prefix is bare but the operator is quoted
+        ("python $'>'x", "python"),  # shlex reads ``$>x``: no redirect, a file name
     ],
 )
 def test_a_quoted_operator_is_a_file_name_and_stays_high(cmd, interpreter):
@@ -306,7 +310,12 @@ def test_a_quoted_operator_is_a_file_name_and_stays_high(cmd, interpreter):
 
 @pytest.mark.parametrize(
     "cmd",
-    ['python --version >"out.txt"', "python --version >'out.txt'", 'python --version 2>"err.txt"'],
+    [
+        'python --version >"out.txt"',
+        "python --version >'out.txt'",
+        'python --version 2>"err.txt"',
+        "python --version >'\"'x",  # a bare operator; the target is the file named "x
+    ],
 )
 def test_a_bare_operator_with_a_quoted_target_is_an_output_redirect(cmd):
     assert _rated(cmd) is None
