@@ -274,10 +274,17 @@ _FIXED_TMP = re.compile(r"(?<![\w.])/(?:var/)?tmp\b")
 
 
 def _strip_comment(line: str) -> str:
-    """Cut a line at the first ``#`` that opens a comment: outside quotes, at line start or after whitespace."""
-    quote = ""
+    """Cut a line at the first ``#`` that opens a comment: outside quotes, at line start or after whitespace.
+
+    Inside double quotes a backslash escapes the next character, so ``\\"`` does not close the string.
+    """
+    quote, escaped = "", False
     for index, char in enumerate(line):
-        if quote:
+        if escaped:
+            escaped = False
+        elif quote == '"' and char == "\\":
+            escaped = True
+        elif quote:
             quote = "" if char == quote else quote
         elif char in "\"'":
             quote = char
@@ -311,8 +318,10 @@ def test_the_fixed_tmp_matcher_sees_every_spelling(spelling) -> None:
 
 
 def test_a_hash_inside_quotes_does_not_hide_a_tmp_path_but_a_comment_does() -> None:
+    """The comment stripper keeps text after a quoted ``#`` (escaped quotes included) and drops a real comment."""
     assert _FIXED_TMP.search(_without_comments('echo "x #1 /tmp/y"')) is not None
     assert _FIXED_TMP.search(_without_comments("echo 'x #1 /tmp/y'")) is not None
+    assert _FIXED_TMP.search(_without_comments('echo "a \\" #b /tmp"')) is not None
     assert _FIXED_TMP.search(_without_comments("echo ok  # not /tmp/y")) is None
     assert _FIXED_TMP.search(_without_comments("# /tmp/y")) is None
 
