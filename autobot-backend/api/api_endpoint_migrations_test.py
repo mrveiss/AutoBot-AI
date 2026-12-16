@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """
 Unit tests for API endpoint migrations to @with_error_handling decorator.
-
 FROZEN PENDING AUDIT — #5359
 ----------------------------
 This file contains 164 test classes with 2148 inspect.getsource() assertions
@@ -19,7 +18,6 @@ audit decides:
 - Replace with TestClient-based behavior tests, OR
 - Delete classes whose migration is long done and no regression protection
   remains worth the maintenance cost
-
 Tests validated in Phase 2a migrations:
 - chat.py: /health, /stats, /message
 - knowledge.py: /health, /search
@@ -36,6 +34,8 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+
+from testkit.probe_module_stubs import import_probe_module
 
 # Skipped ON PURPOSE -- #22754 converts it to TestClient behaviour tests per router module (owner: convert,
 # not delete). collection_coverage_test.py checks only that `autobot-backend` is in BACKEND_RUN, not this file.
@@ -13483,7 +13483,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_125_get_batch_status_simple_pattern(self):
         """Verify get_batch_status endpoint uses Simple Pattern"""
-        from api import batch_jobs
+        batch_jobs = import_probe_module("batch_jobs")
 
         source = inspect.getsource(batch_jobs.get_batch_status)
         self.assertIn("@with_error_handling", source)
@@ -13493,7 +13493,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_125_batch_load_simple_pattern(self):
         """Verify batch_load endpoint uses Simple Pattern"""
-        from api import batch_jobs
+        batch_jobs = import_probe_module("batch_jobs")
 
         source = inspect.getsource(batch_jobs.batch_load)
         self.assertIn("@with_error_handling", source)
@@ -13503,7 +13503,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_125_batch_chat_initialization_simple_pattern(self):
         """Verify batch_chat_initialization uses Simple Pattern"""
-        from api import batch_jobs
+        batch_jobs = import_probe_module("batch_jobs")
 
         source = inspect.getsource(batch_jobs.batch_chat_initialization)
         self.assertIn("@with_error_handling", source)
@@ -13514,7 +13514,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_125_all_batch_endpoints_have_decorator(self):
         """Verify all batch endpoints have @with_error_handling decorator"""
-        from api import batch_jobs
+        batch_jobs = import_probe_module("batch_jobs")
 
         endpoint_functions = [
             batch_jobs.get_batch_status,
@@ -13532,7 +13532,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_125_batch_100_percent_milestone(self):
         """Verify legacy batch endpoints are fully migrated"""
-        from api import batch_jobs
+        batch_jobs = import_probe_module("batch_jobs")
 
         endpoint_functions = [
             batch_jobs.get_batch_status,
@@ -13553,7 +13553,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_125_migration_preserves_batch_status_capabilities(self):
         """Verify migration preserves batch status capabilities"""
-        from api import batch_jobs
+        batch_jobs = import_probe_module("batch_jobs")
 
         source = inspect.getsource(batch_jobs.get_batch_status)
 
@@ -13564,7 +13564,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_125_migration_preserves_batch_load_logic(self):
         """Verify migration preserves batch load execution logic"""
-        from api import batch_jobs
+        batch_jobs = import_probe_module("batch_jobs")
 
         source = inspect.getsource(batch_jobs.batch_load)
 
@@ -13577,7 +13577,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_125_migration_preserves_chat_init_parallel_gathering(self):
         """Verify migration preserves parallel data gathering"""
-        from api import batch_jobs
+        batch_jobs = import_probe_module("batch_jobs")
 
         source = inspect.getsource(batch_jobs.batch_chat_initialization)
 
@@ -13590,7 +13590,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_125_migration_preserves_nested_exception_handling(self):
         """Verify migration preserves nested exception handling"""
-        from api import batch_jobs
+        batch_jobs = import_probe_module("batch_jobs")
 
         source = inspect.getsource(batch_jobs.batch_load)
 
@@ -13600,7 +13600,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_125_migration_preserves_multiple_route_decorators(self):
         """Verify migration preserves both GET and POST decorators"""
-        from api import batch_jobs
+        batch_jobs = import_probe_module("batch_jobs")
 
         source = inspect.getsource(batch_jobs.batch_chat_initialization)
 
@@ -20543,7 +20543,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_start_codebase_indexing_simple_pattern(self):
         """Verify start_codebase_indexing endpoint uses Simple Pattern"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         source = inspect.getsource(long_running_operations.start_codebase_indexing)
         self.assertIn("@with_error_handling", source)
@@ -20553,7 +20553,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_start_comprehensive_testing_simple_pattern(self):
         """Verify start_comprehensive_testing endpoint uses Simple Pattern"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         source = inspect.getsource(long_running_operations.start_comprehensive_testing)
         self.assertIn("@with_error_handling", source)
@@ -20563,7 +20563,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_start_knowledge_base_population_simple_pattern(self):
         """Verify start_knowledge_base_population endpoint uses Simple Pattern"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         source = inspect.getsource(long_running_operations.start_knowledge_base_population)
         self.assertIn("@with_error_handling", source)
@@ -20573,7 +20573,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_start_security_scan_simple_pattern(self):
         """Verify start_security_scan endpoint uses Simple Pattern"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         source = inspect.getsource(long_running_operations.start_security_scan)
         self.assertIn("@with_error_handling", source)
@@ -20583,7 +20583,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_migrate_existing_operation_simple_pattern(self):
         """Verify migrate_existing_operation endpoint uses Simple Pattern"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         source = inspect.getsource(long_running_operations.migrate_existing_operation)
         self.assertIn("@with_error_handling", source)
@@ -20593,7 +20593,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_get_operation_status_simple_pattern(self):
         """Verify get_operation_status endpoint uses Simple Pattern"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         source = inspect.getsource(long_running_operations.get_operation_status)
         self.assertIn("@with_error_handling", source)
@@ -20603,7 +20603,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_list_operations_simple_pattern(self):
         """Verify list_operations endpoint uses Simple Pattern"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         source = inspect.getsource(long_running_operations.list_operations)
         self.assertIn("@with_error_handling", source)
@@ -20613,7 +20613,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_cancel_operation_simple_pattern(self):
         """Verify cancel_operation endpoint uses Simple Pattern"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         source = inspect.getsource(long_running_operations.cancel_operation)
         self.assertIn("@with_error_handling", source)
@@ -20623,7 +20623,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_resume_operation_simple_pattern(self):
         """Verify resume_operation endpoint uses Simple Pattern"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         source = inspect.getsource(long_running_operations.resume_operation)
         self.assertIn("@with_error_handling", source)
@@ -20633,7 +20633,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_operations_health_simple_pattern(self):
         """Verify operations_health endpoint uses Simple Pattern"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         source = inspect.getsource(long_running_operations.operations_health)
         self.assertIn("@with_error_handling", source)
@@ -20643,7 +20643,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_all_long_running_operations_endpoints_have_decorator(self):
         """Verify all long_running_operations endpoints have @with_error_handling decorator"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         endpoint_functions = [
             long_running_operations.start_codebase_indexing,
@@ -20668,7 +20668,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_long_running_operations_100_percent_milestone(self):
         """Verify long_running_operations.py has reached 100% migration"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         endpoint_functions = [
             long_running_operations.start_codebase_indexing,
@@ -20696,7 +20696,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_migration_preserves_pydantic_models(self):
         """Verify migration preserves Pydantic request models"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         # Verify models are defined
         self.assertTrue(hasattr(long_running_operations, "CodebaseIndexingRequest"))
@@ -20713,7 +20713,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_migration_preserves_operation_manager_dependency(self):
         """Verify migration preserves get_operation_manager dependency injection"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         # Verify get_operation_manager is defined
         self.assertTrue(hasattr(long_running_operations, "get_operation_manager"))
@@ -20727,7 +20727,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_migration_preserves_create_operation_request_pattern(self):
         """Verify migration preserves CreateOperationRequest creation pattern"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         # Verify CreateOperationRequest is imported
         self.assertTrue(hasattr(long_running_operations, "CreateOperationRequest"))
@@ -20743,7 +20743,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_migration_preserves_operation_migrator(self):
         """Verify migration preserves OperationMigrator for legacy migration"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         # Verify OperationMigrator is imported
         self.assertTrue(hasattr(long_running_operations, "OperationMigrator"))
@@ -20756,7 +20756,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_migration_preserves_checkpoint_resume(self):
         """Verify migration preserves checkpoint/resume functionality"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         # Verify resume_operation uses checkpoint manager
         resume_source = inspect.getsource(long_running_operations.resume_operation)
@@ -20767,7 +20767,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_migration_preserves_operation_filtering(self):
         """Verify migration preserves operation filtering by status and type"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         # Verify list_operations supports filtering
         list_source = inspect.getsource(long_running_operations.list_operations)
@@ -20778,7 +20778,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_migration_preserves_statistics_calculation(self):
         """Verify migration preserves operation statistics calculation"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         # Verify list_operations calculates statistics
         list_source = inspect.getsource(long_running_operations.list_operations)
@@ -20791,7 +20791,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_migration_preserves_background_tasks(self):
         """Verify migration preserves BackgroundTasks integration"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         # Verify endpoints use BackgroundTasks
         indexing_source = inspect.getsource(long_running_operations.start_codebase_indexing)
@@ -20802,7 +20802,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
     def test_batch_163_migration_preserves_operation_context(self):
         """Verify migration preserves operation context creation with all options"""
-        from api import long_running_operations
+        long_running_operations = import_probe_module("long_running_operations")
 
         # Verify codebase indexing creates proper context
         indexing_source = inspect.getsource(long_running_operations.start_codebase_indexing)
