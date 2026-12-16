@@ -11,6 +11,7 @@ import pytest
 
 from a2a import sse_queue
 from autobot_shared.bounded_queue import BoundedEventQueue
+from autobot_shared.eventually import eventually
 from intelligence.stream_queue import new_chunk_queue
 
 
@@ -33,7 +34,7 @@ async def test_artifact_blocks_the_reader_instead_of_dropping():
     await sse_queue.enqueue_pubsub_data(queue, _msg("artifact_added", n=1), "t1")
 
     blocked = asyncio.create_task(sse_queue.enqueue_pubsub_data(queue, _msg("artifact_added", n=2), "t1"))
-    await asyncio.sleep(0.02)
+    await eventually(lambda: queue._putters)  # the producer is parked waiting for room
     assert not blocked.done()
     queue.get_nowait()
     await asyncio.wait_for(blocked, 1)
@@ -59,7 +60,7 @@ async def test_exec_chunk_queue_blocks_the_producer_and_never_drops():
     await queue.put("c1")
 
     blocked = asyncio.create_task(queue.put("c2"))
-    await asyncio.sleep(0.02)
+    await eventually(lambda: queue._putters)  # the producer is parked waiting for room
     assert not blocked.done()
     queue.get_nowait()
     await asyncio.wait_for(blocked, 1)

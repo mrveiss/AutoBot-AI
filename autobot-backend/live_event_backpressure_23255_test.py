@@ -11,6 +11,7 @@ import pytest
 from starlette.websockets import WebSocketState
 
 import events.client_sender as client_sender
+from autobot_shared.eventually import eventually
 from live_event_manager import LiveEventManager
 
 
@@ -88,9 +89,10 @@ async def test_queue_overflow_drops_and_closes_the_client_with_a_metric(manager)
         manager._senders.clear()
         for ws in (stalled, healthy):
             manager._ensure_sender(ws)
-        for n in range(3):
+        await asyncio.wait_for(manager.publish("global", "e", {"n": 0}), 0.5)
+        await eventually(manager._senders[id(stalled)]._queue.empty)  # the writer took it and is stuck sending
+        for n in (1, 2):
             await asyncio.wait_for(manager.publish("global", "e", {"n": n}), 0.5)
-            await asyncio.sleep(0.01)
 
     await _until(lambda: stalled.close.await_count == 1)
     assert _dropped("client_queue_full") == before + 1
@@ -168,12 +170,12 @@ async def test_a_burst_of_publishes_after_overflow_closes_the_socket_once(manage
     with patch.object(client_sender, "CLIENT_QUEUE_MAX", 1):
         manager._senders.clear()
         manager._ensure_sender(stalled)
-        for n in range(6):
+        await manager.publish("global", "e", {"n": 0})
+        await eventually(manager._senders[id(stalled)]._queue.empty)  # the writer took it and is stuck sending
+        for n in range(1, 6):
             await manager.publish("global", "e", {"n": n})
-            await asyncio.sleep(0.01)
 
-    await _until(lambda: stalled.close.await_count >= 1)
-    await asyncio.sleep(0.05)
+    await _until(lambda: stalled.close.await_count >= 1 and id(stalled) not in manager._senders)
     assert stalled.close.await_count == 1
 
 
@@ -225,9 +227,9 @@ async def test_drain_waits_for_a_message_in_flight_to_finish_sending():
 
     sender = client_sender.ClientSender(slow_send, namespace="live_events", failure_reason="x", on_drop=AsyncMock())
     sender.enqueue({"m": 1})
-    await asyncio.sleep(0.01)  # the writer has taken the message and is mid-send
+    await eventually(sender._queue.empty)  # the writer has taken the message and is mid-send
     draining = asyncio.ensure_future(sender.drain())
-    await asyncio.sleep(0.01)
+    await asyncio.sleep(0)  # let drain() start waiting; a slow runner can only make the next line pass vacuously
     assert not draining.done()
 
     release.set()

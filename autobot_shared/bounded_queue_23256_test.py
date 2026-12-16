@@ -9,6 +9,7 @@ import asyncio
 import pytest
 
 from autobot_shared.bounded_queue import BoundedEventQueue
+from autobot_shared.eventually import eventually
 
 _NS, _REASON = "queues", "test_bounded_queue_23256"
 
@@ -62,7 +63,7 @@ async def test_token_queue_blocks_the_producer_rather_than_dropping():
     await queue.put("t1")
 
     blocked = asyncio.create_task(queue.put("t2"))
-    await asyncio.sleep(0.02)
+    await eventually(lambda: queue._putters)  # the producer is parked waiting for room
     assert not blocked.done(), "the producer must wait for room, not drop the token"
     assert await queue.get() == "t1"
     await asyncio.wait_for(blocked, 1)
@@ -128,10 +129,10 @@ async def test_a_blocked_putter_is_woken_when_a_get_makes_room_below_the_bound()
     await queue.put("a")
     queue.put_overbound("b")  # 2 items, bound 1
     blocked = asyncio.create_task(queue.put("c"))
-    await asyncio.sleep(0.01)
+    await eventually(lambda: queue._putters)  # the producer is parked waiting for room
 
     queue.get_nowait()
-    await asyncio.sleep(0.01)
+    await eventually(lambda: queue._putters)  # woken, re-checked the bound, parked again
     assert not blocked.done(), "still at the bound after one get"
     queue.get_nowait()
     await asyncio.wait_for(blocked, 1)

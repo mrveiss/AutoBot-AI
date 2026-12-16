@@ -9,6 +9,7 @@ import asyncio
 import pytest
 
 from autobot_shared.bounded_queue import BoundedEventQueue
+from autobot_shared.eventually import eventually
 from chat_workflow import turn_control
 
 
@@ -38,7 +39,7 @@ async def test_async_content_blocks_the_producer_instead_of_dropping():
     await turn_control.emit_turn_message_async(queue, {"type": "response", "content": "a"})
 
     blocked = asyncio.create_task(turn_control.emit_turn_message_async(queue, {"type": "response", "content": "b"}))
-    await asyncio.sleep(0.02)
+    await eventually(lambda: queue._putters)  # the producer is parked waiting for room
     assert not blocked.done()
     assert (await queue.get())["content"] == "a"
     await asyncio.wait_for(blocked, 1)

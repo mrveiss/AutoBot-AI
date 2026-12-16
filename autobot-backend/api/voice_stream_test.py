@@ -20,6 +20,7 @@ import pytest
 from starlette.websockets import WebSocketState
 
 from api.voice_stream import _stream_chunks_pipelined, _tts_queue_worker
+from autobot_shared.eventually import eventually
 
 
 class _FakeWebSocket:
@@ -161,7 +162,7 @@ class TestSentenceQueueBound:
         queue = BoundedEventQueue(1)
         await queue.put(("one", "v", "en"))
         blocked = asyncio.ensure_future(queue.put(("two", "v", "en")))
-        await asyncio.sleep(0.01)
+        await eventually(lambda: queue._putters)  # the producer is parked waiting for room
         assert not blocked.done()  # content waits, is not dropped
 
         queue.put_overbound(None)  # flush sentinel never blocks
