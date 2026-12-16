@@ -228,6 +228,8 @@ def _shell_reads_stdin(head: List[str]) -> bool:
         tok = head[i]
         if _sets_c(tok, fish):
             return False
+        if tok == "--":  # the options end here; a later word is an operand, not an option
+            return stdin_flag or i + 1 == len(head) or head[i + 1] == "-"
         if not tok.startswith(("-", "+")) or tok == "-":
             return stdin_flag or tok == "-"
         stdin_flag = stdin_flag or (not tok.startswith("--") and "s" in tok[1:])

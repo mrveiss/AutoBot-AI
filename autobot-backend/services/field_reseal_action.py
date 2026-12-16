@@ -47,6 +47,7 @@ _CAS_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('SET', K
 
 
 #: What one corrupt or unreadable value can raise: it becomes one named failure, never an aborted batch.
+_RESET_FAILED = f"{PM_SITE} (transaction reset failed)"
 _UNREADABLE = (FieldDecryptionError, RuntimeError, binascii.Error, ValueError)
 
 
@@ -150,6 +151,14 @@ async def _reset_after_lost_connection(approval: "Approval", session: "AsyncSess
     await session.refresh(approval)  # a rollback expires the loaded approval; the outcome record reads it
 
 
+async def _clear_failed_transaction(session: "AsyncSession") -> None:
+    """A reload that lost the connection leaves the transaction unusable again: roll it back once more."""
+    try:
+        await session.rollback()
+    except Exception as exc:  # noqa: BLE001 -- the outcome commit below then fails visibly if it is still unusable
+        logger.error("Second rollback after a failed reload also failed: %s", type(exc).__name__)
+
+
 async def _reset_failure(approval: "Approval", session: "AsyncSession") -> list[str]:
     """Reset the transaction; a reset that fails (database still down) is named as a site failure, never swallowed.
 
@@ -159,7 +168,8 @@ async def _reset_failure(approval: "Approval", session: "AsyncSession") -> list[
         await _reset_after_lost_connection(approval, session)
     except Exception as exc:  # noqa: BLE001 -- any database error; CancelledError still propagates
         logger.error("Reset of the transaction after a lost connection failed: %s", type(exc).__name__)
-        return [f"{PM_SITE} (transaction reset failed)"]
+        await _clear_failed_transaction(session)  # the failed reload may have invalidated the new transaction too
+        return [_RESET_FAILED]
     return []
 
 
@@ -222,6 +232,8 @@ async def execute_field_reseal(approval: "Approval", session: "AsyncSession") ->
     outcomes = await _reseal_all(approval, session, previous)
     lines = [o.describe() for o in outcomes] + _not_here()
     await _record(record_as, session, not any(o.failed for o in outcomes), "; ".join(lines))
+    if any(_RESET_FAILED in o.failed for o in outcomes):
+        await session.refresh(approval)  # the commit above proves the database is back: the dispatcher reads this
 
 
 async def _record(approval: Any, session: "AsyncSession", done: bool, reason: str) -> None:

@@ -259,7 +259,7 @@ async def test_a_lost_connection_on_the_pm_site_resets_the_transaction_before_th
 
     lost = DBAPIError("SELECT 1", {}, ConnectionError("gone"), connection_invalidated=True)
     session = FakeAsyncSession(results=[lost])
-    approval = _approval()
+    approval = session._loaded(_approval())  # a refresh needs an instance the session has loaded
 
     await action.execute_field_reseal(approval, session)
 
@@ -273,13 +273,18 @@ async def test_a_failed_transaction_reset_is_named_and_the_redis_sites_still_res
     """The database is still down when the reset reloads the approval: no swallowing, and Redis is not skipped."""
     from sqlalchemy.exc import DBAPIError
 
-    def _down(_instance):
-        raise ConnectionError("still down")
+    attempts = []
+
+    def _down(_instance):  # the first reload fails; by the time the outcome is recorded the database is back
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ConnectionError("still down")
 
     lost = DBAPIError("SELECT 1", {}, ConnectionError("gone"), connection_invalidated=True)
     session = FakeAsyncSession(results=[lost], on_refresh=_down)
+    approval = session._loaded(_approval())
 
-    await action.execute_field_reseal(_approval(), session)
+    await action.execute_field_reseal(approval, session)
 
     for site in redis_sites():
         assert (
@@ -287,6 +292,8 @@ async def test_a_failed_transaction_reset_is_named_and_the_redis_sites_still_res
         )
     body = _outcome(session)
     assert "did NOT run" in body and f"{action.PM_SITE} (transaction reset failed)" in body
+    assert session.rollbacks == 3  # savepoint, outer reset, and the failed reload's own transaction
+    assert session.refreshed == [approval, approval]  # the reload is retried once the outcome is recorded
 
 
 @pytest.mark.asyncio
@@ -309,13 +316,18 @@ async def test_the_outcome_is_recorded_even_when_the_approval_stays_expired_afte
         id = property(lambda self: self._live(approval_id))
         decided_by_user = property(lambda self: self._live("alice"))
 
-    def _down(_instance):
-        raise ConnectionError("still down")
+    attempts = []
+
+    def _down(_instance):  # the first reload fails; by the time the outcome is recorded the database is back
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ConnectionError("still down")
 
     lost = DBAPIError("SELECT 1", {}, ConnectionError("gone"), connection_invalidated=True)
     session = FakeAsyncSession(results=[lost], on_refresh=_down)
 
-    await action.execute_field_reseal(_ExpiringApproval(session), session)
+    approval = session._loaded(_ExpiringApproval(session))
+    await action.execute_field_reseal(approval, session)
 
     comment = next(o for o in session.added if isinstance(o, ApprovalComment))
     assert comment.approval_id == approval_id and "transaction reset failed" in comment.body

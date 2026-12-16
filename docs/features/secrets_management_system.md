@@ -462,11 +462,14 @@ Common rules for all four:
   cannot reproduce. The legacy key each tool needs is named below.
   Take them from the secrets store or the service environment, never from a command line or a file in the repository.
 - **When.** Run before the reader cutover that repoints each legacy reader at the envelope store, so the unified store
-  is populated and verified first. **Freeze writes to the legacy store from the import until the cutover is verified.**
+  is populated and verified first. **Freeze writes to the legacy store from the import until a verified replacement write path exists, not merely until the cutover is verified.**
   An import copies a row once: a rerun skips every row that already carries its marker, and the unified readers prefer
   the vault copy over the legacy one. A secret changed in the legacy store after its import therefore stays stale in
-  the vault and is returned stale once unified reads are on. The importers have no reconciliation path for such a row;
-  if a write slipped through, stop before the cutover and raise it as an issue rather than rerunning.
+  the vault and is returned stale once unified reads are on. A legacy delete is not carried over either: the vault
+  copy stays readable (`api/secrets.py`, the read at `:603-610`, the update at `:925-931`, the delete at `:1008-1012`).
+  The legacy update and delete paths write only the legacy file, so the freeze does not end at the cutover. The
+  importers have no reconciliation path for such a row; if a write slipped through, stop before the cutover and raise
+  it as an issue rather than rerunning.
 
 | Tool | Imports (source store to target vault) | Precondition | Entry function |
 |------|----------------------------------------|--------------|----------------|
@@ -482,9 +485,14 @@ reconcile the counts against the rows each tool actually reads; the reports do n
 
 - **JSON:** `total` is every entry of the file; reconcile it against `imported`, `skipped_existing` and `failed`.
 - **SQLite:** only active rows (`is_active = 1`) are read, so `total` counts those; reconcile `total` against
-  `imported`, `skipped_existing` and `failed`. Inactive rows are outside the report.
+  `imported`, `skipped_existing` and `failed`. Inactive rows are outside the report. After an approved run
+  (`connector_vault_import`) the approval carries only the three counts ("added", "already in the vault", "failed"),
+  not `total` and not the failed row ids or reasons (the latter can carry decrypt errors). Their sum is `total`, since
+  every active row lands in exactly one of them. To see which rows failed, call `import_sqlite_secrets` yourself in a
+  maintenance step and read `report.failed`; the import is additive and idempotent, so that second run is safe.
 - **LLC:** only rows with `revoked_at IS NULL` are read; reconcile `total` against `imported`, `skipped_existing` and
   `failed`. Revoked rows are outside the report.
 - **PostgreSQL migrator:** the report has `total_legacy`, `migrated`, `failed` and `warnings`, and no skipped count.
-  Reconcile the candidate set (rows with `encrypted_value` and no `sealed_value`) against `total_legacy`, `migrated` and `failed`; read `warnings` separately, they do not
-  count rows.
+  Capture the candidate set (rows with `encrypted_value` and no `sealed_value`) before the run: a committed run gives
+  those rows a `sealed_value`, so a count taken afterwards is zero. Reconcile that snapshot against `total_legacy`,
+  `migrated` and `failed`; read `warnings` separately, they do not count rows.

@@ -188,3 +188,15 @@ def test_find_exec_operands_are_cut_exactly_where_find_ends_them():
     assert find_exec_operands(literal) == [["env", "-u", "+", "docker", "run", "alpine"]]
     placeholder = ["find", ".", "-exec", "echo", "{}", "+", "-name", "docker"]
     assert find_exec_operands(placeholder) == [["echo", "{}"]]
+
+
+def test_a_quoted_separator_is_a_file_name_not_the_end_of_the_command():
+    """``shlex`` drops the quotes: on a single segment a ``|`` token can only have been quoted."""
+    risk, reasons = _rated("python '|'")
+    assert risk == CommandRisk.HIGH and any(_REASON in r for r in reasons)
+
+
+def test_a_shell_fed_by_a_pipe_after_the_double_dash_still_reads_stdin():
+    """``bash -s -- -c x``: after ``--`` the ``-c`` is an argument, so the upstream container CLI is judged."""
+    risk, _ = _rated("docker run --privileged alpine cat x | bash -s -- -c ignored")
+    assert risk == CommandRisk.FORBIDDEN

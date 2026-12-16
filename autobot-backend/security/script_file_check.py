@@ -141,12 +141,14 @@ def _interpreter_base(word: str) -> str:
     return os.path.basename(match.group()) if match else base
 
 
-def script_file_findings(tokens: List[str]) -> List[str]:
+def script_file_findings(tokens: List[str], unquoted_separators: bool = True) -> List[str]:
     """``["<interpreter> runs a file that was not inspected"]`` when the command hands a file to an interpreter."""
     head = command_args(tokens, INTERPRETERS)
     if not head:
         return []
-    words = [strip_docker_quoting(t) for t in itertools.takewhile(lambda t: t not in _LINE_END, head)]
+    # ``shlex`` has dropped the quotes: a token ``|`` is a file name unless the line itself has an unquoted separator.
+    ends = _LINE_END if unquoted_separators else frozenset()
+    words = [strip_docker_quoting(t) for t in itertools.takewhile(lambda t: t not in ends, head)]
     base = _interpreter_base(words[0])
     if _runs_operand_file(words, _family(base)):
         return [f"{base} runs a file that was not inspected"]
