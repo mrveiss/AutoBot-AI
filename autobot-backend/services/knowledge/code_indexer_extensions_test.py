@@ -73,7 +73,7 @@ def test_cython_is_held_back_deliberately():
         assert ext not in _EXTRACTORS
 
     cython = b"cdef int add(int a, int b):\n    return a + b\n\ndef normal(y):\n    return add(y, 1)\n"
-    extracted = extract_python("x.pyx", cython)
+    extracted = extract_python("x.pyx", cython, "src-a")
 
     # Checked before the interesting assertion so its message cannot misdiagnose:
     # with no grammar installed, extraction returns zero nodes, which would read as
@@ -221,6 +221,7 @@ class _StubIndexer(CodeIndexer):
         self._cache_file = cache_file
         self._hash_cache = {}
         self._known_ids = set()
+        self._source_id = "src-a"
 
     def _load_cache(self):
         return {}

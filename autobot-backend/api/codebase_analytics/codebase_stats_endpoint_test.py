@@ -251,61 +251,39 @@ class TestParseStatsMetadata:
 
 
 class TestRecreateChromaDBCollection:
-    """Tests for _recreate_chromadb_collection drop+recreate approach (#1213)."""
+    """Tests for _recreate_chromadb_collection: per-source deletion, never a drop (#1710, #23166)."""
 
     @pytest.mark.asyncio
-    async def test_drops_and_recreates_collection(self):
-        """Should delete and recreate the collection."""
+    async def test_deletes_only_the_sources_documents(self):
+        """A source run clears its own documents and keeps the shared collection."""
         from api.codebase_analytics.scanner import _recreate_chromadb_collection
 
-        mock_new_collection = MagicMock()
+        collection = MagicMock()
+        collection.get = AsyncMock(return_value={"ids": ["a", "b"]})
+        collection.delete = AsyncMock()
         mock_client = MagicMock()
+        mock_client.delete_collection = AsyncMock()
+        mock_client.get_or_create_collection = AsyncMock(return_value=collection)
 
-        async def async_delete_collection(name):
-            pass
+        with patch("knowledge.backends.get_async_default_client", new=AsyncMock(return_value=mock_client)):
+            result = await _recreate_chromadb_collection("test-task", source_id="src-1")
 
-        async def async_get_or_create(name, metadata=None):
-            return mock_new_collection
-
-        mock_client.delete_collection = MagicMock(side_effect=async_delete_collection)
-        mock_client.get_or_create_collection = MagicMock(side_effect=async_get_or_create)
-
-        with patch(
-            "knowledge.backends.get_async_default_client",
-            new=AsyncMock(return_value=mock_client),
-        ):
-            result = await _recreate_chromadb_collection("test-task")
-
-        assert result is mock_new_collection
-        mock_client.delete_collection.assert_called_once_with("autobot_code")
-        mock_client.get_or_create_collection.assert_called_once()
+        assert result is collection
+        collection.get.assert_awaited_once_with(where={"source_id": "src-1"}, include=[])
+        collection.delete.assert_awaited_once_with(ids=["a", "b"])
+        mock_client.delete_collection.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_handles_no_existing_collection(self):
-        """Should handle case where collection doesn't exist yet."""
+    async def test_refuses_a_run_without_a_source_before_touching_the_client(self):
+        """No source means no drop (#23166): the error is raised, not swallowed into a retry."""
         from api.codebase_analytics.scanner import _recreate_chromadb_collection
 
-        mock_new_collection = MagicMock()
-        mock_client = MagicMock()
+        client_factory = AsyncMock()
+        with patch("knowledge.backends.get_async_default_client", new=client_factory):
+            with pytest.raises(ValueError):
+                await _recreate_chromadb_collection("test-task")
 
-        async def async_delete_raises(name):
-            raise ValueError("Collection not found")
-
-        async def async_get_or_create(name, metadata=None):
-            return mock_new_collection
-
-        mock_client.delete_collection = MagicMock(side_effect=async_delete_raises)
-        mock_client.get_or_create_collection = MagicMock(side_effect=async_get_or_create)
-
-        with patch(
-            "knowledge.backends.get_async_default_client",
-            new=AsyncMock(return_value=mock_client),
-        ):
-            result = await _recreate_chromadb_collection("test-task")
-
-        # Should still create fresh collection despite delete failure
-        assert result is mock_new_collection
-        mock_client.get_or_create_collection.assert_called_once()
+        client_factory.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_returns_none_on_client_failure(self):
@@ -316,7 +294,7 @@ class TestRecreateChromaDBCollection:
             "knowledge.backends.get_async_default_client",
             new=AsyncMock(side_effect=ConnectionError("ChromaDB unavailable")),
         ):
-            result = await _recreate_chromadb_collection("test-task")
+            result = await _recreate_chromadb_collection("test-task", source_id="src-1")
 
         assert result is None
 
