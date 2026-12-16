@@ -18,16 +18,8 @@
   >
     <div class="progress-header">
       <div class="progress-title">
-        <i :class="
-          (analyzing || analyzingCodeSmells)
-            ? 'fas fa-spinner fa-spin'
-            : progressStatus.includes('completed') || progressStatus.includes('complete')
-              ? 'check-circle'
-              : progressStatus.includes('failed') || progressStatus.includes('cancelled')
-                ? 'times-circle'
-                : 'info-circle'
-        "></i>
-        {{ analyzing ? $t('analytics.codebase.progress.indexingInProgress') : analyzingCodeSmells ? codeSmellsProgressTitle : $t('analytics.codebase.progress.indexingStatus') }}
+        <i :class="analyzing || analyzingCodeSmells ? 'fas fa-spinner fa-spin' : stateIcon(progressState)"></i>
+        {{ analyzing ? $t('analytics.codebase.progress.indexingInProgress') : analyzingCodeSmells ? codeSmellsProgressTitle : idleHeading }}
       </div>
       <div v-if="currentJobId && analyzing" class="job-id">{{ $t('analytics.codebase.progress.job') }}: {{ currentJobId.substring(0, 8) }}...</div>
     </div>
@@ -147,9 +139,12 @@
  * Issue #1579: Extracted from CodebaseAnalytics.vue
  */
 
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import RunStateNotice from './RunStateNotice.vue'
+import type { AnalyticsProgressState } from '@/composables/analytics/useAnalyticsProgressState'
 import type { ScanRunnerReturn } from '@/composables/useAnalyticsScanRunner'
 
 interface JobPhase {
@@ -175,10 +170,11 @@ interface JobStatsData {
   items_stored: number
 }
 
-defineProps<{
+const props = withDefaults(defineProps<{
   analyzing: boolean
   analyzingCodeSmells: boolean
   progressStatus: string
+  progressState?: AnalyticsProgressState
   progressPercent: number
   currentJobId: string | null
   jobPhases: JobPhasesData | null
@@ -186,11 +182,39 @@ defineProps<{
   jobStats: JobStatsData | null
   scanRunner: ScanRunnerReturn
   codeSmellsProgressTitle: string
-}>()
+}>(), { progressState: 'idle' })
+
+const { t } = useI18n()
 
 defineEmits<{
   stop: []
 }>()
+
+const STATE_ICONS: Partial<Record<AnalyticsProgressState, string>> = {
+  panelsLoaded: 'check-circle',
+  indexingCompleted: 'check-circle',
+  scansCompleted: 'check-circle',
+  scansPartial: 'times-circle',
+  panelsPartial: 'times-circle',
+  panelsFailed: 'times-circle',
+  indexingFailed: 'times-circle',
+  indexingCancelled: 'times-circle',
+  exportFailed: 'times-circle',
+}
+
+const PANEL_STATES: AnalyticsProgressState[] = ['panelsLoaded', 'panelsPartial', 'panelsFailed']
+
+/** The icon comes from the state enum, never from substrings of the translated text (#23115). */
+function stateIcon(state: AnalyticsProgressState): string {
+  return STATE_ICONS[state] ?? 'info-circle'
+}
+
+/** The heading says what the line counts: panel loads after a scan, the indexing status otherwise. */
+const idleHeading = computed(() =>
+  PANEL_STATES.includes(props.progressState)
+    ? t('analytics.codebase.progress.panelsStatus')
+    : t('analytics.codebase.progress.indexingStatus'),
+)
 
 /** Get icon class for a job phase based on its status. */
 function getPhaseIcon(status: string): IconName {

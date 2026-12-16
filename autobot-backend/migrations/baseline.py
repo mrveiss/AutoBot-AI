@@ -135,6 +135,8 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
         ("secrets", "ix_secrets_owner_scope"),
         ("llc_work_products", "ix_llc_work_products_work_item_created"),
     ),
+    # the column alone would stamp 132 applied on a schema that has it without the (path, generation) index
+    "20261215_132": (("llc_workspace_leases", "uq_llc_workspace_leases_path_generation"),),
 }
 
 # Structural markers for constraint-only revisions: they create no table and no column, so the AST probe sees
