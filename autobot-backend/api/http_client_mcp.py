@@ -27,7 +27,7 @@ Issue #49 - Additional MCP Bridges (Browser, HTTP, Database, Git)
 
 import asyncio
 import json
-from typing import Any, Dict, List
+from typing import Dict, List
 from urllib.parse import urlparse
 
 import aiohttp
@@ -48,13 +48,14 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
-from autobot_shared.security.ssrf_guard import CREDENTIAL_HEADERS, SSRFError, pinned_request_with_redirects
+from autobot_shared.security.ssrf_guard import CREDENTIAL_HEADERS, SSRFError
 from autobot_shared.time_utils import now_utc
 from constants.network_constants import NetworkConstants
 from services.mcp_bridge_manifest import MCPBridgeManifest
 from type_defs.common import JSONObject, Metadata
 from utils.template_loader import load_mcp_tools, mcp_tools_exist
 
+from .http_client_mcp_fetch import build_body_kwargs, guarded_request
 from .schemas_code import HTTPClientMCPStatusResponse, HTTPRequestResultResponse
 
 MANIFEST = MCPBridgeManifest(
@@ -110,7 +111,7 @@ ALLOWED_PARENT_DOMAINS = [
 # header added there (x-internal-api-key included) is refused here too.
 BLOCKED_HEADERS = frozenset(CREDENTIAL_HEADERS)
 
-# Redirects followed per request; each hop is re-validated (#17827). Registered in env_registry_security.
+# Redirects followed per request; each hop is re-validated (#17827). Registered in env_registry_mcp_http_client.
 MAX_REDIRECTS = env_int_clamped("AUTOBOT_MCP_HTTP_CLIENT_MAX_REDIRECTS", 3, min_v=0, max_v=10)
 
 # Rate limiting
@@ -136,16 +137,6 @@ def _try_parse_json(body: str | None) -> JSONObject | None:
     except json.JSONDecodeError:
         logger.debug("Response body is not JSON, keeping as text")
         return None
-
-
-def _build_body_kwargs(json_body: JSONObject | None, form_data: Dict[str, str] | None) -> Dict[str, Any]:
-    """The ``json=``/``data=`` kwargs for the request, if any (#17827: the guarded fetch owns the rest)."""
-    body_kwargs: Dict[str, Any] = {}
-    if json_body:
-        body_kwargs["json"] = json_body
-    if form_data:
-        body_kwargs["data"] = form_data
-    return body_kwargs
 
 
 async def _assert_hop_allowed(url: str) -> None:
@@ -547,7 +538,7 @@ async def execute_http_request(
     """
     Execute HTTP request with security controls.
 
-    Issue #665: Refactored to use _build_body_kwargs and _build_http_response helpers.
+    Issue #665: Refactored to use build_body_kwargs and _build_http_response helpers.
 
     This is the core HTTP execution layer with:
     - Timeout management
@@ -560,19 +551,17 @@ async def execute_http_request(
         if "User-Agent" not in request_headers:
             request_headers["User-Agent"] = "AutoBot-HTTP-Client/1.0"
 
-        target = str(URL(url).update_query(params)) if params else url
-        # #17827: every redirect hop is re-checked by the shared guarded fetch (allowlist via hop_check, public
-        # address via per-hop IP pinning unless the origin is on the internal allowlist) and the chain is capped.
-        async with pinned_request_with_redirects(
+        # encoded=True: the URL is already percent-encoded, so yarl must not re-quote it (the allowlist check
+        # and the connection then see the same bytes).
+        target = str(URL(url, encoded=True).update_query(params)) if params else url
+        async with guarded_request(
             method,
             target,
-            headers=request_headers,
-            timeout=aiohttp.ClientTimeout(total=timeout),
-            max_redirects=MAX_REDIRECTS,
-            ssl=True,  # Enforce SSL verification
+            request_headers,
+            timeout,
+            build_body_kwargs(json_body, form_data),
             hop_check=_assert_hop_allowed,
-            trust_internal=True,
-            body=_build_body_kwargs(json_body, form_data),
+            max_redirects=MAX_REDIRECTS,
         ) as response:
             # Check response size before reading (if Content-Length provided)
             content_length = response.headers.get("Content-Length")

@@ -314,21 +314,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_MCP_HTTP_CLIENT_RATE_LIMIT",
-        type=int,
-        default=120,
-        description=(
-            "Requests per 60-second window accepted by the HTTP client MCP bridge, shared by all workers "
-            "(#18087). One Redis-backed count across all workers; over it the caller is refused "
-            "(HTTP 429, or JSON-RPC -32029 on the MCP server). Fails open while Redis is unreachable."
-        ),
-        component="security",
-    )
-)
-
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_MCP_SERVER_RATE_LIMIT",
         type=int,
         default=50,
@@ -592,3 +577,5 @@ register_env_var(
         component="auth",
     )
 )
+
+from autobot_shared import env_registry_mcp_http_client  # noqa: E402,F401 -- registers the MCP HTTP client vars

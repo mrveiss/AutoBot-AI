@@ -10,7 +10,9 @@ IP-pinning connector) is faked, so the allowlist ``hop_check`` and the hop cap a
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlparse
 
 import pytest
 from fastapi import HTTPException
@@ -37,37 +39,63 @@ def _response(status: int, location: str | None = None, url: str = ALLOWED) -> M
     return resp
 
 
+_PUBLIC_IP = "140.82.112.5"
+_DNS = {"raw.githubusercontent.com": "169.254.169.254"}  # an allowlisted name that resolves to cloud metadata
+INTERNAL = "http://127.0.0.1:8001/start"  # allowlisted by the tool; "internal" only when a test says so
+
+
 def _fake_session_class(responses: list, calls: list):
     class _Session:
         def __init__(self, *args, **kwargs):
-            calls.append({"connector": kwargs.get("connector")})
+            self._connector = kwargs.get("connector")
+            calls.append({"connector": self._connector})
 
         async def request(self, method, url, **kwargs):
             calls[-1].update(method=method, url=url, kwargs=kwargs)
             return responses.pop(0)
 
         async def close(self):
-            pass
+            if self._connector is not None:
+                await self._connector.close()
 
     return _Session
 
 
-async def _run(responses: list, url: str = ALLOWED, **kwargs):
+def _getaddrinfo(host, port, *args, **kwargs):
+    return [(2, 1, 6, "", (_DNS.get(host, _PUBLIC_IP), 0))]
+
+
+async def _run(
+    responses: list, url: str = ALLOWED, *, method: str = "GET", real_pin: bool = False, internal: tuple = (), **kwargs
+):
+    """Run the tool. ``real_pin`` keeps the REAL pinned_connector/resolve_safe_ip over a faked resolver."""
     calls: list = []
-    with (
-        patch("aiohttp.ClientSession", _fake_session_class(responses, calls)),
-        patch("autobot_shared.security.ssrf_guard.pinned_connector", AsyncMock(return_value=object())),
-        patch("autobot_shared.egress_allowlist.is_internal_origin", AsyncMock(return_value=False)),
-    ):
+    manager = MagicMock(increment_active=AsyncMock(), decrement_active=AsyncMock())
+
+    async def _is_internal(candidate: str) -> bool:
+        parsed = urlparse(candidate)
+        return f"{parsed.scheme}://{parsed.netloc}" in internal
+
+    with ExitStack() as stack:
+        stack.enter_context(patch("aiohttp.ClientSession", _fake_session_class(responses, calls)))
+        stack.enter_context(patch("autobot_shared.egress_allowlist.is_internal_origin", _is_internal))
+        stack.enter_context(patch("api.http_client_mcp_fetch.get_http_client", return_value=manager))
+        if real_pin:
+            stack.enter_context(patch("autobot_shared.url_safety.socket.getaddrinfo", _getaddrinfo))
+        else:
+            stack.enter_context(
+                patch("autobot_shared.security.ssrf_guard.pinned_connector", AsyncMock(return_value=None))
+            )
         try:
-            return await http_client_mcp.execute_http_request("GET", url, **kwargs), calls
+            result = await http_client_mcp.execute_http_request(method, url, **kwargs)
         except HTTPException as exc:
-            return exc, calls
+            result = exc
+    return result, calls, manager
 
 
 @pytest.mark.asyncio
 async def test_redirect_to_disallowed_host_is_refused_and_never_requested() -> None:
-    result, calls = await _run([_response(302, EVIL), _response(200, url=EVIL)])
+    result, calls, _ = await _run([_response(302, EVIL), _response(200, url=EVIL)])
     assert isinstance(result, HTTPException) and result.status_code == 403
     assert [c["url"] for c in calls] == [ALLOWED]  # the evil hop never connected
 
@@ -75,14 +103,14 @@ async def test_redirect_to_disallowed_host_is_refused_and_never_requested() -> N
 @pytest.mark.asyncio
 async def test_redirect_chain_beyond_the_cap_is_refused() -> None:
     hops = http_client_mcp.MAX_REDIRECTS + 1
-    result, calls = await _run([_response(302, ALLOWED_2) for _ in range(hops + 1)])
+    result, calls, _ = await _run([_response(302, ALLOWED_2) for _ in range(hops + 1)])
     assert isinstance(result, HTTPException) and result.status_code == 403
     assert len(calls) == hops
 
 
 @pytest.mark.asyncio
 async def test_allowed_redirect_is_followed() -> None:
-    result, calls = await _run([_response(302, ALLOWED_2), _response(200, url=ALLOWED_2)])
+    result, calls, _ = await _run([_response(302, ALLOWED_2), _response(200, url=ALLOWED_2)])
     assert result["status_code"] == 200
     assert [c["url"] for c in calls] == [ALLOWED, ALLOWED_2]
     assert all(c["kwargs"]["allow_redirects"] is False for c in calls)
@@ -90,7 +118,7 @@ async def test_allowed_redirect_is_followed() -> None:
 
 @pytest.mark.asyncio
 async def test_initial_disallowed_url_is_refused_with_no_request() -> None:
-    result, calls = await _run([_response(200, url=EVIL)], url=EVIL)
+    result, calls, _ = await _run([_response(200, url=EVIL)], url=EVIL)
     assert isinstance(result, HTTPException) and result.status_code == 403
     assert calls == []
 
@@ -112,3 +140,94 @@ def test_blocked_headers_are_the_canonical_set_not_a_second_list() -> None:
 
 def test_ordinary_headers_still_pass() -> None:
     assert http_client_mcp.validate_headers({"Accept": "application/json", "Idempotency-Key": "1"}) is True
+
+
+# ---- #17827 AC2: the REAL pin refuses an allowlisted name that resolves to cloud metadata -----------------
+
+
+@pytest.mark.asyncio
+async def test_allowlisted_host_redirecting_to_metadata_address_is_refused_by_the_real_pin() -> None:
+    hop2 = "https://raw.githubusercontent.com/x"  # on the allowlist, but DNS answers 169.254.169.254
+    result, calls, _ = await _run([_response(302, hop2), _response(200, url=hop2)], real_pin=True)
+    assert isinstance(result, HTTPException) and result.status_code == 403
+    assert [c["url"] for c in calls] == [ALLOWED]  # hop 2 never connected
+
+
+@pytest.mark.asyncio
+async def test_redirect_to_a_loopback_literal_is_refused_by_the_real_pin() -> None:
+    result, calls, _ = await _run([_response(302, "http://127.0.0.1/x"), _response(200)], real_pin=True)
+    assert isinstance(result, HTTPException) and result.status_code == 403
+    assert len(calls) == 1
+
+
+# ---- trust_internal: only a chain that STARTS internal may stay unpinned ---------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_internal_start_may_reach_an_internal_hop_unpinned() -> None:
+    internal = ("http://127.0.0.1:8001", "http://localhost:8002")
+    hop2 = "http://localhost:8002/next"
+    result, calls, _ = await _run(
+        [_response(302, hop2), _response(200, url=hop2)], url=INTERNAL, real_pin=True, internal=internal
+    )
+    assert not isinstance(result, HTTPException) and result["status_code"] == 200
+    assert [c["connector"] for c in calls] == [None, None]  # no pin: private origins, trusted from the start
+
+
+@pytest.mark.asyncio
+async def test_a_public_start_redirecting_to_an_internal_origin_is_pinned_and_refused() -> None:
+    internal = ("http://127.0.0.1:8001",)
+    hop2 = "http://127.0.0.1:8001/start"  # on the tool allowlist AND internal, but the chain started public
+    result, calls, _ = await _run([_response(302, hop2), _response(200, url=hop2)], real_pin=True, internal=internal)
+    assert isinstance(result, HTTPException) and result.status_code == 403
+    assert len(calls) == 1
+
+
+# ---- the body rides only hops that keep the method ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [301, 302, 303])
+async def test_body_is_dropped_when_a_post_redirect_becomes_a_get(status: int) -> None:
+    result, calls, _ = await _run(
+        [_response(status, ALLOWED_2), _response(200, url=ALLOWED_2)], method="POST", json_body={"a": 1}
+    )
+    assert calls[0]["method"] == "POST" and calls[0]["kwargs"]["json"] == {"a": 1}
+    assert calls[1]["method"] == "GET" and "json" not in calls[1]["kwargs"] and "data" not in calls[1]["kwargs"]
+
+
+@pytest.mark.asyncio
+async def test_form_body_is_dropped_on_a_303_and_kept_on_a_307() -> None:
+    _, calls, _ = await _run([_response(303, ALLOWED_2), _response(200)], method="POST", form_data={"k": "v"})
+    assert "data" not in calls[1]["kwargs"]
+    _, calls, _ = await _run([_response(307, ALLOWED_2), _response(200)], method="POST", form_data={"k": "v"})
+    assert calls[1]["method"] == "POST" and calls[1]["kwargs"]["data"] == {"k": "v"}
+
+
+# ---- params / URL encoding -----------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_params_are_merged_into_the_url_that_is_connected() -> None:
+    _, calls, _ = await _run([_response(200)], params={"q": "a b"})
+    assert calls[0]["url"].startswith(ALLOWED + "?") and "q=a" in calls[0]["url"]
+
+
+@pytest.mark.asyncio
+async def test_an_already_quoted_url_is_not_requoted_when_params_are_merged() -> None:
+    _, calls, _ = await _run([_response(200)], url="https://api.github.com/a%2Fb%20c", params={"q": "1"})
+    assert calls[0]["url"] == "https://api.github.com/a%2Fb%20c?q=1"
+
+
+# ---- #12119: the in-flight counter brackets the whole request -------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_inflight_counter_is_held_and_released_on_success_and_on_refusal() -> None:
+    _, _, manager = await _run([_response(200)])
+    manager.increment_active.assert_awaited_once()
+    manager.decrement_active.assert_awaited_once()
+    result, _, manager = await _run([_response(302, EVIL)])
+    assert isinstance(result, HTTPException)
+    manager.increment_active.assert_awaited_once()
+    manager.decrement_active.assert_awaited_once()
