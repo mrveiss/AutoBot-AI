@@ -71,7 +71,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/batch_jobs.py": 856,  # #21653: 909 -> 867
     "autobot-backend/api/browser_mcp.py": 1320,
     "autobot-backend/api/cache_management.py": 670,
-    "autobot-backend/api/chat.py": 2607,  # #20195, #20852; #21664: 2625 -> 2624
+    "autobot-backend/api/chat.py": 2604,  # #20195, #20852; #21664: 2625 -> 2624; #23259: 2607 -> 2604
     "autobot-backend/api/chat_sessions.py": 1653,  # #21664: 1859 -> 1794; #18890: -> 1714; #21898: -> 1712
     "autobot-backend/api/code_intelligence.py": 2113,
     "autobot-backend/api/code_search.py": 736,
@@ -279,7 +279,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/plugin_manager.py": 654,
     "autobot-backend/project_state_manager.py": 998,
     "autobot-backend/prompt_manager.py": 1462,
-    "autobot-backend/protocols/agent_communication.py": 648,
+    "autobot-backend/protocols/agent_communication.py": 646,
     "autobot-backend/research_browser_manager.py": 704,
     "autobot-backend/secure_command_executor.py": 1051,
     "autobot-backend/secure_sandbox_executor.py": 1017,

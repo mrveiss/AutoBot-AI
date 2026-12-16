@@ -17,6 +17,8 @@ import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
 import { StreamThrottle } from './streamThrottle'
 import { mapMessageType } from './streamFormat'
+import { DeltaAssembler } from './deltaFrames'
+import { readSseLines } from '@/utils/sseReader'
 import { closeOnCompanyRefusal, CompanyRefusalHandled } from './companyRefusal'
 
 const logger = createLogger('ChatController')
@@ -58,6 +60,7 @@ interface SendMessageRequest {
 interface StreamState {
   reportedError: boolean
   sessionId?: string
+  frames: DeltaAssembler // #23258: rebuilds each reply from its delta / final / cumulative frames
 }
 
 export class ChatController {
@@ -327,7 +330,7 @@ export class ChatController {
     sessionId: string | undefined = this.chatStore.currentSessionId ?? undefined, // #21357: bound once, at start
     registered = false // the caller already counts this stream (sendMessage registers before the POST)
   ): Promise<boolean> {
-    const streamState: StreamState = { reportedError: false, sessionId } // per stream: overlapping streams must not share it
+    const streamState: StreamState = { reportedError: false, sessionId, frames: new DeltaAssembler() } // per stream: overlapping streams must not share it
     const reader = response.body?.getReader()
     if (!reader) {
       throw new Error('No response stream available')
@@ -338,34 +341,18 @@ export class ChatController {
     const messageIdMap = new Map<string, string>() // backend_id -> frontend_id
     let fallbackMessageId: string | null = null // For messages without backend ID
 
-    const decoder = new TextDecoder()
-    let buffer = ''
     if (!registered) this._activeStreams.begin(sessionId)
 
     try {
       logger.debug('Starting to read streaming response (Agent Zero pattern)')
 
-      while (true) {
-        const { done, value } = await reader.read()
-
-        if (done) {
-          logger.debug('Stream completed')
-          break
+      await readSseLines(reader, (line) => { // one reader for every SSE stream (#23260)
+        if (line.startsWith('data: ')) {
+          fallbackMessageId = this._processStreamLine(line, messageIdMap, fallbackMessageId, streamState)
         }
-
-        const chunk = decoder.decode(value, { stream: true })
-        buffer += chunk
-
-        const lines = buffer.split('\n')
-        buffer = lines.pop() || ''
-
-        for (const line of lines) {
-          if (!line.trim()) continue
-          if (line.startsWith('data: ')) {
-            fallbackMessageId = this._processStreamLine(line, messageIdMap, fallbackMessageId, streamState)
-          }
-        }
-      }
+      })
+      streamState.frames.reportUnfinished()
+      logger.debug('Stream completed')
 
       this._finalizeStreamMessages(messageIdMap, fallbackMessageId, sessionId)
 
@@ -392,7 +379,7 @@ export class ChatController {
     line: string,
     messageIdMap: Map<string, string>,
     fallbackMessageId: string | null,
-    streamState: StreamState = { reportedError: false }
+    streamState: StreamState = { reportedError: false, frames: new DeltaAssembler() }
   ): string | null {
     const sid = streamState.sessionId // #21357: every write below targets the originating chat
     try {
@@ -436,7 +423,11 @@ export class ChatController {
       }
 
       if (!data.content && data.type !== 'command_approval_request') {
-        return fallbackMessageId
+        const key = data.metadata?.message_id || data.id
+        if (!data.metadata?.content_mode || !(key ? messageIdMap.has(key) : fallbackMessageId)) {
+          streamState.frames.consumeEmpty(key, data)
+          return fallbackMessageId
+        }
       }
 
       // Map backend type to frontend type (must be before addMessage to set type immediately,
@@ -447,6 +438,9 @@ export class ChatController {
       // Agent Zero Pattern: Use backend message_id for stable identity
       const backendMessageId = data.metadata?.message_id || data.id
       let frontendMessageId: string
+      // #23258: delta appends, final/replace/cumulative replace; null = buffered, duplicate or after final, so no bubble
+      const content = data.type === 'command_approval_request' ? '' : streamState.frames.apply(backendMessageId, data)
+      if (content === null) return fallbackMessageId
 
       if (backendMessageId && messageIdMap.has(backendMessageId)) {
         frontendMessageId = messageIdMap.get(backendMessageId)!
@@ -490,14 +484,12 @@ export class ChatController {
         return fallbackMessageId
       }
 
-      // Agent Zero Pattern: Backend sends CUMULATIVE content - just replace
-      // Issue #1312: Throttle store updates to ~12fps instead of per-chunk
-      // This reduces 200+ re-renders to ~20 per streaming response
-      this._throttle.schedule({ sessionId: sid, messageId: frontendMessageId, content: data.content, type: messageType, metadata: data.metadata || {} })
+      // Issue #1312: throttle store updates to ~12fps instead of per chunk (200+ re-renders -> ~20 per response)
+      this._throttle.schedule({ sessionId: sid, messageId: frontendMessageId, content, type: messageType, metadata: data.metadata || {} })
 
       // Issue #1312: Throttle preview extraction to max every 200ms
-      if (data.content && this.chatStore.isTyping && this.isOpenChat(sid)) {
-        this._throttle.schedulePreview(data.content, messageType, sid)
+      if (content && this.chatStore.isTyping && this.isOpenChat(sid)) {
+        this._throttle.schedulePreview(content, messageType, sid)
       }
 
     } catch (e) {

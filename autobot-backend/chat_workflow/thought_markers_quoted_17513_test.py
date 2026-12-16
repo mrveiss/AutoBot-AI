@@ -27,6 +27,7 @@ from chat_workflow.thought_markers import (
     find_last_tag_positions,
     find_new_segment_start,
     mask_code_regions,
+    split_reasoning_blocks,
     unwrap_invented_tags,
 )
 
@@ -128,6 +129,25 @@ class TestTheStreamingCase:
         assert detect_content_type(partial) == "response"
         assert find_new_segment_start(partial, "thought") == ""
 
+    def test_closing_the_span_keeps_it_a_response(self) -> None:
+        partial = "- Thinking tags (`[THOUGHT]"
+
+        assert detect_content_type(partial + "`") == "response"
+        assert find_new_segment_start(partial + "`, [PLANNING]`) x", "thought") == ""
+
+    @pytest.mark.parametrize(
+        "partial",
+        ["- tags (``[THOUGHT]", "- tags (```[THOUGHT]", "```py `[THOUGHT]", "a ` b [THOUGHT]"],
+        ids=["double", "triple-opener-line", "fence-opener-info", "stray-then-marker"],
+    )
+    def test_an_unterminated_last_line_masks_from_an_unpartnered_run(self, partial: str) -> None:
+        assert detect_content_type(partial) == "response"
+
+    def test_an_unclosed_backtick_releases_at_the_newline(self) -> None:
+        # Once the line ends the backtick is literal, so a real marker on the next line is seen again.
+        assert detect_content_type("it's a `stray\n[THOUGHT]thinking") == "thought"
+        assert detect_content_type("it's a `stray [THOUGHT]thinking\n") == "thought"
+
     def test_a_real_marker_is_still_seen_when_no_backtick_is_open(self) -> None:
         # The other half: an unclosed-span rule must not swallow real markers in
         # ordinary prose.
@@ -208,3 +228,10 @@ class TestInventedTagsLeaveProseAlone:
 
     def test_mismatched_names_are_not_a_pair(self) -> None:
         assert unwrap_invented_tags("[ERROR] a [/OK]") == "[ERROR] a [/OK]"
+
+
+def test_a_finished_reply_uses_the_exact_mask_on_its_last_line() -> None:
+    """A stored reply is complete: a stray backtick on its unterminated last line hides no block (#23257)."""
+    blocks, _rest = split_reasoning_blocks("x `stray [THOUGHT]y[/THOUGHT]")
+
+    assert blocks == [("thought", "y")]
