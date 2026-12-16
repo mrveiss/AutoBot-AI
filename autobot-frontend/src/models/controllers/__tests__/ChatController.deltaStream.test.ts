@@ -89,4 +89,26 @@ describe('ChatController consumes delta frames (#23258)', () => {
   it('falls back to cumulative frames when the backend sends no content_mode', async () => {
     expect(await run(wire(cumulative()), 13)).toEqual([full])
   })
+
+  it('an empty delta frame consumes its seq, so the next delta shows without waiting for final', async () => {
+    expect(await run(wire([frame('', 'delta', 1), frame('a', 'delta', 2)]))).toEqual(['a'])
+  })
+
+  it('an empty delta after shown text does not stall the stream', async () => {
+    expect(await run(wire([frame('a', 'delta', 1), frame('', 'delta', 2), frame('b', 'delta', 3)]))).toEqual(['ab'])
+  })
+
+  it('a lost seq followed by final renders the final text', async () => {
+    expect(await run(wire([frame('a', 'delta', 1), frame('c', 'delta', 3), frame('abc', 'final', 4)]))).toEqual(['abc'])
+  })
+
+  it('an after_final replace frame replaces the final text', async () => {
+    const replace = { ...frame('whole', 'replace', 3), metadata: { message_id: 'm1', content_mode: 'replace', seq: 3, after_final: true } }
+    expect(await run(wire([frame('a', 'delta', 1), frame('a', 'final', 2), replace]))).toEqual(['whole'])
+  })
+
+  it('appends delta frames that carry no seq', async () => {
+    const noSeq = (c: string): Frame => ({ type: 'response', content: c, metadata: { message_id: 'm1', content_mode: 'delta' } })
+    expect(await run(wire([noSeq('a'), noSeq('b')]))).toEqual(['ab'])
+  })
 })

@@ -60,10 +60,8 @@ interface SendMessageRequest {
 interface StreamState {
   reportedError: boolean
   sessionId?: string
-  frames?: DeltaAssembler // #23258: rebuilds each reply from its delta / final / cumulative frames
+  frames: DeltaAssembler // #23258: rebuilds each reply from its delta / final / cumulative frames
 }
-
-const FALLBACK_FRAME_KEY = '' // frames of a message without a backend id share one text, as they share one fallback message
 
 export class ChatController {
   // FIXED: Lazy initialization - stores only created when accessed, not at module load
@@ -353,6 +351,7 @@ export class ChatController {
           fallbackMessageId = this._processStreamLine(line, messageIdMap, fallbackMessageId, streamState)
         }
       })
+      streamState.frames.reportUnfinished()
       logger.debug('Stream completed')
 
       this._finalizeStreamMessages(messageIdMap, fallbackMessageId, sessionId)
@@ -380,7 +379,7 @@ export class ChatController {
     line: string,
     messageIdMap: Map<string, string>,
     fallbackMessageId: string | null,
-    streamState: StreamState = { reportedError: false }
+    streamState: StreamState = { reportedError: false, frames: new DeltaAssembler() }
   ): string | null {
     const sid = streamState.sessionId // #21357: every write below targets the originating chat
     try {
@@ -424,7 +423,11 @@ export class ChatController {
       }
 
       if (!data.content && data.type !== 'command_approval_request') {
-        return fallbackMessageId
+        const key = data.metadata?.message_id || data.id
+        if (!data.metadata?.content_mode || !(key ? messageIdMap.has(key) : fallbackMessageId)) {
+          streamState.frames.consumeEmpty(key, data)
+          return fallbackMessageId
+        }
       }
 
       // Map backend type to frontend type (must be before addMessage to set type immediately,
@@ -478,12 +481,9 @@ export class ChatController {
         return fallbackMessageId
       }
 
-      // #23258: delta frames append in seq order; final/replace/cumulative frames replace (DeltaAssembler)
       // Issue #1312: Throttle store updates to ~12fps instead of per-chunk
       // This reduces 200+ re-renders to ~20 per streaming response
-      const content = streamState.frames
-        ? streamState.frames.apply(backendMessageId || FALLBACK_FRAME_KEY, data)
-        : data.content
+      const content = streamState.frames.apply(backendMessageId, data) // #23258: delta appends, final/replace/cumulative replace
       if (content === null) return fallbackMessageId // a buffered or duplicate delta: nothing new to show
       this._throttle.schedule({ sessionId: sid, messageId: frontendMessageId, content, type: messageType, metadata: data.metadata || {} })
 

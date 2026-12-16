@@ -3,8 +3,11 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 // #23258: the delta frame contract (#23257): append in seq order, replace on final/replace, cumulative fallback.
-import { describe, it, expect } from 'vitest'
-import { DeltaAssembler } from '../deltaFrames'
+import { describe, it, expect, vi } from 'vitest'
+const warn = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/debugUtils', () => ({ createLogger: () => ({ warn, error: vi.fn(), info: vi.fn(), debug: vi.fn() }) }))
+
+import { DeltaAssembler, MAX_WAITING_FRAMES } from '../deltaFrames'
 
 const delta = (seq: number, content: string) => ({ content, metadata: { content_mode: 'delta', seq } })
 const final = (seq: number, content: string) => ({ content, metadata: { content_mode: 'final', seq } })
@@ -58,5 +61,46 @@ describe('DeltaAssembler', () => {
     const a = new DeltaAssembler()
     expect(a.apply('m', { content: 'Hello' })).toBe('Hello')
     expect(a.apply('m', { content: 'Hello world', metadata: {} })).toBe('Hello world')
+  })
+
+  it('a lost seq followed by final shows the final text', () => {
+    const a = new DeltaAssembler()
+    a.apply('m', delta(1, 'a'))
+    expect(a.apply('m', delta(3, 'c'))).toBeNull() // seq 2 never arrives
+    expect(a.apply('m', final(4, 'abc!'))).toBe('abc!')
+  })
+
+  it('appends a delta with no seq in arrival order', () => {
+    const a = new DeltaAssembler()
+    a.apply('m', { content: 'x', metadata: { content_mode: 'delta' } })
+    expect(a.apply('m', { content: 'y', metadata: { content_mode: 'delta' } })).toBe('xy')
+  })
+
+  it('consumes an empty delta so the next seq is not held back', () => {
+    const a = new DeltaAssembler()
+    expect(a.apply('m', delta(1, ''))).toBe('')
+    expect(a.apply('m', delta(2, 'a'))).toBe('a')
+  })
+
+  it('stops holding frames past the cap and still takes the final', () => {
+    const a = new DeltaAssembler()
+    for (let i = 0; i < MAX_WAITING_FRAMES + 10; i++) a.apply('m', delta(i + 2, 'x')) // seq 1 never arrives
+    warn.mockClear()
+    a.reportUnfinished()
+    const { seqs } = warn.mock.calls.at(-1)![1] as { seqs: number[] }
+    expect(seqs).toHaveLength(MAX_WAITING_FRAMES)
+    expect(a.apply('m', final(999, 'whole'))).toBe('whole')
+  })
+
+  it('reports only a message that is open with frames past a gap', () => {
+    const a = new DeltaAssembler()
+    a.apply('open', delta(1, 'a'))
+    a.apply('open', delta(3, 'c'))
+    a.apply('done', delta(2, 'b'))
+    a.apply('done', final(3, 'b'))
+    warn.mockClear()
+    a.reportUnfinished()
+    const keys = warn.mock.calls.map((c) => (c[1] as { key: string }).key)
+    expect(keys).toEqual(['open'])
   })
 })

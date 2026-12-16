@@ -34,7 +34,10 @@ async function drain(lines: string[], onLine: SseLineHandler): Promise<boolean> 
 
 /**
  * Read `reader` to its end, calling `onLine` for each complete non-blank line. The trailing line without a
- * newline is delivered when the stream ends. The caller owns the reader (release or cancel it).
+ * newline is delivered when the stream ends. When the handler returns `false` the stream is cancelled, so the
+ * connection is not leaked; the caller still owns the lock (`releaseLock()` after a cancel is safe).
+ *
+ * A multi-line `data:` field is delivered one line at a time, not joined with `\n`; no AutoBot server emits one.
  */
 export async function readSseLines(
   reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -47,7 +50,10 @@ export async function readSseLines(
     if (done) break
     const split = splitSseLines(rest, decoder.decode(value, { stream: true }))
     rest = split.rest
-    if (!(await drain(split.lines, onLine))) return
+    if (!(await drain(split.lines, onLine))) {
+      await reader.cancel().catch(() => undefined) // a stopped read must not leave the connection open
+      return
+    }
   }
   await drain([rest + decoder.decode()], onLine)
 }

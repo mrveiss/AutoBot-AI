@@ -45,6 +45,21 @@ describe('readSseLines', () => {
     await readSseLines(readerOf([enc('data: 1\ndata: 2\n')]), (l) => { lines.push(l); return false })
     expect(lines).toEqual(['data: 1'])
   })
+
+  it('cancels the stream when the handler stops it, and the lock can still be released', async () => {
+    let cancelled = false
+    const reader = new ReadableStream<Uint8Array>({
+      pull(c) { c.enqueue(enc('data: 1\n')) },
+      cancel() { cancelled = true }
+    }).getReader()
+    await readSseLines(reader, () => false)
+    expect(cancelled).toBe(true)
+    expect(() => reader.releaseLock()).not.toThrow()
+  })
+
+  it('delivers a multi-line data field one line at a time, not joined', async () => {
+    expect(await collect([enc('data: a\ndata: b\n')])).toEqual(['data: a', 'data: b'])
+  })
 })
 
 describe('sseData / splitSseLines', () => {
