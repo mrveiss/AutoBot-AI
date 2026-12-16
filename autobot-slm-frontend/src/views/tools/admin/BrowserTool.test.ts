@@ -173,3 +173,243 @@ describe('BrowserTool history buttons use real history routes (#22142)', () => {
     expect(postedPaths()).not.toContain('/browser/mcp/navigate')
   })
 })
+
+describe('BrowserTool shows the page and follows history (#22142)', () => {
+  beforeEach(() => {
+    backendClient.get.mockReset()
+    backendClient.post.mockReset()
+  })
+
+  const goButton = (w: Awaited<ReturnType<typeof startWith>>) =>
+    w.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.go)!
+
+  it('renders the image the screenshot route returns as base64_image', async () => {
+    const wrapper = await mountWithStatus({ browser_vm: { status: 'unavailable' } })
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation(async (path: string) =>
+      path === '/browser/mcp/screenshot' ? { base64_image: 'QUJD' } : {},
+    )
+    await wrapper.get('input[type="text"]').setValue('https://example.test/')
+    await wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.startBrowser)!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,QUJD')
+  })
+
+  it('disables Go with a localised hint while the URL is empty or invalid', async () => {
+    const wrapper = await startWith('https://example.test/')
+    await wrapper.get('input[type="text"]').setValue('')
+    expect(goButton(wrapper).attributes('disabled')).toBeDefined()
+    await wrapper.get('input[type="text"]').setValue('ftp://host.test/')
+    expect(goButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain(en.tools.admin.browserTool.invalidUrl)
+    await wrapper.get('input[type="text"]').setValue('https://example.test/')
+    expect(goButton(wrapper).attributes('disabled')).toBeUndefined()
+  })
+
+  it.each([
+    ['back', '/playwright/back'],
+    ['forward', '/playwright/forward'],
+    ['refresh', '/playwright/reload'],
+  ])('%s moves the URL bar to the url the backend returns and shows its screenshot', async (label, route) => {
+    const wrapper = await startWith('https://example.test/')
+    backendClient.post.mockReset()
+    backendClient.post.mockResolvedValue({ url: 'https://landed.test/prev', screenshot: 'WFla' })
+    const title = en.tools.admin.browserTool[label as 'back' | 'forward' | 'refresh']
+    await wrapper.get(`button[title="${title}"]`).trigger('click')
+    await flushPromises()
+    expect(postedPaths()).toEqual([route])
+    expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('https://landed.test/prev')
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,WFla')
+  })
+
+  it('leaves the address bar alone when the history reply url is not browsable', async () => {
+    const wrapper = await startWith('https://example.test/')
+    backendClient.post.mockReset()
+    backendClient.post.mockResolvedValue({ url: 'about:blank', screenshot: 'WFla' })
+    const title = en.tools.admin.browserTool.back
+    await wrapper.get(`button[title="${title}"]`).trigger('click')
+    await flushPromises()
+    expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('https://example.test/')
+    expect(goButton(wrapper).attributes('disabled')).toBeUndefined()
+  })
+})
+
+describe('BrowserTool drops replies that a newer action superseded (#22142)', () => {
+  beforeEach(() => {
+    backendClient.get.mockReset()
+    backendClient.post.mockReset()
+  })
+
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((r) => { resolve = r })
+    return { promise, resolve }
+  }
+  const addressOf = (w: Awaited<ReturnType<typeof startWith>>) =>
+    (w.get('input[type="text"]').element as HTMLInputElement).value
+
+  it('keeps the Refresh address and screenshot when a delayed Back reply arrives after it', async () => {
+    const wrapper = await startWith('https://example.test/')
+    const back = deferred<Record<string, unknown>>()
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) =>
+      path === '/playwright/back' ? back.promise : Promise.resolve({ url: 'https://refreshed.test/', screenshot: 'UkVG' }),
+    )
+    await wrapper.get(`button[title="${en.tools.admin.browserTool.back}"]`).trigger('click')
+    await wrapper.get(`button[title="${en.tools.admin.browserTool.refresh}"]`).trigger('click')
+    await flushPromises()
+    back.resolve({ url: 'https://older.test/', screenshot: 'QkFD' })
+    await flushPromises()
+    expect(addressOf(wrapper)).toBe('https://refreshed.test/')
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,UkVG')
+  })
+
+  it('drops the screenshot of an older navigate once a newer one started, and keeps loading for the newer one', async () => {
+    const wrapper = await startWith('https://example.test/')
+    const firstShot = deferred<Record<string, unknown>>()
+    const secondNav = deferred<Record<string, unknown>>()
+    let navs = 0
+    let shots = 0
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) => {
+      if (path === '/browser/mcp/navigate') {
+        navs += 1
+        return navs === 1 ? Promise.resolve({}) : secondNav.promise
+      }
+      shots += 1
+      return shots === 1 ? firstShot.promise : Promise.resolve({ base64_image: 'TkVX' })
+    })
+    const go = () => wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.go)!
+    await wrapper.get('input[type="text"]').setValue('https://a.test/')
+    await wrapper.get('input[type="text"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    await wrapper.get('input[type="text"]').setValue('https://b.test/')
+    await wrapper.get('input[type="text"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    firstShot.resolve({ base64_image: 'T0xE' })
+    await flushPromises()
+    // The older navigate must neither paint its screenshot nor end the newer one's loading state.
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(go().attributes('disabled')).toBeDefined()
+    secondNav.resolve({})
+    await flushPromises()
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+    expect(go().attributes('disabled')).toBeUndefined()
+  })
+
+  it('requests no screenshot for a navigate whose own post resolves after a newer navigate started', async () => {
+    const wrapper = await startWith('https://example.test/')
+    const firstNav = deferred<Record<string, unknown>>()
+    let navs = 0
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) => {
+      if (path === '/browser/mcp/navigate') {
+        navs += 1
+        return navs === 1 ? firstNav.promise : Promise.resolve({})
+      }
+      return Promise.resolve({ base64_image: 'TkVX' })
+    })
+    await wrapper.get('input[type="text"]').setValue('https://a.test/')
+    await wrapper.get('input[type="text"]').trigger('keydown', { key: 'Enter' })
+    await wrapper.get('input[type="text"]').setValue('https://b.test/')
+    await wrapper.get('input[type="text"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    const shotsBefore = backendClient.post.mock.calls.filter((c) => c[0] === '/browser/mcp/screenshot').length
+    expect(shotsBefore).toBe(1)
+    firstNav.resolve({})
+    await flushPromises()
+    expect(backendClient.post.mock.calls.filter((c) => c[0] === '/browser/mcp/screenshot')).toHaveLength(1)
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+  })
+
+  it.each([
+    ['back', '/playwright/back'],
+    ['forward', '/playwright/forward'],
+    ['refresh', '/playwright/reload'],
+  ])('a pending %s reply that arrives after Close restores neither the address nor the picture', async (label, route) => {
+    const wrapper = await startWith('https://example.test/')
+    const pending = deferred<Record<string, unknown>>()
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) =>
+      path === route ? pending.promise : Promise.resolve({ base64_image: 'TkVX' }),
+    )
+    const title = en.tools.admin.browserTool[label as 'back' | 'forward' | 'refresh']
+    await wrapper.get(`button[title="${title}"]`).trigger('click')
+    await wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.closeBrowser)!.trigger('click')
+    pending.resolve({ url: 'https://older.test/', screenshot: 'QkFD' })
+    await flushPromises()
+    expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('https://example.test/')
+    expect(wrapper.find('img').exists()).toBe(false)
+  })
+
+  it('keeps a new session after Close and Start when an old pending history reply arrives late', async () => {
+    const wrapper = await startWith('https://example.test/')
+    const old = deferred<Record<string, unknown>>()
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) =>
+      path === '/playwright/back' ? old.promise : Promise.resolve({ base64_image: 'TkVX' }),
+    )
+    await wrapper.get(`button[title="${en.tools.admin.browserTool.back}"]`).trigger('click')
+    await wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.closeBrowser)!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.startBrowser)!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+    old.resolve({ url: 'https://older.test/', screenshot: 'QkFD' })
+    await flushPromises()
+    expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('https://example.test/')
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+  })
+
+  it('leaves loading false and the buttons enabled after a navigate supersedes a pending Back', async () => {
+    // Back is only reachable first: while navigate runs, the history buttons are disabled.
+    const wrapper = await startWith('https://example.test/')
+    const back = deferred<Record<string, unknown>>()
+    const nav = deferred<Record<string, unknown>>()
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) => {
+      if (path === '/playwright/back') return back.promise
+      if (path === '/browser/mcp/navigate') return nav.promise
+      return Promise.resolve({ base64_image: 'TkVX' })
+    })
+    const backBtn = () => wrapper.get(`button[title="${en.tools.admin.browserTool.back}"]`)
+    await backBtn().trigger('click')
+    await wrapper.get('input[type="text"]').setValue('https://a.test/')
+    await wrapper.get('input[type="text"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(backBtn().attributes('disabled')).toBeDefined()
+    back.resolve({ url: 'https://older.test/', screenshot: 'QkFD' })
+    await flushPromises()
+    expect(backBtn().attributes('disabled')).toBeDefined()
+    expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('https://a.test/')
+    nav.resolve({})
+    await flushPromises()
+    expect(backBtn().attributes('disabled')).toBeUndefined()
+    expect(wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.go)!.attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+  })
+
+  it('a second Start click while the first is loading posts nothing', async () => {
+    const wrapper = await mountWithStatus({ browser_vm: { status: 'unavailable' } })
+    const first = deferred<Record<string, unknown>>()
+    let navs = 0
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) => {
+      if (path === '/browser/mcp/navigate') {
+        navs += 1
+        return first.promise
+      }
+      return Promise.resolve({ base64_image: 'TkVX' })
+    })
+    const start = () => wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.startBrowser)!
+    await wrapper.get('input[type="text"]').setValue('https://a.test/')
+    await start().trigger('click')
+    await flushPromises()
+    expect(start().attributes('disabled')).toBeDefined()
+    await start().trigger('click')
+    await flushPromises()
+    expect(navs).toBe(1)
+    first.resolve({})
+    await flushPromises()
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+  })
+})

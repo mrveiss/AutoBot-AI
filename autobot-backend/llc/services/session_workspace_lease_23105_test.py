@@ -267,7 +267,7 @@ async def test_an_expired_renewal_goes_through_pool_admission_and_is_refused_at_
 @pytest.mark.asyncio
 async def test_a_first_acquisition_is_serialised_per_path_before_the_lookup(monkeypatch):
     order = []
-    monkeypatch.setattr(svc, "_serialise_path_acquisition", AsyncMock(side_effect=lambda *a: order.append("lock")))
+    monkeypatch.setattr(svc, "lock_workspace_path", AsyncMock(side_effect=lambda *a: order.append("lock")))
     live = _lease("chat:a", _path(), holders=["agent:s-1"], expires_at=NOW + timedelta(minutes=5))
     db = FakeAsyncSession(results=[FakeResult([live])])
     db_execute = db.execute
@@ -341,6 +341,6 @@ async def test_the_path_lock_is_taken_on_postgresql_only(dialect, locked) -> Non
     session.get_bind.return_value.dialect.name = dialect
     session.execute = AsyncMock()
 
-    await svc._serialise_path_acquisition(session, "/ws/company-a/conv-1")
+    await svc.lock_workspace_path(session, "/ws/company-a/conv-1")
 
     assert session.execute.await_count == (1 if locked else 0)
