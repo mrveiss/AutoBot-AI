@@ -36,6 +36,7 @@ from security.docker_unwrap import (
     first_word_in,
     strip_docker_quoting,
 )
+from security.script_file_check import redirection
 
 # Shell options that take a separate value (``bash -o pipefail -c ...``, ``--rcfile f``): not the script.
 _SHELL_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
@@ -228,6 +229,12 @@ def _shell_reads_stdin(head: List[str]) -> bool:
         tok = head[i]
         if _sets_c(tok, fish):
             return False
+        op, used = redirection(tok, head[i + 1] if i + 1 < len(head) else None)
+        if used:  # ``> out`` / ``2>&1`` leave stdin alone; ``< file`` and heredocs replace it
+            if op.startswith("<"):
+                return False
+            i += used
+            continue
         if tok == "--":  # the options end here; a later word is an operand, not an option
             return stdin_flag or i + 1 == len(head) or head[i + 1] == "-"
         if not tok.startswith(("-", "+")) or tok == "-":

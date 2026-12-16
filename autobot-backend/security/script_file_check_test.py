@@ -200,3 +200,53 @@ def test_a_shell_fed_by_a_pipe_after_the_double_dash_still_reads_stdin():
     """``bash -s -- -c x``: after ``--`` the ``-c`` is an argument, so the upstream container CLI is judged."""
     risk, _ = _rated("docker run --privileged alpine cat x | bash -s -- -c ignored")
     assert risk == CommandRisk.FORBIDDEN
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "node --eval='console.log(process.argv[1])' hello",  # the code is attached; ``hello`` is an argument
+        "node --print=1 hello",
+        "deno eval 'console.log(1)'",
+        "bun run --eval 'console.log(1)'",
+        "bash -s arg",  # the program is read from stdin; ``arg`` is a positional parameter
+        "bash -s -- arg",
+        "bash -xs arg",
+    ],
+)
+def test_inline_stdin_and_runtime_subcommand_forms_keep_their_rating(cmd):
+    assert _rated(cmd) is None
+
+
+@pytest.mark.parametrize(
+    "cmd, interpreter",
+    [
+        ("python '>job.py'", "python"),  # quoted: a file name, not a redirection
+        ("python '>>job.py'", "python"),
+        ('python ">job.py"', "python"),
+        ("deno run job.ts", "deno"),
+        ("bun run job.js", "bun"),
+        ("bash -s < prog.sh", "bash"),  # ``-s`` does not hide a program fed from a file
+        ("bash --rcfile=rc script.sh", "bash"),  # an attached value consumes no next token
+        ("node --require=x job.js", "node"),
+        ("python job.py > out.txt", "python"),
+    ],
+)
+def test_these_forms_still_rate_the_file_high(cmd, interpreter):
+    risk, reasons = _rated(cmd)
+    assert risk == CommandRisk.HIGH
+    assert reasons == [f"{interpreter} {_REASON}"]
+
+
+@pytest.mark.parametrize("cmd", ["python >out.txt", "python 2>err.txt", "python --version &> /tmp/out"])
+def test_an_unquoted_output_redirect_is_not_a_script_operand(cmd):
+    assert _rated(cmd) is None
+
+
+@pytest.mark.parametrize("cmd", ["python job.py", "curl http://localhost:8080/health"])
+def test_a_configured_forbidden_command_stays_forbidden_not_high_or_safe(cmd):
+    executor = SecureCommandExecutor()
+    executor.policy.forbidden_commands = frozenset(executor.policy.forbidden_commands | {"python", "curl"})
+    risk, reasons = executor.assess_command_risk(cmd)
+    assert risk == CommandRisk.FORBIDDEN
+    assert reasons == [f"Forbidden command: {cmd.split()[0]}"]

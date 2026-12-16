@@ -454,9 +454,11 @@ Common rules for all four:
   `sealed_value`), so running twice is safe. No source row is deleted; the legacy store stays intact for rollback.
 - **Report, then commit.** Each returns a report with counts and a `failed` list of row ids with the reason (never a
   value). Read the report, then commit the session once. A row that fails to decrypt, or whose insert raises a
-  SQLAlchemy error, is reported and skipped in its own savepoint. Other exceptions are not caught: a JSON row without
-  `name` or `type` raises `KeyError`, and an unreadable or malformed source file raises while it is read. Such a call
-  aborts with no report, so roll the session back, fix the source and run again (earlier runs stay committed).
+  SQLAlchemy error, is reported and skipped in its own savepoint. The PostgreSQL migrator is the exception to that
+  guarantee: it catches only `IntegrityError`, so a `DataError` (or any other SQLAlchemy error) during its flush is not
+  caught. Other exceptions are not caught either: a JSON row without `name` or `type` raises `KeyError`, and an
+  unreadable or malformed source file raises while it is read. Such a call aborts with no report, so roll the session
+  back, fix the source and run again (earlier runs stay committed).
 - **Keys.** `root_key` is the decoded 32-byte key: pass `secrets_envelope.load_root_key()`, never the text of
   `AUTOBOT_SECRETS_ROOT_KEY` (url-safe base64) encoded as bytes, which would wrap every entry with a key the readers
   cannot reproduce. The legacy key each tool needs is named below.
@@ -477,20 +479,24 @@ Common rules for all four:
 | [`json_secrets_importer.py`](../../autobot-backend/services/json_secrets_importer.py) | Legacy JSON file store (`secrets.json`, behind `api/secrets.py`) to the System vault. Rows carry no owner, so every row gets the fixed system owner. | The file's own key (`secrets.key`) builds the `Fernet`. | `import_json_secrets(session, *, secrets_path, fernet, root_key)` |
 | [`legacy_secrets_migrator.py`](../../autobot-backend/services/legacy_secrets_migrator.py) | In place: legacy Fernet rows of the PostgreSQL `secrets` table to envelope crypto, same row id. `encrypted_value` is kept until a later cleanup. | Legacy `AUTOBOT_SECRETS_KEY` builds the `Fernet`. | `migrate_pg_legacy_secrets(session, *, fernet, root_key)` |
 | [`llc_secrets_importer.py`](../../autobot-backend/services/llc_secrets_importer.py) | Active rows of the legacy `llc_secrets` table (per-company HKDF plus Fernet) to envelope rows owned by the company vault. Revoked rows are not imported. | `LLC_SECRET_MASTER_KEY` bytes as `master_key`. | `import_llc_secrets(session, *, master_key, root_key)` |
-| [`sqlite_secrets_importer.py`](../../autobot-backend/services/sqlite_secrets_importer.py) | Legacy SQLite `secrets` table (`secrets.db`) to envelope rows owned by each creator's user vault. Rows whose `created_by` is missing or does not parse as a UUID are not imported and are listed in `failed`, never given an invented owner. The check is the UUID syntax only: a well-formed id that matches no user is imported, so reconcile the owner ids against the users table before the cutover. | Legacy `AUTOBOT_SECRETS_KEY` builds the `Fernet`; the SQLite file path as `sqlite_path`. | `import_sqlite_secrets(session, *, sqlite_path, fernet, root_key)` |
+| [`sqlite_secrets_importer.py`](../../autobot-backend/services/sqlite_secrets_importer.py) | Legacy SQLite `secrets` table (`secrets.db`) to envelope rows owned by each creator's user vault. Rows whose `created_by` is missing or does not parse as a UUID are not imported and are listed in `failed`, never given an invented owner. The check is the UUID syntax only: a well-formed id that matches no user is imported, so reconcile the owner ids against the users table before the cutover. | The legacy service's own cipher builds the `Fernet`: `AUTOBOT_SECRETS_KEY` (or `security.secrets_key`) when set, otherwise the shared key file beside `secrets.db`, so take the key the legacy `SecretsService` actually initialised with rather than assuming the variable is set. The SQLite file path is `sqlite_path`. | `import_sqlite_secrets(session, *, sqlite_path, fernet, root_key)` |
 
 Verification: the call shape and the expected report for each tool are the tests under
 `autobot-backend/tests/migrations/` (`test_json_secrets_importer.py`, `test_legacy_secrets_migrator.py`,
 `test_llc_secrets_importer.py`, `test_sqlite_secrets_importer.py`). After a run, confirm `failed` is empty, then
 reconcile the counts against the rows each tool actually reads; the reports do not cover the whole source store:
 
-- **JSON:** `total` is every entry of the file; reconcile it against `imported`, `skipped_existing` and `failed`.
+- **JSON:** a `secrets_path` that does not exist is read as an empty source, not as an error (`_read_rows` returns
+  `{}`), so a mistyped path yields `total` 0 and no `failed` rows. Verify that the file exists before importing.
+  `total` is every entry of the file; reconcile it against `imported`, `skipped_existing` and `failed`.
 - **SQLite:** only active rows (`is_active = 1`) are read, so `total` counts those; reconcile `total` against
   `imported`, `skipped_existing` and `failed`. Inactive rows are outside the report. After an approved run
   (`connector_vault_import`) the approval carries only the three counts ("added", "already in the vault", "failed"),
   not `total` and not the failed row ids or reasons (the latter can carry decrypt errors). Their sum is `total`, since
-  every active row lands in exactly one of them. To see which rows failed, call `import_sqlite_secrets` yourself in a
-  maintenance step and read `report.failed`; the import is additive and idempotent, so that second run is safe.
+  every active row lands in exactly one of them. To see which rows still fail, call `import_sqlite_secrets` yourself in a
+  maintenance step and read `report.failed`; the import is additive and idempotent, so that second run is safe. This
+  list shows only rows that fail again: a row that fails during the approved run and imports on the second call
+  appears in no report, and the approval keeps only its count.
 - **LLC:** only rows with `revoked_at IS NULL` are read; reconcile `total` against `imported`, `skipped_existing` and
   `failed`. Revoked rows are outside the report.
 - **PostgreSQL migrator:** the report has `total_legacy`, `migrated`, `failed` and `warnings`, and no skipped count.

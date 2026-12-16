@@ -550,16 +550,12 @@ class SecureCommandExecutor(CommandResultBuilders):
         if len(segments) > 1 or (segments and segments[0] != command):
             return self._assess_chained_risk(command, segments)
 
-        # #7384: argument-aware risk for tools whose base command is
-        # allowlisted but whose flags / arguments elevate them to attack
-        # vectors — `docker run --privileged`, `find -perm -4000`, `dig`.
-        # Same family as the env-var check above; runs before base-command
-        # lookup so the more-specific reason wins.
-        arg_aware = _check_argument_aware_risk(command)
-        if arg_aware is not None:
-            return arg_aware
-
+        # #7384: argument-aware risk (`docker run --privileged`, `find -perm -4000`, `dig`) beats the base-command
+        # lookup so the more-specific reason wins; a configured forbidden command is never rated down to HIGH/SAFE.
         base_command = self._extract_command_name(command)
+        arg_aware = _check_argument_aware_risk(command)
+        if arg_aware and (arg_aware[0] is CommandRisk.FORBIDDEN or base_command not in self.policy.forbidden_commands):
+            return arg_aware
 
         if not base_command:
             return CommandRisk.FORBIDDEN, ["Empty or malformed command"]

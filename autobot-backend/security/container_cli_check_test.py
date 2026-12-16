@@ -546,6 +546,10 @@ def test_find_without_an_escaping_exec_is_not_flagged(cmd):
         'echo "docker run --privileged alpine" | sudo sh',
         'echo "docker run --privileged alpine" | sh -s',
         'echo "docker run --privileged alpine" | bash -',
+        'echo "docker run --privileged alpine" | bash > /tmp/out',  # an output redirect is not a script operand
+        'echo "docker run --privileged alpine" | bash 2> /tmp/err',
+        'echo "docker run --privileged alpine" | sh 2>&1',
+        'echo "docker run --privileged alpine" | bash &>/tmp/out',
         'echo "docker run --privileged alpine" | tee /tmp/x | sh',  # the CLI is two stages upstream
         "echo kubectl exec pod | sh",
         "cat x | sh -c 'echo docker run --privileged a | sh'",  # inside a -c string
@@ -563,6 +567,8 @@ def test_a_shell_fed_by_a_pipeline_with_a_container_cli_upstream_is_forbidden(cm
         "cat docker-notes.txt | sh",  # ``docker-notes.txt`` is not the word docker
         "echo docker | grep d",  # no shell downstream
         'echo "docker run alpine" | bash script.sh',  # the shell reads a file, not stdin
+        'echo "docker run alpine" | bash < /tmp/prog',  # ``< file`` replaces stdin
+        'echo "docker run alpine" | bash script.sh > /tmp/out',
         "docker ps | sh -c 'wc -l'",  # a -c string is judged on its own
         "echo docker; echo hi | sh",  # the CLI is in an earlier pipeline, not feeding this shell
     ],

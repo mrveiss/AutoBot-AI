@@ -41,17 +41,21 @@ class _Family(NamedTuple):
     value_longs: FrozenSet[str] = frozenset()
     modules: bool = False  # ``-m <module>`` names a module, not a file
     attached: str = ""  # short-option letters whose value is only ever attached (``-i.bak``); never the next token
+    subcommands: FrozenSet[str] = frozenset()  # a first word that names an action, not a file (``deno run``)
+    inline_subcommands: FrozenSet[str] = frozenset()  # a first word whose operand is code (``deno eval``)
 
 
 _SHELL = _Family("c", "oO", value_longs=frozenset({"--rcfile", "--init-file"}))
 _PYTHON = _Family("c", "WX", value_longs=frozenset({"--check-hash-based-pycs"}), modules=True)
 _NODE = _Family("ep", "r", frozenset({"--eval", "--print"}), frozenset({"--require", "--import", "--loader"}))
 _NO_OPTIONS = _Family("", "")  # a head that names no known interpreter: no option runs inline code
+_BUN = _NODE._replace(subcommands=frozenset({"run"}))
+_DENO = _NODE._replace(subcommands=frozenset({"run"}), inline_subcommands=frozenset({"eval"}))
 _FAMILIES = {
     "node": _NODE,
     "nodejs": _NODE,
-    "bun": _NODE,
-    "deno": _NODE,
+    "bun": _BUN,
+    "deno": _DENO,
     "perl": _Family("eE", "I", attached="iMmF"),
     "ruby": _Family("e", "IrCE", attached="FKix"),
     "php": _Family("rR", "cdz"),
@@ -78,10 +82,11 @@ def _read_option(tok: str, fam: _Family) -> tuple[bool, bool]:
     Letters are read left to right: a value letter ends the scan (the rest of the token, or the next token, is
     its value and never holds flags), so ``-Werror`` and ``-eo pipefail`` are not read as ``-c``/``-e``.
     """
-    if tok in fam.inline_longs:
+    name, attached = tok.partition("=")[::2] if tok.startswith("--") else (tok, "")
+    if name in fam.inline_longs:  # ``--eval=CODE`` carries its code: no next token is consumed
         return True, False
     if tok.startswith("--"):
-        return False, tok in fam.value_longs
+        return False, name in fam.value_longs and not attached
     letters = tok[1:]
     for n, ch in enumerate(letters):
         if ch in fam.inline and tok[0] == "-":
@@ -93,38 +98,58 @@ def _read_option(tok: str, fam: _Family) -> tuple[bool, bool]:
     return False, False
 
 
-def _redirect(tok: str, nxt: str | None) -> tuple[bool, int]:
-    """``(a file is read as the program, tokens consumed)`` for a redirection token; ``(False, 0)`` if not one.
+def redirection(tok: str, nxt: str | None) -> tuple[str, int]:
+    """``(operator, tokens consumed)`` of a redirection token (``>``, ``2>``, ``&>``, ``< f``); ``("", 0)`` if none.
 
     Only ``< file`` feeds a program from a file; ``<<``/``<<<`` carry the text itself, ``>`` writes.
     """
     match = _REDIRECT_RE.match(tok)
     if not match:
-        return False, 0
-    target = match["target"] or nxt
-    consumed = 1 if match["target"] or nxt is None else 2
-    return match["op"] == "<" and bool(target), consumed
+        return "", 0
+    return match["op"], 1 if match["target"] or nxt is None else 2
 
 
-def _runs_operand_file(words: List[str], fam: _Family) -> bool:
-    """True when the words after the interpreter name a script file (or ``< file``) before any inline code."""
-    i = 1
+def _sets_stdin(tok: str, fam: _Family) -> bool:
+    """True for a shell option token carrying ``-s``: the program is read from stdin, operands are its arguments."""
+    if fam is not _SHELL or not tok.startswith("-") or tok.startswith("--"):
+        return False
+    letters = tok[1:]
+    cut = next((n for n, ch in enumerate(letters) if ch in fam.value), len(letters))
+    return "s" in letters[:cut]
+
+
+def _is_option(tok: str, fam: _Family) -> bool:
+    """True for an option word of this family (the shells also take ``+o`` / ``+x``)."""
+    return tok.startswith("-") or (fam is _SHELL and tok.startswith("+") and len(tok) > 1)
+
+
+def _runs_operand_file(words: List[str], fam: _Family, literal: FrozenSet[str] = frozenset()) -> bool:
+    """True when the words after the interpreter name a script file (or ``< file``) before any inline code.
+
+    ``literal``: words the line quoted, so a ``'>job.py'`` is a file name, not a redirection."""
+    i, stdin_mode, first = 1, False, True
     while i < len(words):
         tok = words[i]
-        file_read, consumed = _redirect(tok, words[i + 1] if i + 1 < len(words) else None)
+        op, consumed = ("", 0) if tok in literal else redirection(tok, words[i + 1] if i + 1 < len(words) else None)
+        if op == "<":
+            return True
         if consumed:
-            if file_read:
-                return True
             i += consumed
         elif tok == "--":
-            return i + 1 < len(words)
+            if not stdin_mode:
+                return i + 1 < len(words)
+            i += 1
         elif tok == "-":
             i += 1
-        elif tok.startswith("-") or (fam is _SHELL and tok.startswith("+") and len(tok) > 1):
+        elif _is_option(tok, fam):
             inline, takes_next = _read_option(tok, fam)
             if inline or (fam.modules and tok.startswith("-m")):
                 return False
-            i += 2 if takes_next else 1
+            stdin_mode, i = stdin_mode or _sets_stdin(tok, fam), i + (2 if takes_next else 1)
+        elif first and tok in fam.inline_subcommands:
+            return False
+        elif stdin_mode or (first and tok in fam.subcommands):
+            first, i = False, i + 1
         else:
             return True
     return False
@@ -141,7 +166,17 @@ def _interpreter_base(word: str) -> str:
     return os.path.basename(match.group()) if match else base
 
 
-def script_file_findings(tokens: List[str], unquoted_separators: bool = True) -> List[str]:
+def _quoted_redirect_words(words: List[str], command: str) -> FrozenSet[str]:
+    """Words that look like a redirection but that the command line quoted or escaped: ``python '>job.py'``.
+
+    ``shlex`` has dropped the quotes, so the raw line is searched; a word found in both forms counts as quoted,
+    which is the stricter reading (it is then an operand, not an ignored redirection).
+    """
+    redirect_like = (w for w in words if _REDIRECT_RE.match(w))
+    return frozenset(w for w in redirect_like if any(form in command for form in (f"'{w}'", f'"{w}"', "\\" + w)))
+
+
+def script_file_findings(tokens: List[str], unquoted_separators: bool = True, command: str = "") -> List[str]:
     """``["<interpreter> runs a file that was not inspected"]`` when the command hands a file to an interpreter."""
     head = command_args(tokens, INTERPRETERS)
     if not head:
@@ -150,6 +185,6 @@ def script_file_findings(tokens: List[str], unquoted_separators: bool = True) ->
     ends = _LINE_END if unquoted_separators else frozenset()
     words = [strip_docker_quoting(t) for t in itertools.takewhile(lambda t: t not in ends, head)]
     base = _interpreter_base(words[0])
-    if _runs_operand_file(words, _family(base)):
+    if _runs_operand_file(words, _family(base), _quoted_redirect_words(words, command)):
         return [f"{base} runs a file that was not inspected"]
     return []
