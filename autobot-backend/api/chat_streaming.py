@@ -9,6 +9,7 @@ AI lines are decided, so it must come from the session, never from the request's
 """
 
 import json
+from types import MappingProxyType
 
 from fastapi import HTTPException
 
@@ -112,19 +113,23 @@ async def attach_scope(current_user: dict | None, chat_id: str, request, context
 
 
 #: The one SSE header set for every chat stream (#23259): ``X-Accel-Buffering`` keeps a reverse proxy from buffering.
-SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
+SSE_HEADERS = MappingProxyType({"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"})
 
 
 def parse_stream_format(request_data: dict) -> str | None:
     """The request's ``stream_format`` (#23257): ``"delta"`` opts in; None or ``"cumulative"`` is today's stream."""
     value = request_data.get("stream_format")
-    if value is not None and value not in STREAM_FORMATS:
+    if value is not None and not (isinstance(value, str) and value in STREAM_FORMATS):
         raise HTTPException(status_code=422, detail=f"stream_format must be one of {sorted(STREAM_FORMATS)}")
     return value
 
 
 async def _workflow_frames(manager, chat_id: str, message: str, context: dict, auth: tuple, delta: bool):
-    """The workflow's messages as dicts; in delta mode (#23257) each ended reply is followed by its final frame."""
+    """The workflow's messages as dicts; in delta mode (#23257) each ended reply is followed by its final frame.
+
+    A workflow error still sends the open replies' final frames before it propagates (so the error event follows
+    them). A cancelled request (``CancelledError`` / ``GeneratorExit``) cannot yield, so it sends none.
+    """
     role, scope = auth
     stream = manager.process_message_stream(
         session_id=chat_id, message=message, context=context, auth_role=role, auth_scope=scope
@@ -134,9 +139,14 @@ async def _workflow_frames(manager, chat_id: str, message: str, context: dict, a
             yield msg.to_dict() if hasattr(msg, "to_dict") else msg
         return
     with delta_stream_scope() as frames:
-        async for msg in stream:
-            for out in frames.process(msg.to_dict() if hasattr(msg, "to_dict") else msg):
+        try:
+            async for msg in stream:
+                for out in frames.process(msg.to_dict() if hasattr(msg, "to_dict") else msg):
+                    yield out
+        except Exception:
+            for out in frames.finish():
                 yield out
+            raise
         for out in frames.finish():
             yield out
 

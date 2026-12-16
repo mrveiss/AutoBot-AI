@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from chat_workflow.delta_stream import (
     CONTENT_MODE_DELTA,
     CONTENT_MODE_FINAL,
+    CONTENT_MODE_REPLACE,
     DeltaStream,
     IncrementalCleaner,
     active_delta_stream,
@@ -137,6 +138,7 @@ class StreamingMessage:
     _delta_pending: List[str] = field(default_factory=list, init=False, repr=False)
     _cleaner: Optional[IncrementalCleaner] = field(default=None, init=False, repr=False)
     _seq: int = field(default=0, init=False, repr=False)
+    _replace_only: bool = field(default=False, init=False, repr=False)  # an update was framed: no more deltas
 
     def __getattribute__(self, name: str) -> Any:
         """Issue #1313: Auto-flush chunk buffer when content is read."""
@@ -249,12 +251,17 @@ class StreamingMessage:
             WorkflowMessage with streaming metadata for frontend handling
         """
         stream = active_delta_stream()
-        if stream is not None and not filter_prompts and self.operation == StreamingOperation.STREAM:
-            return self._delta_frame(stream)  # #23257: the opted-in client gets the new text only
+        if stream is not None and not filter_prompts and not self._replace_only:
+            if self.operation == StreamingOperation.STREAM:
+                return self._delta_frame(stream)  # #23257: the opted-in client gets the new text only
         content = unwrap_invented_tags(self.content)  # #22249: the same cleaner the stored reply gets
         if filter_prompts:
             content = self._filter_internal_prompts(content)
-        return self._frame(content)
+        if stream is None:
+            return self._frame(content)
+        self._replace_only = True  # #23257: an update or filtered text is not a delta of what was sent; replace
+        self._seq += 1
+        return self._frame(content, {"content_mode": CONTENT_MODE_REPLACE, "seq": self._seq})
 
     def _frame(self, content: str, extra: Optional[Dict[str, Any]] = None) -> "WorkflowMessage":
         """The WorkflowMessage for *content* with the streaming metadata (*extra* only in delta mode)."""
@@ -276,10 +283,14 @@ class StreamingMessage:
 
     def _delta_frame(self, stream: DeltaStream) -> "WorkflowMessage":
         """#23257: the text this chunk settled, with the message's next ``seq``; the final frame carries the rest."""
+        self._seq += 1
+        if stream.is_closed(self.id):  # already sent its final: replace, never append to text the final holds
+            self._replace_only = True
+            extra = {"content_mode": CONTENT_MODE_REPLACE, "seq": self._seq, "after_final": True}
+            return self._frame(unwrap_invented_tags(self.content), extra)
         self._cleaner = self._cleaner or IncrementalCleaner()
         delta = self._cleaner.feed("".join(self._delta_pending))
         self._delta_pending.clear()
-        self._seq += 1
         stream.track(self)
         return self._frame(delta, {"content_mode": CONTENT_MODE_DELTA, "seq": self._seq})
 

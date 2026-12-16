@@ -1450,7 +1450,7 @@ def _create_streaming_response(generator):
     return StreamingResponse(
         generator,
         media_type="text/event-stream",
-        headers=SSE_HEADERS,
+        headers=dict(SSE_HEADERS),
     )
 
 
@@ -2364,8 +2364,7 @@ async def stream_ai_stack_chat(
         _generate_ai_stack_stream(message, request, request_id, preferences),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
+            **SSE_HEADERS,  # #23259: the one set, X-Accel-Buffering included
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Headers": "Cache-Control",
         },
