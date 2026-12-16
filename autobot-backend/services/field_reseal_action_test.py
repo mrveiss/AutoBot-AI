@@ -287,3 +287,35 @@ async def test_a_failed_transaction_reset_is_named_and_the_redis_sites_still_res
         )
     body = _outcome(session)
     assert "did NOT run" in body and f"{action.PM_SITE} (transaction reset failed)" in body
+
+
+@pytest.mark.asyncio
+async def test_the_outcome_is_recorded_even_when_the_approval_stays_expired_after_a_failed_reload(rotation):
+    """After the outer rollback the ORM approval is expired; when the reload fails, reading it would raise
+    (``MissingGreenlet`` on a real session), so the record must come from values captured before the reset."""
+    from sqlalchemy.exc import DBAPIError
+
+    approval_id = uuid.uuid4()
+
+    class _ExpiringApproval:
+        def __init__(self, session):
+            self._session = session
+
+        def _live(self, value):
+            if self._session.rollbacks >= 2:  # the savepoint, then the outer rollback: expired
+                raise RuntimeError("attribute access on an expired instance")
+            return value
+
+        id = property(lambda self: self._live(approval_id))
+        decided_by_user = property(lambda self: self._live("alice"))
+
+    def _down(_instance):
+        raise ConnectionError("still down")
+
+    lost = DBAPIError("SELECT 1", {}, ConnectionError("gone"), connection_invalidated=True)
+    session = FakeAsyncSession(results=[lost], on_refresh=_down)
+
+    await action.execute_field_reseal(_ExpiringApproval(session), session)
+
+    comment = next(o for o in session.added if isinstance(o, ApprovalComment))
+    assert comment.approval_id == approval_id and "transaction reset failed" in comment.body

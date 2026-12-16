@@ -15,6 +15,7 @@ and is named in the outcome. The outcome records site names and counts, never a 
 from __future__ import annotations
 
 import binascii
+import types
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -196,18 +197,23 @@ def _not_here() -> list[str]:
 
 
 async def execute_field_reseal(approval: "Approval", session: "AsyncSession") -> None:
-    """Re-seal every registered value the approved gate named, and record what happened."""
+    """Re-seal every registered value the approved gate named, and record what happened.
+
+    The outcome is recorded from a plain snapshot of the approval, taken before any reset: a rollback expires the
+    ORM object, and if reloading it then fails the record must still be written (#17038 paper trail).
+    """
+    record_as = types.SimpleNamespace(id=approval.id, decided_by_user=approval.decided_by_user)
     try:
         previous = load_previous_root_key()
     except RuntimeError:
-        await _record(approval, session, False, "AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS is not usable; nothing was changed")
+        await _record(record_as, session, False, "AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS is not usable; nothing was changed")
         return
     outcomes = await _reseal_all(approval, session, previous)
     lines = [o.describe() for o in outcomes] + _not_here()
-    await _record(approval, session, not any(o.failed for o in outcomes), "; ".join(lines))
+    await _record(record_as, session, not any(o.failed for o in outcomes), "; ".join(lines))
 
 
-async def _record(approval: "Approval", session: "AsyncSession", done: bool, reason: str) -> None:
+async def _record(approval: Any, session: "AsyncSession", done: bool, reason: str) -> None:
     await record_cleanup_outcome(
         approval,
         session,
