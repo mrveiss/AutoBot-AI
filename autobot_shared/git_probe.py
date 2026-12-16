@@ -36,6 +36,7 @@ from typing import Any, Sequence
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.paths import scrubbed_git_env, strict_git_env
+from autobot_shared.process_group import stop_process_group
 
 #: Ceiling for a probe that would otherwise hang on a lock or a prompt. Env-var
 #: backed rather than literal, per the repository's TTL rule.
@@ -79,14 +80,41 @@ def run_git(
         "encoding": "utf-8",
     }
     options.update(kwargs)
-    return subprocess.run(  # nosec B603 B607  # fixed argv, shell=False, scrubbed env
+    return _run_in_session(
         ["git", *argv],
-        cwd=cwd,
         timeout=GIT_PROBE_TIMEOUT_SECONDS if timeout is None else timeout,
         check=check,
+        cwd=cwd,
         env=_env_for(strict),
         **options,
     )
+
+
+def _run_in_session(
+    cmd: list[str], *, timeout: float, check: bool, input: Any = None, capture_output: bool = False, **popen: Any
+) -> subprocess.CompletedProcess:
+    """``subprocess.run`` with git in its own session, so a timeout ends git AND everything it started (#23263).
+
+    ``subprocess.run`` kills only the direct child on timeout; a ``post-checkout`` hook git started keeps running
+    and can write into a checkout the caller has already discarded and recreated. Same contract otherwise: the
+    ``TimeoutExpired`` carries what was captured, and ``check`` raises ``CalledProcessError``.
+    """
+    if capture_output:
+        if "stdout" in popen or "stderr" in popen:
+            raise ValueError("stdout and stderr arguments may not be used with capture_output.")
+        popen["stdout"] = popen["stderr"] = subprocess.PIPE
+    if input is not None:
+        popen["stdin"] = subprocess.PIPE
+    with subprocess.Popen(cmd, start_new_session=True, **popen) as proc:  # nosec B603 B607  # fixed argv, no shell
+        try:
+            out, err = proc.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            stop_process_group(proc)  # the whole session: git's pid is its group id
+            exc.output, exc.stderr = proc.communicate()
+            raise
+    if check and proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, out, err)
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def committed_text(commit: str, path: str, *, cwd: str | Path | None = None) -> str:
