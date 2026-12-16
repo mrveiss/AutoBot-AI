@@ -70,7 +70,7 @@ Hold = Tuple[int, int]  # (index the text is not settled from, length of the tok
 
 def _closer_like(line: str, fence: str) -> bool:
     """True when a partial line in an open fence is still only blanks and the fence character: a closer may follow."""
-    return re.fullmatch(rf"[ \t]*{re.escape(fence[0])}*[ \t]*", line) is not None
+    return re.fullmatch(rf"[ \t]*{re.escape(fence[0])}*[ \t\r]*", line) is not None
 
 
 def _unresolved_run(line: str) -> Optional[Hold]:
