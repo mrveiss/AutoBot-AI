@@ -110,3 +110,22 @@ describe('handleStartWorkflow', () => {
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 })
+
+describe('handleRestored', () => {
+  function withReload(result: unknown) {
+    return useRunnerSelection({
+      t: (k) => k, showToast, navigateToRunner: vi.fn(), activeWorkflows, currentWorkflow, executingWorkflow,
+      startWorkflow, getWorkflowStatus, reload: async () => result,
+    })
+  }
+
+  it('warns that the lists are stale when the reload resolves false', async () => {
+    await withReload(false).handleRestored({ workflowId: 'a' })
+    expect(showToast.mock.calls).toEqual([['workflow.builder.restoreListsStale', 'warning']])
+  })
+
+  it('stays quiet when the reload succeeds', async () => {
+    await withReload(true).handleRestored({ workflowId: 'a' })
+    expect(showToast).not.toHaveBeenCalled()
+  })
+})
