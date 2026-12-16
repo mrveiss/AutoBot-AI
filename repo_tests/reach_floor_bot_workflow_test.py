@@ -10,6 +10,8 @@ implements (``size_ceiling_bot_workflow_test.py``). Held here, each by contrast:
 * with NO open bot PR it pushes the bot branch and opens a PR; with one open it does neither and edits no body,
   and only records what is new in one marker comment through the repo's one upsert action (#12984);
 * the job runs from main only, so a dispatch from a branch cannot run an edited copy holding the token;
+* a run whose measured commit is no longer main's tip opens no PR and posts no comment: the run queued for the
+  newer main acts instead (#23280);
 * the proof table has one row per PIN or UNPIN line of ``repin.log``; an UNPIN row argues ``computed_floor``.
 """
 
@@ -37,9 +39,11 @@ def _step(name_part: str) -> dict:
     return found[0]
 
 
-def _evaluate(expr: str, *, changed: str, open_pr: str, fresh: str = "true") -> bool:
-    """Evaluate a step ``if:`` over one context; the only operands are the three step outputs."""
+def _evaluate(expr: str, *, changed: str, open_pr: str = "", fresh: str = "true", current: str = "true") -> bool:
+    """Evaluate a step ``if:`` over one context; the only operands are these step outputs."""
     expr = " ".join(expr.split())
+    expr = expr.replace("steps.tip.outputs.current", repr(current))
+    expr = expr.replace("steps.repin.outputs.stale_left", repr("false"))
     expr = expr.replace("steps.lack.outputs.fresh", repr(fresh))
     expr = expr.replace("steps.repin.outputs.changed", repr(changed))
     expr = expr.replace("steps.find.outputs.open", repr(open_pr))
@@ -84,6 +88,40 @@ def test_the_two_markers_differ_so_the_comments_never_overwrite_each_other() -> 
 def test_the_job_runs_only_from_main() -> None:
     """A dispatch from a branch would run that branch's edited copy holding the token (#22203)."""
     assert _doc()["jobs"]["repin"]["if"] == "github.ref == 'refs/heads/main'"
+
+
+_ACTING_STEPS = (
+    "Find the open bot PR",
+    "Open the re-pin PR",
+    "Work out what the open PR lacks",
+    "Record the new floors",
+    "no longer needed",
+)
+
+
+def test_a_run_measured_on_a_superseded_main_opens_and_comments_nothing_23280() -> None:
+    """Contrast pair per step: the same context acts when main is still the measured commit, and not once it moved."""
+    contexts = {
+        "Find the open bot PR": {"changed": "true"},
+        "Open the re-pin PR": {"changed": "true", "open_pr": ""},
+        "Work out what the open PR lacks": {"changed": "true", "open_pr": "123"},
+        "Record the new floors": {"changed": "true", "open_pr": "123"},
+        "no longer needed": {"changed": "false"},
+    }
+    for name in _ACTING_STEPS:
+        expr = _step(name)["if"]
+        assert _evaluate(expr, **contexts[name]) is True, name
+        assert _evaluate(expr, **contexts[name], current="false") is False, f"{name} must stand down (#23280)"
+
+
+def test_the_tip_check_runs_before_every_acting_step_and_compares_the_measured_sha_23280() -> None:
+    steps = [str(s.get("name", "")) for s in _doc()["jobs"]["repin"]["steps"]]
+    tip = _step("Stand down when main moved")
+    first_acting = min(i for i, n in enumerate(steps) if any(part in n for part in _ACTING_STEPS))
+    assert steps.index(tip["name"]) < first_acting
+    assert tip["id"] == "tip" and tip["env"]["MEASURED"] == "${{ github.sha }}"
+    assert "git/ref/heads/main" in tip["run"] and "current=false" in tip["run"] and "::notice::" in tip["run"]
+    assert "pr " not in tip["run"] and "git push" not in tip["run"], "the check itself changes nothing"
 
 
 def _proof_rows(tmp_path: Path, log: str) -> list[str]:
