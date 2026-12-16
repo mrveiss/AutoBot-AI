@@ -5,20 +5,23 @@
 """Scan-time bug prediction is scoped to each source's own repository (#22133)."""
 
 import logging
+import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from api.codebase_analytics import bug_prediction_scope as scope
 from autobot_shared.isolated_git import make_repo
+from tests._real_bug_predictor import load_real_bug_predictor
 
 
 @pytest.fixture(autouse=True)
 def _fresh_cache():
+    scope._scan_run.set(None)
     scope._cache.clear()
     yield
     scope._cache.clear()
+    scope._scan_run.set(None)
 
 
 def _repo(path: Path) -> Path:
@@ -34,10 +37,12 @@ class _Predictor:
         self.root = root
 
     def analyze_file(self, file_path: str):
-        return SimpleNamespace(
-            overall_risk=90,
-            recommendations=[f"built for {self.root}"],
-            risk_level=SimpleNamespace(value="critical"),
+        bug_predictor = load_real_bug_predictor()
+        return bug_predictor.FileRiskAssessment(
+            file_path=file_path,
+            risk_score=90,
+            risk_level=bug_predictor.RiskLevel.CRITICAL,
+            recommendation=f"built for {self.root}",
         )
 
 
@@ -98,16 +103,39 @@ def test_a_missing_scan_root_yields_none(caplog):
     assert any("no source root" in r.getMessage() for r in caplog.records)
 
 
-def test_a_predictor_error_is_a_warning_not_a_debug_swallow(tmp_path, caplog):
+def test_a_per_file_error_is_logged_with_its_traceback_and_counted(tmp_path, caplog):
     a = _repo(tmp_path / "a")
 
     class _Raises(_Predictor):
         def analyze_file(self, file_path):
             raise ValueError("not under the project root")
 
+    class _Unreadable(_Predictor):
+        def analyze_file(self, file_path):
+            raise OSError("cannot read")
+
+    run = scope.begin_scan(a)
     with caplog.at_level(logging.WARNING, logger=scope.logger.name):
         assert scope.run_bug_prediction(str(tmp_path / "elsewhere.py"), a, _Raises) == []
-    assert any(r.levelno == logging.WARNING and "not under the project root" in r.getMessage() for r in caplog.records)
+        assert scope.run_bug_prediction(str(a / "m.py"), a, _Unreadable) == []
+    assert any(r.exc_info and "not under the project root" in str(r.exc_info[1]) for r in caplog.records)
+    assert run.failed_files == 2
+    assert scope.begin_scan(a).failed_files == 0, "a new scan run starts at zero"
+    assert run.failed_files == 2, "and does not reset the run before it"
+
+
+@pytest.mark.parametrize("error", [AttributeError("no overall_risk"), TypeError("bad compare"), NameError("x")])
+def test_a_contract_error_propagates_and_is_not_counted_as_a_file_failure(tmp_path, error):
+    a = _repo(tmp_path / "a")
+
+    class _Broken(_Predictor):
+        def analyze_file(self, file_path):
+            raise error
+
+    run = scope.begin_scan(a)
+    with pytest.raises(type(error)):
+        scope.run_bug_prediction(str(a / "m.py"), a, _Broken)
+    assert run.failed_files == 0
 
 
 def test_the_cache_is_bounded(tmp_path, monkeypatch):
@@ -167,5 +195,7 @@ def test_the_cache_size_setting_never_fails_the_import(monkeypatch, raw, expecte
     monkeypatch.setenv("AUTOBOT_BUG_PREDICTOR_CACHE_SIZE", raw)
     spec = importlib.util.spec_from_file_location("_bug_prediction_scope_fresh", scope.__file__)
     fresh = importlib.util.module_from_spec(spec)
+    # @dataclass resolves sys.modules[cls.__module__], so the fresh copy must be registered.
+    monkeypatch.setitem(sys.modules, spec.name, fresh)
     spec.loader.exec_module(fresh)
     assert fresh.BUG_PREDICTOR_CACHE_SIZE == expected

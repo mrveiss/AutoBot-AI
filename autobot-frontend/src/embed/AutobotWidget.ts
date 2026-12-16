@@ -17,6 +17,7 @@
 import { createApp, defineComponent, ref, computed, h, nextTick, getCurrentInstance, onUnmounted } from 'vue'
 import type { App } from 'vue'
 import { WIDGET_STYLES } from './embed-styles'
+import { readSseLines, sseData } from '@/utils/sseReader'
 
 export interface WidgetConfig {
   apiUrl: string
@@ -205,34 +206,19 @@ const EmbedChatApp = defineComponent({
         if (contentType.includes('text/event-stream')) {
           // SSE streaming response
           currentReader = resp.body?.getReader() ?? null
-          const decoder = new TextDecoder()
           if (currentReader) {
-            let buf = ''
-            while (true) {
-              const { done, value } = await currentReader.read()
-              if (done) break
-              buf += decoder.decode(value, { stream: true })
-              const lines = buf.split('\n')
-              buf = lines.pop() ?? ''
-              for (const line of lines) {
-                if (line.startsWith('data: ')) {
-                  const chunk = line.slice(6).trim()
-                  if (chunk === '[DONE]') continue
-                  try {
-                    const parsed = JSON.parse(chunk)
-                    const delta = parsed?.content ?? parsed?.delta ?? parsed?.text ?? ''
-                    placeholder.content += delta
-                    await nextTick()
-                    scrollToBottom()
-                  } catch {
-                    // non-JSON chunk — treat as raw text
-                    placeholder.content += chunk
-                    await nextTick()
-                    scrollToBottom()
-                  }
-                }
+            await readSseLines(currentReader, async (line) => {
+              const chunk = sseData(line)?.trim()
+              if (!chunk || chunk === '[DONE]') return
+              try {
+                const parsed = JSON.parse(chunk)
+                placeholder.content += parsed?.content ?? parsed?.delta ?? parsed?.text ?? ''
+              } catch {
+                placeholder.content += chunk // non-JSON chunk — treat as raw text
               }
-            }
+              await nextTick()
+              scrollToBottom()
+            })
           }
         } else {
           // Plain JSON response

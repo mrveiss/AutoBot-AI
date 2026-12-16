@@ -63,7 +63,8 @@ jobs:
     name: No open blocks-merge issues reference this PR
     # Required context: a hand dispatch for a pull request that holds no slot fails it closed (#20825),
     # so the context reports FAILURE, never success.
-    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # #23247: the light variant of the #22910 shared trust expression (repo_tests/ci_trusted_sidepiece_all_workflows_test.py): a
+    # trivial gate must not queue behind stack CI on the heavy pool. Pool only for our own
     # runs; a fork, bot or external-author run stays hosted.
     runs-on: >-
       ${{ vars.HEAVY_RUNNER == 'on' &&
@@ -72,7 +73,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository) ||
       (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
       !endsWith(github.actor, '[bot]'))) &&
-      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+      fromJSON('["self-hosted","autobot-light"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:

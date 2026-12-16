@@ -20,35 +20,11 @@ These tests assert the fix end-to-end:
   legacy untagged records is proven too).
 """
 
-import importlib.util
-import sys
-from pathlib import Path
-
 import pytest
 
+from tests._real_bug_predictor import load_real_bug_predictor
 
-# ---------------------------------------------------------------------------
-# Real-module loading (bypasses the top-level conftest's
-# ``code_intelligence.bug_predictor`` MagicMock stub so we exercise real
-# behavior) -- mirrors ``_load_real_detector_class`` in
-# cross_language_scoping_test.py.
-# ---------------------------------------------------------------------------
-def _load_real_bug_predictor_module():
-    base = Path(__file__).resolve().parent  # code_intelligence/
-    mod_name = "_real_bug_predictor_12384"
-
-    if mod_name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(mod_name, base / "bug_predictor.py")
-        module = importlib.util.module_from_spec(spec)
-        module.__package__ = "code_intelligence"
-        sys.modules[mod_name] = module
-        try:
-            spec.loader.exec_module(module)
-        except Exception:
-            sys.modules.pop(mod_name, None)
-            raise
-
-    return sys.modules[mod_name]
+# The real module comes from tests/_real_bug_predictor.py: the top-level conftest stubs it with a MagicMock.
 
 
 class _FakeChromaCollection:
@@ -91,7 +67,7 @@ class _FakeChromaCollection:
 
 @pytest.fixture
 def bug_predictor_cls():
-    return _load_real_bug_predictor_module().BugPredictor
+    return load_real_bug_predictor().BugPredictor
 
 
 class TestBugPredictorSourceScoping:

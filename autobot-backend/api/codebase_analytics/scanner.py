@@ -40,6 +40,7 @@ from constants.path_constants import PATH
 from type_defs.common import Metadata
 
 from .bug_prediction_scope import begin_scan as _begin_bug_prediction_scan
+from .bug_prediction_scope import end_scan as _end_bug_prediction_scan
 from .chromadb_storage import _recreate_chromadb_collection  # noqa: F401
 from .chromadb_storage import (
     CHROMADB_BATCH_SIZE,
@@ -268,16 +269,27 @@ def _finish_scan(analysis_results, files_processed: int, files_skipped: int):
     return analysis_results
 
 
-async def _scan_and_process(
+def _report_bug_prediction_run(stats: dict, run) -> None:
+    """Put this scan's bug-prediction failures in its stats, with a warning, so a broken run cannot read as clean."""
+    stats["bug_prediction_failed_files"] = run.failed_files
+    stats["bug_prediction_contract_errors"] = run.contract_errors
+    warnings = stats.setdefault("warnings", [])
+    if run.contract_errors:
+        warnings.append(f"Bug prediction is broken: {run.contract_errors} file(s) skipped on a contract error")
+    if run.failed_files:
+        warnings.append(f"Bug prediction failed on {run.failed_files} file(s)")
+
+
+async def _scan_files(
     root_path_obj: Path,
     analysis_results,
     progress_callback,
     immediate_store_collection,
     redis_client,
     source_id: str | None,
+    bug_prediction_run,
 ):
-    """Gather, process and summarise files for scan_codebase (#22133)."""
-    _begin_bug_prediction_scan(root_path_obj)
+    """Gather, process and summarise the files of one scan run (#22133)."""
     total_files, all_files = await _gather_scannable_files(root_path_obj, progress_callback, _run_in_indexing_thread)
 
     files_processed, files_skipped = await _iterate_and_process_files(
@@ -295,7 +307,33 @@ async def _scan_and_process(
         source_id=source_id,
     )
 
-    return _finish_scan(analysis_results, files_processed, files_skipped)
+    result = _finish_scan(analysis_results, files_processed, files_skipped)
+    _report_bug_prediction_run(result["stats"], bug_prediction_run)
+    return result
+
+
+async def _scan_and_process(
+    root_path_obj: Path,
+    analysis_results,
+    progress_callback,
+    immediate_store_collection,
+    redis_client,
+    source_id: str | None,
+):
+    """Run one scan inside its bug-prediction scan run, which ends with the scan however it ends (#22142)."""
+    bug_prediction_run = _begin_bug_prediction_scan(root_path_obj)
+    try:
+        return await _scan_files(
+            root_path_obj,
+            analysis_results,
+            progress_callback,
+            immediate_store_collection,
+            redis_client,
+            source_id,
+            bug_prediction_run,
+        )
+    finally:
+        _end_bug_prediction_scan(bug_prediction_run)
 
 
 async def scan_codebase(

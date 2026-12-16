@@ -29,10 +29,13 @@ from api.source_scope import SourceIdBody
 from autobot_shared.code_graph.commit_freshness import COMMIT_PATTERN
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import DEFAULT_ROUTE_DEADLINE_SECONDS
+from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import QueryDefaults
 
 #: Entries kept per list in one tool response, so a large subgraph cannot flood a caller's context.
 CODE_TOOL_MAX_ITEMS = env_int_clamped("AUTOBOT_CODE_TOOL_MAX_ITEMS", 200, min_v=1, max_v=10_000)
+
+logger = get_logger(__name__)
 
 #: Source authorisation identity for MCP callers: truthy, no id, not the service principal, so
 #: ``caller_owner_id`` fails closed and another owner's PRIVATE source stays invisible.
@@ -143,6 +146,11 @@ def _queries() -> Any:
     return code_graph_queries
 
 
+_REFUSED = "Code source not accessible"
+# The caller-facing refusals: 404 keeps cross-tenant existence undisclosed, 503 is a registry fault (endpoints/shared).
+_REFUSALS: Dict[int, str] = {404: "Code source not found", 503: "Code source registry unavailable"}
+
+
 class CodeGraphToolsMixin:
     """The ``code.*`` handlers, resolved by name in ``AutoBotMCPServer._dispatch_tool``."""
 
@@ -154,7 +162,9 @@ class CodeGraphToolsMixin:
         try:
             await authorize_source_access(source_id, _MCP_SOURCE_PRINCIPAL)
         except HTTPException as exc:
-            return {"error": exc.detail, "source_id": source_id}
+            # A fixed answer per status, never the exception's own text (#17601); the detail stays in the log.
+            logger.info("code.* refused source %s: %s %s", source_id, exc.status_code, exc.detail)
+            return {"error": _REFUSALS.get(exc.status_code, _REFUSED), "source_id": source_id}
         return None
 
     async def _code_resolve_symbol(self, **arguments: Any) -> Dict[str, Any]:
