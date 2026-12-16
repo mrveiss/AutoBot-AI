@@ -22,6 +22,8 @@ from typing import NamedTuple, Optional
 
 _APPROVE_WORDS = frozenset({"approve", "approved", "yes", "ok", "okay", "lgtm", "go", "allow", "allowed"})
 _DENY_WORDS = frozenset({"deny", "denied", "no", "nope", "nah", "reject", "rejected", "stop", "block", "blocked"})
+_EXPLICIT_APPROVE = frozenset({"approve", "approved"})
+_EXPLICIT_REJECT = frozenset({"reject", "rejected"})
 #: Anything that negates what follows. "don't" -> "dont" once apostrophes go.
 _NEGATORS = frozenset(
     {"not", "never", "dont", "doesnt", "didnt", "wont", "cant", "cannot", "isnt", "arent", "wasnt"}
@@ -80,20 +82,17 @@ def _scan(text: str) -> _Reply:
     return _Reply(words, approve_emoji, deny_emoji, "?" in text, unknown_symbol)
 
 
-_EXPLICIT_APPROVE = frozenset({"approve", "approved"})
-_EXPLICIT_REJECT = frozenset({"reject", "rejected"})
-
-
 def explicit_thread_verdict(text: str) -> Optional[str]:
     """ "approved", "rejected", or None (stay pending) for a reply in a channel thread.
 
     For threads that carry no sender allowlist (Slack). Approval needs the explicit
-    word AND :func:`parse_reply` agreeing, so it is a strict subset of an exact-match
-    reader: a casual "ok", a thumbs-up or "lgtm" never approves. Rejection is the
+    word AND :func:`parse_reply` agreeing, so it is a strict subset of an exact-word
+    reader that tolerates case, trailing punctuation and Unicode folding: a casual
+    "ok", a thumbs-up or "lgtm" never approves. Rejection is the
     safe superset: anything the parser reads as a refusal, or the exact words.
 
     NOTE: such a thread has no sender allowlist -- any participant can answer. The
-    remote-delivery path closes that with ``allowed_senders`` (#14068).
+    remote-delivery path closes that with ``allowed_senders`` (#14068); the Slack gap is #23292.
     """
     word = normalise_explicit(text)
     decision = parse_reply(text)
