@@ -18,6 +18,7 @@ import pytest
 import pytest_asyncio
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 
 logger = get_logger(__name__)
 
@@ -68,7 +69,7 @@ async def stop_beats() -> None:
 def _relative(directory: Path) -> str:
     """*directory* relative to the repository root, as the conftest to edit is named in the guard's message."""
     try:
-        return str(directory.relative_to(Path(__file__).resolve().parents[2]))
+        return str(directory.relative_to(project_root()))
     except ValueError:
         return str(directory)
 

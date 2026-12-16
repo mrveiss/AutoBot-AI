@@ -427,16 +427,24 @@ async def test_a_fence_at_command_start_stops_the_stale_shell_and_runs_and_the_n
 
 
 @pytest.mark.asyncio
-async def test_no_signal_is_sent_to_a_shell_that_is_not_alive():
+async def test_a_shell_that_is_not_alive_is_still_swept_for_its_jobs_but_never_warned_about(monkeypatch):
+    """The leader is gone but its jobs may live: the sweep goes to the group recorded at spawn, which signals only
+    verified members (``ShellGroup.send``, covered in ``workspace_fence_proc_23221_test``) and returns False when there
+    are none. A dead shell with nothing left is the normal case, so that is not a warning.
+    """
     pty = MagicMock()
     pty.is_alive.return_value = False
+    pty.send_signal.return_value = False
     manager = MagicMock()
     manager.get_session.return_value = pty
+    logged = MagicMock()
+    monkeypatch.setattr(workspace_fence, "logger", logged)
     workspace_fence.bind_shell("h", "dead", manager)
 
     stop_holder_commands("h")
 
-    pty.send_signal.assert_not_called()
+    pty.send_signal.assert_called_once_with(signal.SIGKILL, whole_session=True)
+    assert not [c for c in logged.warning.call_args_list if c.args[0].startswith("Could not signal")]
     manager.close_session.assert_called_once_with("dead")
 
 
