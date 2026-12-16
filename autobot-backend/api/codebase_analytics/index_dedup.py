@@ -286,6 +286,16 @@ async def _backoff() -> None:
     await asyncio.sleep(INDEX_CONTENDED_RETRY_S)
 
 
+async def _acquire_outcome(key: str, task_id: str, won, *, retried: bool) -> bool:
+    """What the acquire script's answer means: True = this task holds the claim, False = it does not."""
+    if won == -1:
+        logger.warning("Index claim on %s by task %s refused: a former holder's write is in flight", key, task_id)
+        return False
+    if not won and retried and await _redis_holder(key) == task_id:
+        return True  # an earlier attempt was applied but its reply lost: the claim already names this (unique) task
+    return bool(won)
+
+
 async def _try_set(key: str, task_id: str) -> bool | str | None:
     """Claim the source and record its last owner in one script.
 
@@ -306,12 +316,7 @@ async def _try_set(key: str, task_id: str) -> bool | str | None:
             failure = exc
             logger.debug("Index claim on %s by task %s: acquire attempt %d failed: %s", key, task_id, attempt, exc)
             continue
-        if won == -1:
-            logger.warning("Index claim on %s by task %s refused: a former holder's write is in flight", key, task_id)
-            return False
-        if not won and failure is not None and await _redis_holder(key) == task_id:
-            return True  # attempt 1 was applied but its reply lost: the claim already names this (unique) task
-        return bool(won)
+        return await _acquire_outcome(key, task_id, won, retried=failure is not None)
     logger.warning(
         "Index claim on %s by task %s refused: Redis could not answer the acquire twice (last error: %s)",
         key, task_id, failure,

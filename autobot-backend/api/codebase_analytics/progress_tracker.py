@@ -296,6 +296,19 @@ async def _load_queue_from_redis() -> List[Dict]:
         return []
 
 
+async def _append_recovered(tasks_lock: asyncio.Lock, raw: List[Dict], index_queue) -> tuple[List[Dict], set[str]]:
+    """Append the entries recovery keeps to the queue: (those entries, the keys already queued here before it)."""
+    kept = []
+    async with tasks_lock:
+        local_keys = {entry_key(e) for e in index_queue}  # queued here since startup: recovery must not append twice
+        for entry in unique_entries(raw, running_keys=list(local_keys)):
+            if await running_task_for(entry_key(entry)):
+                continue
+            kept.append(entry)
+            index_queue.append(entry)
+    return kept, local_keys
+
+
 async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int:
     """Restore in-memory queue from Redis on startup (#1717).
 
@@ -311,14 +324,7 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
     raw = await _load_queue_from_redis()
     if not raw:
         return 0
-    kept = []
-    async with tasks_lock:
-        local_keys = {entry_key(e) for e in index_queue}  # queued here since startup: recovery must not append twice
-        for entry in unique_entries(raw, running_keys=list(local_keys)):
-            if await running_task_for(entry_key(entry)):
-                continue
-            kept.append(entry)
-            index_queue.append(entry)
+    kept, local_keys = await _append_recovered(tasks_lock, raw, index_queue)
     kept_keys = {entry_key(e) for e in kept} | local_keys  # a locally queued source keeps its durable copy too
     # One atomic filter per source, by position: a source recovery kept keeps its FIRST entry in Redis too (a
     # by-value LREM from the head would remove that one when the copies are byte-identical, #22435); a source
