@@ -283,7 +283,59 @@ describe('BrowserTool drops replies that a newer action superseded (#22142)', ()
     await flushPromises()
     firstShot.resolve({ base64_image: 'T0xE' })
     await flushPromises()
-    expect(go()).toBeDefined()
+    expect(go().attributes('disabled')).toBeUndefined()
     expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+  })
+
+  it('leaves loading false and the buttons enabled after a navigate supersedes a pending Back', async () => {
+    // Back is only reachable first: while navigate runs, the history buttons are disabled.
+    const wrapper = await startWith('https://example.test/')
+    const back = deferred<Record<string, unknown>>()
+    const nav = deferred<Record<string, unknown>>()
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) => {
+      if (path === '/playwright/back') return back.promise
+      if (path === '/browser/mcp/navigate') return nav.promise
+      return Promise.resolve({ base64_image: 'TkVX' })
+    })
+    const backBtn = () => wrapper.get(`button[title="${en.tools.admin.browserTool.back}"]`)
+    await backBtn().trigger('click')
+    await wrapper.get('input[type="text"]').setValue('https://a.test/')
+    await wrapper.get('input[type="text"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(backBtn().attributes('disabled')).toBeDefined()
+    back.resolve({ url: 'https://older.test/', screenshot: 'QkFD' })
+    await flushPromises()
+    expect(backBtn().attributes('disabled')).toBeDefined()
+    expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('https://a.test/')
+    nav.resolve({})
+    await flushPromises()
+    expect(backBtn().attributes('disabled')).toBeUndefined()
+    expect(wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.go)!.attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+  })
+
+  it('drops a stale startBrowser reply once a newer start began', async () => {
+    const wrapper = await mountWithStatus({ browser_vm: { status: 'unavailable' } })
+    const first = deferred<Record<string, unknown>>()
+    let navs = 0
+    backendClient.post.mockReset()
+    backendClient.post.mockImplementation((path: string) => {
+      if (path === '/browser/mcp/navigate') {
+        navs += 1
+        return navs === 1 ? first.promise : Promise.resolve({})
+      }
+      return Promise.resolve({ base64_image: 'TkVX' })
+    })
+    const start = () => wrapper.findAll('button').find((b) => b.text() === en.tools.admin.browserTool.startBrowser)!
+    await wrapper.get('input[type="text"]').setValue('https://a.test/')
+    await start().trigger('click')
+    await wrapper.get('input[type="text"]').setValue('https://b.test/')
+    await start().trigger('click')
+    await flushPromises()
+    first.resolve({})
+    await flushPromises()
+    expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,TkVX')
+    expect(backendClient.post.mock.calls.filter((c) => c[0] === '/browser/mcp/screenshot')).toHaveLength(1)
   })
 })

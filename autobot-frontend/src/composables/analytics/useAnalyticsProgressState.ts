@@ -19,18 +19,10 @@ interface PanelCounts {
   totalCount: Ref<number>
 }
 
-export function useAnalyticsProgressState(progressStatus: Ref<string>, t: Translate) {
-  const progressState = ref<AnalyticsProgressState>('idle')
-  // The reset fires on a text change only, so outcome texts must stay distinct from the line before them.
-  // Any other status text resets the state (sync, so the reporters below can set it right after their text).
-  watch(progressStatus, () => { progressState.value = 'idle' }, { flush: 'sync' })
+type ReportStatus = (text: string, state: AnalyticsProgressState) => void
 
-  /** The one writer of a status line that carries an outcome: text and state are set together. */
-  const reportStatus = (text: string, state: AnalyticsProgressState) => {
-    progressStatus.value = text
-    progressState.value = state
-  }
-
+/** The panel-load and scan-run outcome reporters; each writes text and state through `reportStatus`. */
+function createOutcomeReporters(reportStatus: ReportStatus, t: Translate) {
   function reportPanelLoads(runner: PanelCounts): void {
     const failed = runner.failedCount.value
     const total = runner.totalCount.value
@@ -54,5 +46,20 @@ export function useAnalyticsProgressState(progressStatus: Ref<string>, t: Transl
     reportStatus(t('analytics.codebase.status.loadFailed', { error }), 'panelsFailed')
   }
 
-  return { progressState, reportStatus, reportPanelLoads, reportScanRun, reportPanelLoadFailed }
+  return { reportPanelLoads, reportScanRun, reportPanelLoadFailed }
+}
+
+export function useAnalyticsProgressState(progressStatus: Ref<string>, t: Translate) {
+  const progressState = ref<AnalyticsProgressState>('idle')
+  // The reset fires on a text change only, so outcome texts must stay distinct from the line before them.
+  // Any other status text resets the state (sync, so the reporters below can set it right after their text).
+  watch(progressStatus, () => { progressState.value = 'idle' }, { flush: 'sync' })
+
+  /** The one writer of a status line that carries an outcome: text and state are set together. */
+  const reportStatus: ReportStatus = (text, state) => {
+    progressStatus.value = text
+    progressState.value = state
+  }
+
+  return { progressState, reportStatus, ...createOutcomeReporters(reportStatus, t) }
 }

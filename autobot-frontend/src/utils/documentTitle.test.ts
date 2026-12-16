@@ -5,7 +5,7 @@
 
 import { afterEach, describe, it, expect } from 'vitest'
 import { nextTick } from 'vue'
-import i18n from '@/i18n'
+import i18n, { setActiveLocale } from '@/i18n'
 import { setDocumentTitle } from '@/utils/documentTitle'
 
 const original = JSON.parse(JSON.stringify(i18n.global.getLocaleMessage('en')))
@@ -15,7 +15,7 @@ const originalFr = JSON.parse(JSON.stringify(i18n.global.getLocaleMessage('fr'))
 afterEach(() => {
   i18n.global.setLocaleMessage('en', original)
   i18n.global.setLocaleMessage('fr', originalFr)
-  i18n.global.locale = 'en'
+  setActiveLocale('en')
 })
 
 describe('setDocumentTitle (#23102)', () => {
@@ -36,7 +36,7 @@ describe('setDocumentTitle (#23102)', () => {
   it('updates when the fallback locale loads after the active locale lacks the key', async () => {
     i18n.global.setLocaleMessage('en', {})
     i18n.global.setLocaleMessage('fr', { common: {} })
-    i18n.global.locale = 'fr'
+    setActiveLocale('fr')
     setDocumentTitle('Login')
     expect(document.title).toContain('common.appName')
 
