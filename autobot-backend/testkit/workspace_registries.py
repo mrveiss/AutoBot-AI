@@ -70,18 +70,18 @@ def _relative(directory: Path) -> str:
     """*directory* relative to the repository root, as the conftest to edit is named in the guard's message."""
     try:
         return str(directory.relative_to(project_root()))
-    except ValueError:
+    except Exception:  # no determinable root, a different checkout, a directory outside it: name the path as it is
         return str(directory)
 
 
-def fail_on_left_beats(directory: str = "this test's directory") -> None:
+def fail_on_left_beats(directory: Path | str = "this test's directory") -> None:
     """Fail if a lease heartbeat is still running: its test left it, and its loop is gone by the time the test ends."""
     left = [beat for beat in _beats() if not beat.done()]
     if left:
         pytest.fail(
             f"{len(left)} workspace heartbeat task(s) left running by this test. Add "
             "`from testkit.workspace_registries import stop_workspace_beats  # noqa: F401 -- autouse` "
-            f"to {directory}/conftest.py (it awaits the beats before the loop closes).",
+            f"to {_relative(Path(directory))}/conftest.py (it awaits the beats before the loop closes).",
             pytrace=False,
         )
 
@@ -92,7 +92,7 @@ def empty_workspace_registries(request):
     clear_registries()
     yield
     try:
-        fail_on_left_beats(_relative(request.node.path.parent))
+        fail_on_left_beats(request.node.path.parent)
     finally:
         clear_registries()
 

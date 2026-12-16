@@ -485,7 +485,8 @@ def test_the_shell_is_spawned_as_its_own_session_leader(monkeypatch):
 
 
 def test_send_signal_signals_the_group_recorded_at_spawn(monkeypatch):
-    shell, _ = _spawned(monkeypatch)
+    shell, popen = _spawned(monkeypatch)
+    popen.return_value.poll.return_value = None  # a live leader: signalled without a /proc look-up
     killpg = MagicMock()
     monkeypatch.setattr(simple_pty.os, "getpgrp", lambda: 1)
     monkeypatch.setattr(simple_pty.os, "killpg", killpg)
@@ -495,7 +496,8 @@ def test_send_signal_signals_the_group_recorded_at_spawn(monkeypatch):
 
 
 def test_send_signal_refuses_the_backends_own_process_group(monkeypatch):
-    shell, _ = _spawned(monkeypatch, pid=77)
+    shell, popen = _spawned(monkeypatch, pid=77)
+    popen.return_value.poll.return_value = None
     killpg, logged = MagicMock(), MagicMock()
     monkeypatch.setattr(simple_pty.os, "getpgrp", lambda: 77)
     monkeypatch.setattr(simple_pty.os, "killpg", killpg)
@@ -524,7 +526,6 @@ async def test_a_fenced_holders_whole_process_group_is_signalled_before_its_shel
 
 @pytest.mark.asyncio
 async def test_a_shell_already_gone_is_just_closed_with_no_signal_sent():
-    pty = MagicMock()
     manager = MagicMock()
     manager.get_session.return_value = None
     workspace_fence.bind_shell("h", "gone", manager)
@@ -532,7 +533,6 @@ async def test_a_shell_already_gone_is_just_closed_with_no_signal_sent():
     stop_holder_commands("h")
 
     manager.close_session.assert_called_once_with("gone")
-    pty.send_signal.assert_not_called()
 
 
 @pytest.mark.asyncio

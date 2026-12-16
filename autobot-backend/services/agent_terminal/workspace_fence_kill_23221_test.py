@@ -112,7 +112,6 @@ def test_a_cleaned_up_shell_signals_no_group_again(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_shell_no_longer_listed_but_still_running_is_killed_by_its_own_handle():
     bound = MagicMock()
-    bound.is_alive.return_value = True
     manager = MagicMock()
     manager.get_session.return_value = None
     workspace_fence.bind_shell("h", "conv-1", manager, bound)
