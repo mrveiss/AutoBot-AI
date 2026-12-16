@@ -26,11 +26,20 @@ import uuid
 SECRET_RESOURCE = "secret"  # nosec B105  # pragma: allowlist secret -- a resource-type label
 
 
-def record_secret_access(secret_id: uuid.UUID, *, accessor: str, actor_id: str | None, granted: bool) -> bool:
+def record_secret_access(
+    secret_id: uuid.UUID,
+    *,
+    accessor: str,
+    actor_id: str | None,
+    granted: bool,
+    reader_id: str | None = None,
+) -> bool:
     """Record one use of *secret_id* by *accessor*; ``False`` only if nothing could be scheduled.
 
     *actor_id* is the secret's owner when the secret exists (the principal the use acts as),
     else ``"unknown"`` -- a presented reference to no secret is still an attempt worth a row.
+    *reader_id* names the user who made the read when that is not the owner (a company-vault
+    secret read by another member); it is omitted from the record when ``None``.
     """
     from services.audit.audit import emit_security
     from services.audit.taxonomy import AuditAction
@@ -40,6 +49,6 @@ def record_secret_access(secret_id: uuid.UUID, *, accessor: str, actor_id: str |
         actor_id or "unknown",
         resource_type=SECRET_RESOURCE,
         resource_id=str(secret_id),
-        metadata={"accessor": accessor},
+        metadata={"accessor": accessor, **({"reader_id": reader_id} if reader_id else {})},
         outcome="success" if granted else "failure",
     )

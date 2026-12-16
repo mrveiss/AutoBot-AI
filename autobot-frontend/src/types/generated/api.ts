@@ -44112,8 +44112,8 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** CICDConnectionTestRequest */
-        CICDConnectionTestRequest: {
+        /** CICDConnectionTestBody */
+        CICDConnectionTestBody: {
             /**
              * Provider
              * @enum {string}
@@ -44121,10 +44121,6 @@ export interface components {
             provider: "jenkins" | "gitlab" | "circleci";
             /** Base Url */
             base_url: string;
-            /** Credentials */
-            credentials: {
-                [key: string]: string;
-            };
         } & {
             [key: string]: unknown;
         };
@@ -45598,16 +45594,10 @@ export interface components {
         CloudAccountInfoResponse: {
             [key: string]: unknown;
         };
-        /** CloudConnectionTestRequest */
-        CloudConnectionTestRequest: {
+        /** CloudConnectionTestBody */
+        CloudConnectionTestBody: {
             /** Provider */
             provider: string;
-            /** Api Key */
-            api_key?: string | null;
-            /** Api Secret */
-            api_secret?: string | null;
-            /** Token */
-            token?: string | null;
             /** Extra */
             extra?: {
                 [key: string]: unknown;
@@ -118779,13 +118769,15 @@ export interface operations {
     test_connection_api_integrations_cloud_test_connection_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Credential-Ref"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CloudConnectionTestRequest"];
+                "application/json": components["schemas"]["CloudConnectionTestBody"];
             };
         };
         responses: {
@@ -118810,16 +118802,15 @@ export interface operations {
     list_resources_api_integrations_cloud__provider__resources_get: {
         parameters: {
             query?: {
-                api_key?: string | null;
-                api_secret?: string | null;
-                token?: string | null;
                 region?: string | null;
                 subscription_id?: string | null;
                 tenant_id?: string | null;
                 project_id?: string | null;
                 zone?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Credential-Ref"?: string | null;
+            };
             path: {
                 provider: string;
             };
@@ -118848,15 +118839,14 @@ export interface operations {
     list_storage_api_integrations_cloud__provider__storage_get: {
         parameters: {
             query?: {
-                api_key?: string | null;
-                api_secret?: string | null;
-                token?: string | null;
                 region?: string | null;
                 subscription_id?: string | null;
                 tenant_id?: string | null;
                 project_id?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Credential-Ref"?: string | null;
+            };
             path: {
                 provider: string;
             };
@@ -118885,15 +118875,14 @@ export interface operations {
     get_account_info_api_integrations_cloud__provider__account_get: {
         parameters: {
             query?: {
-                api_key?: string | null;
-                api_secret?: string | null;
-                token?: string | null;
                 region?: string | null;
                 subscription_id?: string | null;
                 tenant_id?: string | null;
                 project_id?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Credential-Ref"?: string | null;
+            };
             path: {
                 provider: string;
             };
@@ -118922,13 +118911,15 @@ export interface operations {
     test_connection_api_integrations_cicd_test_connection_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Credential-Ref"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CICDConnectionTestRequest"];
+                "application/json": components["schemas"]["CICDConnectionTestBody"];
             };
         };
         responses: {
@@ -118973,10 +118964,11 @@ export interface operations {
         parameters: {
             query: {
                 base_url: string;
-                credentials: string;
                 project_id?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Credential-Ref"?: string | null;
+            };
             path: {
                 provider: "jenkins" | "gitlab" | "circleci";
             };
@@ -119006,11 +118998,12 @@ export interface operations {
         parameters: {
             query: {
                 base_url: string;
-                credentials: string;
                 job_name?: string | null;
                 project_id?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Credential-Ref"?: string | null;
+            };
             path: {
                 provider: "jenkins" | "gitlab" | "circleci";
                 pipeline_id: string;
@@ -119041,10 +119034,11 @@ export interface operations {
         parameters: {
             query: {
                 base_url: string;
-                credentials: string;
                 project_id?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Credential-Ref"?: string | null;
+            };
             path: {
                 provider: "jenkins" | "gitlab" | "circleci";
                 pipeline_id: string;
@@ -119079,10 +119073,11 @@ export interface operations {
         parameters: {
             query: {
                 base_url: string;
-                credentials: string;
                 job_name?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Credential-Ref"?: string | null;
+            };
             path: {
                 provider: "jenkins" | "gitlab" | "circleci";
                 pipeline_id: string;
@@ -119343,12 +119338,13 @@ export interface operations {
         parameters: {
             query?: {
                 base_url?: string | null;
-                api_key?: string | null;
-                token?: string | null;
                 username?: string | null;
                 workspace_gid?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Integration-Api-Key"?: string | null;
+                "X-Integration-Token"?: string | null;
+            };
             path: {
                 provider: string;
             };
@@ -119378,15 +119374,16 @@ export interface operations {
         parameters: {
             query?: {
                 base_url?: string | null;
-                api_key?: string | null;
-                token?: string | null;
                 username?: string | null;
                 project_key?: string | null;
                 list_id?: string | null;
                 project_gid?: string | null;
                 board_id?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Integration-Api-Key"?: string | null;
+                "X-Integration-Token"?: string | null;
+            };
             path: {
                 provider: string;
             };
@@ -119416,11 +119413,12 @@ export interface operations {
         parameters: {
             query?: {
                 base_url?: string | null;
-                api_key?: string | null;
-                token?: string | null;
                 username?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Integration-Api-Key"?: string | null;
+                "X-Integration-Token"?: string | null;
+            };
             path: {
                 provider: string;
             };
@@ -119454,11 +119452,12 @@ export interface operations {
         parameters: {
             query?: {
                 base_url?: string | null;
-                api_key?: string | null;
-                token?: string | null;
                 username?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Integration-Api-Key"?: string | null;
+                "X-Integration-Token"?: string | null;
+            };
             path: {
                 provider: string;
                 issue_id: string;
@@ -119495,11 +119494,12 @@ export interface operations {
                 query: string;
                 max_results?: number;
                 base_url?: string | null;
-                api_key?: string | null;
-                token?: string | null;
                 username?: string | null;
             };
-            header?: never;
+            header?: {
+                "X-Integration-Api-Key"?: string | null;
+                "X-Integration-Token"?: string | null;
+            };
             path: {
                 provider: string;
             };
@@ -119577,12 +119577,13 @@ export interface operations {
     };
     list_channels_api_integrations_communication__provider__channels_get: {
         parameters: {
-            query: {
-                token: string;
+            query?: {
                 guild_id?: string | null;
                 team_id?: string | null;
             };
-            header?: never;
+            header: {
+                "X-Integration-Token": string;
+            };
             path: {
                 provider: string;
             };
@@ -119612,10 +119613,10 @@ export interface operations {
     };
     send_message_api_integrations_communication__provider__messages_post: {
         parameters: {
-            query: {
-                token: string;
+            query?: never;
+            header: {
+                "X-Integration-Token": string;
             };
-            header?: never;
             path: {
                 provider: string;
             };
@@ -119649,11 +119650,12 @@ export interface operations {
     };
     get_channel_history_api_integrations_communication__provider__channels__channel_id__history_get: {
         parameters: {
-            query: {
-                token: string;
+            query?: {
                 limit?: number;
             };
-            header?: never;
+            header: {
+                "X-Integration-Token": string;
+            };
             path: {
                 provider: string;
                 channel_id: string;
@@ -119769,14 +119771,15 @@ export interface operations {
     };
     list_repositories_api_integrations_version_control__provider__repositories_get: {
         parameters: {
-            query: {
-                api_key: string;
+            query?: {
                 workspace?: string | null;
                 base_url?: string | null;
                 search?: string | null;
                 visibility?: string | null;
             };
-            header?: never;
+            header: {
+                "X-Integration-Api-Key": string;
+            };
             path: {
                 provider: string;
             };
@@ -119804,13 +119807,14 @@ export interface operations {
     };
     list_branches_api_integrations_version_control__provider__repositories__repo_id__branches_get: {
         parameters: {
-            query: {
-                api_key: string;
+            query?: {
                 workspace?: string | null;
                 base_url?: string | null;
                 search?: string | null;
             };
-            header?: never;
+            header: {
+                "X-Integration-Api-Key": string;
+            };
             path: {
                 provider: string;
                 repo_id: string;
@@ -119839,14 +119843,15 @@ export interface operations {
     };
     list_pull_requests_api_integrations_version_control__provider__repositories__repo_id__pull_requests_get: {
         parameters: {
-            query: {
-                api_key: string;
+            query?: {
                 workspace?: string | null;
                 base_url?: string | null;
                 state?: string | null;
                 scope?: string | null;
             };
-            header?: never;
+            header: {
+                "X-Integration-Api-Key": string;
+            };
             path: {
                 provider: string;
                 repo_id: string;
@@ -119877,11 +119882,12 @@ export interface operations {
         parameters: {
             query: {
                 commit_hash: string;
-                api_key: string;
                 workspace?: string | null;
                 base_url?: string | null;
             };
-            header?: never;
+            header: {
+                "X-Integration-Api-Key": string;
+            };
             path: {
                 provider: string;
                 repo_id: string;
@@ -119960,11 +119966,11 @@ export interface operations {
     };
     list_hosts_api_integrations_monitoring__provider__hosts_get: {
         parameters: {
-            query: {
-                api_key: string;
-                app_key?: string | null;
+            query?: never;
+            header: {
+                "X-Integration-Api-Key": string;
+                "X-Integration-App-Key"?: string | null;
             };
-            header?: never;
             path: {
                 provider: string;
             };
@@ -119992,12 +119998,13 @@ export interface operations {
     };
     query_metrics_api_integrations_monitoring__provider__metrics_post: {
         parameters: {
-            query: {
-                api_key: string;
-                app_key?: string | null;
+            query?: {
                 account_id?: string | null;
             };
-            header?: never;
+            header: {
+                "X-Integration-Api-Key": string;
+                "X-Integration-App-Key"?: string | null;
+            };
             path: {
                 provider: string;
             };
@@ -120029,11 +120036,11 @@ export interface operations {
     };
     list_alerts_api_integrations_monitoring__provider__alerts_get: {
         parameters: {
-            query: {
-                api_key: string;
-                app_key?: string | null;
+            query?: never;
+            header: {
+                "X-Integration-Api-Key": string;
+                "X-Integration-App-Key"?: string | null;
             };
-            header?: never;
             path: {
                 provider: string;
             };
@@ -120061,11 +120068,11 @@ export interface operations {
     };
     get_events_api_integrations_monitoring__provider__events_post: {
         parameters: {
-            query: {
-                api_key: string;
-                app_key?: string | null;
+            query?: never;
+            header: {
+                "X-Integration-Api-Key": string;
+                "X-Integration-App-Key"?: string | null;
             };
-            header?: never;
             path: {
                 provider: string;
             };
@@ -120128,13 +120135,14 @@ export interface operations {
     };
     list_pull_requests_api_integrations_github__owner___repo__pull_requests_get: {
         parameters: {
-            query: {
-                token: string;
+            query?: {
                 state?: string | null;
                 base?: string | null;
                 head?: string | null;
             };
-            header?: never;
+            header: {
+                "X-Integration-Token": string;
+            };
             path: {
                 owner: string;
                 repo: string;
@@ -120163,10 +120171,10 @@ export interface operations {
     };
     get_pull_request_api_integrations_github__owner___repo__pull_requests__pull_number__get: {
         parameters: {
-            query: {
-                token: string;
+            query?: never;
+            header: {
+                "X-Integration-Token": string;
             };
-            header?: never;
             path: {
                 owner: string;
                 repo: string;
@@ -120196,10 +120204,10 @@ export interface operations {
     };
     get_pull_request_diff_api_integrations_github__owner___repo__pull_requests__pull_number__diff_get: {
         parameters: {
-            query: {
-                token: string;
+            query?: never;
+            header: {
+                "X-Integration-Token": string;
             };
-            header?: never;
             path: {
                 owner: string;
                 repo: string;
@@ -120229,10 +120237,10 @@ export interface operations {
     };
     list_pr_review_comments_api_integrations_github__owner___repo__pull_requests__pull_number__comments_get: {
         parameters: {
-            query: {
-                token: string;
+            query?: never;
+            header: {
+                "X-Integration-Token": string;
             };
-            header?: never;
             path: {
                 owner: string;
                 repo: string;
@@ -120324,13 +120332,14 @@ export interface operations {
     };
     list_issues_api_integrations_github__owner___repo__issues_get: {
         parameters: {
-            query: {
-                token: string;
+            query?: {
                 state?: string | null;
                 labels?: string | null;
                 assignee?: string | null;
             };
-            header?: never;
+            header: {
+                "X-Integration-Token": string;
+            };
             path: {
                 owner: string;
                 repo: string;
@@ -120359,10 +120368,10 @@ export interface operations {
     };
     get_issue_api_integrations_github__owner___repo__issues__issue_number__get: {
         parameters: {
-            query: {
-                token: string;
+            query?: never;
+            header: {
+                "X-Integration-Token": string;
             };
-            header?: never;
             path: {
                 owner: string;
                 repo: string;
@@ -120392,10 +120401,10 @@ export interface operations {
     };
     get_repository_api_integrations_github__owner___repo__get: {
         parameters: {
-            query: {
-                token: string;
+            query?: never;
+            header: {
+                "X-Integration-Token": string;
             };
-            header?: never;
             path: {
                 owner: string;
                 repo: string;
@@ -120424,12 +120433,13 @@ export interface operations {
     };
     list_commits_api_integrations_github__owner___repo__commits_get: {
         parameters: {
-            query: {
-                token: string;
+            query?: {
                 sha?: string | null;
                 per_page?: number;
             };
-            header?: never;
+            header: {
+                "X-Integration-Token": string;
+            };
             path: {
                 owner: string;
                 repo: string;
@@ -120458,10 +120468,10 @@ export interface operations {
     };
     get_commit_api_integrations_github__owner___repo__commits__ref__get: {
         parameters: {
-            query: {
-                token: string;
+            query?: never;
+            header: {
+                "X-Integration-Token": string;
             };
-            header?: never;
             path: {
                 owner: string;
                 repo: string;
@@ -120491,11 +120501,12 @@ export interface operations {
     };
     get_repository_tree_api_integrations_github__owner___repo__tree__tree_sha__get: {
         parameters: {
-            query: {
-                token: string;
+            query?: {
                 recursive?: boolean;
             };
-            header?: never;
+            header: {
+                "X-Integration-Token": string;
+            };
             path: {
                 owner: string;
                 repo: string;
@@ -120525,11 +120536,12 @@ export interface operations {
     };
     get_file_contents_api_integrations_github__owner___repo__contents__path__get: {
         parameters: {
-            query: {
-                token: string;
+            query?: {
                 ref?: string | null;
             };
-            header?: never;
+            header: {
+                "X-Integration-Token": string;
+            };
             path: {
                 owner: string;
                 repo: string;
