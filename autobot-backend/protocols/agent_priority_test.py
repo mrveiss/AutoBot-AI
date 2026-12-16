@@ -10,7 +10,7 @@ import fakeredis
 import pytest
 
 from autobot_shared.eventually import eventually
-from protocols import agent_channels
+from protocols import agent_channels, agent_communication
 from protocols.agent_channels import (
     DirectCommunicationChannel,
     PriorityBacklog,
@@ -21,9 +21,11 @@ from protocols.agent_channels import (
 from protocols.agent_communication import (
     AgentCommunicationProtocol,
     AgentIdentity,
+    CommunicationChannel,
     MessageHeader,
     MessagePayload,
     MessagePriority,
+    MessageType,
     StandardMessage,
 )
 
@@ -159,3 +161,49 @@ def test_a_full_backlog_drops_an_arrival_that_does_not_outrank_its_lowest(queued
     assert backlog.displace(arriving) is arriving
     assert len(backlog) == 2
     assert "late" not in [backlog.popleft()[0].payload.content for _ in range(2)]
+
+
+class _Capture(CommunicationChannel):
+    def __init__(self) -> None:
+        super().__init__("capture")
+        self.sent: list[StandardMessage] = []
+
+    async def send(self, message: StandardMessage) -> bool:
+        self.sent.append(message)
+        return True
+
+    async def receive(self, timeout=None):
+        return None
+
+    async def close(self):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_a_displaced_request_is_dropped_and_its_requester_gets_the_error_reply(monkeypatch):
+    """#23261: at the cap a CRITICAL arrival evicts a queued LOW one, which goes through `_drop`."""
+    monkeypatch.setattr(agent_communication, "MAX_INFLIGHT_HANDLERS", 1)
+    monkeypatch.setattr(agent_communication, "INBOX_MAX_LENGTH", 1)
+    protocol = AgentCommunicationProtocol(AgentIdentity(agent_id="agent_r", agent_type="t"))
+    channel = _Capture()
+    protocol.add_channel("capture", channel)
+    protocol._handling.add(object())  # the one handler slot is taken
+
+    def _request(tag: str, priority: MessagePriority) -> StandardMessage:
+        message = _msg(tag, priority, recipient="agent_r")
+        message.header.message_type = MessageType.REQUEST
+        message.header.correlation_id, message.header.reply_to = f"corr-{tag}", "agent_req"
+        return message
+
+    await protocol._dispatch(_request("low", LOW), "capture")
+    await protocol._dispatch(_request("crit", MessagePriority.CRITICAL), "capture")
+
+    assert [entry[0].payload.content for entry in [protocol._backlog.popleft()]] == ["crit"]
+    assert len(channel.sent) == 1
+    reply = channel.sent[0]
+    assert (reply.header.message_type, reply.header.correlation_id, reply.header.recipient) == (
+        MessageType.ERROR,
+        "corr-low",
+        "agent_req",
+    )
+    assert reply.payload.content["error_type"] == "Overloaded"

@@ -59,14 +59,17 @@ from it, not those still waiting in Redis.
 from __future__ import annotations
 
 import asyncio
+import functools
 import heapq
 import itertools
+import logging
 import uuid
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Dict, Set
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.redis_client import get_redis_client
 from constants.threshold_constants import TimingConstants
 
@@ -117,21 +120,39 @@ def inbox_key(agent_id: str) -> str:
     return f"{INBOX_KEY_PREFIX}{agent_id}"
 
 
+@functools.cache
+def _priority_types() -> tuple[type, Any]:
+    """``(MessagePriority, _parse_priority)``, resolved once.
+
+    They live in ``agent_communication``, which imports this module, so they cannot be
+    imported at the top; the first push resolves them and every later one reuses them.
+    """
+    from protocols.agent_communication import MessagePriority, _parse_priority
+
+    return MessagePriority, _parse_priority
+
+
 def _priority_rank(message: StandardMessage) -> int:
     """Sort key of *message*: smaller is taken first, so a higher priority is more negative.
 
     A priority that is not a ``MessagePriority`` (None, a raw int or str off the wire) goes
     through the protocol's ``_parse_priority``; None or a value it cannot read is NORMAL.
     """
-    from protocols.agent_communication import MessagePriority, _parse_priority
-
+    priority_type, parse = _priority_types()
     priority = message.header.priority
-    if not isinstance(priority, MessagePriority):
+    if not isinstance(priority, priority_type):
         try:
-            priority = _parse_priority(priority)
+            priority = parse(priority)
         except (ValueError, KeyError):
-            logger.warning("Unknown priority %r on %s; treating it as NORMAL", priority, message.header.message_id)
-            priority = MessagePriority.NORMAL
+            log_once(
+                logger,
+                logging.WARNING,
+                f"unknown-priority:{priority!r:.40}",
+                "Unknown priority %r (first seen on %s); treating it as NORMAL",
+                priority,
+                message.header.message_id,
+            )
+            priority = priority_type.NORMAL
     return -priority.value
 
 
@@ -182,6 +203,9 @@ class PriorityBacklog(_PriorityHeap):
 
         An arrival that outranks the lowest-ranked queued entry evicts it (the newest among
         equals) and is queued; otherwise the arrival itself is the one dropped.
+
+        The scan and re-heapify are O(n), at most once per arrival and only while the backlog
+        is at its cap, so the cost is bounded by ``INBOX_MAX_LENGTH`` (the protocol's cap).
         """
         worst = max(range(len(self._heap)), key=lambda i: self._heap[i][:2])
         if _priority_rank(entry[0]) >= self._heap[worst][0]:
