@@ -28,17 +28,18 @@ from pathlib import Path
 from typing import Optional
 
 # Two roots, kept apart on purpose (#15643). `backend_root` is the IMPORT root for the backend's
-# `constants.*` and `utils.*`; `project_root` is the repository root, which is both the import root
+# `constants.*` and `utils.*`; `_REPO_ROOT` is the repository root, which is both the import root
 # for `autobot_shared` (#18288: the script used to need it on the caller's PYTHONPATH) and the DATA
 # root for `logs/` and `reports/`. `Path(__file__).parent.parent.parent` once landed on
 # autobot-infrastructure/shared/ and the script could not start at all (#15643, #14129).
-project_root = Path(__file__).resolve().parents[4]
-backend_root = Path(__file__).resolve().parents[4] / "autobot-backend"
+# `_REPO_ROOT` is the bare-script bootstrap only (sys.path); `project_root()` is the root for data paths.
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+backend_root = _REPO_ROOT / "autobot-backend"
 monitoring_dir = Path(__file__).resolve().parent
 # Own dir first so it ends up LAST of the three: nothing beside the launcher may shadow the backend.
 sys.path.insert(0, str(monitoring_dir))  # the sibling monitoring_backends module
 sys.path.insert(0, str(backend_root))
-sys.path.insert(0, str(project_root))
+sys.path.insert(0, str(_REPO_ROOT))
 
 from autobot_shared.async_compat import fire_and_forget  # noqa: E402
 from constants.threshold_constants import CategoryDefaults, TimingConstants
