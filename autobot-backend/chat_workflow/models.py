@@ -17,6 +17,13 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from chat_workflow.delta_stream import (
+    CONTENT_MODE_DELTA,
+    CONTENT_MODE_FINAL,
+    DeltaStream,
+    IncrementalCleaner,
+    active_delta_stream,
+)
 from chat_workflow.thought_markers import unwrap_invented_tags
 
 if TYPE_CHECKING:
@@ -126,6 +133,10 @@ class StreamingMessage:
     version: int = 0
     operation: StreamingOperation = StreamingOperation.CREATE
     _chunks: List[str] = field(default_factory=list, init=False, repr=False)
+    # #23257: delta stream state (unused unless the request opted in): raw chunks not yet framed, the cleaner, seq
+    _delta_pending: List[str] = field(default_factory=list, init=False, repr=False)
+    _cleaner: Optional[IncrementalCleaner] = field(default=None, init=False, repr=False)
+    _seq: int = field(default=0, init=False, repr=False)
 
     def __getattribute__(self, name: str) -> Any:
         """Issue #1313: Auto-flush chunk buffer when content is read."""
@@ -150,6 +161,8 @@ class StreamingMessage:
             self for method chaining
         """
         self._chunks.append(chunk)
+        if active_delta_stream() is not None:
+            self._delta_pending.append(chunk)  # #23257
         self.version += 1
         self.operation = StreamingOperation.STREAM
         return self
@@ -235,12 +248,17 @@ class StreamingMessage:
         Returns:
             WorkflowMessage with streaming metadata for frontend handling
         """
-        # Import here to avoid circular dependency
-        from async_chat_workflow import WorkflowMessage
-
+        stream = active_delta_stream()
+        if stream is not None and not filter_prompts and self.operation == StreamingOperation.STREAM:
+            return self._delta_frame(stream)  # #23257: the opted-in client gets the new text only
         content = unwrap_invented_tags(self.content)  # #22249: the same cleaner the stored reply gets
         if filter_prompts:
             content = self._filter_internal_prompts(content)
+        return self._frame(content)
+
+    def _frame(self, content: str, extra: Optional[Dict[str, Any]] = None) -> "WorkflowMessage":
+        """The WorkflowMessage for *content* with the streaming metadata (*extra* only in delta mode)."""
+        from async_chat_workflow import WorkflowMessage
 
         return WorkflowMessage(
             type=self.type,
@@ -252,8 +270,23 @@ class StreamingMessage:
                 "version": self.version,
                 "operation": self.operation.value,
                 "streaming": True,
+                **(extra or {}),
             },
         )
+
+    def _delta_frame(self, stream: DeltaStream) -> "WorkflowMessage":
+        """#23257: the text this chunk settled, with the message's next ``seq``; the final frame carries the rest."""
+        self._cleaner = self._cleaner or IncrementalCleaner()
+        delta = self._cleaner.feed("".join(self._delta_pending))
+        self._delta_pending.clear()
+        self._seq += 1
+        stream.track(self)
+        return self._frame(delta, {"content_mode": CONTENT_MODE_DELTA, "seq": self._seq})
+
+    def final_workflow_message(self) -> "WorkflowMessage":
+        """#23257: the full cleaned content (the cumulative stream's last chunk), closing a delta stream."""
+        self._seq += 1
+        return self._frame(unwrap_invented_tags(self.content), {"content_mode": CONTENT_MODE_FINAL, "seq": self._seq})
 
     def _filter_internal_prompts(self, text: str) -> str:
         """Filter out internal continuation prompts that LLM echoes back (Issue #716).

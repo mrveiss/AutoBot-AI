@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
+from chat_workflow.delta_stream import STREAM_FORMAT_DELTA, STREAM_FORMATS, delta_stream_scope
 
 logger = get_logger(__name__)
 
@@ -110,6 +111,36 @@ async def attach_scope(current_user: dict | None, chat_id: str, request, context
     return scope
 
 
+#: The one SSE header set for every chat stream (#23259): ``X-Accel-Buffering`` keeps a reverse proxy from buffering.
+SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
+
+
+def parse_stream_format(request_data: dict) -> str | None:
+    """The request's ``stream_format`` (#23257): ``"delta"`` opts in; None or ``"cumulative"`` is today's stream."""
+    value = request_data.get("stream_format")
+    if value is not None and value not in STREAM_FORMATS:
+        raise HTTPException(status_code=422, detail=f"stream_format must be one of {sorted(STREAM_FORMATS)}")
+    return value
+
+
+async def _workflow_frames(manager, chat_id: str, message: str, context: dict, auth: tuple, delta: bool):
+    """The workflow's messages as dicts; in delta mode (#23257) each ended reply is followed by its final frame."""
+    role, scope = auth
+    stream = manager.process_message_stream(
+        session_id=chat_id, message=message, context=context, auth_role=role, auth_scope=scope
+    )
+    if not delta:
+        async for msg in stream:
+            yield msg.to_dict() if hasattr(msg, "to_dict") else msg
+        return
+    with delta_stream_scope() as frames:
+        async for msg in stream:
+            for out in frames.process(msg.to_dict() if hasattr(msg, "to_dict") else msg):
+                yield out
+        for out in frames.finish():
+            yield out
+
+
 async def _stream_chat_workflow_messages(
     chat_workflow_manager,
     chat_id: str,
@@ -118,8 +149,12 @@ async def _stream_chat_workflow_messages(
     request_id: str,
     auth_role: str | None = None,
     auth_scope: dict | None = None,
+    stream_format: str | None = None,
 ):
-    """Stream chat workflow messages as SSE events (Issue #398: extracted)."""
+    """Stream chat workflow messages as SSE events (Issue #398: extracted).
+
+    ``stream_format="delta"`` (#23257) sends each reply's new text only, then one final frame with the whole text.
+    """
     try:
         logger.debug("[%s] Starting stream for chat_id=%s", request_id, chat_id)
         evt = {"type": "start", "session_id": chat_id, "request_id": request_id}
@@ -127,11 +162,10 @@ async def _stream_chat_workflow_messages(
 
         logger.debug("[%s] Processing message: %s...", request_id, message[:50])
         message_count = 0
-        async for msg in chat_workflow_manager.process_message_stream(
-            session_id=chat_id, message=message, context=context, auth_role=auth_role, auth_scope=auth_scope
-        ):
+        delta = stream_format == STREAM_FORMAT_DELTA
+        frames = _workflow_frames(chat_workflow_manager, chat_id, message, context, (auth_role, auth_scope), delta)
+        async for msg_data in frames:
             message_count += 1
-            msg_data = msg.to_dict() if hasattr(msg, "to_dict") else msg
             yield f"data: {json.dumps(msg_data)}\n\n"
 
         logger.info("[%s] Stream complete: %d messages", request_id, message_count)
