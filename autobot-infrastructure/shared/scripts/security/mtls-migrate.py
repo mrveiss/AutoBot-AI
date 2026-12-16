@@ -37,14 +37,15 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-# A backend tool (#18288, #18289): it puts the backend and the repository root (for `autobot_shared`)
-# on its own path, so it runs from any directory with no PYTHONPATH.
+# A backend tool (#18288, #18289): puts the backend and the repository root on its own path, so it needs no PYTHONPATH.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
 
-PROJECT_ROOT = _REPO_ROOT  # the repository root, where `certs/` and `.env` live (it was `shared/`)
+from autobot_shared.paths import project_root  # noqa: E402
+
+PROJECT_ROOT = project_root()  # the repository root, where `certs/` and `.env` live (it was `shared/`)
 
 from pki.config import REDIS_STACK_CONFIG_PATH, VM_DEFINITIONS, TLSConfig
 from pki.configurator import ServiceConfigurator

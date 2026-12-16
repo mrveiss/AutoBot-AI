@@ -7,8 +7,9 @@
 
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
+from api.integration_credential_headers import HEADER_API_KEY
 from api.schemas_code import (
     VCSBranchesResponse,
     VCSCommitInfoResponse,
@@ -163,7 +164,7 @@ async def get_providers() -> List[VCSProviderInfo]:
 )
 async def list_repositories(
     provider: str,
-    api_key: str = Query(..., description="API key or access token"),
+    api_key: str = Header(..., alias=HEADER_API_KEY, description="API key or access token"),
     workspace: str | None = Query(None, description="Workspace (Bitbucket)"),
     base_url: str | None = Query(None, description="Custom API base URL"),
     search: str | None = Query(None, description="Search filter"),
@@ -210,7 +211,7 @@ async def list_repositories(
 async def list_branches(
     provider: str,
     repo_id: str,
-    api_key: str = Query(..., description="API key or access token"),
+    api_key: str = Header(..., alias=HEADER_API_KEY, description="API key or access token"),
     workspace: str | None = Query(None, description="Workspace (Bitbucket)"),
     base_url: str | None = Query(None, description="Custom API base URL"),
     search: str | None = Query(None, description="Search filter"),
@@ -282,7 +283,7 @@ def _build_pr_params(
 async def list_pull_requests(
     provider: str,
     repo_id: str,
-    api_key: str = Query(..., description="API key or access token"),
+    api_key: str = Header(..., alias=HEADER_API_KEY, description="API key or access token"),
     workspace: str | None = Query(None, description="Workspace (Bitbucket)"),
     base_url: str | None = Query(None, description="Custom API base URL"),
     state: str | None = Query(None, description="State filter"),
@@ -311,7 +312,7 @@ async def get_commit_info(
     provider: str,
     repo_id: str,
     commit_hash: str = Query(..., description="Commit hash or SHA"),
-    api_key: str = Query(..., description="API key or access token"),
+    api_key: str = Header(..., alias=HEADER_API_KEY, description="API key or access token"),
     workspace: str | None = Query(None, description="Workspace (Bitbucket)"),
     base_url: str | None = Query(None, description="Custom API base URL"),
 ) -> Dict[str, Any]:

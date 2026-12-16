@@ -40,9 +40,16 @@ import numpy as np
 import yaml
 from chromadb.config import Settings as ChromaSettings
 
-# Add project root to path
-PROJECT_ROOT = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
+# Runs from any directory with no PYTHONPATH: the repository root provides `autobot_shared`, and
+# autobot-backend the backend modules this script imports (the old `shared/` insert provided neither).
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
+    if str(_root) not in sys.path:
+        sys.path.insert(0, str(_root))
+
+from autobot_shared.paths import project_root  # noqa: E402
+
+_SHARED_DIR = project_root() / "autobot-infrastructure" / "shared"  # config/ and data/ are read from here, as before
 
 from knowledge_factory import get_knowledge_base_async
 
@@ -65,7 +72,7 @@ class RedisToChromaDBMigration:
         self.dry_run = dry_run
 
         # Load ChromaDB config from central location
-        config_path = PROJECT_ROOT / "config" / "config.yaml"
+        config_path = _SHARED_DIR / "config" / "config.yaml"
         with open(config_path, "r", encoding="utf-8") as f:
             config = yaml.safe_load(f)
 
@@ -79,7 +86,7 @@ class RedisToChromaDBMigration:
         # ChromaDB target
         self.chroma_client = None
         self.chroma_collection = None
-        self.chroma_db_path = PROJECT_ROOT / chromadb_path
+        self.chroma_db_path = _SHARED_DIR / chromadb_path
 
         # Migration state
         self.migration_log = []
@@ -514,7 +521,7 @@ class RedisToChromaDBMigration:
 
     def _save_migration_log(self):
         """Save migration statistics to file"""
-        log_file = PROJECT_ROOT / "data" / "migration_log.json"
+        log_file = _SHARED_DIR / "data" / "migration_log.json"
 
         log_data = {
             "migration_date": datetime.now().isoformat(),
