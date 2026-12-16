@@ -160,11 +160,12 @@ def test_in_a_foreign_pid_namespace_a_gone_leaders_group_fails_closed_but_a_live
 
 def test_a_close_with_no_verifiable_group_kills_it_while_the_leader_is_alive(monkeypatch, sent):
     """With ``/proc`` unreadable nothing can be verified once the leader is gone, so the close signals first."""
-    shell, _ = _shell(monkeypatch, LEADER, own_group=999)
+    shell, popen = _shell(monkeypatch, LEADER, own_group=999)
 
     shell.cleanup()
 
     assert sent == [("killpg", 4242, signal.SIGKILL)]
+    popen.return_value.terminate.assert_called_once()
 
 
 def test_an_error_while_stopping_the_leader_does_not_skip_the_sweep(monkeypatch, sent):

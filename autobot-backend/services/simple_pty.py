@@ -507,7 +507,8 @@ class SimplePTY:
 
         # Terminate process
         if self.process:
-            if group and group.since is None and self.process.poll() is None:  # unverifiable once it is gone: now
+            # no /proc verification: SIGKILL the group now, skipping the grace wait
+            if group and group.since is None and self.process.poll() is None:
                 group.sweep(leader_alive=True)
             try:
                 self.process.terminate()

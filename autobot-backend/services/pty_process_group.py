@@ -9,7 +9,8 @@ number and the leader's start time are recorded when the shell starts: the group
 runs, so it can still be signalled after the leader exited. A pid number can be handed out again once no process of the
 group is left, so a signal goes only to processes that are verifiably the shell's: in the group (or, for a fence, the
 session) and started no earlier than the shell, and the process numbered like the leader only if it IS the leader.
-A pid counter wrapping around after the shell's group is gone is a residual risk that is accepted.
+A pid counter wrapping around after the shell's group is gone is a residual risk that is accepted (a reused-number
+leader that has exited leaves its children verifiable).
 """
 
 import os
@@ -74,7 +75,7 @@ class ShellGroup:
 
     def __init__(self, pgid: object, since: Optional[int], session_id: str) -> None:
         self.pgid, self.since, self.session_id = pgid, since, session_id
-        self.swept = False  # a whole-session SIGKILL already went out: closing scans once
+        self.fence_swept = False  # a whole-session SIGKILL already went out: closing scans once
 
     @classmethod
     def of_leader(cls, pid: object, session_id: str) -> "ShellGroup":
@@ -123,14 +124,14 @@ class ShellGroup:
         none leaves nothing for the close that follows to sweep; one that found some leaves it a second pass, for what
         forked between the scan and the kill.
         """
-        if self.swept:
+        if self.fence_swept:
             return False
         if self.pgid in (os.getpgrp(), os.getsid(0), os.getpid()):
             logger.error("Refusing to signal PTY %s: its group is the backend's own", self.session_id)
             return False
         members = self.members(whole_session) if whole_session or not leader_alive else []
         if not (members or leader_alive):
-            self.swept = whole_session and sig == signal.SIGKILL
+            self.fence_swept = whole_session and sig == signal.SIGKILL
             return False
         sent = _killpg(self.pgid, sig, self.session_id)
         for pid, pgrp in members:
