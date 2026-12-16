@@ -35,6 +35,9 @@ class _Store(RemoteApprovalStore):
             return self._delivery
         return None
 
+    async def consume(self, approval_id):
+        return True
+
 
 _DELIVERY = DeliveredApproval(approval_id="a1b2c3", platform="slack", channel_id="C42", allowed_senders=("U-operator",))
 
@@ -89,6 +92,116 @@ class TestDecision:
     def test_a_word_inside_another_word_does_not_count(self):
         """'okay' is a decision; 'okaying' should not be matched by substring."""
         assert parse_decision("I am not okaying anything without review") is None
+
+
+class TestNegatedApproval17494:
+    """A negated approval must never read as approval (AC1, AC4)."""
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "do not approve",
+            "Do NOT approve this",
+            "don't approve",
+            "dont approve",
+            "don\u2019t allow that",
+            "never approve this",
+            "not approved",
+            "not ok",
+            "not okay",
+            "can't approve",
+            "won't allow it",
+            "cannot approve",
+            "never",
+            "👍 not really",
+        ],
+    )
+    def test_negated_approval_is_never_true(self, text):
+        assert parse_decision(text) is not True
+
+    @pytest.mark.parametrize(
+        "text", ["do not approve", "don't approve", "never approve this", "not approved", "not ok", "don't allow that"]
+    )
+    def test_a_single_negated_approval_denies(self, text):
+        assert parse_decision(text) is False
+
+    @pytest.mark.parametrize("text", ["no, don't approve", "no, don't", "no, do not approve this"])
+    def test_a_refusal_containing_the_approve_word_never_approves(self, text):
+        assert parse_decision(text) is not True
+
+    @pytest.mark.parametrize("text", ["not not approve", "don't deny", "don't stop", "never reject"])
+    def test_double_negatives_decide_nothing(self, text):
+        assert parse_decision(text) is None
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "ok but check the path first",
+            "yes?",
+            "approve unless it fails",
+            "maybe approve",
+            "ok so what does this do",
+            "sí aprobar",
+            "ok 👎",
+            "👍 don't",
+            "not now",
+        ],
+    )
+    def test_ambiguous_replies_decide_nothing(self, text):
+        assert parse_decision(text) is None
+
+    @pytest.mark.parametrize("text", ["👍 do not approve", "✅ never", "👍 no"])
+    def test_an_approve_emoji_with_negating_text_never_approves(self, text):
+        assert parse_decision(text) is not True
+
+    @pytest.mark.parametrize("text", ["yes please", "OK, go ahead", "Approved!", "✅", "allow it"])
+    def test_plain_affirmatives_still_approve(self, text):
+        assert parse_decision(text) is True
+
+
+class TestTokenIsNotPartOfTheReply:
+    """The delivered message ends in ``[ab:<id>]``; it must not decide the reading."""
+
+    def test_a_yes_carrying_the_token_approves(self):
+        assert parse_decision(embed_token("yes", "a1b2c3")) is True
+
+    def test_a_negated_approval_carrying_the_token_never_approves(self):
+        assert parse_decision(embed_token("do not approve", "a1b2c3")) is not True
+
+    def test_a_denial_carrying_the_token_denies(self):
+        assert parse_decision(embed_token("no", "a1b2c3")) is False
+
+
+class TestUnreadableSymbolsFailClosed:
+    @pytest.mark.parametrize("text", ["⛔ ✅", "🚫 yes", "yes ✖", "yes ✖️", "✅ 🚫", "yes 🤷", "ok ⚠"])
+    def test_an_approve_with_a_deny_or_unknown_symbol_decides_nothing(self, text):
+        assert parse_decision(text) is None
+
+    @pytest.mark.parametrize("text", ["⛔", "🚫", "✖", "✖️", "👎🏽", "👎🏿", "👎️"])
+    def test_deny_symbols_with_and_without_variation_selectors_deny(self, text):
+        assert parse_decision(text) is False
+
+    @pytest.mark.parametrize("text", ["✔", "✔️", "👍🏽", "✅🏻"])
+    def test_approve_symbols_with_modifiers_approve(self, text):
+        assert parse_decision(text) is True
+
+
+class TestNormalisation:
+    def test_a_cyrillic_homoglyph_never_approves(self):
+        assert parse_decision("n\u043ft approve") is not True  # Cyrillic letter inside "not"
+        assert parse_decision("n\u043et approve") is not True  # Cyrillic o inside "not"
+
+    def test_a_zero_width_character_cannot_hide_a_negation(self):
+        assert parse_decision("no\u200bt approve") is False
+        assert parse_decision("do n\u2060ot approve") is False
+
+    def test_fullwidth_text_is_folded(self):
+        assert parse_decision("ＮＯＴ ＡＰＰＲＯＶＥ") is False
+        assert parse_decision("ＹＥＳ") is True
+
+    @pytest.mark.parametrize("text", ["ok2", "yes1", "2ok", "ok 2"])
+    def test_a_token_mixing_letters_and_digits_is_unknown(self, text):
+        assert parse_decision(text) is None
 
 
 class TestResolveFromReply:
