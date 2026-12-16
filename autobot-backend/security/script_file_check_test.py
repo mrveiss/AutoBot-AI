@@ -254,3 +254,59 @@ def test_a_configured_forbidden_command_stays_forbidden_not_high_or_safe(cmd):
     risk, reasons = executor.assess_command_risk(cmd)
     assert risk == CommandRisk.FORBIDDEN
     assert reasons == [f"Forbidden command: {cmd.split()[0]}"]
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "echo 'docker run --privileged alpine' | bash -s",  # control
+        "echo 'docker run --privileged alpine' | bash -s 0<&0",  # ``<&N`` duplicates an fd: the pipe may still be read
+        "echo 'docker run --privileged alpine' | bash <&3",
+        "echo 'docker run --privileged alpine' | bash <&-",
+        "echo 'docker run --privileged alpine' | bash 0<& 3",
+    ],
+)
+def test_a_shell_fed_by_a_pipe_stays_forbidden_when_stdin_is_only_duplicated_or_closed(cmd):
+    risk, _ = _rated(cmd)
+    assert risk == CommandRisk.FORBIDDEN
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "echo 'docker run --privileged alpine' | bash -s < script.sh",  # a file replaces stdin
+        "echo 'docker run --privileged alpine' | bash -s 0< script.sh",
+        "echo 'docker run --privileged alpine' | bash <<< 'echo hi'",  # so does a herestring
+    ],
+)
+def test_a_shell_whose_stdin_is_replaced_by_a_file_or_text_is_not_flagged_as_piped(cmd):
+    assert not any("feeds a shell" in r for r in (_rated(cmd) or (None, []))[1])
+
+
+@pytest.mark.parametrize("cmd", ["python <&3", "python 0<&0"])
+def test_a_duplicated_stdin_fd_is_still_rated_high_for_an_interpreter(cmd):
+    risk, reasons = _rated(cmd)
+    assert risk == CommandRisk.HIGH
+    assert reasons == [f"python {_REASON}"]
+
+
+@pytest.mark.parametrize(
+    "cmd, interpreter",
+    [
+        ('python ">"out.txt', "python"),  # the operator itself is quoted: a file name
+        ("python '>job.py'", "python"),
+        ("python \\>\\>job.py", "python"),
+    ],
+)
+def test_a_quoted_operator_is_a_file_name_and_stays_high(cmd, interpreter):
+    risk, reasons = _rated(cmd)
+    assert risk == CommandRisk.HIGH
+    assert reasons == [f"{interpreter} {_REASON}"]
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ['python --version >"out.txt"', "python --version >'out.txt'", 'python --version 2>"err.txt"'],
+)
+def test_a_bare_operator_with_a_quoted_target_is_an_output_redirect(cmd):
+    assert _rated(cmd) is None

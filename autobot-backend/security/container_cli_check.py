@@ -231,7 +231,7 @@ def _shell_reads_stdin(head: List[str]) -> bool:
             return False
         op, fd, used = redirection(tok, head[i + 1] if i + 1 < len(head) else None)
         if used:  # ``> out``, ``2>&1`` and ``3< f`` leave stdin alone; ``< file`` and heredocs replace it
-            if op.startswith("<") and fd in ("", "0"):
+            if op in ("<", "<<", "<<<") and fd in ("", "0"):  # not ``<&N``: the pipe may still be read
                 return False
             i += used
             continue

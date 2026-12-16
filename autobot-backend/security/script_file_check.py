@@ -111,14 +111,16 @@ def _read_option(tok: str, fam: _Family) -> tuple[bool, bool]:
 def redirection(tok: str, nxt: str | None) -> tuple[str, str, int]:
     """``(operator, fd prefix, tokens consumed)`` of a redirection token; ``("", "", 0)`` if it is not one.
 
-    Only ``< file`` feeds a program from a file; ``<<``/``<<<`` carry the text itself, ``>`` writes. ``>| f`` and
-    ``>& f`` take the next word as their target; ``2>&1`` and ``>&file`` carry it. ``fd`` is ``""`` or ``0`` for stdin.
+    Only ``< file`` feeds a program from a file; ``<<``/``<<<`` carry the text itself, ``>`` writes. ``<&N`` and
+    ``<&-`` duplicate or close an fd (operator ``<&``). ``>| f`` and ``>& f`` take the next word as their target;
+    ``2>&1`` and ``>&file`` carry it. ``fd`` is ``""`` or ``0`` for stdin.
     """
     match = _REDIRECT_RE.match(tok)
     if not match:
         return "", "", 0
-    own_target = match["target"] not in _OPERATOR_ONLY_TARGETS
-    return match["op"], match["fd"], 1 if own_target or nxt is None else 2
+    target, op = match["target"], match["op"]
+    own_target = target not in _OPERATOR_ONLY_TARGETS
+    return ("<&" if op == "<" and target.startswith("&") else op), match["fd"], 1 if own_target or nxt is None else 2
 
 
 def _sets_stdin(tok: str, fam: _Family) -> bool:
@@ -151,7 +153,7 @@ def _runs_operand_file(words: List[str], fam: _Family, literal: FrozenSet[str] =
     while i < len(words):
         tok = words[i]
         op, consumed = _word_redirection(words, i, literal)
-        if op == "<":
+        if op in ("<", "<&"):  # a file, or a duplicated fd: neither is shown to be harmless, so stay HIGH
             return True
         if consumed:
             i += consumed
@@ -186,41 +188,48 @@ def _interpreter_base(word: str) -> str:
     return os.path.basename(match.group()) if match else base
 
 
-def _raw_words(command: str) -> Iterator[tuple[str, bool]]:
-    """``(value, had a quote or backslash)`` per shell word of the raw line, split as ``shlex`` splits it."""
-    cur: List[str] = []
-    quote, quoted, i = "", False, 0
-    while i < len(command):
-        ch = command[i]
+def _raw_words(command: str) -> Iterator[tuple[str, List[bool]]]:
+    """``(value, per-character "was quoted or escaped")`` per shell word of the raw line, split as ``shlex`` does."""
+    cur: List[tuple[str, bool]] = []
+    quote, started, i = "", False, 0
+    while i <= len(command):
+        ch = command[i] if i < len(command) else " "  # the sentinel space ends the last word
+        if quote and i == len(command):
+            break  # an unterminated quote ends the line
         if quote:
             if ch == quote:
                 quote = ""
             else:
                 i += quote == '"' and ch == "\\" and command[i + 1 : i + 2] in _DQ_ESCAPES
-                cur.append(command[i])
+                cur.append((command[i], True))
         elif ch in "'\"":
-            quote, quoted = ch, True
+            quote, started = ch, True
         elif ch == "\\" and i + 1 < len(command):
-            quoted, i = True, i + 1
-            cur.append(command[i])
+            started, i = True, i + 1
+            cur.append((command[i], True))
         elif ch.isspace():
-            if cur or quoted:
-                yield "".join(cur), quoted
-            cur, quoted = [], False
+            if cur or started:
+                yield "".join(c for c, _ in cur), [q for _, q in cur]
+            cur, started = [], False
         else:
-            cur.append(ch)
+            cur.append((ch, False))
         i += 1
-    if cur or quoted:
-        yield "".join(cur), quoted
+    if cur:  # a line that ends inside an open quote
+        yield "".join(c for c, _ in cur), [q for _, q in cur]
 
 
 def _quoted_redirect_words(command: str) -> FrozenSet[str]:
-    """Redirect-looking words the line quoted or escaped in any part (``'>job.py'``, ``">"job.py``, ``\\>job.py``).
+    """Redirect-looking words whose operator characters the line quoted or escaped (``'>job.py'``, ``">"job.py``).
 
-    Quoting is read from the raw words, not searched as a substring, so a partly quoted word still counts. A word
-    that is quoted anywhere on the line is an operand everywhere (the stricter reading).
+    Only the fd prefix and operator count: in ``>"out.txt"`` the ``>`` is bare, so it is a redirection, while in
+    ``">"out.txt`` it is a file name. Quoting is read from the raw words, not searched as a substring.
     """
-    return frozenset(w for w, quoted in _raw_words(command) if quoted and _REDIRECT_RE.match(w))
+    found = set()
+    for word, flags in _raw_words(command):
+        match = _REDIRECT_RE.match(word)
+        if match and any(flags[: match.end("op")]):
+            found.add(word)
+    return frozenset(found)
 
 
 def script_file_findings(tokens: List[str], unquoted_separators: bool = True, command: str = "") -> List[str]:
