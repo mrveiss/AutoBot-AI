@@ -239,8 +239,35 @@ async def test_a_nested_hold_rolling_back_keeps_the_outer_holds_renewed_scope(re
 async def test_a_nested_hold_exiting_keeps_the_outer_holds_scope(redis):
     async with hold_scopes(["path:b"], agent_id="agent-1", task_id="t1", intent="outer"):
         async with hold_scopes(["path:a", "path:b"], agent_id="agent-1", task_id="t1", intent="inner") as inner:
-            assert inner.fresh == ("path:a",)
+            assert inner.granted
         assert {c.scope for c in await list_claims()} == {"path:b"}
+    assert await list_claims() == []
+
+
+@pytest.mark.asyncio
+async def test_a_sibling_hold_exiting_first_keeps_the_scope_the_other_still_uses(redis):
+    """#23272: two concurrent holds of one holder share a claim; the first to exit must not free it."""
+    first_in, second_in, first_out = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    seen: list[set[str]] = []
+
+    async def first():
+        async with hold_scopes(["path:s"], agent_id="agent-1", task_id="t1", intent="first"):
+            first_in.set()
+            await second_in.wait()
+        first_out.set()
+
+    async def second():
+        await first_in.wait()
+        async with hold_scopes(["path:s"], agent_id="agent-1", task_id="t1", intent="second"):
+            second_in.set()
+            await first_out.wait()
+            seen.append({c.scope for c in await list_claims()})
+            other = await try_acquire("path:s", agent_id="agent-2", task_id="t2", mode=ClaimMode.EXCLUSIVE, intent="x")
+            seen.append(type(other).__name__)
+
+    await asyncio.wait_for(asyncio.gather(first(), second()), timeout=10)
+
+    assert seen == [{"path:s"}, "ClaimConflict"], "the first sibling's exit freed the scope the second still held"
     assert await list_claims() == []
 
 

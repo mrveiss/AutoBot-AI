@@ -63,7 +63,12 @@ from typing import Any
 
 from autobot_shared.coordination.claim_company import resolve_company
 from autobot_shared.coordination.ledger_events import cap_text, note_refused_release, record_expired_members
-from autobot_shared.coordination.work_claims_lua import _ACQUIRE_LUA, _RELEASE_LUA, _RENEW_LUA
+from autobot_shared.coordination.work_claims_lua import (
+    _ACQUIRE_LUA,
+    _RELEASE_HOLD_LUA,
+    _RELEASE_LUA,
+    _RENEW_LUA,
+)
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
@@ -242,6 +247,9 @@ class WorkClaim:
     expires_at: str
     #: How many times the holder extended this claim with :func:`renew` (#18391).
     renewals: int = 0
+    #: How many concurrent holds of this holder share the claim: a re-acquire is another hold, and
+    #: :func:`release_hold` frees the claim only when the last one lets go (#23272).
+    holds: int = 1
     #: The authenticated writer's company; None = install-wide or legacy (#18391).
     company_id: str | None = None
 
@@ -288,6 +296,7 @@ def claim_payload(claim: WorkClaim) -> dict[str, Any]:
         "acquired_at": claim.acquired_at,
         "expires_at": claim.expires_at,
         "renewals": claim.renewals,
+        "holds": claim.holds,
         "company_id": claim.company_id,
     }
 
@@ -390,9 +399,8 @@ async def _acquire(
 ) -> tuple[str, WorkClaim | ClaimConflict]:
     """Acquire, returning the verdict alongside the result.
 
-    The verdict separates a fresh ``acquired`` from a ``renewed`` re-acquisition;
-    only a fresh acquirer may release, so a nested :func:`work_claim` cannot free
-    the scope its outer block still uses.
+    The verdict separates a fresh ``acquired`` from a ``renewed`` re-acquisition. Either is a
+    hold on the claim; :func:`release_hold` gives it back (#23272).
     """
     parsed = Scope.parse(scope)
     require_holder(agent_id, task_id)
@@ -455,6 +463,24 @@ async def release_scope(scope: str | Scope, *, agent_id: str, task_id: str) -> b
     if removed == 0:
         await note_refused_release(client, str(parsed), agent_id, task_id, lambda: list_claims(parsed.kind))
     return removed == 1
+
+
+async def release_hold(scope: str | Scope, *, agent_id: str, task_id: str) -> bool:
+    """Give back ONE hold on this holder's claim; the claim goes when the last hold does (#23272).
+
+    Concurrent holds of one ``(agent_id, task_id)`` on a scope (siblings, or nested) share a
+    claim, each re-acquire counted in ``holds``. :func:`release_scope` deletes it outright and
+    stays for a caller that took the claim once; a hold that may overlap another uses this.
+    True when a hold was given back, False when the holder had none.
+    """
+    parsed = Scope.parse(scope)
+    require_holder(agent_id, task_id)
+    client = await _redis()
+    args = (INDEX_KEY.format(kind=parsed.kind), CLAIM_PREFIX.format(kind=parsed.kind), parsed.path, agent_id, task_id)
+    given_back = int(await client.eval(_RELEASE_HOLD_LUA, 1, *args))
+    if given_back == 0:
+        await note_refused_release(client, str(parsed), agent_id, task_id, lambda: list_claims(parsed.kind))
+    return given_back > 0
 
 
 async def renew(scope: str | Scope, *, agent_id: str, task_id: str, ttl_s: int | None = None) -> bool:
@@ -524,7 +550,7 @@ async def work_claim(
             the exception as ``.conflict``.
     """
     tid = task_id or f"adhoc-{uuid.uuid4()}"
-    verdict, outcome = await _acquire(
+    _, outcome = await _acquire(
         scope, agent_id=agent_id, task_id=tid, mode=mode, intent=intent, ttl_s=ttl_s, company_id=company_id
     )
     if isinstance(outcome, ClaimConflict):
@@ -532,7 +558,6 @@ async def work_claim(
     try:
         yield outcome
     finally:
-        # Only the block that acquired fresh releases: a nested block's renew must
-        # not free the scope while the outer block is still writing.
-        if verdict == "acquired":
-            await release_scope(scope, agent_id=agent_id, task_id=tid)
+        # Every block gives back its own hold; the claim goes with the last one, so neither a
+        # nested block nor a sibling frees the scope while another is still writing (#23272).
+        await release_hold(scope, agent_id=agent_id, task_id=tid)
