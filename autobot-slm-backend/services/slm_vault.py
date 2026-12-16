@@ -353,6 +353,7 @@ async def get_secret(db: AsyncSession | None, name: str) -> str | None:
 
 async def has_secret(db: AsyncSession | None, name: str) -> bool:
     """Whether the vault holds *name* (a metadata read; the value is not opened)."""
+    _refuse_reserved(name)
     async with _scoped(db) as session:
         return await _find(session, name) is not None
 

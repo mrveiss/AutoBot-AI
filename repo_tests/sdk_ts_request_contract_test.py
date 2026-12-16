@@ -215,7 +215,7 @@ def _sent_names(body_text: str) -> frozenset[str]:
 
 
 def _split_top_level(text: str) -> list[str]:
-    """*text* split on the commas outside quoted strings and outside ``()`` / ``[]`` (a value's own commas stay)."""
+    """*text* split on the commas outside quoted strings and outside ``()`` / ``[]`` / ``{}`` (a value's own stay)."""
     parts: list[str] = []
     current: list[str] = []
     depth, quote, chars = 0, "", iter(text)
@@ -231,7 +231,7 @@ def _split_top_level(text: str) -> list[str]:
             current = []
         else:
             quote = char if char in "\"'`" else ""
-            depth += (char in "([") - (char in ")]")
+            depth += (char in "([{") - (char in ")]}")
             current.append(char)
     parts.append("".join(current))
     return parts
@@ -424,6 +424,7 @@ def test_a_comma_inside_a_quoted_string_value_does_not_split_the_entry() -> None
     assert _sent_names(body) == frozenset({"query", "limit"})
     assert _unpinned_names(row, body) == frozenset()
     assert _sent_names(escaped) == frozenset({"a", "c"})
+    assert _literal_keys("opts: {a, b}, c") == {"opts", "c"}  # a nested ``{}`` value's commas stay in the value
 
 
 def test_a_comment_before_a_key_neither_hides_a_pinned_key_nor_a_sent_one() -> None:

@@ -326,6 +326,11 @@ _ACTIVE_UNRECORDED_DETAIL = (
 )
 
 
+_SUPERSEDED_DETAIL = (
+    "a newer rotation request for this field superseded this one; its status stands, check the rotation status"
+)
+
+
 async def _promote_staged(provider_id: uuid.UUID, field: str, actor_id: str | None, staged: dict) -> str:
     """Promote the value this request staged; a refusal answers 503 with the old value still active."""
     from user_management.services.sso_rotation import promote_rotation
@@ -344,18 +349,22 @@ async def _promote_committed_rotation(
 
     The rotated-at stamp is written only after the promotion landed, so health never reports a rotation that
     is not active. The vault commits on its own session, so once promotion succeeded a failed stamp does not undo
-    it: that 503 says the value IS active and only the status is missing.
+    it: that 503 says the value IS active and only the status is missing. A stamp that a newer request superseded
+    (``record_promoted_rotation`` returns ``False``) answers 409: the health status is that request's, not this one's.
     """
     from user_management.services.sso_rotation import record_promoted_rotation
 
     vault_id = await _promote_staged(provider_id, field, actor_id, staged)
     try:
-        await record_promoted_rotation(db, provider_id, field, staged["rotated_at"])
+        recorded = await record_promoted_rotation(db, provider_id, field, staged["rotated_at"])
         await db.commit()
     except Exception as exc:  # noqa: BLE001 -- the value is active; only the status stamp failed
         await db.rollback()
         logger.error("Value rotation promoted but not recorded: provider=%s: %s", provider_id, type(exc).__name__)
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_ACTIVE_UNRECORDED_DETAIL) from exc
+    if not recorded:  # a newer staging or completion owns the stamp: answering 200 would report a status that is not
+        logger.warning("Value rotation stamp superseded by a newer staging: provider=%s field=%s", provider_id, field)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_SUPERSEDED_DETAIL)
     return vault_id
 
 

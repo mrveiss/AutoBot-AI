@@ -151,9 +151,16 @@ def _require_secret_field(field: str) -> None:
 
 
 async def _load_provider(session: AsyncSession, provider_id: uuid.UUID, *, lock: bool = False) -> Any:
-    """The provider row (*lock*: held against a concurrent update until the commit); ``SSORotationError`` if absent."""
+    """The provider row; ``SSORotationError`` if absent.
+
+    *lock* holds it against a concurrent update until the commit AND re-reads it into an already-loaded instance
+    (``populate_existing``): the SLM sessions use ``expire_on_commit=False``, and ``FOR UPDATE`` alone leaves a cached
+    ``config`` as it was, so a compare-and-set or merge would run on this request's own stale snapshot.
+    """
     query = select(SSOProvider).where(SSOProvider.id == provider_id)
-    row = await session.execute(query.with_for_update() if lock else query)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    row = await session.execute(query)
     provider = row.scalar_one_or_none()
     if provider is None:
         raise SSORotationError(f"SSO provider {provider_id} not found")

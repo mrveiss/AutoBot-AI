@@ -223,10 +223,10 @@ class SSOService(BaseService):
         return provider
 
     async def delete_provider(self, provider_id: uuid.UUID, *, actor: str | None = None) -> None:
-        """Delete an SSO provider and its encrypted secrets; *actor* is the signed-in administrator."""
+        """Delete an SSO provider and its secrets (*actor*: the admin). Gap: the vault commits in ``delete_secrets``
+        before this session does, so a failed provider commit leaves it without credentials (a two-phase delete)."""
         provider = await self.get_provider(provider_id)
 
-        # Delete associated secrets first
         secrets_mgr = SSOSecretsManager(self.session)
         await secrets_mgr.delete_secrets(provider_id, actor=actor)
 

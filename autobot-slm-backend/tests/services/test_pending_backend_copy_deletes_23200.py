@@ -4,8 +4,8 @@
 # Author: mrveiss
 """A dropped provider's backend key copy is recorded durably, deleted post-commit, and retried (#23200).
 
-``services/pending_backend_copy_deletes.py`` is loaded by path. Rows are reached through its ``_find`` / ``_all`` /
-``_new`` / ``_remove`` seams, replaced here by an in-memory list (the package conftest stubs ``sqlalchemy`` and
+``services/pending_backend_copy_deletes.py`` is loaded by path. Rows are reached through its ``_insert_absent`` /
+``_all`` / ``_remove`` seams, replaced here by an in-memory list (the package conftest stubs ``sqlalchemy`` and
 ``models``, which cannot run a query), the same way ``tests/test_slm_vault_double.py`` replaces the vault's.
 """
 

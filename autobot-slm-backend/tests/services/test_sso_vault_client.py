@@ -109,9 +109,7 @@ def _install_vault(monkeypatch):
     return _slm_double.install(monkeypatch, _sso_rotation_mod)
 
 
-# ---------------------------------------------------------------------------
 # Helpers
-# ---------------------------------------------------------------------------
 
 
 def _mock_session():
@@ -144,9 +142,7 @@ def _fake_http_client(resp_mock: AsyncMock) -> MagicMock:
     return client_mock
 
 
-# ---------------------------------------------------------------------------
 # vault_client tests
-# ---------------------------------------------------------------------------
 
 
 class TestUnifiedVaultClientConfig:
@@ -252,9 +248,7 @@ class TestUnifiedVaultClientConfig:
         assert captured["path"] == f"/api/v2/secrets/system/{sid}/rewrap"
 
 
-# ---------------------------------------------------------------------------
 # sso_rotation tests — staleness
-# ---------------------------------------------------------------------------
 
 
 class TestSSORotationStaleness:
@@ -296,9 +290,7 @@ class TestSSORotationStaleness:
         assert report["client_secret"]["stale"] is True
 
 
-# ---------------------------------------------------------------------------
 # sso_rotation — rotate_kek
-# ---------------------------------------------------------------------------
 
 
 def _make_session_with_provider(provider):
@@ -447,9 +439,7 @@ class TestRotateKEK:
         assert new_root not in repr(slm.audit)
 
 
-# ---------------------------------------------------------------------------
 # sso_rotation — rotate_value
-# ---------------------------------------------------------------------------
 
 
 def _rotation_stubs():
@@ -490,6 +480,17 @@ class TestRotateValue:
         assert await slm.module.get_secret(None, name) == "old-secret"
         staged_row = await slm.module._find(None, slm.module.pending_name(name))
         assert slm.module._open(staged_row) == "new-super-secret"  # staged names are not addressable by get_secret
+
+    @pytest.mark.asyncio
+    async def test_a_locked_provider_load_refreshes_a_stale_cached_row_so_the_stamp_compare_sees_the_db(self):
+        """``expire_on_commit=False`` keeps a cached ``config``: FOR UPDATE alone would not refresh it (#23223)."""
+        pid = uuid.uuid4()
+        session = _make_session_with_provider(_mock_provider(pid, {"client_secret_rotation_staged_at": "t1"}))
+        await _sso_rotation_mod._load_provider(session, pid, lock=True)
+        locked = session.execute.await_args.args[0]
+        assert locked._for_update_arg is not None and locked.get_execution_options()["populate_existing"] is True
+        await _sso_rotation_mod._load_provider(session, pid)
+        assert session.execute.await_args.args[0]._for_update_arg is None
 
     @pytest.mark.asyncio
     async def test_a_failed_provider_save_leaves_current_unchanged_and_nothing_rotated(self, monkeypatch):

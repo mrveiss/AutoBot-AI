@@ -201,6 +201,10 @@ class SSOSecretsManager:
         """Delete every copy of an SSO provider's secrets (an admin asked): the SLM vault's, the earlier ones.
 
         A field whose only copy was an earlier one (no vault entry) is audited as a legacy delete.
+
+        Lock hold: the shared rotation lock lasts the whole vault transaction, across each main-backend call. Each is
+        bounded by ``vault_client``'s ``SLM_VAULT_CLIENT_TIMEOUT`` (10s default, per request), so the hold is at most
+        (list + delete) x fields x that timeout; the legacy delete is a database call. A rewrap waits at most that long.
         """
         # One vault transaction spans the whole delete. Its rotation guard runs FIRST: a main-backend copy removed
         # before a refusal (503 upstream, provider kept) could not be restored, so a refusal must precede every
