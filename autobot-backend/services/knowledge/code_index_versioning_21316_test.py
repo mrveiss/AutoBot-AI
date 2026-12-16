@@ -45,7 +45,7 @@ def grammar_versions_env(monkeypatch):
 
 
 def _indexer(cache_file: Path) -> CodeIndexer:
-    return CodeIndexer(collection=MagicMock(), embed_model=MagicMock(), cache_file=cache_file)
+    return CodeIndexer(collection=MagicMock(), embed_model=MagicMock(), source_id="src-a", cache_file=cache_file)
 
 
 def test_every_package_the_indexer_loads_is_a_reported_grammar() -> None:
@@ -97,7 +97,9 @@ def test_the_provenance_record_carries_the_grammar_versions_that_wrote_the_graph
     collection.get.return_value = {"ids": [], "metadatas": []}
     embed = MagicMock()
     embed.get_text_embedding.return_value = [0.1, 0.2]
-    indexer = CodeIndexer(collection=collection, embed_model=embed, cache_file=tmp_path / "hashes.json")
+    indexer = CodeIndexer(
+        collection=collection, embed_model=embed, source_id="src-a", cache_file=tmp_path / "hashes.json"
+    )
 
     asyncio.run(indexer._write_provenance(str(tmp_path), CodeIndexResult()))
 

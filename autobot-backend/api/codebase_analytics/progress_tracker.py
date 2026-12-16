@@ -15,10 +15,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from api.codebase_analytics.index_dedup import entry_key, running_task_for, unique_entries
+from api.codebase_analytics.index_fence import ensure_lease
 from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, RunKilled
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from constants.path_constants import PATH
 from constants.ttl_constants import TTL_24_HOURS
 
 logger = get_logger(__name__)
@@ -90,6 +93,7 @@ async def _store_file_hash(redis_client, relative_path: str, file_hash: str) -> 
     """
     if not redis_client or not file_hash:
         return
+    await ensure_lease()  # #22435: a superseded run must not mark files indexed
     try:
         key = f"{FILE_HASH_REDIS_PREFIX}{relative_path}"
         # Issue #666: Wrap blocking Redis call in asyncio.to_thread
@@ -146,16 +150,18 @@ async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
         if redis:
             state = indexing_tasks.get(task_id)
             if state:
+                # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
+                stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
                 await redis.set(
                     f"{_TASK_REDIS_PREFIX}{task_id}",
-                    json.dumps(state, default=str),
+                    json.dumps(stamped, default=str),
                     ex=_TASK_REDIS_TTL,
                 )
     except Exception as e:
         logger.debug("[Task %s] Redis task state save failed (non-fatal): %s", task_id, e)
 
 
-async def _load_task_from_redis(task_id: str) -> Dict | None:
+async def load_task_from_redis(task_id: str) -> Dict | None:
     """Load task state from Redis (#1179: cross-worker visibility)."""
     try:
         redis = await get_async_redis_client(database="analytics")
@@ -168,46 +174,113 @@ async def _load_task_from_redis(task_id: str) -> Dict | None:
     return None
 
 
+# The private name stays: scanner, subprocess_runner and endpoints.indexing import it and their tests patch it by it.
+_load_task_from_redis = load_task_from_redis
+
+
 # =============================================================================
 # Redis-backed index queue persistence (#1717)
 # =============================================================================
 
 
-async def _persist_queue_entry(entry: Dict) -> None:
-    """Append a queue entry to Redis list (#1717)."""
+async def _persist_queue_entry(entry: Dict) -> bool:
+    """Append a queue entry to Redis list (#1717). False = it is held in this process only (Redis unavailable)."""
     try:
         redis = await get_async_redis_client(database="analytics")
         if redis:
             await redis.rpush(_QUEUE_REDIS_KEY, json.dumps(entry, default=str))
+            return True
     except Exception as e:
         logger.debug("Redis queue persist failed (non-fatal): %s", e)
+    return False
 
 
-async def _pop_queue_entry_redis() -> None:
-    """Remove the front entry from the Redis queue (#1717)."""
+# One atomic filter for every removal from the shared queue: only entries of the named source go,
+# whatever other workers have pushed meanwhile (#23018). ARGV[1] = source key, ARGV[2] = "all" or
+# "dups" (keep the first entry of the source, drop the rest); a later entry goes by LREM from the TAIL (-1), so
+# byte-identical copies keep the first one in place (a head LREM would remove it, #22435); ARGV[3] = the project
+# root, the key of a rootless entry.
+# The key is built by the rules of index_dedup.entry_key / source_key, the one definition this mirrors:
+# `source:<source_id>` when source_id is truthy, else `path:<root_path>` (ARGV[3], the project root, when it is
+# empty), formatted as Python's str() does
+# (None / JSON null / missing -> 'None', integral numbers without a decimal point, booleans True/False).
+_REMOVE_BY_KEY_LUA = """
+local function py_truthy(v)
+  if v == nil or v == cjson.null or v == false or v == 0 or v == '' then return false end
+  if type(v) == 'table' then return next(v) ~= nil end
+  return true
+end
+local function py_str(v)
+  if v == nil or v == cjson.null then return 'None' end
+  local t = type(v)
+  if t == 'string' then return v end
+  if t == 'boolean' then return v and 'True' or 'False' end
+  if t == 'number' then
+    -- integral floats print without '.0' (unreachable: source_id is str|None)
+    if v == math.floor(v) then return string.format('%d', v) end
+    return tostring(v)
+  end
+  return ''
+end
+local function entry_key(e)
+  if py_truthy(e.source_id) then return 'source:' .. py_str(e.source_id) end
+  if py_truthy(e.root_path) then return 'path:' .. py_str(e.root_path) end
+  return 'path:' .. ARGV[3]
+end
+local removed, seen = 0, false
+for _, raw in ipairs(redis.call('LRANGE', KEYS[1], 0, -1)) do
+  local ok, e = pcall(cjson.decode, raw)
+  if ok and type(e) == 'table' and entry_key(e) == ARGV[1] then
+    if ARGV[2] == 'all' or seen then removed = removed + redis.call('LREM', KEYS[1], -1, raw) end
+    seen = true
+  end
+end
+return removed
+"""
+
+
+async def _pop_queue_entry_redis(entry: Dict) -> bool | None:
+    """Claim an entry out of the Redis queue, by value, never another worker's head (#1717).
+
+    The LREM is the claim: True = it removed the entry, so this worker alone may start it; False = the entry
+    is already gone (another worker consumed it); None = Redis could not be asked (the entry is local only).
+    """
     try:
         redis = await get_async_redis_client(database="analytics")
         if redis:
-            await redis.lpop(_QUEUE_REDIS_KEY)
+            return bool(await redis.lrem(_QUEUE_REDIS_KEY, 1, json.dumps(entry, default=str)))
     except Exception as e:
         logger.debug("Redis queue pop failed (non-fatal): %s", e)
+    return None
+
+
+async def _queue_entry_in_redis(entry: Dict) -> bool | None:
+    """Whether the shared queue still holds this entry, by value: None = Redis could not be asked."""
+    try:
+        redis = await get_async_redis_client(database="analytics")
+        if redis:
+            items = await redis.lrange(_QUEUE_REDIS_KEY, 0, -1)
+            return json.dumps(entry, default=str) in [i.decode("utf-8") if isinstance(i, bytes) else i for i in items]
+    except Exception as e:
+        logger.warning("Redis queue membership check failed: %s", e)
+    return None
+
+
+async def _remove_queue_key_redis(key: str, keep_first: bool = False) -> None:
+    """Remove the entries of one source key from the Redis queue, atomically; others are untouched (#23018)."""
+    try:
+        redis = await get_async_redis_client(database="analytics")
+        if redis:
+            await redis.eval(
+                _REMOVE_BY_KEY_LUA, 1, _QUEUE_REDIS_KEY, key, "dups" if keep_first else "all", str(PATH.PROJECT_ROOT)
+            )
+    except Exception as e:
+        logger.debug("Redis queue remove failed (non-fatal): %s", e)
 
 
 async def _remove_queue_entries_redis(source_id: str) -> None:
     """Remove all Redis queue entries matching *source_id* (#1717)."""
-    try:
-        redis = await get_async_redis_client(database="analytics")
-        if not redis:
-            return
-        raw_items = await redis.lrange(_QUEUE_REDIS_KEY, 0, -1)
-        keep = [item for item in raw_items if json.loads(item).get("source_id") != source_id]
-        pipe = redis.pipeline()
-        pipe.delete(_QUEUE_REDIS_KEY)
-        for item in keep:
-            pipe.rpush(_QUEUE_REDIS_KEY, item)
-        await pipe.execute()
-    except Exception as e:
-        logger.debug("Redis queue remove failed (non-fatal): %s", e)
+    await _remove_queue_key_redis(f"source:{source_id}")
 
 
 async def _load_queue_from_redis() -> List[Dict]:
@@ -223,8 +296,24 @@ async def _load_queue_from_redis() -> List[Dict]:
         return []
 
 
+async def _append_recovered(tasks_lock: asyncio.Lock, raw: List[Dict], index_queue) -> tuple[List[Dict], set[str]]:
+    """Append the entries recovery keeps to the queue: (those entries, the keys already queued here before it)."""
+    kept = []
+    async with tasks_lock:
+        local_keys = {entry_key(e) for e in index_queue}  # queued here since startup: recovery must not append twice
+        for entry in unique_entries(raw, running_keys=list(local_keys)):
+            if await running_task_for(entry_key(entry)):
+                continue
+            kept.append(entry)
+            index_queue.append(entry)
+    return kept, local_keys
+
+
 async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int:
     """Restore in-memory queue from Redis on startup (#1717).
+
+    One entry per source: duplicates, and entries for a source already running, are
+    dropped from memory and from Redis (#22435).
 
     Args:
         tasks_lock: The asyncio lock protecting index_queue
@@ -232,18 +321,18 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
 
     Returns the number of recovered entries.
     """
-    entries = await _load_queue_from_redis()
-    if not entries:
+    raw = await _load_queue_from_redis()
+    if not raw:
         return 0
-    async with tasks_lock:
-        for entry in entries:
-            if not any(
-                e.get("source_id") == entry.get("source_id") and e.get("root_path") == entry.get("root_path")
-                for e in index_queue
-            ):
-                index_queue.append(entry)
-    logger.info("Recovered %d queued indexing jobs from Redis (#1717)", len(entries))
-    return len(entries)
+    kept, local_keys = await _append_recovered(tasks_lock, raw, index_queue)
+    kept_keys = {entry_key(e) for e in kept} | local_keys  # a locally queued source keeps its durable copy too
+    # One atomic filter per source, by position: a source recovery kept keeps its FIRST entry in Redis too (a
+    # by-value LREM from the head would remove that one when the copies are byte-identical, #22435); a source
+    # it dropped loses every entry. An entry of another source, queued since the snapshot, is untouched.
+    for key in {entry_key(e) for e in raw}:
+        await _remove_queue_key_redis(key, keep_first=key in kept_keys)
+    logger.info("Recovered %d queued indexing jobs from Redis (%d dropped, #1717)", len(kept), len(raw) - len(kept))
+    return len(kept)
 
 
 def _create_initial_task_state(

@@ -9,6 +9,10 @@ edges persisted by ``code_indexer.py`` (#13469): starting from a node id, find
 every node that transitively calls it. ``find_callers()`` (``code_indexer.py``)
 is one hop; this module is the transitive closure on top of it.
 
+Every read is restricted to ONE registered code source (#21010): node ids are namespaced per source and
+each query goes through ``graph_where``, so a walk never crosses into another source and legacy unscoped
+rows are never returned.
+
 Binding decisions this module implements (closed gate #13482):
   - Q1: code and memory graphs stay separate. This module never touches
     ``autobot_memory_graph`` — it only reads the ChromaDB collection
@@ -40,7 +44,8 @@ from autobot_shared.env_utils import blank_to_none
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from services.knowledge.code_call_sites import decode_edge_metadata
-from services.knowledge.code_indexer import find_callers
+from services.knowledge.code_graph_records import find_callers
+from services.knowledge.code_graph_scope import graph_where
 
 logger = get_logger(__name__)
 
@@ -107,7 +112,7 @@ class ImpactResult:
         return len(self.skipped_edges)
 
 
-async def _find_member_ids(collection: Any, root_id: str) -> list[str]:
+async def _find_member_ids(collection: Any, root_id: str, source_id: str) -> list[str]:
     """Return *root_id*'s own member function/method node ids (#13471).
 
     Seeding the walk with these as well as *root_id* itself means a caller
@@ -119,14 +124,14 @@ async def _find_member_ids(collection: Any, root_id: str) -> list[str]:
     """
     result = await asyncio.to_thread(
         collection.get,
-        where={"$and": [{"record_type": {"$eq": "node"}}, {"parent": {"$eq": root_id}}]},
+        where=graph_where(source_id, {"record_type": {"$eq": "node"}}, {"parent": {"$eq": root_id}}),
         include=["metadatas"],
     )
     metas = result.get("metadatas") or []
     return [f"{root_id}.{m['node_name']}" for m in metas if m.get("node_name")]
 
 
-async def _find_skipped_edges(collection: Any, node_id: str) -> list[dict[str, Any]]:
+async def _find_skipped_edges(collection: Any, node_id: str, source_id: str) -> list[dict[str, Any]]:
     """Ambiguous/unresolved edges whose raw call name matches *node_id*'s bare name.
 
     Never followed — resolving one would mean guessing which of several
@@ -138,19 +143,20 @@ async def _find_skipped_edges(collection: Any, node_id: str) -> list[dict[str, A
     bare_name = node_id.rsplit(".", 1)[-1]
     result = await asyncio.to_thread(
         collection.get,
-        where={
-            "$and": [
-                {"record_type": {"$eq": "edge"}},
-                {"target_name": {"$eq": bare_name}},
-                {"resolved": {"$eq": False}},
-            ]
-        },
+        where=graph_where(
+            source_id,
+            {"record_type": {"$eq": "edge"}},
+            {"target_name": {"$eq": bare_name}},
+            {"resolved": {"$eq": False}},
+        ),
         include=["metadatas"],
     )
     return [decode_edge_metadata(meta) for meta in result.get("metadatas") or []]
 
 
-async def _expand_frontier(collection: Any, frontier: list[str], visited: set[str], result: ImpactResult) -> list[str]:
+async def _expand_frontier(
+    collection: Any, frontier: list[str], visited: set[str], result: ImpactResult, source_id: str
+) -> list[str]:
     """One BFS hop: pull callers of every node in *frontier*.
 
     Records every traversed edge and every skipped (ambiguous/unresolved)
@@ -160,19 +166,19 @@ async def _expand_frontier(collection: Any, frontier: list[str], visited: set[st
     """
     next_frontier: list[str] = []
     for node_id in frontier:
-        for edge in await find_callers(collection, node_id):
+        for edge in await find_callers(collection, node_id, source_id):
             result.edges.append(edge)
-            source_id = edge.get("source_id")
-            if source_id and source_id not in visited:
-                visited.add(source_id)
-                result.reached.append(source_id)
-                next_frontier.append(source_id)
-        result.skipped_edges.extend(await _find_skipped_edges(collection, node_id))
+            caller_id = edge.get("caller_id")
+            if caller_id and caller_id not in visited:
+                visited.add(caller_id)
+                result.reached.append(caller_id)
+                next_frontier.append(caller_id)
+        result.skipped_edges.extend(await _find_skipped_edges(collection, node_id, source_id))
     return next_frontier
 
 
-async def find_impact(collection: Any, root_id: str, max_depth: int | None = None) -> ImpactResult:
-    """Reverse-BFS from *root_id*: what transitively calls it (#13471).
+async def find_impact(collection: Any, root_id: str, source_id: str, max_depth: int | None = None) -> ImpactResult:
+    """Reverse-BFS from *root_id* within *source_id*: what transitively calls it (#13471).
 
     Seeds with *root_id* plus its own members, then walks incoming ``calls``
     edges hop by hop. An already-visited node is never re-expanded, so a
@@ -183,7 +189,7 @@ async def find_impact(collection: Any, root_id: str, max_depth: int | None = Non
     walk is never mistaken for a complete one.
     """
     depth_limit = max_depth if max_depth is not None else _MAX_DEPTH
-    seeds = [root_id] + [m for m in await _find_member_ids(collection, root_id) if m != root_id]
+    seeds = [root_id] + [m for m in await _find_member_ids(collection, root_id, source_id) if m != root_id]
     result = ImpactResult(root_id=root_id, seed_ids=seeds, max_depth=depth_limit)
 
     visited = set(seeds)
@@ -194,7 +200,7 @@ async def find_impact(collection: Any, root_id: str, max_depth: int | None = Non
             result.depth_capped = True
             result.depth_capped_frontier = frontier
             break
-        frontier = await _expand_frontier(collection, frontier, visited, result)
+        frontier = await _expand_frontier(collection, frontier, visited, result, source_id)
         depth += 1
     result.depth_reached = depth
     return result

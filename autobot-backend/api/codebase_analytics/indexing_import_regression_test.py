@@ -19,6 +19,8 @@ import ast
 from pathlib import Path
 
 _INDEXING = Path(__file__).parent / "endpoints" / "indexing.py"
+#: Where the endpoint's clone-path resolution lives since #22435 moved it out of ``indexing.py``.
+_INDEX_TARGET = Path(__file__).parent / "index_target.py"
 
 
 def test_make_clone_path_importable_from_source_paths():
@@ -39,13 +41,13 @@ def test_indexing_does_not_reference_removed_private_helper():
     )
 
 
-def test_indexing_imports_public_make_clone_path_from_source_paths():
-    """indexing.py must import ``make_clone_path`` from the shared source_paths module."""
-    tree = ast.parse(_INDEXING.read_text(encoding="utf-8"))
+def test_index_target_imports_public_make_clone_path_from_source_paths():
+    """The clone-path resolution must import ``make_clone_path`` from the shared source_paths module."""
+    tree = ast.parse(_INDEX_TARGET.read_text(encoding="utf-8"))
     imports_it = any(
         isinstance(node, ast.ImportFrom)
         and (node.module or "").endswith("source_paths")
         and any(alias.name == "make_clone_path" for alias in node.names)
         for node in ast.walk(tree)
     )
-    assert imports_it, "indexing.py must `from ..source_paths import make_clone_path` (#11129)"
+    assert imports_it, "index_target.py must `from .source_paths import make_clone_path` (#11129)"

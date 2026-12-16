@@ -13,7 +13,8 @@ THIS MAPPING ONLY SHRINKS. Never add an entry to make a new file pass; split
 the file instead. This is the ONLY record of
 these ceilings (#19544): the ratchet test compares it against the same table at
 the base commit, so "no entry added" and "no ceiling raised" need no second copy.
-Lower an entry here when its file shrinks; the audit fails until you do.
+A shrink needs no edit here: the ratchet test locks it in by the merge base (#19673), and
+`check_python_file_size.py --repin-ceilings` is the optional tidy that rewrites the ints to current lengths.
 """
 
 from __future__ import annotations
