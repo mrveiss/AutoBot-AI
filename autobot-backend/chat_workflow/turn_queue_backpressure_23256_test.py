@@ -76,3 +76,13 @@ def test_non_dict_metadata_is_not_streaming(metadata):
 
 def test_streaming_metadata_is_content():
     assert turn_control._is_progress({"type": "thought", "metadata": {"streaming": True}}) is False
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_terminal_error_is_admitted_past_a_full_queue_without_blocking():
+    queue = _queue(1)
+    await turn_control.emit_turn_message_async(queue, {"type": "response", "content": "a"})
+
+    await asyncio.wait_for(turn_control.emit_turn_message_async(queue, {"type": "error", "content": "boom"}), 0.5)
+
+    assert [(await queue.get())["type"], (await queue.get())["type"]] == ["response", "error"]

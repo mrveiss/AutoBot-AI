@@ -36,14 +36,15 @@ Usage:
 
 import json
 from abc import ABC, abstractmethod
-from collections import deque
+from collections import Counter, deque
 from typing import Any, AsyncIterator, Callable
 
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_EVENT_SUBSCRIBER_DROPPED
 from autobot_shared.redis_client import get_async_redis_client
-from events.stream_config import MEMORY_MAX_EVENTS, SUBSCRIBER_QUEUE_MAX, EventStreamConfig
+from events.stream_config import CONTROL_EVENT_TYPES, MEMORY_MAX_EVENTS, SUBSCRIBER_QUEUE_MAX, EventStreamConfig
+from events.task_index import drop_task_index, evict_overflow, index_task_event, indexed_task_event_ids
 from events.types import AgentEvent, EventType, ObservationContent, TaskArtifact
 
 logger = get_logger(__name__)
@@ -159,6 +160,7 @@ class RedisEventStreamManager(EventStreamManager):
                     approximate=True,
                 )
                 await redis_client.expire(task_stream, self.config.task_stream_ttl)
+                await index_task_event(redis_client, self.config, event)
 
             # Publish for real-time subscribers
             await redis_client.publish(self.config.pubsub_channel, event_json)
@@ -463,6 +465,8 @@ class RedisEventStreamManager(EventStreamManager):
             event_id = entry_data.get("event_id")
             if event_id:
                 event_ids.append(event_id)
+        # Trimmed stream entries are gone but their payloads live on: the index covers them
+        event_ids = list(set(event_ids) | await indexed_task_event_ids(redis_client, self.config, task_id))
 
         # Delete event data hashes
         for event_id in event_ids:
@@ -471,6 +475,7 @@ class RedisEventStreamManager(EventStreamManager):
 
         # Delete task stream
         await redis_client.delete(task_stream)
+        await drop_task_index(redis_client, self.config, task_id)
 
         logger.info("Deleted %d events for task %s", len(event_ids), task_id)
         return len(event_ids)
@@ -532,12 +537,14 @@ class InMemoryEventStreamManager(EventStreamManager):
         self._events: dict[str, AgentEvent] = {}
         self._task_events: dict[str, list[str]] = {}
         self._stream: deque[str] = deque()
+        self._retained: Counter[str] = Counter()  # queued occurrences per event id (a payload outlives the first)
         self._subscribers: list[BoundedEventQueue] = []
 
     async def publish(self, event: AgentEvent) -> None:
         """Store event in memory and notify subscribers"""
         self._events[event.event_id] = event
         self._stream.append(event.event_id)
+        self._retained[event.event_id] += 1
 
         if event.task_id:
             if event.task_id not in self._task_events:
@@ -545,20 +552,13 @@ class InMemoryEventStreamManager(EventStreamManager):
             self._task_events[event.task_id].append(event.event_id)
 
         self._evict_overflow()
-        # Notify subscribers: progress-class events, the oldest dropped (counted) at the bound (#23256)
+        # Notify subscribers: control events are admitted past the bound, the rest drop the oldest (#23256)
         for queue in self._subscribers:
-            queue.put_droppable(event)
+            (queue.put_overbound if event.event_type in CONTROL_EVENT_TYPES else queue.put_droppable)(event)
 
     def _evict_overflow(self) -> None:
         """Keep at most MEMORY_MAX_EVENTS events, evicting the oldest from every index (#23256)."""
-        while len(self._stream) > MEMORY_MAX_EVENTS:
-            old_id = self._stream.popleft()
-            old = self._events.pop(old_id, None)
-            ids = self._task_events.get(old.task_id) if old and old.task_id else None
-            if ids is not None and old_id in ids:
-                ids.remove(old_id)
-                if not ids:
-                    del self._task_events[old.task_id]
+        evict_overflow(self._stream, self._events, self._task_events, self._retained, MEMORY_MAX_EVENTS)
 
     async def subscribe(
         self,

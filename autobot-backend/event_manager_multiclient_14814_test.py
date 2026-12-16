@@ -222,3 +222,23 @@ async def test_unregister_inside_a_loop_awaits_the_cancelled_writer_23255():
     await _until(writer.done)
     assert sender.closed
     assert stalled not in manager._senders
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_callback_has_its_connection_closed_with_a_retryable_code_23255():
+    closed: list = []
+
+    async def close(code):
+        closed.append(code)
+
+    async def exploding_cb(event):
+        raise RuntimeError("websocket connection closed")
+
+    manager = EventManager()
+    manager.register_websocket_broadcast(exploding_cb, close)
+
+    await manager.publish("progress", {"pct": 10})
+    await _until(lambda: closed)
+
+    assert closed == [1013], "a dropped client must be closed with a code that makes it reconnect"
+    assert manager.websocket_broadcast_count == 0

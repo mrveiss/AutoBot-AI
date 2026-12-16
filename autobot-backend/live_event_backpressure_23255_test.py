@@ -95,6 +95,7 @@ async def test_queue_overflow_drops_and_closes_the_client_with_a_metric(manager)
             await asyncio.wait_for(manager.publish("global", "e", {"n": n}), 0.5)
 
     await _until(lambda: stalled.close.await_count == 1)
+    assert stalled.close.await_args.kwargs == {"code": 1013}  # retryable: the client reconnects
     assert _dropped("client_queue_full") == before + 1
     assert id(stalled) not in manager._senders
     assert id(healthy) in manager._senders
@@ -266,6 +267,32 @@ async def test_a_message_enqueued_during_a_drain_is_delivered_before_drain_retur
     release.set()
 
     await asyncio.wait_for(draining, 0.5)
+    assert delivered == [{"m": 1}, {"m": 2}]
+    assert order == ["sent1", "sent2", "drained"]
+    await sender.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_message_enqueued_after_the_idle_waiter_completes_is_still_drained():
+    delivered, order = [], []
+
+    async def send(message):
+        delivered.append(message)
+        order.append(f"sent{message['m']}")
+
+    sender = client_sender.ClientSender(send, namespace="live_events", failure_reason="x", on_drop=AsyncMock())
+    real_set = sender._idle.set
+
+    def set_then_enqueue():
+        real_set()  # the drain's idle waiter is now resolved but has not resumed yet
+        sender._idle.set = real_set
+        sender.enqueue({"m": 2})  # a new message clears the flag before the drain looks again
+
+    sender._idle.set = set_then_enqueue
+    sender.enqueue({"m": 1})
+    await asyncio.wait_for(sender.drain(), 0.5)
+    order.append("drained")
+
     assert delivered == [{"m": 1}, {"m": 2}]
     assert order == ["sent1", "sent2", "drained"]
     await sender.aclose()

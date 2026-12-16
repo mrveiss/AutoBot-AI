@@ -25,12 +25,13 @@ def _dropped_count(namespace: str, reason: str) -> float:
 async def test_non_connected_client_counts_a_drop_and_is_reported_disconnected():
     """A subscribed socket that is no longer CONNECTED loses the message with a counted drop (#17287)."""
     ws = MagicMock()
-    ws.client_state = WebSocketState.DISCONNECTED
+    ws.client_state = WebSocketState.CONNECTED  # subscribe() refuses a socket that is already closed
     ws.send_json = AsyncMock()
     before = _dropped_count("live_events", "client_not_connected")
 
     manager = LiveEventManager()
     await manager.subscribe(ws, "global")
+    ws.client_state = WebSocketState.DISCONNECTED  # then the client goes away while still subscribed
     sent, disconnected = await manager._send_to_clients({ws}, {"type": "live_event"})
 
     assert (sent, disconnected) == (0, [ws])

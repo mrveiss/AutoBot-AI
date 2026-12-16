@@ -25,7 +25,7 @@ from autobot_shared.monitoring.metrics.websocket import (
 )
 from autobot_shared.singleton_factory import lazy_singleton
 from events.channel_stream import get_channel_event_stream
-from events.client_sender import CLIENT_SEND_TIMEOUT_S, ClientSender
+from events.client_sender import CLIENT_SEND_TIMEOUT_S, WS_CLOSE_TRY_AGAIN_LATER, ClientSender
 
 #: Event types a `global` subscriber receives even when they are published on a
 #: scoped channel (#17363).
@@ -175,7 +175,7 @@ class LiveEventManager:
         self._dropping.add(key)
         try:
             await self.remove_client(ws)
-            await asyncio.wait_for(ws.close(), CLIENT_SEND_TIMEOUT_S)
+            await asyncio.wait_for(ws.close(code=WS_CLOSE_TRY_AGAIN_LATER), CLIENT_SEND_TIMEOUT_S)
         except Exception as exc:
             logger.debug("Closing dropped live-event client failed: %s", exc)
         finally:

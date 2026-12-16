@@ -39,6 +39,9 @@ logger = get_logger(__name__)
 #: Messages queued per client before the client is treated as stalled and dropped.
 CLIENT_QUEUE_MAX = env_int_clamped("AUTOBOT_WS_CLIENT_QUEUE_MAX", 256, 1, 100_000)
 #: Seconds one send may take before the client is treated as stalled and dropped.
+#: Close code for a server-side drop of a stalled client: anything but 1000/4001 makes the client reconnect.
+WS_CLOSE_TRY_AGAIN_LATER = 1013
+
 CLIENT_SEND_TIMEOUT_S = env_float_clamped("AUTOBOT_WS_CLIENT_SEND_TIMEOUT_S", 5.0, 0.1, 300.0, positive_finite=True)
 
 SendFn = Callable[[Any], Awaitable[None]]
@@ -110,17 +113,23 @@ class ClientSender:
     async def drain(self) -> None:
         """Wait until every queued message has been handed to the socket, bounded by the send timeout.
 
-        Returns at once when the writer is gone (it can never drain). A client that does not drain in
-        time is reported and left; its undelivered messages are lost.
+        Returns at once when the writer is gone (it can never drain). The wait is one absolute deadline,
+        re-checked after each wake-up, so a message enqueued meanwhile is waited for too. A client that does
+        not drain in time is reported and left; its undelivered messages are lost.
         """
         task = self._task
         if task is None or self._closed or task.done():
             return
-        idle = asyncio.ensure_future(self._idle.wait())
-        try:
-            await asyncio.wait({idle, task}, timeout=CLIENT_SEND_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            idle.cancel()
+        deadline = asyncio.get_running_loop().time() + CLIENT_SEND_TIMEOUT_S
+        while not self._idle.is_set() and not task.done() and not self._closed:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                break
+            idle = asyncio.ensure_future(self._idle.wait())  # re-armed: a new enqueue may clear the flag again
+            try:
+                await asyncio.wait({idle, task}, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                idle.cancel()
         if not self._idle.is_set() and not task.done():
             logger.warning(
                 "Client did not drain %d queued message(s) within %ss", self._queue.qsize(), CLIENT_SEND_TIMEOUT_S

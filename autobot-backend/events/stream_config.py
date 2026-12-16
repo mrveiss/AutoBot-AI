@@ -11,6 +11,7 @@ beside the config they extend.
 from dataclasses import dataclass
 
 from autobot_shared.env_utils import env_int_clamped
+from events.types import EventType
 
 #: Approximate MAXLEN of each per-task Redis stream, mirroring ``max_stream_length`` on the global one.
 TASK_STREAM_MAX_LENGTH = env_int_clamped("AUTOBOT_EVENT_STREAM_TASK_MAX_LENGTH", 1000, 1, 1_000_000)
@@ -18,6 +19,18 @@ TASK_STREAM_MAX_LENGTH = env_int_clamped("AUTOBOT_EVENT_STREAM_TASK_MAX_LENGTH",
 MEMORY_MAX_EVENTS = env_int_clamped("AUTOBOT_EVENT_STREAM_MEMORY_MAX_EVENTS", 10000, 1, 1_000_000)
 #: Events buffered per in-memory subscriber; the oldest are dropped (counted) at the bound.
 SUBSCRIBER_QUEUE_MAX = env_int_clamped("AUTOBOT_EVENT_STREAM_SUBSCRIBER_QUEUE_MAX", 1000, 1, 1_000_000)
+
+#: Events a waiting consumer acts on (approval, human question/answer, steering): never droppable, admitted past
+#: a subscriber's bound -- evicting one would silently lose a decision the agent loop is waiting for (#23256).
+CONTROL_EVENT_TYPES = frozenset(
+    {
+        EventType.APPROVAL_REQUIRED,
+        EventType.APPROVAL_RESPONSE,
+        EventType.HUMAN_QUESTION,
+        EventType.HUMAN_ANSWER,
+        EventType.STEERING,
+    }
+)
 
 
 @dataclass
@@ -27,6 +40,7 @@ class EventStreamConfig:
     # Redis key patterns
     stream_key: str = "autobot:events:stream"
     task_stream_prefix: str = "autobot:events:task:"
+    task_index_prefix: str = "autobot:events:task_ids:"  # deletion index, independent of the trimmed task stream
     pubsub_channel: str = "autobot:events:live"
     event_hash_prefix: str = "autobot:events:data:"
 

@@ -748,7 +748,7 @@ def _get_chat_history_manager(websocket: WebSocket):
         return None
 
 
-def _register_event_manager_broadcast(broadcast_event: Callable) -> None:
+def _register_event_manager_broadcast(broadcast_event: Callable, websocket: WebSocket) -> None:
     """
     Register this connection's broadcast callback with the event manager.
 
@@ -757,7 +757,7 @@ def _register_event_manager_broadcast(broadcast_event: Callable) -> None:
     displaces the first.
     """
     try:
-        get_event_bus().register_ws_broadcast(broadcast_event)
+        get_event_bus().register_ws_broadcast(broadcast_event, websocket.close)
         logger.info("Registered WebSocket broadcast with event manager")
     except Exception as e:
         logger.warning("Failed to register WebSocket broadcast, continuing: %s", e)
@@ -834,7 +834,7 @@ async def websocket_endpoint(websocket: WebSocket):
     broadcast_event = await _create_broadcast_event_handler(websocket, chat_history_manager, current_user_id, company)
 
     # Issue #665: Use helper for event manager registration
-    _register_event_manager_broadcast(broadcast_event)
+    _register_event_manager_broadcast(broadcast_event, websocket)
 
     try:
         await _websocket_message_receive_loop(websocket, current_user_id, user)

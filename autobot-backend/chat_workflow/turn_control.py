@@ -164,6 +164,11 @@ def _is_progress(data: Any) -> bool:
     return get("type", None) in PROGRESS_TYPES and not streaming
 
 
+def _is_terminal_error(data: Any) -> bool:
+    """True for the legacy generator's ``error`` message that ends the turn (``manager.py`` yields it on failure)."""
+    return (data.get("type") if isinstance(data, dict) else getattr(data, "type", None)) == "error"
+
+
 def emit_turn_message(queue: BoundedEventQueue, data: Any) -> None:
     """Queue *data* from a synchronous producer: progress drops oldest, content is never dropped (#23256).
 
@@ -177,9 +182,12 @@ def emit_turn_message(queue: BoundedEventQueue, data: Any) -> None:
 
 
 async def emit_turn_message_async(queue: BoundedEventQueue, data: Any) -> None:
-    """Queue *data* from an async producer: progress drops oldest, content blocks the producer (#23256)."""
+    """Queue *data* from an async producer: progress drops oldest, content blocks the producer, a terminal
+    error is admitted past the bound so it is never replaced by the timeout message (#23256)."""
     if _is_progress(data):
         queue.put_droppable(data)
+    elif _is_terminal_error(data):
+        queue.put_overbound(data)
     else:
         await queue.put(data)
 
