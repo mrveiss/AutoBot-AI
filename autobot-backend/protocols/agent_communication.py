@@ -392,7 +392,7 @@ class AgentCommunicationProtocol:
                 )
             self._backlog.append((message, channel_id))
         else:
-            await self._drop(message, channel_id)
+            await self._drop(*self._backlog.displace((message, channel_id)))  # #23261: shed the lowest rank
 
     async def _drop(self, message: StandardMessage, channel_id: str) -> None:
         """Shed *message*: one warning per overload, and an immediate error to a waiting requester."""

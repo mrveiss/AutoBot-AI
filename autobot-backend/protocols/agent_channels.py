@@ -117,9 +117,22 @@ def inbox_key(agent_id: str) -> str:
     return f"{INBOX_KEY_PREFIX}{agent_id}"
 
 
-def _rank(message: StandardMessage) -> int:
-    """Sort key of *message*: smaller is taken first, so a higher priority is more negative."""
-    return -int(getattr(message.header.priority, "value", 0))
+def _priority_rank(message: StandardMessage) -> int:
+    """Sort key of *message*: smaller is taken first, so a higher priority is more negative.
+
+    A priority that is not a ``MessagePriority`` (None, a raw int or str off the wire) goes
+    through the protocol's ``_parse_priority``; None or a value it cannot read is NORMAL.
+    """
+    from protocols.agent_communication import MessagePriority, _parse_priority
+
+    priority = message.header.priority
+    if not isinstance(priority, MessagePriority):
+        try:
+            priority = _parse_priority(priority)
+        except (ValueError, KeyError):
+            logger.warning("Unknown priority %r on %s; treating it as NORMAL", priority, message.header.message_id)
+            priority = MessagePriority.NORMAL
+    return -priority.value
 
 
 class _PriorityHeap:
@@ -130,7 +143,7 @@ class _PriorityHeap:
         self._arrivals = itertools.count()
 
     def push(self, message: StandardMessage, item: Any) -> None:
-        heapq.heappush(self._heap, (_rank(message), next(self._arrivals), item))
+        heapq.heappush(self._heap, (_priority_rank(message), next(self._arrivals), item))
 
     def pop(self) -> Any:
         return heapq.heappop(self._heap)[2]
@@ -163,6 +176,22 @@ class PriorityBacklog(_PriorityHeap):
 
     def popleft(self) -> tuple[StandardMessage, str]:
         return self.pop()
+
+    def displace(self, entry: tuple[StandardMessage, str]) -> tuple[StandardMessage, str]:
+        """Admit *entry* into a full backlog and return the entry dropped for it.
+
+        An arrival that outranks the lowest-ranked queued entry evicts it (the newest among
+        equals) and is queued; otherwise the arrival itself is the one dropped.
+        """
+        worst = max(range(len(self._heap)), key=lambda i: self._heap[i][:2])
+        if _priority_rank(entry[0]) >= self._heap[worst][0]:
+            return entry
+        victim = self._heap[worst][2]
+        self._heap[worst] = self._heap[-1]
+        self._heap.pop()
+        heapq.heapify(self._heap)
+        self.append(entry)
+        return victim
 
 
 def _text(value) -> str | None:

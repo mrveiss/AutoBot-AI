@@ -16,6 +16,7 @@ from protocols.agent_channels import (
     PriorityBacklog,
     PriorityInbox,
     RedisCommunicationChannel,
+    _priority_rank,
 )
 from protocols.agent_communication import (
     AgentCommunicationProtocol,
@@ -111,3 +112,50 @@ def test_the_protocol_backlog_is_a_priority_backlog():
     protocol = AgentCommunicationProtocol(AgentIdentity(agent_id="agent_x", agent_type="t"))
 
     assert isinstance(protocol._backlog, PriorityBacklog)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, NORMAL),
+        (3, HIGH),
+        ("3", HIGH),
+        ("MessagePriority.URGENT", URGENT),
+        ("junk", NORMAL),
+        (99, NORMAL),
+        (object(), NORMAL),
+    ],
+    ids=["none", "int", "numeric str", "enum name str", "unknown str", "unknown int", "non-numeric"],
+)
+def test_a_priority_that_is_not_an_enum_ranks_as_its_parsed_value_or_normal(raw, expected):
+    message = _msg("x", NORMAL)
+    message.header.priority = raw
+
+    assert _priority_rank(message) == -expected.value
+
+
+def _full(*priorities: MessagePriority) -> PriorityBacklog:
+    backlog = PriorityBacklog()
+    for index, priority in enumerate(priorities):
+        backlog.append((_msg(f"m{index}", priority), "ch"))
+    return backlog
+
+
+def test_a_full_backlog_drops_its_lowest_newest_entry_for_a_higher_priority_arrival():
+    backlog = _full(LOW, NORMAL, LOW)
+
+    dropped = backlog.displace((_msg("crit", MessagePriority.CRITICAL), "ch"))
+
+    assert dropped[0].payload.content == "m2", "the newest of the lowest rank goes"
+    assert len(backlog) == 3
+    assert [backlog.popleft()[0].payload.content for _ in range(3)] == ["crit", "m1", "m0"]
+
+
+@pytest.mark.parametrize("queued", [(NORMAL, LOW), (NORMAL, NORMAL)], ids=["equal to the lowest", "below the lowest"])
+def test_a_full_backlog_drops_an_arrival_that_does_not_outrank_its_lowest(queued):
+    backlog = _full(*queued)
+    arriving = (_msg("late", LOW), "ch")
+
+    assert backlog.displace(arriving) is arriving
+    assert len(backlog) == 2
+    assert "late" not in [backlog.popleft()[0].payload.content for _ in range(2)]
