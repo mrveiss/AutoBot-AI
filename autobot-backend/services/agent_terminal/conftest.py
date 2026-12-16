@@ -4,18 +4,17 @@
 # Author: mrveiss
 """Every agent-terminal test starts with an empty learned-rule set (#16840)."""
 
-import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-import pytest_asyncio
 
 from llc.services.workspace_lease import session_workspace_path
 from services.agent_terminal import session_workspace
 from services.command_line_risk import reset_shared_approval_manager
 from testkit.agent_terminal_workspace import config_for
+from testkit.workspace_registries import stop_workspace_beats  # noqa: F401 -- autouse: these tests start beats
 from user_management import platform_admin
 
 
@@ -26,37 +25,15 @@ def _fresh_learned_rules():
     reset_shared_approval_manager()
 
 
-@pytest_asyncio.fixture(autouse=True)
-async def _no_holders():
-    """No holder or heartbeat of one test outlives it (a beat is a task on that test's loop)."""
-    session_workspace._holders.clear()
-    session_workspace._pending_release.clear()
-    yield
-    beats = [
-        *session_workspace._heartbeats.values(),
-        *session_workspace._retries.values(),
-        *session_workspace._unscoped_retries.values(),
-    ]
-    for beat in beats:
-        beat.cancel()
-    await asyncio.gather(*beats, return_exceptions=True)
-    session_workspace._heartbeats.clear()
-    session_workspace._retries.clear()
-    session_workspace._unscoped_retries.clear()
-    session_workspace._pending_unscoped.clear()
-    session_workspace._pending_release.clear()
-    session_workspace._holders.clear()
-
-
 @pytest.fixture
 def pty_manager(monkeypatch):
     """The PTY manager, recording the cwd each shell is started in."""
-    from api import terminal_handlers  # only the tests that start a shell need the terminal API
+    from api import terminal_handlers, terminal_workspace  # only the tests that start a shell need the terminal API
 
     manager = MagicMock()
     manager.get_session.return_value = None
     manager.create_session.return_value = MagicMock()
-    for module in (session_workspace, terminal_handlers):
+    for module in (session_workspace, terminal_handlers, terminal_workspace):
         monkeypatch.setattr(module, "simple_pty_manager", manager)
     return manager
 
@@ -76,8 +53,8 @@ def leasing(monkeypatch, tmp_path):
     monkeypatch.setattr(session_workspace, "get_async_session_factory", lambda: _db)
     monkeypatch.setattr(platform_admin, "get_async_session_factory", lambda: _db)  # the live admin read (#23133)
     taken = AsyncMock(
-        side_effect=lambda _db, company_id, owner, root, holder, renew_only=False: SimpleNamespace(
-            path=session_workspace_path(root, company_id, owner)
+        side_effect=lambda _db, company_id, owner, root, holder, renew_only=False, generation=None: SimpleNamespace(
+            path=session_workspace_path(root, company_id, owner), generation=1
         )
     )
     monkeypatch.setattr(session_workspace, "acquire_session_workspace", taken)

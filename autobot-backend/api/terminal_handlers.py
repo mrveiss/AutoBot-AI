@@ -32,7 +32,7 @@ from fastapi import WebSocket
 
 # Import models from dedicated module (Issue #185)
 from api.schemas_terminal import SecurityLevel
-from api.terminal_workspace import WORKSPACE_USING_MESSAGES, TerminalWorkspaceMixin
+from api.terminal_workspace import WORKSPACE_USING_MESSAGES, TerminalWorkspaceMixin, text_submits_line
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import CommandRisk
 from chat_history import ChatHistoryManager
@@ -131,7 +131,7 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
             return
         try:
             self.workspace_dir = await self._lease_workspace()
-            self.pty_process = simple_pty_manager.create_session(self.session_id, initial_cwd=self.workspace_dir)
+            self.pty_process = self._create_shell(simple_pty_manager)
         except Exception as e:
             logger.error("Could not initialize PTY process: %s", e)
             self.pty_process = None
@@ -209,21 +209,20 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
         except Exception as e:
             logger.error("Error sending message: %s", e)
 
-    async def send_to_terminal(self, text: str):
-        """Send text input to terminal process"""
+    async def send_to_terminal(self, text: str) -> bool:
+        """Send text input to terminal process; False (after telling the client) if it was not written."""
         if self.pty_process and self.pty_process.is_alive():
-            # Send to actual PTY process
             try:
                 success = self.pty_process.write_input(text)
                 if not success:
                     await self.send_message({"type": "error", "content": "Failed to write to terminal"})
-                return
+                return bool(success)
             except Exception as e:
                 logger.error("Error writing to PTY: %s", e)
                 await self.send_message({"type": "error", "content": "Terminal error"})
         else:
-            # PTY not available
             await self.send_message({"type": "error", "content": "Terminal not available"})
+        return False
 
     async def start(self):
         """Start the terminal session"""
@@ -488,7 +487,7 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
         try:
             message_type = message.get("type", "unknown")
             logger.info(f"[HANDLE MSG] Session {self.session_id}, Type: {message_type}, Message: {str(message)[:100]}")
-            if message_type in WORKSPACE_USING_MESSAGES and not await self._renew_workspace():
+            if message_type in WORKSPACE_USING_MESSAGES and not await self._renew_for_input(message):
                 return
 
             # Log all messages for security tracking
@@ -577,12 +576,11 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
             await self.send_message({**security_warning_payload(command, risk_level), "timestamp": time.time()})
             return True  # Command was blocked
 
-        # Send to terminal
-        await self.send_to_terminal(text)
-
-        # Log command completion
+        # Last gate before the shell (#23221): a refused or failed write is recorded as refused, not as sent
+        if not await self.send_confirmed_line(text):
+            await self._log_command_to_terminal_logger(command, "refused")
+            return True
         await self._log_command_to_terminal_logger(command, "sent")
-
         return False  # Command was not blocked
 
     def _extract_input_text(self, message: dict) -> str:
@@ -593,7 +591,7 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
 
     def _extract_command_from_buffer(self, text: str) -> str:
         """Extract complete command from buffer and text. Issue #620."""
-        command = (self._command_buffer + text).split("\r")[0].split("\n")[0].strip()
+        command = self.first_submitted_line(self._command_buffer + text)
         self._command_buffer = ""  # Reset buffer
         return command
 
@@ -613,10 +611,10 @@ class TerminalWebSocket(TerminalWorkspaceMixin):
         await self._chat.write_to_transcript(text)
 
         # Check if command is complete (Enter pressed)
-        if "\r" in text or "\n" in text:
+        if text_submits_line(text):  # Enter or Ctrl+O: the same security check for both
             command = self._extract_command_from_buffer(text)
             if not command:
-                await self.send_to_terminal(text)
+                await self.send_confirmed_line(text)
                 return
 
             logger.info(f"[COMPLETE COMMAND] Session {self.session_id}: {repr(command)}")
@@ -1055,7 +1053,7 @@ class TerminalManager:
                 terminal = self.active_connections[session_id]
 
         if terminal:
-            await terminal.send_to_terminal(text)
+            await terminal.send_gated_input(text)
             # Re-acquire lock for stats update
             async with self._lock:
                 if session_id in self.session_stats:
