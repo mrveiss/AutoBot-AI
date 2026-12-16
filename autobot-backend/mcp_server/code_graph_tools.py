@@ -12,10 +12,9 @@ functions the HTTP routes call, so the tool and the route cannot give different 
 * ``code.similar``        -- stored code patterns most similar to a snippet.
 
 Read-only by construction: this module imports no indexing, deletion or storage-write function, and
-the tool table below is the whole surface. Access is the ``code`` MCP scope; a ``code`` token reads
-the cross-source graph exactly as the admin-gated ``/impact`` route does, so it is granted
-deliberately and is not part of the default stdio scopes. Similar-code is per source and is
-authorised as a caller with no owner identity: only unowned, public or shared sources are readable.
+the tool table below is the whole surface. Access is the ``code`` MCP scope. Every tool is per source
+(#21010): ``source_id`` is required, the graph read is filtered by it, and the source is authorised as a
+caller with no owner identity -- only unowned, public or shared sources are readable.
 
 Every response is capped at ``CODE_TOOL_MAX_ITEMS`` entries per list and says what it omitted.
 """
@@ -26,6 +25,7 @@ from typing import Any, Dict
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, model_validator
 
+from api.source_scope import SourceIdBody
 from autobot_shared.code_graph.commit_freshness import COMMIT_PATTERN
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import DEFAULT_ROUTE_DEADLINE_SECONDS
@@ -40,6 +40,8 @@ _MCP_SOURCE_PRINCIPAL = {"mcp_client": True}
 
 _LISTS = ("candidates", "reached", "edges", "skipped_edges", "results")
 
+_SOURCE_ID = {"type": "string", "description": "Registered code source to read (required)"}
+
 _EXPECTED_COMMIT = {
     "type": "string",
     "description": "Commit you expect the index to describe; a mismatch comes back with stale=true.",
@@ -52,10 +54,11 @@ CODE_TOOLS: Dict[str, Dict[str, Any]] = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                "source_id": _SOURCE_ID,
                 "symbol": {"type": "string", "description": "Symbol name to resolve"},
                 "expected_commit": _EXPECTED_COMMIT,
             },
-            "required": ["symbol"],
+            "required": ["source_id", "symbol"],
         },
     },
     "code.affected": {
@@ -63,7 +66,9 @@ CODE_TOOLS: Dict[str, Dict[str, Any]] = {
         "Reports the commit the graph was built at, the walk's coverage and whether it is stale.",
         "inputSchema": {
             "type": "object",
+            "required": ["source_id"],
             "properties": {
+                "source_id": _SOURCE_ID,
                 "symbol": {"type": "string", "description": "Symbol name; ambiguous names return candidates"},
                 "node_id": {"type": "string", "description": "Exact graph node id"},
                 "max_depth": {"type": "integer", "description": "Hop limit, 1-20"},
@@ -94,11 +99,13 @@ CODE_TOOLS: Dict[str, Dict[str, Any]] = {
 
 
 class _ResolveArgs(BaseModel):
+    source_id: SourceIdBody
     symbol: str = Field(..., min_length=1, max_length=500)
     expected_commit: str | None = Field(None, pattern=COMMIT_PATTERN)
 
 
 class _AffectedArgs(BaseModel):
+    source_id: SourceIdBody
     symbol: str | None = Field(None, min_length=1, max_length=500)
     node_id: str | None = Field(None, min_length=1, max_length=1000)
     max_depth: int | None = Field(None, ge=1, le=20)
@@ -113,7 +120,7 @@ class _AffectedArgs(BaseModel):
 
 class _SimilarArgs(BaseModel):
     code: str = Field(..., min_length=1, max_length=20_000)
-    source_id: str = Field(..., pattern=r"^[A-Za-z0-9_.-]{1,128}$")
+    source_id: SourceIdBody
     pattern_type: str | None = Field(None, max_length=100)
     limit: int = Field(QueryDefaults.DEFAULT_SEARCH_LIMIT, ge=1, le=50)
     expected_commit: str | None = Field(None, pattern=COMMIT_PATTERN)
@@ -139,29 +146,41 @@ def _queries() -> Any:
 class CodeGraphToolsMixin:
     """The ``code.*`` handlers, resolved by name in ``AutoBotMCPServer._dispatch_tool``."""
 
+    @staticmethod
+    async def _unauthorised(source_id: str) -> Dict[str, Any] | None:
+        """The error answer when the MCP caller may not read *source_id*, else None (404 on unknown or private)."""
+        from api.codebase_analytics.endpoints.shared import authorize_source_access
+
+        try:
+            await authorize_source_access(source_id, _MCP_SOURCE_PRINCIPAL)
+        except HTTPException as exc:
+            return {"error": exc.detail, "source_id": source_id}
+        return None
+
     async def _code_resolve_symbol(self, **arguments: Any) -> Dict[str, Any]:
         args = _ResolveArgs(**arguments)
+        if (refused := await self._unauthorised(args.source_id)) is not None:
+            return refused
         answer = await asyncio.wait_for(
-            _queries().resolve_symbol(args.symbol, args.expected_commit), DEFAULT_ROUTE_DEADLINE_SECONDS
+            _queries().resolve_symbol(args.symbol, args.source_id, args.expected_commit), DEFAULT_ROUTE_DEADLINE_SECONDS
         )
         return bound_lists(answer)
 
     async def _code_affected(self, **arguments: Any) -> Dict[str, Any]:
         args = _AffectedArgs(**arguments)
-        walk = _queries().query_affected(args.node_id, args.symbol, args.max_depth, args.expected_commit)
+        if (refused := await self._unauthorised(args.source_id)) is not None:
+            return refused
+        walk = _queries().query_affected(
+            args.source_id, args.node_id, args.symbol, args.max_depth, args.expected_commit
+        )
         return bound_lists(await asyncio.wait_for(walk, DEFAULT_ROUTE_DEADLINE_SECONDS))
 
     async def _code_similar(self, **arguments: Any) -> Dict[str, Any]:
         args = _SimilarArgs(**arguments)
-        from api.codebase_analytics.endpoints.shared import authorize_source_access
-
-        queries = _queries()
-        try:
-            await authorize_source_access(args.source_id, _MCP_SOURCE_PRINCIPAL)
-        except HTTPException as exc:
-            return {"error": exc.detail, "source_id": args.source_id}
+        if (refused := await self._unauthorised(args.source_id)) is not None:
+            return refused
         hits = await asyncio.wait_for(
-            queries.find_similar_code(args.code, args.source_id, args.pattern_type, args.limit),
+            _queries().find_similar_code(args.code, args.source_id, args.pattern_type, args.limit),
             DEFAULT_ROUTE_DEADLINE_SECONDS,
         )
-        return bound_lists(queries.similar_code_answer(hits, args.source_id, args.expected_commit))
+        return bound_lists(_queries().similar_code_answer(hits, args.source_id, args.expected_commit))

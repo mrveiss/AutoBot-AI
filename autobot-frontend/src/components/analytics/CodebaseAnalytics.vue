@@ -176,9 +176,9 @@
         @scan-file="handleFileScan"
       />
 
-      <!-- Impact Analysis (#13506): what transitively calls a node. Self-contained —
-           it owns its own query and fetch, so it takes no props from this view. -->
-      <CodebaseImpactPanel />
+      <!-- Impact Analysis (#13506): what transitively calls a node. It owns its own query and
+           fetch; the route requires the code source, so the view's scoper is passed (#21010). -->
+      <CodebaseImpactPanel :with-source-id="withSourceId" />
 
       <!-- Duplicate Code Analysis (#1469, #184) -->
       <DuplicatesSection
