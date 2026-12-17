@@ -21,7 +21,18 @@ def test_a_plain_yes_is_sufficient(answer):
     assert _verdict(answer) == SufficiencyVerdict.SUFFICIENT
 
 
-@pytest.mark.parametrize("answer", ["NO, IT DOES NOT. YES, PARTS ARE RELEVANT", "I CANNOT SAY YES", "YES BUT NO"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "NO, IT DOES NOT. YES, PARTS ARE RELEVANT",
+        "I CANNOT SAY YES",
+        "YES BUT NO",
+        "YES, NOT SUFFICIENT",
+        "Yes, but insufficient",
+        "YES, IT ISN'T",
+        "NO, YES",
+    ],
+)
 def test_a_negated_or_mixed_answer_is_not_sufficient(answer):
     assert _verdict(answer) != SufficiencyVerdict.SUFFICIENT
 
@@ -79,3 +90,21 @@ async def test_the_heuristic_only_path_is_unchanged_when_the_llm_pass_is_off():
     with patch("services.context_sufficiency._llm_evaluate") as llm:
         await evaluator.evaluate("some query words here", "short")
     llm.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("llm_pass", [True, False])
+async def test_total_evaluations_counts_each_evaluation_once(llm_pass):
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from services.context_sufficiency import ContextSufficiencyEvaluator, SufficiencyConfig
+
+    evaluator = ContextSufficiencyEvaluator(SufficiencyConfig(enable_llm_pass=llm_pass))
+    llm = MagicMock(chat=AsyncMock(side_effect=RuntimeError("down")))
+    with patch("services.llm_service.get_llm_service", return_value=llm):
+        result = await evaluator.evaluate("some query words here", "some query words here and a bit more context text")
+    stats = evaluator.get_stats()
+    assert stats["total_evaluations"] == 1
+    if result.llm_used:
+        assert result.verdict == SufficiencyVerdict.INSUFFICIENT
+        assert stats["heuristic_inconclusive"] == 1 and stats["insufficient"] == 1

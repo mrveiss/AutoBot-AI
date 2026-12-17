@@ -61,6 +61,6 @@ async def test_identity_comes_from_the_user_field_not_the_text(slack):
 async def test_request_approval_records_the_allowed_senders(slack):
     slack._make_slack_request = AsyncMock(return_value={"ok": True, "ts": "1.0"})
     slack._store_approval_thread = AsyncMock(return_value=True)
-    base = {"channel": "C1", "approval_id": "a-1", "title": "t"}
+    base = {"channel": "C1", "approval_id": "a-1", "title": "t", "description": "d"}
     await slack.request_approval({**base, "allowed_senders": ["UOWNER", "", 3]})
     slack._store_approval_thread.assert_awaited_once_with("a-1", "C1", "1.0", ("UOWNER",))

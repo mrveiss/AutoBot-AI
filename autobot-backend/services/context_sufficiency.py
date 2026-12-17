@@ -294,6 +294,9 @@ def _build_sufficiency_messages(query: str, context: str) -> List[Dict]:
 
 
 _VERDICT_TOKEN_RE = re.compile(r"^[^A-Z0-9]*(YES|NO)\b", re.ASCII)
+# A negation or the opposite token after YES ("YES, NOT SUFFICIENT") contradicts it; so does YES/SUFFICIENT after NO.
+_AFTER_YES_RE = re.compile(r"\b(NO|NOT|NEVER|CANNOT|INSUFFICIENT|INCOMPLETE)\b|N'T\b", re.ASCII)
+_AFTER_NO_RE = re.compile(r"\b(YES|SUFFICIENT)\b", re.ASCII)
 
 
 def _leading_verdict(answer: str) -> str | None:
@@ -308,8 +311,8 @@ def _leading_verdict(answer: str) -> str | None:
     match = _VERDICT_TOKEN_RE.match(text)
     if match is None:
         return None
-    other = "NO" if match.group(1) == "YES" else "YES"
-    if re.search(rf"\b{other}\b", text[match.end() :]):
+    contradiction = _AFTER_YES_RE if match.group(1) == "YES" else _AFTER_NO_RE
+    if contradiction.search(text[match.end() :]):
         return None
     return match.group(1)
 
@@ -400,7 +403,8 @@ class ContextSufficiencyEvaluator:
         self._config = config or SufficiencyConfig()
         self._sufficient_count = 0
         self._insufficient_count = 0
-        self._inconclusive_count = 0
+        self._inconclusive_count = 0  # final verdict INCONCLUSIVE (no LLM pass resolved it)
+        self._heuristic_inconclusive_count = 0  # heuristic stage handed off; not a verdict bucket
         self._llm_calls = 0
         self._bypassed_count = 0
 
@@ -436,7 +440,7 @@ class ContextSufficiencyEvaluator:
         result = _heuristic_evaluate(query, context, cached_at, self._config)
 
         if result.verdict == SufficiencyVerdict.INCONCLUSIVE:
-            self._inconclusive_count += 1
+            self._heuristic_inconclusive_count += 1
 
             if self._config.enable_llm_pass:
                 llm_result = await _llm_evaluate(query, context, self._config.llm_timeout)
@@ -449,6 +453,8 @@ class ContextSufficiencyEvaluator:
             self._sufficient_count += 1
         elif result.verdict == SufficiencyVerdict.INSUFFICIENT:
             self._insufficient_count += 1
+        else:
+            self._inconclusive_count += 1
 
         return result
 
@@ -461,6 +467,7 @@ class ContextSufficiencyEvaluator:
             "sufficient": self._sufficient_count,
             "insufficient": self._insufficient_count,
             "inconclusive": self._inconclusive_count,
+            "heuristic_inconclusive": self._heuristic_inconclusive_count,
             "bypassed": self._bypassed_count,
             "llm_calls": self._llm_calls,
             "keyword_threshold": self._config.keyword_threshold,
