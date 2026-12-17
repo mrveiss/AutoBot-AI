@@ -35,6 +35,11 @@
       <EmbeddingSwitchManager />
     </div>
 
+    <!-- Organisation model preference (#21366): its save route is admin-only -->
+    <div v-if="userStore.isAdmin" class="tools-section">
+      <OrgModelConfigPanel />
+    </div>
+
     <!-- Failed Vectorizations Manager -->
     <div class="tools-section">
       <FailedVectorizationsManager />
@@ -106,6 +111,7 @@ import CleanupStatistics from '@/components/knowledge/CleanupStatistics.vue'
 import BackupManager from '@/components/knowledge/BackupManager.vue'
 import SystemKnowledgeManager from '@/components/knowledge/SystemKnowledgeManager.vue'
 import EmbeddingSwitchManager from '@/components/knowledge/EmbeddingSwitchManager.vue'
+import OrgModelConfigPanel from '@/components/knowledge/OrgModelConfigPanel.vue'
 import { useUserStore } from '@/stores/useUserStore'
 import FailedVectorizationsManager from '@/components/knowledge/FailedVectorizationsManager.vue'
 import ManPageManager from '@/components/manpage/ManPageManager.vue'
