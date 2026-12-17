@@ -16,6 +16,8 @@ Environment variables:
                                   (default: #agent-notifications)
     SLACK_APPROVALS_CHANNEL   — Channel for approval request messages
                                   (default: same as SLACK_NOTIFICATIONS_CHANNEL)
+    SLACK_APPROVER_IDS        — Comma-separated Slack user ids who may decide an approval
+                                  when the session has no Slack remote target (#23292)
 """
 
 from typing import Any, Dict
@@ -23,10 +25,33 @@ from typing import Any, Dict
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
+from services.remote_approval_routing import RemoteApprovalRouting
 
 logger = get_logger(__name__)
 
 _SLACK_NOTIFICATIONS_CHANNEL_DEFAULT = "#agent-notifications"
+
+
+async def resolve_slack_approvers(session_id: str | None) -> tuple[str, ...]:
+    """Slack user ids allowed to decide *session_id*'s approvals (#23292).
+
+    The session's Slack remote target wins; otherwise the configured ``SLACK_APPROVER_IDS``.
+    Empty means nobody, so the approval can only be answered in the web UI.
+    """
+    target = await RemoteApprovalRouting().target_for(session_id) if session_id else None
+    if target is not None and target.platform == "slack":
+        return target.allowed_senders
+    return tuple(part.strip() for part in config.slack_approver_ids.split(",") if part.strip())
+
+
+def _warn_if_web_only(approval_id: str, allowed_senders: tuple[str, ...]) -> None:
+    """An approval nobody on Slack may answer must not look like a hang."""
+    if not allowed_senders:
+        logger.warning(
+            "Slack approval %s has no allowed approvers; it can only be answered in the web UI "
+            "(set SLACK_APPROVER_IDS or a Slack remote target)",
+            approval_id,
+        )
 
 
 class _NullSlackHook:
@@ -53,6 +78,7 @@ class _NullSlackHook:
         description: str,
         approval_type: str = "tool",
         requested_by: str = "AutoBot",
+        allowed_senders: tuple[str, ...] = (),
     ) -> None:
         pass
 
@@ -62,6 +88,7 @@ class _NullSlackHook:
         question: str,
         choices: list[str] | None = None,
         task_id: str | None = None,
+        allowed_senders: tuple[str, ...] = (),
     ) -> None:
         pass
 
@@ -125,6 +152,7 @@ class _SlackHook:
         description: str,
         approval_type: str = "tool",
         requested_by: str = "AutoBot",
+        allowed_senders: tuple[str, ...] = (),
     ) -> None:
         params: Dict[str, Any] = {
             "channel": self._approvals_channel,
@@ -133,7 +161,9 @@ class _SlackHook:
             "description": description,
             "approval_type": approval_type,
             "requested_by": requested_by,
+            "allowed_senders": list(allowed_senders),
         }
+        _warn_if_web_only(approval_id, allowed_senders)
         try:
             await self._integration.request_approval(params)
         except Exception as exc:
@@ -145,6 +175,7 @@ class _SlackHook:
         question: str,
         choices: list[str] | None = None,
         task_id: str | None = None,
+        allowed_senders: tuple[str, ...] = (),
     ) -> None:
         """Notify the Slack approvals channel that the agent needs a human answer (#10553).
 
@@ -164,7 +195,9 @@ class _SlackHook:
             "description": description,
             "approval_type": "human_question",
             "requested_by": "AgentLoop",
+            "allowed_senders": list(allowed_senders),
         }
+        _warn_if_web_only(question_id, allowed_senders)
         try:
             await self._integration.request_approval(params)
         except Exception as exc:
