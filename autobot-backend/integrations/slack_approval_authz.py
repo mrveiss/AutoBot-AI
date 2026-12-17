@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""#23292: who may decide a Slack thread approval, via the remote-approval authorisation."""
+"""#23292: who may decide a Slack thread approval, via the remote-approval authorisation.
+
+The channel half of ``reply_is_authorised`` holds by construction: replies are read from the
+channel stored with the thread, so the channel passed in is always the delivery's own.
+"""
 
 from typing import Any, Dict, List
 

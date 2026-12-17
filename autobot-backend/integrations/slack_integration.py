@@ -29,6 +29,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from integrations.base import IntegrationAction
 from integrations.communication_integration import SlackIntegration
 from integrations.slack_approval_authz import clean_senders, first_authorised_verdict
+from integrations.slack_approval_blocks import approval_blocks
 
 logger = get_logger(__name__)
 
@@ -72,37 +73,6 @@ class SlackChannelMapping:
             approvals_channel=data.get("approvals_channel"),
             status_channel=data.get("status_channel"),
         )
-
-
-def _approval_actions(approval_id: str) -> Dict[str, Any]:
-    """The approve/reject button row of an approval message."""
-    return {
-        "type": "actions",
-        "elements": [
-            {
-                "type": "button",
-                "text": {
-                    "type": "plain_text",
-                    "text": "Approve",
-                    "emoji": True,
-                },
-                "style": "primary",
-                "value": f"approve:{approval_id}",
-                "action_id": f"approval_approve_{approval_id}",
-            },
-            {
-                "type": "button",
-                "text": {
-                    "type": "plain_text",
-                    "text": "Reject",
-                    "emoji": True,
-                },
-                "style": "danger",
-                "value": f"reject:{approval_id}",
-                "action_id": f"approval_reject_{approval_id}",
-            },
-        ],
-    }
 
 
 class SlackNotificationIntegration(SlackIntegration):
@@ -277,51 +247,6 @@ class SlackNotificationIntegration(SlackIntegration):
                 "task_id": params.get("task_id"),
             }
 
-    @staticmethod
-    def _approval_blocks(params: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Block Kit layout for an approval request message."""
-        approval_id = params["approval_id"]
-        blocks = [
-            {
-                "type": "header",
-                "text": {
-                    "type": "plain_text",
-                    "text": f":rotating_light: Approval Required: {params['title']}",
-                    "emoji": True,
-                },
-            },
-            {
-                "type": "section",
-                "fields": [
-                    {
-                        "type": "mrkdwn",
-                        "text": f"*Type:*\n{params.get('approval_type', 'action')}",
-                    },
-                    {
-                        "type": "mrkdwn",
-                        "text": f"*Requested by:*\n{params.get('requested_by', 'AutoBot')}",
-                    },
-                ],
-            },
-            {
-                "type": "section",
-                "text": {
-                    "type": "mrkdwn",
-                    "text": f"*Description:*\n{params['description']}",
-                },
-            },
-            {"type": "divider"},
-            {
-                "type": "section",
-                "text": {
-                    "type": "mrkdwn",
-                    "text": ("Reply *approve* or *reject* in this thread, " "or use the buttons below."),
-                },
-            },
-            _approval_actions(approval_id),
-        ]
-        return blocks
-
     async def request_approval(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Post an approval request with approve/reject action buttons.
 
@@ -338,7 +263,7 @@ class SlackNotificationIntegration(SlackIntegration):
         """
         try:
             approval_id = params["approval_id"]
-            blocks = self._approval_blocks(params)
+            blocks = approval_blocks(params)
 
             url = f"{self.base_url}/chat.postMessage"
             headers = {"Authorization": f"Bearer {self.config.token}"}
