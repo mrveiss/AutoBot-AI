@@ -293,26 +293,40 @@ def _build_sufficiency_messages(query: str, context: str) -> List[Dict]:
     ]
 
 
-def _parse_llm_verdict(answer: str, elapsed_ms: float) -> SufficiencyResult | None:
-    """Parse LLM YES/NO response into a SufficiencyResult. Ref: #1374."""
+_VERDICT_TOKEN_RE = re.compile(r"^[^A-Z0-9]*(YES|NO)\b", re.ASCII)
+
+
+def _leading_verdict(answer: str) -> str | None:
+    """The leading YES/NO token of *answer*, or None when it is not clearly one.
+
+    The model is told to answer with ONLY one word, so the verdict is the first token. A word that
+    merely contains it ("EYES"), a negated hedge ("CANNOT SAY YES") and a mixed answer
+    ("NO ... YES ...") are not verdicts: a substring match read all three as YES and skipped
+    retrieval (#23282).
+    """
     text = answer.strip().upper()
-    if "YES" in text:
-        return SufficiencyResult(
-            verdict=SufficiencyVerdict.SUFFICIENT,
-            confidence=0.85,
-            reason="LLM confirmed context sufficiency",
-            llm_used=True,
-            evaluation_ms=elapsed_ms,
-        )
-    if "NO" in text:
-        return SufficiencyResult(
-            verdict=SufficiencyVerdict.INSUFFICIENT,
-            confidence=0.85,
-            reason="LLM determined context insufficient",
-            llm_used=True,
-            evaluation_ms=elapsed_ms,
-        )
-    return None
+    match = _VERDICT_TOKEN_RE.match(text)
+    if match is None:
+        return None
+    other = "NO" if match.group(1) == "YES" else "YES"
+    if re.search(rf"\b{other}\b", text[match.end() :]):
+        return None
+    return match.group(1)
+
+
+def _parse_llm_verdict(answer: str, elapsed_ms: float) -> SufficiencyResult | None:
+    """Parse LLM YES/NO response into a SufficiencyResult; anything unclear is None. Ref: #1374, #23282."""
+    verdict = _leading_verdict(answer)
+    if verdict is None:
+        return None
+    sufficient = verdict == "YES"
+    return SufficiencyResult(
+        verdict=SufficiencyVerdict.SUFFICIENT if sufficient else SufficiencyVerdict.INSUFFICIENT,
+        confidence=0.85,
+        reason="LLM confirmed context sufficiency" if sufficient else "LLM determined context insufficient",
+        llm_used=True,
+        evaluation_ms=elapsed_ms,
+    )
 
 
 async def _llm_evaluate(
