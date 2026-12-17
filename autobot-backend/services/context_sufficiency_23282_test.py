@@ -4,6 +4,8 @@
 # Author: mrveiss
 """#23282: only a leading YES reads as SUFFICIENT; a substring never does."""
 
+import asyncio
+
 import pytest
 
 from services.context_sufficiency import SufficiencyVerdict, _parse_llm_verdict
@@ -55,11 +57,25 @@ async def test_a_consulted_llm_with_an_unparseable_answer_is_insufficient(answer
 
 
 @pytest.mark.asyncio
-async def test_an_llm_failure_still_defers_to_the_heuristic():
+@pytest.mark.parametrize("error", [RuntimeError("down"), asyncio.TimeoutError()])
+async def test_a_consulted_llm_that_errors_or_times_out_is_insufficient(error):
     from unittest.mock import AsyncMock, MagicMock, patch
 
     from services.context_sufficiency import _llm_evaluate
 
-    llm = MagicMock(chat=AsyncMock(side_effect=RuntimeError("down")))
+    llm = MagicMock(chat=AsyncMock(side_effect=error))
     with patch("services.llm_service.get_llm_service", return_value=llm):
-        assert await _llm_evaluate("q", "ctx", 1.0) is None
+        result = await _llm_evaluate("q", "ctx", 1.0)
+    assert result is not None and result.verdict == SufficiencyVerdict.INSUFFICIENT
+
+
+@pytest.mark.asyncio
+async def test_the_heuristic_only_path_is_unchanged_when_the_llm_pass_is_off():
+    from unittest.mock import patch
+
+    from services.context_sufficiency import ContextSufficiencyEvaluator, SufficiencyConfig
+
+    evaluator = ContextSufficiencyEvaluator(SufficiencyConfig(enable_llm_pass=False))
+    with patch("services.context_sufficiency._llm_evaluate") as llm:
+        await evaluator.evaluate("some query words here", "short")
+    llm.assert_not_called()

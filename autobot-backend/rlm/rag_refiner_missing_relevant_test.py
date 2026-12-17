@@ -37,3 +37,13 @@ async def test_a_refined_query_every_round_is_bounded_by_max_reflections():
     with patch.object(AdaptiveRAGRefiner, "_call_llm", AsyncMock(return_value=raw)):
         _, history = await refiner.adaptive_refine("q", search)
     assert len(history) == refiner.config.max_reflections + 1
+
+
+@pytest.mark.asyncio
+async def test_a_raising_evaluator_is_not_relevant_and_stops_within_the_bound():
+    refiner = AdaptiveRAGRefiner()
+    search = AsyncMock(return_value=[type("R", (), {"content": "x"})()])
+    with patch.object(AdaptiveRAGRefiner, "_call_llm", AsyncMock(side_effect=RuntimeError("down"))):
+        _, history = await refiner.adaptive_refine("q", search)
+    assert history[0]["is_relevant"] is False
+    assert len(history) <= refiner.config.max_reflections + 1

@@ -98,11 +98,11 @@ class AdaptiveRAGRefiner:
             return self._parse(raw)
         except Exception as exc:
             logger.warning(
-                "RAG refiner evaluation failed: %s — keeping original query",
+                "RAG refiner evaluation failed: %s — keeping original query, not relevant",
                 exc,
             )
             return RefinementResult(
-                is_relevant=True,
+                is_relevant=False,
                 score=0.5,
                 refined_query="none",
                 reason=f"Evaluation error: {exc}",
