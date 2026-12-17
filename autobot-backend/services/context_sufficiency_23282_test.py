@@ -36,3 +36,30 @@ def test_a_leading_no_is_insufficient(answer):
 
 def test_a_word_starting_with_no_is_not_a_verdict():
     assert _verdict("NOTHING USEFUL") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["EYES", "I CANNOT SAY YES", ""])
+async def test_a_consulted_llm_with_an_unparseable_answer_is_insufficient(answer):
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from services.context_sufficiency import _llm_evaluate
+
+    llm = MagicMock(chat=AsyncMock(return_value=MagicMock(content=answer)))
+    with (
+        patch("services.llm_service.get_llm_service", return_value=llm),
+        patch("services.context_sufficiency.response_failed", return_value=False),
+    ):
+        result = await _llm_evaluate("q", "ctx", 1.0)
+    assert result is not None and result.verdict == SufficiencyVerdict.INSUFFICIENT
+
+
+@pytest.mark.asyncio
+async def test_an_llm_failure_still_defers_to_the_heuristic():
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from services.context_sufficiency import _llm_evaluate
+
+    llm = MagicMock(chat=AsyncMock(side_effect=RuntimeError("down")))
+    with patch("services.llm_service.get_llm_service", return_value=llm):
+        assert await _llm_evaluate("q", "ctx", 1.0) is None

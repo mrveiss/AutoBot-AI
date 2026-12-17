@@ -329,6 +329,17 @@ def _parse_llm_verdict(answer: str, elapsed_ms: float) -> SufficiencyResult | No
     )
 
 
+def _unparseable_verdict(elapsed_ms: float) -> SufficiencyResult:
+    """The LLM answered but not with a clear YES/NO: never SUFFICIENT, so retrieval runs (#23282)."""
+    return SufficiencyResult(
+        verdict=SufficiencyVerdict.INSUFFICIENT,
+        confidence=0.5,
+        reason="LLM answer was not a clear YES or NO",
+        llm_used=True,
+        evaluation_ms=elapsed_ms,
+    )
+
+
 async def _llm_evaluate(
     query: str,
     context: str,
@@ -357,7 +368,7 @@ async def _llm_evaluate(
         elapsed = (time.monotonic() - start) * 1000
         if response_failed(response, what="Context sufficiency check"):
             return None
-        return _parse_llm_verdict(response.content, elapsed)
+        return _parse_llm_verdict(response.content, elapsed) or _unparseable_verdict(elapsed)
 
     except asyncio.TimeoutError:
         logger.debug("LLM sufficiency check timed out after %.1fs", timeout)
