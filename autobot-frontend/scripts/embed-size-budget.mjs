@@ -16,7 +16,7 @@ const DIST_FILE = 'dist-embed/embed.js'
 // vite.embed.config.ts documents ~80-120 kB gzipped (Vue 3 runtime included). 150 KiB leaves
 // ~25% headroom over the documented top end, so ordinary growth passes while a stray heavy
 // dependency pulled into the widget (hundreds of kB) fails the build.
-export const EMBED_GZIP_BUDGET_BYTES = 150 * 1024
+const EMBED_GZIP_BUDGET_BYTES = 150 * 1024
 
 let content
 try {

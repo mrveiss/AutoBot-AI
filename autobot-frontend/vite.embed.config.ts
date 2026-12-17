@@ -17,6 +17,8 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { autobotUiResolve } from '../libs/autobot-ui/vite-resolve.ts'
 
+const kitResolve = autobotUiResolve()
+
 export default defineConfig({
   plugins: [vue()],
   resolve: {
@@ -26,9 +28,9 @@ export default defineConfig({
     // symlink to the main checkout in a worktree) and its bare imports would not dedupe to the
     // app's single vue. The embed graph does not import the kit today; this keeps it buildable
     // the day it does. (The alternative, a guard keeping src/embed free of the kit, was rejected.)
-    dedupe: autobotUiResolve().dedupe,
+    dedupe: kitResolve.dedupe,
     alias: [
-      ...autobotUiResolve().alias,
+      ...kitResolve.alias,
       { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
       { find: 'vue', replacement: 'vue/dist/vue.esm-bundler.js' },
     ],
