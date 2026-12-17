@@ -340,36 +340,38 @@ def _unparseable_verdict(elapsed_ms: float, reason: str = "LLM answer was not a 
     )
 
 
-async def _llm_evaluate(
-    query: str,
-    context: str,
-    timeout: float,
-) -> SufficiencyResult | None:
-    """Ask a small LLM whether context sufficiently answers the query.
+async def _ask_llm_verdict(query: str, context: str, timeout: float) -> SufficiencyResult:
+    """One bounded LLM call and its parse; raises on timeout or provider error."""
+    import asyncio
 
-    Returns None if LLM call fails or times out. Ref: #1374.
+    from services.llm_service import get_llm_service
+
+    start = time.monotonic()
+    response = await asyncio.wait_for(
+        get_llm_service().chat(
+            messages=_build_sufficiency_messages(query, context),
+            llm_type=LLMType.TASK,
+            max_tokens=5,
+            temperature=0.0,
+        ),
+        timeout=timeout,
+    )
+    elapsed = (time.monotonic() - start) * 1000
+    if response_failed(response, what="Context sufficiency check"):
+        return _unparseable_verdict(elapsed, "LLM sufficiency call failed")
+    return _parse_llm_verdict(response.content, elapsed) or _unparseable_verdict(elapsed)
+
+
+async def _llm_evaluate(query: str, context: str, timeout: float) -> SufficiencyResult:
+    """Ask a small LLM whether context sufficiently answers the query. Ref: #1374.
+
+    Never returns None: a call that fails, errors, times out or answers unclearly is INSUFFICIENT,
+    so the cache is not served on an LLM pass that gave no YES (#23282).
     """
     import asyncio
 
     try:
-        from services.llm_service import get_llm_service
-
-        llm = get_llm_service()
-        start = time.monotonic()
-        response = await asyncio.wait_for(
-            llm.chat(
-                messages=_build_sufficiency_messages(query, context),
-                llm_type=LLMType.TASK,
-                max_tokens=5,
-                temperature=0.0,
-            ),
-            timeout=timeout,
-        )
-        elapsed = (time.monotonic() - start) * 1000
-        if response_failed(response, what="Context sufficiency check"):
-            return _unparseable_verdict(elapsed, "LLM sufficiency call failed")
-        return _parse_llm_verdict(response.content, elapsed) or _unparseable_verdict(elapsed)
-
+        return await _ask_llm_verdict(query, context, timeout)
     except asyncio.TimeoutError:
         logger.debug("LLM sufficiency check timed out after %.1fs", timeout)
         return _unparseable_verdict(timeout * 1000, "LLM sufficiency check timed out")
@@ -438,11 +440,10 @@ class ContextSufficiencyEvaluator:
 
             if self._config.enable_llm_pass:
                 llm_result = await _llm_evaluate(query, context, self._config.llm_timeout)
-                if llm_result is not None:
-                    self._llm_calls += 1
-                    llm_result.keyword_coverage = result.keyword_coverage
-                    llm_result.temporal_ok = result.temporal_ok
-                    result = llm_result
+                self._llm_calls += 1  # LLM passes attempted, including ones that failed or timed out
+                llm_result.keyword_coverage = result.keyword_coverage
+                llm_result.temporal_ok = result.temporal_ok
+                result = llm_result
 
         if result.verdict == SufficiencyVerdict.SUFFICIENT:
             self._sufficient_count += 1
