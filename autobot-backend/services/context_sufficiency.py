@@ -307,7 +307,7 @@ def _leading_verdict(answer: str) -> str | None:
     ("NO ... YES ...") are not verdicts: a substring match read all three as YES and skipped
     retrieval (#23282).
     """
-    text = answer.strip().upper()
+    text = answer.strip().upper().replace("\u2019", "'").replace("\u2018", "'")
     match = _VERDICT_TOKEN_RE.match(text)
     if match is None:
         return None

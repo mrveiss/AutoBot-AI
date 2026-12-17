@@ -30,6 +30,7 @@ def test_a_plain_yes_is_sufficient(answer):
         "YES, NOT SUFFICIENT",
         "Yes, but insufficient",
         "YES, IT ISN'T",
+        "YES, IT ISN\u2019T",
         "NO, YES",
     ],
 )
@@ -92,9 +93,8 @@ async def test_the_heuristic_only_path_is_unchanged_when_the_llm_pass_is_off():
     llm.assert_not_called()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("llm_pass", [True, False])
-async def test_total_evaluations_counts_each_evaluation_once(llm_pass):
+async def _evaluate_in_band(llm_pass):
+    """One evaluation whose keyword coverage (3 of 5 = 0.6) is inside the inconclusive band [0.5, 0.65)."""
     from unittest.mock import AsyncMock, MagicMock, patch
 
     from services.context_sufficiency import ContextSufficiencyEvaluator, SufficiencyConfig
@@ -102,9 +102,21 @@ async def test_total_evaluations_counts_each_evaluation_once(llm_pass):
     evaluator = ContextSufficiencyEvaluator(SufficiencyConfig(enable_llm_pass=llm_pass))
     llm = MagicMock(chat=AsyncMock(side_effect=RuntimeError("down")))
     with patch("services.llm_service.get_llm_service", return_value=llm):
-        result = await evaluator.evaluate("some query words here", "some query words here and a bit more context text")
-    stats = evaluator.get_stats()
+        result = await evaluator.evaluate("alpha bravo charlie delta echo", "alpha bravo charlie")
+    return result, evaluator.get_stats()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_llm_consultation_counts_once_as_insufficient():
+    result, stats = await _evaluate_in_band(True)
+    assert result.llm_used is True
+    assert result.verdict == SufficiencyVerdict.INSUFFICIENT
+    assert (stats["heuristic_inconclusive"], stats["inconclusive"], stats["insufficient"]) == (1, 0, 1)
     assert stats["total_evaluations"] == 1
-    if result.llm_used:
-        assert result.verdict == SufficiencyVerdict.INSUFFICIENT
-        assert stats["heuristic_inconclusive"] == 1 and stats["insufficient"] == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unconsulted_inconclusive_evaluation_counts_once():
+    _, stats = await _evaluate_in_band(False)
+    assert (stats["heuristic_inconclusive"], stats["inconclusive"]) == (1, 1)
+    assert stats["total_evaluations"] == 1
