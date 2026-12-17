@@ -32,10 +32,21 @@ logger = get_logger(__name__)
 _SLACK_NOTIFICATIONS_CHANNEL_DEFAULT = "#agent-notifications"
 
 
-async def resolve_slack_approvers(session_id: str | None) -> tuple[str, ...]:
-    """Slack user ids allowed to decide *session_id*'s approvals (#23292).
+def context_session_id(context: Any) -> str | None:
+    """The chat ``session_id`` a task was started with (``initial_context["session_id"]``), else None.
 
-    The session's Slack remote target wins; otherwise the configured ``SLACK_APPROVER_IDS``.
+    Remote targets are keyed by chat session id, never by ``task_id`` (#14068, #23292).
+    """
+    metadata = getattr(context, "metadata", None)
+    value = metadata.get("session_id") if isinstance(metadata, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
+async def resolve_slack_approvers(session_id: str | None) -> tuple[str, ...]:
+    """Slack user ids allowed to decide an approval for chat session *session_id* (#23292).
+
+    With a session id that has a Slack remote target, that target's senders win. With no session id,
+    no target, or a non-Slack target, only the configured ``SLACK_APPROVER_IDS`` apply.
     Empty means nobody, so the approval can only be answered in the web UI.
     """
     target = await RemoteApprovalRouting().target_for(session_id) if session_id else None

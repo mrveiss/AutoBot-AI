@@ -27,7 +27,7 @@ from typing import Any
 
 from agent_loop.belief_state import BeliefStateUpdater
 from agent_loop.pre_action_verifier import PreActionVerifier, VerifierResult, VerifierVerdict
-from agent_loop.slack_hook import get_slack_hook, resolve_slack_approvers
+from agent_loop.slack_hook import context_session_id, get_slack_hook, resolve_slack_approvers
 from agent_loop.think_tool import ThinkTool
 from agent_loop.timeouts import await_human, bounded_iteration, bounded_task, dispatch_tool_result
 from agent_loop.tool_output_spill import bind_task as _bind_spill_task
@@ -1154,7 +1154,7 @@ class AgentLoop:
             persist=PersistStrategy.MEMORY,
         )
         await get_slack_hook().ask_human(
-            allowed_senders=await resolve_slack_approvers(task_id),
+            allowed_senders=await resolve_slack_approvers(context_session_id(self._current_context)),
             question_id=hq.question_id,
             question=hq.question,
             choices=hq.choices,
@@ -1799,7 +1799,7 @@ Duration: {self._current_context.get_duration_ms():.0f}ms{belief_summary}
 
         # Issue #4308: mirror approval request to Slack (fire-and-forget)
         await get_slack_hook().request_approval(
-            allowed_senders=await resolve_slack_approvers(task_id),
+            allowed_senders=await resolve_slack_approvers(context_session_id(self._current_context)),
             approval_id=approval_id,
             title=f"Approval required: {tool_name}",
             description=(
