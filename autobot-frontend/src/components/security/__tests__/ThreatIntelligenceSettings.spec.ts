@@ -89,6 +89,14 @@ describe('ThreatIntelligenceSettings (#22614)', () => {
     expect(links.length).toBe(2)
   })
 
+  it('sends the APIVoid get-key link to the current provider, not the legacy site (#23063)', async () => {
+    const wrapper = await mountPage()
+    const href = wrapper.find('[data-provider="urlvoid"] a.external-link').attributes('href')
+    expect(href).toBe(en.security.threatSettings.urlVoidKeyUrl)
+    expect(href).toContain('apivoid.com')
+    expect(href).not.toContain('urlvoid.com')
+  })
+
   it('shows configured / not configured from the status endpoint', async () => {
     const wrapper = await mountPage()
     const vt = wrapper.find('[data-provider="virustotal"]').text()

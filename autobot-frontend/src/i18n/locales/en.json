@@ -7749,6 +7749,8 @@
       "reqPerMin": "{count} req/min",
       "requestsCount": "{count} requests",
       "urlVoidIntegration": "APIVoid Integration",
+      "urlVoidKeyUrl": "https://www.apivoid.com/pricing/",
+      "virusTotalKeyUrl": "https://www.virustotal.com/gui/my-apikey",
       "urlVoidDesc": "APIVoid (formerly URLVoid) checks domains against 30+ blocklist engines and provides domain age, registration info, and reputation data.",
       "cacheSettings": "Cache Settings",
       "cacheActive": "Active",

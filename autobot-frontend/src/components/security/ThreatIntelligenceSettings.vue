@@ -36,7 +36,7 @@
               : t('security.threatSettings.notConfigured')"
           />
         </div>
-        <a :href="provider.keyUrl" target="_blank" rel="noopener noreferrer" class="external-link">
+        <a :href="t(provider.keyUrlKey)" target="_blank" rel="noopener noreferrer" class="external-link">
           {{ t('security.threatSettings.getApiKey') }}
         </a>
       </div>
@@ -171,13 +171,13 @@ const providers = [
     id: 'virustotal',
     titleKey: 'security.threatSettings.virusTotalIntegration',
     descKey: 'security.threatSettings.virusTotalDesc',
-    keyUrl: 'https://www.virustotal.com/gui/my-apikey'
+    keyUrlKey: 'security.threatSettings.virusTotalKeyUrl'
   },
   {
     id: 'urlvoid',
     titleKey: 'security.threatSettings.urlVoidIntegration',
     descKey: 'security.threatSettings.urlVoidDesc',
-    keyUrl: 'https://www.urlvoid.com/api/'
+    keyUrlKey: 'security.threatSettings.urlVoidKeyUrl'
   }
 ] as const
 type ProviderId = (typeof providers)[number]['id']

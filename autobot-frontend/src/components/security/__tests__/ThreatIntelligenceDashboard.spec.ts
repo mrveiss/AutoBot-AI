@@ -13,6 +13,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import dashboardSource from '../ThreatIntelligenceDashboard.vue?raw'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import en from '@/i18n/locales/en.json'
 
@@ -84,5 +85,15 @@ describe('ThreatIntelligenceDashboard setup guide (#22614)', () => {
     for (const key of ['noServicesEnvHint', 'setupStepVirusTotal', 'setupStepUrlVoid', 'setupStepRestart']) {
       expect(dash[key]).toBeUndefined()
     }
+  })
+
+  it('names the provider APIVoid via i18n and keeps no literal URLVoid label (#23063)', () => {
+    const dash = (en as { security: { threatDashboard: Record<string, string> } }).security.threatDashboard
+    expect(dash.urlVoid).toBe('APIVoid')
+    expect(dash.virusTotal).toBe('VirusTotal')
+    expect(dashboardSource).toContain("t('security.threatDashboard.urlVoid')")
+    expect(dashboardSource).toContain("t('security.threatDashboard.virusTotal')")
+    expect(dashboardSource).not.toContain('URLVoid:')
+    expect(dashboardSource).not.toContain('VirusTotal:')
   })
 })
