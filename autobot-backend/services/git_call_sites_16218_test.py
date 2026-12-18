@@ -24,6 +24,7 @@ import autobot_shared.git_probe as git_probe
 import services.task_workspace as task_workspace
 from api.analytics_precommit import get_file_content, get_staged_files
 from autobot_shared.isolated_git import isolated_git_env
+from autobot_shared.paths import GIT_IDENTITY_VARS
 from code_intelligence.code_evolution_miner import _run_git as miner_run_git
 from services.task_workspace import release_workspace
 from skills.promoter import _run_git_must_succeed
@@ -88,6 +89,32 @@ def test_promoter_git_commit_succeeds_and_failure_raises(repo):
     with pytest.raises(RuntimeError, match="Command git failed"):
         asyncio.run(commit_then_fail())
     assert _git(repo, "log", "-1", "--format=%s") == "two"
+
+
+def test_promoter_commit_keeps_an_env_supplied_identity_over_the_repo_config(repo, monkeypatch):
+    """The strict start drops GIT_CONFIG_*, never who authors: an exported identity still signs the commit (#16218)."""
+
+    async def add_and_commit(name: str):
+        await _run_git_must_succeed("-C", str(repo), "add", f"{name}.txt")
+        await _run_git_must_succeed("-C", str(repo), "commit", "-qm", name)
+
+    def commit(name: str):
+        (repo / f"{name}.txt").write_text(f"{name}\n", encoding="utf-8")
+        asyncio.run(add_and_commit(name))
+
+    for name in GIT_IDENTITY_VARS:
+        monkeypatch.delenv(name, raising=False)  # a runner's own export must not decide the contrast
+    commit("config")  # the contrast: nothing exported, so the repo's configured identity signs it
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", f"env-{role.lower()}")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", f"{role.lower()}@env.example")
+    commit("exported")
+
+    signed = _git(repo, "log", "-2", "--format=%s|%an|%ae|%cn|%ce").splitlines()
+    assert signed == [
+        "exported|env-author|author@env.example|env-committer|committer@env.example",
+        "config|t|a@b.c|t|a@b.c",
+    ]
 
 
 def test_release_workspace_removes_the_worktree_and_branch(repo):

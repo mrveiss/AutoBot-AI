@@ -11,8 +11,8 @@ fifth author forgets, and four independent fixes for one defect
 Here the scrub is not an argument — there is no spelling of these functions
 that inherits the ambient git environment.
 
-The environment is **strict** by default -- every ``GIT_`` variable removed,
-not only the four that pick the work tree. Callers that fetch, pull or resolve
+The environment is **strict** by default -- every ``GIT_`` variable removed but the commit identity
+(``GIT_IDENTITY_VARS``), not only the four that pick the work tree. Callers that fetch, pull or resolve
 refs over a transport are the reason (#15783 review, CWE-15): ``GIT_CONFIG_*``
 can set ``core.sshCommand``, which git then executes. ``strict=False`` narrows
 it back to the ambient scrub and has to be spelled out, so forgetting the

@@ -335,6 +335,7 @@ AMBIENT_GIT_VARS = (
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 )
+GIT_IDENTITY_VARS = frozenset(f"GIT_{w}_{p}" for w in ("AUTHOR", "COMMITTER") for p in ("NAME", "EMAIL", "DATE"))
 
 
 def _refuse_a_foreign_checkout(override: Path, start: Path) -> Path:
@@ -387,8 +388,8 @@ def scrubbed_git_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     -----------------------------------
     This helper strips the four variables measured to override ``-C``/``cwd=``.
     A caller that also clones, fetches or authenticates has no reason to keep
-    the rest either, and may narrow further to every ``GIT_`` name — that is
-    what ``code_evolution_miner.git_env()`` does, composing this function
+    the rest either, and may narrow further to every ``GIT_`` name but the commit
+    identity -- what ``code_evolution_miner.git_env()`` does, composing this function
     rather than repeating it. What is *not* acceptable is a fifth hand-written
     list: #13882 found one of seven names beside one of nine, both correct for
     the failure already seen and silently short for the next.
@@ -422,11 +423,12 @@ def strict_git_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     once: git gains variables between releases and the list is only ever
     extended one incident at a time.
 
-    Wholesale is safe for that subset because none of them commit: stripping
-    ``GIT_AUTHOR_*`` / ``GIT_COMMITTER_*`` costs nothing when nothing authors.
+    :data:`GIT_IDENTITY_VARS` alone survive: who authors a commit is data, never a repository, transport or
+    command, and a strict caller that commits must keep an env-supplied identity (#16218, CodeRabbit).
     SSH agent auth is unaffected -- ``SSH_AUTH_SOCK`` is not a ``GIT_`` name.
     """
-    return {key: value for key, value in scrubbed_git_env(env).items() if not key.startswith("GIT_")}
+    kept = scrubbed_git_env(env).items()
+    return {key: value for key, value in kept if not key.startswith("GIT_") or key in GIT_IDENTITY_VARS}
 
 
 def hardened_clone_args() -> list[str]:

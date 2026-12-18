@@ -90,7 +90,7 @@ class PatternLifecycle:
 
 
 def git_env() -> dict:
-    """The environment every ``_run_git`` call gets: the canonical scrub, narrowed to every ``GIT_`` name (#13882).
+    """Every ``_run_git`` call's environment: the canonical scrub, every ``GIT_`` name but identity gone (#13882).
 
     Since #16218 ``_run_git`` goes through :func:`autobot_shared.git_probe.run_git`, whose strict default applies
     exactly this, so nothing here passes it to a subprocess any more. It stays as this module's named rule: the
