@@ -9,6 +9,7 @@ VirusTotal daily and monthly quota exhaustion (no outbound call, surfaced on the
 result), and a vault key applying without a restart.
 """
 
+import asyncio
 import calendar
 import time
 import uuid
@@ -21,6 +22,7 @@ from fastapi.testclient import TestClient
 
 from api import secrets as secrets_module
 from api import secrets_system_vault
+from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.ssot_config import MiscConfig
 from security import threat_intel_quota as quota
 from security.threat_intelligence import ThreatIntelligenceService, URLVoidClient, VirusTotalClient
@@ -139,6 +141,27 @@ class TestSlotAcquisitionOrder:
         with self._at(clock):
             blocked = await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4)
         assert blocked["limit_reason"] == "quota_exhausted"
+
+    @pytest.mark.asyncio
+    async def test_a_refused_crossing_refunds_the_first_reservation_in_every_period(self, redis):
+        clock = [calendar.timegm((2026, 12, 10, 23, 59, 50))]
+        limiter = self._limiter_that_advances(clock, calendar.timegm((2026, 12, 11, 0, 0, 10)))
+        redis.counts["threat_intel:quota:virustotal:day:20261211"] = 2  # the new day is already used up
+        with self._at(clock):
+            blocked = await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4)
+        assert blocked["limit_reason"] == "quota_exhausted"
+        assert redis.counts["threat_intel:quota:virustotal:month:202612"] == 0  # the monthly unit is returned
+        assert redis.counts["threat_intel:quota:virustotal:day:20261210"] == 0
+        assert redis.counts["threat_intel:quota:virustotal:day:20261211"] == 2  # only the other client's units
+
+    @pytest.mark.asyncio
+    async def test_a_granted_crossing_keeps_its_first_reservation(self, redis):
+        clock = [calendar.timegm((2026, 12, 10, 23, 59, 50))]
+        limiter = self._limiter_that_advances(clock, calendar.timegm((2026, 12, 11, 0, 0, 10)))
+        with self._at(clock):
+            assert await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4) is None
+        assert redis.counts["threat_intel:quota:virustotal:day:20261210"] == 1
+        assert redis.counts["threat_intel:quota:virustotal:month:202612"] == 1
 
     @pytest.mark.asyncio
     async def test_no_crossing_spends_exactly_one_unit(self, redis):
@@ -339,9 +362,65 @@ class TestUnavailableVaultAndKeyRedaction:
         client._rate_limiter.acquire_window = AsyncMock(return_value=True)
         client._http_client = MagicMock()
         client._http_client.tracked_request = MagicMock(
-            side_effect=RuntimeError(f"cannot reach {client.BASE_URL}/{secret}/host/x/")
+            side_effect=RuntimeError(f"cannot reach {NetworkConstants.APIVOID_DOMAIN_REPUTATION_URL}/{secret}/host/x/")
         )
         result = await client.check_domain("https://x.test")
         assert result["success"] is False
         assert secret not in caplog.text and secret not in repr(result)
         assert "RuntimeError" in caplog.text
+
+
+class TestReservationLedger:
+    """#22614: the caller's ledger holds exactly what was reserved, and a unit is returned at most once."""
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_wait_returns_the_reserved_units(self, redis):
+        limiter = MagicMock(acquire_window=AsyncMock(side_effect=asyncio.CancelledError))
+        held: dict = {}
+        with pytest.raises(asyncio.CancelledError):
+            await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4, held)
+        assert all(count == 0 for count in redis.counts.values()) and held == {}
+
+    @pytest.mark.asyncio
+    async def test_a_granted_slot_reports_the_keys_it_incremented(self, redis):
+        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
+        held: dict = {}
+        assert await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4, held) is None
+        assert set(held.values()) == set(redis.counts)
+
+    @pytest.mark.asyncio
+    async def test_a_fail_open_acquisition_holds_nothing_so_a_refund_cannot_go_negative(self):
+        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
+        held: dict = {}
+        with patch(_REDIS, new=AsyncMock(return_value=None)), patch.dict(quota._QUOTAS, _LIMITS, clear=True):
+            assert await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4, held) is None
+        assert held == {}
+
+    @pytest.mark.asyncio
+    async def test_a_refunded_reservation_is_not_refunded_twice(self, redis):
+        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
+        held: dict = {}
+        await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4, held)
+        await quota.refund_unbilled(held)
+        await quota.refund_unbilled(held)  # a later cleanup refunding the same ledger
+        assert held == {} and all(count == 0 for count in redis.counts.values())
+
+
+class TestRolloverCancel:
+    @pytest.mark.asyncio
+    async def test_a_cancel_during_the_rollover_consume_returns_the_fresh_units(self, redis):
+        spent = {
+            "day": "threat_intel:quota:virustotal:day:20261210",
+            "month": "threat_intel:quota:virustotal:month:202612",
+        }
+
+        async def _cancelled(provider, only=None, spent_keys=None):
+            key = "threat_intel:quota:virustotal:day:20261211"
+            redis.counts[key] = 1  # incremented, then cancelled before the result came back
+            spent_keys["day"] = key
+            raise asyncio.CancelledError
+
+        redis.counts[spent["day"]] = 1
+        with patch.object(quota, "consume_quota", _cancelled), pytest.raises(asyncio.CancelledError):
+            await quota._reserve_rolled_over(quota.VIRUSTOTAL, spent)
+        assert redis.counts["threat_intel:quota:virustotal:day:20261211"] == 0

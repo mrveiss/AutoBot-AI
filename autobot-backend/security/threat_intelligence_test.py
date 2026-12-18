@@ -338,77 +338,82 @@ class TestURLVoidClient:
         assert "not configured" in result["error"]
         assert result["score"] is None
 
-    def test_parse_xml_response_success(self):
-        """Test parsing successful URLVoid XML response using defusedxml."""
+    @staticmethod
+    def _v2_body(detections: int, engines: list[dict]) -> dict:
+        """An APIVoid v2 body: ``blacklists.engines`` is an object keyed by string index, one entry per engine."""
+        keyed = {str(i): engine for i, engine in enumerate(engines)}
+        return {
+            "host": "example.com",
+            "blacklists": {"engines": keyed, "detections": detections, "engines_count": len(engines)},
+        }
+
+    @staticmethod
+    def _engine(name: str, detected: bool) -> dict:
+        """One v2 engine entry, with every field the documented sample carries."""
+        return {
+            "name": name,
+            "detected": detected,
+            "reference": "https://example.test",
+            "confidence": "high",
+            "elapsed_ms": 12,
+        }
+
+    def test_parse_v2_response_success(self):
+        """A clean APIVoid v2 body scores 1.0 (#23063)."""
         client = URLVoidClient(api_key="test")
+        engines = [self._engine(f"E{i}", False) for i in range(40)]
 
-        xml_response = """<?xml version="1.0" encoding="UTF-8"?>
-        <response>
-            <details>
-                <host>example.com</host>
-            </details>
-            <detections>0</detections>
-            <engines_count>40</engines_count>
-            <blacklists>
-            </blacklists>
-        </response>
-        """
-
-        result = client._parse_response(xml_response, "example.com")
+        result = client._parse_response(self._v2_body(0, engines), "example.com")
 
         assert result["success"] is True
         assert result["score"] == 1.0  # No detections
         assert result["detections"] == 0
         assert result["engines_count"] == 40
 
-    def test_parse_xml_response_with_detections(self):
-        """Test parsing URLVoid response with detections."""
+    def test_parse_v2_response_with_detections(self):
+        """Detections lower the score and the detecting engines are listed by name."""
         client = URLVoidClient(api_key="test")
+        engines = [self._engine(f"E{i}", False) for i in range(38)]
+        engines += [self._engine("SpamHaus", True), self._engine("MalwarePatrol", True)]
+        body = self._v2_body(5, engines)
 
-        xml_response = """<?xml version="1.0" encoding="UTF-8"?>
-        <response>
-            <details>
-                <host>malicious.com</host>
-            </details>
-            <detections>5</detections>
-            <engines_count>40</engines_count>
-            <blacklists>
-                <blacklist><name>SpamHaus</name></blacklist>
-                <blacklist><name>MalwarePatrol</name></blacklist>
-            </blacklists>
-        </response>
-        """
-
-        result = client._parse_response(xml_response, "malicious.com")
+        result = client._parse_response(body, "malicious.com")
 
         assert result["success"] is True
         assert result["score"] == 0.875  # (40-5)/40
         assert result["detections"] == 5
-        assert len(result["blacklists"]) == 2
+        assert result["blacklists"] == ["SpamHaus", "MalwarePatrol"]
 
-    def test_xxe_attack_protection(self):
-        """Test that XXE attacks are blocked by defusedxml."""
-        client = URLVoidClient(api_key="test")
+    def test_parse_the_documented_two_engine_sample_names_only_the_detecting_engine(self):
+        """The v2 sample: two engines keyed "0"/"1", one detected; the name comes from ``name``, not ``engine``."""
+        engines = {"0": self._engine("0Spam", False), "1": self._engine("Spamhaus", True)}
+        body = {"blacklists": {"engines": engines, "detections": 1, "engines_count": 2, "detection_rate": "50%"}}
 
-        # XXE attack payload attempting to read /etc/passwd
-        xxe_payload = """<?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE response [
-            <!ENTITY xxe SYSTEM "file:///etc/passwd">
-        ]>
-        <response>
-            <details>
-                <host>&xxe;</host>
-            </details>
-            <detections>0</detections>
-            <engines_count>40</engines_count>
-        </response>
-        """
+        result = URLVoidClient(api_key="test")._parse_response(body, "x.test")
 
-        result = client._parse_response(xxe_payload, "example.com")
+        assert result["success"] is True
+        assert result["blacklists"] == ["Spamhaus"]
+        assert (result["detections"], result["engines_count"], result["score"]) == (1, 2, 0.5)
 
-        # defusedxml should reject this and return an error
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "<response><detections>0</detections></response>",  # the retired URLVoid XML shape
+            {"host": "example.com"},  # no ``blacklists`` object
+            {"blacklists": {"detections": "many", "engines": []}},  # a count that is not a number
+            None,
+        ],
+    )
+    def test_parse_rejects_a_body_that_is_not_v2_domain_reputation(self, payload):
+        result = URLVoidClient(api_key="test")._parse_response(payload, "example.com")
+
         assert result["success"] is False
         assert result["score"] is None
+
+    def test_parse_surfaces_a_provider_error_body(self):
+        result = URLVoidClient(api_key="test")._parse_response({"error": "Invalid API key"}, "example.com")
+
+        assert result == {"success": False, "error": "Invalid API key", "score": None}
 
 
 class TestThreatIntelligenceService:
