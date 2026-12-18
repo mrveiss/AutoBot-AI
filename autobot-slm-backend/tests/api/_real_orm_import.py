@@ -142,7 +142,7 @@ def import_modules_with_real_orm(import_names: tuple, path_loaded: dict | None =
     bindings = _parent_bindings(touched) + _parent_bindings(tuple(stub_built))
     before = set(sys.modules)
     try:
-        with real_modules_swapped():
+        with _stub_names_rebound(exclude=touched), real_modules_swapped():
             loaded = [load_real_module(name, path) for name, path in path_loaded.items()]
             for name in import_names:  # all evicted first: a name imported by an earlier one is bound once, not twice
                 sys.modules.pop(name, None)
@@ -215,37 +215,56 @@ def _real_sqlalchemy_exports() -> frozenset:
     )
 
 
-def _defines_exception(mod) -> bool:
-    """Whether *mod* defines an exception class of its own, whose identity importers match ``except`` against."""
-    return any(
-        isinstance(v, type) and issubclass(v, BaseException) and v.__module__ == mod.__name__
-        for v in vars(mod).values()
-    )
+def _real_sqlalchemy_object(name: str):
+    for key in ("sqlalchemy", "sqlalchemy.orm"):
+        if key in REAL_MODULES and hasattr(REAL_MODULES[key], name):
+            return getattr(REAL_MODULES[key], name)
+    return _UNBOUND
 
 
-def _holds_mock_of_a_sqlalchemy_name(mod) -> bool:
-    """Whether *mod* binds, under a name real sqlalchemy exports, a mock descended from an ORM stub.
+def _stub_rooted_globals(mod, stubs: set, exports: frozenset) -> list:
+    """Names *mod* binds to a mock descended from an ORM stub, under a name real sqlalchemy exports."""
+    return [
+        name
+        for name, value in vars(mod).items()
+        if name in exports and isinstance(value, NonCallableMock) and id(_mock_root(value)) in stubs
+    ]
+
+
+@contextlib.contextmanager
+def _stub_names_rebound(exclude: tuple = ()):
+    """Rebind, in place, the stub-rooted mocks cached shared-root modules hold under sqlalchemy export names.
 
     A mock's ``__module__`` is ``unittest.mock``, so the ``__module__`` check in ``_built_on_another_sqlalchemy``
-    cannot see it. Any shared-root module first imported while sqlalchemy was the conftest stub keeps a
-    child of that stub (``func``, ``select``, ...) as its global and is then stale for every importer rebuilt
-    against the real ORM. Observed (#23310): ``sso_service`` imports the shared
-    ``autobot_shared/user_management/email_normalization.py`` under the stub, so it caches ``func`` as a mock;
-    the rebuilt ``user_service``/``user_service_base`` bind that stale helper and
-    ``test_slm_login_standalone_21153`` broke. Only a mock whose root is one of the stubs
-    ``_evict_stub_built_modules`` recognises counts, so a module's own unrelated mocks (``event``, ``util``,
-    ``exc``...) are not over-matched. A module that defines an exception class is never flagged: a test that
-    bound ``LastPlatformAdminError`` at collection (``last_platform_admin`` holds the stub's ``select``)
-    would otherwise see a rebuilt class the route's ``except`` no longer matches (#21018). Pinned by
-    ``real_orm_import_mock_binding_23310_test``.
+    cannot see it. A shared-root module first imported while sqlalchemy was the conftest stub keeps a child of
+    that stub (``func``, ``select``, ...) as its global and is stale for every importer rebuilt against the real
+    ORM. Observed (#23310): ``sso_service`` imports the shared ``email_normalization`` under the stub, so it
+    caches ``func`` as a mock; the rebuilt ``user_service``/``user_service_base`` bound it and
+    ``test_slm_login_standalone_21153`` broke.
+
+    Evicting and rebuilding such a module splits identity: a test that bound ``LastPlatformAdminError`` at
+    collection (``last_platform_admin`` holds the stub's ``select``) sees a class the rebuilt route's ``except``
+    no longer matches (#21018). So the module object is kept, and only the mock globals are rebound in its own
+    ``__dict__`` to the real objects for the length of the swap; the originals go back on exit. Module and class
+    identities never change. Pinned by ``real_orm_import_mock_binding_23310_test``.
     """
     stubs, exports = _orm_stub_ids(), _real_sqlalchemy_exports()
-    if _defines_exception(mod):
-        return False
-    return any(
-        name in exports and isinstance(value, NonCallableMock) and id(_mock_root(value)) in stubs
-        for name, value in vars(mod).items()
-    )
+    originals = []
+    try:
+        for name, mod in list(sys.modules.items()):
+            if name in exclude or name.split(".")[0] not in _SHARED_ROOTS:
+                continue
+            if not isinstance(mod, types.ModuleType) or hasattr(mod, "__path__"):
+                continue
+            for attr in _stub_rooted_globals(mod, stubs, exports):
+                real = _real_sqlalchemy_object(attr)
+                if real is not _UNBOUND:
+                    originals.append((mod, attr, vars(mod)[attr]))
+                    vars(mod)[attr] = real
+        yield
+    finally:
+        for mod, attr, value in reversed(originals):
+            vars(mod)[attr] = value
 
 
 def _built_on_another_sqlalchemy(mod) -> bool:
@@ -256,8 +275,6 @@ def _built_on_another_sqlalchemy(mod) -> bool:
     Mixed with the copy used here, a model declares no primary key.
     """
     homes = [REAL_MODULES[n] for n in ("sqlalchemy", "sqlalchemy.orm") if n in REAL_MODULES]
-    if _holds_mock_of_a_sqlalchemy_name(mod):
-        return True
     for value in vars(mod).values():
         if not str(getattr(value, "__module__", "")).startswith("sqlalchemy"):
             continue
