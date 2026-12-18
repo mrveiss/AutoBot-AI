@@ -50,7 +50,7 @@ const CJK_TERMINATOR = /(?<![。！？])[。！？]+[」』”’)）\]]*(?![。
 /** The word before a terminator run starting at `at`, lowercased, without leading quotes or brackets. */
 function wordBefore(text: string, at: number): string {
   const word = /\S*$/.exec(text.slice(Math.max(0, at - 24), at))?.[0] ?? ''
-  return word.replace(/^["'“‘(\[]+/, '').toLowerCase()
+  return word.replace(/^["'“‘([]+/, '').toLowerCase()
 }
 
 /** Is the spaced-terminator match at `index` (run `run`, whitespace `ws` ending at `next`) a real sentence end? */
