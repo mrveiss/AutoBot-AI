@@ -75,6 +75,21 @@ def test_http_server_regex_is_linear_on_hostile_input():
     assert HTTP_SERVER_RE.search("python" + " --check-hash-based-pycs" * 20000 + " nothing") is None
 
 
+@pytest.mark.parametrize(
+    "unit",
+    # The repetition units CodeQL py/redos named against the earlier pattern (alerts 1380-1386).
+    [" -wx\x7f!\t", "\tx\x7f!\t-w", " !x\x7f-wx\x7f", " --check-hash-based-pycs x\x7f", " x\x7f-!", " -W -W"],
+)
+def test_http_server_regex_is_linear_on_the_codeql_attack_strings(unit):
+    assert HTTP_SERVER_RE.search("python" + unit * 10000 + " nothing") is None
+
+
+def test_a_check_hash_option_without_a_valid_value_still_exposes_the_module_flag():
+    """Only `default`/`always`/`never` are its values; anything else is read as a plain option, so `-m` counts."""
+    assert HTTP_SERVER_RE.search("python --check-hash-based-pycs -m http.server")
+    assert HTTP_SERVER_RE.search("python --check-hash-based-pycs never -m http.server")
+
+
 def test_a_valued_option_does_not_hide_its_value_as_the_module_flag():
     """`-W -m` gives `-m` to -W as its value, as Python's own parser does: no module is run."""
     assert HTTP_SERVER_RE.search("python -W -m http.server") is None

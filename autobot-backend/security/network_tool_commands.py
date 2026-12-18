@@ -13,17 +13,24 @@ from typing import FrozenSet, Sequence
 
 NETWORK_TOOL_COMMANDS: FrozenSet[str] = frozenset({"curl", "wget", "nmap", "masscan", "nc", "ncat", "netcat"})
 
-# `python`, `python3`, `python3.12`, any leading options, then `-m http.server` (or the Python 2 module).
-# `-W`/`-X` take a separate value (`-W ignore`, `-X dev`), so they consume the next token; attached
-# (`-Wignore`) and other options are one token. Options exclude a bare `m` start, and `-W`/`-X` are told
-# apart by the character after the letter, so each token matches one way: linear in the command length.
+
+def _any_case(word: str) -> str:
+    """*word* as a regex that ignores letter case, one class per letter: no inline flag to scope or misread."""
+    return "".join(f"[{c.upper()}{c.lower()}]" if c.isalpha() else re.escape(c) for c in word)
+
+
+# `python`, `python3`, `python3.12`, any leading options, then `-m http.server` (or the Python 2 module). Each
+# option token parses ONE way, so the match is linear in the command length (#22845; CodeQL py/redos):
+# - `-W`/`-X` take a value, separate (`-W ignore`) or attached (`-Wignore`), told apart by the next character;
+# - `--check-hash-based-pycs` takes one of its three values, which never start with `-`;
+# - any other long option is one token, and any other short option is one token that does not start with
+#   `m`, `W` or `X` (lower-case `-x` takes no value).
+# A `--check-hash-based-pycs` given no valid value is read as a plain option, so a following `-m` still counts.
 # Option letters are case-sensitive (`-x` takes no value, `-X` does); only the names ignore case, as before.
-# `--check-hash-based-pycs` is the one long option with a separate value; the generic branch refuses it, so
-# each token still has one parse.
+_PY_OPTION = r"-[WX]\s+\S+|-[WX]\S+|--check-hash-based-pycs\s+(?:default|always|never)|--\S*|-[^\s\-mWX]\S*"
 HTTP_SERVER_RE = re.compile(
-    r"\b(?i:python)[\d.]*(?:\s+(?:-[WX]\s+\S+|-[WX]\S+|--check-hash-based-pycs\s+\S+"
-    r"|-(?!-check-hash-based-pycs(?:\s|$))[^\smWX]\S*))*"
-    r"\s+-\w*m\s*(?i:http\.server|SimpleHTTPServer)\b"
+    rf"\b{_any_case('python')}[\d.]*(?:\s+(?:{_PY_OPTION}))*"
+    rf"\s+-\w*m\s*(?:{_any_case('http.server')}|{_any_case('SimpleHTTPServer')})\b"
 )
 
 # #22845 AC3: a health probe of this host keeps its SAFE class. Only curl/wget, only a loopback URL whose path is
