@@ -577,5 +577,3 @@ register_env_var(
         component="auth",
     )
 )
-
-from autobot_shared import env_registry_mcp_http_client  # noqa: E402,F401 -- registers the MCP HTTP client vars

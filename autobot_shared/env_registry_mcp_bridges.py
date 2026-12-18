@@ -1,16 +1,29 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-# AutoBot - AI-Powered Automation Platform
-# Author: mrveiss
-"""HTTP client MCP bridge AUTOBOT_* environment variable registrations (#18087, #17827).
+"""MCP bridge AUTOBOT_* environment variable registrations: isolated bridge workers (#20924) and the HTTP client
+bridge (#18087, #17827).
 
-Split out of ``env_registry_security.py`` (loaded from its tail) so that file stays under its size limit.
+The isolated-worker var was split out of ``env_registry_backend.py`` and the HTTP client vars out of
+``env_registry_security.py``, so both files stay under their size limit.
 Registration contract (import side effect, ordering): see ``env_registry`` (#16415).
 """
 
 from __future__ import annotations
 
 from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MCP_ISOLATED_STOP_GRACE_S",
+        type=float,
+        default=3.0,
+        description=(
+            "Seconds an isolated MCP bridge worker gets to exit after SIGTERM before SIGKILL, "
+            "and the bound on reaping a killed worker (services/mcp_isolated_runtime.py, #20924)."
+        ),
+        component="backend",
+    )
+)
 
 register_env_var(
     EnvVarSpec(

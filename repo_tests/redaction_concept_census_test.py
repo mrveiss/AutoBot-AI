@@ -484,7 +484,6 @@ def declares_key_name_vocabulary(source: str) -> bool:
 #: retired; each calls the canonical matcher under its own policy (``AUDIT_DETAIL``, ``CONFIG_VALUE``).
 _VOCABULARY_BASELINE: Dict[str, str] = {
     # -- a different concept ------------------------------------------------------------------------
-    "autobot-backend/api/http_client_mcp.py": "request headers the MCP client refuses to SEND (exact deny-list)",
     "autobot-backend/api/log_forwarding.py": "UI schema of the optional fields per destination type",
     "autobot-backend/autobot_memory_graph/secrets.py": "enum of valid secret_type values for a graph entity",
     "autobot-backend/code_analysis/src/api_consistency_analyzer.py": "auth keywords read off route decorators",

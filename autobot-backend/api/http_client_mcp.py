@@ -111,7 +111,7 @@ ALLOWED_PARENT_DOMAINS = [
 # header added there (x-internal-api-key included) is refused here too.
 BLOCKED_HEADERS = frozenset(CREDENTIAL_HEADERS)
 
-# Redirects followed per request; each hop is re-validated (#17827). Registered in env_registry_mcp_http_client.
+# Redirects followed per request; each hop is re-validated (#17827). Registered in env_registry_mcp_bridges.
 MAX_REDIRECTS = env_int_clamped("AUTOBOT_MCP_HTTP_CLIENT_MAX_REDIRECTS", 3, min_v=0, max_v=10)
 
 # Rate limiting
