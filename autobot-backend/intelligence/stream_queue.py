@@ -48,3 +48,28 @@ async def pump_chunks(source: AsyncIterator[Any], chunk_queue: BoundedEventQueue
             await chunk_queue.put(chunk)
     finally:
         chunk_queue.put_overbound(sentinel)
+
+
+def start_pump(source: AsyncIterator[Any]) -> tuple[asyncio.Task, BoundedEventQueue, object]:
+    """Start moving *source* into a fresh bounded queue; returns the producer task, the queue and its sentinel."""
+    sentinel = object()
+    chunk_queue = new_chunk_queue()
+    return asyncio.create_task(pump_chunks(source, chunk_queue, sentinel)), chunk_queue, sentinel
+
+
+async def drain_until(chunk_queue: BoundedEventQueue, sentinel: object, timeout: float) -> AsyncIterator[Any]:
+    """Yield queued chunks until *sentinel*; ``asyncio.TimeoutError`` once *timeout* seconds have passed.
+
+    #7246: an async generator cannot be passed to ``asyncio.wait_for``, so the deadline is applied to each
+    ``get`` of the queue instead.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise asyncio.TimeoutError()
+        chunk = await asyncio.wait_for(chunk_queue.get(), timeout=remaining)
+        if chunk is sentinel:
+            return
+        yield chunk

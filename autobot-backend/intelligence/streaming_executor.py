@@ -37,7 +37,7 @@ if __name__ == "__main__":
 
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.subprocess_reap import kill_and_reap
-from intelligence.stream_queue import cancel_and_reap, new_chunk_queue, pump_chunks
+from intelligence.stream_queue import cancel_and_reap, drain_until, start_pump
 from utils.command_validator import CommandValidator
 
 logger = get_logger(__name__)
@@ -230,42 +230,18 @@ class StreamingCommandExecutor:
         provide_commentary: bool,
         start_time: float,
     ) -> AsyncGenerator[ExecChunk, None]:
-        """Issue #665: Extracted from execute_with_streaming to reduce function length.
-
-        Handle process output streaming, completion, and timeout handling.
-        """
-        # #7246: passing an async generator to `asyncio.wait_for(...)` raises "An asyncio.Future, a coroutine or an
-        # awaitable is required". Use a queue so we can both forward streamed chunks AND apply the deadline.
+        """Stream the process output, then its completion; handle timeout and failure (#665, #23359)."""
         # #23256: bounded, blocking producer; only the sentinel is admitted past the bound.
-        sentinel = object()
-        chunk_queue = new_chunk_queue()
-
-        producer = asyncio.create_task(
-            pump_chunks(
-                self._stream_process_output(process, process_id, user_goal, provide_commentary),
-                chunk_queue,
-                sentinel,
-            )
+        producer, chunk_queue, sentinel = start_pump(
+            self._stream_process_output(process, process_id, user_goal, provide_commentary)
         )
-        loop = asyncio.get_event_loop()
-        deadline = loop.time() + timeout
-
         try:
-            while True:
-                remaining = deadline - loop.time()
-                if remaining <= 0:
-                    raise asyncio.TimeoutError()
-                next_chunk = await asyncio.wait_for(chunk_queue.get(), timeout=remaining)
-                if next_chunk is sentinel:
-                    break
-                yield next_chunk
-            return_code = await process.wait()
-            execution_time = time.time() - start_time
-            yield self._build_completion_chunk(return_code, execution_time, process_id)
-
-            if provide_commentary and return_code == 0:
-                async for chunk in self._provide_completion_commentary(command, user_goal, execution_time):
-                    yield chunk
+            async for chunk in drain_until(chunk_queue, sentinel, timeout):
+                yield chunk
+            args = (process, process_id, command, user_goal, start_time, provide_commentary)
+            completion = self._complete_and_comment(*args)
+            async for chunk in completion:
+                yield chunk
         except asyncio.TimeoutError:
             producer.cancel()
             yield self._create_timeout_error_chunk(timeout)
@@ -274,6 +250,17 @@ class StreamingCommandExecutor:
             yield self._create_execution_error_chunk(e)
         finally:
             await cancel_and_reap(producer)  # #23255: an abandoned stream must not leave the producer parked
+
+    async def _complete_and_comment(
+        self, process, process_id: str, command: str, user_goal: str, start_time: float, provide_commentary: bool
+    ) -> AsyncGenerator[ExecChunk, None]:
+        """Yield the completion chunk once the process exits, then commentary for a successful run."""
+        return_code = await process.wait()
+        execution_time = time.time() - start_time
+        yield self._build_completion_chunk(return_code, execution_time, process_id)
+        if provide_commentary and return_code == 0:
+            async for chunk in self._provide_completion_commentary(command, user_goal, execution_time):
+                yield chunk
 
     async def _stream_process_output(
         self,
