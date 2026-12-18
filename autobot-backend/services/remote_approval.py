@@ -227,7 +227,7 @@ def _decoded(mapping: dict, key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _reply_is_authorised(delivery: DeliveredApproval, platform: str, channel_id: str, sender_id: str) -> bool:
+def reply_is_authorised(delivery: DeliveredApproval, platform: str, channel_id: str, sender_id: str) -> bool:
     """Sender on the allowlist and reply on the channel the question went to.
 
     Channel ids are never logged (#14677): they identify a person or a private
@@ -289,7 +289,7 @@ async def resolve_from_reply(
     if delivery is None:
         logger.info("Approval reply names unknown or expired approval %s", approval_id)
         return None
-    if not _reply_is_authorised(delivery, platform, channel_id, sender_id):
+    if not reply_is_authorised(delivery, platform, channel_id, sender_id):
         return None
     if not await reply_store.consume(approval_id):
         logger.warning("Approval reply for %s lost the race or replayed a spent token — ignored", approval_id)
