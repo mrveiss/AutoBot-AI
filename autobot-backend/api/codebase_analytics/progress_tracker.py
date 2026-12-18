@@ -147,7 +147,8 @@ async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
                     ex=_TASK_REDIS_TTL,
                 )
     except Exception as e:
-        logger.debug("[Task %s] Redis task state save failed (non-fatal): %s", task_id, e)
+        # #18764: a lost write leaves /index/status at 0/0 while the run proceeds; that must show at the default level
+        logger.warning("[Task %s] Redis task state save failed (non-fatal): %s", task_id, e)
 
 
 async def load_task_from_redis(task_id: str) -> Dict | None:
