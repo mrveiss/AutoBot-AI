@@ -41,6 +41,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_call_sites import add_call_site
+from services.knowledge.code_graph_late_edges import re_resolve_late_edges
 from services.knowledge.code_graph_provenance import (  # noqa: F401  (re-exported: existing importers use this module)
     _PROVENANCE_RECORD_TYPE,
     GraphProvenance,
@@ -448,8 +449,8 @@ class CodeIndexer:
         # run; lazily seeded (#13469) so cross-file/cross-run call resolution
         # does not require every source file to be reprocessed on every run.
         self._known_ids: set[str] | None = None
-        # #22985: during index_directory, file -> (edges, unresolved count): a later file may define the target
-        self._late_edges: dict[str, tuple[list[dict], int]] | None = None
+        # #22985: during index_directory, file -> (caller id, edge, first resolution) of its unresolved calls
+        self._late_edges: dict[str, list[tuple[str, dict, ResolvedCall]]] | None = None
 
     async def _read(self, **kwargs: Any) -> Any:
         """``collection.get`` for a sync or an async collection (#22435)."""
@@ -904,20 +905,21 @@ class CodeIndexer:
         resolved_by_source = self._resolve_edges(extracted["edges"])
         unresolved = self._count_resolutions(resolved_by_source, result)
         if unresolved and self._late_edges is not None:
-            self._late_edges[rel_path] = (extracted["edges"], unresolved)  # #22985: a later file may define the target
+            self._late_edges[rel_path] = unresolved  # #22985: a later file may define the target
         if not await self._upsert_edges(resolved_by_source, rel_path, node_embeddings):
             result.errors.append(f"{rel_path}: failed to upsert call edges")
 
     @staticmethod
-    def _count_resolutions(resolved_by_source: dict, result: CodeIndexResult) -> int:
-        """#13508: count what resolution achieved while the outcome is in hand; returns the unresolved calls."""
-        unresolved = 0
-        for calls in resolved_by_source.values():
-            for _edge, resolved in calls:
+    def _count_resolutions(resolved_by_source: dict, result: CodeIndexResult) -> list:
+        """#13508: count what resolution achieved; returns the unresolved calls as (caller id, edge, resolution)."""
+        unresolved = []
+        for caller_id, calls in resolved_by_source.items():
+            for edge, resolved in calls:
                 result.edges += 1
                 result.resolved_edges += bool(resolved.resolved)
-                unresolved += not resolved.resolved
-        result.unresolved_edges += unresolved
+                if not resolved.resolved:
+                    unresolved.append((caller_id, edge, resolved))
+        result.unresolved_edges += len(unresolved)
         return unresolved
 
     async def _index_paths(self, paths: list, root_dir: str, force: bool, aggregate: CodeIndexResult) -> None:
@@ -931,20 +933,9 @@ class CodeIndexer:
             self._late_edges = None
 
     async def _re_resolve_late_edges(self, aggregate: CodeIndexResult) -> None:
-        """#22985: a forward call stayed ``resolved: False`` (each file saw only earlier files' nodes); fix it
-        now that every node of the run is known. Records are updated, so no embedding is recomputed."""
-        for rel_path, (edges, unresolved) in (self._late_edges or {}).items():
-            ids, documents, metadatas = self._edge_refresh_batch(edges, rel_path)
-            try:
-                await self._write(self._collection.update, ids=ids, documents=documents, metadatas=metadatas)
-            except WriteFenced:
-                raise
-            except Exception as exc:
-                logger.warning("%s: late call resolution failed, edges stay as first written: %s", rel_path, exc)
-                continue
-            fixed = unresolved - sum(1 for meta in metadatas if not meta["resolved"])
-            aggregate.resolved_edges += fixed
-            aggregate.unresolved_edges -= fixed
+        """#22985: resolve the calls a later file defined, now that every node of the run is known."""
+        pending, ids, source = self._late_edges or {}, self._known_ids, self._source_id
+        await re_resolve_late_edges(pending, ids, source, self._write, self._collection.update, aggregate)
 
     def _resolve_edges(self, edges: list[dict]) -> dict[str, list[tuple[dict, ResolvedCall]]]:
         """Resolve every raw edge's target_name to a node id with honest provenance (#13469, #13482 Q2)."""
