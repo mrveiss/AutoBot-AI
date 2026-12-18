@@ -417,6 +417,19 @@ async def set_secret(
     return await _write_secret(db, name, value, secret_type, actor, category, description, operation, create_only)
 
 
+async def _drop_stale_pending(session: AsyncSession, name: str, actor: str) -> None:
+    """Remove the value staged for *name* (same transaction, same name lock): the active write is the newest word.
+
+    A staged name itself is exempt. ``promote_pending`` writes via ``_row_for_write`` and removes its own source.
+    """
+    if name.endswith(PENDING_SUFFIX):
+        return
+    stale = await _find(session, pending_name(name), lock=True)
+    if stale is not None:
+        await _remove(session, stale)
+        await _audit(pending_name(name), OP_DELETE, actor)
+
+
 async def _write_secret(
     db: AsyncSession | None,
     name: str,
@@ -436,6 +449,7 @@ async def _write_secret(
         row.category = category or row.category or "system"
         row.description = description if description is not None else row.description
         _seal_into(row, value)
+        await _drop_stale_pending(session, name, actor)
         await session.flush()
         await _audit(name, operation or verb, actor)
         return operation or verb
@@ -456,6 +470,7 @@ async def _delete_row(db: AsyncSession | None, name: str, actor: str) -> bool:
         if row is None:
             return False
         await _remove(session, row)
+        await _drop_stale_pending(session, name, actor)
         await session.flush()
         await _audit(name, OP_DELETE, actor)
         return True

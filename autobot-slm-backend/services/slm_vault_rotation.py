@@ -235,10 +235,27 @@ def _rewrap_row(row: slm_vault.SlmVaultSecret, new_kek: bytes) -> None:
     row.wrapped_dek = wrapped.to_dict()
 
 
+async def _rewrap_named(session: AsyncSession, name: str, new_kek: bytes, actor: str) -> bool:
+    """Re-wrap the one entry *name* (marking the rotation first); ``False`` when the vault holds no such entry."""
+    row = await slm_vault._find(session, name, lock=True)  # a concurrent rotation re-keys the row: wait, then read it
+    if row is None:
+        return False
+    moving = not _already_under(row, new_kek)
+    await _mark_rotation(session, new_kek, moving=moving)  # from the first move until the cutover, writes refused
+    if moving:
+        _rewrap_row(row, new_kek)
+        await session.flush()
+        await slm_vault._audit(name, slm_vault.OP_REWRAP, actor)
+    return True
+
+
 async def rewrap_secret(
     db: AsyncSession | None, name: str, new_root_key_b64: str, *, actor: str = slm_vault.SERVICE_ACTOR
 ) -> bool:
-    """Re-wrap *name*'s DEK to the KEK a new root key derives; ``False`` when the vault holds no such entry.
+    """Re-wrap *name*'s DEK, and that of its staged value, to the KEK a new root key derives.
+
+    ``False`` when the vault holds no entry *name* (a staged value is still re-wrapped, so ``finish_rotation`` never
+    stalls on a row a failed value rotation left behind).
 
     Idempotent: an entry already under the new key is left as is (nothing audited, no marker created), so a retry
     succeeds, also after ``finish_rotation``. It opens only once the process runs with the new root key: rewrap
@@ -251,15 +268,7 @@ async def rewrap_secret(
     new_kek = _new_kek(new_root_key_b64)
     async with slm_vault._scoped(db) as session:
         await _lock_rotation(session, exclusive=True)  # before any row lock: writers hold the shared lock first
-        row = await slm_vault._find(
-            session, name, lock=True
-        )  # a concurrent rotation re-keys the row: wait, then read it
-        if row is None:
-            return False
-        moving = not _already_under(row, new_kek)
-        await _mark_rotation(session, new_kek, moving=moving)  # from the first move until the cutover, writes refused
-        if moving:
-            _rewrap_row(row, new_kek)
-            await session.flush()
-            await slm_vault._audit(name, slm_vault.OP_REWRAP, actor)
-        return True
+        found = await _rewrap_named(session, name, new_kek, actor)
+        if not name.endswith(slm_vault.PENDING_SUFFIX):
+            await _rewrap_named(session, slm_vault.pending_name(name), new_kek, actor)
+        return found
