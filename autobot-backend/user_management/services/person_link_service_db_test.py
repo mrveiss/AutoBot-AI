@@ -259,3 +259,24 @@ async def test_control_without_the_link_row_the_same_state_creates_a_second_user
         await session.execute(delete(PersonLink))
     assert await _link_directly(factory) == service.LINK_OK
     assert (await _rows(factory, User), await _rows(factory, PersonLink)) == (2, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored", ["Straße@example.test", "STRASSE@example.test"])
+async def test_a_legacy_eszett_row_is_held_not_duplicated(factory, stored) -> None:
+    """#23040: ``lower()`` leaves the eszett of a legacy row, so the casefolded input alone never matched it and the
+    link would create a second account for the same person. Both spellings of the address now count as held."""
+    person = service.SlmPerson(uuid.uuid4(), "someone", "Straße@example.test", "Someone", "$2b$kept-hash")
+    async with factory() as session, session.begin():
+        session.add(User(id=uuid.uuid4(), email=stored, username="legacy", password_hash="x"))
+    async with factory() as session:
+        assert await service._main_store_may_hold_them(session, person) is True
+
+
+@pytest.mark.asyncio
+async def test_control_an_unrelated_address_is_not_held(factory) -> None:
+    person = service.SlmPerson(uuid.uuid4(), "someone", "Straße@example.test", "Someone", "$2b$kept-hash")
+    async with factory() as session, session.begin():
+        session.add(User(id=uuid.uuid4(), email="other@example.test", username="other", password_hash="x"))
+    async with factory() as session:
+        assert await service._main_store_may_hold_them(session, person) is False

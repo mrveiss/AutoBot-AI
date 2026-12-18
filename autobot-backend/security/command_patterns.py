@@ -35,6 +35,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import FrozenSet, List, Tuple
 
+from security.network_tool_commands import HTTP_SERVER_RE, NETWORK_TOOL_COMMANDS
 from utils.encoding_utils import strip_ansi_codes
 
 # =============================================================================
@@ -96,6 +97,7 @@ DANGEROUS_REGEX_PATTERNS: Tuple[DangerousPattern, ...] = (
         "rm -rf / pattern",
         "forbidden",
     ),
+    DangerousPattern(HTTP_SERVER_RE, "Local HTTP file server (python -m http.server)", "high"),  # #22845
     # Fork bomb
     DangerousPattern(
         re.compile(r":\s*\(\s*\)\s*\{\s*:\s*\|"),
@@ -253,11 +255,8 @@ SAFE_COMMANDS: FrozenSet[str] = frozenset(
         "dig",
         "nslookup",
         "host",
-        "nmap",
         "arp",
         "route",
-        "curl",
-        "wget",
         # Output and environment
         "echo",
         "printf",
@@ -278,7 +277,7 @@ SAFE_COMMANDS: FrozenSet[str] = frozenset(
 )
 
 # Commands that need approval for certain arguments
-MODERATE_RISK_COMMANDS: FrozenSet[str] = frozenset(
+MODERATE_RISK_COMMANDS: FrozenSet[str] = NETWORK_TOOL_COMMANDS | frozenset(  # network tools: #22845
     {
         "cp",
         "mv",
