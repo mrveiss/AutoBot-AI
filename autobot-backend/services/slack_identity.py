@@ -62,6 +62,8 @@ class SlackIdentity:
 #: ``auth.test`` errors that say the token itself is not (or no longer) acceptable. Anything else Slack answers with
 #: ``ok: false`` (``ratelimited``, ``internal_error``, ``fatal_error``, ``service_unavailable``, ``request_timeout``,
 #: an error not seen before) is Slack's trouble, not a verdict on the token, and must not undo a registration.
+#: Checked against Slack's auth.test error table: ``org_login_required`` and ``team_added_to_org`` are a
+#: workspace migration in progress, so they are deliberately absent (temporary, not a verdict on the token).
 _DEFINITE_AUTH_ERRORS = frozenset(
     {
         "invalid_auth",
@@ -72,10 +74,11 @@ _DEFINITE_AUTH_ERRORS = frozenset(
         "no_permission",
         "missing_scope",
         "not_allowed_token_type",
-        "org_login_required",
         "team_access_not_granted",
         "access_denied",
         "ekm_access_denied",
+        "two_factor_setup_required",
+        "enterprise_is_restricted",
     }
 )
 
