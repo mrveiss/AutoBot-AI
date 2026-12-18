@@ -19,6 +19,7 @@ SSE event shapes:
 
 import asyncio
 import json
+from contextlib import aclosing
 from typing import AsyncGenerator, AsyncIterator, Dict, List
 
 from fastapi import APIRouter, Depends, Request
@@ -120,9 +121,11 @@ async def _stream_single_model(
             )
             return
 
-        async for chunk in recorded_stream(provider, llm_request):
-            if chunk:
-                yield _sse({"model": model_spec, "delta": chunk, "done": False})
+        # #23255: closing this stream awaits the spend record before a cancellation completes
+        async with aclosing(recorded_stream(provider, llm_request)) as stream:
+            async for chunk in stream:
+                if chunk:
+                    yield _sse({"model": model_spec, "delta": chunk, "done": False})
 
         yield _sse({"model": model_spec, "done": True})
 

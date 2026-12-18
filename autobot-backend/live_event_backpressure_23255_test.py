@@ -458,3 +458,99 @@ def test_cancelling_a_sender_whose_loop_has_closed_does_not_raise():
     sender.cancel()  # the loop is gone between the check and the call: treated as already stopped
 
     assert sender.closed
+
+
+@pytest.mark.asyncio
+async def test_closing_the_fan_out_awaits_the_nested_recording_stream_cleanup():
+    from api import chat_compare
+
+    recorded = []
+
+    async def recording_stream(_provider, _request):  # the inner layer: spend is recorded in its finally
+        try:
+            while True:
+                yield "chunk"
+        finally:
+            await asyncio.sleep(0.02)  # gated: only an awaited close can see this finish
+            recorded.append(True)
+
+    registry = MagicMock()
+    registry.get_provider_for_request = AsyncMock(return_value=object())
+    with (
+        patch.object(chat_compare, "COMPARE_QUEUE_MAX", 1),
+        patch.object(chat_compare, "recorded_stream", recording_stream),
+        patch.object(chat_compare, "spend_attribution", return_value={}),
+        patch("llm_shared.get_provider_registry", return_value=registry),
+    ):
+        fan_out = chat_compare._fan_out_stream(["p/m"], [{"role": "user", "content": "hi"}])
+        await fan_out.__anext__()
+        await asyncio.sleep(0.05)  # the drain is parked in queue.put with the outer stream suspended at its yield
+        await fan_out.aclose()
+
+    assert recorded == [True]
+
+
+@pytest.mark.asyncio
+async def test_pump_awaits_source_cleanup_and_always_admits_the_sentinel():
+    from autobot_shared.bounded_queue import BoundedEventQueue
+    from intelligence.stream_queue import cancel_and_reap, pump_chunks
+
+    cleaned = []
+
+    async def source():
+        try:
+            while True:
+                yield "x"
+        finally:
+            await asyncio.sleep(0.02)
+            cleaned.append(True)
+
+    queue, sentinel = BoundedEventQueue(1), object()
+    pump = asyncio.ensure_future(pump_chunks(source(), queue, sentinel))
+    await _until(lambda: queue.waiting_putters)  # parked at the bound
+    await cancel_and_reap(pump)
+
+    assert cleaned == [True]  # finished before the pump did, not left to the finaliser
+    assert [queue.get_nowait(), queue.get_nowait()] == ["x", sentinel]
+
+
+@pytest.mark.asyncio
+async def test_pump_admits_the_sentinel_even_when_closing_the_source_fails():
+    from autobot_shared.bounded_queue import BoundedEventQueue
+    from intelligence.stream_queue import pump_chunks
+
+    class BadSource:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+        async def aclose(self):
+            raise RuntimeError("close failed")
+
+    queue, sentinel = BoundedEventQueue(1), object()
+    with pytest.raises(RuntimeError, match="close failed"):
+        await pump_chunks(BadSource(), queue, sentinel)
+
+    assert queue.get_nowait() is sentinel
+
+
+@pytest.mark.asyncio
+async def test_collect_chunks_closes_the_reader_when_it_hits_the_batch_limit():
+    from intelligence.streaming_executor import StreamingCommandExecutor
+
+    closed = []
+
+    async def reader():
+        try:
+            while True:
+                yield "line"
+        finally:
+            await asyncio.sleep(0.01)
+            closed.append(True)
+
+    executor = StreamingCommandExecutor(MagicMock(), MagicMock())
+    chunks = await executor._collect_chunks(reader())
+
+    assert len(chunks) == 10 and closed == [True]

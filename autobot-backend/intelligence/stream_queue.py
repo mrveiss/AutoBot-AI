@@ -44,10 +44,15 @@ async def cancel_and_reap(task: asyncio.Task) -> None:
 async def pump_chunks(source: AsyncIterator[Any], chunk_queue: BoundedEventQueue, sentinel: object) -> None:
     """Move *source* into *chunk_queue* (blocking at the bound); the sentinel is always admitted at the end."""
     try:
-        async for chunk in source:
-            await chunk_queue.put(chunk)
+        try:
+            async for chunk in source:
+                await chunk_queue.put(chunk)
+        finally:  # #23255: ``async for`` does not close the source on cancellation; await its cleanup here
+            aclose = getattr(source, "aclose", None)
+            if aclose is not None:
+                await aclose()
     finally:
-        chunk_queue.put_overbound(sentinel)
+        chunk_queue.put_overbound(sentinel)  # unconditional: a failing aclose must not block the terminal admission
 
 
 def start_pump(source: AsyncIterator[Any]) -> tuple[asyncio.Task, BoundedEventQueue, object]:

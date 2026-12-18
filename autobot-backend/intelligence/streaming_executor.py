@@ -14,6 +14,7 @@ import shlex
 import subprocess
 import time
 import uuid
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, AsyncGenerator, Dict, List
@@ -284,8 +285,9 @@ class StreamingCommandExecutor:
         ]
 
         # Process completed tasks and yield chunks
-        async for chunk in self._process_stream_tasks(tasks):
-            yield chunk
+        async with aclosing(self._process_stream_tasks(tasks)) as results:
+            async for chunk in results:
+                yield chunk
 
     async def _read_stdout_stream(
         self,
@@ -370,7 +372,7 @@ class StreamingCommandExecutor:
                 remaining_tasks = pending
         finally:
             for task in remaining_tasks:
-                task.cancel()
+                await cancel_and_reap(task)  # #23255: the reader tasks must be finished, not just asked to stop
 
     async def _safe_get_task_chunks(self, task: asyncio.Task) -> List[ExecChunk]:
         """Safely get chunks from completed task. (Issue #315 - extracted)"""
@@ -452,10 +454,11 @@ class StreamingCommandExecutor:
         """Collect chunks from async generator."""
         chunks = []
         try:
-            async for chunk in generator:
-                chunks.append(chunk)
-                if len(chunks) >= 10:  # Limit batch size
-                    break
+            async with aclosing(generator) as readers:  # #23255: closed on the batch-limit break too
+                async for chunk in readers:
+                    chunks.append(chunk)
+                    if len(chunks) >= 10:  # Limit batch size
+                        break
         except Exception as e:
             logger.warning("Error collecting chunks: %s", e)
         return chunks
