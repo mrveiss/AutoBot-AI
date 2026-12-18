@@ -418,15 +418,10 @@ async def index_codebase(http_request: Request, request: IndexCodebaseRequest):
     error_code_prefix="CODEBASE",
 )
 async def get_indexing_status(task_id: str):
-    """
-    Get the status of a background indexing task
+    """Status of a background indexing task, JSON-shaped like the task state.
 
-    Returns:
-    - task_id: The unique task identifier
-    - status: "running" | "completed" | "failed" | "not_found"
-    - progress: {current, total, percent, current_file, operation} (if running)
-    - result: Final indexing results (if completed)
-    - error: Error message (if failed)
+    status is "running" | "completed" | "failed" | "not_found"; progress is {current, total, percent,
+    current_file, operation} while running, result when completed, error when failed.
     """
     # #1179/#1210: Subprocess writes progress to Redis, not parent memory.
     # Prefer Redis (fresh) over in-memory (stale initial state).
@@ -438,18 +433,9 @@ async def get_indexing_status(task_id: str):
         msg = "Task not found. It may have expired or never existed."
         return JSONResponse(status_code=404, content={"task_id": task_id, "status": "not_found", "error": msg})
 
-    response = {
-        "task_id": task_id,
-        "status": task_data["status"],
-        "progress": task_data.get("progress"),
-        "result": task_data.get("result"),
-        "error": task_data.get("error"),
-        "started_at": task_data.get("started_at"),
-        "completed_at": task_data.get("completed_at"),
-        "failed_at": task_data.get("failed_at"),
-    }
-
-    return JSONResponse(response)
+    response = {"task_id": task_id, "status": task_data["status"]}
+    fields = ("progress", "result", "error", "started_at", "completed_at", "failed_at")
+    return JSONResponse({**response, **{field: task_data.get(field) for field in fields}})
 
 
 async def _queued_job_body(source_id: str) -> dict | None:

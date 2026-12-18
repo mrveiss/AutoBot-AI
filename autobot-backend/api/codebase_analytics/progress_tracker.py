@@ -114,44 +114,22 @@ async def _store_file_hash(redis_client, relative_path: str, file_hash: str) -> 
 
 
 async def _file_needs_reindex(
-    file_path: Path,
-    relative_path: str,
-    redis_client,
-    incremental_enabled: bool,
-    run_in_indexing_thread,
+    file_path: Path, relative_path: str, redis_client, incremental_enabled: bool, run_in_indexing_thread
 ) -> Tuple[bool, str]:
-    """
-    Check if a file needs to be re-indexed based on hash comparison.
+    """Check by hash comparison whether a file needs re-indexing (Issue #539, core incremental logic).
 
-    Issue #539: Core incremental indexing logic.
-
-    Args:
-        file_path: Path to the file
-        relative_path: Relative path string
-        redis_client: Redis client instance
-        incremental_enabled: Whether incremental indexing is enabled
-        run_in_indexing_thread: Callable to run sync functions in thread pool
-
-    Returns:
-        Tuple of (needs_reindex: bool, current_hash: str)
+    ``run_in_indexing_thread`` runs sync functions in the thread pool. Returns (needs_reindex, current_hash).
     """
     if not incremental_enabled or not redis_client:
         return True, ""
 
-    # Issue #619: Parallelize hash computation and Redis lookup
-    # Use dedicated indexing thread pool for file hash computation
+    # Issue #619: hash on the dedicated indexing thread pool while the Redis lookup runs
     current_hash, stored_hash = await asyncio.gather(
-        run_in_indexing_thread(_compute_file_hash, file_path),
-        _get_stored_file_hash(redis_client, relative_path),
+        run_in_indexing_thread(_compute_file_hash, file_path), _get_stored_file_hash(redis_client, relative_path)
     )
-
     if not current_hash:
         return True, ""
-
-    if stored_hash and stored_hash == current_hash:
-        return False, current_hash
-
-    return True, current_hash
+    return stored_hash != current_hash, current_hash
 
 
 async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
@@ -332,6 +310,24 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
     return len(kept)
 
 
+def _initial_progress() -> Dict:
+    """Progress block of a task that has only just started."""
+    progress = {"current": 0, "total": 0, "percent": 0}
+    return {**progress, "current_file": "Initializing...", "operation": "Starting indexing"}
+
+
+def _initial_batches(batch_size: int, parallel_batches: int) -> Dict:
+    """Batch counters for a new task; #539: the configured batch size and parallelism."""
+    return {
+        "total_batches": 0,
+        "completed_batches": 0,
+        "current_batch": 0,
+        "batch_size": batch_size,
+        "parallel_batches": parallel_batches,
+        "items_per_batch": [],
+    }
+
+
 def _initial_phases() -> Dict:
     """Phase tracking for a new task: init is running, the rest pending."""
     return {
@@ -359,40 +355,13 @@ def _initial_stats() -> Dict:
     }
 
 
-def _create_initial_task_state(
-    chromadb_batch_size: int,
-    parallel_batch_count: int,
-    incremental_enabled: bool,
-) -> Dict:
-    """
-    Create initial task state structure.
-
-    Issue #281: extracted
-    Issue #539: Added configurable batch_size and incremental indexing config
-
-    Args:
-        chromadb_batch_size: Batch size for ChromaDB storage
-        parallel_batch_count: Number of parallel batches
-        incremental_enabled: Whether incremental indexing is enabled
-    """
+def _create_initial_task_state(chromadb_batch_size: int, parallel_batch_count: int, incremental_enabled: bool) -> Dict:
+    """Create the initial task state (Issue #281); #539: configurable batch size, parallelism, incremental mode."""
     return {
         "status": "running",
-        "progress": {
-            "current": 0,
-            "total": 0,
-            "percent": 0,
-            "current_file": "Initializing...",
-            "operation": "Starting indexing",
-        },
+        "progress": _initial_progress(),
         "phases": _initial_phases(),
-        "batches": {
-            "total_batches": 0,
-            "completed_batches": 0,
-            "current_batch": 0,
-            "batch_size": chromadb_batch_size,  # Issue #539: configurable
-            "parallel_batches": parallel_batch_count,  # Issue #539: parallel processing
-            "items_per_batch": [],
-        },
+        "batches": _initial_batches(chromadb_batch_size, parallel_batch_count),
         "stats": _initial_stats(),
         "config": {  # Issue #539: expose indexing configuration
             "batch_size": chromadb_batch_size,
@@ -473,32 +442,21 @@ async def _invalidate_quality_cache() -> None:
 
 
 def _mark_task_completed(
-    task_id: str,
-    analysis_results: Dict,
-    hardcodes_stored: int,
-    storage_type: str,
-    indexing_tasks: Dict,
+    task_id: str, analysis_results: Dict, hardcodes_stored: int, storage_type: str, indexing_tasks: Dict
 ) -> None:
-    """
-    Mark indexing task as completed with results.
-
-    Issue #398: Extracted from do_indexing_with_progress.
-    Issue #6669: Invalidate the Code Quality Dashboard's Redis cache so the
-    UI surfaces fresh scan output instead of serving 5-minute-stale results.
-    """
-    indexing_tasks[task_id]["status"] = "completed"
+    """Mark the task completed with results (#398); #6669: drop the Code Quality Dashboard's cached scan output."""
+    task = indexing_tasks[task_id]
+    task["status"] = "completed"
     total_files = analysis_results["stats"]["total_files"]
-    indexing_tasks[task_id]["result"] = {
+    task["result"] = {
         "status": "success",
-        "message": (
-            f"Indexed {total_files} files, found {hardcodes_stored} hardcodes " f"using {storage_type} storage"
-        ),
+        "message": f"Indexed {total_files} files, found {hardcodes_stored} hardcodes using {storage_type} storage",
         "stats": analysis_results["stats"],
         "hardcodes_count": hardcodes_stored,
         "storage_type": storage_type,
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
-    indexing_tasks[task_id]["completed_at"] = datetime.now(tz=timezone.utc).isoformat()
+    task["completed_at"] = datetime.now(tz=timezone.utc).isoformat()
     # Fire-and-forget cache invalidation; safe in any running-loop context
     try:
         asyncio.get_running_loop()
@@ -539,33 +497,14 @@ def _set_task_progress(task: Dict, operation: str, current: int, total: int, cur
     return percent
 
 
-def _create_progress_updater(
-    task_id: str,
-    update_phase,
-    update_batch_info,
-    indexing_tasks: Dict,
-    save_task_to_redis,
-):
-    """
-    Create a progress update callback for the given task.
+def _create_progress_updater(task_id: str, update_phase, update_batch_info, indexing_tasks: Dict, save_task_to_redis):
+    """Create the progress callback for a task (Issue #398).
 
-    Issue #398: Extracted from do_indexing_with_progress to reduce method length.
-
-    Args:
-        task_id: The task identifier
-        update_phase: Callable to update task phase
-        update_batch_info: Callable to update batch info
-        indexing_tasks: Shared dict of indexing tasks
-        save_task_to_redis: Async callable to persist task state
+    update_phase / update_batch_info update the task; save_task_to_redis is an async callable persisting its state.
     """
 
     async def update_progress(
-        operation: str,
-        current: int,
-        total: int,
-        current_file: str,
-        phase: str = None,
-        batch_info: dict = None,
+        operation: str, current: int, total: int, current_file: str, phase: str = None, batch_info: dict = None
     ):
         percent = _set_task_progress(indexing_tasks[task_id], operation, current, total, current_file)
         if phase:

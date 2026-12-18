@@ -465,12 +465,7 @@ class CodeIndexer:
         """The hash-cache key of *rel_path* in THIS source: two sources share one cache file (#21010)."""
         return f"{self._source_id}{NODE_NAMESPACE_SEP}{rel_path}"
 
-    async def index_file(
-        self,
-        file_path: str,
-        root_dir: str,
-        force: bool = False,
-    ) -> CodeIndexResult:
+    async def index_file(self, file_path: str, root_dir: str, force: bool = False) -> CodeIndexResult:
         """Extract AST nodes+edges from file_path and upsert into ChromaDB."""
         result = CodeIndexResult()
         ext = Path(file_path).suffix.lower()
@@ -728,26 +723,31 @@ class CodeIndexer:
             await self._write_provenance(root_dir, aggregate)
             return aggregate
 
+    async def _embed_provenance(self, document: str) -> "list[float] | None":
+        """Embed the provenance record, or None (logged) when the model fails.
+
+        The record shares the docs collection, whose vector dimension is fixed by its first insert. A
+        placeholder vector would be rejected on a populated collection and - far worse - *accepted* on an
+        empty one, pinning it to that dimension and permanently breaking every later real upsert. So it is
+        embedded with the same model as every other record.
+        """
+        try:
+            return await asyncio.to_thread(self._embed_model.get_text_embedding, document)
+        except Exception as exc:
+            logger.warning("code_indexer: could not embed graph provenance, not recording it: %s (#13508)", exc)
+            return None
+
     async def _write_provenance(self, root_dir: str, aggregate: CodeIndexResult) -> None:
         """Persist how this run built the graph (#13508).
 
-        Best-effort: a graph that indexed correctly must not be reported as failed
-        because its provenance could not be stored. A missing record already means
-        "unknown" to every reader, which is the safe reading.
+        Best-effort: a graph that indexed correctly must not be reported as failed because its provenance could
+        not be stored. A missing record already means "unknown" to every reader, which is the safe reading.
         """
         provenance = await self._build_provenance(root_dir, aggregate)
         if provenance is None:
             return
         document = f"code graph built at {provenance.indexed_at_commit or 'unknown commit'} from {provenance.root_dir}"
-        # The provenance record shares the docs collection, whose vector dimension
-        # is fixed by its first insert. A placeholder vector would be rejected on a
-        # populated collection and — far worse — *accepted* on an empty one,
-        # pinning it to that dimension and permanently breaking every later real
-        # upsert. So it is embedded with the same model as every other record.
-        try:
-            embedding = await asyncio.to_thread(self._embed_model.get_text_embedding, document)
-        except Exception as exc:
-            logger.warning("code_indexer: could not embed graph provenance, not recording it: %s (#13508)", exc)
+        if (embedding := await self._embed_provenance(document)) is None:
             return
         try:
             await self._write(
@@ -1035,6 +1035,22 @@ def _git_head_commit(root_dir: str) -> str:
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 
 
+def _provenance_comparable(provenance: "GraphProvenance", root_dir: str) -> bool:
+    """False when the record cannot answer staleness for *root_dir*: another extractor, tree or unsafe commit id."""
+    if not provenance.is_current_extractor:
+        logger.info(
+            "code_indexer: graph was built by extractor version %s, running %s — staleness unanswerable (#13508)",
+            provenance.extractor_version,
+            EXTRACTOR_VERSION,
+        )
+        return False
+    if provenance.root_dir and provenance.root_dir != str(Path(root_dir).resolve()):
+        return False
+    # Validated before reaching a subprocess: this value came back out of the
+    # store, and a commit id is the one untrusted string in this path.
+    return bool(_SHA_RE.match(provenance.indexed_at_commit))
+
+
 async def graph_commits_behind(collection: Any, root_dir: str, source_id: str) -> "int | None":
     """How many commits *root_dir*'s HEAD is ahead of *source_id*'s indexed commit.
 
@@ -1054,18 +1070,7 @@ async def graph_commits_behind(collection: Any, root_dir: str, source_id: str) -
     provenance = await load_graph_provenance(collection, source_id)
     if provenance is None or not provenance.indexed_at_commit:
         return None
-    if not provenance.is_current_extractor:
-        logger.info(
-            "code_indexer: graph was built by extractor version %s, running %s — staleness unanswerable (#13508)",
-            provenance.extractor_version,
-            EXTRACTOR_VERSION,
-        )
-        return None
-    if provenance.root_dir and provenance.root_dir != str(Path(root_dir).resolve()):
-        return None
-    # Validated before reaching a subprocess: this value came back out of the
-    # store, and a commit id is the one untrusted string in this path.
-    if not _SHA_RE.match(provenance.indexed_at_commit):
+    if not _provenance_comparable(provenance, root_dir):
         return None
     counted = await asyncio.to_thread(_git, root_dir, "rev-list", "--count", f"{provenance.indexed_at_commit}..HEAD")
     if not counted.isdigit():
