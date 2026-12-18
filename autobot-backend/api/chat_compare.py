@@ -148,6 +148,27 @@ def _sse(payload: Dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
+async def _drain_model(gen: AsyncGenerator[str, None], queue: BoundedEventQueue) -> None:
+    """Move one model stream into the shared queue (blocking at the bound), then close it and send its sentinel."""
+    try:
+        async for item in gen:
+            await queue.put(item)
+    finally:
+        try:
+            await gen.aclose()  # #23255: finish the model stream (its spend record) before the join returns
+        finally:
+            queue.put_overbound(None)  # done sentinel: always sent, even if the generator raised or queue full
+
+
+def _start_model_drains(
+    model_specs: List[str], messages: List[Dict], user_id: str | None, queue: BoundedEventQueue
+) -> List[asyncio.Task]:
+    """Start one drain task per model, each feeding the shared queue."""
+    return [
+        asyncio.create_task(_drain_model(_stream_single_model(spec, messages, user_id), queue)) for spec in model_specs
+    ]
+
+
 async def _fan_out_stream(
     model_specs: List[str],
     messages: List[Dict],
@@ -164,18 +185,7 @@ async def _fan_out_stream(
     n_models = len(model_specs)
     sentinel_count = 0
 
-    async def _drain(gen: AsyncGenerator[str, None]) -> None:
-        try:
-            async for item in gen:
-                await queue.put(item)
-        finally:
-            try:
-                await gen.aclose()  # #23255: finish the model stream (its spend record) before the join returns
-            finally:
-                queue.put_overbound(None)  # done sentinel: always sent, even if the generator raised or queue full
-
-    # Launch all model streams concurrently
-    tasks = [asyncio.create_task(_drain(_stream_single_model(spec, messages, user_id))) for spec in model_specs]
+    tasks = _start_model_drains(model_specs, messages, user_id, queue)  # all model streams run concurrently
 
     try:
         while sentinel_count < n_models:
