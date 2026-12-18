@@ -200,7 +200,7 @@ surfaces AutoBot already drives.
     a live route inventory with counts and tag groupings — no constraints, no danger grade.
   - `MCPBridgeManifest` — `features: List[str]`, a name list.
   - `Capability` / `TrustTier` — `autobot_shared/plugin_sdk/capabilities.py` (re-exported by
-    [`plugin_sdk/capabilities.py`](../../autobot-backend/plugin_sdk/capabilities.py)):
+    [`autobot_shared/plugin_sdk/capabilities.py`](../../autobot_shared/plugin_sdk/capabilities.py)):
     a permission axis, not a physical/operational one.
   - Risk vocabulary **does** exist — `CommandRisk` at
     [`autobot_shared/status_enums.py:183`](../../autobot_shared/status_enums.py#L183)

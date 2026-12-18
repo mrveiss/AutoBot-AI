@@ -5,7 +5,7 @@
 """THE enforcement point for the three AI lines (#18430, folds #17463).
 
 Owner rule 2026-10-12: for every ACTION of every tool, AI has one of three lines --
-autonomous (run, then report), AI drafts and a person sends (waits in Approvals), or AI never
+autonomous (run, then report), AI drafts and a person sends (held until the surface's own prompt), or AI never
 touches. An unset line counts as line 2. Agents never change a line.
 
 Every surface where an agent acts resolves its line HERE, and only here:
@@ -23,7 +23,7 @@ decide on their own are INPUTS here, and can only tighten:
 * the work item's declared ``requires_approval_before`` -- the same floor, add-only.
 
 Failure fails closed: an unreadable line store refuses, an unreadable baseline gates every
-category, and an approval that cannot be recorded still leaves the action un-run.
+category, and a held action is never run on its own.
 
 ``repo_tests/ai_line_single_policy_18430_test.py`` fails if a second approval decision appears.
 """
@@ -35,16 +35,12 @@ import hmac
 import json
 import logging
 import secrets
-import uuid
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Iterable, Mapping, Optional
 
-from sqlalchemy import select
-
 from autobot_shared.ai_lines import (
     CONVERSATION_TOOLS,
-    SCOPE_COMPANY,
     VERIFIED_COMPANY_KEY,
     VERIFIED_USER_KEY,
     AiLine,
@@ -58,7 +54,6 @@ from autobot_shared.ai_lines import (
 )
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
-from autobot_shared.secret_redaction import redact_nested
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.tool_catalogue import (
     ALWAYS_AVAILABLE_TOOLS,
@@ -67,8 +62,6 @@ from autobot_shared.tool_catalogue import (
     valid_approval_categories,
 )
 from llc.services.ai_lines import stored_line
-from models.approval import Approval, ApprovalStatus, ApprovalType
-from services.approval_gate_service import ApprovalGateService
 from services.audit_logger import audit_log
 from services.command_line_risk import is_read_only_call as _is_read_only_command
 from services.command_line_risk import lift_by_learned_rule
@@ -76,9 +69,6 @@ from user_management.database import get_async_session_factory
 
 logger = get_logger(__name__)
 
-#: Kind markers in ``Approval.context`` -- NOT ``action``, which would dispatch a post-approval
-#: handler; a held tool call has nothing to execute on approval (HOOK for #18404 is in ``_file_hold``).
-KIND_HOLD = "ai_line_hold"
 REQUESTER_PREFIX = "ai-line"
 
 #: The tool name a shell command carries in the tool-effect catalogue.
@@ -97,8 +87,6 @@ class LineVerdict:
 
     outcome: Outcome
     resolution: LineResolution
-    approval_id: Optional[str] = None
-    approval_recorded: bool = False
 
     @property
     def message(self) -> str:
@@ -241,65 +229,23 @@ def shown_call_fingerprint(tool_name: str, params: Optional[Mapping[str, Any]]) 
     return hmac.new(_fingerprint_key(), body.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-async def _existing_hold(session, company_id: Optional[uuid.UUID], requester: str, fingerprint: str) -> Approval | None:
-    scope = Approval.company_id == company_id if company_id else Approval.company_id.is_(None)
-    rows = await session.execute(
-        select(Approval).where(
-            scope,
-            Approval.status == ApprovalStatus.PENDING.value,
-            Approval.requested_by_agent == requester,
-            Approval.context["fingerprint"].as_string() == fingerprint,
-        )
-    )
-    return rows.scalars().first()
-
-
-async def _file_hold(
-    resolution: LineResolution,
-    params: Mapping[str, Any],
-    scope: LineScope,
+async def _report(
+    verdict: LineVerdict,
     requested_by: str,
     surface: str,
-) -> Approval:
-    """File (or reuse) the pending approval for a line-2 action.
-
-    HOOK: #18404's source/risk_tier go in ``context`` until that record lands, then into its columns.
-    """
-    requester = f"{REQUESTER_PREFIX}:{requested_by}"
-    safe_params = redact_nested(dict(params))
-    fingerprint = shown_call_fingerprint(resolution.key.split(":", 1)[0], params)
-    company_id = scope.id if scope.kind == SCOPE_COMPANY else None  # a personal hold is an unscoped approval
-    async with get_async_session_factory()() as session:
-        existing = await _existing_hold(session, company_id, requester, fingerprint)
-        if existing is not None:
-            return existing
-        return await ApprovalGateService(session).create_approval(
-            title=f"AI drafted '{resolution.key}'; a person sends",
-            approval_type=ApprovalType.WORKFLOW_GATE.value,
-            requested_by_agent=requester,
-            description=f"Line 2 for '{resolution.key}': {resolution.reason}. Nothing ran.",
-            context={
-                "kind": KIND_HOLD,
-                "action_key": resolution.key,
-                "surface": surface,
-                "line_source": resolution.source,
-                "params": safe_params,
-                "fingerprint": fingerprint,
-                "scope_kind": scope.kind,
-                "scope_id": str(scope.id),
-            },
-            company_id=company_id,
-        )
-
-
-async def _report(
-    verdict: LineVerdict, requested_by: str, surface: str, floor_waived: bool = False, user_id: Any = None
+    floor_waived: bool = False,
+    user_id: Any = None,
+    company_id: Any = None,
+    agent_id: Optional[str] = None,
 ) -> None:
     """Line 1 'then report', and the trail for refusals and holds. Best effort; never blocks the action.
 
     The actor is the verified user when known, else the internal ``ai-line:<session>`` scope (one per session, so
     threat detection's per-user volume rule never pools unrelated sessions into a single bucket); the requester (a chat
     session id) is the audit event's ``session_id`` and never stands in for a user (#18844).
+
+    ``company_id`` and ``agent_id`` (ids only, when the surface has them) name the agent for threat detection's
+    ``pause_agent`` response (#21853); without both it only alerts.
     """
     try:
         await audit_log(
@@ -313,8 +259,9 @@ async def _report(
             details={
                 "surface": surface,
                 "source": verdict.resolution.source,
-                "approval_id": verdict.approval_id,
                 **({"attachment_floor_waived": True} if floor_waived else {}),  # #20195: ran on the admin's setting
+                **({"company_id": str(company_id)} if company_id else {}),  # #21853
+                **({"agent_id": str(agent_id)} if agent_id else {}),
             },
         )
     except Exception as exc:  # noqa: BLE001
@@ -332,18 +279,22 @@ async def enforce_line(
     declared_categories: Iterable[str] = (),
     role_requires_approval: bool = False,
     learned_rules_apply: bool = True,
-    hold_in_approvals: bool = True,
     approved_fingerprints: frozenset[str] = frozenset(),
     floor_waived: bool = False,
+    agent_id: Optional[str] = None,
 ) -> LineVerdict:
     """Decide and apply the line for one agent action: line 1 RUN (reported), 2 HOLD, 3 REFUSE.
 
     ``floor_waived``: the admin setting lifted the attachment floor for this call (#20195); the report says so.
+    ``agent_id``: ONLY a platform-assigned company agent id (an ``agent_org_nodes.agent_id`` the platform itself
+    resolved, e.g. a heartbeat/dispatch run); never a caller-supplied string such as a create-session body field, or
+    a caller could name another agent and flood to get it paused. The report carries it for threat detection's
+    ``pause_agent`` (#21853). No surface passes one today, so that response stays alert-only (#21869).
 
-    ``hold_in_approvals=False`` is for a surface that holds the action in its own live queue (the terminal):
-    the decision is still made here, the hold is not duplicated. ``approved_fingerprints`` are the
-    calls a person was SHOWN and said yes to in the surface's own interrupt: a call whose :func:`shown_call_fingerprint`
-    is in the set satisfies line 2; nothing satisfies line 3.
+    A HOLD is a verdict, never a queue row: nothing resumes a row filed here, so the surface that asked holds the
+    action in its own live prompt (the chat card, the terminal queue, the voice "not run") (#23119).
+    ``approved_fingerprints`` are the calls a person was SHOWN and said yes to in the surface's own interrupt: a
+    call whose :func:`shown_call_fingerprint` is in the set satisfies line 2; nothing satisfies line 3.
     """
     resolution = await resolve_action_line(
         tool_name,
@@ -359,26 +310,6 @@ async def enforce_line(
     elif resolution.line is AiLine.AUTONOMOUS or shown_call_fingerprint(tool_name, params) in approved_fingerprints:
         verdict = LineVerdict(Outcome.RUN, resolution)
     else:
-        verdict = await _hold(
-            resolution, params or {}, resolve_scope(company_id, user_id), requested_by, surface, hold_in_approvals
-        )
-    await _report(verdict, requested_by, surface, floor_waived, user_id)
+        verdict = LineVerdict(Outcome.HOLD, resolution)
+    await _report(verdict, requested_by, surface, floor_waived, user_id, company_id, agent_id)
     return verdict
-
-
-async def _hold(
-    resolution: LineResolution,
-    params: Mapping[str, Any],
-    scope: Optional[LineScope],
-    requested_by: str,
-    surface: str,
-    hold_in_approvals: bool,
-) -> LineVerdict:
-    if not hold_in_approvals or scope is None:
-        return LineVerdict(Outcome.HOLD, resolution)
-    try:
-        approval = await _file_hold(resolution, params, scope, requested_by, surface)
-    except Exception as exc:  # noqa: BLE001 - not recorded is still not run
-        logger.error("Could not record the approval for held action %s: %s", resolution.key, exc)
-        return LineVerdict(Outcome.HOLD, resolution)
-    return LineVerdict(Outcome.HOLD, resolution, approval_id=str(approval.id), approval_recorded=True)

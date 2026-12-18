@@ -53,6 +53,7 @@ from constants.error_constants import (
     ERR_FILE_OR_DIR_NOT_FOUND,
     ERR_PATH_NOT_FOUND,
 )
+from dependencies import provide_security_layer as get_security_layer  # #18705: fail-closed 503 accessor
 from security.upload_filename_policy import (  # noqa: F401 -- re-exported for api.sandbox_files and tests
     _DANGEROUS_EXTENSIONS,
     _DANGEROUS_FILENAME_CHARS,
@@ -60,7 +61,6 @@ from security.upload_filename_policy import (  # noqa: F401 -- re-exported for a
     ALLOWED_EXTENSIONS,
     is_safe_file,
 )
-from security_layer import SecurityLayer
 from utils.io_executor import run_in_file_executor
 from utils.path_validation import is_invalid_name
 from utils.paths_manager import ensure_data_directory, get_data_path
@@ -88,30 +88,28 @@ _DANGEROUS_CONTENT_PATTERNS = (
     "shell_exec(",
 )
 
-# Configure sandboxed directory for file operations using centralized paths.
-# CRITICAL: Resolve to absolute path to prevent issues when CWD changes.
-# Computing the Path is side-effect-free (Path.resolve() with strict=False
-# never touches disk); only the directory *creation* is deferred (#14217).
-SANDBOXED_ROOT = get_data_path("file_manager_root").resolve()
 
-_sandbox_root_ready = False
+# Absolute (CWD-proof) and side-effect-free; resolved per call so a redirected data root applies (#22259).
+# Only directory *creation* is deferred off import (#14217).
+def sandbox_root() -> Path:
+    """Return the absolute file-manager sandbox root under the current data root."""
+    return get_data_path("file_manager_root").resolve()
+
+
+_sandbox_root_ready: Path | None = None
 
 
 def ensure_sandbox_root() -> None:
-    """Create the sandbox root directory on first use, not on import (#14217).
+    """Create the sandbox root on first use, never on import (#14217).
 
-    Importing this router for routing/type purposes must never touch the
-    filesystem: an import-time ``mkdir(parents=True)`` creates directories
-    wherever the process CWD happened to be, and — worse — if the resolved
-    path ever came from bad config, it would do so with no error boundary
-    in place. Registered as a router dependency so every request explicitly
-    ensures the directory (once) before using it.
+    A router dependency, so every request ensures the directory (once) before using it.
     """
     global _sandbox_root_ready
-    if not _sandbox_root_ready:
+    root = sandbox_root()
+    if _sandbox_root_ready != root:
         ensure_data_directory()
-        SANDBOXED_ROOT.mkdir(parents=True, exist_ok=True)
-        _sandbox_root_ready = True
+        root.mkdir(parents=True, exist_ok=True)
+        _sandbox_root_ready = root
 
 
 router = APIRouter(dependencies=[Depends(ensure_sandbox_root)])
@@ -124,11 +122,6 @@ MAX_FILE_SIZE = 50 * 1024 * 1024
 # Canonical set lives in autobot_shared.security.path_validator (#11844); this
 # alias preserves the public name that api.sandbox_files historically imported.
 INVALID_PATH_CHARACTERS = SANDBOX_INVALID_PATH_CHARACTERS
-
-
-def get_security_layer(request: Request) -> SecurityLayer:
-    """Get security layer from app state"""
-    return request.app.state.security_layer
 
 
 async def _check_file_permission(request: Request, permission: str) -> dict:
@@ -178,7 +171,7 @@ def _calculate_parent_path(path: str) -> str | None:
 # Path validation imported from utils.path_validation (Issue #328 - shared utility)
 
 
-def validate_and_resolve_path(path: str) -> Path:
+def validate_and_resolve_path(path: str, root: Path | None = None) -> Path:
     """
     Validate and resolve a path within the sandboxed directory.
 
@@ -187,7 +180,7 @@ def validate_and_resolve_path(path: str) -> Path:
     autobot_shared.security.path_validator.resolve_within_sandbox.
     """
     try:
-        return resolve_within_sandbox(path, SANDBOXED_ROOT)
+        return resolve_within_sandbox(path, root or sandbox_root())
     except SandboxPathError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -229,10 +222,11 @@ def _list_directory_contents(target_path: Path) -> tuple:
     total_size = 0
     total_files = 0
     total_directories = 0
+    root = sandbox_root()
 
     for item in sorted(target_path.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
         try:
-            relative_item_path = str(item.relative_to(SANDBOXED_ROOT))
+            relative_item_path = str(item.relative_to(root))
             file_info = get_file_info(item, relative_item_path)
             files.append(file_info)
 
@@ -436,6 +430,7 @@ async def _write_upload_file(target_file: Path, content: bytes, overwrite: bool)
 
 def _log_upload_audit(
     request: Request,
+    security_layer,
     user_data: dict,
     file: UploadFile,
     relative_path: str,
@@ -455,7 +450,6 @@ def _log_upload_audit(
         content_size: Size of uploaded content
         overwrite: Whether overwrite was used
     """
-    security_layer = get_security_layer(request)
     security_layer.audit_log(
         "file.upload",
         user_data.get("username", "unknown"),
@@ -544,6 +538,7 @@ async def upload_file(
     file: UploadFile = File(...),
     path: str = Form(""),
     overwrite: bool = Form(False),
+    security_layer=Depends(get_security_layer),
 ):
     """
     Upload a file to the specified directory within the sandbox.
@@ -570,7 +565,8 @@ async def upload_file(
     _validate_upload_file(file, content)  # Issue #281
 
     # Validate and resolve target directory
-    target_dir = validate_and_resolve_path(path)
+    root = sandbox_root()  # resolved once: the data root is read per call
+    target_dir = validate_and_resolve_path(path, root)
     # Issue #358: mkdir in thread to avoid blocking
     await run_in_file_executor(lambda: target_dir.mkdir(parents=True, exist_ok=True))
 
@@ -591,11 +587,11 @@ async def upload_file(
     await _emit_document_uploaded(target_file)
 
     # Get file info for response
-    relative_path = str(target_file.relative_to(SANDBOXED_ROOT))
+    relative_path = str(target_file.relative_to(root))
     file_info = get_file_info(target_file, relative_path)
 
     # Audit logging (Issue #281: uses helper)
-    _log_upload_audit(request, user_data, file, relative_path, len(content), overwrite)
+    _log_upload_audit(request, security_layer, user_data, file, relative_path, len(content), overwrite)
 
     return FilesAPIUploadResponse(
         success=True,
@@ -611,7 +607,7 @@ async def upload_file(
     operation="download_file",
     error_code_prefix="FILES",
 )
-async def download_file(request: Request, path: str):
+async def download_file(request: Request, path: str, security_layer=Depends(get_security_layer)):
     """
     Download a file from the sandbox.
 
@@ -639,7 +635,6 @@ async def download_file(request: Request, path: str):
     file_stat = await run_in_file_executor(target_file.stat)
 
     # Enhanced audit logging with authenticated user
-    security_layer = get_security_layer(request)
     security_layer.audit_log(
         "file.download",
         user_data.get("username", "unknown"),
@@ -680,8 +675,8 @@ async def view_file(request: Request, path: str):
 
     # Store user data in request state for audit logging
     request.state.user = user_data
-
-    target_file = validate_and_resolve_path(path)
+    root = sandbox_root()  # read once: the data root is resolved per call
+    target_file = validate_and_resolve_path(path, root)
 
     # Issue #358/#718: Use dedicated executor for non-blocking file I/O
     if not await run_in_file_executor(target_file.exists):
@@ -691,7 +686,7 @@ async def view_file(request: Request, path: str):
         raise HTTPException(status_code=400, detail="Path is not a file")
 
     # Issue #358: Get file info in thread to avoid blocking
-    relative_path = str(target_file.relative_to(SANDBOXED_ROOT))
+    relative_path = str(target_file.relative_to(root))
     file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
 
     # Try to read content for text files
@@ -713,6 +708,7 @@ async def view_file(request: Request, path: str):
 
 def _log_rename_audit(
     request: Request,
+    security_layer,
     user_data: dict,
     old_path: str,
     new_name: str,
@@ -732,7 +728,6 @@ def _log_rename_audit(
 
     Issue #620.
     """
-    security_layer = get_security_layer(request)
     security_layer.audit_log(
         "file_rename",
         user_data.get("username", "unknown"),
@@ -784,7 +779,9 @@ async def _validate_rename_paths(source_path: Path, new_name: str) -> Path:
     operation="rename_file_or_directory",
     error_code_prefix="FILES",
 )
-async def rename_file_or_directory(request: Request, path: str = Form(...), new_name: str = Form(...)):
+async def rename_file_or_directory(
+    request: Request, path: str = Form(...), new_name: str = Form(...), security_layer=Depends(get_security_layer)
+):
     """
     Rename a file or directory within the sandbox.
 
@@ -798,19 +795,19 @@ async def rename_file_or_directory(request: Request, path: str = Form(...), new_
 
     if is_invalid_name(new_name):
         raise HTTPException(status_code=400, detail="Invalid file/directory name")
-
-    source_path = validate_and_resolve_path(path)
+    root = sandbox_root()  # read once: the data root is resolved per call
+    source_path = validate_and_resolve_path(path, root)
     target_path = await _validate_rename_paths(source_path, new_name)
 
     # Issue #358: Perform rename in thread to avoid blocking
     await run_in_file_executor(source_path.rename, target_path)
 
     # Issue #358/#620: Get info for the renamed item in thread
-    relative_path = str(target_path.relative_to(SANDBOXED_ROOT))
+    relative_path = str(target_path.relative_to(root))
     item_info = await run_in_file_executor(get_file_info, target_path, relative_path)
     is_directory = await run_in_file_executor(target_path.is_dir)
 
-    _log_rename_audit(request, user_data, path, new_name, relative_path, is_directory)
+    _log_rename_audit(request, security_layer, user_data, path, new_name, relative_path, is_directory)
 
     return {
         "message": f"Successfully renamed to '{new_name}'",
@@ -885,8 +882,8 @@ async def preview_file(request: Request, path: str):
         Dict with type, url, and content for preview
     """
     await _check_file_permission(request, "view")
-    target_file = validate_and_resolve_path(path)
-
+    root = sandbox_root()  # read once: the data root is resolved per call
+    target_file = validate_and_resolve_path(path, root)
     # Issue #358/#718: Use dedicated executor for non-blocking file I/O
     if not await run_in_file_executor(target_file.exists):
         raise HTTPException(status_code=404, detail=ERR_FILE_NOT_FOUND)
@@ -895,7 +892,7 @@ async def preview_file(request: Request, path: str):
         raise HTTPException(status_code=400, detail="Path is not a file")
 
     # Issue #358/#620: Get file info in thread to avoid blocking
-    relative_path = str(target_file.relative_to(SANDBOXED_ROOT))
+    relative_path = str(target_file.relative_to(root))
     file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
 
     file_type = _determine_file_type(file_info.mime_type)
@@ -920,7 +917,7 @@ async def preview_file(request: Request, path: str):
     operation="delete_file",
     error_code_prefix="FILES",
 )
-async def delete_file(request: Request, path: str):
+async def delete_file(request: Request, path: str, security_layer=Depends(get_security_layer)):
     """
     Delete a file or directory within the sandbox.
 
@@ -939,7 +936,6 @@ async def delete_file(request: Request, path: str):
     if not await run_in_file_executor(target_path.exists):
         raise HTTPException(status_code=404, detail=ERR_FILE_OR_DIR_NOT_FOUND)
 
-    security_layer = get_security_layer(request)
     is_file = await run_in_file_executor(target_path.is_file)
 
     if is_file:
@@ -949,6 +945,7 @@ async def delete_file(request: Request, path: str):
 
 def _log_directory_create_audit(
     request: Request,
+    security_layer,
     user_data: dict,
     relative_path: str,
     name: str,
@@ -966,7 +963,6 @@ def _log_directory_create_audit(
 
     Issue #620.
     """
-    security_layer = get_security_layer(request)
     security_layer.audit_log(
         "directory_create",
         user_data.get("username", "unknown"),
@@ -987,7 +983,9 @@ def _log_directory_create_audit(
     operation="create_directory",
     error_code_prefix="FILES",
 )
-async def create_directory(request: Request, path: str = Form(...), name: str = Form(...)):
+async def create_directory(
+    request: Request, path: str = Form(...), name: str = Form(...), security_layer=Depends(get_security_layer)
+):
     """
     Create a new directory within the sandbox.
 
@@ -1001,8 +999,8 @@ async def create_directory(request: Request, path: str = Form(...), name: str = 
 
     if is_invalid_name(name):
         raise HTTPException(status_code=400, detail="Invalid directory name")
-
-    parent_dir = validate_and_resolve_path(path)
+    root = sandbox_root()  # read once: the data root is resolved per call
+    parent_dir = validate_and_resolve_path(path, root)
     new_dir = parent_dir / name
 
     # Issue #358/#718: Use dedicated executor for non-blocking file I/O
@@ -1012,10 +1010,10 @@ async def create_directory(request: Request, path: str = Form(...), name: str = 
     # Issue #358/#620: mkdir in thread to avoid blocking
     await run_in_file_executor(lambda: new_dir.mkdir(parents=True, exist_ok=False))
 
-    relative_path = str(new_dir.relative_to(SANDBOXED_ROOT))
+    relative_path = str(new_dir.relative_to(root))
     dir_info = await run_in_file_executor(get_file_info, new_dir, relative_path)
 
-    _log_directory_create_audit(request, user_data, relative_path, name, path)
+    _log_directory_create_audit(request, security_layer, user_data, relative_path, name, path)
 
     return {
         "message": f"Directory '{name}' created successfully",
@@ -1093,7 +1091,7 @@ async def get_directory_tree(request: Request, path: str = ""):
         raise HTTPException(status_code=400, detail="Path is not a directory")
 
     # Issue #358: Run entire recursive tree building in thread to avoid blocking
-    tree_data = await run_in_file_executor(build_directory_tree, target_path, SANDBOXED_ROOT)
+    tree_data = await run_in_file_executor(build_directory_tree, target_path, sandbox_root())
 
     return {"path": path, "tree": tree_data}
 
@@ -1115,10 +1113,10 @@ async def get_file_stats(request: Request):
     request.state.user = user_data
 
     # Issue #358: Run stats collection in thread to avoid blocking event loop
-    total_files, total_directories, total_size = await run_in_file_executor(collect_directory_stats, SANDBOXED_ROOT)
+    total_files, total_directories, total_size = await run_in_file_executor(collect_directory_stats, sandbox_root())
 
     return {
-        "sandbox_root": str(SANDBOXED_ROOT),
+        "sandbox_root": str(sandbox_root()),
         "total_files": total_files,
         "total_directories": total_directories,
         "total_size": total_size,

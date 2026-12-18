@@ -53,7 +53,7 @@ async def owned_session_id(context: Mapping[str, Any] | None, chat_history_manag
     try:
         manager = chat_history_manager or _chat_history_manager()
         if manager is None:
-            # verified_conversation_owner would fall back to the Redis grant, which proves nothing here
+            # redundant since #22605 (verified_conversation_owner refuses a missing manager); kept as defence in depth
             logger.warning("Refusing working memory for session %s: no chat history manager", session_id[:8])
             return None
         owner = await verified_conversation_owner(manager, session_id)

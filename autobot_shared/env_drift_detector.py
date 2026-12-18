@@ -44,8 +44,10 @@ from autobot_shared.env_unknown_keys import (
     POLICY_WARN,
     UnknownEnvKeysRefused,
     declared_env_names,
+    describe_retired_key,
     describe_unknown_key,
     is_agent_provider_override,
+    is_retired_key,
     resolve_policy,
     suggest_key,
 )
@@ -80,6 +82,7 @@ class DriftReport:
     unknown_keys: List[str] = field(default_factory=list)
     unknown_suggestions: Dict[str, str | None] = field(default_factory=dict)
     unknown_key_policy: str = POLICY_WARN
+    retired_keys: List[str] = field(default_factory=list)
     error: str | None = None
 
     @property
@@ -250,12 +253,20 @@ def _find_unknown_keys(declared: Iterable[str], env_values: Dict[str, str]) -> L
     unrelated third-party variables (VITE_*, REDIS_*, TF_USE_LEGACY_KERAS, etc.) alone.
     """
     autobot_env = {k for k in env_values if k.startswith("AUTOBOT_")}
-    return sorted(k for k in autobot_env - set(declared) if not is_agent_provider_override(k))
+    return sorted(k for k in autobot_env - set(declared) if not is_agent_provider_override(k) and not is_retired_key(k))
 
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+
+def _classify_env_keys(report: DriftReport, declared: Iterable[str], env_values: Dict[str, str]) -> None:
+    """Fill the unknown-key, suggestion, policy and retired-key findings of ``report``."""
+    report.unknown_keys = _find_unknown_keys(declared, env_values)
+    report.unknown_suggestions = {key: suggest_key(key, declared) for key in report.unknown_keys}
+    report.unknown_key_policy = resolve_policy()
+    report.retired_keys = sorted(k for k in env_values if is_retired_key(k))
 
 
 def check_env_drift(env_path: str | None = None) -> DriftReport:
@@ -307,9 +318,7 @@ def check_env_drift(env_path: str | None = None) -> DriftReport:
         report.error = f"declaration lookup failed: {exc}"
         logger.warning("env_drift_detector: %s", report.error)
         return report
-    report.unknown_keys = _find_unknown_keys(declared, env_values)
-    report.unknown_suggestions = {key: suggest_key(key, declared) for key in report.unknown_keys}
-    report.unknown_key_policy = resolve_policy()
+    _classify_env_keys(report, declared, env_values)
 
     _emit_drift_warnings(report)
 
@@ -353,6 +362,9 @@ def _emit_drift_warnings(report: DriftReport) -> None:
 
     for item in report.drifted:
         logger.warning("env drift [%s] %s", item.severity.upper(), item.message)
+
+    for key in report.retired_keys:
+        logger.warning("env drift [RETIRED] %s", describe_retired_key(key))
 
     for key in report.unknown_keys:
         logger.warning(

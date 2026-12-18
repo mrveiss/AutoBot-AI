@@ -254,6 +254,8 @@ async def test_an_unreadable_epoch_never_serves_an_entry_cached_under_a_readable
 
 @pytest.mark.asyncio
 async def test_the_team_lookup_is_scoped_to_the_active_organisation():
+    import user_management.models  # noqa: F401, PLC0415 -- registers User and Organization (#20443)
+
     session = MagicMock()
     result = MagicMock()
     result.scalars.return_value.all.return_value = []

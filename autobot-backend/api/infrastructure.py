@@ -19,6 +19,7 @@ from api.schemas_system import InfrastructureHostsResponse
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 from security.secrets_store_errors import SecretsStoreUnavailable
 
 logger = get_logger(__name__)
@@ -45,7 +46,7 @@ def _load_secrets_hosts() -> List[Dict[str, Any]]:
                     "id": s["id"],
                     "name": s.get("name", ""),
                     "host": meta.get("host", ""),
-                    "ssh_port": meta.get("ssh_port", 22),
+                    "ssh_port": meta.get("ssh_port", DEFAULT_SSH_PORT),
                     "vnc_port": meta.get("vnc_port"),
                     "username": meta.get("username") or "",
                     "os": meta.get("os"),

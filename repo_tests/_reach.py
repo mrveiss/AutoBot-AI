@@ -464,6 +464,23 @@ class Reach(BaseFloor, FloorWindow, Generic[T]):
             )
 
 
+def _refuse_duplicate(name: str, caller: dict[str, Any]) -> None:
+    """Raise when *name* is already declared by a different module: the later import would win silently (#21836).
+
+    The same source file under two module names (one guard imported twice) is one declaration, not two.
+    """
+    held = REGISTRY.get(name)
+    if held is None or held.module == caller.get("__name__", ""):
+        return
+    held_file = getattr(sys.modules.get(held.module), "__file__", None)
+    if held_file is not None and held_file == caller.get("__file__"):
+        return
+    raise ValueError(
+        f"[{name}] is already declared by module {held.module!r}; {caller.get('__name__', '')!r} declares it again. "
+        f"Whichever imports last would win, so the floor would depend on import order -- give one a distinct name."
+    )
+
+
 def declare(
     name: str,
     *,
@@ -531,6 +548,8 @@ def declare(
                 f"the string cannot drift from the tuple the check reads."
             )
         what = f"{what} under {', '.join(roots)}"
+    caller = sys._getframe(1).f_globals
+    _refuse_duplicate(name, caller)
     reach = Reach(
         name=name,
         discover=discover,
@@ -541,7 +560,7 @@ def declare(
         min_fraction=min_fraction,
         reference=reference,
         roots=roots,
-        module=sys._getframe(1).f_globals.get("__name__", ""),
+        module=caller.get("__name__", ""),
     )
     REGISTRY[name] = reach
     return reach

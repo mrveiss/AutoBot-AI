@@ -26,7 +26,6 @@ module:autobot-backend/agents/ac_verification_run.py	#10603
 module:autobot-backend/agents/browser/captcha_solver.py	#10603
 module:autobot-backend/agents/dev_loop_issue_gate.py	#10603
 module:autobot-backend/agents/knowledge_retrieval_agent.py	#10603
-module:autobot-backend/code_analysis/auto-tools/tool_base.py	#10603
 module:autobot-backend/code_analysis/setup.py	#10603
 module:autobot-backend/code_analysis/src/performance_analyzer.py	#10603
 module:autobot-backend/code_analysis/src/remediation_loop.py	#10603
@@ -47,18 +46,12 @@ module:autobot-backend/media/manager.py	#10603
 module:autobot-backend/models/document_version.py	#10603
 module:autobot-backend/models/settings.py	#10603
 module:autobot-backend/operator_dashboard/gmail_service.py	#10603
-module:autobot-backend/plugin_sdk/capabilities.py	#10603
-module:autobot-backend/plugin_sdk/extension_manifest.py	#10603
-module:autobot-backend/plugin_sdk/manifest_contract.py	#10603
-module:autobot-backend/plugin_sdk/plugin_manager.py	#10603
-module:autobot-backend/plugin_sdk/registry.py	#10603
 module:autobot-backend/resources/prompts/default/agent.system.tool.call_sub.py	#10603
 module:autobot-backend/services/agent_session_service.py	#10603
 module:autobot-backend/services/claim_classifier.py	#10603
 module:autobot-backend/services/command_extraction_service.py	#10603
 module:autobot-backend/services/conflict_resolver.py	#10603
 module:autobot-backend/services/json_secrets_importer.py	#10603
-module:autobot-backend/services/legacy_secrets_migrator.py	#10603
 module:autobot-backend/services/llc_secrets_importer.py	#10603
 module:autobot-backend/services/load_balancer.py	#10603
 module:autobot-backend/services/mesh_brain/agent_evolution.py	#10603
@@ -72,7 +65,6 @@ module:autobot-backend/services/notification_suppression.py	#10603
 module:autobot-backend/services/npu_pipeline/dispatcher.py	#10603
 module:autobot-backend/services/npu_pipeline/npu_client.py	#10603
 module:autobot-backend/services/slack_approval_integration.py	#10603
-module:autobot-backend/services/sqlite_secrets_importer.py	#10603
 module:autobot-backend/services/task_decomposition_service.py	#10603
 module:autobot-backend/services/terminal_history_service.py	#10603
 module:autobot-backend/services/url_validator.py	#10603
@@ -101,20 +93,6 @@ module:autobot-backend/utils/token_budget_chunking.py	#10603
 module:autobot-backend/utils/traced_http_client.py	#10603
 module:autobot-slm-backend/_slm_stub_lifetime.py	#10603
 module:autobot-slm-backend/monitoring/benchmark_types.py	#10603
-module:autobot-slm-backend/monitoring/metrics/api_requests.py	#10603
-module:autobot-slm-backend/monitoring/metrics/base.py	#10603
-module:autobot-slm-backend/monitoring/metrics/claude_api.py	#10603
-module:autobot-slm-backend/monitoring/metrics/frontend.py	#10603
-module:autobot-slm-backend/monitoring/metrics/github.py	#10603
-module:autobot-slm-backend/monitoring/metrics/knowledge_base.py	#10603
-module:autobot-slm-backend/monitoring/metrics/llm_provider.py	#10603
-module:autobot-slm-backend/monitoring/metrics/performance.py	#10603
-module:autobot-slm-backend/monitoring/metrics/redis.py	#10603
-module:autobot-slm-backend/monitoring/metrics/service_health.py	#10603
-module:autobot-slm-backend/monitoring/metrics/system.py	#10603
-module:autobot-slm-backend/monitoring/metrics/task.py	#10603
-module:autobot-slm-backend/monitoring/metrics/websocket.py	#10603
-module:autobot-slm-backend/monitoring/metrics/workflow.py	#10603
 module:autobot-slm-backend/monitoring/metrics_types.py	#10603
 module:autobot-slm-backend/services/capability_tiers.py	#10603
 module:autobot_shared/api_routing/mount_graph.py	#10603
@@ -323,7 +301,6 @@ route:autobot-backend/api/codebase_analytics/endpoints/duplicates.py:GET /duplic
 route:autobot-backend/api/codebase_analytics/endpoints/duplicates.py:POST /duplicates/analyze	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/import_tree.py:GET /analytics/import-tree/status/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/import_tree.py:POST /analytics/import-tree/analyze	#10603
-route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/status/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:DELETE /patterns/task/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:GET /patterns/cached-patterns	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:GET /patterns/result/{task_id}	#10603
@@ -525,7 +502,6 @@ route:autobot-backend/api/knowledge_metadata.py:PUT /metadata/templates/{templat
 route:autobot-backend/api/knowledge_ownership.py:GET /facts/mine	#10603
 route:autobot-backend/api/knowledge_ownership.py:GET /facts/shared-with-me	#10603
 route:autobot-backend/api/knowledge_ownership.py:PUT /facts/{fact_id}/visibility	#10603
-route:autobot-backend/api/knowledge_population.py:GET /index/code/status/{task_id}	#10603
 route:autobot-backend/api/knowledge_population.py:GET /populate_autobot_docs/status/{task_id}	#10603
 route:autobot-backend/api/knowledge_rag.py:GET /config/rag	#10603
 route:autobot-backend/api/knowledge_rag.py:GET /entity/{entity_id}/history	#10603
@@ -821,7 +797,6 @@ route:autobot-slm-backend/api/blue_green.py:POST /{bg_deployment_id}/stop-monito
 route:autobot-slm-backend/api/capability_profile.py:GET /{node_id}/capability-profile	#10603
 route:autobot-slm-backend/api/code_sync.py:POST /nodes/{node_id}/mark-synced	#10603
 route:autobot-slm-backend/api/discovery.py:GET /{service_name}/all	#10603
-route:autobot-slm-backend/api/full_tree_drift.py:GET /drift/full	#10603
 route:autobot-slm-backend/api/infrastructure.py:GET /playbooks/{playbook_id}	#10603
 route:autobot-slm-backend/api/node_post_sync.py:POST /{node_id}/sync	#10603
 route:autobot-slm-backend/api/nodes.py:DELETE /{node_id}/dependencies/{dep_name}	#10603
@@ -1447,7 +1422,6 @@ frontend:autobot-frontend/src/composables/useConnectionTester.ts	#21629
 frontend:autobot-frontend/src/composables/useDebouncedSearch.ts	#21629
 frontend:autobot-frontend/src/composables/useFakeProgress.ts	#21629
 frontend:autobot-frontend/src/composables/useHostInventory.ts	#21629
-frontend:autobot-frontend/src/composables/useKnowledgeBase.ts	#21629
 frontend:autobot-frontend/src/composables/useKnowledgeCollaboration.ts	#21629
 frontend:autobot-frontend/src/composables/useLocalStorage.ts	#21629
 frontend:autobot-frontend/src/composables/useServiceDiscovery.ts	#21629
@@ -1455,7 +1429,6 @@ frontend:autobot-frontend/src/composables/useSessionSync.ts	#21629
 frontend:autobot-frontend/src/composables/useSettingsHandlers.ts	#21629
 frontend:autobot-frontend/src/composables/useSvgIcons.ts	#21629
 frontend:autobot-frontend/src/composables/useTLSCredentials.ts	#21629
-frontend:autobot-frontend/src/composables/useTerminalHistory.ts	#21629
 frontend:autobot-frontend/src/composables/useVideoGeneration.ts	#21629
 frontend:autobot-frontend/src/utils/StoreMonitor.js	#21629
 frontend:autobot-frontend/src/utils/WebSocketMonitor.js	#21629

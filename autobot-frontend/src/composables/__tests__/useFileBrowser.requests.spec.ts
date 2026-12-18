@@ -10,7 +10,10 @@ vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth }))
 vi.mock('@/utils/ApiClient', () => ({ default: api }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 const showToast = vi.hoisted(() => vi.fn())
-vi.mock('@/composables/useToast', () => ({ useToast: () => ({ showToast }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({ showToast }),
+}))
 vi.mock('@/i18n', () => ({ default: { global: { t: (key: string) => key } } }))
 
 import { useFileBrowser } from '../file-browser/useFileBrowser'

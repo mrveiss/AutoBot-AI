@@ -36,6 +36,7 @@ from typing import Any, Sequence
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.paths import scrubbed_git_env, strict_git_env
+from autobot_shared.process_group import stop_process_group
 
 #: Ceiling for a probe that would otherwise hang on a lock or a prompt. Env-var
 #: backed rather than literal, per the repository's TTL rule.
@@ -79,20 +80,71 @@ def run_git(
         "encoding": "utf-8",
     }
     options.update(kwargs)
-    return subprocess.run(  # nosec B603 B607  # fixed argv, shell=False, scrubbed env
+    return _run_in_session(
         ["git", *argv],
-        cwd=cwd,
         timeout=GIT_PROBE_TIMEOUT_SECONDS if timeout is None else timeout,
         check=check,
+        cwd=cwd,
         env=_env_for(strict),
         **options,
     )
 
 
+def _run_in_session(
+    cmd: list[str], *, timeout: float, check: bool, input: Any = None, capture_output: bool = False, **popen: Any
+) -> subprocess.CompletedProcess:
+    """``subprocess.run`` with git in its own session, so a timeout ends git AND everything it started (#23263).
+
+    ``subprocess.run`` kills only the direct child on timeout; a ``post-checkout`` hook git started keeps running
+    and can write into a checkout the caller has already discarded and recreated. Same contract otherwise: the
+    ``TimeoutExpired`` carries what was captured, ``check`` raises ``CalledProcessError``, and any other exception
+    (a ``KeyboardInterrupt`` included, which no longer reaches git's own session from a terminal) stops the group
+    before it propagates. The stop is ``stop_process_group``'s SIGTERM, then SIGKILL after its grace period.
+    """
+    _pipe_options(popen, capture_output=capture_output, has_input=input is not None)
+    with subprocess.Popen(cmd, start_new_session=True, **popen) as proc:  # nosec B603 B607  # fixed argv, no shell
+        try:
+            out, err = proc.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            stop_process_group(proc)  # the whole session: git's pid is its group id
+            exc.output, exc.stderr = _captured_after_stop(proc, timeout)
+            raise
+        except BaseException:
+            stop_process_group(proc)
+            raise
+    if check and proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, out, err)
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def _pipe_options(popen: dict[str, Any], *, capture_output: bool, has_input: bool) -> None:
+    """The pipe arguments ``subprocess.run`` derives, refusing the same conflicting combinations it refuses."""
+    if capture_output:
+        if "stdout" in popen or "stderr" in popen:
+            raise ValueError("stdout and stderr arguments may not be used with capture_output.")
+        popen["stdout"] = popen["stderr"] = subprocess.PIPE
+    if has_input:
+        if "stdin" in popen:
+            raise ValueError("stdin and input arguments may not both be used.")
+        popen["stdin"] = subprocess.PIPE
+
+
+def _captured_after_stop(proc: subprocess.Popen, bound: float) -> tuple[Any, Any]:
+    """What git wrote before it was stopped, read for at most *bound* seconds (the caller's own timeout).
+
+    Bounded because a process that left the group (``setsid``, a daemonising hook) can still hold the pipes open;
+    reading to EOF would then never return. Past the bound the output is reported as not captured (``None``).
+    """
+    try:
+        return proc.communicate(timeout=bound)
+    except subprocess.TimeoutExpired:
+        return None, None
+
+
 def committed_text(commit: str, path: str, *, cwd: str | Path | None = None) -> str:
     """The text of *path* as committed at *commit* (``git show``), never the working tree (#21535).
 
-    The one reader of committed text for the header checks (the train content gate, the pre-board lane), so they
+    The one reader of committed text for the header checks (the train content gate), so they
     decode alike: invalid UTF-8 becomes U+FFFD instead of raising, which a check on the ASCII top of a file survives.
     """
     return run_git(["show", f"{commit}:{path}"], cwd=cwd, check=True, errors="replace").stdout

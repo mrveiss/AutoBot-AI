@@ -1,7 +1,7 @@
 <!-- Copyright 2025-2026 mrveiss -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { BaseAlert, BaseSwitch } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseSwitch } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
@@ -25,7 +25,7 @@ interface DisposalPolicyPayload {
 
 const { t } = useI18n()
 const KEY = 'llc.project_disposal_policy'
-const { saving, saved, load: loadJson, save: saveJson } = useSlmJsonSetting<DisposalPolicyPayload>(KEY)
+const { saving, saved, conflict, load: loadJson, save: saveJson } = useSlmJsonSetting<DisposalPolicyPayload>(KEY)
 const policy = reactive({ retention_days: 0, require_approval: false })
 const error = ref<string | null>(null)
 
@@ -49,7 +49,7 @@ async function save(): Promise<void> {
       { retention_days: policy.retention_days, require_approval: policy.require_approval },
       'Company OS project disposal policy',
     )
-    if (!ok) {
+    if (!ok && !conflict.value) {
       error.value = t('settings.disposalPolicySettings.failedToSaveDisposalPolicy')
     }
   } catch (e) {
@@ -67,6 +67,11 @@ onMounted(load)
       <p class="text-sm text-autobot-text-tertiary mb-6">{{ $t('settings.disposalPolicySettings.controlsHowCompanyOSProjectsAre') }}</p>
 
       <BaseAlert v-if="error" variant="error" class="mb-4" :message="error" />
+      <BaseAlert v-if="conflict" variant="warning" class="mb-4" :message="$t('settings.settingConflict.message')">
+        <template #actions>
+          <BaseButton size="sm" data-test="reload-policy" @click="load">{{ $t('settings.settingConflict.reload') }}</BaseButton>
+        </template>
+      </BaseAlert>
       <BaseAlert v-if="saved" variant="success" class="mb-4" :message="$t('settings.disposalPolicySettings.policySavedSuccessfully')" />
 
       <div class="space-y-6">

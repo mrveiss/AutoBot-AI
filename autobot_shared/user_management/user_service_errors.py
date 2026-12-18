@@ -31,6 +31,12 @@ class DuplicateUserError(UserServiceError):
         self.field = field
 
 
+class ReservedUsernameError(UserServiceError):
+    """Raised when a username is reserved (``RESERVED_USERNAMES``, #15758), on create or rename (#22420)."""
+
+    field = "username"
+
+
 class InvalidCredentialsError(UserServiceError):
     """Raised when authentication fails."""
 

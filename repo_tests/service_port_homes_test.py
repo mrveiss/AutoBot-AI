@@ -115,10 +115,7 @@ PINNED: tuple[Pin, ...] = (
     ),
     Pin("vnc", f"{_ANSIBLE}/roles/vnc/defaults/main.yml", r"WEBSOCKIFY_PORT'\) \| default\('(\d+)'", 1),
     Pin("vnc", f"{_ANSIBLE}/roles/common/defaults/main.yml", r"^\s+novnc: (\d+)", 1),
-    Pin("vnc", f"{_ANSIBLE}/roles/slm_manager/defaults/main.yml", r"^novnc_port: (\d+)", 1),
     Pin("vnc", f"{_ANSIBLE}/roles/distributed_setup/defaults/main.yml", r"^vnc_port: (\d+)", 1),
-    Pin("vnc", f"{_ANSIBLE}/inventory/production.yml", r"novnc_port: (\d+)", 1),
-    Pin("vnc", f"{_ANSIBLE}/roles/frontend/templates/nginx-frontend.conf.j2", r"\(ansible_host\) \}\}:(\d+)/", 1),
 )
 
 #: number -> the PortConfig field a reader should use instead. A number equal to its field's value

@@ -16,12 +16,14 @@ import asyncio
 import json
 import os
 import tempfile
+from pathlib import Path
 from typing import Any, Dict
 
 import yaml
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.config_file_loading import load_config_file
+from autobot_shared.generated_file_output import write_atomically
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import MissingDep as _MissingDep
 from autobot_shared.ssot_config import config
@@ -846,8 +848,7 @@ if __name__ == "__main__":
         logger.info("config/config.yaml not found. Copying from template for testing.")
         os.makedirs("config", exist_ok=True)
         with open("config/config.yaml.template", "r", encoding="utf-8") as f_template:
-            with open("config/config.yaml", "w", encoding="utf-8") as f_config:
-                f_config.write(f_template.read())
+            write_atomically(Path("config/config.yaml"), f_template.read())  # never truncates the live config (#18482)
 
     # Add voice_interface section to config.yaml for testing
     with open("config/config.yaml", "r", encoding="utf-8") as f:
@@ -858,8 +859,7 @@ if __name__ == "__main__":
             "continuous_listening": False,
             "push_to_talk_key": "space",
         }
-        with open("config/config.yaml", "w", encoding="utf-8") as f:
-            yaml.safe_dump(cfg, f, indent=2)
+        write_atomically(Path("config/config.yaml"), yaml.safe_dump(cfg, indent=2))
 
     async def test_voice_interface():
         """Test voice interface with speech recognition and TTS demos.

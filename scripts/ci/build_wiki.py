@@ -140,7 +140,7 @@ def check_api_page(page: str, paths: list[str]) -> list[str]:
     return sorted({p for p in re.findall(r"`(/api/[^`]*)`", page) if p not in known})
 
 
-#: The configuration page's source: generated from the env registry (pipeline-scripts/generate_env_docs.py).
+#: The configuration page: prose is committed, its table is generated at build (pipeline-scripts/generate_env_docs.py).
 CONFIG_SOURCE = "docs/developer/ENV_VARS.md"
 
 
@@ -148,6 +148,17 @@ def check_config_page(page: str, registered: set[str]) -> list[str]:
     """Variables the configuration page documents that the env registry does not know -- must be empty."""
     named = re.findall(r"^\| `([A-Z][A-Z0-9_]+)` \|", page, re.MULTILINE)
     return sorted({v for v in named if v not in registered})
+
+
+def source_text(source: str) -> str:
+    """A manifest source's text; the env-var page gets its registry table generated in (#19674)."""
+    text = (ROOT / source).read_text(encoding="utf-8")
+    if source != CONFIG_SOURCE:
+        return text
+    sys.path.insert(0, str(ROOT / "pipeline-scripts"))  # not a package
+    from generate_env_docs import render_env_doc
+
+    return render_env_doc(text)
 
 
 def _registered() -> set[str]:
@@ -168,9 +179,7 @@ def build(out: Path, sha: str, url: str) -> list[str]:
             if stray:
                 raise SystemExit(f"API page names paths the backend does not serve: {stray[:5]}")
         else:
-            text = header(source, sha, url) + rewrite_links(
-                (ROOT / source).read_text(encoding="utf-8"), source, sha, url
-            )
+            text = header(source, sha, url) + rewrite_links(source_text(source), source, sha, url)
             if source == CONFIG_SOURCE:
                 unknown = check_config_page(text, _registered())
                 if unknown:

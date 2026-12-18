@@ -72,7 +72,9 @@ CANONICAL_READ_HELPERS = frozenset({"can_read_fact", "authorize_fact_read"})
 HELPER_HOME = "autobot-backend/knowledge/search_filters.py"
 #: Only the explicit read APIs may call the canonical read helpers (#18184). run_pipeline writes graph
 #: records and uses the write check (`authorize_fact_write`), so it is not a read caller.
-HELPER_CALLERS = EXPLICIT_READ_APIS
+#: knowledge_similar_source.py (#18751) is the only module of the similar-documents route that reads the source
+#: document through ``authorize_fact_read``; it passes no ``is_admin`` itself, so it is not in EXPLICIT_READ_APIS.
+HELPER_CALLERS = EXPLICIT_READ_APIS | {"autobot-backend/api/knowledge_similar_source.py"}
 
 
 def _is_production(rel: str) -> bool:

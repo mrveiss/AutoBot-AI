@@ -18,8 +18,8 @@ maintenance jobs had never run on the deployment.
 
 The fix switches discovery to ``related_name=None`` (imports each package
 ``__init__`` so its re-exported task modules load) over
-``["tasks", "workers", "llc.scheduler"]`` and wires the two ``llc.scheduler``
-task modules into that package's ``__init__``.
+``["tasks", "workers", "llc.scheduler.celery_tasks", ...]``; the ``llc.scheduler``
+task modules are imported by the ``llc.scheduler.celery_tasks`` module, not the package ``__init__`` (#19642).
 
 What this test does
 -------------------
@@ -50,7 +50,7 @@ _CELERY_APP_SRC = (_BACKEND_DIR / "celery_app.py").read_text(encoding="utf-8")
 # Registration surface celery_app.py loads at worker/beat startup: the packages
 # passed to autodiscover_tasks(..., related_name=None) plus the one task module
 # that lives outside them (services/, GH#6480).
-_REGISTRATION_IMPORTS = ["tasks", "workers", "llc.scheduler", "services.pricing_refresh"]
+_REGISTRATION_IMPORTS = ["tasks", "workers", "llc.scheduler.celery_tasks", "services.pricing_refresh"]
 
 # GH#12318: the exact names that were silently dropped as unregistered — an
 # explicit floor so the guard is meaningful even if the beat_schedule parse
@@ -106,13 +106,16 @@ def test_autodiscover_imports_task_packages_not_dot_tasks():
     Guards the root-cause fix directly: the default related_name="tasks" imports
     "<pkg>.tasks" (non-existent) and registers nothing. Reverting to that default
     or dropping a package from the list would silently re-break discovery, so
-    assert the call keeps related_name=None and covers the three task packages.
+    assert the call keeps related_name=None and lists exactly the modules this test imports
+    (``_REGISTRATION_IMPORTS``, which includes ``services.pricing_refresh``, #17586), so the
+    test's registration surface and the real one cannot drift apart.
     """
     match = re.search(r"autodiscover_tasks\(\s*(\[[^\]]*\])\s*,\s*related_name=None\s*\)", _CELERY_APP_SRC)
     assert match, "autodiscover_tasks must be called with related_name=None (GH#12318 root cause)"
     packages = set(re.findall(r'"([\w.]+)"', match.group(1)))
-    for required in ("tasks", "workers", "llc.scheduler"):
-        assert required in packages, f"autodiscover_tasks must include the {required!r} package; got {packages!r}"
+    assert packages == set(
+        _REGISTRATION_IMPORTS
+    ), f"autodiscover_tasks lists {packages!r}; expected {_REGISTRATION_IMPORTS!r}"
 
 
 def test_every_beat_scheduled_task_is_registered():

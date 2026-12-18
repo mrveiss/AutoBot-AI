@@ -191,14 +191,14 @@ class TestAutoBotConfig:
             assert config.backend_url.startswith("http://")
             assert ":8001" in config.backend_url
 
-    def test_computed_redis_url(self) -> None:
-        """Test that Redis URL is computed correctly."""
+    def test_computed_redis_url(self, default_redis_port) -> None:
+        """Redis URL from a clean environment (#22975: the runner's ephemeral port is pinned out by default_redis_port)."""
+        from autobot_shared.redis_management import endpoint
         from autobot_shared.ssot_config import AutoBotConfig
 
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {}, clear=True), patch.object(endpoint, "config_manager_redis", return_value={}):
             config = AutoBotConfig(_env_file=None)
-            expected = f"redis://{config.vm.redis}:{config.port.redis}"
-            assert config.redis_url == expected
+            assert config.redis_url == f"redis://{config.vm.redis}:{config.port.redis}"
             assert config.redis_url.startswith("redis://")
 
     def test_computed_redis_url_with_password(self) -> None:
@@ -644,35 +644,6 @@ class TestPathConfigLazyDefaults:
         cfg = PathConfig(_env_file=None)
 
         assert cfg.code_source_dir == "/opt/autobot/code_source"
-
-
-class TestAuditLogFileLazyDefault:
-    """#14050: MiscConfig.audit_log_file is the field security_layer.py's own
-    project_root()-derived fallback (#13149) was silently overridden by —
-    ``_resolve_audit_log_file()`` only ever reaches its fallback when
-    ``config.audit_log_file`` is falsy, and a hardcoded "/opt/autobot/..."
-    default here was never falsy.
-    """
-
-    def test_resolves_in_the_logs_dir_when_unset(self, monkeypatch, tmp_path) -> None:
-        """#20894: the default follows the one log-dir resolver, never the checkout's logs/."""
-        from autobot_shared.paths import project_root
-        from autobot_shared.ssot_config import MiscConfig
-
-        monkeypatch.delenv("AUTOBOT_AUDIT_LOG_FILE", raising=False)
-        monkeypatch.setenv("AUTOBOT_LOGS_DIR", str(tmp_path / "logs"))
-        cfg = MiscConfig(_env_file=None)
-        assert cfg.audit_log_file == str(tmp_path / "logs" / "audit.log")
-        assert not Path(cfg.audit_log_file).is_relative_to(project_root())
-
-    def test_honors_a_real_deployment_env_var(self, monkeypatch) -> None:
-        from autobot_shared.ssot_config import MiscConfig
-
-        monkeypatch.setenv("AUTOBOT_AUDIT_LOG_FILE", "/opt/autobot/logs/audit.log")
-
-        cfg = MiscConfig(_env_file=None)
-
-        assert cfg.audit_log_file == "/opt/autobot/logs/audit.log"
 
 
 class TestShellVarFamiliesWithNoPriorSsot14173:

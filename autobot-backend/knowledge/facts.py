@@ -20,9 +20,11 @@ from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX, reserved_fact_id_error
 from autobot_shared.logging_manager import get_logger
-from knowledge.category_quarantine import sync_fact_quarantine, unindex_deleted_fact
+from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
+from knowledge.fact_content_hash import FactContentHashMixin
+from knowledge.fact_delete import FactDeleteMixin
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable here
     _apply_usage_fields,
@@ -30,10 +32,17 @@ from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable h
 )
 from knowledge.fact_sharing import FactSharingMixin
 from knowledge.fact_stream import collect_facts, stream_facts
-from knowledge.ingest_sanitize import guard_update, sanitize_fact_content, sanitize_update_metadata
+from knowledge.ingest_sanitize import (
+    guard_update,
+    merge_update_metadata,
+    sanitize_fact_content,
+    sanitize_update_metadata,
+)
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
+from knowledge.serving import SUPERSEDED_WHERE
+from knowledge.where_combine import and_where
 from knowledge.write_scope import guard_caller_metadata
 
 if TYPE_CHECKING:
@@ -358,7 +367,7 @@ def _apply_provenance_defaults(metadata: Dict[str, Any]) -> None:
             metadata[field] = default
 
 
-class FactsMixin(FactProjectionMixin, FactSharingMixin):
+class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, FactSharingMixin):
     """
     Facts management mixin for knowledge base.
 
@@ -428,7 +437,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
                 chroma_collection.query,
                 query_embeddings=[embedding],
                 n_results=3,
-                where=without_quarantine(),  # a quarantined fact is not a duplicate, and its id is not returned
+                where=and_where(without_quarantine(), SUPERSEDED_WHERE),  # neither quarantined nor superseded (#22617)
                 include=["metadatas", "distances"],
             )
             ids = (results.get("ids") or [[]])[0]
@@ -487,6 +496,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         existing_id = await self._find_existing_fact(hash_content if hash_content is not None else content, metadata)
         if existing_id:
             logger.info("Duplicate content detected: %s", existing_id)
+            await self._serve_again_if_superseded(existing_id)  # #22617: the sync re-uses it
             return {
                 "status": "duplicate",
                 "fact_id": existing_id,
@@ -1066,26 +1076,13 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         except Exception as exc:
             logger.warning("Could not sync metadata-only update to ChromaDB for fact %s: %s", fact_id, exc)
 
-    async def _refresh_content_hash(self, fact_id: str, old_content: str, new_content: str) -> None:
-        """Refresh content_hash dedup key when content changes. Issue #1375.
-
-        #17030: old_content is the fact's *currently stored* content, which is
-        REDACTED for any fact that ever held a credential -- the key that was
-        actually set when the fact was created hashed the raw, pre-redaction
-        submission instead, so old_hash below can miss it and leave the true
-        old key orphaned. Raw old content is never retained anywhere to
-        recompute the real key from; see that issue for why this needs a
-        design decision rather than a fix here.
-        """
-        if old_content:
-            old_hash = fact_dedup_key(old_content)
-            await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % old_hash)
-        new_hash = fact_dedup_key(new_content)
-        await asyncio.to_thread(self.redis_client.set, "content_hash:%s" % new_hash, fact_id)
-
     @invalidates_fact_rows
-    async def update_fact(self, fact_id: str, content: str = None, metadata: Dict[str, Any] = None) -> Dict[str, Any]:
-        """Update an existing fact (Issue #398: refactored)."""
+    async def update_fact(
+        self, fact_id: str, content: str = None, metadata: Dict[str, Any] = None, *, touch: bool = True
+    ) -> Dict[str, Any]:
+        """Update an existing fact (Issue #398: refactored).
+
+        ``touch=False`` leaves ``updated_at`` alone: a machine-owned flag is not a user edit (#22384)."""
         self.ensure_initialized()
 
         try:
@@ -1112,13 +1109,8 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
 
                 current_metadata["content_fingerprint"] = compute_fingerprint(content)
             if metadata is not None:
-                # #13708 round 4: sanitize_fact_content above ran against current_metadata
-                # (deliberately, to keep the fact's own route -- see that call's comment),
-                # never against this caller's OWN metadata, so a URL-shaped field in it
-                # (e.g. a re-fetch updating "source") would merge in unredacted otherwise.
-                metadata = sanitize_update_metadata(metadata)  # #19517: also drops caller-set ownership
-                current_metadata.update(metadata)
-            current_metadata["updated_at"] = datetime.now(tz=timezone.utc).isoformat()
+                metadata = sanitize_update_metadata(metadata)  # #13708 round 4, #19517: redact URLs, drop ownership
+            merge_update_metadata(current_metadata, metadata, touch=touch)
             # #15663: durable row first, then projection — an update that only reached Redis is one a restart undoes.
             if not await self._durable_update_or_adopt(
                 fact_id, decoded["content"], current_metadata, hash_content=raw_new_content
@@ -1149,85 +1141,6 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
 
         except Exception as e:
             logger.error("Failed to update fact %s: %s", fact_id, e)
-            return {"status": "error", "message": "Knowledge operation failed"}
-
-    async def _cleanup_fact_mappings(self, fact_id: str, content: str, metadata: Dict[str, Any]) -> None:
-        """Clean up Redis mappings for a deleted fact. Issue #620 and #688.
-
-        Removes content hash, unique key, session tracking mappings, and
-        ownership indexes to prevent memory leaks.
-
-        Args:
-            fact_id: ID of the fact being deleted
-            content: Fact content for hash cleanup
-            metadata: Fact metadata for unique key cleanup
-        """
-        if content:
-            await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % fact_dedup_key(content))
-
-        if unique_key := metadata.get("unique_key"):
-            await asyncio.to_thread(self.redis_client.delete, "unique_key:man_page:%s" % unique_key)
-
-        await asyncio.to_thread(self.redis_client.delete, "%s%s" % (FACT_ORIGIN_SESSION_PREFIX, fact_id))
-        # Issue #688: Clean up ownership indexes
-        if getattr(self, "ownership_manager", None):  # #16685: None when not initialised -- skip, never crash
-            await self.ownership_manager.cleanup_ownership_indexes(fact_id, metadata)
-
-    async def _delete_fact_from_vector_store(self, fact_id: str) -> None:
-        """Delete fact from ChromaDB vector store. Issue #620.
-
-        Args:
-            fact_id: ID of the fact to delete from vector store
-        """
-        if self.vector_store:
-            try:
-                await asyncio.to_thread(self.vector_store.delete, fact_id)
-            except Exception as e:
-                logger.warning("Could not delete vector for fact %s: %s", fact_id, e)
-
-    @invalidates_fact_rows
-    async def delete_fact(self, fact_id: str, *, _skip_bm25_refresh: bool = False) -> dict:
-        """Delete a fact from Redis and ChromaDB. Issue #620.
-
-        Args:
-            fact_id: ID of the fact to delete
-            _skip_bm25_refresh: If True, skip per-item BM25 stats
-                refresh. Callers doing bulk deletes should set this
-                and call ``_schedule_bm25_refresh()`` once after the
-                batch completes (#2079).
-
-        Returns:
-            Dict with status
-        """
-        self.ensure_initialized()
-
-        try:
-            current = await self._read_fact_for_write(fact_id)
-            if current is None:
-                return {"status": "error", "message": "Fact not found"}
-
-            decoded, metadata = current
-            content = decoded.get("content", "")
-            # #15663: the row is the fact, so removing it is what makes the delete real; projections after.
-            removed, category_id = await self._durable_delete(fact_id)  # #21984: the category held at the DEL
-            if not removed:
-                return {"status": "error", "message": "Fact not found"}
-            await self._cleanup_fact_mappings(fact_id, content, metadata)
-            await self._delete_fact_from_vector_store(fact_id)
-
-            await asyncio.gather(
-                self._decrement_stat("total_facts"),
-                self._decrement_stat("total_vectors"),
-            )
-            await unindex_deleted_fact(self.redis(), fact_id, category_id)  # #21984: last; logs, never fails the delete
-
-            if not _skip_bm25_refresh:
-                self._schedule_bm25_refresh()
-            logger.info("Deleted fact %s", fact_id)
-            return {"status": "success", "fact_id": fact_id, "action": "deleted"}
-
-        except Exception as e:
-            logger.error("Failed to delete fact %s: %s", fact_id, e)
             return {"status": "error", "message": "Knowledge operation failed"}
 
     # Method references needed from other mixins

@@ -23,7 +23,10 @@ vi.mock('@/i18n', () => ({
     },
   },
 }))
-vi.mock('@/composables/useToast', () => ({ useToast: () => ({ showToast: vi.fn() }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({ showToast: vi.fn() }),
+}))
 
 import { ChatRepository } from '../ChatRepository'
 import { attachmentNoticeText } from '@/utils/attachmentNotice'

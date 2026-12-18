@@ -25,15 +25,18 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from api.chat_citations import retrieve_citations
+from api.chat_response_metadata import ai_stack_reply_metadata, reply_metadata_of, thinking_metadata_of
 from api.chat_sessions import delete_session as _canonical_delete_session
 from api.chat_sessions import list_user_sessions, log_request_context, resolve_company_scope
 from api.chat_sessions import router as sessions_router
 from api.chat_sessions_thinking import effective_thinking
 from api.chat_streaming import (
+    SSE_HEADERS,
     _stream_chat_workflow_messages,
     _stream_direct_response,
     _stream_graph_resume,
     attach_scope,
+    parse_stream_format,
     principal_scope,
     resume_attachment_verdict,
     resume_decision,
@@ -635,7 +638,7 @@ async def _generate_ai_response(
                 "content": "I encountered an error processing your message. Please try again.",
                 "role": "assistant",
             }, None
-        return {"content": response.content, "role": "assistant"}, response
+        return {"content": response.content, "role": "assistant", "metadata": reply_metadata_of(response)}, response
     except Exception as e:
         logger.error("LLM generation failed: %s", e)
         return {
@@ -833,7 +836,7 @@ async def process_chat_message(
     )
 
     # Add overflow warning to metadata if triggered
-    metadata = ai_response.get("metadata", {})
+    metadata = dict(ai_response.get("metadata") or {})
     if overflow_status.get("warning_triggered"):
         metadata["context_warning"] = _context_warning(overflow_status)
 
@@ -845,8 +848,6 @@ async def process_chat_message(
     # (ChatMessageContent.vue reads message.metadata.citations).
     if citations:
         metadata = {**(metadata or {}), "citations": [c.model_dump() for c in citations]}
-
-    from api.chat_response_metadata import thinking_metadata_of
 
     thinking_metadata = thinking_metadata_of(llm_response)  # MVA-3090
 
@@ -924,8 +925,7 @@ async def stream_chat_response(
         _generate_llm_stream(message, chat_history_manager, llm_service, request_id),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
+            **SSE_HEADERS,  # #23259: the one set, X-Accel-Buffering included
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Headers": "Cache-Control",
         },
@@ -1450,11 +1450,7 @@ def _create_streaming_response(generator):
     return StreamingResponse(
         generator,
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+        headers=dict(SSE_HEADERS),
     )
 
 
@@ -1540,6 +1536,7 @@ async def send_chat_message_by_id(
             # explicitly not trusted for this.
             auth_role=(current_user or {}).get("role"),
             auth_scope=await attach_scope(current_user, chat_id, request, context),  # #18430/#20195: verified
+            stream_format=parse_stream_format(request_data),  # #23257: "delta" opts in; default is cumulative
         )
     )
 
@@ -1995,14 +1992,7 @@ async def _generate_ai_stack_chat_response(
         return {
             "content": ai_stack_response.get("response", ai_stack_response.get("content", "")),
             "role": "assistant",
-            "metadata": {
-                "source": "ai_stack",
-                "agent_used": ai_stack_response.get("agent", "chat"),
-                "confidence": ai_stack_response.get("confidence", 0.8),
-                "reasoning": (
-                    ai_stack_response.get("reasoning") if preferences and preferences.include_reasoning else None
-                ),
-            },
+            "metadata": ai_stack_reply_metadata(ai_stack_response, bool(preferences and preferences.include_reasoning)),
         }
 
     except AIStackError as e:
@@ -2374,8 +2364,7 @@ async def stream_ai_stack_chat(
         _generate_ai_stack_stream(message, request, request_id, preferences),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
+            **SSE_HEADERS,  # #23259: the one set, X-Accel-Buffering included
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Headers": "Cache-Control",
         },

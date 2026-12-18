@@ -22,7 +22,7 @@ from autobot_shared.paths import project_root
 # ``autobot-infrastructure/shared`` -- the script's grandparent, not the project
 # root -- so it read as the canonical resolver and was not. Renamed to what it
 # actually is.
-_SHARED_DIR = Path(__file__).parent.parent
+_SHARED_DIR = project_root() / "autobot-infrastructure" / "shared"
 sys.path.insert(0, str(_SHARED_DIR))
 
 # #14543: the five sub-scripts used to be addressed under

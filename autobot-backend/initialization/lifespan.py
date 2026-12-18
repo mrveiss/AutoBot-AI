@@ -20,6 +20,8 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+import initialization.agent_presence_sync as agent_presence_sync
+import initialization.lifespan_shutdown as shutdown_steps
 from autobot_shared.env_drift_detector import raise_if_refused
 from autobot_shared.env_utils import env_raw, truthy
 from autobot_shared.logging_manager import get_logger
@@ -28,8 +30,6 @@ from autobot_shared.tracing import instrument_aiohttp, instrument_redis, shutdow
 from chat_history import ChatHistoryManager
 from chat_workflow import ChatWorkflowManager
 from config.manager import get_config_manager
-from initialization import agent_presence_sync
-from initialization import lifespan_shutdown as shutdown_steps
 from initialization.background_workers import start_background_workers
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
@@ -42,6 +42,7 @@ from services.slm_client import init_slm_client, shutdown_slm_client
 from type_defs.common import Metadata
 from user_management.database import init_database
 from utils.background_llm_sync import BackgroundLLMSync
+from utils.hot_reload_manager import restore_hot_reload
 from utils.io_executor import shutdown_executors as shutdown_io_executors
 
 # Bounded thread pool to prevent unbounded thread creation
@@ -853,7 +854,7 @@ async def _run_background_doc_indexing():
         )
 
         # Fix HNSW pickle format after indexing (#1390)
-        from autobot_shared.paths import chromadb_data_dir
+        from autobot_shared.runtime_data_paths import chromadb_data_dir
         from utils.chromadb_store_repairs import repair_hnsw_pickles_locked
 
         chroma_path = chromadb_data_dir()
@@ -1913,11 +1914,8 @@ async def _init_plugin_manager(app: FastAPI) -> None:
         # #18094 origin-bound resolvers and #17421 the enable gate are wired in by the builder.
         plugin_manager = build_plugin_manager()
         install_activity_refresher(PluginEnableStore())  # #21944: every worker follows the table within the TTL
-        # #13677: stored BEFORE startup. `completed=False` distinguishes exactly
-        # one thing — a crashed discovery from an empty tree — and on a crash the
-        # manager was discarded before it ever reached app.state, so the only
-        # state that key exists to report was unobservable in production. A
-        # signal nobody can read is the defect this whole issue is about.
+        # #13677: stored BEFORE startup, so a crashed discovery (`completed=False`, the only state that
+        # separates it from an empty tree) is observable on app.state instead of discarded with the manager.
         app.state.plugin_manager = plugin_manager
         await start_plugin_manager(plugin_manager)  # #17421: a gate failure retries in the background
         # #13677: the load tally, not just per-plugin statuses. A status map
@@ -1932,6 +1930,7 @@ async def _init_plugin_manager(app: FastAPI) -> None:
         manager = getattr(app.state, "plugin_manager", None)
         if manager is not None:
             logger.warning("PluginManager load report after failure: %s", manager.get_load_report())
+    await restore_hot_reload()  # #22946: a development restart must not leave the watcher off
 
 
 async def _init_content_reach_registry(app: FastAPI) -> None:

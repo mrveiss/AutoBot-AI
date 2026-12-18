@@ -33,7 +33,7 @@ from llc.scheduler.heartbeat_scheduler import (
     _ingest_adapter_usage,
     _next_fire,
 )
-from testkit.fake_async_session import FakeAsyncSession
+from testkit.fake_async_session import FakeAsyncSession, FakeResult
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -588,9 +588,9 @@ class TestRunAdapterSkipped:
         scheduler = LLCHeartbeatScheduler()
         agent = _make_agent(adapter_type="claude_code")
         run_id = uuid.uuid4()
-
-        session = FakeAsyncSession()
-
+        # A real run has a row, and its agent an org-node row to lock (#19642); a claim reads both first.
+        results = [FakeResult([MagicMock(retry_count=0, agent_id=agent["agent_id"])]), FakeResult([MagicMock()])]
+        session = FakeAsyncSession(results=results)
         with (
             patch(f"{_HBS}.get_async_session_factory", return_value=lambda: session),
             patch(

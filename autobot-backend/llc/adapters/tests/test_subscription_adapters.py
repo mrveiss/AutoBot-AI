@@ -17,6 +17,7 @@ from llc.adapters.copilot_subscription_adapter import CopilotSubscriptionAdapter
 from llc.models.enums import LLCRunStatus
 
 from .conftest import agent_cfg as _agent_cfg
+from .conftest import scoped_os_kill
 
 # ---------------------------------------------------------------------------
 # ClaudeCodeSubscriptionAdapter
@@ -127,7 +128,7 @@ class TestClaudeCodeSubscriptionAdapter:
             cfg = {"agent_id": "agent-quota", "adapter_config": {"output_dir": td}}
 
             with (
-                patch("os.kill", side_effect=ProcessLookupError()),
+                scoped_os_kill(3001, side_effect=ProcessLookupError()),
                 patch(
                     "llc.adapters.claude_code_adapter.get_async_redis_client",
                     new_callable=AsyncMock,

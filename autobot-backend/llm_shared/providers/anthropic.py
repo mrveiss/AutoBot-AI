@@ -42,6 +42,7 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional
@@ -101,6 +102,7 @@ from llm_shared.models import LLMRequest, LLMResponse, ToolCall
 from llm_shared.structured_output import StructuredOutputMode, apply_anthropic_output_config
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import resolve_llm_api_key
 
 from ..base_provider import BaseProvider
 from .anthropic_format import split_system_and_chat
@@ -117,6 +119,7 @@ from .anthropic_request import (  # noqa: F401
 )
 from .cache_utils import sorted_for_cache
 from .message_formatting import anthropic_tool_schemas
+from .rotating_client import acquire_client, release_client, retire_client
 
 logger = get_logger(__name__)
 
@@ -263,30 +266,37 @@ class AnthropicProvider(BaseProvider):
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
-        self._api_key: str | None = None
+        self._client_key: str | None = None
         self._client = None
         self._oauth_client = None  # #19241: base client for signed-in tokens
 
     def _resolve_api_key(self) -> str | None:
-        """Resolve API key from settings or environment."""
-        if self._api_key:
-            return self._api_key
-        self._api_key = self._get_setting("api_key") or resolve_provider_key(
-            "ANTHROPIC_API_KEY", config.anthropic_api_key
+        """Explicit ``api_key`` first, else the vault resolved on every call so a rotation applies (#22628)."""
+        return resolve_llm_api_key(
+            self.settings, lambda: resolve_provider_key("ANTHROPIC_API_KEY", config.anthropic_api_key)
         )
-        return self._api_key
+
+    def _resolve_base_url(self) -> str | None:
+        """The endpoint the SDK client calls: the ``base_url`` setting, else ``ANTHROPIC_BASE_URL``, else None.
+
+        ``None`` means the SDK's own (public) endpoint. The same value is handed to the client and read by
+        the AUTOBOT_DISABLE_EXTERNAL_APIS gate, so the gate judges the destination the client really uses (#19822).
+        """
+        return self._get_setting("base_url") or os.environ.get("ANTHROPIC_BASE_URL") or None
 
     def _ensure_client(self):
         """Lazily initialize the async Anthropic client."""
-        if self._client is not None:
-            return self._client
         api_key = self._resolve_api_key()
+        if self._client is not None and self._client_key in (None, api_key):  # a rotated key rebuilds it (#22628)
+            return self._client
         if not api_key:
             raise ValueError(
                 "Anthropic API key not configured. " "Set ANTHROPIC_API_KEY or provide api_key in provider settings."
             )
-        self._client = self._new_client(api_key=api_key)
-        return self._client
+        new_client = self._new_client(api_key=api_key)  # built first: a raise leaves the old client usable
+        old_client, self._client, self._client_key = self._client, new_client, api_key
+        retire_client(self, old_client)
+        return new_client
 
     def _new_client(self, **credential: str):
         """An ``AsyncAnthropic`` for one credential: ``api_key=`` or a signed-in ``auth_token=`` (#19241)."""
@@ -295,6 +305,9 @@ class AnthropicProvider(BaseProvider):
         except ImportError as exc:
             raise ImportError("anthropic package not installed. Run: pip install anthropic") from exc
         kwargs: Dict[str, Any] = dict(credential)
+        base_url = self._resolve_base_url()
+        if base_url:
+            kwargs["base_url"] = base_url
         http_client = self._headroom_http_client(getattr(anthropic, "DefaultAsyncHttpxClient", None))
         if http_client is not None:
             kwargs["http_client"] = http_client  # #15026: harvest rate-limit headers
@@ -417,8 +430,9 @@ class AnthropicProvider(BaseProvider):
         _context_type: str = request.llm_type.value if hasattr(request.llm_type, "value") else "general"
         await _apply_adapter_pre_send(request, _context_type)
 
+        client = None
         try:
-            client = await self._request_client()
+            client = acquire_client(self, await self._request_client())
             kwargs, extra_headers, preserve_reasoning = self._build_request_kwargs(model, request)
 
             call_kwargs: Dict[str, Any] = dict(kwargs)
@@ -466,6 +480,8 @@ class AnthropicProvider(BaseProvider):
                 request_id=request.request_id,
                 error=str(exc),
             )
+        finally:
+            release_client(self, client)
 
     async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
         """Stream a chat completion from Anthropic, yielding text chunks.
@@ -490,8 +506,9 @@ class AnthropicProvider(BaseProvider):
         await _apply_adapter_pre_send(request, _stream_context_type)
 
         _stream_start = time.time()
+        client = None
         try:
-            client = await self._request_client()
+            client = acquire_client(self, await self._request_client())
             kwargs, extra_headers, _preserve = self._build_request_kwargs(model, request)
 
             call_kwargs: Dict[str, Any] = dict(kwargs)
@@ -519,11 +536,14 @@ class AnthropicProvider(BaseProvider):
             self._total_errors += 1
             logger.error("Anthropic stream_completion error: %s", exc)
             raise
+        finally:
+            release_client(self, client)  # after the last chunk, on failure, and when the consumer cancels
 
     async def is_available(self) -> bool:
         """Return True if the API key is set and the token-count endpoint responds."""
+        client = None
         try:
-            client = self._ensure_client()
+            client = acquire_client(self, self._ensure_client())
             await client.messages.count_tokens(
                 model=hosted_default_model("anthropic", "light"),  # #15501: the cheap tier for a ping
                 messages=[{"role": "user", "content": "ping"}],
@@ -531,6 +551,8 @@ class AnthropicProvider(BaseProvider):
             return True
         except Exception:
             return False
+        finally:
+            release_client(self, client)
 
     async def list_models(self) -> List[str]:
         """Return known Anthropic models (static — no discovery endpoint)."""

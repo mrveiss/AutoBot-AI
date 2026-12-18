@@ -26,6 +26,7 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
+from autobot_shared import settings_version as _real_settings_version  # noqa: E402
 from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
 
 _BACKEND = Path(__file__).resolve().parents[2]
@@ -107,6 +108,14 @@ async def _no_db():
     yield None
 
 
+def _stub_auth_and_version(monkeypatch) -> None:
+    """Stub the permission modules; api/settings.py reads/writes the version token (#18493), so that one is real."""
+    _module(monkeypatch, "autobot_shared.auth")
+    perm = SimpleNamespace(ADMIN_CONFIG_WRITE="admin:config:write")
+    _module(monkeypatch, "autobot_shared.auth.permissions", Permission=perm)
+    monkeypatch.setitem(sys.modules, "autobot_shared.settings_version", _real_settings_version)
+
+
 @pytest.fixture()
 def build(monkeypatch):
     audit_rows: list[dict] = []
@@ -134,9 +143,7 @@ def build(monkeypatch):
     _module(monkeypatch, "api")
     _module(monkeypatch, "api.security", create_audit_log=_audit)
     _module(monkeypatch, "autobot_shared")
-    _module(monkeypatch, "autobot_shared.auth")
-    perm = SimpleNamespace(ADMIN_CONFIG_WRITE="admin:config:write")
-    _module(monkeypatch, "autobot_shared.auth.permissions", Permission=perm)
+    _stub_auth_and_version(monkeypatch)
 
     spec = importlib.util.spec_from_file_location("_settings_under_test_20465", _BACKEND / "api/settings.py")
     mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]

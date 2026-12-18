@@ -134,7 +134,7 @@ class LLCProcessAdapter:
             pid, create_time = _decode_run_id(run_id)
         except ValueError as exc:
             return AdapterRunStatus(status=LLCRunStatus.FAILED, error=str(exc))
-        return probe_pid_identity(pid, create_time)
+        return probe_pid_identity(pid, create_time, _LOG_NAME, run_id)  # #22555: a mismatch is never signalled
 
     async def cancel(self, agent_config: dict, run_id: str) -> None:
         pid, create_time = _decode_run_id(run_id)

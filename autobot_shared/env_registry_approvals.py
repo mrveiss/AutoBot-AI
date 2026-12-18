@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -104,6 +104,32 @@ register_env_var(
         default=0.25,
         description=(
             "How often the worker waiting for a live chat turn re-reads the interpretation ownership key (#21202)."
+        ),
+        component="approvals",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_APPROVAL_POLL_MAX_WAIT_SECONDS",
+        type=int,
+        default=3600,
+        description=(
+            "How long the in-app approval gate waits for a decision before denying. A remote "
+            "approval reply is correlatable for no longer than this (#14677)."
+        ),
+        component="approvals",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_APPROVAL_MISMATCH_GRACE_SECONDS",
+        type=int,
+        default=10,
+        description=(
+            "Seconds the in-app approval gate waits for a command missing from the terminal history "
+            "to appear before giving the approval up as mismatched."
         ),
         component="approvals",
     )

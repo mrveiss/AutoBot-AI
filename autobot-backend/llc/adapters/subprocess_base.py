@@ -398,10 +398,21 @@ class SubprocessLifecycleAdapter:
         # or timed out — that reorder let a normally-completed run, polled
         # long after its last write, get reported "stalled" and risked
         # signalling whatever unrelated process now holds that PID.
-        liveness = probe_pid_identity(pid, create_time)
+        liveness = probe_pid_identity(pid, create_time, self._LOG_NAME, run_id)  # #22555: mismatch never signalled
         if liveness.status is not LLCRunStatus.RUNNING:
             return liveness
+        return await self._settle_running(agent_config, run_id, state, timeout_sec, started_at, liveness)
 
+    async def _settle_running(
+        self,
+        agent_config: dict,
+        run_id: str,
+        state: dict,
+        timeout_sec: float,
+        started_at: float,
+        liveness: AdapterRunStatus,
+    ) -> AdapterRunStatus:
+        """Timeout / stall / cancel handling for a verified-live run."""
         if time.time() - started_at > timeout_sec:
             logger.warning("%s: run_id %s timed out (%ss)", self._LOG_NAME, run_id, timeout_sec)
             await self.cancel(agent_config, run_id)

@@ -362,13 +362,13 @@ class DocIndexerService:
 
             from llama_index.embeddings.ollama import OllamaEmbedding
 
+            from autobot_shared.runtime_data_paths import chromadb_data_dir
             from knowledge.backends import get_default_client
             from utils.chromadb_client import chromadb_endpoint
 
-            chromadb_path = self._root_dir / "data" / "chromadb"
-            # get_default_client takes only **kwargs (#6613) — pass db_path
-            # explicitly. Positional call raised TypeError at init, falling
-            # the indexer back to slow SCAN paths.
+            chromadb_path = chromadb_data_dir()  # the one spelling (#18143), test-redirectable (#22829)
+            # get_default_client takes only **kwargs (#6613): pass db_path by keyword. A positional call raised
+            # TypeError at init, falling the indexer back to slow SCAN paths.
             self._client = await asyncio.to_thread(get_default_client, db_path=str(chromadb_path))
             self._store = chromadb_endpoint(str(chromadb_path))
 
@@ -969,7 +969,7 @@ class DocIndexerService:
 
     async def open_store_for_adoption(self) -> tuple[str, Any]:
         """The configured store and its existing collection, without initialising or recreating it (#20886)."""
-        return await store_guard.open_store_for_adoption(self._root_dir, self.COLLECTION_NAME)
+        return await store_guard.open_store_for_adoption(self.COLLECTION_NAME)
 
     async def rebuild_from_scratch(self) -> IndexResult:
         """Delete the collection and re-index only what the current tree contains (#16934).

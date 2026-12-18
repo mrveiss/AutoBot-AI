@@ -21,11 +21,13 @@ const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', mess
 type FetchMock = ReturnType<typeof vi.fn>
 
 function stubSettings(stored: Record<string, string>): void {
+  // A real Response carries headers; the settings client reads the ETag from them (#18493).
+  const headers = new Headers({ ETag: '"v1"' })
   global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
     const key = decodeURIComponent(String(url).split('/api/settings/')[1] ?? '')
-    if (init?.method === 'PUT') return { ok: true, status: 200, json: async () => ({ key, value: '' }) }
-    if (key in stored) return { ok: true, status: 200, json: async () => ({ key, value: stored[key] }) }
-    return { ok: false, status: 404, json: async () => ({}) }
+    if (init?.method === 'PUT') return { ok: true, status: 200, headers, json: async () => ({ key, value: '' }) }
+    if (key in stored) return { ok: true, status: 200, headers, json: async () => ({ key, value: stored[key] }) }
+    return { ok: false, status: 404, headers, json: async () => ({}) }
   }) as unknown as typeof fetch
 }
 

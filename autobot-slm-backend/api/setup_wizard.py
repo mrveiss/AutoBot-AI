@@ -26,6 +26,7 @@ from api.websocket import ws_manager
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.role_group_ownership import split_node_role_rows, warn_stale_detected_roles, withhold_unowned_groups
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 from config import settings
 from services.auth import get_current_user
 from services.database import db_service
@@ -341,7 +342,7 @@ def _build_host_entries(
         }
         if node.ip_address in local_ips:
             host_vars["ansible_connection"] = "local"
-        if node.ssh_port and node.ssh_port != 22:
+        if node.ssh_port and node.ssh_port != DEFAULT_SSH_PORT:
             host_vars["ansible_port"] = node.ssh_port
         # Issue #9283: Sanitize inventory name to avoid Ansible warnings
         raw_name = node.ansible_target  # #1814

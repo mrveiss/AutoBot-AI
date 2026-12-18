@@ -14,7 +14,7 @@ Registration contract (import side effect, ordering): see ``env_registry``.
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 from autobot_shared.fleet_constants import FLEET_CODE_SOURCE_DIR
 from autobot_shared.network_constants import NetworkConstants
 
@@ -73,6 +73,24 @@ _register(
     "slm",
 )
 _register(
+    "SLM_JWT_SECRET_FILE",
+    str,
+    "",
+    "Path to a file holding the SLM JWT signing secret (the hardened compose overlay's mounted "
+    "secret). When set it wins over SLM_SECRET_KEY and the persisted key; set but unreadable or "
+    "empty stops startup with an error. Tokens signed with a different key stop verifying (#19368).",
+    "slm",
+)
+_register(
+    "AUTOBOT_JWT_SECRET_FILE",
+    str,
+    "",
+    "Path to a file holding the backend JWT signing secret (the hardened compose overlay mounts the same "
+    "secret for the SLM's SLM_JWT_SECRET_FILE). When set it wins over AUTOBOT_JWT_SECRET; set but "
+    "unreadable or empty stops startup with an error (#19368).",
+    "backend",
+)
+_register(
     "SLM_ENCRYPTION_KEY",
     str,
     "",
@@ -88,6 +106,14 @@ _register(
     "creates the admin with a random password and never resets an existing one. No default "
     "password. AUTOBOT_SLM_ADMIN_PASSWORD is a deprecated alias that only install.sh and "
     "the shared ansible reader honour.",
+    "slm",
+)
+_register(
+    "SLM_ADMIN_USERNAME",
+    str,
+    "admin",
+    "Username of the SLM's own admin account (slm_users) that startup creates or finds (#22425). Not "
+    "AUTOBOT_ADMIN_USERNAME, which names the backend's autobot_users admin. A reserved name is refused at creation.",
     "slm",
 )
 _register(
@@ -135,6 +161,35 @@ _register(
     "and the python-provision playbook path all resolve under it. The provision sudoers rule does not "
     "follow an override (#19204), so leave it at the default unless that rule is changed too (#15708).",
     "slm",
+)
+
+# --- NPU embedding CPU fallback (prefixed; read by autobot-backend/npu_cpu_fallback.py) -------------
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NPU_CPU_FALLBACK_ATTEMPTS",
+        type=int,
+        default=3,
+        description=(
+            "Tries the CPU embedding fallback makes when the NPU path fails with a transient error; "
+            "values below 1 clamp to 1 (autobot-backend/npu_cpu_fallback.py)."
+        ),
+        component="npu",
+        range=(1, 10),
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NPU_CPU_FALLBACK_RETRY_DELAY",
+        type=float,
+        default=0.5,
+        description=(
+            "Base delay in seconds before the first CPU embedding fallback retry; it doubles per retry, with jitter, "
+            "capped at 60 s. Clamped to the range, NaN and inf included (autobot-backend/npu_cpu_fallback.py)."
+        ),
+        component="npu",
+        range=(0.0, 60.0),
+    )
 )
 
 # --- image-generation providers (credentials; prefer the secrets service) -----

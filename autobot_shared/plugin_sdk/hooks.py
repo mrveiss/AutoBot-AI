@@ -14,7 +14,6 @@ Issue #6970 - Hook registry with signatures and validation.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import logging
 import threading
@@ -133,8 +132,8 @@ HOOK_REGISTRY: Dict[str, HookSignature] = {
         {"tool_name": "str", "args": "dict", "session_id": "str"},
     ),
     Hook.ON_TOOL_COMPLETE.value: HookSignature(
-        "Called after a tool returns.",
-        {"tool_name": "str", "args": "dict", "result": "Any"},
+        "Called after a turn's tool calls have run, with the turn's execution history (#23162).",
+        {"session_id": "str", "execution_history": "list"},
     ),
     Hook.ON_TOOL_ERROR.value: HookSignature(
         "Called when a tool raises an error.",
@@ -149,8 +148,8 @@ HOOK_REGISTRY: Dict[str, HookSignature] = {
         {"session_id": "str", "message": "str"},
     ),
     Hook.ON_KB_SEARCH.value: HookSignature(
-        "Called when the knowledge base is queried.",
-        {"query": "str", "results": "list"},
+        "Called after an agentic knowledge-base search, with the retrieved context's length (#23162).",
+        {"session_id": "str", "query": "str", "context_length": "int"},
     ),
     Hook.ON_KB_DOCUMENT_ADDED.value: HookSignature(
         "Called when a document is added to the knowledge base.",
@@ -357,7 +356,7 @@ class HookRegistry:
             try:
                 # Handle both async and sync callbacks; a tool it registers is attributed to its plugin (#19302)
                 with scope_for(plugin_name):
-                    if asyncio.iscoroutinefunction(callback):
+                    if inspect.iscoroutinefunction(callback):
                         result = await callback(*args, **kwargs)
                     else:
                         result = callback(*args, **kwargs)

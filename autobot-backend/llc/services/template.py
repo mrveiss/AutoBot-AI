@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.secret_redaction import MatchPolicy, is_credential_entry
 from autobot_shared.ssot_claude_models import resolve_claude_models
 from llc.models.enums import ActivityEventType
 from llc.models.template import (
@@ -183,11 +184,9 @@ class TemplateService(LLCServiceBase):
     # ------------------------------------------------------------------
 
     async def import_template(
-        self,
-        template_id: uuid.UUID,
-        req: TemplateImportRequest,
+        self, template_id: uuid.UUID, req: TemplateImportRequest, *, actor_user_id: Optional[str] = None
     ) -> TemplateImportResult:
-        """Import template into target company; resolve secret placeholders."""
+        """Import a template into the target company (placeholders resolved); items name *actor_user_id*."""
         row = await _fetch_row(self.session, template_id)
         if not row:
             raise TemplateNotFoundError(str(template_id))
@@ -196,7 +195,7 @@ class TemplateService(LLCServiceBase):
         resolved_json = _resolve_placeholders(dict(row["template_json"]), req.secrets)
         entities_created = _apply_template(resolved_json)
         skipped_items = await import_template_entities(
-            self.session, resolved_json, req.target_company_id, entities_created
+            self.session, resolved_json, req.target_company_id, entities_created, actor_user_id=actor_user_id
         )
 
         await self.session.execute(
@@ -299,9 +298,7 @@ def _check_for_secret_patterns(value: str, path: str) -> None:
     long value — a strong signal that the template contains a raw credential
     instead of a ``{{PLACEHOLDER}}``.
     """
-    suspicious_keys = ("password", "secret", "token", "api_key", "private_key")
-    path_lower = path.lower()
-    if any(k in path_lower for k in suspicious_keys) and len(value) > 20:
+    if is_credential_entry(path, value, MatchPolicy.BROAD) and len(value) > 20:
         logger.warning("Potential secret at path %s — value exceeds 20 chars", path)
 
 

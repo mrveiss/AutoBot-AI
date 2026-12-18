@@ -41,10 +41,27 @@ const i18n = createI18n<[MessageSchema], string>({
   legacy: false,
   locale: localStorage.getItem('autobot-language') || detectBrowserLocale(),
   fallbackLocale: 'en',
+  // A non-English locale omits every string it does not translate (#22746), so falling back to
+  // English is the designed path, not a fault: warning on it would log once per such key. A key
+  // absent from en.json too is caught at build time by scripts/check-i18n-keys.mjs.
+  missingWarn: false,
+  fallbackWarn: false,
   // Start with no messages — the active locale and the 'en' fallback are
   // loaded (and awaited) by initI18n() before the app mounts (#12342).
   messages: {},
 })
+
+/**
+ * The active locale code. createI18n<..., string> types `locale` as a plain string, but with
+ * legacy:false it is a ref at runtime, so every read/write goes through these two accessors.
+ */
+export function activeLocale(): string {
+  return (i18n.global.locale as unknown as { value: string }).value
+}
+
+export function setActiveLocale(locale: string): void {
+  ;(i18n.global.locale as unknown as { value: string }).value = locale
+}
 
 /**
  * Dynamically load a locale's messages at runtime.
@@ -80,7 +97,7 @@ export function getLocaleDir(locale: string): 'rtl' | 'ltr' {
  */
 export async function setLocale(locale: string): Promise<void> {
   await loadLocaleMessages(locale)
-  ;(i18n.global.locale as unknown as { value: string }).value = locale
+  setActiveLocale(locale)
   localStorage.setItem('autobot-language', locale)
   document.documentElement.setAttribute('lang', locale)
   document.documentElement.setAttribute('dir', getLocaleDir(locale))
@@ -92,7 +109,7 @@ export async function setLocale(locale: string): Promise<void> {
  * missing strings even when the active locale isn't English (#12342).
  */
 export async function initI18n(): Promise<void> {
-  const active = (i18n.global.locale as unknown as { value: string }).value
+  const active = activeLocale()
   await Promise.all([
     loadLocaleMessages('en'),
     active === 'en' ? Promise.resolve(true) : loadLocaleMessages(active),

@@ -14,19 +14,10 @@ from repo_tests._reach import declare
 REPO_ROOT = repo_root()
 ACTION = REPO_ROOT / ".github" / "actions" / "install-ci-requirements" / "action.yml"
 _OWN_INSTALL = re.compile(r"pip install\b[^\n]*-r requirements-ci\.txt|requirements-file:\s*requirements-ci\.txt")
-_CALLERS = {
-    "_gate-api-wiring.yml",
-    "_gate-generated-types.yml",
-    "_gate-security.yml",
-    "_gate-startup-import-smoke.yml",
-    "ci.yml",
-    "co-located-smoke.yml",
-    "company-os-contract.yml",
-    "company-os-workflow-e2e.yml",
-    "import-hermeticity-sweep.yml",
-    "marker-tests.yml",
-    "trajectory-eval.yml",
-}
+# #22924: every job that installed requirements-ci.txt through the action now takes it from the content-keyed
+# python-suite virtualenv (setup-python-suite), the one place that installs it. The action is kept, with no workflow
+# caller, until the owner decides its fate; a caller added back here must be named in this set.
+_CALLERS: set[str] = set()
 
 
 WORKFLOW_REACH = declare(

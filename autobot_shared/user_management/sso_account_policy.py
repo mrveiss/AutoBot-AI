@@ -24,6 +24,8 @@ had never issued a token; no working login is taken away.
 from typing import Any
 
 from autobot_shared.user_management.login_eligibility import login_refusal
+from autobot_shared.user_management.schemas.user import refuse_reserved_username
+from autobot_shared.user_management.user_service_errors import ReservedUsernameError
 
 #: Provider ``config`` key that opts in to linking an existing account by verified email.
 LINK_POLICY_KEY = "link_existing_by_verified_email"
@@ -38,6 +40,22 @@ def asserted_email_verified(claims: dict[str, Any]) -> bool:
 def account_refusal(user: Any) -> str | None:
     """Why *user* may not be signed in to, or None. The password-login rule, reused."""
     return login_refusal(user)
+
+
+def reserved_username_refusal(user_data: dict[str, Any]) -> str | None:
+    """Why the IdP's username may not name a new account, or None: the one shared reserved-name rule (#22420)."""
+    try:
+        refuse_reserved_username(user_data["username"])
+    except ReservedUsernameError as exc:
+        return str(exc)
+    return None
+
+
+def ambiguous_email_refusal(matches: Any) -> str | None:
+    """Why an email match may not be used, or None: several accounts differing only in case share it."""
+    if len(matches) > 1:
+        return "ambiguous email: more than one account matches it"
+    return None
 
 
 def email_link_refusal(provider: Any, user_data: dict[str, Any], existing: Any) -> str | None:

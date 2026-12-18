@@ -30,6 +30,7 @@ from .first_admin_internal import router as first_admin_internal_router
 from .gpu import router as gpu_router
 from .health import router as health_router
 from .infrastructure import router as infrastructure_router
+from .legacy_email_internal import router as legacy_email_internal_router
 from .llm_config import router as llm_config_router
 from .maintenance import router as maintenance_router
 from .mfa import router as mfa_router
@@ -61,7 +62,12 @@ from .tls import node_tls_router, tls_router
 from .update_report import router as update_report_router
 from .updates import router as updates_router
 from .vnc import node_vnc_router, vnc_router
+from .vnc_proxy import ws_router as vnc_proxy_ws_router
 from .websocket import router as websocket_router
+
+# #22144: the VNC proxy websocket rides ``websocket_router`` (``/ws/vnc/{id}``): the same unguarded-by-dependency
+# mount, and the handler authenticates and authorizes itself.
+websocket_router.include_router(vnc_proxy_ws_router)
 
 # #16281: a node's GPU state belongs to the monitoring surface, so it is served as
 # /api/monitoring/gpu/nodes. Its guard is NOT inherited from monitoring_router,
@@ -87,6 +93,8 @@ nodes_router.include_router(capability_profile_router)
 nodes_router.include_router(self_model_router)
 # #10200: on the unauthenticated health router because the route checks the internal key itself.
 health_router.include_router(first_admin_internal_router)
+# #18395: the legacy-email listing and approved rewrite; same router, same reason (the routes check the key).
+health_router.include_router(legacy_email_internal_router)
 
 # #17455: node-level post-sync (POST /api/nodes/{node_id}/sync) and the recorded-run
 # read (GET /api/code-sync/post-sync-runs/{run_id}) are mounted on the routers that
@@ -128,6 +136,7 @@ __all__ = [
     "node_rdp_router",
     "rdp_router",
     "node_vnc_router",
+    "vnc_proxy_ws_router",
     "vnc_router",
     "node_tls_router",
     "tls_router",

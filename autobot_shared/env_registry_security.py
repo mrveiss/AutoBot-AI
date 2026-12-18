@@ -18,7 +18,7 @@ Registration contract (import side effect, ordering): see ``env_registry`` (#164
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -580,5 +580,15 @@ register_env_var(
         ),
         component="security",
         range=(1, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_INTERNAL_API_KEY",
+        type=str,
+        default="",
+        description="Shared secret used to authenticate internal service-to-service calls.",
+        component="auth",
     )
 )

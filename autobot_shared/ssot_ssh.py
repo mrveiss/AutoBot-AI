@@ -12,6 +12,7 @@ alias is declared by exactly one field (``repo_tests/env_planes_agree_on_default
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 
 from pydantic import Field
@@ -20,6 +21,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from autobot_shared.paths import project_root
 
 DEFAULT_SSH_USER = "autobot"
+# The port ``sshd`` listens on when a node row does not name one (#22391). The one place the literal lives.
+DEFAULT_SSH_PORT = 22
 
 
 def _default_management_ssh_key() -> str:
@@ -43,3 +46,18 @@ class SSHIdentitySettings(BaseSettings):
 
     # The 'autobot' operational account (ansible.cfg remote_user, inventory ansible_user).
     ssh_user: str = Field(default=DEFAULT_SSH_USER, alias="AUTOBOT_SSH_USER", description="SSH user for VM access")
+
+    # Fallback for a node whose own ``ssh_port`` is unset (#22391); read through ``effective_ssh_port``.
+    ssh_port: int = Field(
+        default=DEFAULT_SSH_PORT, alias="AUTOBOT_SSH_PORT", description="Default SSH port for nodes that set none"
+    )
+
+
+@lru_cache(maxsize=1)
+def _default_ssh_port() -> int:
+    return SSHIdentitySettings().ssh_port
+
+
+def effective_ssh_port(node_port: int | str | None = None) -> int:
+    """The node's own SSH port, or the configured default when it is unset or 0 (#22391)."""
+    return int(node_port) if node_port else _default_ssh_port()

@@ -134,6 +134,7 @@ class TestHireRejectsAnUnrunnableAdapter:
             patch("llc.adapters.base.get_adapter", return_value=_CliAdapter(available=False)),
             patch("llc.services.budget.BudgetService.provision_budget", new=AsyncMock()),
             patch.object(mod, "company_requires_hire_approval", new=AsyncMock(return_value=False)),
+            patch.object(mod, "record_direct_hire", new=AsyncMock()),  # the audit row has its own test (#20101)
             pytest.raises(mod.HTTPException) as caught,
         ):
             await mod.hire_agent(
@@ -165,6 +166,7 @@ class TestHireRejectsAnUnrunnableAdapter:
             patch("llc.adapters.base.get_adapter", return_value=_CliAdapter(available=True)),
             patch("llc.services.budget.BudgetService.provision_budget", new=AsyncMock()),
             patch.object(mod, "company_requires_hire_approval", new=AsyncMock(return_value=False)),
+            patch.object(mod, "record_direct_hire", new=AsyncMock()),  # the audit row has its own test (#20101)
         ):
             await mod.hire_agent(
                 company_id=uuid.uuid4(),

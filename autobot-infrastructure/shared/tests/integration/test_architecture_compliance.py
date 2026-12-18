@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 # signature is the one the call site below already uses — the old path was a stale alias
 # of it, which is why the call needs no change.
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.ssot_config import PortConfig
 from config import config_manager
 from constants.network_constants import NetworkConstants
 
@@ -185,11 +186,16 @@ class TestNetworkConfiguration:
         ], f"Backend must bind to 0.0.0.0 or {NetworkConstants.MAIN_MACHINE_IP}, currently: {backend_host}"
 
     def test_redis_uses_standard_port(self):
-        """Ensure Redis uses standard port 6379"""
-        redis_config = config_manager.get_redis_config()
-        redis_port = redis_config.get("port")
+        """The SSOT *declares* Redis on 6379 (#22948).
 
-        assert redis_port == 6379, f"Redis must use standard port 6379, currently configured for: {redis_port}"
+        The runtime port is deliberately not asserted: a self-hosted CI runner maps
+        the redis service to an ephemeral host port and sets AUTOBOT_REDIS_PORT to it
+        (#22910). The property this guard means is the declared default, so read that
+        from the field declaration, which no environment variable can change.
+        """
+        declared = PortConfig.model_fields["redis"].default
+
+        assert declared == 6379, f"Redis must declare standard port 6379, currently declared: {declared}"
 
 
 class TestConfigurationSource:

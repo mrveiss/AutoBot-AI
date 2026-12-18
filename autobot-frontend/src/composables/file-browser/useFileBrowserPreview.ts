@@ -3,8 +3,7 @@
 // #22349: the Files tab's preview pane, split out of useFileBrowserActions.
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { saveUrl } from '@autobot/ui'
-import { useToast } from '@/composables/useToast'
+import { saveUrl, useToast } from '@autobot/ui'
 import { useAsyncHandler } from '@/composables/useErrorHandler'
 import type { FilePreviewData, FileBrowserItem } from '@/composables/file-browser/useFileBrowser'
 import { getFileType } from '@/utils/fileTypeLabel'

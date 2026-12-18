@@ -22,13 +22,15 @@ The ratchet turns one way only:
 
 * above its ceiling      -> fail; a grandfathered file may not grow
 * below its ceiling      -> pass (#19673); the merge-base gate in the ratchet test bounds it
-* at or below MAX_LINES  -> fail; delete the entry, the file is compliant
+* at or below MAX_LINES  -> pass (#22748); the post-merge bot drops the entry (``repin-size-ceilings.yml``)
 
 A shrink is locked in by the merge base, not by editing this table (#19673): the ratchet test
-requires ``lines(F@HEAD) <= min(ceiling, lines(F@base))``, so the lines a PR cut cannot be spent
-back. Nothing else needs to change for a file to shrink. ``--repin-ceilings`` is a manual tidy
-that rewrites the recorded ints to the files' current lengths (and drops entries at or under the
-limit); nothing runs it automatically. Locked in rather than left as headroom (#14498).
+requires ``lines(F@HEAD) <= max(MAX_LINES, min(ceiling, lines(F@base)))``, so the lines a PR cut cannot be spent
+back. Nothing else needs to change for a file to shrink. ``--repin-ceilings`` rewrites the recorded
+ints to the files' current lengths (and drops entries at or under the limit); after every merge to
+main the ``repin-size-ceilings.yml`` bot runs it; when something changed and no bot PR is open it opens
+one PR, otherwise it updates a marker comment on the open one or does nothing (#22748). Locked in rather than
+left as headroom (#14498).
 
 A file the hook cannot open is a violation too, not a skip (#14975). ``None``
 from ``count_lines`` means "never measured", which is a different thing from
@@ -75,16 +77,12 @@ logger = logging.getLogger(__name__)
 # the canonical git-env scrub is importable when this runs as a bare hook.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from autobot_shared.paths import project_root as repo_root  # noqa: E402, F401  # read via GUARD (live namespace)
-from tools.lint._file_size_guard import (  # noqa: E402, F401  # names read via GUARD (live namespace)
+from tools.lint._file_size_guard import (  # noqa: E402
     FileSizeGuard,
-    count_lines,
     git_tracked,
+    load_growth_allowance,
     load_known_large,
-    normalise,
-    unmeasured,
 )
-from tools.lint._scan_helpers import configure_logging  # noqa: E402
 
 MAX_LINES = 600
 
@@ -122,6 +120,8 @@ MIN_TRACKED_PY_FILES = 3000
 # place a ceiling is recorded (#19544): ``python_file_size_ratchet_test.py`` checks it
 # against the same table at the base commit, so no second copy is kept.
 KNOWN_LARGE: dict[str, int] = load_known_large(__file__, "python_file_size_known_large.py")
+#: One-time owner-approved growth over the ceiling and the merge base (RATCHET_BASELINES.md).
+GROWTH_ALLOWANCE = load_growth_allowance(__file__, "python_file_size_known_large.py")
 #: The file ``--repin-ceilings`` rewrites (#19673).
 KNOWN_LARGE_FILE = pathlib.Path(__file__).resolve().with_name("python_file_size_known_large.py")
 
@@ -138,25 +138,12 @@ GUARD = FileSizeGuard(
     tracked_name="tracked_python_files",
     summary="python-file-size ceilings: %d files scanned, %d grandfathered, all live and at size.",
 )
-_grandfathered_verdict = GUARD.grandfathered_verdict
-verdict = GUARD.verdict
-_vanished_entry_problem = GUARD.vanished_entry_problem
-_report_unmeasured = GUARD.report_unmeasured
-_scan_tracked_files = GUARD.scan_tracked_files
-audit_ceilings = GUARD.audit_ceilings
-_reach_breach_problem = GUARD.reach_breach_problem
-run_audit = GUARD.run_audit
+GUARD.export()
 
 
 def main(argv: list[str]) -> int:
     """Entry point: ``--audit-ceilings`` anywhere in *argv*, else rule on each path as given."""
-    configure_logging(logger)
-    if "--repin-ceilings" in argv:
-        return GUARD.repin_ceilings()
-    if "--audit-ceilings" in argv:
-        return run_audit()
-    findings = [GUARD.rule_on(normalise(arg), pathlib.Path(arg)) for arg in argv]
-    return GUARD.emit([message for message in findings if message is not None])
+    return GUARD.run_plain(argv)
 
 
 if __name__ == "__main__":

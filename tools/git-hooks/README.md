@@ -79,7 +79,8 @@ runners do on every PR, so they no longer run locally unless you opt in.
 | **Phase 6 issue check** | branch matches `issue-NNNN` | warn if issue is CLOSED on GitHub OR if `origin/main` already has a commit citing `#NNNN` |
 | **Phase 7 PR body** | the branch has an open PR | `scripts/validate_pr_body.py --pr <branch>`; a failing body blocks |
 | **Hardcoded-values baseline** | any file changed | scoped `detect-hardcoded-values.sh --audit-baseline` over the changed paths (seconds) |
-| **Fast guards** | any file changed | the guard set listed in `tools/git-hooks/fast_guard_tests.txt`, read from the pushed commit (working-tree copy only if that commit lacks it; a listed path absent from the commit fails) — record / equivalence / ratchet tests, whole tree — + `scripts/repin_reach_floors.py --check`; a pass is cached per tree |
+| **Reach-floor pins** | a changed `.py` file contains `declare(` | `scripts/repin_reach_floors.py --check --changed-since <merge-base> --head <pushed sha> --changed-only`: only the guards the pushed range changed are measured; otherwise the check is skipped with one log line; changed paths are read as literal pathspecs. With `AUTOBOT_PREPUSH_GUARDS=1` it shares one `MAX_BUDGET` with the guard leg (it gets what is left, at least 60 s, #17641); on the default path it has the full budget. Owner decision 2026-12-06 (#21329) |
+| **Fast guards** | only with `AUTOBOT_PREPUSH_GUARDS=1` | the guard set listed in `tools/git-hooks/fast_guard_tests.txt`, read from the pushed commit (working-tree copy only if that commit lacks it; a listed path absent from the commit fails). Opt-in since #21329 (owner decision 2026-12-06): CI's `short-check` job runs this same list on every PR, so the default push no longer repeats it (about 4 minutes saved per push) |
 | **Full suites** | only with `AUTOBOT_PREPUSH_FULL=1` | Phase 0c: vue-tsc and vitest per frontend app, the kit's `vitest related`, and the selected pytest run, in parallel. The sys.modules leak probe (#13337) runs with these, so by default it runs in CI only |
 
 The commit-msg checks (trailers) and the pre-commit protected-branch refusal live in
@@ -90,6 +91,23 @@ failures block the push with a clear "fix this" message.
 
 There is no open-PR cap (#19397, which retired #17006's): a new branch
 pushes at any number of open PRs.
+
+### A saturated machine or a timed-out stage never blocks (#21329)
+
+CI is the gate, so the hook never blocks a push for a reason that is only "the machine is busy":
+
+- **Capped slot wait.** A machine already at or above `AUTOBOT_MACHINE_SLOT_MAX_LOAD` when the hook starts skips the
+  heavy stages at once (`waited 0s`), no idle wait. Otherwise the machine-slot queue (#20518/#21098) waits at most
+  `AUTOBOT_PREPUSH_SLOT_MAX_WAIT` seconds (default 120; `0` never waits; a non-numeric value means 120). At the cap,
+  with every slot held or the load risen mid-wait, the heavy stages are skipped (nothing cached, nothing failed) with one line:
+  `machine saturated (load X >= Y / waited Zs): heavy pre-push stages skipped; CI is the gate (#21329)`.
+- **A timeout warns.** A stage that times out (reach-floor `--check`, the opt-in guard leg, and the full-mode
+  stages) prints `DID NOT RUN ... NOT verified locally` as a warning and is never cached as a pass.
+  `AUTOBOT_PREPUSH_STRICT_TIMEOUT=1` restores blocking on a timeout (#15985).
+- **Strict mode also blocks a saturation skip.** Under `AUTOBOT_PREPUSH_STRICT_TIMEOUT=1` a skip for a saturated
+  machine fails the push once (`machine saturated: heavy pre-push stages did not run and
+  AUTOBOT_PREPUSH_STRICT_TIMEOUT=1 forbids an unverified push (#21329)`); `AUTOBOT_PREPUSH_ALLOW_TIMEOUT=1` accepts it.
+- **Real failures still block**: `STALE`/`PIN` reach-floor lines, failing tests and crashes.
 
 ## Which Python the hooks run (#21163)
 
@@ -146,7 +164,7 @@ tracked hook and installer, so a hook cannot go inert this way again (#14909).
 
 ## Remote test node (#20935)
 
-The pre-push fast guards run on a dedicated remote test node when one is configured, and fall back to the local
+The pre-push fast guards (opt-in, `AUTOBOT_PREPUSH_GUARDS=1`) run on a dedicated remote test node when one is configured, and fall back to the local
 machine slot (#20518) when it is not configured, not provisioned or not reachable. The hook says which, on stderr.
 A failing remote test is a failure, never a fallback. A train's suite uses the same entry point:
 `python tools/remote_test_node/run.py --sha <sha> -- <command>` (exit 75 means "run it locally").

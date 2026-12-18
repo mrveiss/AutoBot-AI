@@ -22,7 +22,7 @@
 // compile time, so importing it statically carries no runtime cycle; the
 // prior local re-declaration (#14908) was an unnecessary workaround.
 import { createLogger } from '@/utils/debugUtils'
-import type { ToastType } from '@/composables/useToast'
+import type { ToastType } from '@autobot/ui'
 
 const logger = createLogger('NotificationBridge')
 
@@ -96,7 +96,7 @@ class NotificationBridge {
 
     try {
       // Dynamic import to avoid circular dependency with composables
-      const { useToast } = await import('@/composables/useToast')
+      const { useToast } = await import('@autobot/ui')
       const { showToast } = useToast()
       this.showToast = showToast
       this.isInitialized = true

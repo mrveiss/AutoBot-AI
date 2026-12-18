@@ -22,9 +22,8 @@ vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() })
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (k: string, p?: object) => `t:${k}${p ? JSON.stringify(p) : ''}` }) }))
-vi.mock('@autobot/ui', () => ({
-  useFocusTrap: () => ({ onKeydown: vi.fn() }),
-  useFocusRestore: vi.fn(),
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
   BaseButton: defineComponent({
     emits: ['click'],
     inheritAttrs: true,
@@ -41,7 +40,7 @@ const stubs = { StatusBadge: true, Icon: true }
 const mountDialog = () =>
   mount(CommandPermissionDialog, {
     props: { show: true, command: 'rm x', terminalSessionId: 'sess-1' },
-    global: { stubs }
+    global: { stubs: { ...stubs, teleport: true } }
   })
 
 const clickDeny = async (wrapper: ReturnType<typeof mountDialog>) => {

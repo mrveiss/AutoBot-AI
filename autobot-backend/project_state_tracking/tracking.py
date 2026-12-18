@@ -12,6 +12,7 @@ Part of Issue #381 - God Class Refactoring
 
 import asyncio
 import functools
+import inspect
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict
 
@@ -169,7 +170,7 @@ def _run_error_tracking(error: Exception, context: Dict[str, Any]) -> None:
 def error_tracking_decorator(func: Callable) -> Callable:
     """Decorator to automatically track errors in functions"""
 
-    if asyncio.iscoroutinefunction(func):
+    if inspect.iscoroutinefunction(func):
 
         @functools.wraps(func)
         async def async_wrapper(*args, **kwargs):

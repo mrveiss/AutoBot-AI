@@ -13,19 +13,19 @@
 import { onMounted, watch, computed } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import Sidebar from '@/components/common/Sidebar.vue'
-import SkipLink from '@/components/common/SkipLink.vue'
-import { ToastContainer } from '@autobot/ui'
+import { SkipLink, ToastContainer, provideToast } from '@autobot/ui'
+import { useI18n } from 'vue-i18n'
 import UpdateNotification from '@/components/UpdateNotification.vue'
 import { useFleetStore } from '@/stores/fleet'
 import { useAuthStore } from '@/stores/auth'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
 import { useSlmTheme } from '@/composables/useSlmTheme'
 import { ensureTimezone } from '@/composables/useTimezone'
-import { provideToast } from '@/composables/useToast'
 import FleetIncompleteNotice from '@/components/FleetIncompleteNotice.vue'
 
 provideToast()
 
+const { t } = useI18n()
 const route = useRoute()
 const fleetStore = useFleetStore()
 const authStore = useAuthStore()
@@ -79,7 +79,7 @@ onMounted(async () => {
 
 <template>
   <!-- Issue #754: Skip link for keyboard navigation -->
-  <SkipLink />
+  <SkipLink :label="t('common.skipLink.mainContent')" />
   <FleetIncompleteNotice />
   <!-- Canonical toast notification container (GH#7449) -->
   <ToastContainer

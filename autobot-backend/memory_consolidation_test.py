@@ -14,6 +14,7 @@ from pathlib import Path
 # Add project root to Python path
 sys.path.append(str(Path(__file__).parent))
 
+from autobot_shared.runtime_data_paths import runtime_data_dir
 from markdown_reference_system import MarkdownReferenceSystem
 from memory import MemoryCategory, MemoryManager, TaskPriority
 from task_execution_tracker import TaskExecutionTracker
@@ -29,7 +30,7 @@ async def test_memory_consolidation_system():
 
     # Test 1: Enhanced Memory Manager
     print("\n1. Testing Memory Manager...")  # noqa: print
-    memory_manager = MemoryManager(db_path="data/test_task_memory.db")
+    memory_manager = MemoryManager(db_path=str(runtime_data_dir(Path("data")) / "test_task_memory.db"))
 
     # Create a test task
     task_id = memory_manager.create_task_record(
@@ -138,7 +139,7 @@ async def test_embedding_system():
     """Test the embedding storage system"""
     print("\n6. Testing Embedding Storage System...")  # noqa: print
 
-    memory_manager = MemoryManager(db_path="data/test_task_memory.db")
+    memory_manager = MemoryManager(db_path=str(runtime_data_dir(Path("data")) / "test_task_memory.db"))
 
     # Test embedding storage
     test_content = "This is a test document for embedding storage validation"

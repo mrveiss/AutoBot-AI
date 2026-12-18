@@ -31,13 +31,14 @@ import pytest
 from fastapi import HTTPException
 
 from api.nl_database import _resolve_db_url
+from testkit.isolated_child import isolated_child_env
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _BACKEND_DIR = _REPO_ROOT / "autobot-backend"
 _FAKE_DB_URL = "postgresql://localhost/nl_database_test_db"
 
 
-def test_module_imports_in_a_realistic_subprocess():
+def test_module_imports_in_a_realistic_subprocess(tmp_path):
     """api.nl_database must import cleanly with a fresh interpreter and no
     fixture pre-stubbing ``api.secrets`` -- the failure mode that hid #14127
     (the broken import lived inside a function body, so even the existing
@@ -47,14 +48,13 @@ def test_module_imports_in_a_realistic_subprocess():
     # `autobot_shared.*` imports resolve off the repo ROOT (the package is
     # `autobot_shared/__init__.py`, not a `src`-layout); `autobot-backend` is
     # needed for the module's own first-party imports (api.*, models.*, ...).
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join([str(_BACKEND_DIR), str(_REPO_ROOT), env.get("PYTHONPATH", "")])
+    env = isolated_child_env(tmp_path, [_BACKEND_DIR, _REPO_ROOT, *os.environ.get("PYTHONPATH", "").split(os.pathsep)])
 
     result = subprocess.run(
         [sys.executable, "-c", "import api.nl_database"],
         capture_output=True,
         text=True,
-        cwd=str(_BACKEND_DIR),
+        cwd=tmp_path,
         env=env,
         check=False,
     )

@@ -33,9 +33,8 @@ from sqlalchemy.sql import literal
 
 from autobot_shared.slm_credential_actions import SlmApprovalAction
 from models.approval import Approval, ApprovalStatus
+from services.approval_execution import CONSUMED_KEY
 
-#: ``context`` key that marks an approval as spent.
-CONSUMED_KEY = "consumed_at"
 #: Decider names that are not a person: the internal-key identity and the route's fallback.
 _NOT_A_PERSON_PREFIXES = ("service:", "system:", "agent:")
 _NOT_A_PERSON = frozenset({"", "unknown", "system"})

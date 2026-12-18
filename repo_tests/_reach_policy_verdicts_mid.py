@@ -92,6 +92,11 @@ MID: dict[str, tuple[str, str, str]] = {
         "Ansible YAML is a subset of all tracked YAML under the SLM backend; templates, scripts and "
         "docs beside it grow independently, so a share of the tree sinks with nothing wrong.",
     ),
+    "import-cycle-edges": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "parsed import edges, no file enumeration to take a fraction of",
+    ),
     "inventory-variable-cycle-variables-21343": (
         ABSOLUTE,
         "NOT_PATHS",
@@ -197,6 +202,11 @@ MID: dict[str, tuple[str, str, str]] = {
         "Non-test modules under `autobot-backend/api`; the api package's tests grow at their own "
         "rate, so a share of all its `.py` files would drift with nothing wrong (#18316).",
     ),
+    "compose-file-secret-readers": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test .py/.sh service sources a compose *_FILE variable may be read from; drifts with the code.",
+    ),
     "compose-nodes-restated-default": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -274,6 +284,11 @@ MID: dict[str, tuple[str, str, str]] = {
         "Its population is the tracked Python class, but it bounds `completed(parsed)` with the "
         "same declaration -- a file that will not parse is skipped, and one fraction cannot "
         "serve both bounds until that rate is measured and declared as `skips`.",
+    ),
+    "endpoint-getsource-assertion-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Backend test files in both backends, against all tracked backend files.",
     ),
     "env-var-bare-cast": (
         ABSOLUTE,

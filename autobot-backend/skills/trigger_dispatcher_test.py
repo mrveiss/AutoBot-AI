@@ -172,7 +172,7 @@ async def test_file_upload_endpoint_emits_document_uploaded(registry, monkeypatc
     import api.files as files_api
 
     _enabled(registry, DocumentAnalysisSkill)
-    monkeypatch.setattr(files_api, "SANDBOXED_ROOT", tmp_path)
+    monkeypatch.setattr(files_api, "sandbox_root", lambda: tmp_path)
     monkeypatch.setattr(files_api, "_log_upload_audit", lambda *a, **kw: None)
 
     auth = MagicMock()

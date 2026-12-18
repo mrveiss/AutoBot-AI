@@ -78,7 +78,7 @@ const i18n = createI18n({
 const mountDialog = () =>
   mount(HostSelectionDialog, {
     props: { show: true, command: 'echo hi', purpose: 'test' },
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n], stubs: { teleport: true } },
     attachTo: document.body,
   })
 

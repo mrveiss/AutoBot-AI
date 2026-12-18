@@ -98,7 +98,7 @@ async def create_trigger(
         trigger_id = await service.register_trigger(config)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)  # user-facing validation error
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)  # user-facing validation error
         ) from exc
     except SecretStorageError as exc:
         logger.error("create_trigger refused: %s", exc)

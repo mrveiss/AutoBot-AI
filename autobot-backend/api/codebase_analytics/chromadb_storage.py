@@ -15,12 +15,13 @@ from typing import Dict, List
 from api.source_scope import require_source_id
 from autobot_shared.env_utils import blank_to_none
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import chromadb_data_dir
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.runtime_data_paths import chromadb_data_dir
 from autobot_shared.ssot_config import config
 from utils.file_categorization import FILE_CATEGORY_CODE
 
+from .index_fence import IndexLeaseLost, ensure_lease, fenced_delete, fenced_set, fenced_write
 from .progress_tracker import FILE_HASH_REDIS_PREFIX
 from .storage import (
     get_code_collection_async,
@@ -272,6 +273,7 @@ async def _clear_redis_codebase_cache(task_id: str, source_id: str | None = None
     Issue #398: Extracted from _initialize_chromadb_collection.
     Issue #1710: When source_id is provided, only clear keys for that source.
     """
+    await ensure_lease()
     try:
         redis_client = await get_async_redis_client(database="analytics")
         if redis_client:
@@ -291,17 +293,12 @@ async def _clear_redis_codebase_cache(task_id: str, source_id: str | None = None
                     k for k in keys_to_delete if not decode_redis_value(k).startswith(FILE_HASH_REDIS_PREFIX)
                 ]
             if keys_to_delete:
-                await redis_client.delete(*keys_to_delete)
-                logger.info(
-                    "[Task %s] Cleared %d Redis cache entries",
-                    task_id,
-                    len(keys_to_delete),
-                )
+                await fenced_delete(redis_client, keys_to_delete)  # the claim check and the DEL are one step (#22435)
+                logger.info("[Task %s] Cleared %d Redis cache entries", task_id, len(keys_to_delete))
         else:
-            logger.info(
-                "[Task %s] No Redis client, skipping cache clear",
-                task_id,
-            )
+            logger.info("[Task %s] No Redis client, skipping cache clear", task_id)
+    except IndexLeaseLost:
+        raise
     except Exception as e:
         logger.error(
             "[Task %s] Error clearing Redis cache: %s",
@@ -330,56 +327,33 @@ async def _delete_source_documents(collection, task_id: str, source_id: str):
             batch_size = 5000
             for i in range(0, len(ids_to_delete), batch_size):
                 batch = ids_to_delete[i : i + batch_size]
-                await collection.delete(ids=batch)
-            logger.info(
-                "[Task %s] Deleted %d documents for source %s",
-                task_id,
-                len(ids_to_delete),
-                source_id,
-            )
+                await fenced_write(lambda: collection.delete(ids=batch))  # marked in flight (#22435)
+            logger.info("[Task %s] Deleted %d documents for source %s", task_id, len(ids_to_delete), source_id)
         else:
-            logger.info(
-                "[Task %s] No existing documents for source %s",
-                task_id,
-                source_id,
-            )
+            logger.info("[Task %s] No existing documents for source %s", task_id, source_id)
+    except IndexLeaseLost:
+        raise
     except Exception as del_exc:
-        logger.warning(
-            "[Task %s] Could not delete source %s docs: %s",
-            task_id,
-            source_id,
-            del_exc,
-        )
-
-
-async def _drop_and_create_collection(async_client, collection_name: str, collection_meta: dict, task_id: str):
-    """Drop and recreate a ChromaDB collection for global re-indexing.
-
-    Issue #1213: Extracted from _recreate_chromadb_collection.
-    """
-    try:
-        await async_client.delete_collection(collection_name)
-        logger.info("[Task %s] Dropped ChromaDB collection '%s'", task_id, collection_name)
-    except Exception:
-        logger.info("[Task %s] No existing collection '%s' to drop", task_id, collection_name)
-    new_collection = await async_client.get_or_create_collection(
-        name=collection_name,
-        metadata=collection_meta,
-    )
-    logger.info("[Task %s] Created fresh ChromaDB collection '%s'", task_id, collection_name)
-    return new_collection
+        logger.warning("[Task %s] Could not delete source %s docs: %s", task_id, source_id, del_exc)
 
 
 async def _recreate_chromadb_collection(task_id: str, source_id: str | None = None):
     """
     Prepare the ChromaDB collection for re-indexing.
 
-    Issue #1213: Drops and recreates when no source_id (global).
     Issue #1710: Per-source deletion via _delete_source_documents.
+    #23166: a run with no source is refused. The collection is shared by every source, and the global
+    drop-and-recreate this used to do for such a run deleted all of them (and the run could not write
+    its own rows afterwards: every document id requires a source). A ``root_path`` dev-mode run is
+    indexed under its own ``analysis_scope`` id, so it always arrives here with one.
 
     Returns:
         The AsyncChromaCollection, or None on failure.
+
+    Raises:
+        ValueError: *source_id* is missing or malformed -- before anything is deleted.
     """
+    require_source_id(source_id, "collection recreate")
     from knowledge.backends import get_async_default_client
 
     chroma_path = str(chromadb_data_dir())
@@ -393,23 +367,16 @@ async def _recreate_chromadb_collection(task_id: str, source_id: str | None = No
             anonymized_telemetry=False,
         )
 
-        if source_id:
-            collection = await async_client.get_or_create_collection(
-                name=collection_name,
-                metadata=collection_meta,
-            )
-            await _delete_source_documents(collection, task_id, source_id)
-            return collection
-
-        return await _drop_and_create_collection(async_client, collection_name, collection_meta, task_id)
-
-    except Exception as e:
-        logger.error(
-            "[Task %s] Failed to recreate collection: %s",
-            task_id,
-            e,
-            exc_info=True,
+        collection = await async_client.get_or_create_collection(
+            name=collection_name,
+            metadata=collection_meta,
         )
+        await _delete_source_documents(collection, task_id, source_id)
+        return collection
+    except IndexLeaseLost:
+        raise  # a lost claim ends the run superseded, never as a failed init to retry (#22435)
+    except Exception as e:
+        logger.error("[Task %s] Failed to recreate collection: %s", task_id, e, exc_info=True)
         return None
 
 
@@ -423,8 +390,9 @@ async def _initialize_chromadb_collection(
 
     Issue #281, #398: refactored.
     Issue #1220: In incremental mode, preserves existing collection.
-    Issue #1710: When source_id is provided, scopes cleanup to that source.
+    Issue #1710: Cleanup is scoped to the run's source; a run without one is refused (#23166).
     """
+    require_source_id(source_id, "index run")  # #23166: refuse before any cache or collection is touched
     update_phase("init", "running")
     await update_progress(
         operation="Preparing storage",
@@ -436,6 +404,11 @@ async def _initialize_chromadb_collection(
 
     await _clear_redis_codebase_cache(task_id, source_id=source_id)
 
+    return await _open_collection(task_id, update_progress, source_id)
+
+
+async def _open_collection(task_id: str, update_progress, source_id: str | None):
+    """Keep the existing collection (incremental mode, #1220) or drop and recreate it (#1710 scoped)."""
     if INCREMENTAL_INDEXING_ENABLED:
         # Keep existing collection — upsert will update changed files
         await update_progress(
@@ -573,6 +546,7 @@ async def _prepare_imports_batch(
 
 def _prepare_stats_document(analysis_results: Dict, source_id: str | None = None) -> tuple:
     """Prepare stats document for ChromaDB storage (Issue #281: extracted)."""
+    source_id = require_source_id(source_id, "codebase stats document id")  # #17665
     stats = analysis_results["stats"]
 
     # Get category counts for document
@@ -600,10 +574,9 @@ Last Indexed: {stats['last_indexed']}
             metadata[k] = json.dumps(v)
         else:
             metadata[k] = str(v)
-    if source_id:
-        metadata["source_id"] = source_id
+    metadata["source_id"] = source_id
 
-    stats_id = f"codebase_stats_{source_id}" if source_id else "codebase_stats"
+    stats_id = f"codebase_stats_{source_id}"
     return stats_id, stats_doc, metadata
 
 
@@ -766,6 +739,12 @@ def _append_stats_document(
     batch_metadatas.append(stats_meta)
 
 
+def is_stale_collection_error(exc: Exception) -> bool:
+    """True when ChromaDB reports the collection reference gone (#1249, #1712)."""
+    err_msg = str(exc).lower()
+    return "does not exist" in err_msg or "not found" in err_msg
+
+
 async def _upsert_with_stale_retry(
     code_collection,
     ids: list,
@@ -777,26 +756,25 @@ async def _upsert_with_stale_retry(
 ) -> None:
     """Upsert documents to ChromaDB, recreating collection on stale reference.
 
-    Issue #540: Uses upsert to update preserved codebase_stats entries.
-    Issue #1249: Extracted from _store_single_batch for length compliance.
+    Issue #540: upsert updates preserved codebase_stats entries. Issue #1249: extracted for length.
     """
+
+    def upsert(col):
+        return fenced_write(
+            lambda: col.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+        )
+
     try:
-        await code_collection.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+        await upsert(code_collection)
+    except IndexLeaseLost:
+        raise
     except Exception as e:
-        err_msg = str(e).lower()
-        if "does not exist" in err_msg or "not found" in err_msg:
-            logger.warning(
-                "[Task %s] Collection stale on batch %d, recreating (#1249): %s",
-                task_id,
-                batch_num,
-                e,
-            )
-            new_collection = await get_code_collection_async()
-            if new_collection is None:
-                raise
-            await new_collection.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
-        else:
+        if not is_stale_collection_error(e):
             raise
+        logger.warning("[Task %s] Collection stale on batch %d, recreating (#1249): %s", task_id, batch_num, e)
+        if (new_collection := await get_code_collection_async()) is None:
+            raise
+        await upsert(new_collection)
 
 
 def _slice_batch(
@@ -1042,19 +1020,15 @@ async def _process_batches_parallel(
 
     for group_start in range(0, len(batch_indices), parallel_count):
         group_end = min(group_start + parallel_count, len(batch_indices))
-        parallel_tasks = []
-
-        for idx in range(group_start, group_end):
-            i = batch_indices[idx]
-            batch_num = idx + 1
-            task = _store_single_batch(
+        parallel_tasks = [
+            _store_single_batch(
                 code_collection,
                 batch_ids,
                 batch_documents,
                 batch_metadatas,
-                i,
+                batch_indices[idx],
                 batch_size,
-                batch_num,
+                idx + 1,
                 total_batches,
                 total_items,
                 task_id,
@@ -1064,17 +1038,26 @@ async def _process_batches_parallel(
                 indexing_tasks,
                 batch_embeddings=batch_embeddings,
             )
-            parallel_tasks.append(task)
+            for idx in range(group_start, group_end)
+        ]
 
         results = await asyncio.gather(*parallel_tasks, return_exceptions=True)
-
-        for result in results:
-            if isinstance(result, Exception):
-                logger.error("[Task %s] Batch storage error: %s", task_id, result)
-            else:
-                items_stored += result
+        items_stored += _count_stored_batches(results, task_id)
 
     return items_stored
+
+
+def _count_stored_batches(results: list, task_id: str) -> int:
+    """Sum the items one group of batches stored; a lost claim is raised, any other batch error is logged."""
+    stored = 0
+    for result in results:
+        if isinstance(result, IndexLeaseLost):
+            raise result
+        if isinstance(result, Exception):
+            logger.error("[Task %s] Batch storage error: %s", task_id, result)
+        else:
+            stored += result
+    return stored
 
 
 async def _process_batches_sequential(
@@ -1276,6 +1259,14 @@ async def _store_batches_to_chromadb(
     return items_stored
 
 
+def _group_hardcodes_by_type(hardcodes: List[Dict]) -> Dict[str, List[Dict]]:
+    """Group hardcodes by their type (``unknown`` when a record names none)."""
+    grouped: Dict[str, List[Dict]] = {}
+    for hardcode in hardcodes:
+        grouped.setdefault(hardcode.get("type", "unknown"), []).append(hardcode)
+    return grouped
+
+
 async def _store_hardcodes_to_redis(
     hardcodes: List[Dict],
     task_id: str,
@@ -1299,19 +1290,14 @@ async def _store_hardcodes_to_redis(
     if not hardcodes:
         logger.info("[Task %s] No hardcodes to store", task_id)
         return 0
+    await ensure_lease()
 
     redis_client = await get_redis_connection()
     if not redis_client:
         logger.warning("[Task %s] Redis unavailable, skipping hardcodes storage", task_id)
         return 0
 
-    # Group hardcodes by type
-    grouped: Dict[str, List[Dict]] = {}
-    for hardcode in hardcodes:
-        htype = hardcode.get("type", "unknown")
-        if htype not in grouped:
-            grouped[htype] = []
-        grouped[htype].append(hardcode)
+    grouped = _group_hardcodes_by_type(hardcodes)
 
     # Store each type group to Redis (#1710: source-scoped keys)
     stored_count = 0
@@ -1319,18 +1305,15 @@ async def _store_hardcodes_to_redis(
     for htype, items in grouped.items():
         key = f"{key_prefix}:hardcodes:{htype}"
         try:
-            await asyncio.to_thread(redis_client.set, key, json.dumps(items))
+            await fenced_set(redis_client, key, json.dumps(items), sync_client=True)  # checked at each write
             stored_count += len(items)
             logger.debug("[Task %s] Stored %s hardcodes of type '%s'", task_id, len(items), htype)
+        except IndexLeaseLost:
+            raise
         except Exception as e:
             logger.error("[Task %s] Failed to store hardcodes type '%s': %s", task_id, htype, e)
 
-    logger.info(
-        "[Task %s] Stored %s hardcodes to Redis (%s types)",
-        task_id,
-        stored_count,
-        len(grouped),
-    )
+    logger.info("[Task %s] Stored %s hardcodes to Redis (%s types)", task_id, stored_count, len(grouped))
     return stored_count
 
 

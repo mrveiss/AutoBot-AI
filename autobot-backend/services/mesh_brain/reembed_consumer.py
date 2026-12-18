@@ -25,6 +25,7 @@ from autobot_shared.env_registry_mesh_reembed import REEMBED_INTERVAL_DEFAULT_S,
 from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.leader_lease import LeaderLease
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.redis_client import get_async_redis_client
 
 logger = get_logger(__name__)
@@ -56,7 +57,7 @@ BATCH = env_int("AUTOBOT_MESH_REEMBED_BATCH", 100)
 LEASE_TTL_MS = lease_ttl_ms_from_env()
 MAX_ATTEMPTS = env_int("AUTOBOT_MESH_REEMBED_MAX_ATTEMPTS", 3)
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+PROJECT_ROOT = project_root()  # #18101: the canonical resolver, not a depth
 
 Reindex = Callable[[str], Awaitable[Any]]
 

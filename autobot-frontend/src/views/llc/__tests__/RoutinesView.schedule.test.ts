@@ -117,4 +117,46 @@ describe('RoutinesView schedule picker (#18432)', () => {
     expect(body.schedule_spec).toEqual(spec)
     expect('cron_schedule' in body).toBe(false)
   })
+
+  describe('assignee keyspace (#22580)', () => {
+    const NODE = '11111111-2222-3333-4444-555555555555'
+    const AGENT = { id: 'builder-slug', agent_id: 'builder-slug', org_node_id: NODE, name: 'Builder', can_run: true }
+
+    const assigneeSelect = (w: Awaited<ReturnType<typeof mountView>>) =>
+      w.findAll('select').find((s) => s.text().includes('Builder'))!
+
+    function withAgent(routine: Record<string, unknown>) {
+      get.mockImplementation(async (url: string) => {
+        if (url.includes('/agents')) return [AGENT]
+        return url.includes('/routines') ? [routine] : []
+      })
+    }
+
+    it('posts the picked agent org-node UUID, not its slug', async () => {
+      withAgent(ROUTINE)
+      post.mockResolvedValue(ROUTINE)
+      const wrapper = await mountView()
+      await wrapper.findAll('button').find((b) => b.text() === 'New Routine')!.trigger('click')
+      await flushPromises()
+      await wrapper.find('input[type="text"]').setValue('Nightly sweep')
+      await assigneeSelect(wrapper).setValue(NODE)
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      const call = post.mock.calls.find(([u]) => u === '/api/llc/companies/c1/routines')!
+      expect(call[1].assignee_agent_id).toBe(NODE)
+      expect(call[1].assignee_agent_id).not.toBe('builder-slug')
+    })
+
+    it('editing a routine pre-selects its stored agent and saves the same UUID', async () => {
+      withAgent({ ...ROUTINE, assignee_agent_id: NODE })
+      const wrapper = await mountView()
+      await wrapper.findAll('tbody tr button').find((b) => b.text() === 'Edit')!.trigger('click')
+      await flushPromises()
+      const select = assigneeSelect(wrapper).element as HTMLSelectElement
+      expect(select.selectedOptions[0].text).toBe('Builder')
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      expect(patch.mock.calls[0][1].assignee_agent_id).toBe(NODE)
+    })
+  })
 })

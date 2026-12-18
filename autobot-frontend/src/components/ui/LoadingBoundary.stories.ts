@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Meta, StoryObj } from '@storybook/vue3'
 import LoadingBoundary from './LoadingBoundary.vue'
-import { useToast } from '@/composables/useToast'
+import { useToast } from '@autobot/ui'
 
 const meta = {
   title: 'Components/UI/LoadingBoundary',

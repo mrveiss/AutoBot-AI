@@ -29,6 +29,7 @@ from fastapi import HTTPException, Request
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from security.named_company import ORGANIZATION_HEADER
 
 logger = get_logger(__name__)
 
@@ -54,7 +55,9 @@ BATCHABLE_GET_PATHS: FrozenSet[str] = frozenset(
 )
 
 #: The only incoming headers a sub-request inherits. Anything else -- X-Internal-API-Key above all -- is dropped.
-FORWARDED_HEADERS: Tuple[str, ...] = ("authorization", "cookie", "x-session-id")
+#: The active-company header is not a credential but names the scope the sub-request's chat list is filtered by
+#: (``security.session_company.resolve_company_scope``); without it the list is not company-scoped (#23167).
+FORWARDED_HEADERS: Tuple[str, ...] = ("authorization", "cookie", "x-session-id", ORGANIZATION_HEADER.lower())
 
 _RECURSION_PREFIX = "/api/batch-jobs"
 _FORBIDDEN_CHARS = re.compile(r"[?#\\%\x00-\x20\x7f]")
@@ -81,7 +84,7 @@ def refusal_for(endpoint: Any, method: str, allow: Iterable[str]) -> Optional[Tu
 
 
 def forwarded_headers(request: Request) -> Dict[str, str]:
-    """The caller's credentials, and nothing else, for the in-process sub-request."""
+    """The caller's credentials and active company, and nothing else, for the in-process sub-request."""
     return {k: v for k, v in request.headers.items() if k.lower() in FORWARDED_HEADERS}
 
 

@@ -17,6 +17,7 @@ from typing import Dict, List, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.egress_allowlist import invalidate_internal_origin_cache
 from config import settings
 from models.database import Node, NodeCredential
 from models.schemas import (
@@ -27,6 +28,7 @@ from models.schemas import (
     VNCEndpointResponse,
 )
 from services.encryption import decrypt_data, encrypt_data
+from services.vnc_proxy_target import vnc_proxy_path
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +99,7 @@ class VNCCredentialService:
         db.add(credential)
         await db.commit()
         await db.refresh(credential)
+        invalidate_internal_origin_cache()  # the proxy's egress origins come from these rows (#22144)
 
         logger.info(
             "Created VNC credential %s for node %s",
@@ -169,6 +172,7 @@ class VNCCredentialService:
         credential.updated_at = datetime.now(timezone.utc)
         await db.commit()
         await db.refresh(credential)
+        invalidate_internal_origin_cache()
 
         logger.info("Updated VNC credential %s", credential_id)
         return credential
@@ -185,6 +189,7 @@ class VNCCredentialService:
 
         await db.delete(credential)
         await db.commit()
+        invalidate_internal_origin_cache()
 
         logger.info("Deleted VNC credential %s", credential_id)
         return True
@@ -206,8 +211,8 @@ class VNCCredentialService:
         if not node:
             return None
 
-        # Build websocket URL
-        websocket_url = f"wss://{node.ip_address}:{credential.port}/websockify"
+        # Same-origin path to the SLM's VNC proxy, never the node's own address (#22144)
+        websocket_url = vnc_proxy_path(credential.credential_id)
 
         # Generate connection token if requested
         connection_token = None
@@ -297,7 +302,7 @@ class VNCCredentialService:
                     vnc_type=credential.vnc_type or "desktop",
                     name=credential.name,
                     port=port,
-                    websocket_url=f"wss://{node.ip_address}:{port}/websockify",
+                    websocket_url=vnc_proxy_path(credential.credential_id),
                     is_active=credential.is_active,
                 )
             )
@@ -312,7 +317,7 @@ class VNCCredentialService:
         """Convert credential to response schema."""
         websocket_url = None
         if node and credential.port:
-            websocket_url = f"wss://{node.ip_address}:{credential.port}/websockify"
+            websocket_url = vnc_proxy_path(credential.credential_id)
 
         return VNCCredentialResponse(
             id=credential.id,

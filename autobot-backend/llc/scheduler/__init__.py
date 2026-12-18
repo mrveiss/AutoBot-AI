@@ -6,18 +6,17 @@ Split import policy (#13332) — read this before adding an import here.
 
 This package has two kinds of member and they must be imported differently:
 
-1. **Celery task modules — EAGER, and they must stay eager (GH#12318).**
-   ``celery_app.autodiscover_tasks([... "llc.scheduler"], related_name=None)``
-   imports this ``__init__`` and nothing else in the package.  The
-   ``@shared_task`` decorators in ``project_disposal_sweep`` and
-   ``sprint_autoclose`` only run if this module imports them, so a PEP 562
-   conversion of these two would unregister both beat jobs and reproduce the
-   original defect: beat dispatching ``llc.scheduler.sprint_autoclose.
-   run_daily_check`` to a worker that logs "Received unregistered task of type
-   ..." and drops it, with no other symptom.  ``celery_beat_registration_test``
-   fails if either import is removed from this module.
+1. **Celery task modules — registered by ``llc.scheduler.celery_tasks`` (GH#12318, #19642).**
+   ``celery_app.autodiscover_tasks([... "llc.scheduler.celery_tasks"], related_name=None)``
+   imports only that module, whose eager imports run every ``@shared_task``
+   decorator.  They are NOT imported here: each task module imports celery, so
+   importing them from this ``__init__`` made ``import llc.scheduler.run_status``
+   load celery.  The task names stay reachable as package attributes through
+   PEP 562.  Dropping an import from ``celery_tasks`` unregisters a beat job
+   (the worker logs "Received unregistered task of type ..." and drops it);
+   ``celery_beat_registration_test`` and ``lazy_import_test`` fail if one goes.
 
-2. **Scheduler classes — LAZY (PEP 562), as ``llc.services`` already is (#13057).**
+2. **Everything else — LAZY (PEP 562), as ``llc.services`` already is (#13057).**
    ``BudgetWatchdog``/``LivenessMonitor``/``SessionCheckpointer`` drag in
    ``llc.services.*``, ``user_management.database`` and the SQLAlchemy model
    tree.  Python initialises a parent package before any submodule, so importing
@@ -27,26 +26,14 @@ This package has two kinds of member and they must be imported differently:
    LivenessMonitor``), so nothing imports these names from the package today;
    the re-export contract is preserved regardless.
 
-The eager half is not free, and the remaining cost is deliberate rather than
-overlooked: ``sprint_autoclose`` still reaches ``user_management.database`` and
-``utils.celery_reliability``, because ``@shared_task`` needs
-``DeadLetterTask`` at decoration time.  What it no longer reaches is the
-expensive tail — see ``sprint_autoclose``'s own note on deferring
-``SprintAutoCloseService`` (``llc.kb.sprint_summarizer`` -> ``llm_shared.types``,
-which probes PyTorch/CUDA at import, and ``llc.kb.collections``).  That chain was
-the measured symptom in #13332.
+The task modules' cost is deliberate: ``sprint_autoclose`` still reaches ``user_management.database`` and
+``utils.celery_reliability``, because ``@shared_task`` needs ``DeadLetterTask`` at decoration time.  What it no
+longer reaches is the expensive tail — see ``sprint_autoclose``'s own note on deferring ``SprintAutoCloseService``
+(``llc.kb.sprint_summarizer`` -> ``llm_shared.types``, which probes PyTorch/CUDA at import, and
+``llc.kb.collections``).  That chain was the measured symptom in #13332.
 """
 
 from typing import Any
-
-# EAGER — Celery task registration depends on these two lines (GH#12318).
-# Do not convert them to lazy attributes; see the module docstring.
-from .attachment_file_sweep import run_attachment_file_sweep
-from .project_disposal_sweep import run_disposal_sweep
-from .sprint_autoclose import run_daily_check
-from .stalled_run_sweep import run_stalled_run_sweep
-from .trigger_secret_audit import run_trigger_secret_audit
-from .workspace_lease_sweep import run_workspace_lease_sweep
 
 __all__ = [
     "PollLoopScheduler",
@@ -59,6 +46,7 @@ __all__ = [
     "run_daily_check",
     "run_workspace_lease_sweep",
     "run_trigger_secret_audit",
+    "run_legacy_email_audit",
 ]
 
 # name -> submodule it lives in, so __getattr__ imports exactly one module.
@@ -67,6 +55,13 @@ _LAZY_ATTRS: dict[str, str] = {
     "BudgetWatchdog": "budget_watchdog",
     "LivenessMonitor": "liveness_monitor",
     "SessionCheckpointer": "session_checkpointer",
+    "run_attachment_file_sweep": "attachment_file_sweep",
+    "run_disposal_sweep": "project_disposal_sweep",
+    "run_stalled_run_sweep": "stalled_run_sweep",
+    "run_daily_check": "sprint_autoclose",
+    "run_workspace_lease_sweep": "workspace_lease_sweep",
+    "run_trigger_secret_audit": "trigger_secret_audit",  # nosec B105  # pragma: allowlist secret -- a module name
+    "run_legacy_email_audit": "legacy_email_audit",
 }
 
 

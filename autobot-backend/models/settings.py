@@ -112,7 +112,6 @@ CONSOLIDATED_INTO = {
     "backend.reload": "autobot_shared.ssot_config.FeatureConfig.hot_reload",
     "backend.log_level": "autobot_shared.ssot_config.AutoBotConfig.log_level",
     "security.enable_auth": "",
-    "security.audit_log_file": "autobot_shared.ssot_config.MiscConfig.audit_log_file",
     "security.allowed_users": "",
     "security.roles": "autobot_shared.ssot_config.PermissionConfig",
     "diagnostics.enabled": "",

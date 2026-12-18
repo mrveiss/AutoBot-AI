@@ -293,7 +293,6 @@ In single-user mode:
 |----------|-------------|---------|
 | `AUTOBOT_JWT_SECRET` | JWT signing secret (min 32 chars) | Auto-generated |
 | `AUTOBOT_SINGLE_USER_MODE` | Enable single-user mode | `true` |
-| `AUTOBOT_AUDIT_LOG_FILE` | Audit log file path | `data/audit.log` |
 
 ### Configured user credentials (`allowed_users`)
 
