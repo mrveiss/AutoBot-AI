@@ -15,9 +15,11 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
+from repo_tests._reach import declare
 
 _GIT_PROBE_IMPORT = re.compile(
     r"^\s*(?:from autobot_shared\.git_probe import|from autobot_shared import git_probe\b"
@@ -26,15 +28,24 @@ _GIT_PROBE_IMPORT = re.compile(
 )
 
 
-def _scripts_importing_git_probe() -> list[str]:
+def _scripts_importing_git_probe(root: Path) -> list[Path]:
     """Every pipeline script that imports the git runner: a new one is covered without editing this file."""
-    scripts = sorted((repo_root() / "pipeline-scripts").glob("*.py"))
+    scripts = sorted((root / "pipeline-scripts").glob("*.py"))
     found = [p for p in scripts if not p.stem.endswith("_test")]
-    return [p.stem for p in found if _GIT_PROBE_IMPORT.search(p.read_text(encoding="utf-8"))]
+    return [p for p in found if _GIT_PROBE_IMPORT.search(p.read_text(encoding="utf-8"))]
 
+
+#: An empty or shrunken discovery fails instead of passing as clean (branch_sync and train_content_gate today).
+GIT_SCRIPT_REACH = declare(
+    "bare-interpreter-git-scripts",
+    discover=_scripts_importing_git_probe,
+    what="pipeline scripts that import the git runner",
+    roots=("pipeline-scripts",),
+    floor=2,
+)
 
 #: The git runner itself, then every bare-interpreter script that imports it.
-BARE_IMPORTS = ("autobot_shared.git_probe", *_scripts_importing_git_probe())
+BARE_IMPORTS = ("autobot_shared.git_probe", *(p.stem for p in _scripts_importing_git_probe(repo_root())))
 
 
 def _bare_import(module: str) -> subprocess.CompletedProcess:
@@ -53,8 +64,9 @@ def test_the_module_imports_with_no_site_packages(module):
 
 
 def test_the_discovery_finds_the_known_git_scripts():
-    """Contrast for the derived list: the two workflow scripts known to import the runner are both found."""
-    assert {"branch_sync", "train_content_gate"} <= set(BARE_IMPORTS)
+    """Contrast for the derived list: it clears its floor, and the two workflow scripts known to import it are found."""
+    examined = {p.stem for p in GIT_SCRIPT_REACH.examined(repo_root())}
+    assert {"branch_sync", "train_content_gate"} <= examined
 
 
 def test_the_bare_child_really_has_no_site_packages():
