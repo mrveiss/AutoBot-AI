@@ -255,6 +255,7 @@ def _is_granted_repeat(tool_call: dict[str, Any], ctx: "LLMIterationContext | No
         ctx.consumed_grant = None
         shown = shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call))
         if grant[0] == shown and grant[1] is _params_anchor(tool_call):
+            tool_call[COMMAND_APPROVED_KEY] = True  # the person's yes for this call; the bridge grant reads it (#23347)
             return True
     tool_call.pop(COMMAND_APPROVED_KEY, None)  # a person's yes sets it later; the model's call never does
     return False

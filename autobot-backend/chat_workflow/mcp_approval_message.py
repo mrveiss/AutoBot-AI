@@ -8,6 +8,7 @@ from typing import Any
 
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.logging_manager import get_logger
+from chat_workflow.tool_dispatch_guards import NOT_RUN_NEEDS_APPROVAL
 
 logger = get_logger(__name__)
 
@@ -35,11 +36,8 @@ def build_mcp_approval_message(
     )
     return WorkflowMessage(
         type="tool_result",
-        content=(
-            f"[{bridge}] **Approval required:** {approval_msg}\n"
-            "Ask the user to confirm, then retry with `approved: true` "
-            "in the arguments."
-        ),
+        # #23347: the model is never told to set an approval flag; the person's yes is a server-side grant.
+        content=f"[{bridge}] **Approval required:** {approval_msg}\n{NOT_RUN_NEEDS_APPROVAL}",
         metadata={
             "tool_name": tool_name,
             "bridge": bridge,

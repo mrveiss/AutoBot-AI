@@ -979,7 +979,7 @@ async def _try_mcp_dispatch(
     tool = dispatcher.find_tool(tool_name)
     if tool is None:
         return None
-    if (held := await enforce_ai_line({**tool_call, "name": tool_name}, ctx, execution_results)) is not None:
+    if (held := await enforce_ai_line(call := {**tool_call, "name": tool_name}, ctx, execution_results)) is not None:
         return held
 
     arguments = tool_call.get("arguments", {})
@@ -995,7 +995,9 @@ async def _try_mcp_dispatch(
         return cancellation_message
 
     try:
-        mcp_result = await dispatcher.dispatch(tool_name, arguments, role=role, **caller_identity(ctx, session_id))
+        mcp_result = await dispatcher.dispatch(
+            tool_name, arguments, role=role, **caller_identity(ctx, session_id, call)
+        )
         bridge = mcp_result.get("bridge", "unknown")
         success = mcp_result.get("success", False)
         raw_result = mcp_result.get("result", "")
@@ -1033,12 +1035,7 @@ async def _try_mcp_dispatch(
     except Exception as e:
         # Issue #4261: Wire TOOL_ERROR hook to allow error handling/logging
         await _emit_tool_error(tool_name, e, session_id, {})
-        logger.error(
-            "[Issue #2513] MCP dispatch error for tool %s: %s",
-            tool_name,
-            e,
-            exc_info=True,
-        )
+        logger.error("[Issue #2513] MCP dispatch error for tool %s: %s", tool_name, e, exc_info=True)
         raise
 
 

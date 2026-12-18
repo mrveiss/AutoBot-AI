@@ -77,7 +77,10 @@ HTTP_WRITE_TOOLS = ("http_post", "http_put", "http_patch", "http_delete", "send_
 CODE_EXEC_TOOLS = ("code_interpreter",)
 # #18294: owner decision 2026-10-11 -- every mutating tool is gated by a category.
 PROCESS_EXEC_TOOLS = ("run_shell", "start_process", "stop_process", "manage_service")
-DATA_WRITE_TOOLS = ("set_redis_value", "insert_database")
+#: #23347: ``redis_delete`` is the Redis MCP bridge's destructive tool. It deletes stored data, so it joins the data
+#: writes ("writing data": the taxonomy's category for changing stored data) rather than "destructive operations",
+#: which is pinned to its extraction-time tools (test_approval_categories_parity) and means files/shell/containers.
+DATA_WRITE_TOOLS = ("set_redis_value", "insert_database", "redis_delete")
 BROWSER_ACTION_TOOLS = ("navigate", "click", "fill", "select", "evaluate")
 #: #18430: browser tools that only observe the page (and hover), and the index-addressed form of the actions.
 BROWSER_READ_TOOLS = ("hover", "screenshot", "get_text", "get_attribute", "wait_for_selector", "browser_state")
@@ -297,6 +300,7 @@ TOOL_EFFECTS: "dict[str, ToolEffect]" = {
     **_entries(HTTP_WRITE_TOOLS, _E.WRITE),
     **_entries(CODE_EXEC_TOOLS, _E.EXEC | _E.STATE),
     **_entries(DATA_WRITE_TOOLS, _E.WRITE),
+    "redis_delete": _E.WRITE | _E.DESTRUCTIVE,  # #23347: a delete, not a set
     **_entries(PROCESS_EXEC_TOOLS, _E.EXEC | _E.STATE),
     **_entries(BROWSER_ACTION_TOOLS, _E.STATE),
     **_entries(DESKTOP_ACTION_TOOLS, _E.STATE),  # #21920: input injected into the live desktop session

@@ -9,9 +9,9 @@ Issue #2511: Provides /api/redis/mcp/tools listing and per-tool POST endpoints.
 Integrates RBAC filtering and routes to the appropriate handler module.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from api.redis_mcp.data_access import (
@@ -62,6 +62,7 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
+from services.mcp_approval_grant import GRANT_HEADER, grant_is_valid
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
@@ -112,6 +113,24 @@ async def get_redis_mcp_tools(
     return visible
 
 
+def _has_server_grant(http_request: Optional[Request], tool_name: str, args: Dict[str, Any]) -> bool:
+    """Whether the request carries the dispatcher's grant for exactly this call (#23347).
+
+    A tool argument never counts: ``approved`` in *args* is the model's to set, so it is not read here.
+    """
+    token = http_request.headers.get(GRANT_HEADER) if http_request is not None else None
+    return grant_is_valid(token, tool_name, args)
+
+
+def _approval_required_result(tool_name: str, args: Dict[str, Any]) -> Metadata:
+    return {
+        "status": "approval_required",
+        "tool": tool_name,
+        "message": f"Tool '{tool_name}' is a destructive operation and needs a person's approval.",
+        "arguments": args,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Unified dispatch endpoint
 # ---------------------------------------------------------------------------
@@ -126,6 +145,7 @@ async def get_redis_mcp_tools(
 async def call_redis_mcp_tool(
     request: RedisToolCallRequest,
     current_user: dict = Depends(get_current_user),
+    http_request: Request = None,  # injected by FastAPI; None only for a direct call, which then has no grant
 ) -> Metadata:
     """Dispatch a Redis MCP tool call with RBAC enforcement."""
     tool_name = request.tool_name
@@ -139,17 +159,9 @@ async def call_redis_mcp_tool(
 
     access = get_tool_access(tool_name, is_admin)
 
-    # Approval gate for destructive admin ops (Issue #2622)
-    # If the caller provides approved=true (after user confirmation), skip the gate.
-    if access == ToolAccess.APPROVAL_REQUIRED and not args.get("approved"):
-        return {
-            "status": "approval_required",
-            "tool": tool_name,
-            "message": (
-                f"Tool '{tool_name}' requires explicit approval. " "Confirm to proceed with this destructive operation."
-            ),
-            "arguments": args,
-        }
+    # Approval gate for destructive admin ops (Issue #2622, #23347): only a server-stamped grant passes.
+    if access == ToolAccess.APPROVAL_REQUIRED and not _has_server_grant(http_request, tool_name, args):
+        return _approval_required_result(tool_name, args)
 
     # Namespace validation for write tools — validate ALL keys (#2511)
     keys = _extract_keys(args)
@@ -192,10 +204,11 @@ async def redis_mcp_tool_endpoint(
     tool_name: str,
     request: RedisToolCallRequest,
     current_user: dict = Depends(get_current_user),
+    http_request: Request = None,  # injected by FastAPI; None only for a direct call, which then has no grant
 ) -> Metadata:
     """Individual tool endpoint for MCP registry compatibility."""
     request.tool_name = tool_name
-    return await call_redis_mcp_tool(request, current_user)
+    return await call_redis_mcp_tool(request, current_user, http_request)
 
 
 # ---------------------------------------------------------------------------

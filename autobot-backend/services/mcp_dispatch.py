@@ -34,6 +34,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from services.mcp_approval_grant import GRANT_HEADER, mint_grant
 
 logger = get_logger(__name__)
 
@@ -294,6 +295,7 @@ class MCPDispatcher:
         role: str = "user",
         session_id: str | None = None,
         user_id: str | None = None,
+        person_approved: bool = False,
     ) -> dict:
         """Dispatch a tool call to its registered MCP bridge.
 
@@ -310,6 +312,8 @@ class MCPDispatcher:
             role: Caller role — "admin" or "user" (default).
             user_id: VERIFIED caller identity from the authenticated context (#20709); never
                 taken from ``arguments``. None means a system call (audited as such).
+            person_approved: A person approved exactly this call (the AI line's grant, set by the chat dispatcher
+                only, #23347). The bridge request then carries a server-signed grant; never read from ``arguments``.
 
         Returns:
             Dict with keys: success (bool), result (str | dict), bridge (str | None).
@@ -338,7 +342,9 @@ class MCPDispatcher:
 
         # Issue #3232: emit CoT events around bridge call.
         _cot_start = emit_tool_call(tool_name, arguments, session_id=session_id)
-        result = await self._call_bridge(tool_name, bridge, endpoint, arguments, role, user_id, session_id)
+        result = await self._call_bridge(
+            tool_name, bridge, endpoint, arguments, role, user_id, session_id, person_approved
+        )
         emit_tool_result(
             tool_name,
             result.get("result", ""),
@@ -430,6 +436,7 @@ class MCPDispatcher:
         role: str = "user",
         user_id: str | None = None,
         session_id: str | None = None,
+        person_approved: bool = False,
     ) -> dict:
         """Execute a tool call against an MCP bridge.
 
@@ -448,6 +455,8 @@ class MCPDispatcher:
             role: Caller role, forwarded to MCPExternalBridge's allowed_roles check.
             user_id: Verified caller identity, forwarded to MCPExternalBridge's audit row (#20709).
             session_id: Chat session, recorded on that audit row (#20709).
+            person_approved: Stamp the request with the server-signed grant for this exact call (#23347). Only the
+                in-process HTTP route carries it; the isolated worker and external routes get none and so refuse.
 
         Returns:
             Dict with keys: success, result, bridge.
@@ -472,6 +481,7 @@ class MCPDispatcher:
                 json={"arguments": arguments},
                 timeout=aiohttp.ClientTimeout(total=30),
                 guard_egress=EGRESS_POLICY,
+                **({"headers": {GRANT_HEADER: mint_grant(tool_name, arguments)}} if person_approved else {}),
             ) as response:
                 if response.status == 200:
                     result = await response.json()
