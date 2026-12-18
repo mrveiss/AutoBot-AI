@@ -20,7 +20,9 @@ import pytest
 from repo_tests._paths import repo_root
 
 _GIT_PROBE_IMPORT = re.compile(
-    r"^\s*(?:from autobot_shared\.git_probe import|from autobot_shared import git_probe\b)", re.M
+    r"^\s*(?:from autobot_shared\.git_probe import|from autobot_shared import git_probe\b"
+    r"|import autobot_shared\.git_probe\b)",
+    re.M,
 )
 
 
