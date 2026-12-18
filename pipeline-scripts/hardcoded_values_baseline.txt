@@ -579,7 +579,6 @@
 1|other|autobot-frontend/src/components/file-browser/FilePathNavigation.stories.ts|'/opt/autobot/autobot-frontend/src/components/file-browser
 1|other|autobot-frontend/src/components/file-browser/FilePreview.stories.ts|https://via.placeholder.com/400x300
 1|other|autobot-frontend/src/components/knowledge/EntityExtractor.vue|'user'
-1|other|autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue|"postgresql://<redacted>@host:5432/db"
 4|other|autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue|https://gitlab.com
 1|other|autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue|https://www.googleapis.com/auth/drive.readonly
 1|ssot|autobot-frontend/src/components/security/SecretsManager.vue|:5432
@@ -1113,7 +1112,6 @@
 1|other|autobot-slm-backend/api/updates.py|100
 1|other|autobot-slm-backend/middleware/security_headers.py|https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
 1|ssot|autobot-slm-backend/migrations/add_agents.py|qwen3.5:9b
-2|other|autobot-slm-backend/migrations/migrate_system_secrets_to_vault.py|"postgresql://"
 3|other|autobot-slm-backend/migrations/runner.py|"postgresql://"
 1|other|autobot-slm-backend/migrations/utils.py|"postgresql://"
 1|ssot|autobot-slm-backend/models/manifest.py|:8443

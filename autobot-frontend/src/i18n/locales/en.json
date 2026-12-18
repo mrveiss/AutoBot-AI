@@ -921,7 +921,8 @@
       "sendFailed": "Failed to send message: {error}",
       "sendFailedAfterRetries": "Failed to send message after {attempts} attempts: {error}. Please check your connection and try again.",
       "invalidFormatDetail": "Invalid message format: {error}. Please check your input and try again.",
-      "networkFailedRetry": "Network connection failed. Please check your internet connection and try again."
+      "networkFailedRetry": "Network connection failed. Please check your internet connection and try again.",
+      "otherCompany": "This chat belongs to another company and has been closed. Switch to that company to open it."
     },
     "tabs": {
       "chat": "Chat",
@@ -1345,6 +1346,7 @@
       "progress": {
         "indexingInProgress": "Indexing in Progress",
         "indexingStatus": "Indexing Status",
+        "panelsStatus": "Analysis Panels",
         "job": "Job",
         "batchProgress": "Batch Progress",
         "files": "files",
@@ -1668,7 +1670,8 @@
         "step3CrossLanguage": "Step 3/3: Cross-language analysis...",
         "analysisComplete": "Analysis complete: {succeeded}/{total} passed",
         "loadPartialFailed": "{failed} of {total} scans failed",
-        "loadComplete": "All scans completed successfully"
+        "loadComplete": "All scans completed successfully",
+        "panelsLoaded": "Analysis panels loaded: {loaded} / {total}"
       },
       "notify": {
         "codeIntelComplete": "Code Intelligence analysis complete: {count} suggestions",
@@ -1767,6 +1770,15 @@
         "overview": "Overview",
         "ariaLabel": "Project analytics"
       },
+      "rebuildGraph": {
+        "action": "Rebuild code graph",
+        "running": "Rebuilding code graph…",
+        "done": "Code graph rebuilt.",
+        "failed": "The code graph rebuild failed.",
+        "partial": "Code graph rebuilt with failed files: {message}",
+        "startFailed": "Could not start the code graph rebuild. Please try again.",
+        "statusLost": "Lost track of the rebuild: its status could not be read. Check again in a moment."
+      },
       "impact": {
         "title": "Impact Analysis",
         "hint": "What transitively calls a node — use it before changing or removing one.",
@@ -1775,7 +1787,7 @@
         "analyze": "Analyze",
         "analyzing": "Analyzing…",
         "notIndexedTitle": "Code graph not built",
-        "notIndexedBody": "Run an index for this source before analysing impact.",
+        "notIndexedBody": "Use Rebuild code graph for this source before analysing impact.",
         "partialTitle": "Partial result — this is a lower bound",
         "partialDepth": "The walk stopped at depth {depth} with {frontier} node(s) still unexpanded. There may be more callers than shown.",
         "partialUnresolved": "{count} edge(s) could not be resolved, so some callers may be missing.",
@@ -1787,7 +1799,9 @@
         "depth": "depth reached",
         "noCallersTitle": "No callers found",
         "noCallersBody": "Nothing in the indexed graph calls this node.",
-        "skippedHeading": "Show {count} unresolved edge(s)"
+        "skippedHeading": "Show {count} unresolved edge(s)",
+        "needsNodeId": "A node id is required.",
+        "needsSource": "Select a code source first."
       },
       "shared": {
         "lines": "{count} line | {count} lines",
@@ -3368,6 +3382,21 @@
       "retry": "Retry",
       "tabPath": "Connection Path"
     },
+    "orgModelConfig": {
+      "title": "Organisation model preference",
+      "description": "The LLM provider, LLM model and embedding model this organisation prefers. A field left empty uses the system default shown in it.",
+      "notSet": "This organisation has not saved a preference yet; the system defaults apply.",
+      "refresh": "Refresh",
+      "save": "Save preference",
+      "saved": "Organisation model preference saved.",
+      "loadFailed": "Could not load the organisation model preference.",
+      "saveFailed": "Could not save the organisation model preference.",
+      "fields": {
+        "llm_provider": "LLM provider",
+        "llm_model": "LLM model",
+        "embedding_model": "Embedding model"
+      }
+    },
     "embeddingSwitch": {
       "title": "Embedding Model Switch",
       "description": "Rebuild the knowledge base with another embedding model. Search keeps using the current model until the rebuild completes without failures.",
@@ -3823,6 +3852,9 @@
         "typeForgejoDesc": "Index issues, pull requests, and files from Forgejo",
         "gitToken": "Personal Access Token",
         "gitTokenHint": "Token with read access to repositories and issues.",
+        "credentialKeepHint": "Leave blank to keep the stored credential",
+        "dbConnectionStringPlaceholder": "postgresql://<user>:<password>@<host>:5432/<database>",
+        "tokenPlaceholder": "Paste a personal access token",
         "gitlabUrl": "GitLab URL",
         "gitlabProjectIds": "Project IDs (optional)",
         "gitlabProjectIdsHint": "Comma-separated project IDs or paths. Leave blank to sync all accessible projects.",
@@ -3844,6 +3876,8 @@
         "includePatterns": "Include Patterns",
         "excludePatterns": "Exclude Patterns",
         "commaSeparatedGlob": "Comma-separated glob patterns",
+        "includePatternsHint": "Comma-separated glob patterns. Leave empty to index the default text files; ** means all files.",
+        "excludePatternsHint": "Comma-separated glob patterns. Leave empty to use the default excludes (dependency folders, minified files).",
         "maxFileSize": "Max File Size (MB)",
         "urls": "URLs",
         "oneUrlPerLine": "One URL per line",
@@ -4809,6 +4843,63 @@
     }
   },
   "workflow": {
+    "versions": {
+      "title": "Version History",
+      "selectWorkflow": "Workflow",
+      "chooseWorkflow": "-- Select a workflow --",
+      "loading": "Loading versions...",
+      "empty": "No versions saved for this workflow yet.",
+      "versionLabel": "Version {version}",
+      "pick": "Select version {version} to compare",
+      "noNotes": "No notes",
+      "notes": {
+        "initial": "Initial version",
+        "notificationUpdated": "Notification settings updated",
+        "restoredFrom": "Restored from version {version}"
+      },
+      "restore": "Restore",
+      "restoreTitle": "Restore version",
+      "restoreConfirm": "Restore version {version}? The current definition is kept in history and a new version is added.",
+      "compare": "Compare selected",
+      "pickTwo": "Select two versions to compare.",
+      "diffTitle": "Changes from version {from} to version {to}",
+      "noChanges": "No differences between these versions.",
+      "added": "Added steps",
+      "removed": "Removed steps",
+      "modified": "Modified steps",
+      "changedFields": "Changed fields",
+      "restored": "Restored as version {version}.",
+      "restoredReloadFailed": "Restored as version {version}, but the history list could not be refreshed. Use Reload history to see the change.",
+      "reloadHistory": "Reload history",
+      "loadMore": "Load more versions ({shown} of {total})",
+      "restoreBlocked": "Only a workflow that has not run can be restored.",
+      "stepFieldsChanged": "changed: {fields}",
+      "fields": {
+        "name": "Name",
+        "description": "Description",
+        "automation_mode": "Automation mode",
+        "notification_config": "Notification routing",
+        "steps": "Steps",
+        "step_id": "Step ID",
+        "command": "Command",
+        "explanation": "Explanation",
+        "requires_confirmation": "Requires confirmation",
+        "risk_level": "Risk level",
+        "estimated_duration": "Estimated duration",
+        "dependencies": "Dependencies",
+        "timeout_seconds": "Timeout (seconds)",
+        "step_type": "Step type",
+        "step_config": "Step configuration"
+      },
+      "errors": {
+        "running": "This workflow is running, so it cannot be restored.",
+        "finished": "This workflow has already run, so it cannot be restored.",
+        "forbidden": "Only an administrator can restore a version.",
+        "notFound": "That workflow or version no longer exists.",
+        "unavailable": "Version history is temporarily unavailable.",
+        "generic": "The version request failed. Try again."
+      }
+    },
     "title": "Workflows",
     "create": "Create Workflow",
     "edit": "Edit Workflow",
@@ -5109,6 +5200,8 @@
       "started": "Workflow started",
       "startFailed": "Could not start the workflow",
       "selectFailed": "Could not open the workflow",
+      "restoreListsStale": "The version was restored but the workflow lists could not be reloaded. Refresh the page to see the restored definition.",
+      "restoreRefreshFailed": "The version was restored but the workflow's status could not be refreshed. Select the workflow again to reload it.",
       "startUnconfirmed": "The workflow was started but its status could not be confirmed. Refresh to check.",
       "paused": "Workflow paused",
       "resumed": "Workflow resumed",
@@ -9084,7 +9177,8 @@
       "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
-      "selectCompany": "Select a company to view threads."
+      "selectCompany": "Select a company to view threads.",
+      "sessionTitle": "CEO · {company}"
     },
     "dashboard": {
       "title": "Company Dashboard",
@@ -10814,6 +10908,8 @@
   "chat.modelPicker.label": "Model",
   "chat.modelPicker.auto": "Auto (default model)",
   "chat.modelPicker.title": "Choose the model and provider for this conversation",
+  "chat.modelPicker.unavailable": "unavailable",
+  "chat.modelPicker.error": "Model list unavailable",
   "budgetPolicies": {
     "title": "Budget Policies",
     "subtitle": "Manage spend thresholds and auto-pause rules for agents",

@@ -89,7 +89,7 @@ from typing import List, Set, Tuple
 # regardless of invocation mode (script / importlib from tests).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _scan_helpers import enforce_reach, iter_python_files  # noqa: E402
+from _scan_helpers import enforce_reach, iter_python_files, project_root  # noqa: E402
 from _subprocess_ast import _is_subprocess_call  # noqa: E402
 from check_git_toplevel_env_scrubbed import subprocess_names  # noqa: E402
 
@@ -323,7 +323,7 @@ def scan_repo(repo_root: Path) -> Tuple[int, List[Tuple[Path, int, str]]]:
 
 def main(argv: List[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = project_root()
 
     if args:
         total = 0

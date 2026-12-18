@@ -13,9 +13,13 @@ import { stripBracketTags } from '@/utils/llmProtocolTags'
 import { showAttachmentNotice } from '@/utils/attachmentNotice'
 import { keepUnansweredQuestions } from './stallQuestions'
 import { importLoadedSessions } from './loadedSessions'
+import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
 import { StreamThrottle } from './streamThrottle'
 import { mapMessageType } from './streamFormat'
+import { DeltaAssembler } from './deltaFrames'
+import { readSseLines } from '@/utils/sseReader'
+import { closeOnCompanyRefusal, CompanyRefusalHandled } from './companyRefusal'
 
 const logger = createLogger('ChatController')
 
@@ -56,6 +60,7 @@ interface SendMessageRequest {
 interface StreamState {
   reportedError: boolean
   sessionId?: string
+  frames: DeltaAssembler // #23258: rebuilds each reply from its delta / final / cumulative frames
 }
 
 export class ChatController {
@@ -127,8 +132,8 @@ export class ChatController {
       // #6746: ensure session exists BEFORE addMessage. addMessage no longer
       // creates a session as a side effect (that was a major churn source —
       // see #6745). Order: session-first, then attach message.
-      // #21357: keep the id creation returned; a concurrent send may have selected another chat by now
-      originSessionId = this.chatStore.currentSessionId ?? (await this.createNewSession())
+      // #21357: keep the id creation returned. #23167: a restored id the list lacks (a company chat) gets a new chat
+      originSessionId = this.chatStore.currentSession?.id ?? (await this.createNewSession())
       this._activeStreams.begin(originSessionId) // before the POST: a switch away and back mid-request keeps the indicator
       registered = true
       const userMessageId = this.chatStore.addMessage({
@@ -176,6 +181,12 @@ export class ChatController {
         } catch (error: unknown) {
           lastError = error instanceof Error ? error : Object.assign(new Error(extractErrorMessage(error, 'Unknown error')), { cause: error }) // cause keeps a non-Error rejection's type
           logger.warn(`Message send attempt ${attempt}/${this.retryAttempts} failed:`, lastError.message)
+          // #23167: another company's chat is closed, never retried, and the send FAILS (the composer restores the draft)
+          if (await closeOnCompanyRefusal(error, originSessionId, this.chatStore, () => this.loadChatSessions(true),
+            (m) => this.getAppStore()?.setGlobalError(m))) {
+            this.chatStore.updateMessage(userMessageId, { status: 'error' }, originSessionId)
+            throw new CompanyRefusalHandled()
+          }
 
           if (attempt < this.retryAttempts) {
             // Wait before retrying
@@ -206,9 +217,8 @@ export class ChatController {
       throw lastError || new Error('Failed to send message')
 
     } catch (error: unknown) {
-      // Enhanced error handling with user-friendly messages
-      const userFriendlyMessage = this.getUserFriendlyErrorMessage(error)
-      this.getAppStore()?.setGlobalError(userFriendlyMessage)
+      // user-friendly message, except a company refusal already shown to the person was already shown to the person (closeOnCompanyRefusal)
+      if (!(error instanceof CompanyRefusalHandled)) this.getAppStore()?.setGlobalError(this.getUserFriendlyErrorMessage(error))
       throw error
     } finally {
       // #21357: typing belongs to the chat that sent; another open chat keeps its own indicator
@@ -262,10 +272,8 @@ export class ChatController {
 
       // If it's a 422 validation error, don't retry
       if (errStatus === 422) {
-        // #12401: keep .status on the re-wrapped error so the outer
-        // getUserFriendlyErrorMessage() categorizes it as invalidFormat instead
-        // of falling through to the generic sendFailed (which would double-wrap
-        // this detail message).
+        // #12401: keep .status on the re-wrapped error so the outer getUserFriendlyErrorMessage()
+        // categorizes it as invalidFormat, not the generic sendFailed (which would double-wrap the detail).
         throw Object.assign(
           new Error(i18n.global.t('chat.errors.invalidFormatDetail', { error: errMsg })),
           { status: 422 }
@@ -277,8 +285,7 @@ export class ChatController {
       const errCode = (error as { code?: string }).code
       if (errName === 'NetworkError' || errCode === 'NETWORK_ERROR') {
         // #12401: keep name==='NetworkError' on the re-wrapped error so the outer
-        // getUserFriendlyErrorMessage() surfaces networkFailed instead of the
-        // generic sendFailed.
+        // getUserFriendlyErrorMessage() surfaces networkFailed, not the generic sendFailed.
         throw Object.assign(
           new Error(i18n.global.t('chat.errors.networkFailedRetry')),
           { name: 'NetworkError' }
@@ -323,7 +330,7 @@ export class ChatController {
     sessionId: string | undefined = this.chatStore.currentSessionId ?? undefined, // #21357: bound once, at start
     registered = false // the caller already counts this stream (sendMessage registers before the POST)
   ): Promise<boolean> {
-    const streamState: StreamState = { reportedError: false, sessionId } // per stream: overlapping streams must not share it
+    const streamState: StreamState = { reportedError: false, sessionId, frames: new DeltaAssembler() } // per stream: overlapping streams must not share it
     const reader = response.body?.getReader()
     if (!reader) {
       throw new Error('No response stream available')
@@ -334,34 +341,18 @@ export class ChatController {
     const messageIdMap = new Map<string, string>() // backend_id -> frontend_id
     let fallbackMessageId: string | null = null // For messages without backend ID
 
-    const decoder = new TextDecoder()
-    let buffer = ''
     if (!registered) this._activeStreams.begin(sessionId)
 
     try {
       logger.debug('Starting to read streaming response (Agent Zero pattern)')
 
-      while (true) {
-        const { done, value } = await reader.read()
-
-        if (done) {
-          logger.debug('Stream completed')
-          break
+      await readSseLines(reader, (line) => { // one reader for every SSE stream (#23260)
+        if (line.startsWith('data: ')) {
+          fallbackMessageId = this._processStreamLine(line, messageIdMap, fallbackMessageId, streamState)
         }
-
-        const chunk = decoder.decode(value, { stream: true })
-        buffer += chunk
-
-        const lines = buffer.split('\n')
-        buffer = lines.pop() || ''
-
-        for (const line of lines) {
-          if (!line.trim()) continue
-          if (line.startsWith('data: ')) {
-            fallbackMessageId = this._processStreamLine(line, messageIdMap, fallbackMessageId, streamState)
-          }
-        }
-      }
+      })
+      streamState.frames.reportUnfinished()
+      logger.debug('Stream completed')
 
       this._finalizeStreamMessages(messageIdMap, fallbackMessageId, sessionId)
 
@@ -388,7 +379,7 @@ export class ChatController {
     line: string,
     messageIdMap: Map<string, string>,
     fallbackMessageId: string | null,
-    streamState: StreamState = { reportedError: false }
+    streamState: StreamState = { reportedError: false, frames: new DeltaAssembler() }
   ): string | null {
     const sid = streamState.sessionId // #21357: every write below targets the originating chat
     try {
@@ -432,7 +423,11 @@ export class ChatController {
       }
 
       if (!data.content && data.type !== 'command_approval_request') {
-        return fallbackMessageId
+        const key = data.metadata?.message_id || data.id
+        if (!data.metadata?.content_mode || !(key ? messageIdMap.has(key) : fallbackMessageId)) {
+          streamState.frames.consumeEmpty(key, data)
+          return fallbackMessageId
+        }
       }
 
       // Map backend type to frontend type (must be before addMessage to set type immediately,
@@ -443,6 +438,9 @@ export class ChatController {
       // Agent Zero Pattern: Use backend message_id for stable identity
       const backendMessageId = data.metadata?.message_id || data.id
       let frontendMessageId: string
+      // #23258: delta appends, final/replace/cumulative replace; null = buffered, duplicate or after final, so no bubble
+      const content = data.type === 'command_approval_request' ? '' : streamState.frames.apply(backendMessageId, data)
+      if (content === null) return fallbackMessageId
 
       if (backendMessageId && messageIdMap.has(backendMessageId)) {
         frontendMessageId = messageIdMap.get(backendMessageId)!
@@ -486,14 +484,12 @@ export class ChatController {
         return fallbackMessageId
       }
 
-      // Agent Zero Pattern: Backend sends CUMULATIVE content - just replace
-      // Issue #1312: Throttle store updates to ~12fps instead of per-chunk
-      // This reduces 200+ re-renders to ~20 per streaming response
-      this._throttle.schedule({ sessionId: sid, messageId: frontendMessageId, content: data.content, type: messageType, metadata: data.metadata || {} })
+      // Issue #1312: throttle store updates to ~12fps instead of per chunk (200+ re-renders -> ~20 per response)
+      this._throttle.schedule({ sessionId: sid, messageId: frontendMessageId, content, type: messageType, metadata: data.metadata || {} })
 
       // Issue #1312: Throttle preview extraction to max every 200ms
-      if (data.content && this.chatStore.isTyping && this.isOpenChat(sid)) {
-        this._throttle.schedulePreview(data.content, messageType, sid)
+      if (content && this.chatStore.isTyping && this.isOpenChat(sid)) {
+        this._throttle.schedulePreview(content, messageType, sid)
       }
 
     } catch (e) {
@@ -589,10 +585,8 @@ export class ChatController {
   // the fragility that let agent conversations leak into the general list.
   async createNewSession(title?: string, metadata?: Record<string, unknown>): Promise<string> {
     // MVA-164: Client-mint UUID before any API call (server-round-trip-first pattern)
-    // Generate UUID upfront
     const sessionId = crypto.randomUUID()
-
-    // Call backend immediately with the client-minted UUID
+    const surface = currentSurfaceKey() // #23167: the chat belongs to the surface that asked, whatever page it ends on
     try {
       await chatRepository.createNewChat(title, metadata, sessionId)
       logger.debug('New chat session created on backend:', sessionId)
@@ -604,7 +598,7 @@ export class ChatController {
     }
 
     // Backend succeeded - now create the local session with the same UUID
-    const localSessionId = this.chatStore.createNewSession(title, sessionId)
+    const localSessionId = this.chatStore.createNewSession(title, sessionId, surface)
     if (localSessionId !== sessionId) {
       // This shouldn't happen since we're passing the sessionId to createNewSession
       logger.warn(`Session ID mismatch: generated ${sessionId}, store created ${localSessionId}`)
@@ -625,10 +619,7 @@ export class ChatController {
         return this.loadChatSessions(keepOpen)
       const open = keepOpen ? this.chatStore.currentSessionId : null
 
-      // FIXED: Clear existing sessions before loading to prevent duplicates
-      this.chatStore.clearAllSessions()
-
-      // Update store with loaded sessions
+      this.chatStore.clearAllSessions() // clear first: no duplicates
       if (Array.isArray(sessions)) {
         importLoadedSessions(this.chatStore, sessions)
         logger.debug(`Loaded ${sessions.length} chat sessions`)

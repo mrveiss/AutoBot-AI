@@ -22,9 +22,10 @@ import logging
 import wave
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
-from services.tts_client import STREAM_PROBE_TTL, TTSClient, _wav_duration_seconds
+from services.tts_client import STREAM_PROBE_TTL, TTSClient, TTSWorkerUnavailable, _wav_duration_seconds
 
 
 class _FakeStreamReader:
@@ -72,6 +73,36 @@ def _make_mock_http_client(body: bytes, status: int = 200) -> MagicMock:
     mock_client = MagicMock()
     mock_client.tracked_request = MagicMock(return_value=mock_request_cm)
     return mock_client
+
+
+@pytest.mark.asyncio
+async def test_a_400_with_an_unreadable_body_is_still_a_plain_request_error():
+    """A truncated 400 body must not lose the status: it stays a refused request, never a worker outage."""
+    mock_client = _make_mock_http_client(b"", status=400)
+    mock_client.tracked_request.return_value.__aenter__.return_value.text = AsyncMock(
+        side_effect=aiohttp.ClientPayloadError("truncated")
+    )
+
+    with patch("services.tts_client.get_http_client", return_value=mock_client):
+        with pytest.raises(
+            RuntimeError, match="TTS worker error 400: <error body unreadable: ClientPayloadError>"
+        ) as caught:
+            await TTSClient().synthesize("hello")
+
+    assert not isinstance(caught.value, TTSWorkerUnavailable)
+
+
+@pytest.mark.asyncio
+async def test_a_503_with_an_unreadable_body_is_still_worker_unavailable():
+    """Contrast: a 5xx whose body read fails keeps the worker-outage classification."""
+    mock_client = _make_mock_http_client(b"", status=503)
+    mock_client.tracked_request.return_value.__aenter__.return_value.text = AsyncMock(
+        side_effect=aiohttp.ClientPayloadError("truncated")
+    )
+
+    with patch("services.tts_client.get_http_client", return_value=mock_client):
+        with pytest.raises(TTSWorkerUnavailable, match="TTS worker error 503"):
+            await TTSClient().synthesize("hello")
 
 
 @pytest.mark.asyncio
@@ -269,7 +300,7 @@ async def test_stream_or_synthesize_does_not_mask_worker_failures():
     # TTSStreamUnsupported subclasses RuntimeError, so pytest.raises alone would
     # also pass if a 500 were mistakenly treated as route skew. Pin the exact
     # type: only 404/405 may degrade to the blocking endpoint.
-    assert type(exc.value) is RuntimeError
+    assert type(exc.value) is TTSWorkerUnavailable
     assert not any(u.endswith(BLOCKING_URL_SUFFIX) for u in mock_client.requested_urls)
 
 

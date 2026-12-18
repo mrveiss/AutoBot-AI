@@ -137,39 +137,27 @@ async def _authorisation_still_holds(company_id: str, user_id: str | None) -> bo
 
     from llc.services.membership_service import MembershipService
     from user_management.database import get_async_session_factory
+    from user_management.platform_admin import is_platform_admin
 
     factory = get_async_session_factory()
     async with factory() as session:
         if await MembershipService().is_member(session, company_id, user_id):
             return True
-        if await _is_platform_admin(session, user_id):
+        if await is_platform_admin(session, user_id):
             return True
 
     logger.info("Goal ancestry: user %s is no longer scoped to company %s; chain withheld", user_id, company_id)
     return False
 
 
-async def _is_platform_admin(session, user_id: str) -> bool:
-    """Return the user's *current* platform-admin flag (#13729)."""
-    import uuid as _uuid  # noqa: PLC0415
-
-    from sqlalchemy import select  # noqa: PLC0415
-
-    from user_management.models import User  # noqa: PLC0415
-
-    try:
-        parsed = _uuid.UUID(str(user_id))
-    except (ValueError, TypeError):
-        return False
-    result = await session.execute(select(User.is_platform_admin).where(User.id == parsed))
-    return bool(result.scalar_one_or_none())
-
-
 async def _query_goal_ancestry(work_item_id: str, company_id: str | None) -> list | None:
     """Resolve work item -> goal_id -> ancestry chain, scoped to *company_id*.
 
     Split out to keep the LLC imports lazy (the stack is optional at import
-    time) and both functions inside the 30-line limit.
+    time) and both functions inside the 30-line limit. ``user_management``
+    (``database`` and ``platform_admin``, which imports it) stays lazy for the
+    same reason: ``database`` pulls in ``config_manager`` and the DB pool settings,
+    and no other import in this module loads them at import time.
     """
     if not _is_uuid(work_item_id):
         # A malformed id is a client-shaped problem, not a system failure —

@@ -16,6 +16,7 @@ from typing import List
 import yaml
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 
 logger = get_logger(__name__)
 
@@ -118,8 +119,7 @@ def load_synthesis_schema(
         path = Path(__file__).parent.parent.parent / "resources" / "knowledge" / "synthesis_schema.yaml"
 
     if repo_root is None:
-        # __file__ → services/knowledge/ → services/ → autobot-backend/ → repo root
-        repo_root = Path(__file__).parent.parent.parent.parent
+        repo_root = project_root()
 
     if not path.exists():
         logger.debug("Synthesis schema not found at %s — returning empty schema", path)

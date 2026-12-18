@@ -145,6 +145,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _scan_helpers import (  # noqa: E402
     enforce_reach,
     iter_shell_files,
+    project_root,
     scan_python_files,
 )
 from _subprocess_ast import (  # noqa: E402
@@ -468,7 +469,7 @@ def scan_shell(path: Path, repo_root: Path) -> List[Tuple[int, str]]:
 
 def main(argv: List[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = project_root()
     py_files, full_repo = scan_python_files(args, repo_root)
     sh_files: List[Path] = list(iter_shell_files(args, repo_root))
     # Vacuity floor: a full-repo run that swept neither language found nothing

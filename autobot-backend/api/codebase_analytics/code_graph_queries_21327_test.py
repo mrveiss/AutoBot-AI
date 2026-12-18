@@ -20,7 +20,15 @@ from fastapi import HTTPException, Response
 from api.codebase_analytics import code_graph_queries as cgq
 from api.codebase_analytics.endpoints import impact
 from autobot_shared.code_graph.commit_freshness import freshness_of
-from testkit.fake_graph_collection import DEFAULT_COMMIT, FakeGraphCollection, sample_records
+from testkit.fake_graph_collection import (
+    DEFAULT_COMMIT,
+    OTHER_SOURCE,
+    SOURCE,
+    FakeGraphCollection,
+    legacy_records,
+    nid,
+    sample_records,
+)
 from testkit.pattern_store_fakes import install_pattern_fakes
 
 
@@ -40,40 +48,40 @@ def _body(response) -> dict:
 
 @pytest.mark.asyncio
 async def test_a_unique_bare_name_resolves_to_its_node_id(graph):
-    answer = await cgq.resolve_symbol("target")
-    assert (answer["status"], answer["node_id"], answer["matched_by"]) == ("resolved", "pkg.a.target", "name")
+    answer = await cgq.resolve_symbol("target", SOURCE)
+    assert (answer["status"], answer["node_id"], answer["matched_by"]) == ("resolved", nid("pkg.a.target"), "name")
 
 
 @pytest.mark.asyncio
 async def test_an_ambiguous_name_returns_every_candidate_and_picks_none(graph):
-    answer = await cgq.resolve_symbol("helper")
+    answer = await cgq.resolve_symbol("helper", SOURCE)
     assert answer["status"] == "ambiguous"
     assert answer["node_id"] is None
-    assert [c["node_id"] for c in answer["candidates"]] == ["pkg.a.helper", "pkg.b.helper"]
+    assert [c["node_id"] for c in answer["candidates"]] == [nid("pkg.a.helper"), nid("pkg.b.helper")]
     assert answer["candidate_count"] == 2 and answer["truncated"] is False
 
 
 @pytest.mark.asyncio
 async def test_a_qualified_name_disambiguates_by_suffix(graph):
-    assert (await cgq.resolve_symbol("a.helper"))["node_id"] == "pkg.a.helper"
-    method = await cgq.resolve_symbol("Widget.render")
-    assert (method["node_id"], method["matched_by"]) == ("pkg.c.Widget.render", "qualified_name")
+    assert (await cgq.resolve_symbol("a.helper", SOURCE))["node_id"] == nid("pkg.a.helper")
+    method = await cgq.resolve_symbol("Widget.render", SOURCE)
+    assert (method["node_id"], method["matched_by"]) == (nid("pkg.c.Widget.render"), "qualified_name")
 
 
 @pytest.mark.asyncio
 async def test_a_qualified_name_never_matches_inside_a_longer_name(graph):
-    assert (await cgq.resolve_symbol("ar.helper"))["status"] == "not_found"
+    assert (await cgq.resolve_symbol("ar.helper", SOURCE))["status"] == "not_found"
 
 
 @pytest.mark.asyncio
 async def test_an_exact_node_id_wins(graph):
-    answer = await cgq.resolve_symbol("pkg.b.helper")
-    assert (answer["status"], answer["node_id"], answer["matched_by"]) == ("resolved", "pkg.b.helper", "node_id")
+    answer = await cgq.resolve_symbol(nid("pkg.b.helper"), SOURCE)
+    assert (answer["status"], answer["node_id"], answer["matched_by"]) == ("resolved", nid("pkg.b.helper"), "node_id")
 
 
 @pytest.mark.asyncio
 async def test_an_unknown_symbol_is_not_found_not_an_empty_success(graph):
-    answer = await cgq.resolve_symbol("no_such_symbol")
+    answer = await cgq.resolve_symbol("no_such_symbol", SOURCE)
     assert (answer["status"], answer["node_id"], answer["candidates"], answer["matched_by"]) == (
         "not_found",
         None,
@@ -85,9 +93,12 @@ async def test_an_unknown_symbol_is_not_found_not_an_empty_success(graph):
 
 @pytest.mark.asyncio
 async def test_candidates_are_cut_and_flagged_past_the_limit():
-    many = [(f"m{i}.dup", {"record_type": "node", "node_name": "dup", "node_kind": "function"}) for i in range(60)]
+    many = [
+        (f"m{i}.dup", {"record_type": "node", "source_id": SOURCE, "node_name": "dup", "node_kind": "function"})
+        for i in range(60)
+    ]
     with patch.object(cgq, "get_existing_code_graph_collection", return_value=FakeGraphCollection(many)):
-        answer = await cgq.resolve_symbol("dup")
+        answer = await cgq.resolve_symbol("dup", SOURCE)
     assert len(answer["candidates"]) == cgq.RESOLVE_MAX_CANDIDATES
     assert answer["candidate_count"] == 60 and answer["truncated"] is True
 
@@ -95,9 +106,9 @@ async def test_candidates_are_cut_and_flagged_past_the_limit():
 @pytest.mark.asyncio
 async def test_an_empty_or_missing_graph_is_unindexed_not_not_found():
     with patch.object(cgq, "get_existing_code_graph_collection", return_value=FakeGraphCollection([])):
-        assert (await cgq.resolve_symbol("target"))["indexed"] is False
+        assert (await cgq.resolve_symbol("target", SOURCE))["indexed"] is False
     with patch.object(cgq, "get_existing_code_graph_collection", return_value=None):
-        assert (await cgq.query_impact("pkg.a.target"))["indexed"] is False
+        assert (await cgq.query_impact(nid("pkg.a.target"), SOURCE))["indexed"] is False
 
 
 def test_the_read_accessor_never_creates_the_collection():
@@ -120,29 +131,29 @@ def test_the_read_accessor_never_creates_the_collection():
 
 @pytest.mark.asyncio
 async def test_impact_by_symbol_walks_the_transitive_callers_and_names_the_commit(graph):
-    answer = await cgq.query_impact_by_symbol("target")
-    assert answer["reached"] == ["pkg.b.caller", "pkg.d.top"]
-    assert answer["root_id"] == "pkg.a.target" and answer["depth_capped"] is False
+    answer = await cgq.query_impact_by_symbol("target", SOURCE)
+    assert answer["reached"] == [nid("pkg.b.caller"), nid("pkg.d.top")]
+    assert answer["root_id"] == nid("pkg.a.target") and answer["depth_capped"] is False
     assert answer["indexed_at_commit"] == DEFAULT_COMMIT
-    assert answer["source_scope"] == "cross-source" and answer["index_root"] == "project"
+    assert answer["source_scope"] == "source" and answer["source_id"] == SOURCE and answer["index_root"] == "project"
 
 
 @pytest.mark.asyncio
 async def test_impact_by_an_ambiguous_symbol_returns_the_candidates_and_no_walk(graph):
-    answer = await cgq.query_impact_by_symbol("helper")
+    answer = await cgq.query_impact_by_symbol("helper", SOURCE)
     assert answer["status"] == "ambiguous" and answer["impact"] is None
     assert "reached" not in answer and len(answer["candidates"]) == 2
 
 
 @pytest.mark.asyncio
 async def test_impact_by_an_unknown_symbol_is_not_found(graph):
-    answer = await cgq.query_impact_by_symbol("no_such_symbol")
+    answer = await cgq.query_impact_by_symbol("no_such_symbol", SOURCE)
     assert answer["status"] == "not_found" and "reached" not in answer
 
 
 @pytest.mark.asyncio
 async def test_a_different_expected_commit_flags_the_answer_stale(graph):
-    answer = await cgq.query_impact("pkg.a.target", expected_commit="0" * 40)
+    answer = await cgq.query_impact(nid("pkg.a.target"), SOURCE, expected_commit="0" * 40)
     assert (answer["stale"], answer["freshness"]) == (True, "stale")
     assert answer["expected_commit"] == "0" * 40 and answer["reached"]
 
@@ -150,13 +161,13 @@ async def test_a_different_expected_commit_flags_the_answer_stale(graph):
 @pytest.mark.asyncio
 async def test_the_matching_commit_full_or_abbreviated_is_current(graph):
     for expected in (DEFAULT_COMMIT, DEFAULT_COMMIT[:9].upper()):
-        answer = await cgq.query_impact("pkg.a.target", expected_commit=expected)
+        answer = await cgq.query_impact(nid("pkg.a.target"), SOURCE, expected_commit=expected)
         assert (answer["stale"], answer["freshness"]) == (False, "current")
 
 
 @pytest.mark.asyncio
 async def test_no_expectation_is_unchecked_never_current(graph):
-    answer = await cgq.resolve_symbol("target")
+    answer = await cgq.resolve_symbol("target", SOURCE)
     assert (answer["stale"], answer["freshness"]) == (None, "unchecked")
 
 
@@ -164,7 +175,7 @@ async def test_no_expectation_is_unchecked_never_current(graph):
 async def test_a_graph_without_a_provenance_record_is_unknown_never_current():
     collection = FakeGraphCollection(sample_records(commit=None))
     with patch.object(cgq, "get_existing_code_graph_collection", return_value=collection):
-        answer = await cgq.query_impact("pkg.a.target", expected_commit=DEFAULT_COMMIT)
+        answer = await cgq.query_impact(nid("pkg.a.target"), SOURCE, expected_commit=DEFAULT_COMMIT)
     assert (answer["indexed_at_commit"], answer["stale"], answer["freshness"]) == (None, None, "unknown")
 
 
@@ -175,8 +186,8 @@ def test_a_malformed_expected_commit_is_refused():
 
 @pytest.mark.asyncio
 async def test_the_read_paths_never_write(graph):
-    await cgq.resolve_symbol("helper")
-    await cgq.query_impact_by_symbol("target")
+    await cgq.resolve_symbol("helper", SOURCE)
+    await cgq.query_impact_by_symbol("target", SOURCE)
     assert graph.reads > 0  # a write attempt raises inside the fake; reaching here means none was made
 
 
@@ -206,27 +217,35 @@ def test_similar_code_answer_records_no_commit_so_an_expectation_is_unknown():
 def test_the_impact_route_returns_exactly_what_the_service_returns(graph):
     route = _body(
         asyncio.run(
-            impact.analyze_impact(node_id="pkg.a.target", symbol=None, max_depth=None, expected_commit="0" * 40)
+            impact.analyze_impact(
+                source_id=SOURCE, node_id=nid("pkg.a.target"), symbol=None, max_depth=None, expected_commit="0" * 40
+            )
         )
     )
-    service = asyncio.run(cgq.query_impact("pkg.a.target", None, "0" * 40))
+    service = asyncio.run(cgq.query_impact(nid("pkg.a.target"), SOURCE, None, "0" * 40))
     assert route == service
 
 
 def test_the_impact_route_resolves_a_symbol_exactly_as_the_service_does(graph):
     route = _body(
-        asyncio.run(impact.analyze_impact(node_id=None, symbol="target", max_depth=None, expected_commit=None))
+        asyncio.run(
+            impact.analyze_impact(source_id=SOURCE, node_id=None, symbol="target", max_depth=None, expected_commit=None)
+        )
     )
-    assert route == asyncio.run(cgq.query_affected(symbol="target"))
-    assert route["reached"] == ["pkg.b.caller", "pkg.d.top"]
-    ambiguous = _body(asyncio.run(impact.analyze_impact(node_id=None, symbol="helper", max_depth=None)))
+    assert route == asyncio.run(cgq.query_affected(SOURCE, symbol="target"))
+    assert route["reached"] == [nid("pkg.b.caller"), nid("pkg.d.top")]
+    ambiguous = _body(
+        asyncio.run(impact.analyze_impact(source_id=SOURCE, node_id=None, symbol="helper", max_depth=None))
+    )
     assert ambiguous["status"] == "ambiguous" and "reached" not in ambiguous
 
 
 @pytest.mark.parametrize("target", [{}, {"node_id": "pkg.a.target", "symbol": "target"}])
 def test_the_impact_route_needs_exactly_one_of_node_id_or_symbol(graph, target):
     with pytest.raises(HTTPException) as caught:
-        asyncio.run(impact.analyze_impact(**{"node_id": None, "symbol": None, "max_depth": None, **target}))
+        asyncio.run(
+            impact.analyze_impact(**{"source_id": SOURCE, "node_id": None, "symbol": None, "max_depth": None, **target})
+        )
     assert caught.value.status_code == 422
 
 
@@ -234,7 +253,7 @@ def test_the_impact_route_needs_exactly_one_of_node_id_or_symbol(graph, target):
 async def test_the_service_entry_point_refuses_neither_and_both():
     for target in ({}, {"node_id": "a", "symbol": "b"}):
         with pytest.raises(ValueError):
-            await cgq.query_affected(**target)
+            await cgq.query_affected(SOURCE, **target)
 
 
 def test_the_impact_module_holds_no_second_implementation_of_the_walk():
@@ -276,3 +295,63 @@ def test_a_service_failure_surfaces_as_a_500_on_the_similar_route():
                 )
             )
     assert caught.value.status_code == 500
+
+
+# --- one source never reads another's graph (#21010) -----------------------------------------------
+
+
+@pytest.fixture
+def two_sources():
+    """The same paths indexed in two registered sources, plus rows written before the graph was scoped."""
+    records = sample_records(source_id=SOURCE) + sample_records(source_id=OTHER_SOURCE) + legacy_records()
+    collection = FakeGraphCollection(records)
+    with patch.object(cgq, "get_existing_code_graph_collection", return_value=collection):
+        yield collection
+
+
+@pytest.mark.asyncio
+async def test_impact_for_one_source_returns_only_that_sources_nodes_and_edges(two_sources):
+    for mine, theirs in ((SOURCE, OTHER_SOURCE), (OTHER_SOURCE, SOURCE)):
+        answer = await cgq.query_impact(nid("pkg.a.target", mine), mine)
+        assert answer["reached"] == [nid("pkg.b.caller", mine), nid("pkg.d.top", mine)]
+        everything = json.dumps([answer["reached"], answer["edges"], answer["seed_ids"], answer["skipped_edges"]])
+        assert f"{theirs}:" not in everything and answer["source_id"] == mine
+
+
+@pytest.mark.asyncio
+async def test_another_sources_node_id_walks_nothing_in_this_source(two_sources):
+    answer = await cgq.query_impact(nid("pkg.a.target", OTHER_SOURCE), SOURCE)
+    assert answer["reached"] == [] and answer["edges"] == []
+
+
+@pytest.mark.asyncio
+async def test_symbol_resolution_never_offers_another_sources_candidates(two_sources):
+    answer = await cgq.resolve_symbol("helper", SOURCE)
+    assert [c["node_id"] for c in answer["candidates"]] == [nid("pkg.a.helper"), nid("pkg.b.helper")]
+    assert (await cgq.resolve_symbol("target", OTHER_SOURCE))["node_id"] == nid("pkg.a.target", OTHER_SOURCE)
+
+
+@pytest.mark.asyncio
+async def test_legacy_unscoped_rows_are_never_returned(two_sources):
+    answer = await cgq.query_impact("pkg.a.target", SOURCE)  # the legacy node's own, unprefixed id
+    assert answer["reached"] == [] and answer["edges"] == []
+    assert "pkg.b.caller" not in json.dumps(answer["reached"])
+    assert (await cgq.resolve_symbol("target", SOURCE))["node_id"] == nid("pkg.a.target")  # not the legacy node
+
+
+@pytest.mark.asyncio
+async def test_a_source_with_only_legacy_rows_reads_as_not_indexed():
+    collection = FakeGraphCollection(legacy_records())
+    with patch.object(cgq, "get_existing_code_graph_collection", return_value=collection):
+        answer = await cgq.query_impact("pkg.a.target", SOURCE)
+        assert await cgq.graphed_source_ids() == set()
+    assert answer["indexed"] is False and answer["source_id"] == SOURCE
+
+
+@pytest.mark.asyncio
+async def test_each_source_has_its_own_provenance(two_sources):
+    collection = two_sources
+    collection._records = [r for r in collection._records if r[0] != f"code_graph::provenance::{OTHER_SOURCE}"]
+    assert (await cgq.query_impact(nid("pkg.a.target"), SOURCE))["indexed_at_commit"] == DEFAULT_COMMIT
+    assert (await cgq.query_impact(nid("pkg.a.target", OTHER_SOURCE), OTHER_SOURCE))["indexed_at_commit"] is None
+    assert await cgq.graphed_source_ids() == {SOURCE}

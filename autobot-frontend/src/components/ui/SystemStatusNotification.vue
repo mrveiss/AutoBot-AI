@@ -13,7 +13,7 @@
     >
       <div
         v-show="showNotification && notificationLevel === 'toast'"
-        class="fixed bottom-4 right-4 max-w-md w-full bg-autobot-bg-card shadow-lg rounded-lg pointer-events-auto ring-1 ring-black/5 overflow-hidden z-9999"
+        class="fixed bottom-4 right-4 max-w-md w-full bg-autobot-bg-elevated shadow-lg rounded-lg pointer-events-auto ring-1 ring-black/5 overflow-hidden z-9999"
       >
         <div class="p-4">
           <div class="flex items-start">
@@ -33,7 +33,7 @@
             <div class="ml-4 shrink-0 flex">
               <button
                 @click="dismissNotification"
-                class="bg-autobot-bg-card rounded-md inline-flex text-autobot-text-muted hover:text-autobot-text-secondary focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-autobot-primary"
+                class="bg-autobot-bg-elevated rounded-md inline-flex text-autobot-text-muted hover:text-autobot-text-secondary focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-autobot-primary"
                 :title="t('ui.systemStatus.dismissNotification')"
               >
                 <span class="sr-only">{{ t('ui.systemStatus.close') }}</span>
@@ -59,7 +59,7 @@
         class="fixed inset-0 z-9999 bg-black/25 backdrop-blur-xs flex items-center justify-center p-4"
         @click.self="dismissNotification"
       >
-        <div class="bg-autobot-bg-card rounded-lg shadow-xl max-w-md w-full mx-auto border border-autobot-border overflow-hidden">
+        <div class="bg-autobot-bg-elevated rounded-lg shadow-xl max-w-md w-full mx-auto border border-autobot-border overflow-hidden">
           <!-- Header -->
           <div :class="[
             'px-4 py-3 border-b border-autobot-border',

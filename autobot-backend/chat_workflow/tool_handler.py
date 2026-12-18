@@ -85,6 +85,7 @@ from chat_workflow.tool_dispatch_guards import (
 )
 from chat_workflow.tool_permission_gate import caller_identity, permission_denial
 from llc.agent_tools import LLC_TOOL_NAMES, LLC_TOOL_SCHEMAS, LLCToolError, dispatch_llc_tool
+from services.remote_approval import APPROVAL_LIFETIME_SECONDS, APPROVAL_MISMATCH_GRACE_SECONDS
 from services.remote_approval_sender import mirror_approval_request
 from tools.code_interpreter import CODE_INTERPRETER_SCHEMA
 from tools.tool_records import permission_value_for, tool_names_in_category
@@ -1349,8 +1350,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             force_approval=force_approval,
             person_approved=person_approved,
         )
-
-        return result
+        return {**result, COMMAND_APPROVED_KEY: person_approved}  # the record of the run says who approved it (#22018)
 
     async def _persist_approval_request(
         self, approval_msg: WorkflowMessage, session_id: str, terminal_session_id: str
@@ -1388,13 +1388,12 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         command: str,
         last_command: dict[str, Any],
         elapsed_time: float,
-        max_wait_time: float,
     ) -> tuple | None:
         """Check for command mismatch in history. Issue #620."""
         if last_command.get("command") == command:
             return None  # Command matched, continue processing
 
-        if elapsed_time > max_wait_time - 3590:
+        if elapsed_time > APPROVAL_MISMATCH_GRACE_SECONDS:
             logger.warning(
                 "Timeout: pending_approval is None but command not found. "
                 "Expected: '%s', Last: '%s'. Breaking after %.1fs.",
@@ -1430,7 +1429,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             return self._check_empty_command_history(elapsed_time)
 
         last_command = command_history[-1]
-        mismatch_result = self._check_command_mismatch(command, last_command, elapsed_time, max_wait_time)
+        mismatch_result = self._check_command_mismatch(command, last_command, elapsed_time)
         if mismatch_result is not None:
             return mismatch_result
 
@@ -1494,7 +1493,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         self,
         terminal_session_id: str,
         command: str,
-        max_wait_time: int = 3600,
+        max_wait_time: int = APPROVAL_LIFETIME_SECONDS,
         poll_interval: float = 0.5,
         command_id: str | None = None,
     ):
@@ -1792,7 +1791,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             WorkflowMessage for interpretation
             Tuple of (exec_result, additional_text) as final item
         """
-        exec_result = _create_execution_result(command, host, result, approved=False)
+        exec_result = _create_execution_result(command, host, result, approved=bool(result.get(COMMAND_APPROVED_KEY)))
 
         interpretation = ""
         async for msg in self._interpret_command_results(

@@ -1,7 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 """Registry for AUTOBOT_* env vars: type-safe access; ``check_env_var_registry`` requires each one. Closes GH#7081.
-
 New vars go in an ``env_registry_<component>.py`` sibling imported above (#14236, #18391); this file is at its limit."""
 
 from __future__ import annotations
@@ -47,6 +46,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_slm_client,
     env_registry_slm_health,
     env_registry_slm_rollback,
+    env_registry_sqlite,
     env_registry_terminal,
     env_registry_testing,
     env_registry_tls,
@@ -54,6 +54,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_vnc,
     env_registry_voice,
     env_registry_worker_loop,
+    env_registry_workspaces,
 )
 from autobot_shared.env_registry_core import REGISTRY, EnvVarSpec, register_env_var
 
@@ -238,17 +239,7 @@ register_env_var(
     )
 )
 
-# --- auth -------------------------------------------------------------------
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_INTERNAL_API_KEY",
-        type=str,
-        default="",
-        description="Shared secret used to authenticate internal service-to-service calls.",
-        component="auth",
-    )
-)
+# --- auth: env_registry_security.py ---
 
 # --- kb (knowledge base) ----------------------------------------------------
 
@@ -752,8 +743,8 @@ register_env_var(
         type=int,
         default=86400,
         description=(
-            "How long a remotely delivered approval stays correlatable with its reply. "
-            "After this the reply can no longer be tied to a request and resolves nothing."
+            "How long a remotely delivered approval stays correlatable with its reply, capped by "
+            "AUTOBOT_APPROVAL_POLL_MAX_WAIT_SECONDS; after that the reply resolves nothing."
         ),
         component="approvals",
     )

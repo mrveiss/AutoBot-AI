@@ -102,3 +102,19 @@ class EmptyCollectionCleanupResponse(BaseModel):
     status: str
     action: str
     collection: str
+
+
+class UnscopedCodeGraphResponse(BaseModel):
+    """Legacy code-graph rows with no code source. ``available`` False: the graph could not be read (#21010)."""
+
+    available: bool
+    unscoped: int
+
+
+class UnscopedCodeGraphCleanupResponse(BaseModel):
+    """The PENDING approval created; nothing has been deleted (#21010)."""
+
+    approval_id: str
+    status: str
+    action: str
+    unscoped: int

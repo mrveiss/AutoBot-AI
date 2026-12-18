@@ -588,7 +588,8 @@
       "sendFailed": "Impossible d'envoyer le message : {error}",
       "sendFailedAfterRetries": "Impossible d'envoyer le message après {attempts} tentatives : {error}. Veuillez vérifier votre connexion et réessayer.",
       "invalidFormatDetail": "Format de message invalide : {error}. Veuillez vérifier votre saisie et réessayer.",
-      "networkFailedRetry": "Échec de la connexion réseau. Veuillez vérifier votre connexion Internet et réessayer."
+      "networkFailedRetry": "Échec de la connexion réseau. Veuillez vérifier votre connexion Internet et réessayer.",
+      "otherCompany": "Ce chat appartient à une autre entreprise et a été fermé. Passez à cette entreprise pour l'ouvrir."
     },
     "tabs": {
       "chat": "Discussion",
@@ -4123,7 +4124,8 @@
       "tooLarge": "Les informations de l'entreprise sont trop volumineuses pour être envoyées. Raccourcissez la mission et réessayez."
     },
     "ceoChat": {
-      "selectCompany": "Sélectionnez une entreprise pour afficher les fils."
+      "selectCompany": "Sélectionnez une entreprise pour afficher les fils.",
+      "sessionTitle": "Chat du PDG · {company}"
     },
     "dashboard": {
       "title": "Tableau de bord de l'entreprise",
@@ -5162,6 +5164,8 @@
   "chat.modelPicker.label": "Modèle",
   "chat.modelPicker.auto": "Auto (modèle par défaut)",
   "chat.modelPicker.title": "Choisir le modèle et le fournisseur pour cette conversation",
+  "chat.modelPicker.unavailable": "indisponible",
+  "chat.modelPicker.error": "Liste des modèles indisponible",
   "budgetPolicies": {
     "title": "Politiques de budget",
     "subtitle": "Gérez les seuils de dépenses et les règles de pause automatique des agents",

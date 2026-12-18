@@ -16,9 +16,12 @@ import pytest
 from autobot_shared.code_graph import ResolvedCall
 from services.knowledge import code_call_sites
 from services.knowledge.code_call_sites import add_call_site, call_site_metadata, decode_edge_metadata
-from services.knowledge.code_indexer import _build_edge_metadata, extract_javascript, extract_python
+from services.knowledge.code_graph_records import _build_edge_metadata
+from services.knowledge.code_indexer import extract_javascript, extract_python
 
 pytest.importorskip("tree_sitter_python")
+
+SOURCE = "src-a"
 
 _THREE_CALLS = b"""def helper():
     return 1
@@ -37,7 +40,7 @@ def _edges_to(extracted: dict, target: str) -> list[dict]:
 
 
 def test_three_calls_store_all_three_lines() -> None:
-    edges = _edges_to(extract_python("pkg/mod.py", _THREE_CALLS), "helper")
+    edges = _edges_to(extract_python("pkg/mod.py", _THREE_CALLS, SOURCE), "helper")
 
     assert len(edges) == 1, "still ONE edge per (scope, target)"
     assert edges[0]["lines"] == [6, 8, 9]
@@ -47,7 +50,7 @@ def test_three_calls_store_all_three_lines() -> None:
 def test_javascript_calls_share_the_same_edge_shape() -> None:
     pytest.importorskip("tree_sitter_javascript")
     source = b"function f() {\n  g();\n  g();\n}\n"
-    edges = _edges_to(extract_javascript("src/a.js", source), "g")
+    edges = _edges_to(extract_javascript("src/a.js", source, SOURCE), "g")
 
     assert [e["lines"] for e in edges] == [[2, 3]]
 
@@ -78,10 +81,10 @@ def test_a_record_written_before_call_lines_decodes_to_its_single_site() -> None
 
 def test_extracted_edge_persists_every_line_and_reads_back_whole() -> None:
     """Extraction -> persisted metadata -> the decoder every reader uses."""
-    edge = _edges_to(extract_python("pkg/mod.py", _THREE_CALLS), "helper")[0]
-    resolved = ResolvedCall(target_id="pkg.mod.helper", origin="extracted", candidate_count=1)
+    edge = _edges_to(extract_python("pkg/mod.py", _THREE_CALLS, SOURCE), "helper")[0]
+    resolved = ResolvedCall(target_id=f"{SOURCE}:pkg.mod.helper", origin="extracted", candidate_count=1)
 
-    stored = _build_edge_metadata("pkg.mod.caller", edge, resolved, "pkg/mod.py")
+    stored = _build_edge_metadata(f"{SOURCE}:pkg.mod.caller", edge, resolved, "pkg/mod.py", SOURCE)
 
     assert decode_edge_metadata(stored)["call_lines"] == [6, 8, 9]
 
@@ -89,7 +92,7 @@ def test_extracted_edge_persists_every_line_and_reads_back_whole() -> None:
 def test_two_calls_on_one_line_are_one_site_and_use_no_cap_slot(monkeypatch) -> None:
     """Pre-fix of the dedupe, the line was stored twice and counted twice against the cap."""
     source = b"def helper(x):\n    return x\n\n\ndef caller():\n    return helper(1) + helper(2)\n"
-    edges = _edges_to(extract_python("pkg/mod.py", source), "helper")
+    edges = _edges_to(extract_python("pkg/mod.py", source, SOURCE), "helper")
     assert [e["lines"] for e in edges] == [[6]]
 
     monkeypatch.setattr(code_call_sites, "MAX_CALL_SITES_PER_EDGE", 2)

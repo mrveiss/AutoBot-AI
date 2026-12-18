@@ -58,6 +58,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
+from autobot_shared.api_routing.mount_graph import module_name
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
@@ -133,15 +134,13 @@ class Entry:
         return self.module.rpartition(".")[0]
 
 
-def module_name(package: str, path: Path, package_dir: Path) -> str:
-    """Dotted name for *path*, which lives under *package_dir*."""
-    rel = path.relative_to(package_dir)
-    parts = [package] + list(rel.parts)
-    if parts[-1] == "__init__.py":
-        parts.pop()
-    else:
-        parts[-1] = parts[-1][: -len(".py")]
-    return ".".join(parts)
+def package_module_name(package: str, path: Path, package_dir: Path) -> str:
+    """Dotted name for *path*, which lives under *package_dir*, prefixed by *package*.
+
+    The path-to-name part is `mount_graph.module_name` (``__init__`` stripped); this adds the package prefix.
+    """
+    inner = module_name(path, package_dir)
+    return f"{package}.{inner}" if inner else package
 
 
 def entries(root: Path) -> list[Entry]:
@@ -159,7 +158,9 @@ def entries(root: Path) -> list[Entry]:
         for path in sorted(package_dir.rglob("*.py")):
             if "__pycache__" in path.parts or is_test_filename(path.name, include_js=False, include_conftest=False):
                 continue
-            found.append(Entry(tree, module_name(package, path, package_dir), path.relative_to(root).as_posix()))
+            found.append(
+                Entry(tree, package_module_name(package, path, package_dir), path.relative_to(root).as_posix())
+            )
     return found
 
 
@@ -190,7 +191,7 @@ def _absolute(entry: Entry, module: str | None, level: int) -> str | None:
     return f"{base}.{module}" if module else base
 
 
-def imported_names(entry: Entry, source: str) -> set[str]:
+def ast_imported_names(entry: Entry, source: str) -> set[str]:
     """Every dotted name *source* imports, relative imports resolved.
 
     The whole module is read, function bodies included: a function called at top
@@ -223,7 +224,7 @@ def direct_importers(root: Path, population: Sequence[Entry], targets: Iterable[
     index = {(entry.tree, entry.module): entry for entry in population}
     found: set[Entry] = set()
     for entry in population:
-        for name in imported_names(entry, (root / entry.path).read_text(encoding="utf-8")):
+        for name in ast_imported_names(entry, (root / entry.path).read_text(encoding="utf-8")):
             target = index.get((entry.tree, name)) or index.get((".", name))
             if target in wanted and target != entry:
                 found.add(entry)

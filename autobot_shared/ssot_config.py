@@ -1233,17 +1233,16 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
 
     # Installation root — all derived paths use this as their base.
     #
-    # Default is lazily resolved via the canonical ``project_root()`` (#13149,
-    # #14050) rather than frozen at import time to a hardcoded literal: a real
-    # Ansible deployment always sets AUTOBOT_BASE_DIR explicitly (see
-    # ansible/roles/backend/templates/backend.env.j2), so this default only
-    # governs the *unset* case — a developer running from a checkout, who must
-    # resolve into the checkout rather than into the live install.
+    # Default is lazily resolved via the canonical ``project_root()`` (#13149, #14050) rather than frozen at import
+    # time to a hardcoded literal: a real Ansible deployment always sets AUTOBOT_BASE_DIR explicitly (see
+    # ansible/roles/backend/templates/backend.env.j2), so this default only governs the *unset* case — a developer
+    # running from a checkout, who must resolve into the checkout rather than into the live install.
     base_dir: str = Field(default_factory=lambda: str(install_base_dir()), alias="AUTOBOT_BASE_DIR")
 
     # Well-known sub-directories (relative to base_dir unless absolute); override via AUTOBOT_PLUGINS_DIR etc.
     plugins_dir: str = Field(default="plugins", alias="AUTOBOT_PLUGINS_DIR")
     data_dir: str = Field(default="data", alias="AUTOBOT_DATA_DIR")
+    workspaces_dir: str = Field(default="", alias="AUTOBOT_WORKSPACES_DIR")  # #23105: session workspaces root
     logs_dir: str = Field(default=LOGS_DIR_DEFAULT, alias="AUTOBOT_LOGS_DIR")  # #20894: unset -> resolver
     models_dir: str = Field(default="models", alias="AUTOBOT_MODELS_DIR")
     docs_dir: str = Field(default="docs", alias="AUTOBOT_DOCS_DIR")

@@ -20,7 +20,6 @@ import asyncio
 import glob
 import json
 import os
-import sys
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -29,14 +28,10 @@ from typing import Any, Dict, List, Tuple
 
 import aiofiles
 
-from autobot_shared.ssot_config import config
-
-# Add parent directory to path
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from autobot_shared.content_digest import content_digest
 from autobot_shared.kb_doc_set import DOC_PATTERNS, EXCLUDE_PATTERNS, should_exclude_file
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.ssot_config import config
 from constants.threshold_constants import TimingConstants
 from knowledge.ingestion_visibility import stamp_if_document
 from knowledge_base import get_knowledge_base

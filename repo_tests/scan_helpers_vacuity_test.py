@@ -94,6 +94,35 @@ def _git(repo: Path, *args: str) -> None:
     git(repo, *args)
 
 
+def _checker_env(repo: Path, **extra: str) -> dict[str, str]:
+    """The env a copied checker runs under: real-repo PYTHONPATH, and *repo* named as the project root.
+
+    PYTHONPATH pinned to the REAL repo root (#17096 review): the copied checker's own
+    `from tools.lint...`/`from _scan_helpers import ...` must resolve regardless of the calling
+    shell's own PYTHONPATH -- empty in a bare `source .venv/bin/activate` shell, which made the
+    subprocess fail with `ModuleNotFoundError: No module named 'tools.lint'` locally while a
+    shell that happened to export it hid the same gap.
+
+    AUTOBOT_PROJECT_ROOT names *repo* (#18101): the checkers take their root from
+    `project_root()`, not from their own file's depth. The copy below carries `paths.py` without
+    the package `__init__.py`, so the REAL `autobot_shared` package on PYTHONPATH wins the import
+    and its walk answers the real checkout -- every sweep here then ran over the real repository
+    instead of this one. Naming the root through the resolver's own override keeps the sweep on
+    the throwaway repo without counting directories.
+
+    The throwaway repo is checkout-shaped (``.git`` + ``autobot_shared``) and is not the checkout
+    the imported package sits in, which the resolver refuses unless the caller says it is
+    deliberate: AUTOBOT_PROJECT_ROOT_FIXTURE=1 is that statement.
+    """
+    return {
+        **isolated_git_env(),
+        "PYTHONPATH": str(_REPO_ROOT),
+        "AUTOBOT_PROJECT_ROOT": str(repo),
+        "AUTOBOT_PROJECT_ROOT_FIXTURE": "1",
+        **extra,
+    }
+
+
 def _seed(repo: Path) -> None:
     """Copy the checkers and their one dependency to the same relative depth."""
     lint = repo / "tools" / "lint"
@@ -125,14 +154,7 @@ def _run(repo: Path, checker: str, *args: str) -> subprocess.CompletedProcess:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        # PYTHONPATH pinned to the REAL repo root (#17096 review): the copied
-        # checker's own `from tools.lint...`/`from _scan_helpers import ...`
-        # must resolve regardless of the calling shell's own PYTHONPATH --
-        # empty in a bare `source .venv/bin/activate` shell, which made this
-        # subprocess fail with `ModuleNotFoundError: No module named
-        # 'tools.lint'` locally while a shell that happened to export it hid
-        # the same gap.
-        env={**isolated_git_env(), "PYTHONPATH": str(_REPO_ROOT)},
+        env=_checker_env(repo),
     )
 
 
@@ -292,9 +314,7 @@ def test_the_ansible_reference_checker_refuses_when_nothing_resolved(tmp_path: P
         capture_output=True,
         text=True,
         encoding="utf-8",
-        # See _run()'s own comment: pinned so this does not depend on the
-        # calling shell's PYTHONPATH.
-        env={**isolated_git_env(), "PYTHONPATH": str(_REPO_ROOT)},
+        env=_checker_env(repo),
     )
 
     assert result.returncode == 1, result.stdout + result.stderr
@@ -356,7 +376,7 @@ def _run_isolated(repo: Path, checker: str, *args: str) -> subprocess.CompletedP
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env={**isolated_git_env(), "PYTHONPATH": str(_REPO_ROOT), "GIT_CEILING_DIRECTORIES": str(repo.parent)},
+        env=_checker_env(repo, GIT_CEILING_DIRECTORIES=str(repo.parent)),
     )
 
 
@@ -408,7 +428,7 @@ def test_a_full_repo_sweep_that_enumerates_nothing_exits_two(tmp_path: Path, che
 
 @pytest.mark.parametrize("checker", _PLANTED_CHECKERS)
 def test_the_checker_answers_the_same_from_a_subdirectory(thin_repo: Path, checker: str) -> None:
-    """The root comes from the checker's own file (``resolve_root``), never the launch directory.
+    """The root comes from ``project_root()``, never the launch directory.
 
     A full-repo run below the floor prints how many files it reached, so equal
     stderr from the repo root and from ``tools/`` means equal reach. A root
@@ -423,7 +443,7 @@ def test_the_checker_answers_the_same_from_a_subdirectory(thin_repo: Path, check
             capture_output=True,
             text=True,
             encoding="utf-8",
-            env={**isolated_git_env(), "PYTHONPATH": str(_REPO_ROOT)},
+            env=_checker_env(thin_repo),
         )
         for cwd in (thin_repo, thin_repo / "tools")
     ]

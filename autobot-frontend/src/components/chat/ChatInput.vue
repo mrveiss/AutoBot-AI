@@ -70,7 +70,12 @@
           @set-budget="setThinkingBudget"
         />
         <span class="grow" aria-hidden="true"></span>
-        <ChatComposerModelPicker v-model="selectedModel" :models="pickerModels" :disabled="isDisabled" />
+        <ChatComposerModelPicker
+          v-model="selectedModel"
+          :models="pickerModels"
+          :error="modelsError"
+          :disabled="isDisabled"
+        />
         <ChatComposerSendButton :can-send="canSend" :sending="isSending" :queue-length="messageQueueLength" @send="sendMessage" />
       </div>
     </div>
@@ -173,7 +178,7 @@ const { attachedFiles, uploadProgress, hasPendingUploads, isCancellable, cancelU
 const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(messageText)
 const thinking = useThinkingMode(() => store.currentSessionId)
 const { enabled: thinkingEnabled, budgetTokens: thinkingBudget, toggle: toggleThinking, setBudget: setThinkingBudget } = thinking
-const { selectedModel, pickerModels, overrideFields, fetchModels } = useChatModelSelection()
+const { selectedModel, pickerModels, overrideFields, fetchModels, error: modelsError } = useChatModelSelection()
 const { isSending, canSend, sendMessage } = useComposerSend({
   messageText, attachedFiles, serverFileIds, chatKey, restoreFiles, isVoiceRecording, hasPendingUploads, thinking, overrideFields,
   resetTextareaHeight: () => resetTextareaHeight(messageInput),

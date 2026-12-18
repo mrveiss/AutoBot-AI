@@ -21,6 +21,8 @@ from autobot_shared.ssot_config import config
 from knowledge.facts import FactsMixin
 from knowledge.platform_docs import PLATFORM_DOCS_GRANT
 from knowledge.quarantine import without_quarantine
+from knowledge.serving import SUPERSEDED_WHERE
+from knowledge.where_combine import and_where
 
 _REPO = Path(__file__).resolve().parents[2]
 _CLAUSE = {"collection": {"$ne": config.research_quarantine_collection}}
@@ -57,7 +59,37 @@ async def test_near_duplicate_check_excludes_quarantined_facts():
     with patch("knowledge.facts._generate_embedding_with_npu_fallback", AsyncMock(return_value=[0.1])):
         await kb._find_duplicate("text")
 
-    assert chroma.query.call_args.kwargs["where"] == without_quarantine()
+    where = chroma.query.call_args.kwargs["where"]
+    assert where == and_where(without_quarantine(), SUPERSEDED_WHERE)
+    assert _CLAUSE in where["$and"] and SUPERSEDED_WHERE in where["$and"]
+
+
+def _matches(where: dict, metadata: dict) -> bool:
+    """The slice of Chroma's where grammar the duplicate check uses: ``$and`` and ``$ne`` on one key."""
+    if "$and" in where:
+        assert len(where["$and"]) >= 2  # Chroma refuses a one-clause $and
+        return all(_matches(clause, metadata) for clause in where["$and"])
+    ((key, cond),) = where.items()
+    return metadata.get(key) != cond["$ne"]
+
+
+@pytest.mark.asyncio
+async def test_a_superseded_fact_is_never_a_duplicate_target_and_a_live_one_still_is():
+    hits = [{"fact_id": "old", "superseded_pending": True}, {"fact_id": "live"}]
+
+    def query(*, where, **_):
+        kept = [m for m in hits if _matches(where, m)]
+        return {"ids": [[m["fact_id"] for m in kept]], "distances": [[0.0] * len(kept)], "metadatas": [kept]}
+
+    chroma = MagicMock()
+    chroma.query.side_effect = query
+    kb = FactsMixin.__new__(FactsMixin)
+    kb.vector_store = MagicMock(_collection=chroma)
+    with patch("knowledge.facts._generate_embedding_with_npu_fallback", AsyncMock(return_value=[0.1])):
+        found = await kb._find_duplicate("text")
+        hits.pop()  # only the superseded copy is left: the new identical fact is not a duplicate of it
+        assert await kb._find_duplicate("text") is None
+    assert found["fact_id"] == "live"
 
 
 def _tree(rel: str) -> ast.Module:

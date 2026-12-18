@@ -9,6 +9,8 @@
 # so no second condition has to stay the exact complement of this one.
 python:
   - '**/*.py'
+  # #22600: stub files are black/isort hook scope, and ci_lint_scope_22600_test's tripwire must run when one lands.
+  - '**/*.pyi'
   - '**/requirements*.txt'
   - 'requirements-ci/**'
   - 'pyproject.toml'
@@ -24,6 +26,10 @@ python:
   - '.github/workflows/pr-precheck.yml'
   # #22975: ci_codeql_cgroup_budget_22975_test.py pins this workflow's memory-sized xdist worker count.
   - '.github/workflows/_python-frontend-guards.yml'
+  # #18101: _pr_dispatch.WORKFLOW_GLOBS, python_version_declaration_drift_test.py and workflow_rc_capture_test.py
+  # sweep `.yaml` workflows beside `.yml`. No `.yaml` workflow is tracked, so this costs no run today; the first
+  # one added runs the guards that read it instead of reporting python-suite green without them.
+  - '.github/workflows/*.yaml'
   # #18559: the duplication-guard pins file, read by
   # duplication_guard_names_the_failing_scope_test.py and duplication_guard_scopes_18559_test.py.
   - '.github/duplication-pins.json'
@@ -71,6 +77,17 @@ python:
   - 'docker/nginx/nginx-locations.conf'
   - 'docker/nginx/nginx-slm-locations.conf'
   - '.github/workflows/co-located-smoke.yml'
+  # #19368: compose_file_secret_has_reader_test.py reads the smoke compose overlay for `*_FILE` variables.
+  - '.github/smoke/**'
+  # #19368: the same guard reads every service-root shell script for a `*_FILE` expansion (git `*` crosses `/`).
+  # CI cost: a change to a `.sh` under backend (1), slm-backend (8) or docker (11) now runs the python suite; infrastructure is already
+  # covered by `autobot-infrastructure/**`, and npu, tts and shared hold no `.sh`, so those cost nothing.
+  - 'autobot-backend/**/*.sh'
+  - 'autobot-slm-backend/**/*.sh'
+  - 'docker/**/*.sh'
+  - 'autobot-npu-worker/**/*.sh'
+  - 'autobot-tts-worker/**/*.sh'
+  - 'autobot_shared/**/*.sh'
   # #21798: branch_cleanup_unlanded_changes_21798_test.py reads the cleanup workflow it guards.
   - '.github/workflows/branch-cleanup.yml'
   - '.github/workflows/repin-*.yml'  # #19677 #22803 # retired #22803: '.github/workflows/repin-size-ceilings.yml'
@@ -85,6 +102,10 @@ python:
   - 'scripts/ci/apt_network_config.sh'
   - 'scripts/ci/overlay_venv.sh'  # #22943: repo_tests/ci_shared_suite_venv_is_never_mutated_test.py reads it
   - 'scripts/ci/clean_install_tty.exp'
+  - 'scripts/ci/pytest_crash_gate.sh'  # #23050: repo_tests/ci_faulthandler_timeout_16516_test.py pins its call
+  - 'scripts/ci/pytest_inflight_report.sh'  # #23190: repo_tests/ci_inflight_watch_23190_test.py runs it
+  - 'scripts/ci/mem_lease.sh'  # #23210: scripts/ci/mem_lease_test.py runs it
+  - 'scripts/ci/mem_pool_host_conf.sh'  # #23210: scripts/ci/mem_pool_host_conf_23210_test.py runs it
   # #17500, #18729: compose_exposure_and_credentials_17500_test.py and docker_admin_seed_18729_test.py read the secrets generator.
   - 'docker/generate-secrets.sh'
   - 'docker/write-redis-acl.sh'

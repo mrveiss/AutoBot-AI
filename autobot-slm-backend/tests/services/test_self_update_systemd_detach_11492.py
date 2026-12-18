@@ -47,13 +47,11 @@ import pytest
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
-_STUBS = [
-    "services",
-    "services.ansible_secrets",
-    "services.inventory_builder",
-    "services.provision_progress",
-    "services.unit_names",
-]
+_STUB_SUBMODULES = (  # #23144: every services.* submodule playbook_executor.py imports, so the file loads alone
+    "ansible_secrets ansible_utils git_failure inventory_builder playbook_code_source_gate "
+    "playbook_output_stream process_group provision_progress rollback_target unit_names"
+).split()
+_STUBS = ["services", *(f"services.{m}" for m in _STUB_SUBMODULES)]
 
 
 def _load_executor():
@@ -63,8 +61,9 @@ def _load_executor():
             sys.modules[n] = MagicMock()
         spec = importlib.util.spec_from_file_location("_pe_11492", _BACKEND_ROOT / "services" / "playbook_executor.py")
         mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        mod.ansible_exit_code = lambda _o, _h, rc: rc  # these tests are about the systemd wrap, not exit proof (#19475)
+        spec.loader.exec_module(mod)  # pins: tests cover the systemd wrap and staging, not exit proof (#19475)
+        mod.ansible_exit_code, mod.with_limit_proof = (lambda _o, _h, rc: rc), (lambda r, *_a, **_k: r)
+        mod.refusal_without_code_source, mod.deploy_ref_vars = (lambda *_a, **_k: None), AsyncMock(return_value={})
         return mod
     finally:
         for n, orig in saved.items():
@@ -586,8 +585,8 @@ def test_prune_removes_only_files_past_the_ttl(tmp_path, monkeypatch):
 
 def _stage_dir_fixture(tmp_path, monkeypatch) -> Path:
     """A real shared staging dir plus a playbook for the executor to find."""
-    ansible_dir = tmp_path / "ansible"
-    ansible_dir.mkdir()
+    ansible_dir = tmp_path / "a" / "b" / "ansible"  # no .git two levels up: _update_code_source never runs git
+    ansible_dir.mkdir(parents=True)
     (ansible_dir / "update-all-nodes.yml").write_text("- hosts: all\n", encoding="utf-8")
     shared = tmp_path / "shared"
     shared.mkdir(mode=0o700)
@@ -612,7 +611,7 @@ def _stub_staged_file_writers(tmp_path, monkeypatch) -> None:
         path.write_text(json.dumps(extra_vars), encoding="utf-8")
         return path
 
-    monkeypatch.setattr(_pe, "fetch_deploy_secrets", AsyncMock(return_value={}))
+    monkeypatch.setattr(_pe, "resolve_deploy_secrets", AsyncMock(return_value={}))
     monkeypatch.setattr(_pe, "write_temp_extra_vars", _fake_extra_vars)
     monkeypatch.setattr(_pe.PlaybookExecutor, "_build_dynamic_inventory", _fake_inventory)
 

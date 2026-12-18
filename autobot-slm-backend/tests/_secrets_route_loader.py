@@ -18,14 +18,15 @@ whatever was registered before on exit, so nothing leaks into later test files.
 import importlib.util
 import sys
 import types
-from pathlib import Path
 from unittest.mock import MagicMock
+
+from autobot_shared.paths import project_root
 
 # The real enums (a dependency-free module models.database re-exports), so models/schemas.py builds
 # its enum fields against genuine types; no stand-in declaration (#6973).
 from status_enums import BackupServiceType, NodeStatus
 
-_BACKEND_ROOT = Path(__file__).resolve().parents[1]
+_BACKEND_ROOT = project_root() / "autobot-slm-backend"
 
 #: Every sys.modules key a load writes; snapshotted before and restored after.
 _STUB_MODULE_NAMES = (
@@ -43,15 +44,15 @@ _STUB_MODULE_NAMES = (
     "services.hf_token_validator",
     "services.system_secrets_vault",
     "services.playbook_executor",
+    "services.slm_secret_migration",  # api/secrets.py imports the approved-migration service (#22630)
+    "services.slm_approval_client",  # ...and the approval client's refusal type
     "services.api_key_pepper",  # api/secrets.py imports HMAC_PEPPER_KEY + invalidate_pepper_cache (#16299)
     "autobot_shared",
     "autobot_shared.auth",
     "autobot_shared.auth.permissions",
-    # #22630: the route writes SSO provider secrets through the user-management session and vault.
+    # #22630: the route catches the main backend vault client's error when it removes an earlier copy.
     "user_management",
-    "user_management.database",
     "user_management.services",
-    "user_management.services.sso_secrets",
     "user_management.services.vault_client",
 )
 

@@ -692,9 +692,9 @@ def main() -> None:
 
     print()  # noqa: print  # canonical: ignore py-print-smoke
 
-    # Write markdown report
-    repo_root = Path(__file__).parent.parent.parent
-    output_path = repo_root / "docs" / "architecture" / "agent-belief-state-benchmark.md"
+    from autobot_shared.paths import project_root  # importable now: _bootstrap() put the root on sys.path
+
+    output_path = project_root() / "docs" / "architecture" / "agent-belief-state-benchmark.md"
     generate_report(results, output_path)
 
     # Print summary to stdout as well
