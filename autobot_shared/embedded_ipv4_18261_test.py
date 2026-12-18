@@ -7,12 +7,23 @@
 from __future__ import annotations
 
 import ipaddress
+import socket
 from unittest.mock import patch
 
 import pytest
 
 from autobot_shared import egress_allowlist as al
-from autobot_shared.url_safety import embedded_ipv4, is_public_url, resolve_safe_ip_async
+from autobot_shared.url_safety import (
+    LOOPBACK,
+    PRIVATE,
+    PUBLIC,
+    _ip_is_public,
+    embedded_ipv4,
+    ip_locality,
+    is_public_url,
+    resolve_safe_ip_async,
+    resolve_url_addresses_async,
+)
 
 _GETADDRINFO = "autobot_shared.url_safety.socket.getaddrinfo"
 
@@ -44,13 +55,55 @@ def test_non_embedding_addresses_are_not_unwrapped(plain: str) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("allow_private", [False, True])
 @pytest.mark.parametrize(("encoding", "metadata", "loopback"), [(k, *v) for k, v in _ENCODINGS.items()])
-async def test_the_guard_refuses_each_encoding_of_metadata_and_loopback(encoding, metadata, loopback) -> None:
+async def test_the_guard_refuses_each_encoding_of_metadata_and_loopback(
+    encoding, metadata, loopback, allow_private
+) -> None:
+    """With allow_private the outer address of compat/Teredo is no longer blocked, so only the unwrap refuses."""
     for literal in (metadata, loopback):
-        assert is_public_url(f"http://[{literal}]/") is False
+        assert is_public_url(f"http://[{literal}]/", allow_private=allow_private) is False
         with patch(_GETADDRINFO, side_effect=AssertionError("a literal must never reach the resolver")):
             with pytest.raises(ValueError, match="non-public"):
-                await resolve_safe_ip_async(literal)
+                await resolve_safe_ip_async(literal, allow_private=allow_private)
+
+
+@pytest.mark.parametrize("address", ["64:ff9b:1::a00:5", "64:ff9b:1::808:808"])
+def test_the_rfc8215_local_use_nat64_prefix_is_refused_even_when_private_is_allowed(address: str) -> None:
+    ip = ipaddress.ip_address(address)
+    assert _ip_is_public(ip, allow_private=True) is False
+    assert is_public_url(f"http://[{address}]/", allow_private=True) is False
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("::ffff:10.0.0.5", PRIVATE),
+        ("::ffff:127.0.0.1", LOOPBACK),
+        ("64:ff9b::a00:5", PUBLIC),
+        ("::a00:5", PUBLIC),
+        (_teredo("8.8.8.8"), PRIVATE),  # 2001::/32 is private by its own address; a full unwrap would say PUBLIC
+    ],
+)
+def test_locality_unwraps_a_mapped_address_only(address: str, expected: str) -> None:
+    """NAT64/compat/Teredo around a private IPv4 are not private destinations: they keep their own class."""
+    assert ip_locality(ipaddress.ip_address(address)) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", ["http://8.8.8.8%25x/", "http://8.8.8.8%/"])
+async def test_a_bad_zone_in_a_url_is_not_taken_as_a_literal_address(url: str) -> None:
+    with patch(_GETADDRINFO, side_effect=socket.gaierror("no such host")):
+        assert await resolve_url_addresses_async(url) == []
+
+
+@pytest.mark.asyncio
+async def test_valid_literals_in_a_url_are_returned_without_brackets_or_zone() -> None:
+    with patch(_GETADDRINFO, side_effect=AssertionError("no lookup for a literal")):
+        assert await resolve_url_addresses_async("http://[2606:2800:220:1::1]/") == [
+            ipaddress.ip_address("2606:2800:220:1::1")
+        ]
+        assert await resolve_url_addresses_async("http://8.8.8.8/") == [ipaddress.ip_address("8.8.8.8")]
 
 
 @pytest.mark.asyncio

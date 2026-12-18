@@ -94,6 +94,7 @@ _NEVER_ROUTABLE = (
     ipaddress.ip_network("192.0.0.0/29"),  # IETF protocol assignments
     ipaddress.ip_network("198.18.0.0/15"),  # benchmarking
     ipaddress.ip_network("2002::/16"),  # 6to4 — 2002:7f00:1::1 embeds 127.0.0.1
+    ipaddress.ip_network("64:ff9b:1::/48"),  # RFC 8215 local-use NAT64: a private translator, never a target
 )
 
 # Not public, but a self-hosted instance can legitimately live here, so these are
@@ -127,6 +128,11 @@ def embedded_ipv4(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddres
     return teredo[1] if teredo is not None else None
 
 
+def _is_translated(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """True for the encodings whose whole point is to carry an IPv4 address: IPv4-mapped and NAT64 (/96)."""
+    return isinstance(ip, ipaddress.IPv6Address) and (ip.ipv4_mapped is not None or ip in _NAT64)
+
+
 def _ip_is_hard_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Return True for addresses that are never a legitimate egress target (#13625).
 
@@ -137,10 +143,11 @@ def _ip_is_hard_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
     on the metadata endpoint is not.
     """
     # Unwrap the embedded IPv4 explicitly so v4 policy applies to it by intent rather than incidentally via
-    # is_reserved: a mapped address is judged by it alone; the other encodings by it AND their own address.
+    # is_reserved. A mapped or NAT64 (RFC 6052) address is judged by it alone, since ::/8 would otherwise
+    # refuse every one of them; compat and Teredo by it AND their own address.
     embedded = embedded_ipv4(ip)
     if embedded is not None:
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        if _is_translated(ip):
             return _ip_is_hard_blocked(embedded)
         if _ip_is_hard_blocked(embedded):
             return True
@@ -177,11 +184,26 @@ def _ip_is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_pr
     return True
 
 
+def _unbracket(host: str) -> str:
+    """*host* without ONE enclosing ``[...]`` pair; stray brackets are kept."""
+    return host[1:-1] if host.startswith("[") and host.endswith("]") else host
+
+
+def _parse_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """*host* as an IP literal, or ``None``. The ONE parse of a literal; the zone id is parsed, not stripped.
+
+    ``ipaddress`` takes a valid IPv6 scope id natively and rejects a zone on IPv4 or an empty one, so
+    ``8.8.8.8%x`` and ``fe80::1%`` are not literals (they must never classify as a public address).
+    """
+    try:
+        return ipaddress.ip_address(_unbracket(host))
+    except ValueError:
+        return None
+
+
 def _bare_literal(host: str) -> str:
-    """*host* without ONE enclosing ``[...]`` pair and without an IPv6 zone id; stray brackets are kept."""
-    if host.startswith("[") and host.endswith("]"):
-        host = host[1:-1]
-    return host.split("%", 1)[0]
+    """The text of an already-parsed literal: no enclosing brackets, no zone id (for results and messages)."""
+    return _unbracket(host).split("%", 1)[0]
 
 
 def _literal_verdict(host: str, *, allow_private: bool = False) -> bool | None:
@@ -191,11 +213,8 @@ def _literal_verdict(host: str, *, allow_private: bool = False) -> bool | None:
     resolver answers for a numeric host. inet_aton forms (``127.1``, ``2130706433``, ``0x7f.1``) do not parse
     here and stay with the resolver and the post-resolution check.
     """
-    try:
-        ip = ipaddress.ip_address(_bare_literal(host))
-    except ValueError:
-        return None
-    return _ip_is_public(ip, allow_private=allow_private)
+    ip = _parse_literal(host)
+    return None if ip is None else _ip_is_public(ip, allow_private=allow_private)
 
 
 def is_public_url(url: str, *, allow_private: bool = False) -> bool:
@@ -268,9 +287,11 @@ def ip_locality(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str:
     Private is RFC 1918, ULA, CGNAT and link-local (``fe80::/10`` included). Multicast, reserved and unspecified
     addresses are never a place a prompt is kept on the operator's network, so they classify as ``public``.
     """
-    embedded = embedded_ipv4(ip)
-    if embedded is not None:
-        ip = embedded
+    # Mapped ONLY: a NAT64/compat/Teredo address around a private IPv4 is not a private destination, so it stays
+    # classified by its own address (the full unwrap belongs to the egress verdict, not to locality).
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
     if ip.is_loopback:
         return LOOPBACK
     if ip.is_link_local or _ip_is_private(ip):
@@ -288,13 +309,13 @@ async def resolve_url_addresses_async(url: str, *, timeout: float = _DNS_TIMEOUT
     blocks (#19822) take this list once and judge both from it, so a host that answers differently on a
     second lookup (DNS rebinding) cannot be admitted by the second answer.
     """
-    host = (urlparse(url).hostname or "").strip("[]").split("%", 1)[0].lower()
+    host = (urlparse(url).hostname or "").lower()
     if not host:
         return []
-    try:
-        return [ipaddress.ip_address(host)]
-    except ValueError:
-        return await _resolve_addresses(host, timeout)
+    literal = _parse_literal(host)
+    if literal is not None:
+        return [ipaddress.ip_address(_bare_literal(host))]
+    return await _resolve_addresses(host, timeout)
 
 
 def locality_of_addresses(addresses: Collection[IPAddress]) -> str:
