@@ -47,7 +47,14 @@ def test_the_route_step_is_the_one_source_of_both_outputs() -> None:
     assert outputs["runner"] == "${{ steps.route.outputs.runner }}"
     assert "heavy_slots" not in outputs, "no slot count: a trusted run queues every job on the pool"
     run = _route()["run"]
-    assert 'echo \'runner=["self-hosted","autobot-heavy"]\'' in run and 'runner="ubuntu-latest"' in run
+    lines = [line.strip() for line in run.splitlines()]
+    # #22945: hosted by default; the pool only on a trusted run while a heavy-labelled runner is online.
+    assert "runner='\"ubuntu-latest\"'" in lines
+    pooled = (
+        'if [ "${HEAVY}" = "true" ] && [ "${POOL_ONLINE}" -gt 0 ]; then runner=\'["self-hosted","autobot-heavy"]\'; fi'
+    )
+    assert pooled in lines
+    assert 'echo "runner=${runner}" >> "$GITHUB_OUTPUT"' in lines
 
 
 #: #23081: the jobs routed per matrix entry, each from its own list of the one route step.

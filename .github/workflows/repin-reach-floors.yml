@@ -97,6 +97,24 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Stand down when main moved past the measured commit
+        id: tip
+        # Every push to main queues its own run (the concurrency group above), and that run measures the tree with
+        # the merge in it. This run's tree is older: acting on it reopens a change that already landed (#23280).
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEASURED: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          TIP="$(retry_gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+          if [ "${TIP}" = "${MEASURED}" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main is at ${TIP}, past the measured ${MEASURED}; the run for the newer main acts"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Collect the re-pinned path:line cells
         id: pins
         if: steps.repin.outputs.changed == 'true'
@@ -109,7 +127,7 @@ jobs:
 
       - name: Find the open bot PR
         id: find
-        if: steps.repin.outputs.changed == 'true'
+        if: steps.repin.outputs.changed == 'true' && steps.tip.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -121,7 +139,9 @@ jobs:
 
       - name: Open the re-pin PR
         # Only with NO open bot PR. With one open, its branch and body are never touched (#22203): see the next step.
-        if: steps.repin.outputs.changed == 'true' && steps.find.outputs.open == ''
+        if: >-
+          steps.repin.outputs.changed == 'true' && steps.tip.outputs.current == 'true'
+          && steps.find.outputs.open == ''
         env:
           # A PAT, deliberately not GITHUB_TOKEN: a PR opened with GITHUB_TOKEN triggers no
           # workflow run, so its required checks would never report and it could never merge.
@@ -213,7 +233,9 @@ jobs:
       - name: Work out what the open PR lacks
         id: lack
         # The #22203 contrast: with a bot PR open there is NO push, NO new PR and NO body edit here, only a comment.
-        if: steps.repin.outputs.changed == 'true' && steps.find.outputs.open != ''
+        if: >-
+          steps.repin.outputs.changed == 'true' && steps.tip.outputs.current == 'true'
+          && steps.find.outputs.open != ''
         env:
           GH_TOKEN: ${{ github.token }}
           OPEN: ${{ steps.find.outputs.open }}
@@ -243,8 +265,8 @@ jobs:
       - name: Record the new floors on the open PR without touching its head
         # The one sticky-comment upsert every workflow uses (#12984): it reads every page of comments.
         if: >-
-          steps.repin.outputs.changed == 'true' && steps.find.outputs.open != ''
-          && steps.lack.outputs.fresh == 'true'
+          steps.repin.outputs.changed == 'true' && steps.tip.outputs.current == 'true'
+          && steps.find.outputs.open != '' && steps.lack.outputs.fresh == 'true'
         uses: ./.github/actions/upsert-pr-comment
         with:
           marker: ${{ env.LEFT_MARKER }}
@@ -253,7 +275,9 @@ jobs:
 
       - name: Say a still-open re-pin PR is no longer needed
         # Never closed here: no PR is closed without a merge. A comment, once, so a person decides.
-        if: steps.repin.outputs.changed == 'false' && steps.repin.outputs.stale_left != 'true'
+        if: >-
+          steps.repin.outputs.changed == 'false' && steps.repin.outputs.stale_left != 'true'
+          && steps.tip.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ secrets.AUTOBOT_PUSH_TOKEN }}
           MARKER: "<!-- repin-reach-floors: no longer needed -->"
