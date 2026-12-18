@@ -27,11 +27,11 @@ def _fake_redis():
 async def _initialised_manager(redis):
     """Run the real _init_redis_client with the accessor returning what the real one does: an awaitable."""
 
-    async def accessor(database="main", decode_responses=None):
+    async def accessor():
         return redis
 
     manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
-    with patch("chat_workflow.manager.get_async_redis_client", accessor):
+    with patch("chat_workflow.manager.get_chat_async_redis", accessor):
         await manager._init_redis_client()
     return manager
 
@@ -73,11 +73,11 @@ async def test_a_broken_client_is_logged_with_its_error(caplog):
 
 @pytest.mark.asyncio
 async def test_init_failure_logs_and_leaves_no_client(caplog):
-    async def boom(database="main", decode_responses=None):
+    async def boom():
         raise ConnectionError("redis down")
 
     manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
-    with patch("chat_workflow.manager.get_async_redis_client", boom), caplog.at_level(logging.WARNING):
+    with patch("chat_workflow.manager.get_chat_async_redis", boom), caplog.at_level(logging.WARNING):
         await manager._init_redis_client()
     assert manager.redis_client is None
     assert any("redis down" in r.getMessage() and r.levelno >= logging.WARNING for r in caplog.records)

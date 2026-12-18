@@ -25,8 +25,8 @@ from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY
 from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import error_boundary, get_error_boundary_manager
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_async_redis_client
 from browser_tool_prompt import render_tool_name_reminder_lines
+from chat_history.conversation_tombstone import get_chat_async_redis
 from chat_workflow.generation_timing import log_generation_timing
 from chat_workflow.invalid_call_abort import abort_message, should_abort
 from chat_workflow.persisted_metadata import persisted_metadata
@@ -303,7 +303,7 @@ class ChatWorkflowManager(
         """Initialize Redis client for conversation history."""
         try:
             # #23287: awaited accessor; the sync one returns a coroutine
-            self.redis_client = await get_async_redis_client(database="main")
+            self.redis_client = await get_chat_async_redis()
             logger.info("✅ Redis client initialized for conversation history")
         except Exception as redis_error:
             logger.warning(

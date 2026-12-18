@@ -78,14 +78,13 @@ from typing import Any, Awaitable, Dict, List, Optional, Tuple
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import MS_PER_SECOND, delete_if_value, expire_if_value
 from autobot_shared.security.constant_time import secure_compare
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.store_authority import system_of_record
 from chat_history.context_overflow import ConversationSummarizer
-from chat_history.conversation_tombstone import tombstone_key
+from chat_history.conversation_tombstone import get_chat_async_redis, tombstone_key
 from chat_history.summarization_prompt import SUMMARIZER_TIMEOUT_SECONDS
 from chat_history.turn_projection import load_session_messages, project_indexed_pairs
 
@@ -264,7 +263,7 @@ async def current_summary(session_id: str) -> str:
     A summary older than the rebuild age still serves while the background rebuild runs.
     """
     try:
-        redis = await get_async_redis_client(database="main")
+        redis = await get_chat_async_redis()
         if redis is None:
             return ""
         entry = _entry_from(await _redis_op(redis.get(f"{_SUMMARY_KEY_PREFIX}{session_id}")))
@@ -445,7 +444,7 @@ async def refresh_summary(
     Single-flighted per session by a Redis lock: a concurrent refresh returns False
     (the holder, or the next turn, covers the same turns). Returns True when it ran.
     """
-    redis = await get_async_redis_client(database="main")
+    redis = await get_chat_async_redis()
     if redis is None:
         return False
     lock = _RefreshLock(redis, session_id)

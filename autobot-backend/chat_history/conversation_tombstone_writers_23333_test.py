@@ -238,3 +238,38 @@ async def test_a_failed_token_drop_is_retried_then_surfaced_like_the_other_keys(
     assert await tomb.drop_session_cache(redis, SESSION) is False
     assert redis.delete.call_count == 2
     assert token_tracker_key(SESSION) in redis.delete.call_args.args
+
+
+# --- one database for every guarded writer and the tombstone (WATCH cannot span databases) ------------------------
+
+
+@pytest.mark.asyncio
+async def test_every_guarded_writers_client_and_the_tombstone_resolve_through_one_named_database(monkeypatch):
+    import inspect
+
+    from chat_history import base, session_token_tracker
+    from chat_workflow import manager as workflow_manager
+
+    requested = []
+
+    def sync_client(async_client=False, database="main", decode_responses=None):
+        requested.append(("sync", database))
+
+    async def async_client(database="main", decode_responses=None):
+        requested.append(("async", database))
+
+    monkeypatch.setattr(tomb, "get_redis_client", sync_client)
+    monkeypatch.setattr(tomb, "get_async_redis_client", async_client)
+
+    holder = base.ChatHistoryBase.__new__(base.ChatHistoryBase)  # the manager's client: tombstone write + 3 writers
+    holder.use_redis = True
+    holder._init_redis()
+    await SessionTokenTracker()._ensure_redis()  # tokens (add, seed), summary marker, tokens drop's reader
+    await workflow_manager.ChatWorkflowManager.__new__(workflow_manager.ChatWorkflowManager)._init_redis_client()
+    await rs.current_summary(SESSION)  # the rolling-summary store's client
+
+    assert len(requested) == 4
+    assert {database for _kind, database in requested} == {tomb.CHAT_REDIS_DATABASE}
+    for module in (base, session_token_tracker, rs, workflow_manager):  # no second, literal route to a client
+        source = inspect.getsource(module)
+        assert "get_redis_client(" not in source and "get_async_redis_client(" not in source, module.__name__

@@ -12,9 +12,8 @@ from typing import Any, Dict, List
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
-from chat_history.conversation_tombstone import run_unless_deleted, set_unless_deleted
+from chat_history.conversation_tombstone import get_chat_async_redis, run_unless_deleted, set_unless_deleted
 
 logger = get_logger(__name__)
 
@@ -81,7 +80,7 @@ class SessionTokenTracker:
     async def _ensure_redis(self):
         """Lazy init Redis client."""
         if self.redis is None:
-            self.redis = await get_async_redis_client()
+            self.redis = await get_chat_async_redis()
         if self.redis is None:
             logger.warning("SessionTokenTracker: Redis unavailable, token tracking disabled")
         return self.redis

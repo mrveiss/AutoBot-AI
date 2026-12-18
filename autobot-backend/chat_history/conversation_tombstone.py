@@ -23,11 +23,28 @@ from redis.exceptions import WatchError
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_client import get_async_redis_client, get_redis_client
 from autobot_shared.ssot_constants import REDIS_KEY
 from chat_history.file_io import run_in_chat_io_executor
 from constants.ttl_constants import TTL_1_HOUR, TTL_7_DAYS
 
 logger = get_logger(__name__)
+
+#: The ONE Redis database every session-keyed chat writer and the tombstone use. ``WATCH`` cannot span databases, so a
+#: writer on another one would make the guard a silent no-op; every such client is obtained through the two accessors
+#: below, never by a literal database name at the call site.
+CHAT_REDIS_DATABASE = "main"
+
+
+def get_chat_redis():
+    """The sync chat-history client (``ChatHistoryManager.redis_client``), on :data:`CHAT_REDIS_DATABASE`."""
+    return get_redis_client(async_client=False, database=CHAT_REDIS_DATABASE)
+
+
+async def get_chat_async_redis():
+    """The async client the chat workflow, token tracker and rolling summary hold, on :data:`CHAT_REDIS_DATABASE`."""
+    return await get_async_redis_client(database=CHAT_REDIS_DATABASE)
+
 
 #: Seconds the marker outlives a delete (``AUTOBOT_CHAT_DELETE_TOMBSTONE_TTL``); it must exceed any in-flight refill.
 TOMBSTONE_TTL: int = env_int_clamped("AUTOBOT_CHAT_DELETE_TOMBSTONE_TTL", TTL_1_HOUR, min_v=60, max_v=TTL_7_DAYS)
