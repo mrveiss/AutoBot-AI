@@ -28,7 +28,8 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from integrations.base import IntegrationAction
 from integrations.communication_integration import SlackIntegration
-from services.approval_reply_parser import explicit_thread_verdict
+from integrations.slack_approval_authz import clean_senders, first_authorised_verdict
+from integrations.slack_approval_blocks import approval_blocks
 
 logger = get_logger(__name__)
 
@@ -117,6 +118,7 @@ class SlackNotificationIntegration(SlackIntegration):
                     "description": "str",
                     "approval_type": "str",
                     "requested_by": "str",
+                    "allowed_senders": "list[str]",
                 },
             ),
             IntegrationAction(
@@ -254,78 +256,14 @@ class SlackNotificationIntegration(SlackIntegration):
 
         Args:
             params: channel, approval_id, title, description, approval_type,
-                    requested_by
+                    requested_by, allowed_senders (Slack user ids; none admits nobody)
         Returns:
             Slack API response with message ts, or error dict on failure.
             Never raises; logs and returns error response instead.
         """
         try:
             approval_id = params["approval_id"]
-            blocks = [
-                {
-                    "type": "header",
-                    "text": {
-                        "type": "plain_text",
-                        "text": f":rotating_light: Approval Required: {params['title']}",
-                        "emoji": True,
-                    },
-                },
-                {
-                    "type": "section",
-                    "fields": [
-                        {
-                            "type": "mrkdwn",
-                            "text": f"*Type:*\n{params.get('approval_type', 'action')}",
-                        },
-                        {
-                            "type": "mrkdwn",
-                            "text": f"*Requested by:*\n{params.get('requested_by', 'AutoBot')}",
-                        },
-                    ],
-                },
-                {
-                    "type": "section",
-                    "text": {
-                        "type": "mrkdwn",
-                        "text": f"*Description:*\n{params['description']}",
-                    },
-                },
-                {"type": "divider"},
-                {
-                    "type": "section",
-                    "text": {
-                        "type": "mrkdwn",
-                        "text": ("Reply *approve* or *reject* in this thread, " "or use the buttons below."),
-                    },
-                },
-                {
-                    "type": "actions",
-                    "elements": [
-                        {
-                            "type": "button",
-                            "text": {
-                                "type": "plain_text",
-                                "text": "Approve",
-                                "emoji": True,
-                            },
-                            "style": "primary",
-                            "value": f"approve:{approval_id}",
-                            "action_id": f"approval_approve_{approval_id}",
-                        },
-                        {
-                            "type": "button",
-                            "text": {
-                                "type": "plain_text",
-                                "text": "Reject",
-                                "emoji": True,
-                            },
-                            "style": "danger",
-                            "value": f"reject:{approval_id}",
-                            "action_id": f"approval_reject_{approval_id}",
-                        },
-                    ],
-                },
-            ]
+            blocks = approval_blocks(params)
 
             url = f"{self.base_url}/chat.postMessage"
             headers = {"Authorization": f"Bearer {self.config.token}"}
@@ -337,7 +275,9 @@ class SlackNotificationIntegration(SlackIntegration):
             result = await self._make_slack_request("POST", url, headers, payload)
 
             if result.get("ok") and result.get("ts"):
-                await self._store_approval_thread(approval_id, params["channel"], result["ts"])
+                await self._store_approval_thread(
+                    approval_id, params["channel"], result["ts"], clean_senders(params.get("allowed_senders"))
+                )
             return result
         except Exception as exc:
             logger.error(
@@ -502,13 +442,10 @@ class SlackNotificationIntegration(SlackIntegration):
 
             messages = result.get("messages", [])
             # Skip the first message (the original approval request)
-            for msg in messages[1:]:
-                # No sender allowlist on a thread reply: only the explicit word approves (#17494).
-                label = explicit_thread_verdict(msg.get("text") or "")
-                if label is None:
-                    continue
-                logger.info("Approval response found for approval_id=%s: %s", approval_id, label)
-                return {"found": True, "decision": label, "decided_by": msg.get("user")}
+            verdict = first_authorised_verdict(approval_id, thread_info, messages[1:])
+            if verdict is not None:
+                logger.info("Approval response found for approval_id=%s: %s", approval_id, verdict[0])
+                return {"found": True, "decision": verdict[0], "decided_by": verdict[1]}
 
             logger.debug(
                 "No approval response found yet for approval_id=%s",
@@ -622,7 +559,9 @@ class SlackNotificationIntegration(SlackIntegration):
             )
             return None
 
-    async def _store_approval_thread(self, approval_id: str, channel: str, thread_ts: str) -> bool:
+    async def _store_approval_thread(
+        self, approval_id: str, channel: str, thread_ts: str, allowed_senders: tuple[str, ...] = ()
+    ) -> bool:
         """Store channel + thread_ts for an approval in Redis.
 
         Wraps Redis set operation with error handling.
@@ -647,7 +586,7 @@ class SlackNotificationIntegration(SlackIntegration):
 
             key = f"{_APPROVAL_THREAD_KEY_PREFIX}{approval_id}"
             value = json.dumps(
-                {"channel": channel, "thread_ts": thread_ts},
+                {"channel": channel, "thread_ts": thread_ts, "allowed_senders": list(allowed_senders)},
                 ensure_ascii=False,
             )
             await redis_client.set(key, value, ex=_APPROVAL_THREAD_TTL)
