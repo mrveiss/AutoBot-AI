@@ -106,7 +106,13 @@ async def drop_session_cache(redis_client, session_id: str) -> bool:
     """Delete the session's cache keys (sync client), retrying a bounded number of times. False if still failing."""
     if not redis_client:
         return True
-    keys = (f"chat:session:{session_id}", f"{REDIS_KEY.CHAT_CONVERSATION_PREFIX}{session_id}")
+    from chat_history.session_token_tracker import token_tracker_key  # lazy: the tracker imports this module
+
+    keys = (
+        f"chat:session:{session_id}",
+        f"{REDIS_KEY.CHAT_CONVERSATION_PREFIX}{session_id}",
+        token_tracker_key(session_id),  # the deleted chat's counters go with it, in the same bounded retry
+    )
     for attempt in range(1, CACHE_DROP_ATTEMPTS + 1):
         try:
             await run_in_chat_io_executor(redis_client.delete, *keys)  # #361: off-loop

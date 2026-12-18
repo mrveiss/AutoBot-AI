@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
 import fakeredis.aioredis
@@ -23,7 +23,7 @@ from chat_history import conversation_tombstone as tomb
 from chat_history import rolling_summary as rs
 from chat_history.cache import CacheMixin
 from chat_history.session import SessionMixin
-from chat_history.session_token_tracker import _TOKEN_TRACKER_KEY_PREFIX, SessionTokenTracker
+from chat_history.session_token_tracker import _TOKEN_TRACKER_KEY_PREFIX, SessionTokenTracker, token_tracker_key
 from chat_workflow.conversation import ConversationHandlerMixin
 
 SESSION = "s1"
@@ -215,3 +215,26 @@ async def test_without_a_tombstone_the_cache_is_served_and_refilled(aio, monkeyp
     for refill in refills:
         await refill
     assert json.loads(await aio.get(key)) == HISTORY
+
+
+# --- the delete drops the chat's token counters, and only that chat's ---------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_delete_drops_the_deleted_chats_token_counters_and_spares_the_others(sync):
+    deleted, other = token_tracker_key("gone"), token_tracker_key("other")
+    sync.hset(deleted, "total_tokens", 15)
+    sync.hset(other, "total_tokens", 7)
+    assert await tomb.drop_session_cache(sync, "gone") is True
+    assert sync.exists(deleted) == 0
+    assert sync.hget(other, "total_tokens") == "7"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_token_drop_is_retried_then_surfaced_like_the_other_keys(monkeypatch):
+    monkeypatch.setattr(tomb, "CACHE_DROP_ATTEMPTS", 2)
+    redis = MagicMock()
+    redis.delete.side_effect = ConnectionError("down")
+    assert await tomb.drop_session_cache(redis, SESSION) is False
+    assert redis.delete.call_count == 2
+    assert token_tracker_key(SESSION) in redis.delete.call_args.args

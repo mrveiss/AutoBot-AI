@@ -27,6 +27,11 @@ _SUMMARY_MARKER_KEY_PREFIX = "chat:summary_marker:"
 _SUMMARY_FAILURE_BACKOFF_SECONDS = env_int("AUTOBOT_SUMMARY_FAILURE_BACKOFF_SECONDS", 300)
 
 
+def token_tracker_key(session_id: str) -> str:
+    """The Redis hash holding a session's token counters."""
+    return f"{_TOKEN_TRACKER_KEY_PREFIX}{session_id}"
+
+
 def _zero_usage() -> Dict[str, int]:
     """The usage of a session with nothing recorded."""
     return {"total_tokens": 0, "prompt_tokens": 0, "completion_tokens": 0, "message_count": 0, "active_tokens": 0}
@@ -98,7 +103,7 @@ class SessionTokenTracker:
         if not redis:
             return
 
-        key = f"{_TOKEN_TRACKER_KEY_PREFIX}{session_id}"
+        key = token_tracker_key(session_id)
         try:
             await run_unless_deleted(  # #23333: a deleted chat's counters are not recreated
                 redis, session_id, lambda pipe: self._queue_turn_tokens(pipe, key, prompt_tokens, completion_tokens)
@@ -131,7 +136,7 @@ class SessionTokenTracker:
         redis = await self._ensure_redis()
         if not redis:
             return
-        key = f"{_TOKEN_TRACKER_KEY_PREFIX}{session_id}"
+        key = token_tracker_key(session_id)
         held = sum(token_counts)
         try:
 
@@ -156,7 +161,7 @@ class SessionTokenTracker:
         if not redis:
             return _zero_usage()
 
-        key = f"{_TOKEN_TRACKER_KEY_PREFIX}{session_id}"
+        key = token_tracker_key(session_id)
         try:
             data = await redis.hgetall(key)
             if not data:
@@ -176,7 +181,7 @@ class SessionTokenTracker:
         if not redis:
             return
 
-        key = f"{_TOKEN_TRACKER_KEY_PREFIX}{session_id}"
+        key = token_tracker_key(session_id)
         try:
             await redis.delete(key)
         except Exception as e:
