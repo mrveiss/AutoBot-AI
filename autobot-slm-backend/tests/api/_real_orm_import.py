@@ -45,7 +45,12 @@ SLM_ROOT = project_root() / "autobot-slm-backend"
 if str(SLM_ROOT) not in sys.path:
     sys.path.insert(0, str(SLM_ROOT))
 
-_SQLALCHEMY_MODULES = ("sqlalchemy", "sqlalchemy.ext", "sqlalchemy.ext.asyncio", "sqlalchemy.orm")
+_SQLALCHEMY_MODULES = (
+    "sqlalchemy",
+    "sqlalchemy.ext",
+    "sqlalchemy.ext.asyncio",
+    "sqlalchemy.orm",
+)
 
 
 def _is_sqlalchemy_key(name: str) -> bool:
@@ -62,7 +67,12 @@ def load_real_module(name: str, path: Path):
 
 
 # Real modules loaded after sqlalchemy, in dependency order, by default (what the routers' tests need).
-DEFAULT_REAL_MODULES = ("models.database", "models.schemas", "models.fleet_schemas", "models.post_sync_action_run")
+DEFAULT_REAL_MODULES = (
+    "models.database",
+    "models.schemas",
+    "models.fleet_schemas",
+    "models.post_sync_action_run",
+)
 
 
 def build_real_modules(names: tuple[str, ...] = DEFAULT_REAL_MODULES) -> dict:
@@ -197,6 +207,18 @@ def _evict_stub_built_modules(exclude: tuple) -> dict:
 _SHARED_ROOTS = ("autobot_shared", "user_management")
 
 
+def _holds_mock_of_a_sqlalchemy_name(mod, homes: list) -> bool:
+    """Whether *mod* binds a mock under a name real sqlalchemy exports (``func``, ``select``, ...).
+
+    A mock's ``__module__`` is ``unittest.mock``, so the check below cannot see it: a ``user_service_base``
+    first imported against the conftest's sqlalchemy stub kept ``func`` as a mock and broke the login
+    lookup of ``test_slm_login_standalone_21153`` (#23310).
+    """
+    return any(
+        isinstance(value, NonCallableMock) and any(hasattr(h, name) for h in homes) for name, value in vars(mod).items()
+    )
+
+
 def _built_on_another_sqlalchemy(mod) -> bool:
     """Whether *mod* holds a sqlalchemy name that is not the one ``REAL_MODULES`` carries.
 
@@ -205,6 +227,8 @@ def _built_on_another_sqlalchemy(mod) -> bool:
     Mixed with the copy used here, a model declares no primary key.
     """
     homes = [REAL_MODULES[n] for n in ("sqlalchemy", "sqlalchemy.orm") if n in REAL_MODULES]
+    if _holds_mock_of_a_sqlalchemy_name(mod, homes):
+        return True
     for value in vars(mod).values():
         if not str(getattr(value, "__module__", "")).startswith("sqlalchemy"):
             continue
