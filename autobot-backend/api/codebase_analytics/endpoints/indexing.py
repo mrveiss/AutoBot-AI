@@ -83,13 +83,13 @@ from ..progress_tracker import _load_queue_from_redis, _remove_queue_key_redis
 from ..scanner import (
     _active_tasks,
     _index_queue,
-    _load_task_from_redis,
     _persist_queue_entry,
     _pop_queue_entry_redis,
     _run_indexing_subprocess,
     _tasks_lock,
     _tasks_sync_lock,
     indexing_tasks,
+    load_task_from_redis,
 )
 from .shared import RetryChain
 
@@ -362,6 +362,25 @@ def _create_cleanup_callback(task_id: str, key: str):
     return cleanup_task
 
 
+async def _authorize_body_source(http_request: Request, source_id: str) -> None:
+    """Issue #12358: the body's source_id is invisible to the router-level path/query dependency; authorize it."""
+    from auth_middleware import get_current_user  # noqa: PLC0415
+
+    from .shared import authorize_source_access  # noqa: PLC0415
+
+    await authorize_source_access(source_id, await get_current_user(http_request))
+
+
+def _start_source_sync(source) -> JSONResponse:
+    """Start the missing clone's sync; indexing begins automatically after it."""
+    from .sources import _do_sync  # noqa: PLC0415
+
+    fire_and_forget(_do_sync(source), name="codebase-index-source-sync")
+    logger.info("Source %s needs sync before indexing", source.id)
+    message = "Source repository not yet cloned. Sync started — indexing will begin automatically after sync."
+    return JSONResponse({"task_id": None, "status": "syncing", "message": message})
+
+
 @router.post("/index")
 @bounded(60.0)
 @with_error_handling(
@@ -376,37 +395,12 @@ async def index_codebase(http_request: Request, request: IndexCodebaseRequest):
     Requires exactly one of source_id (code source registry) or root_path (#20513).
     Returns immediately with a task_id. If another job is running, queues the request.
     """
-    # Issue #12358: the source_id here arrives in the request body, so the
-    # router-level require_source_access dependency (path/query only) cannot see
-    # it. Authorize it explicitly before resolving the source's clone path.
     if request.source_id:
-        from auth_middleware import get_current_user  # noqa: PLC0415
-
-        from .shared import authorize_source_access  # noqa: PLC0415
-
-        user = await get_current_user(http_request)
-        await authorize_source_access(request.source_id, user)
+        await _authorize_body_source(http_request, request.source_id)
 
     path_or_sync = await _validate_and_get_path(request)
-
-    # Auto-sync: source clone directory missing → trigger sync
-    if isinstance(path_or_sync, _SyncNeeded):
-        source = path_or_sync.source
-        from .sources import _do_sync
-
-        fire_and_forget(_do_sync(source), name="codebase-index-source-sync")
-        logger.info("Source %s needs sync before indexing", source.id)
-        return JSONResponse(
-            {
-                "task_id": None,
-                "status": "syncing",
-                "message": (
-                    "Source repository not yet cloned. "
-                    "Sync started — indexing will begin "
-                    "automatically after sync."
-                ),
-            }
-        )
+    if isinstance(path_or_sync, _SyncNeeded):  # Auto-sync: source clone directory missing → trigger sync
+        return _start_source_sync(path_or_sync.source)
 
     root_path = path_or_sync
     # #23166: a dev-mode root_path run gets its own analysis scope, never no source (that dropped every source's rows)
@@ -436,7 +430,7 @@ async def get_indexing_status(task_id: str):
     """
     # #1179/#1210: Subprocess writes progress to Redis, not parent memory.
     # Prefer Redis (fresh) over in-memory (stale initial state).
-    task_data = await _load_task_from_redis(task_id)
+    task_data = await load_task_from_redis(task_id)
     if task_data is None:
         task_data = indexing_tasks.get(task_id)
 
@@ -486,7 +480,7 @@ async def _elsewhere_body(source_id: str) -> dict | None:
 
 async def _finished_job_body(task_id: str, source_id: str) -> dict:
     """The last job's final state (#1210), or idle when that job belongs to another source (#20513)."""
-    task_data = await _load_task_from_redis(task_id)
+    task_data = await load_task_from_redis(task_id)
     if not task_data:
         task_data = dict(indexing_tasks.get(task_id, {}))
     if task_data.get("source_id") != source_id:
@@ -508,7 +502,7 @@ async def _running_job_body(task_id: str, in_memory: dict, source_id: str) -> di
     The subprocess updates Redis, not the parent's in-memory dict, so fresh state
     comes from Redis for progress to advance (#1210).
     """
-    task_data = await _load_task_from_redis(task_id) or in_memory
+    task_data = await load_task_from_redis(task_id) or in_memory
     if task_data.get("source_id") != source_id:
         return await _elsewhere_body(source_id) or _idle_job_body(_NO_JOB_FOR_SOURCE)
     return running_body(task_id, task_data)

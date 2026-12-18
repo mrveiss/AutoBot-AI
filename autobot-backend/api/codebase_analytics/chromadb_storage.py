@@ -75,6 +75,31 @@ INCREMENTAL_INDEXING_ENABLED = config.codebase_index_incremental.lower() == "tru
 # =============================================================================
 
 
+async def _try_npu_embeddings(documents: List[str], batch_size: int) -> List[List[float]] | None:
+    """Issue #681: NPU-accelerated embeddings; None means use the fallback."""
+    try:
+        from api.codebase_analytics.npu_embeddings import (
+            generate_codebase_embeddings_batch,
+        )
+
+        embeddings = await generate_codebase_embeddings_batch(documents, batch_size=batch_size)
+
+        if embeddings and len(embeddings) == len(documents):
+            return embeddings
+
+        logger.warning(
+            "NPU embeddings returned incomplete results: %d/%d",
+            len(embeddings) if embeddings else 0,
+            len(documents),
+        )
+
+    except ImportError as e:
+        logger.warning("NPU embeddings module not available: %s", e)
+    except Exception as e:
+        logger.warning("NPU embeddings failed, using fallback: %s", e)
+    return None
+
+
 async def _generate_batch_embeddings(
     documents: List[str],
     batch_size: int = EMBEDDING_BATCH_SIZE,
@@ -107,27 +132,9 @@ async def _generate_batch_embeddings(
         CHROMADB_EMBEDDING_MODE,
     )
 
-    # Issue #681: Use NPU-accelerated embeddings with automatic fallback
-    try:
-        from api.codebase_analytics.npu_embeddings import (
-            generate_codebase_embeddings_batch,
-        )
-
-        embeddings = await generate_codebase_embeddings_batch(documents, batch_size=batch_size)
-
-        if embeddings and len(embeddings) == len(documents):
-            return embeddings
-
-        logger.warning(
-            "NPU embeddings returned incomplete results: %d/%d",
-            len(embeddings) if embeddings else 0,
-            len(documents),
-        )
-
-    except ImportError as e:
-        logger.warning("NPU embeddings module not available: %s", e)
-    except Exception as e:
-        logger.warning("NPU embeddings failed, using fallback: %s", e)
+    embeddings = await _try_npu_embeddings(documents, batch_size)
+    if embeddings is not None:
+        return embeddings
 
     # Fallback to original semantic chunker implementation
     return await _generate_batch_embeddings_fallback(documents, batch_size)
@@ -266,6 +273,23 @@ def make_problem_dict(
 # a second name for one implementation; callers import it from its own home.
 
 
+async def _scan_cache_keys(redis_client, source_id: str | None) -> list:
+    """Collect the source's codebase cache keys, sparing file hashes when incremental (#1220)."""
+    # #1710 scoped this "when provided"; the else-branch deleted EVERY
+    # source's keys whenever a caller omitted the parameter.
+    pattern = f"codebase:{require_source_id(source_id, 'delete pattern')}:*"
+    keys_to_delete = []
+    cursor = 0
+    while True:
+        cursor, keys = await redis_client.scan(cursor=cursor, match=pattern, count=100)
+        keys_to_delete.extend(keys)
+        if cursor == 0:
+            break
+    if INCREMENTAL_INDEXING_ENABLED:
+        keys_to_delete = [k for k in keys_to_delete if not decode_redis_value(k).startswith(FILE_HASH_REDIS_PREFIX)]
+    return keys_to_delete
+
+
 async def _clear_redis_codebase_cache(task_id: str, source_id: str | None = None) -> None:
     """
     Clear Redis cache entries for codebase data.
@@ -277,21 +301,7 @@ async def _clear_redis_codebase_cache(task_id: str, source_id: str | None = None
     try:
         redis_client = await get_async_redis_client(database="analytics")
         if redis_client:
-            # #1710 scoped this "when provided"; the else-branch deleted EVERY
-            # source's keys whenever a caller omitted the parameter.
-            pattern = f"codebase:{require_source_id(source_id, 'delete pattern')}:*"
-            keys_to_delete = []
-            cursor = 0
-            while True:
-                cursor, keys = await redis_client.scan(cursor=cursor, match=pattern, count=100)
-                keys_to_delete.extend(keys)
-                if cursor == 0:
-                    break
-            # Issue #1220: Preserve file hashes in incremental mode
-            if INCREMENTAL_INDEXING_ENABLED:
-                keys_to_delete = [
-                    k for k in keys_to_delete if not decode_redis_value(k).startswith(FILE_HASH_REDIS_PREFIX)
-                ]
+            keys_to_delete = await _scan_cache_keys(redis_client, source_id)
             if keys_to_delete:
                 await fenced_delete(redis_client, keys_to_delete)  # the claim check and the DEL are one step (#22435)
                 logger.info("[Task %s] Cleared %d Redis cache entries", task_id, len(keys_to_delete))
@@ -544,6 +554,15 @@ async def _prepare_imports_batch(
     return items_prepared
 
 
+def _stats_metadata(stats: Dict, source_id: str) -> Dict:
+    """Stats as ChromaDB metadata: values become strings, dicts are serialized as JSON."""
+    metadata = {"type": "stats"}
+    for k, v in stats.items():
+        metadata[k] = json.dumps(v) if isinstance(v, dict) else str(v)
+    metadata["source_id"] = source_id
+    return metadata
+
+
 def _prepare_stats_document(analysis_results: Dict, source_id: str | None = None) -> tuple:
     """Prepare stats document for ChromaDB storage (Issue #281: extracted)."""
     source_id = require_source_id(source_id, "codebase stats document id")  # #17665
@@ -567,17 +586,7 @@ Total Classes: {stats['total_classes']}
 Last Indexed: {stats['last_indexed']}
     """.strip()
 
-    # Convert all values to strings for ChromaDB, serializing dicts as JSON
-    metadata = {"type": "stats"}
-    for k, v in stats.items():
-        if isinstance(v, dict):
-            metadata[k] = json.dumps(v)
-        else:
-            metadata[k] = str(v)
-    metadata["source_id"] = source_id
-
-    stats_id = f"codebase_stats_{source_id}"
-    return stats_id, stats_doc, metadata
+    return f"codebase_stats_{source_id}", stats_doc, _stats_metadata(stats, source_id)
 
 
 async def _prepare_functions_batch(
@@ -651,6 +660,35 @@ async def _prepare_classes_batch(
     return items_prepared
 
 
+async def _prepare_item_batches(analysis_results: Dict, lists: tuple, update_progress, source_id) -> None:
+    """Prepare function, class and import documents into the batch lists (Issue #398)."""
+    files = analysis_results.get("files", {})
+    python_file_count = sum(1 for file_path in files if file_path.endswith(".py"))
+    total_items = len(analysis_results["all_functions"]) + len(analysis_results["all_classes"]) + python_file_count + 1
+    await update_progress(
+        operation="Preparing functions",
+        current=0,
+        total=total_items,
+        current_file="Processing functions...",
+        phase="prepare",
+    )
+    items = await _prepare_functions_batch(
+        analysis_results["all_functions"], *lists, update_progress, total_items, source_id=source_id
+    )
+    await update_progress(
+        operation="Storing classes",
+        current=items,
+        total=total_items,
+        current_file="Processing classes...",
+    )
+    items = await _prepare_classes_batch(
+        analysis_results["all_classes"], *lists, update_progress, total_items, items, source_id=source_id
+    )
+    # #12364: persist per-file import lists so import-tree/dependencies can
+    # read from the index instead of re-walking the filesystem every request.
+    await _prepare_imports_batch(files, *lists, update_progress, total_items, items, source_id=source_id)
+
+
 async def _prepare_batch_data(
     analysis_results: Dict,
     task_id: str,
@@ -664,60 +702,9 @@ async def _prepare_batch_data(
     batch_ids = []
     batch_documents = []
     batch_metadatas = []
+    lists = (batch_ids, batch_documents, batch_metadatas)
 
-    files = analysis_results.get("files", {})
-    python_file_count = sum(1 for file_path in files if file_path.endswith(".py"))
-    total_items = len(analysis_results["all_functions"]) + len(analysis_results["all_classes"]) + python_file_count + 1
-
-    await update_progress(
-        operation="Preparing functions",
-        current=0,
-        total=total_items,
-        current_file="Processing functions...",
-        phase="prepare",
-    )
-
-    items_prepared = await _prepare_functions_batch(
-        analysis_results["all_functions"],
-        batch_ids,
-        batch_documents,
-        batch_metadatas,
-        update_progress,
-        total_items,
-        source_id=source_id,
-    )
-
-    await update_progress(
-        operation="Storing classes",
-        current=items_prepared,
-        total=total_items,
-        current_file="Processing classes...",
-    )
-
-    all_classes = analysis_results["all_classes"]
-    items_prepared = await _prepare_classes_batch(
-        all_classes,
-        batch_ids,
-        batch_documents,
-        batch_metadatas,
-        update_progress,
-        total_items,
-        items_prepared,
-        source_id=source_id,
-    )
-
-    # #12364: persist per-file import lists so import-tree/dependencies can
-    # read from the index instead of re-walking the filesystem every request.
-    await _prepare_imports_batch(
-        files,
-        batch_ids,
-        batch_documents,
-        batch_metadatas,
-        update_progress,
-        total_items,
-        items_prepared,
-        source_id=source_id,
-    )
+    await _prepare_item_batches(analysis_results, lists, update_progress, source_id)
 
     _append_stats_document(analysis_results, batch_ids, batch_documents, batch_metadatas, source_id)
 
@@ -868,25 +855,14 @@ async def _store_single_batch(
     recreating the collection reference (#1249).
     """
     slice_ids, slice_docs, slice_metas, slice_embeddings, end_idx = _slice_batch(
-        batch_ids,
-        batch_documents,
-        batch_metadatas,
-        batch_embeddings,
-        start_idx,
-        batch_size,
+        batch_ids, batch_documents, batch_metadatas, batch_embeddings, start_idx, batch_size
     )
 
     # Use upsert so the preserved codebase_stats entry (#540) gets
     # updated with fresh values instead of being silently skipped by add().
     # Issue #1249: Retry once on stale collection reference.
     await _upsert_with_stale_retry(
-        code_collection,
-        slice_ids,
-        slice_docs,
-        slice_metas,
-        slice_embeddings,
-        task_id,
-        batch_num,
+        code_collection, slice_ids, slice_docs, slice_metas, slice_embeddings, task_id, batch_num
     )
     items_in_batch = len(slice_ids)
 
@@ -933,6 +909,24 @@ async def _generate_embeddings_with_progress(
     return all_embeddings
 
 
+async def _embed_checked(batch_documents: list, total_docs: int, task_id: str, update_progress):
+    """Embed all documents; None when generation fails or the count is wrong."""
+    try:
+        batch_embeddings = await _generate_embeddings_with_progress(batch_documents, total_docs, update_progress)
+        if len(batch_embeddings) != total_docs:
+            logger.error(
+                "[Task %s] Embedding count mismatch: %d vs %d docs", task_id, len(batch_embeddings), total_docs
+            )
+            return None
+        logger.info(
+            "[Task %s] Pre-computed %d embeddings (mode=%s)", task_id, len(batch_embeddings), CHROMADB_EMBEDDING_MODE
+        )
+        return batch_embeddings
+    except Exception as e:
+        logger.warning("[Task %s] Embedding pre-computation failed: %s", task_id, e)
+        return None
+
+
 async def _precompute_embeddings(
     batch_documents: list, task_id: str, update_progress, update_phase
 ) -> List[List[float]] | None:
@@ -961,30 +955,7 @@ async def _precompute_embeddings(
         phase="embed",
     )
 
-    try:
-        batch_embeddings = await _generate_embeddings_with_progress(batch_documents, total_docs, update_progress)
-        if len(batch_embeddings) != total_docs:
-            logger.error(
-                "[Task %s] Embedding count mismatch: %d vs %d docs",
-                task_id,
-                len(batch_embeddings),
-                total_docs,
-            )
-            batch_embeddings = None
-        else:
-            logger.info(
-                "[Task %s] Pre-computed %d embeddings (mode=%s)",
-                task_id,
-                len(batch_embeddings),
-                CHROMADB_EMBEDDING_MODE,
-            )
-    except Exception as e:
-        logger.warning(
-            "[Task %s] Embedding pre-computation failed: %s",
-            task_id,
-            e,
-        )
-        batch_embeddings = None
+    batch_embeddings = await _embed_checked(batch_documents, total_docs, task_id, update_progress)
 
     update_phase("embed", "completed")
     return batch_embeddings
@@ -1169,38 +1140,16 @@ async def _execute_batch_storage(
 
     if PARALLEL_BATCH_COUNT > 1:
         return await _process_batches_parallel(
-            code_collection,
-            batch_ids,
-            batch_documents,
-            batch_metadatas,
-            batch_indices,
-            CHROMADB_BATCH_SIZE,
-            PARALLEL_BATCH_COUNT,
-            total_batches,
-            total_items,
-            task_id,
-            update_progress,
-            update_stats,
-            batch_embeddings,
-            tasks_lock,
-            indexing_tasks,
-        )
+            code_collection, batch_ids, batch_documents, batch_metadatas, batch_indices,
+            CHROMADB_BATCH_SIZE, PARALLEL_BATCH_COUNT, total_batches, total_items, task_id,
+            update_progress, update_stats, batch_embeddings, tasks_lock, indexing_tasks,
+        )  # fmt: skip
 
     return await _process_batches_sequential(
-        code_collection,
-        batch_ids,
-        batch_documents,
-        batch_metadatas,
-        CHROMADB_BATCH_SIZE,
-        total_batches,
-        total_items,
-        task_id,
-        update_progress,
-        update_stats,
-        batch_embeddings,
-        tasks_lock,
-        indexing_tasks,
-    )
+        code_collection, batch_ids, batch_documents, batch_metadatas, CHROMADB_BATCH_SIZE,
+        total_batches, total_items, task_id, update_progress, update_stats,
+        batch_embeddings, tasks_lock, indexing_tasks,
+    )  # fmt: skip
 
 
 async def _store_batches_to_chromadb(
@@ -1317,6 +1266,34 @@ async def _store_hardcodes_to_redis(
     return stored_count
 
 
+def _log_verify_counts(task_id: str, total_count: int, analysis_results: Dict) -> None:
+    """Compare the stored item count with what indexing produced (#1712)."""
+    expected_funcs = len(analysis_results.get("all_functions", []))
+    expected_classes = len(analysis_results.get("all_classes", []))
+    expected_problems = len(analysis_results.get("all_problems", []))
+    expected_total = expected_funcs + expected_classes + 1  # +1 stats
+
+    logger.info(
+        "[Task %s] #1712 verify: ChromaDB has %d items "
+        "(expected ~%d: %d funcs + %d classes + 1 stats + "
+        "%d problems stored during scan)",
+        task_id,
+        total_count,
+        expected_total,
+        expected_funcs,
+        expected_classes,
+        expected_problems,
+    )
+
+    if total_count < expected_total // 2 and expected_total > 10:
+        logger.warning(
+            "[Task %s] #1712 DATA LOSS DETECTED: ChromaDB has %d " "items but expected ~%d. Check batch storage logs.",
+            task_id,
+            total_count,
+            expected_total,
+        )
+
+
 async def _verify_chromadb_storage(task_id: str, analysis_results: Dict) -> None:
     """Verify ChromaDB actually contains the indexed data (#1712).
 
@@ -1332,31 +1309,6 @@ async def _verify_chromadb_storage(task_id: str, analysis_results: Dict) -> None
             )
             return
 
-        total_count = await collection.count()
-        expected_funcs = len(analysis_results.get("all_functions", []))
-        expected_classes = len(analysis_results.get("all_classes", []))
-        expected_problems = len(analysis_results.get("all_problems", []))
-        expected_total = expected_funcs + expected_classes + 1  # +1 stats
-
-        logger.info(
-            "[Task %s] #1712 verify: ChromaDB has %d items "
-            "(expected ~%d: %d funcs + %d classes + 1 stats + "
-            "%d problems stored during scan)",
-            task_id,
-            total_count,
-            expected_total,
-            expected_funcs,
-            expected_classes,
-            expected_problems,
-        )
-
-        if total_count < expected_total // 2 and expected_total > 10:
-            logger.warning(
-                "[Task %s] #1712 DATA LOSS DETECTED: ChromaDB has %d "
-                "items but expected ~%d. Check batch storage logs.",
-                task_id,
-                total_count,
-                expected_total,
-            )
+        _log_verify_counts(task_id, await collection.count(), analysis_results)
     except Exception as e:
         logger.warning("[Task %s] #1712 verify failed: %s", task_id, e)

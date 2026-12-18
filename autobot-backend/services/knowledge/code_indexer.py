@@ -672,6 +672,33 @@ class CodeIndexer:
                 self._hash_cache.pop(key, None)
             self._save_cache()
 
+    @staticmethod
+    def _record_unsupported(aggregate: CodeIndexResult, unsupported: list) -> None:
+        """#13510: code the registry recognises but no grammar here can read.
+
+        Counted rather than dropped, so a partially covered graph says so.
+        """
+        aggregate.skipped += len(unsupported)
+        if unsupported:
+            aggregate.unsupported_extensions = _count_by_extension(unsupported)
+            logger.info(
+                "code_indexer: %d code file(s) skipped — no extractor for %s (#13510)",
+                len(unsupported),
+                sorted(aggregate.unsupported_extensions),
+            )
+
+    @staticmethod
+    def _accumulate(aggregate: CodeIndexResult, result: CodeIndexResult) -> None:
+        """Fold one file's result into the directory aggregate."""
+        aggregate.success += result.success
+        aggregate.failed += result.failed
+        aggregate.skipped += result.skipped
+        aggregate.errors.extend(result.errors)
+        aggregate.nodes += result.nodes
+        aggregate.edges += result.edges
+        aggregate.resolved_edges += result.resolved_edges
+        aggregate.unresolved_edges += result.unresolved_edges
+
     async def index_directory(
         self,
         root_dir: str,
@@ -693,26 +720,9 @@ class CodeIndexer:
 
             aggregate = CodeIndexResult()
             paths, unsupported = await self._collect_source_files(root_dir)
-            # #13510: code the registry recognises but no grammar here can read.
-            # Counted rather than dropped, so a partially covered graph says so.
-            aggregate.skipped += len(unsupported)
-            if unsupported:
-                aggregate.unsupported_extensions = _count_by_extension(unsupported)
-                logger.info(
-                    "code_indexer: %d code file(s) skipped — no extractor for %s (#13510)",
-                    len(unsupported),
-                    sorted(aggregate.unsupported_extensions),
-                )
+            self._record_unsupported(aggregate, unsupported)
             for path in paths:
-                result = await self.index_file(str(path), root_dir=root_dir, force=force)
-                aggregate.success += result.success
-                aggregate.failed += result.failed
-                aggregate.skipped += result.skipped
-                aggregate.errors.extend(result.errors)
-                aggregate.nodes += result.nodes
-                aggregate.edges += result.edges
-                aggregate.resolved_edges += result.resolved_edges
-                aggregate.unresolved_edges += result.unresolved_edges
+                self._accumulate(aggregate, await self.index_file(str(path), root_dir=root_dir, force=force))
             aggregate.files_with_extractor = len(paths)
             aggregate.files_total = len(paths) + len(unsupported)
             await self._write_provenance(root_dir, aggregate)

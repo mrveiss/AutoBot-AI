@@ -31,6 +31,7 @@ from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, RunK
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from constants.path_constants import PATH
 from constants.ttl_constants import TTL_24_HOURS
 
@@ -89,7 +90,7 @@ async def _get_stored_file_hash(redis_client, relative_path: str) -> str | None:
         key = f"{FILE_HASH_REDIS_PREFIX}{relative_path}"
         # Issue #666: Wrap blocking Redis call in asyncio.to_thread
         stored = await asyncio.to_thread(redis_client.get, key)
-        return stored.decode("utf-8") if isinstance(stored, bytes) else stored
+        return decode_redis_value(stored)
     except Exception as e:
         logger.debug("Failed to get stored hash for %s: %s", relative_path, e)
         return None
@@ -182,10 +183,6 @@ async def load_task_from_redis(task_id: str) -> Dict | None:
     except Exception as e:
         logger.debug("[Task %s] Redis task state load failed (non-fatal): %s", task_id, e)
     return None
-
-
-# The private name stays: scanner, subprocess_runner and endpoints.indexing import it and their tests patch it by it.
-_load_task_from_redis = load_task_from_redis
 
 
 # =============================================================================
@@ -335,6 +332,33 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
     return len(kept)
 
 
+def _initial_phases() -> Dict:
+    """Phase tracking for a new task: init is running, the rest pending."""
+    return {
+        "current_phase": "init",
+        "phases_completed": [],
+        "phase_list": [
+            {"id": "init", "name": "Initialization", "status": "running"},
+            {"id": "scan", "name": "Scanning Files", "status": "pending"},
+            {"id": "prepare", "name": "Preparing Data", "status": "pending"},
+            {"id": "store", "name": "Storing to ChromaDB", "status": "pending"},
+            {"id": "finalize", "name": "Finalizing", "status": "pending"},
+        ],
+    }
+
+
+def _initial_stats() -> Dict:
+    """Zeroed counters for a new task."""
+    return {
+        "files_scanned": 0,
+        "files_skipped": 0,  # Issue #539: incremental indexing stat
+        "problems_found": 0,
+        "functions_found": 0,
+        "classes_found": 0,
+        "items_stored": 0,
+    }
+
+
 def _create_initial_task_state(
     chromadb_batch_size: int,
     parallel_batch_count: int,
@@ -360,17 +384,7 @@ def _create_initial_task_state(
             "current_file": "Initializing...",
             "operation": "Starting indexing",
         },
-        "phases": {
-            "current_phase": "init",
-            "phases_completed": [],
-            "phase_list": [
-                {"id": "init", "name": "Initialization", "status": "running"},
-                {"id": "scan", "name": "Scanning Files", "status": "pending"},
-                {"id": "prepare", "name": "Preparing Data", "status": "pending"},
-                {"id": "store", "name": "Storing to ChromaDB", "status": "pending"},
-                {"id": "finalize", "name": "Finalizing", "status": "pending"},
-            ],
-        },
+        "phases": _initial_phases(),
         "batches": {
             "total_batches": 0,
             "completed_batches": 0,
@@ -379,14 +393,7 @@ def _create_initial_task_state(
             "parallel_batches": parallel_batch_count,  # Issue #539: parallel processing
             "items_per_batch": [],
         },
-        "stats": {
-            "files_scanned": 0,
-            "files_skipped": 0,  # Issue #539: incremental indexing stat
-            "problems_found": 0,
-            "functions_found": 0,
-            "classes_found": 0,
-            "items_stored": 0,
-        },
+        "stats": _initial_stats(),
         "config": {  # Issue #539: expose indexing configuration
             "batch_size": chromadb_batch_size,
             "parallel_batches": parallel_batch_count,
@@ -519,6 +526,19 @@ def _mark_task_failed(task_id: str, error: Exception, indexing_tasks: Dict) -> N
     indexing_tasks[task_id]["failed_at"] = datetime.now(tz=timezone.utc).isoformat()
 
 
+def _set_task_progress(task: Dict, operation: str, current: int, total: int, current_file: str) -> int:
+    """Store the progress block on the task and return the percentage."""
+    percent = int((current / total * 100)) if total > 0 else 0
+    task["progress"] = {
+        "current": current,
+        "total": total,
+        "percent": percent,
+        "current_file": current_file,
+        "operation": operation,
+    }
+    return percent
+
+
 def _create_progress_updater(
     task_id: str,
     update_phase,
@@ -547,30 +567,12 @@ def _create_progress_updater(
         phase: str = None,
         batch_info: dict = None,
     ):
-        percent = int((current / total * 100)) if total > 0 else 0
-        indexing_tasks[task_id]["progress"] = {
-            "current": current,
-            "total": total,
-            "percent": percent,
-            "current_file": current_file,
-            "operation": operation,
-        }
+        percent = _set_task_progress(indexing_tasks[task_id], operation, current, total, current_file)
         if phase:
             update_phase(phase, "running")
         if batch_info:
-            update_batch_info(
-                batch_info.get("current", 0),
-                batch_info.get("total", 0),
-                batch_info.get("items", 0),
-            )
-        logger.debug(
-            "[Task %s] Progress: %s - %s/%s (%s%)",
-            task_id,
-            operation,
-            current,
-            total,
-            percent,
-        )
+            update_batch_info(batch_info.get("current", 0), batch_info.get("total", 0), batch_info.get("items", 0))
+        logger.debug("[Task %s] Progress: %s - %s/%s (%s%)", task_id, operation, current, total, percent)
         # #1179: Persist state to Redis so other workers can read it
         await save_task_to_redis(task_id)
 

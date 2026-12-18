@@ -27,7 +27,7 @@ from .indexing_executor import (
     _SUBPROCESS_PROGRESS_TIMEOUT,
     _SUBPROCESS_WATCHDOG_INTERVAL,
 )
-from .progress_tracker import _load_task_from_redis
+from .progress_tracker import load_task_from_redis
 from .run_status import (
     STATUS_CANCELLED,
     STATUS_FAILED,
@@ -62,7 +62,7 @@ async def _record_terminal_if_done(task_id: str, source_id: str | None) -> bool:
     ``record_run_finished`` keeps the first terminal status of a run, so this is
     idempotent when the record is already right.  True when the task was terminal.
     """
-    status = (await _load_task_from_redis(task_id) or {}).get("status")
+    status = (await load_task_from_redis(task_id) or {}).get("status")
     if status not in TERMINAL_STATUSES:
         return False
     await record_run_finished(source_id, task_id, status, _RECOVERED_REASONS.get(status, ""))
@@ -157,7 +157,7 @@ async def _wait_with_watchdog(
         except asyncio.TimeoutError:
             pass  # Process still running — check progress
 
-        task_data = await _load_task_from_redis(task_id)
+        task_data = await load_task_from_redis(task_id)
         if task_data:
             if task_data.get("status") in TERMINAL_STATUSES:
                 return await proc.wait()

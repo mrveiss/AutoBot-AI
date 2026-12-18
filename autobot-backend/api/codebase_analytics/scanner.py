@@ -72,7 +72,6 @@ from .progress_tracker import _remove_queue_entries_redis  # noqa: F401
 from .progress_tracker import (
     _create_initial_task_state,
     _file_needs_reindex,
-    _load_task_from_redis,
 )
 from .progress_tracker import _mark_task_completed as _pt_mark_completed
 from .progress_tracker import _mark_task_failed as _pt_mark_failed
@@ -83,6 +82,9 @@ from .progress_tracker import (
 from .progress_tracker import _update_task_batch_info as _pt_update_task_batch_info
 from .progress_tracker import _update_task_phase as _pt_update_task_phase
 from .progress_tracker import _update_task_stats as _pt_update_task_stats
+from .progress_tracker import (
+    load_task_from_redis,
+)
 from .run_status import STATUS_CANCELLED, STATUS_COMPLETED, STATUS_FAILED, record_run_finished
 from .stats_aggregation import _aggregate_from_file_result  # noqa: F401
 from .stats_aggregation import (  # noqa: F401
@@ -152,7 +154,7 @@ async def _save_task_to_redis_bound(task_id: str) -> None:
 
 async def _load_task_from_redis_bound(task_id: str) -> Dict | None:
     """Load task from Redis (re-exported for convenience)."""
-    return await _load_task_from_redis(task_id)
+    return await load_task_from_redis(task_id)
 
 
 def _update_task_phase_bound(task_id: str, phase_id: str, status: str) -> None:
