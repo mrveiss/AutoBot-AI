@@ -111,14 +111,17 @@ def test_summary_gates_are_found_and_gate_runner_is_hosted_exactly_when_runner_i
     assert _jobs()["changes"]["outputs"]["gate_runner"] == "${{ steps.route.outputs.gate_runner }}"
     route = next(st for st in _jobs()["changes"]["steps"] if st.get("id") == "route")["run"]
     lines = [line.strip() for line in route.splitlines()]
-    # The trust branch, not the first whole-line `else` (the shard-route loop above it has its own, #23081).
-    opening = lines.index('if [ "${HEAVY}" = "true" ]; then')
-    branch = lines.index("else", opening)
-    echo = "echo '{}' >> \"$GITHUB_OUTPUT\""
-    routes = (("runner", '["self-hosted","autobot-heavy"]'), ("gate_runner", '["self-hosted","autobot-light"]'))
-    for key, pooled in routes:
-        assert echo.format(f"{key}={pooled}") in lines[:branch], f"{key} is not pooled on the trusted branch"
-        assert echo.format(f'{key}="ubuntu-latest"') in lines[branch:], f"{key} is not hosted on the other branch"
+    # #22945: each is hosted unless the trust gate AND an online runner of its label say otherwise; the value
+    # is executed per case in ci_shard_overflow_23081_test.py (test_the_run_wide_runners_follow_the_online_runners).
+    pooled = (
+        ("runner", "POOL_ONLINE", '["self-hosted","autobot-heavy"]'),
+        ("gate_runner", "LIGHT_ONLINE", '["self-hosted","autobot-light"]'),
+    )
+    for key, online, value in pooled:
+        assert f"{key}='\"ubuntu-latest\"'" in lines, f"{key} does not default to hosted"
+        want = f'if [ "${{HEAVY}}" = "true" ] && [ "${{{online}}}" -gt 0 ]; then {key}=\'{value}\'; fi'
+        assert want in lines, f"{key} is not pooled on the trusted, online branch"
+        assert f'echo "{key}=${{{key}}}" >> "$GITHUB_OUTPUT"' in lines
 
 
 def test_every_called_workflow_gets_the_runner_or_is_listed_hosted() -> None:

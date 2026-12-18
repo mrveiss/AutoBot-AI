@@ -28,17 +28,27 @@ def _route_step() -> dict:
 
 
 def _outputs(
-    tmp_path: Path, heavy: str, pool_shards: str, kali_shards: str = "", kali_online: str = "8", pool_online: str = "8"
+    tmp_path: Path,
+    heavy: str,
+    pool_shards: str,
+    kali_shards: str = "",
+    kali_online: str = "8",
+    pool_online: str = "8",
+    light_online: str = "8",
 ) -> dict[str, list[dict]]:
     step = _route_step()
     out = tmp_path / "github_output"
     out.write_text("", encoding="utf-8")
     env = {"PATH": "/usr/bin:/bin", "HEAVY": heavy, "POOL_SHARDS": pool_shards, "KALI_SHARDS": kali_shards}
-    env.update({"KALI_ONLINE": kali_online, "POOL_ONLINE": pool_online})  # #22945: the `live` step's counts
+    env.update(
+        {"KALI_ONLINE": kali_online, "POOL_ONLINE": pool_online, "LIGHT_ONLINE": light_online}
+    )  # #22945: the `live` step's counts
     env.update({"SHARD_COUNT": step["env"]["SHARD_COUNT"], "GITHUB_OUTPUT": str(out)})
     subprocess.run(["bash", "-c", step["run"]], env=env, check=True)  # nosec B603 B607  # fixed argv, no shell
     lines = out.read_text(encoding="utf-8").splitlines()
-    return {k: json.loads(v) for k, v in (ln.split("=", 1) for ln in lines) if k.endswith("_routes")}
+    return {
+        k: json.loads(v) for k, v in (ln.split("=", 1) for ln in lines) if k.endswith("_routes") or k.endswith("runner")
+    }
 
 
 def _routes(tmp_path: Path, heavy: str, pool_shards: str, kali_shards: str = "") -> list[dict]:
@@ -141,9 +151,10 @@ _LIVENESS = [
     ("0", "4", 0, 4),  # kali offline: its shards fall through to the shared pool (4 = capacity)
     ("0", "2", 0, 2),  # kali offline, two pool runners: the pooled tier is capped at 2, the rest hosted
     ("0", "0", 0, 0),  # kali and pool offline: everything hosted
-    ("2", "2", 2, 2),  # kali runners carry the heavy label too, so 2 heavy runners cap the pooled tier at 2
+    ("2", "2", 2, 0),  # the kali runners carry the heavy label too: 2 heavy - 2 kali = 0 shared-host runners
+    ("2", "3", 2, 1),  # 3 heavy - 2 kali = 1 shared-host runner caps the pooled tier at 1
     ("1", "4", 1, 3),  # one kali runner online caps the kali tier at 1; its other shard goes pooled
-    ("2", "1", 2, 1),  # one heavy-labelled runner online caps the pooled tier at 1
+    ("2", "1", 2, 0),  # fewer heavy-labelled runners than kali ones never goes negative
     ("", "", 0, 0),  # a failed query (empty counts) is hosted, never queued
 ]
 
@@ -173,20 +184,20 @@ def _live_outputs(tmp_path: Path, gh_body: str, heavy_on: str = "true") -> tuple
 
 
 def test_live_counts_online_runners_per_label(tmp_path: Path) -> None:
-    listing = "printf 'autobot-heavy\\nautobot-kali\\nautobot-heavy\\n'"
+    listing = "printf 'autobot-heavy\\nautobot-kali\\nautobot-heavy\\nautobot-light\\n'"
     counts, _ = _live_outputs(tmp_path, listing)
-    assert counts == {"kali_online": "1", "pool_online": "2"}
+    assert counts == {"kali_online": "1", "pool_online": "2", "light_online": "1"}
 
 
 def test_live_a_failed_query_counts_zero_and_warns(tmp_path: Path) -> None:
     counts, stdout = _live_outputs(tmp_path, "echo 'HTTP 403' >&2; exit 1")
-    assert counts == {"kali_online": "0", "pool_online": "0"}
+    assert counts == {"kali_online": "0", "pool_online": "0", "light_online": "0"}
     assert "::warning::runner query failed" in stdout and "HTTP 403" in stdout
 
 
 def test_live_does_not_query_when_heavy_runner_is_off(tmp_path: Path) -> None:
     counts, _ = _live_outputs(tmp_path, "exit 1", heavy_on="false")
-    assert counts == {"kali_online": "0", "pool_online": "0"}
+    assert counts == {"kali_online": "0", "pool_online": "0", "light_online": "0"}
 
 
 def test_live_uses_the_existing_push_token_not_a_new_secret() -> None:
@@ -203,3 +214,35 @@ def test_live_is_a_hosted_job_and_changes_waits_for_it() -> None:
     assert jobs["live"]["runs-on"] == _HOSTED and "needs" not in jobs["live"]
     assert jobs["changes"]["needs"] == ["live"]
     assert jobs["live"]["outputs"]["pool_online"] == "${{ steps.live.outputs.pool_online }}"
+
+
+def test_live_warning_is_one_line_and_never_starts_a_workflow_command(tmp_path: Path) -> None:
+    _, stdout = _live_outputs(tmp_path, "printf '::error::boom\\nsecond line\\r' >&2; exit 1")
+    (warning,) = [ln for ln in stdout.splitlines() if "runner query failed" in ln]
+    assert warning.startswith("::warning::") and "(#22945): ::" not in warning
+    assert "boom second line" in warning
+    assert len([ln for ln in stdout.splitlines() if ln.startswith("::")]) == 1
+
+
+def test_live_is_skipped_for_a_mirrored_fork_head() -> None:
+    step = next(s for s in ci_document()["jobs"]["live"]["steps"] if s.get("id") == "live")
+    assert step["if"] == "${{ !startsWith(github.ref, 'refs/heads/ci/pr-') }}"
+
+
+@pytest.mark.parametrize(
+    ("heavy", "kali", "pool", "light", "runner", "gate"),
+    [
+        ("true", "2", "4", "2", ["self-hosted", "autobot-heavy"], ["self-hosted", "autobot-light"]),  # all online
+        ("true", "0", "0", "2", _HOSTED, ["self-hosted", "autobot-light"]),  # no heavy runner: `runner` hosted
+        ("true", "2", "2", "0", ["self-hosted", "autobot-heavy"], _HOSTED),  # no light runner: gates hosted
+        ("true", "0", "0", "0", _HOSTED, _HOSTED),
+        ("true", "", "", "", _HOSTED, _HOSTED),  # a failed query
+        ("false", "2", "4", "2", _HOSTED, _HOSTED),  # untrusted run
+    ],
+)
+def test_the_run_wide_runners_follow_the_online_runners(
+    tmp_path: Path, heavy: str, kali: str, pool: str, light: str, runner: object, gate: object
+) -> None:
+    """#22945: `runner` and `gate_runner` are the pool only while a runner of their label is online, independently."""
+    out = _outputs(tmp_path, heavy, "4", "2", kali, pool, light)
+    assert (out["runner"], out["gate_runner"]) == (runner, gate)
