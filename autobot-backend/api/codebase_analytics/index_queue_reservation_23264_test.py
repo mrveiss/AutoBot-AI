@@ -134,13 +134,17 @@ async def test_a_killed_drain_is_recovered_by_the_next_drain_and_runs_once(env):
 
 
 @pytest.mark.asyncio
-async def test_recovery_requeues_an_expired_reservation_with_no_live_claim(env):
+async def test_recovery_requeues_an_expired_reservation_with_no_live_claim(env, monkeypatch):
+    chain = MagicMock()  # the drain retry a not-yet-lapsed reservation arms is owned here, never left running
+    monkeypatch.setattr(indexing, "_drain_chain", chain)
     await progress_tracker._pop_queue_entry_redis(ATLAS)
     local = deque()
     assert await progress_tracker.recover_index_queue_into(asyncio.Lock(), local) == 0  # not expired
+    chain.start.assert_called_once()  # outstanding: a retry pass is armed to look again
     await _lapse(env)
     assert await progress_tracker.recover_index_queue_into(asyncio.Lock(), local) == 1
     assert [e["source_id"] for e in local] == ["atlas"] and (await _reserved(env)) == {}
+    chain.start.assert_called_once()  # re-queued: nothing outstanding, nothing armed again
 
 
 @pytest.mark.asyncio
@@ -255,8 +259,8 @@ async def test_startup_recovery_schedules_a_pass_only_when_a_reservation_is_outs
     chain = MagicMock()
     monkeypatch.setattr(indexing, "_drain_chain", chain)
     await progress_tracker.recover_index_queue_into(asyncio.Lock(), deque())  # control: the queue holds ATLAS only
-    chain.start.assert_not_called()
-    await progress_tracker._persist_queue_entry(ATLAS)
+    chain.start.assert_not_called()  # recovery kept the one durable ATLAS entry, so the queue still holds it
     await progress_tracker._pop_queue_entry_redis(ATLAS)  # a worker died holding it, not lapsed at startup
+    assert (await _queue(env)) == []  # the reservation is the only copy left
     assert await progress_tracker.recover_index_queue_into(asyncio.Lock(), deque()) == 0
     chain.start.assert_called_once_with(indexing._drain_pass, indexing.KEEPALIVE_INTERVAL_S, indexing.INDEX_CLAIM_TTL_S)
