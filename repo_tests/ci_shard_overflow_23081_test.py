@@ -33,7 +33,7 @@ def _outputs(
     pool_shards: str,
     kali_shards: str = "",
     kali_online: str = "8",
-    pool_online: str = "8",
+    pool_online: str = "16",  # heavy-labelled runners include the kali ones: shared = pool_online - kali_online
     light_online: str = "8",
 ) -> dict[str, list[dict]]:
     step = _route_step()
@@ -176,6 +176,8 @@ def _live_outputs(tmp_path: Path, gh_body: str, heavy_on: str = "true") -> tuple
     out.write_text("", encoding="utf-8")
     env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "GH_TOKEN": "x", "REPO": "o/r", "HEAVY_ON": heavy_on}
     env.update({"GITHUB_OUTPUT": str(out), "RUNNER_TEMP": str(tmp_path)})
+    # The step sources the real scripts/lib/retry.sh from the workspace (retry_gh, #22828); no backoff wait.
+    env.update({"GITHUB_WORKSPACE": str(Path(__file__).resolve().parents[1]), "GH_RETRY_BACKOFF_SECONDS": "0"})
     done = subprocess.run(
         ["bash", "-c", step["run"]], env=env, check=True, capture_output=True, text=True
     )  # nosec B603 B607
