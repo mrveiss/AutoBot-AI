@@ -43,6 +43,7 @@ from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disc
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL, record_message_dropped
 from autobot_shared.websocket_subprotocol import accept_websocket
 from services.personality_service import resolve_voice_id
 from services.tts_client import get_tts_client
@@ -255,6 +256,7 @@ async def _queue_sentence(msg: dict, ws: WebSocket, queue: BoundedEventQueue) ->
     try:
         queue.put_nowait((text, resolve_voice_id(msg.get("voice_id", ""), language), language))
     except asyncio.QueueFull:
+        record_message_dropped(DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL)  # #23256: a rejected sentence is a counted drop
         await _send_json(ws, {"type": "error", "code": "sentence_queue_full", "message": "Sentence queue is full"})
 
 

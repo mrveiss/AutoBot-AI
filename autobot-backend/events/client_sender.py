@@ -47,6 +47,16 @@ SendFn = Callable[[Any], Awaitable[None]]
 DropFn = Callable[["ClientSender", str], Awaitable[None]]
 
 
+def log_broadcast_send_failure(exc: Exception) -> None:
+    """Log a failed broadcast send as lost-connection (info) or unexpected (error); the caller re-raises (#23255)."""
+    if not isinstance(exc, RuntimeError):
+        logger.error("Unexpected error in WebSocket broadcast: %s", exc)
+    elif "websocket" in str(exc).lower() or "connection" in str(exc).lower():
+        logger.info("WebSocket connection lost during broadcast: %s", exc)
+    else:
+        logger.error("Runtime error in WebSocket broadcast: %s", exc)
+
+
 class ClientSender:
     """One client's bounded FIFO send queue and writer task."""
 

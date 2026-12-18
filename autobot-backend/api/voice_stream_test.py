@@ -199,3 +199,29 @@ class TestSentenceQueueBound:
         ctx["queue_worker_task"].cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await ctx["queue_worker_task"]
+
+
+class TestSentenceRejectionIsCounted:
+    @staticmethod
+    def _dropped() -> float:
+        from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
+
+        labels = {"namespace": "queues", "reason": "queue_full"}
+        return (
+            get_metrics_manager().registry.get_sample_value("autobot_websocket_messages_dropped_total", labels) or 0.0
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_rejected_sentence_increments_the_drop_count_and_an_admitted_one_does_not(self):
+        from api.voice_stream import _queue_sentence
+        from autobot_shared.bounded_queue import BoundedEventQueue
+
+        ws, queue = _FakeWebSocket(), BoundedEventQueue(1)
+        before = self._dropped()
+
+        await _queue_sentence({"text": "one"}, ws, queue)  # room: admitted
+        assert self._dropped() == before
+
+        await _queue_sentence({"text": "two"}, ws, queue)  # full: rejected
+        assert self._dropped() == before + 1
+        assert ws.sent[-1]["code"] == "sentence_queue_full"

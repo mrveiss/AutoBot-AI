@@ -24,6 +24,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from chat_history.message_schema import ATTACHMENT_NOTICE_TYPE
 from events.bus import get_event_bus
+from events.client_sender import log_broadcast_send_failure
 from security.session_company import connection_company, session_in_company
 from type_defs.common import BROADCAST_EVENT_TYPES, SKIP_WEBSOCKET_PERSISTENCE_TYPES
 
@@ -588,13 +589,9 @@ async def _create_broadcast_event_handler(websocket: WebSocket, chat_history_man
             if not await _event_is_for_user(event_data, current_user_id, owner_cache, company):
                 return
             await websocket.send_json(event_data)
-        except RuntimeError as e:
-            lost = "websocket" in str(e).lower() or "connection" in str(e).lower()
-            (logger.info if lost else logger.error)("WebSocket broadcast failed (lost=%s): %s", lost, e)
-            raise  # #23255: the ClientSender must see the failure to drop and close this client
         except Exception as e:
-            logger.error("Unexpected error in WebSocket broadcast: %s", e)
-            raise
+            log_broadcast_send_failure(e)
+            raise  # #23255: the ClientSender must see the failure to drop and close this client
 
     return broadcast_event
 
