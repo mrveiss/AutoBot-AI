@@ -37,12 +37,17 @@ from autobot_shared.user_management.revocation_outcome import (
 from testkit.fake_async_session import FakeAsyncSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _real_orm_import import SLM_ROOT, import_modules_with_real_orm  # noqa: E402
+from _real_orm_import import SLM_ROOT, USER_SERVICE_BASE_LAYER, import_modules_with_real_orm  # noqa: E402
 
 _PROVISIONING = "user_management.services.scim_provisioning"
 # The root conftest stubs ``user_management.services`` as a non-package, so the new module is file-loaded.
-provisioning, scim, base_service, user_service = import_modules_with_real_orm(
-    ("api.scim", "autobot_shared.user_management.base_service", "autobot_shared.user_management.user_service"),
+provisioning, scim, base_service, *_, user_service = import_modules_with_real_orm(
+    (
+        "api.scim",
+        "autobot_shared.user_management.base_service",
+        *USER_SERVICE_BASE_LAYER,
+        "autobot_shared.user_management.user_service",
+    ),
     path_loaded={_PROVISIONING: SLM_ROOT / "user_management" / "services" / "scim_provisioning.py"},
 )
 TenantContext, UserService = base_service.TenantContext, user_service.UserService
