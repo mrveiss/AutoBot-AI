@@ -165,3 +165,44 @@ async def test_contrast_a_refusal_is_not_cached(redis):
 async def test_empty_ids_resolve_nothing(redis):
     assert await module.verified_slack_identity("", "sec") is None
     assert await module.verified_slack_identity("owner", "") is None
+
+
+@pytest.mark.asyncio
+async def test_confirm_raises_when_slack_cannot_be_asked_but_verified_just_refuses(redis):
+    with pytest.raises(module.SlackUnavailable):
+        await _confirm_with(GOOD, status=503)
+    assert (await _verify(GOOD, status=503))[0] is None
+
+
+@pytest.mark.asyncio
+async def test_confirm_raises_when_the_credential_store_errors(redis):
+    store, _ = _store(error=OSError("db busy"))
+    with (
+        store,
+        _version(),
+        patch.object(module, "get_http_client", MagicMock()),
+        pytest.raises(module.SlackUnavailable),
+    ):
+        await module.confirm_slack_identity("owner", "sec")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [{"ok": False, "error": "token_revoked"}, {**GOOD, "bot_id": "B1"}])
+async def test_contrast_confirm_returns_none_for_a_definite_refusal(redis, body):
+    assert await _confirm_with(body) is None
+
+
+async def _confirm_with(body, status=200):
+    http, _ = _http(body, status)
+    store, _ = _store()
+    with store, _version(), patch.object(module, "get_http_client", return_value=http):
+        return await module.confirm_slack_identity("owner", "sec")
+
+
+@pytest.mark.asyncio
+async def test_a_rotating_user_token_is_refused_without_asking_slack(redis):
+    http, seen = _http(GOOD)
+    store, _ = _store(token="xoxe.xoxp-1-abc")
+    with store, _version(), patch.object(module, "get_http_client", return_value=http):
+        assert await module.verified_slack_identity("owner", "sec") is None
+    assert seen == {}

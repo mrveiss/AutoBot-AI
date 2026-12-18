@@ -45,6 +45,14 @@ class FakeRedis:
     async def hgetall(self, key):
         return {k.encode(): v for k, v in self.hashes.get(key, {}).items()}
 
+    async def eval(self, script, numkeys, key, secret_id, version, senders):
+        stored = self.hashes.get(key, {})
+        current = tuple(stored.get(f, b"").decode() for f in ("bound_secret_id", "bound_version", "allowed_senders"))
+        if current != (secret_id, version, senders):
+            return 0
+        del self.hashes[key]
+        return 1
+
 
 def _ownership(reason="owner_match"):
     return {"authorized": True, "user_data": {"user_id": OWNER, "username": "alice"}, "reason": reason}
@@ -65,6 +73,7 @@ def client(redis):
         patch.object(sharing, "validate_session_ownership", AsyncMock(return_value=_ownership())),
         patch.object(route, "verified_slack_identity", AsyncMock(return_value=VERIFIED)),
         patch("services.secret_binding.binding_holds", AsyncMock(return_value=True)),
+        patch("services.slack_identity.confirm_slack_identity", AsyncMock(return_value=VERIFIED)),
     ):
         yield TestClient(app)
 
@@ -104,7 +113,9 @@ def test_body_allowed_senders_is_ignored_the_verified_id_is_used(client, redis):
 
 def test_no_verified_identity_is_409_and_registers_nothing(client, redis):
     with patch.object(route, "verified_slack_identity", AsyncMock(return_value=None)):
-        assert client.put(URL, json=_body()).status_code == 409
+        response = client.put(URL, json=_body())
+    assert response.status_code == 409
+    assert "xoxp-" in response.json()["detail"]
     assert redis.hashes == {}
 
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Dict, Optional
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.chat_session_sharing import validate_session_owner
 from api.schemas_common import DataResponse
@@ -29,6 +29,9 @@ logger = get_logger(__name__)
 router = APIRouter(tags=["chat-sessions"])
 
 _PLATFORM = "slack"
+#: The one wording for every refusal to verify (no such secret, not yours, bot, revoked, rotating token): it names
+#: the accepted token kind and nothing about whether a secret exists for anyone else.
+_UNVERIFIED_DETAIL = "Only a Slack user token (xoxp-) from your own secrets is accepted"
 
 
 #: Ownership reasons that mean nothing was checked: the caller may be the synthetic dev user, so no person is proven.
@@ -84,7 +87,7 @@ async def register_remote_approval(
     owner_id = _owner_id(ownership)
     identity = await verified_slack_identity(owner_id, body.secret_id)
     if identity is None:
-        raise fixed_refusal(409)
+        raise HTTPException(status_code=409, detail=_UNVERIFIED_DETAIL)
     target = RemoteTarget(
         platform=_PLATFORM,
         channel_id=body.channel_id,

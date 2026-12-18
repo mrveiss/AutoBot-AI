@@ -43,6 +43,17 @@ _REMOTE_FLAG_KEY_PREFIX = "approval:remote:"
 REMOTE_FLAG_TTL_SECONDS = env_int("AUTOBOT_REMOTE_APPROVAL_FLAG_TTL_SECONDS", 604800)
 
 
+#: Delete the hash only while it still holds the bound secret, version and senders that were checked. One script,
+#: so a registration made between the check and the delete is not wiped.
+_DROP_IF_UNCHANGED_LUA = """
+local v = redis.call('HMGET', KEYS[1], 'bound_secret_id', 'bound_version', 'allowed_senders')
+if (v[1] or '') == ARGV[1] and (v[2] or '') == ARGV[2] and (v[3] or '') == ARGV[3] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+
 class ApprovalSender(Protocol):
     """Sends one already-composed approval message to a channel.
 
@@ -120,24 +131,32 @@ class RemoteApprovalRouting:
             logger.error("Failed to read remote routing for %s: %s", session_id, exc)
             return None
         target = _target_from_hash(data)
-        if target is None or await self._binding_holds(target):
+        if target is None:
+            return None
+        from services.remote_target_verification import Verdict, target_verdict
+
+        verdict = await target_verdict(target)
+        if verdict is Verdict.HOLDS:
             return target
-        logger.warning("Remote routing for %s dropped: the secret it was verified from changed or is gone", session_id)
-        await self.set_remote(session_id, None)
+        if verdict is Verdict.DROP:
+            logger.warning("Remote routing for %s dropped: nothing backs its allowed senders any more", session_id)
+            await _drop_if_unchanged(redis, session_id, target)
         return None
 
-    @staticmethod
-    async def _binding_holds(target: RemoteTarget) -> bool:
-        """A target bound to a secret holds only while that secret is unchanged; an unbound one always holds."""
-        if not target.bound_secret_id:
-            return True
-        from services.secret_binding import binding_holds
 
-        try:
-            return await binding_holds(target.bound_owner_id, target.bound_secret_id, target.bound_version)
-        except Exception as exc:  # noqa: BLE001 - unverifiable is not verified: fail closed to in-app
-            logger.error("Could not re-verify the secret a remote target is bound to: %s", exc)
-            return False
+async def _drop_if_unchanged(redis, session_id: str, target: RemoteTarget) -> None:
+    """Delete the target only while it is still the one that was checked, so a newer registration survives."""
+    try:
+        await redis.eval(
+            _DROP_IF_UNCHANGED_LUA,
+            1,
+            f"{_REMOTE_FLAG_KEY_PREFIX}{session_id}",
+            target.bound_secret_id,
+            target.bound_version,
+            ",".join(target.allowed_senders),
+        )
+    except Exception as exc:  # noqa: BLE001 - the call is already refused; a stale key is dropped on a later use
+        logger.error("Could not drop remote routing for %s: %s", session_id, type(exc).__name__)
 
 
 def _target_from_hash(data: dict) -> Optional[RemoteTarget]:

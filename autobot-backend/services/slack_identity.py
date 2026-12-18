@@ -8,6 +8,11 @@ A session's remote approval target must name who may answer it. That name is nev
 ``user_id`` Slack's ``auth.test`` returns for the person's own Slack **user** token, which they keep on the secrets
 page. A token whose ``auth.test`` carries a ``bot_id`` identifies an app, not a person, so it proves nobody and is
 refused. Every failure returns None: no verified identity means no remote target (in-app only).
+
+Only classic Slack user tokens (``xoxp-``) are accepted. A rotating user token (``xoxe.xoxp-``) is refused, because
+the stored value would expire and nothing here refreshes it. A caller that must tell "Slack did not answer" from
+"the token is not acceptable" uses :func:`confirm_slack_identity`, which raises :class:`SlackUnavailable` for the
+former.
 """
 
 from __future__ import annotations
@@ -40,6 +45,10 @@ _USER_TOKEN_PREFIX = "xoxp-"  # nosec B105  # the Slack token-kind marker, not a
 SLACK_IDENTITY_TTL_SECONDS = env_int("AUTOBOT_SLACK_IDENTITY_TTL_SECONDS", 300)
 
 
+class SlackUnavailable(Exception):
+    """Slack, the secret store or the cache could not be asked; nothing is known about the token either way."""
+
+
 @dataclass(frozen=True)
 class SlackIdentity:
     """A Slack person, as Slack itself reported them for the person's own token."""
@@ -64,7 +73,11 @@ def _identity_from_body(body: Any) -> Optional[SlackIdentity]:
 
 
 async def _auth_test(token: str) -> Optional[SlackIdentity]:
-    """Ask Slack who *token* belongs to, through the guarded vendor egress."""
+    """Ask Slack who *token* belongs to, through the guarded vendor egress.
+
+    None is Slack's definite "not a person we accept". An error, a non-200 or an unreadable body raises
+    :class:`SlackUnavailable`: it says nothing about the token.
+    """
     try:
         async with get_http_client().tracked_request(
             "POST",
@@ -75,12 +88,10 @@ async def _auth_test(token: str) -> Optional[SlackIdentity]:
             guard_egress=VENDOR_API_EGRESS,
         ) as resp:
             if resp.status != 200:
-                logger.warning("Slack auth.test answered HTTP %d", resp.status)
-                return None
+                raise SlackUnavailable(f"auth.test answered HTTP {resp.status}")
             return _identity_from_body(await resp.json(content_type=None))
     except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
-        logger.warning("Slack auth.test failed: %s", exc)
-        return None
+        raise SlackUnavailable(type(exc).__name__) from exc
 
 
 async def _read_token(owner_id: str, secret_id: str) -> Optional[str]:
@@ -90,6 +101,8 @@ async def _read_token(owner_id: str, secret_id: str) -> Optional[str]:
     except (LookupError, PermissionError, ValueError) as exc:
         logger.warning("Slack credential %s is not usable for its caller: %s", secret_id, type(exc).__name__)
         return None
+    except Exception as exc:  # noqa: BLE001 - an unreadable store says nothing about the credential
+        raise SlackUnavailable(type(exc).__name__) from exc
     token = creds.get("token")
     if not isinstance(token, str) or not token.startswith(_USER_TOKEN_PREFIX):
         logger.warning("Secret %s is not a Slack user token - refused as an approver identity", secret_id)
@@ -140,15 +153,7 @@ async def _remember(owner_id: str, secret_id: str, identity: SlackIdentity) -> N
         logger.error("Slack identity cache write failed: %s", exc)
 
 
-async def verified_slack_identity(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
-    """The Slack person *owner_id*'s stored token *secret_id* proves, else None.
-
-    The credential store releases a secret only to its own owner, so one person's token can never vouch for another.
-    A cached answer is used only while the secret's version is unchanged; the version is read **before** the token,
-    so a rotation racing the read leaves a version older than the token and the next use verifies again.
-    """
-    if not owner_id or not secret_id:
-        return None
+async def _resolve(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
     identity = await _cached(owner_id, secret_id)
     if identity is not None:
         return identity
@@ -162,3 +167,34 @@ async def verified_slack_identity(owner_id: str, secret_id: str) -> Optional[Sla
     identity = SlackIdentity(verified.team_id, verified.user_id, version)
     await _remember(owner_id, secret_id, identity)
     return identity
+
+
+async def confirm_slack_identity(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
+    """The Slack person *owner_id*'s stored token *secret_id* proves, else None; raises when it cannot be told.
+
+    The credential store releases a secret only to its own owner, so one person's token can never vouch for another.
+    A cached answer is used only while the secret's version is unchanged, so a token revoked at Slack stops being
+    confirmed once the cache entry (``AUTOBOT_SLACK_IDENTITY_TTL_SECONDS``) has expired. The version is read
+    **before** the token, so a rotation racing the read leaves a version older than the token and the next use
+    verifies again.
+
+    Returns None for a definite refusal (no such secret, not the caller's, not a user token, a bot, ``ok: false``).
+    Raises :class:`SlackUnavailable` when the answer could not be obtained.
+    """
+    if not owner_id or not secret_id:
+        return None
+    try:
+        return await _resolve(owner_id, secret_id)
+    except SlackUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - anything unexpected is "could not be told", never "refused"
+        raise SlackUnavailable(type(exc).__name__) from exc
+
+
+async def verified_slack_identity(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
+    """:func:`confirm_slack_identity` that fails closed: None when refused **or** when it could not be told."""
+    try:
+        return await confirm_slack_identity(owner_id, secret_id)
+    except SlackUnavailable as exc:
+        logger.warning("Slack identity could not be verified: %s", exc)
+        return None

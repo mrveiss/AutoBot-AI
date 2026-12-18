@@ -141,9 +141,11 @@ register_env_var(
         type=int,
         default=300,
         description=(
-            "How long a verified Slack identity (the user id Slack's auth.test returns for a person's "
-            "own stored user token) is cached before it is verified again. Lowering it makes a revoked "
-            "or rotated token stop admitting that person as an approver sooner (#23307)."
+            "How long a verified Slack identity (the user id Slack's auth.test returns for a person's own "
+            "stored user token) is cached before Slack is asked again. Each use of a Slack remote approval "
+            "target re-confirms its sender through that cache, so a token revoked at Slack stops admitting "
+            "that person, and the target is dropped, within this many seconds. Deleting or rotating the "
+            "stored secret takes effect at once, not after this delay (#23307)."
         ),
         component="approvals",
     )
