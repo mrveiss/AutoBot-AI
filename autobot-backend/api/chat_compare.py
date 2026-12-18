@@ -75,6 +75,39 @@ def _parse_provider_model(spec: str) -> tuple[str, str]:
     return spec.strip(), ""
 
 
+def _build_compare_request(model_spec: str, messages: List[Dict], user_id: str | None):
+    """The streaming chat request for one model of a comparison, with its spend attribution (#16924)."""
+    from llm_shared.models import LLMRequest
+
+    provider_name, model_name = _parse_provider_model(model_spec)
+    return LLMRequest(
+        messages=messages,
+        llm_type=LLMType.CHAT,
+        provider=provider_name or None,
+        model_name=model_name or None,
+        stream=True,
+        metadata=spend_attribution(user_id=user_id, endpoint=_COMPARE_ENDPOINT),
+    )
+
+
+async def _resolve_provider(model_spec: str, llm_request):
+    """Return ``(provider, None)``, or ``(None, error_sse)`` when the model cannot be served."""
+    from llm_shared import get_provider_registry
+
+    provider_name, _ = _parse_provider_model(model_spec)
+    try:
+        provider = await get_provider_registry().get_provider_for_request(
+            provider_name=provider_name or None,
+            request=llm_request,
+        )
+    except AllCredentialsNeedReauthError as exc:
+        return None, _sse({"model": model_spec, "error": str(exc), "done": True})
+    if provider is None:
+        error = f"No provider available for {model_spec!r}"
+        return None, _sse({"model": model_spec, "error": error, "done": True})
+    return provider, None
+
+
 async def _stream_single_model(
     model_spec: str,
     messages: List[Dict],
@@ -89,46 +122,18 @@ async def _stream_single_model(
     rather than going through ``LLMService.stream()``: a comparison must answer
     from the model asked for, and that path falls back to other models.
     """
-    from llm_shared import get_provider_registry
-    from llm_shared.models import LLMRequest
-
-    provider_name, model_name = _parse_provider_model(model_spec)
     try:
-        registry = get_provider_registry()
-        llm_request = LLMRequest(
-            messages=messages,
-            llm_type=LLMType.CHAT,
-            provider=provider_name or None,
-            model_name=model_name or None,
-            stream=True,
-            metadata=spend_attribution(user_id=user_id, endpoint=_COMPARE_ENDPOINT),
-        )
-        try:
-            provider = await registry.get_provider_for_request(
-                provider_name=provider_name or None,
-                request=llm_request,
-            )
-        except AllCredentialsNeedReauthError as exc:
-            yield _sse({"model": model_spec, "error": str(exc), "done": True})
+        llm_request = _build_compare_request(model_spec, messages, user_id)
+        provider, error = await _resolve_provider(model_spec, llm_request)
+        if error is not None:
+            yield error
             return
-        if provider is None:
-            yield _sse(
-                {
-                    "model": model_spec,
-                    "error": f"No provider available for {model_spec!r}",
-                    "done": True,
-                }
-            )
-            return
-
         # #23255: closing this stream awaits the spend record before a cancellation completes
         async with aclosing(recorded_stream(provider, llm_request)) as stream:
             async for chunk in stream:
                 if chunk:
                     yield _sse({"model": model_spec, "delta": chunk, "done": False})
-
         yield _sse({"model": model_spec, "done": True})
-
     except Exception as exc:
         logger.warning("compare stream error for %s: %s", model_spec, exc)
         # Issue #9410: Never leak exception details in SSE streams

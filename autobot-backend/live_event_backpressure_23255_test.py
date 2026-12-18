@@ -479,7 +479,7 @@ async def test_closing_the_fan_out_awaits_the_nested_recording_stream_cleanup():
     with (
         patch.object(chat_compare, "COMPARE_QUEUE_MAX", 1),
         patch.object(chat_compare, "recorded_stream", recording_stream),
-        patch.object(chat_compare, "spend_attribution", return_value={}),
+        patch.object(chat_compare, "_build_compare_request", return_value=object()),
         patch("llm_shared.get_provider_registry", return_value=registry),
     ):
         fan_out = chat_compare._fan_out_stream(["p/m"], [{"role": "user", "content": "hi"}])
