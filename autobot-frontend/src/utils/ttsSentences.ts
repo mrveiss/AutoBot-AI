@@ -11,7 +11,7 @@
  * replies (#12502).
  */
 
-import { findSentenceBoundaries } from './ttsSentenceBoundaries'
+import { endsWithHeldTerminator, findSentenceBoundaries } from './ttsSentenceBoundaries'
 
 export interface ExtractedSentences {
   /** Complete sentences (>= minChars) ready to dispatch to TTS. */
@@ -293,7 +293,8 @@ export function extractOpeningChunk(
   const lastGap = /\s+(?=\S*$)/.exec(text)
   if (!lastGap || lastGap.index === 0) return null
   const end = lastGap.index + lastGap[0].length
-  if (insideLink(text.slice(0, end))) return null
+  // A held "Dr. " or "... " is not a sentence end: cutting after it would split the phrase (#23313).
+  if (insideLink(text.slice(0, end)) || endsWithHeldTerminator(text.slice(0, lastGap.index))) return null
   return { spans: [text.slice(0, end)], consumed: end }
 }
 

@@ -9,7 +9,8 @@
 // the old regex needed whitespace after a terminator, so it never split inside them.
 
 import { describe, it, expect } from 'vitest'
-import { MIN_TTS_SENTENCE_CHARS, createTtsStream, extractCompleteSentences } from '../ttsSentences'
+import { MIN_TTS_SENTENCE_CHARS, createTtsStream, extractCompleteSentences, extractOpeningChunk } from '../ttsSentences'
+import { findSentenceBoundaries } from '../ttsSentenceBoundaries'
 
 /** Every sentence the splitter finds in `text`, plus the unterminated remainder. */
 function split(text: string): string[] {
@@ -88,4 +89,18 @@ describe('sentence boundaries — streaming (#23313)', () => {
   it('lets no opening chunk jump ahead of a short CJK sentence held for merging (#13103)', () => {
     expect(createTtsStream().next('你好。我很好')).toEqual({ spans: [], consumed: 0 })
   })
+})
+
+describe('sentence boundaries — opening chunk and cost (#23313)', () => {
+  it.each([
+    'Please contact the highly experienced specialist Dr. ',
+    'I have been thinking about this for quite a while... ',
+  ])('never cuts an opening right after a held abbreviation or ellipsis: %j', (text) => {
+    expect(text.length).toBeGreaterThanOrEqual(48) // long enough for the word fallback
+    expect(extractOpeningChunk(text)).toBeNull()
+  })
+
+  it.each(['.', '！'])('scans a long unfinished %j run in linear time', (mark) => {
+    expect(findSentenceBoundaries(mark.repeat(50_000))).toEqual([])
+  }, 2000)
 })

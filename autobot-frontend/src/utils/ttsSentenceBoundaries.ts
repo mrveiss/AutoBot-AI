@@ -37,13 +37,15 @@ const ABBREVIATION_SET = new Set(Object.values(ABBREVIATIONS).flat())
 
 // Terminators that need whitespace after them: Latin . ! ? and the ellipsis,
 // the Arabic question mark and the Urdu full stop; then any closing quotes or brackets.
-const SPACED_TERMINATOR = /[.!?…؟۔]+["'”’)\]]*(\s+)/g
+// Both patterns start only at the first character of a terminator run, so a long
+// unfinished run is scanned once, not once per position (linear, not quadratic).
+const SPACED_TERMINATOR = /(?<![.!?…؟۔])[.!?…؟۔]+["'”’)\]]*(\s+)/g
 // CJK and full-width terminators end a sentence with no space after them. The
 // whole terminator-and-closer run must be followed by a character outside it,
 // so a run at the end of a slice is held whole until the next slice shows it is
 // complete (it never backtracks to split a closer off). The full-width period
 // is left out: it is also the full-width decimal point ("３．１４").
-const CJK_TERMINATOR = /[。！？]+[」』”’)）\]]*(?![。！？」』”’)）\]])(\s*)(?=\S)/g
+const CJK_TERMINATOR = /(?<![。！？])[。！？]+[」』”’)）\]]*(?![。！？」』”’)）\]])(\s*)(?=\S)/g
 
 /** The word before a terminator run starting at `at`, lowercased, without leading quotes or brackets. */
 function wordBefore(text: string, at: number): string {
@@ -77,4 +79,13 @@ export function findSentenceBoundaries(text: string): SentenceBoundary[] {
     found.push({ end: next - m[1].length, next })
   }
   return found.sort((a, b) => a.end - b.end)
+}
+
+/**
+ * Does `text` end in a period or ellipsis (plus closers)? Where no boundary was
+ * found, such an ending is a held abbreviation or ellipsis whose sentence goes
+ * on, so nothing may be cut right after it (#23313).
+ */
+export function endsWithHeldTerminator(text: string): boolean {
+  return /[.…]["'”’)\]]*$/.test(text)
 }
