@@ -573,4 +573,5 @@ DECLARED_SCOPES = {
         "scripts",
         "tools",
     ),
+    "bare-interpreter-git-scripts": ("pipeline-scripts",),
 }
