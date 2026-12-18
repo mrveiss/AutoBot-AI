@@ -371,8 +371,7 @@ class StreamingCommandExecutor:
                 # Issue #509: O(1) set difference instead of O(n) list operations
                 remaining_tasks = pending
         finally:
-            for task in remaining_tasks:
-                await cancel_and_reap(task)  # #23255: the reader tasks must be finished, not just asked to stop
+            await cancel_and_reap(*remaining_tasks)  # #23255: all readers cancelled first, then all finished
 
     async def _safe_get_task_chunks(self, task: asyncio.Task) -> List[ExecChunk]:
         """Safely get chunks from completed task. (Issue #315 - extracted)"""

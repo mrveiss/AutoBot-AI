@@ -27,18 +27,23 @@ def new_chunk_queue() -> BoundedEventQueue:
     return BoundedEventQueue(CHUNK_QUEUE_MAX, name="exec chunk queue")
 
 
-async def cancel_and_reap(task: asyncio.Task) -> None:
-    """Cancel *task* and wait until it has finished (#23255).
+async def cancel_and_reap(*tasks: asyncio.Task) -> None:
+    """Cancel every task in *tasks*, then wait until all have finished (#23255).
 
     The producer of a bounded queue parks at ``put`` once the consumer stops reading, so an abandoned
-    stream must cancel and await it. Waiting uses ``asyncio.wait`` so the task's own ``CancelledError``
-    is never raised here while the caller's own cancellation still propagates; any other failure of the
-    task is logged, not dropped.
+    stream must cancel and await it. All tasks are cancelled before the first await, so a second
+    cancellation of the caller mid-reap cannot leave a task running. Waiting uses ``asyncio.wait`` so a
+    task's own ``CancelledError`` is never raised here while the caller's own cancellation still
+    propagates; any other failure of a task is logged, not dropped.
     """
-    task.cancel()
-    await asyncio.wait({task})
-    if not task.cancelled() and task.exception() is not None:
-        logger.error("Stream producer failed", exc_info=task.exception())
+    if not tasks:
+        return
+    for task in tasks:
+        task.cancel()
+    await asyncio.wait(set(tasks))
+    for task in tasks:
+        if not task.cancelled() and task.exception() is not None:
+            logger.error("Stream task %s failed", task.get_name(), exc_info=task.exception())
 
 
 async def pump_chunks(source: AsyncIterator[Any], chunk_queue: BoundedEventQueue, sentinel: object) -> None:

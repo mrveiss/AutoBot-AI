@@ -465,10 +465,12 @@ async def test_closing_the_fan_out_awaits_the_nested_recording_stream_cleanup():
     from api import chat_compare
 
     recorded = []
+    produced = {"n": 0}
 
     async def recording_stream(_provider, _request):  # the inner layer: spend is recorded in its finally
         try:
             while True:
+                produced["n"] += 1
                 yield "chunk"
         finally:
             await asyncio.sleep(0.02)  # gated: only an awaited close can see this finish
@@ -484,7 +486,7 @@ async def test_closing_the_fan_out_awaits_the_nested_recording_stream_cleanup():
     ):
         fan_out = chat_compare._fan_out_stream(["p/m"], [{"role": "user", "content": "hi"}])
         await fan_out.__anext__()
-        await asyncio.sleep(0.05)  # the drain is parked in queue.put with the outer stream suspended at its yield
+        await _until(lambda: produced["n"] >= 3)  # one consumed, one queued at the bound, the third parks the drain
         await fan_out.aclose()
 
     assert recorded == [True]
