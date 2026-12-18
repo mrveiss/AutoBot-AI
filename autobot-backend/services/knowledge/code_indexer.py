@@ -448,6 +448,8 @@ class CodeIndexer:
         # run; lazily seeded (#13469) so cross-file/cross-run call resolution
         # does not require every source file to be reprocessed on every run.
         self._known_ids: set[str] | None = None
+        # #22985: during index_directory, file -> (edges, unresolved count): a later file may define the target
+        self._late_edges: dict[str, tuple[list[dict], int]] | None = None
 
     async def _read(self, **kwargs: Any) -> Any:
         """``collection.get`` for a sync or an async collection (#22435)."""
@@ -716,8 +718,7 @@ class CodeIndexer:
             aggregate = CodeIndexResult()
             paths, unsupported = await self._collect_source_files(root_dir)
             self._record_unsupported(aggregate, unsupported)
-            for path in paths:
-                self._accumulate(aggregate, await self.index_file(str(path), root_dir=root_dir, force=force))
+            await self._index_paths(paths, root_dir, force, aggregate)
             aggregate.files_with_extractor = len(paths)
             aggregate.files_total = len(paths) + len(unsupported)
             await self._write_provenance(root_dir, aggregate)
@@ -726,10 +727,8 @@ class CodeIndexer:
     async def _embed_provenance(self, document: str) -> "list[float] | None":
         """Embed the provenance record, or None (logged) when the model fails.
 
-        The record shares the docs collection, whose vector dimension is fixed by its first insert. A
-        placeholder vector would be rejected on a populated collection and - far worse - *accepted* on an
-        empty one, pinning it to that dimension and permanently breaking every later real upsert. So it is
-        embedded with the same model as every other record.
+        The docs collection's vector dimension is fixed by its first insert: a placeholder vector would be
+        *accepted* on an empty one and break every later real upsert, so the record uses the real model.
         """
         try:
             return await asyncio.to_thread(self._embed_model.get_text_embedding, document)
@@ -903,16 +902,49 @@ class CodeIndexer:
         result.nodes += len(nodes)
 
         resolved_by_source = self._resolve_edges(extracted["edges"])
-        # #13508: count what resolution achieved while the outcome is in hand.
+        unresolved = self._count_resolutions(resolved_by_source, result)
+        if unresolved and self._late_edges is not None:
+            self._late_edges[rel_path] = (extracted["edges"], unresolved)  # #22985: a later file may define the target
+        if not await self._upsert_edges(resolved_by_source, rel_path, node_embeddings):
+            result.errors.append(f"{rel_path}: failed to upsert call edges")
+
+    @staticmethod
+    def _count_resolutions(resolved_by_source: dict, result: CodeIndexResult) -> int:
+        """#13508: count what resolution achieved while the outcome is in hand; returns the unresolved calls."""
+        unresolved = 0
         for calls in resolved_by_source.values():
             for _edge, resolved in calls:
                 result.edges += 1
-                if resolved.resolved:
-                    result.resolved_edges += 1
-                else:
-                    result.unresolved_edges += 1
-        if not await self._upsert_edges(resolved_by_source, rel_path, node_embeddings):
-            result.errors.append(f"{rel_path}: failed to upsert call edges")
+                result.resolved_edges += bool(resolved.resolved)
+                unresolved += not resolved.resolved
+        result.unresolved_edges += unresolved
+        return unresolved
+
+    async def _index_paths(self, paths: list, root_dir: str, force: bool, aggregate: CodeIndexResult) -> None:
+        """Index each file, then resolve the calls that pointed at a file visited later (#22985)."""
+        self._late_edges = {}
+        try:
+            for path in paths:
+                self._accumulate(aggregate, await self.index_file(str(path), root_dir=root_dir, force=force))
+            await self._re_resolve_late_edges(aggregate)
+        finally:
+            self._late_edges = None
+
+    async def _re_resolve_late_edges(self, aggregate: CodeIndexResult) -> None:
+        """#22985: a forward call stayed ``resolved: False`` (each file saw only earlier files' nodes); fix it
+        now that every node of the run is known. Records are updated, so no embedding is recomputed."""
+        for rel_path, (edges, unresolved) in (self._late_edges or {}).items():
+            ids, documents, metadatas = self._edge_refresh_batch(edges, rel_path)
+            try:
+                await self._write(self._collection.update, ids=ids, documents=documents, metadatas=metadatas)
+            except WriteFenced:
+                raise
+            except Exception as exc:
+                logger.warning("%s: late call resolution failed, edges stay as first written: %s", rel_path, exc)
+                continue
+            fixed = unresolved - sum(1 for meta in metadatas if not meta["resolved"])
+            aggregate.resolved_edges += fixed
+            aggregate.unresolved_edges -= fixed
 
     def _resolve_edges(self, edges: list[dict]) -> dict[str, list[tuple[dict, ResolvedCall]]]:
         """Resolve every raw edge's target_name to a node id with honest provenance (#13469, #13482 Q2)."""
