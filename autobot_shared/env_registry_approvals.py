@@ -134,3 +134,17 @@ register_env_var(
         component="approvals",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SLACK_IDENTITY_TTL_SECONDS",
+        type=int,
+        default=300,
+        description=(
+            "How long a verified Slack identity (the user id Slack's auth.test returns for a person's "
+            "own stored user token) is cached before it is verified again. Lowering it makes a revoked "
+            "or rotated token stop admitting that person as an approver sooner (#23307)."
+        ),
+        component="approvals",
+    )
+)

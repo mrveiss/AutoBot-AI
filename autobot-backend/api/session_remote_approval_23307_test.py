@@ -1,0 +1,166 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""#23307: a session owner registers a remote approval target; only the verified Slack identity may answer it.
+
+The route runs through the real FastAPI dependency chain and the real ``RemoteApprovalRouting`` over an in-memory
+Redis stand-in, so "registered" is read back from the same store the approval consumers read.
+"""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import agent_loop.slack_hook as slack_hook
+import api.chat_session_sharing as sharing
+import api.session_remote_approval as route
+from services import remote_approval_routing as routing_module
+from services.remote_approval import DeliveredApproval, reply_is_authorised
+from services.remote_approval_routing import RemoteApprovalRouting, deliver_approval
+from services.slack_identity import SlackIdentity
+
+SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
+GW = "gw-session-1"
+URL = f"/api/chat/sessions/{SID}/remote-approval"
+OWNER = "owner-1"
+VERIFIED = SlackIdentity(team_id="T1", user_id="U_OWNER")
+
+
+class FakeRedis:
+    def __init__(self):
+        self.hashes = {}
+
+    async def hset(self, key, mapping):
+        self.hashes[key] = {k: v.encode() for k, v in mapping.items()}
+
+    async def expire(self, key, ttl):
+        return True
+
+    async def delete(self, key):
+        self.hashes.pop(key, None)
+
+    async def hgetall(self, key):
+        return {k.encode(): v for k, v in self.hashes.get(key, {}).items()}
+
+
+def _ownership(reason="owner_match"):
+    return {"authorized": True, "user_data": {"user_id": OWNER, "username": "alice"}, "reason": reason}
+
+
+def _gateway(channel="slack", user_id=OWNER):
+    session = SimpleNamespace(channel=SimpleNamespace(value=channel), user_id=user_id)
+    manager = SimpleNamespace(get_session=AsyncMock(return_value=session))
+    return AsyncMock(return_value=SimpleNamespace(session_manager=manager))
+
+
+@pytest.fixture
+def redis():
+    fake = FakeRedis()
+    with patch.object(routing_module, "get_async_redis_client", AsyncMock(return_value=fake)):
+        yield fake
+
+
+@pytest.fixture
+def client(redis):
+    app = FastAPI()
+    app.include_router(route.router, prefix="/api")
+    with (
+        patch.object(sharing, "validate_session_ownership", AsyncMock(return_value=_ownership())),
+        patch.object(route, "verified_slack_identity", AsyncMock(return_value=VERIFIED)),
+        patch("services.gateway.gateway.get_gateway", _gateway()),
+    ):
+        yield TestClient(app)
+
+
+def _body(**extra):
+    return {"secret_id": "sec-1", "channel_id": GW, **extra}
+
+
+def test_owner_registers_reads_and_clears(client):
+    assert client.put(URL, json=_body()).status_code == 200
+    got = client.get(URL).json()["data"]
+    assert (got["registered"], got["platform"], got["channel_id"]) == (True, "slack", GW)
+    assert client.delete(URL).status_code == 200
+    assert client.get(URL).json()["data"]["registered"] is False
+
+
+@pytest.mark.parametrize("reason", ["shared_access", "org_admin", "log_only_mode"])
+def test_non_owner_cannot_register_or_clear_and_nothing_is_written(client, redis, reason):
+    with patch.object(sharing, "validate_session_ownership", AsyncMock(return_value=_ownership(reason))):
+        assert client.put(URL, json=_body()).status_code == 403
+        assert client.delete(URL).status_code == 403
+        assert client.get(URL).status_code == 403
+    assert redis.hashes == {}
+
+
+def test_contrast_non_owner_does_not_clear_an_owners_target(client, redis):
+    client.put(URL, json=_body())
+    with patch.object(sharing, "validate_session_ownership", AsyncMock(return_value=_ownership("shared_access"))):
+        client.delete(URL)
+    assert client.get(URL).json()["data"]["registered"] is True
+
+
+def test_body_allowed_senders_is_ignored_the_verified_id_is_used(client, redis):
+    assert client.put(URL, json=_body(allowed_senders=["U_ATTACKER"])).status_code == 200
+    assert redis.hashes[f"approval:remote:{SID}"]["allowed_senders"] == b"U_OWNER"
+
+
+def test_no_verified_identity_is_409_and_registers_nothing(client, redis):
+    with patch.object(route, "verified_slack_identity", AsyncMock(return_value=None)):
+        assert client.put(URL, json=_body()).status_code == 409
+    assert redis.hashes == {}
+
+
+def test_a_gateway_session_that_is_not_the_persons_is_refused(client, redis):
+    with patch("services.gateway.gateway.get_gateway", _gateway(user_id="someone-else")):
+        assert client.put(URL, json=_body()).status_code == 404
+    with patch("services.gateway.gateway.get_gateway", _gateway(channel="telegram")):
+        assert client.put(URL, json=_body()).status_code == 404
+    assert redis.hashes == {}
+
+
+def test_store_down_is_503(client):
+    with patch.object(RemoteApprovalRouting, "set_remote", AsyncMock(return_value=False)):
+        assert client.put(URL, json=_body()).status_code == 503
+
+
+@pytest.mark.parametrize("channel_id", ["", "has space", "x" * 129, "a/b"])
+def test_malformed_channel_id_is_rejected(client, channel_id):
+    assert client.put(URL, json=_body(channel_id=channel_id)).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_registered_approval_is_mirrored_and_only_the_verified_sender_may_answer(client):
+    client.put(URL, json=_body())
+    store = MagicMock(record_delivery=AsyncMock(return_value=True), forget=AsyncMock())
+    send = AsyncMock(return_value=True)
+    assert await deliver_approval(session_id=SID, approval_id="ap-1", body="ok?", send=send, store=store)
+    assert send.await_args.kwargs["channel_id"] == GW
+    delivery: DeliveredApproval = store.record_delivery.await_args.args[0]
+    assert reply_is_authorised(delivery, "slack", GW, "U_OWNER") is True
+    assert reply_is_authorised(delivery, "slack", GW, "U_ATTACKER") is False
+
+
+@pytest.mark.asyncio
+async def test_contrast_unregistered_session_is_not_mirrored(redis):
+    send = AsyncMock(return_value=True)
+    assert await deliver_approval(session_id=SID, approval_id="ap-2", body="ok?", send=send) is False
+    send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_resolve_slack_approvers_returns_the_registered_senders(client):
+    client.put(URL, json=_body())
+    assert await slack_hook.resolve_slack_approvers(SID) == ("U_OWNER",)
+
+
+@pytest.mark.asyncio
+async def test_contrast_cleared_session_falls_back_to_configured_approvers(client):
+    client.put(URL, json=_body())
+    client.delete(URL)
+    with patch.object(slack_hook.config, "slack_approver_ids", "U9"):
+        assert await slack_hook.resolve_slack_approvers(SID) == ("U9",)

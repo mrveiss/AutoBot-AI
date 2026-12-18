@@ -20292,6 +20292,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{session_id}/remote-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_remote_approval_api_chat_sessions__session_id__remote_approval_get"];
+        put: operations["register_remote_approval_api_chat_sessions__session_id__remote_approval_put"];
+        post?: never;
+        delete: operations["clear_remote_approval_api_chat_sessions__session_id__remote_approval_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/integrations/version-control/test-connection": {
         parameters: {
             query?: never;
@@ -51997,6 +52013,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** DataResponse[RemoteApprovalData] */
+        DataResponse_RemoteApprovalData_: {
+            /**
+             * Success
+             * @default true
+             */
+            success: boolean;
+            data?: components["schemas"]["RemoteApprovalData"] | null;
+            /** Message */
+            message?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** DataResponse[SavedReportResponse] */
         DataResponse_SavedReportResponse_: {
             /**
@@ -70142,6 +70173,28 @@ export interface components {
             require_approval_for_hires?: boolean | null;
             /** Require Approval For Budget Raises */
             require_approval_for_budget_raises?: boolean | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RemoteApprovalData */
+        RemoteApprovalData: {
+            /** Session Id */
+            session_id: string;
+            /** Registered */
+            registered: boolean;
+            /** Platform */
+            platform?: string | null;
+            /** Channel Id */
+            channel_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RemoteApprovalRegister */
+        RemoteApprovalRegister: {
+            /** Secret Id */
+            secret_id: string;
+            /** Channel Id */
+            channel_id: string;
         } & {
             [key: string]: unknown;
         };
@@ -119852,6 +119905,97 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_remote_approval_api_chat_sessions__session_id__remote_approval_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalData_"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_remote_approval_api_chat_sessions__session_id__remote_approval_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteApprovalRegister"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalData_"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_remote_approval_api_chat_sessions__session_id__remote_approval_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalData_"];
                 };
             };
             422: {
