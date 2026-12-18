@@ -293,64 +293,94 @@ def _build_sufficiency_messages(query: str, context: str) -> List[Dict]:
     ]
 
 
+_VERDICT_TOKEN_RE = re.compile(r"^[^A-Z0-9]*(YES|NO)\b", re.ASCII)
+# A negation or the opposite token after YES ("YES, NOT SUFFICIENT") contradicts it; so does YES/SUFFICIENT after NO.
+_AFTER_YES_RE = re.compile(r"\b(NO|NOT|NEVER|CANNOT|INSUFFICIENT|INCOMPLETE)\b|N'T\b", re.ASCII)
+_AFTER_NO_RE = re.compile(r"\b(YES|SUFFICIENT)\b", re.ASCII)
+
+
+def _leading_verdict(answer: str) -> str | None:
+    """The leading YES/NO token of *answer*, or None when it is not clearly one.
+
+    The model is told to answer with ONLY one word, so the verdict is the first token. A word that
+    merely contains it ("EYES"), a negated hedge ("CANNOT SAY YES") and a mixed answer
+    ("NO ... YES ...") are not verdicts: a substring match read all three as YES and skipped
+    retrieval (#23282).
+    """
+    text = answer.strip().upper().replace("\u2019", "'").replace("\u2018", "'")
+    match = _VERDICT_TOKEN_RE.match(text)
+    if match is None:
+        return None
+    contradiction = _AFTER_YES_RE if match.group(1) == "YES" else _AFTER_NO_RE
+    if contradiction.search(text[match.end() :]):
+        return None
+    return match.group(1)
+
+
 def _parse_llm_verdict(answer: str, elapsed_ms: float) -> SufficiencyResult | None:
-    """Parse LLM YES/NO response into a SufficiencyResult. Ref: #1374."""
-    text = answer.strip().upper()
-    if "YES" in text:
-        return SufficiencyResult(
-            verdict=SufficiencyVerdict.SUFFICIENT,
-            confidence=0.85,
-            reason="LLM confirmed context sufficiency",
-            llm_used=True,
-            evaluation_ms=elapsed_ms,
-        )
-    if "NO" in text:
-        return SufficiencyResult(
-            verdict=SufficiencyVerdict.INSUFFICIENT,
-            confidence=0.85,
-            reason="LLM determined context insufficient",
-            llm_used=True,
-            evaluation_ms=elapsed_ms,
-        )
-    return None
+    """Parse LLM YES/NO response into a SufficiencyResult; anything unclear is None. Ref: #1374, #23282."""
+    verdict = _leading_verdict(answer)
+    if verdict is None:
+        return None
+    sufficient = verdict == "YES"
+    return SufficiencyResult(
+        verdict=SufficiencyVerdict.SUFFICIENT if sufficient else SufficiencyVerdict.INSUFFICIENT,
+        confidence=0.85,
+        reason="LLM confirmed context sufficiency" if sufficient else "LLM determined context insufficient",
+        llm_used=True,
+        evaluation_ms=elapsed_ms,
+    )
 
 
-async def _llm_evaluate(
-    query: str,
-    context: str,
-    timeout: float,
-) -> SufficiencyResult | None:
-    """Ask a small LLM whether context sufficiently answers the query.
+def _unparseable_verdict(elapsed_ms: float, reason: str = "LLM answer was not a clear YES or NO") -> SufficiencyResult:
+    """The LLM pass was run but gave no clear YES/NO (unparseable, timed out, errored): never SUFFICIENT (#23282)."""
+    return SufficiencyResult(
+        verdict=SufficiencyVerdict.INSUFFICIENT,
+        confidence=0.5,
+        reason=reason,
+        llm_used=True,
+        evaluation_ms=elapsed_ms,
+    )
 
-    Returns None if LLM call fails or times out. Ref: #1374.
+
+async def _ask_llm_verdict(query: str, context: str, timeout: float) -> SufficiencyResult:
+    """One bounded LLM call and its parse; raises on timeout or provider error."""
+    import asyncio
+
+    from services.llm_service import get_llm_service
+
+    start = time.monotonic()
+    response = await asyncio.wait_for(
+        get_llm_service().chat(
+            messages=_build_sufficiency_messages(query, context),
+            llm_type=LLMType.TASK,
+            max_tokens=5,
+            temperature=0.0,
+        ),
+        timeout=timeout,
+    )
+    elapsed = (time.monotonic() - start) * 1000
+    if response_failed(response, what="Context sufficiency check"):
+        return _unparseable_verdict(elapsed, "LLM sufficiency call failed")
+    return _parse_llm_verdict(response.content, elapsed) or _unparseable_verdict(elapsed)
+
+
+async def _llm_evaluate(query: str, context: str, timeout: float) -> SufficiencyResult:
+    """Ask a small LLM whether context sufficiently answers the query. Ref: #1374.
+
+    Never returns None: a call that fails, errors, times out or answers unclearly is INSUFFICIENT,
+    so the cache is not served on an LLM pass that gave no YES (#23282).
     """
     import asyncio
 
     try:
-        from services.llm_service import get_llm_service
-
-        llm = get_llm_service()
-        start = time.monotonic()
-        response = await asyncio.wait_for(
-            llm.chat(
-                messages=_build_sufficiency_messages(query, context),
-                llm_type=LLMType.TASK,
-                max_tokens=5,
-                temperature=0.0,
-            ),
-            timeout=timeout,
-        )
-        elapsed = (time.monotonic() - start) * 1000
-        if response_failed(response, what="Context sufficiency check"):
-            return None
-        return _parse_llm_verdict(response.content, elapsed)
-
+        return await _ask_llm_verdict(query, context, timeout)
     except asyncio.TimeoutError:
         logger.debug("LLM sufficiency check timed out after %.1fs", timeout)
-        return None
+        return _unparseable_verdict(timeout * 1000, "LLM sufficiency check timed out")
     except Exception as exc:
         logger.debug("LLM sufficiency check failed: %s", exc)
-        return None
+        return _unparseable_verdict(0.0, "LLM sufficiency check errored")
 
 
 # ---------------------------------------------------------------------------
@@ -373,7 +403,8 @@ class ContextSufficiencyEvaluator:
         self._config = config or SufficiencyConfig()
         self._sufficient_count = 0
         self._insufficient_count = 0
-        self._inconclusive_count = 0
+        self._inconclusive_count = 0  # final verdict INCONCLUSIVE (no LLM pass resolved it)
+        self._heuristic_inconclusive_count = 0  # heuristic stage handed off; not a verdict bucket
         self._llm_calls = 0
         self._bypassed_count = 0
 
@@ -409,20 +440,21 @@ class ContextSufficiencyEvaluator:
         result = _heuristic_evaluate(query, context, cached_at, self._config)
 
         if result.verdict == SufficiencyVerdict.INCONCLUSIVE:
-            self._inconclusive_count += 1
+            self._heuristic_inconclusive_count += 1
 
             if self._config.enable_llm_pass:
                 llm_result = await _llm_evaluate(query, context, self._config.llm_timeout)
-                if llm_result is not None:
-                    self._llm_calls += 1
-                    llm_result.keyword_coverage = result.keyword_coverage
-                    llm_result.temporal_ok = result.temporal_ok
-                    result = llm_result
+                self._llm_calls += 1  # LLM passes attempted, including ones that failed or timed out
+                llm_result.keyword_coverage = result.keyword_coverage
+                llm_result.temporal_ok = result.temporal_ok
+                result = llm_result
 
         if result.verdict == SufficiencyVerdict.SUFFICIENT:
             self._sufficient_count += 1
         elif result.verdict == SufficiencyVerdict.INSUFFICIENT:
             self._insufficient_count += 1
+        else:
+            self._inconclusive_count += 1
 
         return result
 
@@ -435,6 +467,7 @@ class ContextSufficiencyEvaluator:
             "sufficient": self._sufficient_count,
             "insufficient": self._insufficient_count,
             "inconclusive": self._inconclusive_count,
+            "heuristic_inconclusive": self._heuristic_inconclusive_count,
             "bypassed": self._bypassed_count,
             "llm_calls": self._llm_calls,
             "keyword_threshold": self._config.keyword_threshold,
