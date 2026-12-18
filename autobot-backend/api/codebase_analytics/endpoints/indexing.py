@@ -539,10 +539,10 @@ def _cancel_active_task(task_id: str, existing_task) -> JSONResponse:
             indexing_tasks[task_id]["status"] = "cancelled"
             indexing_tasks[task_id]["error"] = "Cancelled by user"
             indexing_tasks[task_id]["failed_at"] = datetime.now(tz=timezone.utc).isoformat()
-        _forget_save_failure(task_id)  # a cancelled task is terminal: drop its save-outage state (#18764)
 
         _current_indexing_task_id = None
         _active_tasks.pop(task_id, None)
+        _forget_save_failure(task_id)  # a cancelled task is terminal: drop its save-outage state (#18764)
 
         return JSONResponse({"success": True, "task_id": task_id, "message": "Indexing job cancelled successfully"})
     except Exception as e:
