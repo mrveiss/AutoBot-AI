@@ -1434,10 +1434,7 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     chat_history_file: str = Field(default="", alias="AUTOBOT_CHAT_HISTORY_FILE")
     chat_recent_max_entries: str = Field(default="", alias="AUTOBOT_CHAT_RECENT_MAX_ENTRIES")
     chat_session_cache_ttl: str = Field(default="", alias="AUTOBOT_CHAT_SESSION_CACHE_TTL")
-    contradiction_surface_threshold: str = Field(
-        default="",
-        alias="AUTOBOT_CONTRADICTION_SURFACE_THRESHOLD",
-    )
+    contradiction_surface_threshold: str = Field(default="", alias="AUTOBOT_CONTRADICTION_SURFACE_THRESHOLD")
     # #13884: fraction of a paginated document's pages that must carry a text
     # layer before the extraction is treated as usable. Below it the document is
     # reported as having no usable text layer rather than as a successful
@@ -1447,10 +1444,7 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     # The ratio alone counts a page as readable when it carries a single
     # character, which a page-number stamp, Bates number, or filename footer
     # satisfies on every page of a scan. This floor catches that shape.
-    document_min_chars_per_page: str = Field(
-        default="",
-        alias="AUTOBOT_DOCUMENT_MIN_CHARS_PER_PAGE",
-    )
+    document_min_chars_per_page: str = Field(default="", alias="AUTOBOT_DOCUMENT_MIN_CHARS_PER_PAGE")
     # #13896: rasterization resolution for the OCR fallback. 150 DPI is the
     # usual cause of OCR failures that get blamed on the engine; 300 is the
     # scanning baseline tesseract's own documentation assumes.
@@ -1961,6 +1955,9 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     service_key_file: str = Field(default="", alias="SERVICE_KEY_FILE")
     shell: str = Field(default="", alias="SHELL")
     slack_approvals_channel: str = Field(default="", alias="SLACK_APPROVALS_CHANNEL")
+    # Comma-separated Slack user ids allowed to decide an agent-loop approval when the
+    # session has no Slack remote target (#23292). Empty admits nobody.
+    slack_approver_ids: str = Field(default="", alias="SLACK_APPROVER_IDS")
     slack_bot_token: str = Field(default="", alias="SLACK_BOT_TOKEN")
     discord_bot_token: str = Field(default="", alias="DISCORD_BOT_TOKEN")
     slack_notifications_channel: str = Field(default="", alias="SLACK_NOTIFICATIONS_CHANNEL")
