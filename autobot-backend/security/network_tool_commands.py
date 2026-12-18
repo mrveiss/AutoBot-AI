@@ -21,13 +21,21 @@ def _any_case(word: str) -> str:
 
 # `python`, `python3`, `python3.12`, any leading options, then `-m http.server` (or the Python 2 module). Each
 # option token parses ONE way, so the match is linear in the command length (#22845; CodeQL py/redos):
-# - `-W`/`-X` take a value, separate (`-W ignore`) or attached (`-Wignore`), told apart by the next character;
+# - a short-flag run ending in `W`/`X` takes the next word as its value (`-W ignore`, `-BW ignore`); attached,
+#   the value is the rest of the token (`-Wignore`, `-BWignore`);
 # - `--check-hash-based-pycs` takes one of its three values, which never start with `-`;
-# - any other long option is one token, and any other short option is one token that does not start with
-#   `m`, `W` or `X` (lower-case `-x` takes no value).
-# A `--check-hash-based-pycs` given no valid value is read as a plain option, so a following `-m` still counts.
+# - any other long option is one token; any other short option is one token that neither starts with `m`, `W`
+#   or `X` nor ends with `W`/`X` (that run waits for its value), so `-BW` is never also a whole option.
+# A `--check-hash-based-pycs` given no valid value is read as a plain option, so a following `-m` still counts:
+# stricter than `script_file_check._PYTHON`, which takes any next word as its value (Python rejects the rest).
 # Option letters are case-sensitive (`-x` takes no value, `-X` does); only the names ignore case, as before.
-_PY_OPTION = r"-[WX]\s+\S+|-[WX]\S+|--check-hash-based-pycs\s+(?:default|always|never)|--\S*|-[^\s\-mWX]\S*"
+_PY_OPTION = (
+    r"-[^\s\-mWX]*[WX]\s+\S+"  # a run ending in -W/-X, then its separate value
+    r"|-[WX]\S+"  # -W/-X with the value attached
+    r"|--check-hash-based-pycs\s+(?:default|always|never)"
+    r"|--\S*"  # any other long option
+    r"|-[^\s\-mWX](?:\S*[^\sWX])?"  # any other short option or run, not ending in W/X
+)
 HTTP_SERVER_RE = re.compile(
     rf"\b{_any_case('python')}[\d.]*(?:\s+(?:{_PY_OPTION}))*"
     rf"\s+-\w*m\s*(?:{_any_case('http.server')}|{_any_case('SimpleHTTPServer')})\b"

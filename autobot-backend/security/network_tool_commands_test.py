@@ -63,6 +63,9 @@ def test_other_python_uses_keep_their_class(cmd, expected):
         "python -Wignore -m http.server",
         "python -W ignore -X dev -u -m http.server",
         "python --check-hash-based-pycs always -m http.server",
+        "python -BW ignore -m http.server",  # a flag run ending in -W takes the next word as its value
+        "python -uX dev -m http.server",
+        "python -BWignore -m http.server",
     ],
 )
 def test_http_server_regex_matches(cmd):
@@ -78,14 +81,22 @@ def test_http_server_regex_is_linear_on_hostile_input():
 @pytest.mark.parametrize(
     "unit",
     # The repetition units CodeQL py/redos named against the earlier pattern (alerts 1380-1386).
-    [" -wx\x7f!\t", "\tx\x7f!\t-w", " !x\x7f-wx\x7f", " --check-hash-based-pycs x\x7f", " x\x7f-!", " -W -W"],
+    [
+        " -wx\x7f!\t",
+        "\tx\x7f!\t-w",
+        " !x\x7f-wx\x7f",
+        " --check-hash-based-pycs x\x7f",
+        " x\x7f-!",
+        " -W -W",
+        " -BW -BW",
+    ],
 )
 def test_http_server_regex_is_linear_on_the_codeql_attack_strings(unit):
     assert HTTP_SERVER_RE.search("python" + unit * 10000 + " nothing") is None
 
 
-def test_a_check_hash_option_without_a_valid_value_still_exposes_the_module_flag():
-    """Only `default`/`always`/`never` are its values; anything else is read as a plain option, so `-m` counts."""
+def test_a_check_hash_option_without_a_value_of_its_own_still_exposes_the_module_flag():
+    """Only `default`/`always`/`never` are its values; with none of them it is a plain option, so `-m` counts."""
     assert HTTP_SERVER_RE.search("python --check-hash-based-pycs -m http.server")
     assert HTTP_SERVER_RE.search("python --check-hash-based-pycs never -m http.server")
 
@@ -93,6 +104,7 @@ def test_a_check_hash_option_without_a_valid_value_still_exposes_the_module_flag
 def test_a_valued_option_does_not_hide_its_value_as_the_module_flag():
     """`-W -m` gives `-m` to -W as its value, as Python's own parser does: no module is run."""
     assert HTTP_SERVER_RE.search("python -W -m http.server") is None
+    assert HTTP_SERVER_RE.search("python -BW -m http.server") is None
 
 
 def test_a_flag_without_a_value_does_not_swallow_the_module_flag():
