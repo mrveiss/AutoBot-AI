@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """
 Unit tests for API endpoint migrations to @with_error_handling decorator.
+
 FROZEN PENDING AUDIT — #5359
 ----------------------------
 This file contains 164 test classes with 2148 inspect.getsource() assertions
@@ -18,6 +19,7 @@ audit decides:
 - Replace with TestClient-based behavior tests, OR
 - Delete classes whose migration is long done and no regression protection
   remains worth the maintenance cost
+
 Tests validated in Phase 2a migrations:
 - chat.py: /health, /stats, /message
 - knowledge.py: /health, /search
@@ -37,12 +39,10 @@ import pytest
 
 from testkit.probe_module_stubs import import_probe_module
 
-# Skipped ON PURPOSE -- #22754 converts it to TestClient behaviour tests per router module (owner: convert,
-# not delete). collection_coverage_test.py checks only that `autobot-backend` is in BACKEND_RUN, not this file.
+# Skipped ON PURPOSE -- #22754 converts it to TestClient behaviour tests per router module (owner: convert, not delete).
 pytestmark = pytest.mark.skip(
-    reason="#22754 -- PARKED, not passing. 164 classes of inspect.getsource() assertions on the "
-    "@with_error_handling Phase 2a migration. Source text, not behaviour, so they rot on refactors; "
-    "#22754 replaces each class with a TestClient behaviour test and lifts this skip when none remain."
+    reason="#22754 -- PARKED, not passing. 164 classes of inspect.getsource() assertions on the @with_error_handling "
+    "Phase 2a migration rot on refactors; #22754 replaces each with a TestClient behaviour test and lifts this skip."
 )
 
 

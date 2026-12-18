@@ -59,7 +59,7 @@ import sys
 import types
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 from unittest.mock import MagicMock
 
 import pytest
@@ -160,8 +160,15 @@ class StubSet:
             module = types.ModuleType(name)
             module.__path__ = [str(path)]  # type: ignore[attr-defined]
             module.__package__ = name
-            self._owned[name] = module
+        return self._install(name, module)
 
+    def put(self, name: str, module: types.ModuleType) -> types.ModuleType:
+        """Install the caller-built *module* under *name* (refusing a real one), recording what it displaced."""
+        self._refuse_if_real(name)
+        return self._install(name, module)
+
+    def _install(self, name: str, module: types.ModuleType) -> types.ModuleType:
+        self._owned[name] = module
         self._displaced.setdefault(name, sys.modules.get(name, _MISSING))
         self._detached.pop(name, None)
         sys.modules[name] = module
@@ -257,15 +264,24 @@ class StubSet:
         package become owned: transitive third-party imports are real modules
         nobody stubbed and are left alone.
         """
-        before = set(sys.modules)
         root = name.partition(".")[0]
-        attrs_before = _package_attrs(root)
+        snap = self.snapshot([root])
         module = importlib.import_module(name)
-        for key in [k for k in sys.modules if k not in before and (k == root or k.startswith(root + "."))]:
+        self.own_imported_since(snap, lambda key, _mod: key == root or key.startswith(root + "."))
+        return module
+
+    @staticmethod
+    def snapshot(roots: Iterable[str]) -> Tuple[set, dict]:
+        """Loaded keys plus the attributes of every package under *roots*; input to :meth:`own_imported_since`."""
+        return set(sys.modules), {k: v for root in set(roots) for k, v in _package_attrs(root).items()}
+
+    def own_imported_since(self, snap: Tuple[set, dict], should_own: Callable[[str, Any], bool]) -> None:
+        """Own each module added since *snap* for which ``should_own(key, module)`` holds, so restore drops it."""
+        before, attrs_before = snap
+        for key in [k for k in sys.modules if k not in before and should_own(k, sys.modules[k])]:
             self._displaced.setdefault(key, _MISSING)
             self._owned[key] = sys.modules[key]
             self._record_import_bind(key, before, attrs_before)
-        return module
 
     def _record_import_bind(self, key: str, before: set, attrs_before: dict) -> None:
         """Remember the parent attribute the import machinery bound for a key we now own.

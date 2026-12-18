@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from unittest.mock import AsyncMock, MagicMock
 
-from testkit.module_stubs import _MISSING, StubSet, _package_attrs, install_error_boundaries_stub
+from testkit.module_stubs import StubSet, _is_real_module, install_error_boundaries_stub
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 _REPO_ROOT = _BACKEND_ROOT.parent
@@ -37,44 +37,17 @@ _STUB_ROOTS = ("api", "utils", "auth_middleware", "autobot_shared", "constants")
 
 
 def _is_first_party(module: Any) -> bool:
-    """A module defined in this repo (or hand-built); never one from site-packages."""
+    """A module defined in this repo; never one from site-packages.
+
+    A module with no string ``__file__`` (namespace package, builtin, hand-built stand-in)
+    counts only when it is a stand-in, not a real module -- else a third-party
+    namespace package first imported in the window would be evicted (#18618).
+    """
     path = getattr(module, "__file__", None)
     if not isinstance(path, str):
-        return True
+        return not _is_real_module(module)
     resolved = Path(path).resolve()
     return _REPO_ROOT in resolved.parents and "site-packages" not in resolved.parts
-
-
-class ImportScopedStubSet(StubSet):
-    """:class:`StubSet` plus arbitrary-module install and 'drop what was imported against the stubs'."""
-
-    def put(self, name: str, module: types.ModuleType) -> types.ModuleType:
-        """Install *module* under *name* (refusing a real one), recording what it displaced."""
-        self._refuse_if_real(name)
-        self._displaced.setdefault(name, sys.modules.get(name, _MISSING))
-        self._owned[name] = module
-        sys.modules[name] = module
-        self._bind_on_parent(name, module)
-        return module
-
-    def snapshot(self) -> tuple[set, dict]:
-        """Keys and first-party package attributes to compare against in :meth:`own_imported_since`."""
-        before = set(sys.modules)
-        roots = set(_STUB_ROOTS) | {k.partition(".")[0] for k in before if _is_first_party(sys.modules[k])}
-        attrs: dict = {}
-        for root in roots:
-            attrs.update(_package_attrs(root))
-        return before, attrs
-
-    def own_imported_since(self, snap: tuple[set, dict]) -> None:
-        """Own every first-party module added since *snap* so :meth:`restore` drops it."""
-        before, attrs_before = snap
-        for key in [k for k in sys.modules if k not in before]:
-            if key in self._owned or not _is_first_party(sys.modules[key]):
-                continue
-            self._displaced.setdefault(key, _MISSING)
-            self._owned[key] = sys.modules[key]
-            self._record_import_bind(key, before, attrs_before)
 
 
 def _stub_module(name: str, package: bool, attrs: dict) -> types.ModuleType:
@@ -89,13 +62,13 @@ def _stub_module(name: str, package: bool, attrs: dict) -> types.ModuleType:
     return mod
 
 
-def _put_missing(stubs: ImportScopedStubSet, name: str, package: bool = False, **attrs: Any) -> None:
+def _put_missing(stubs: StubSet, name: str, package: bool = False, **attrs: Any) -> None:
     """Install a stub for *name* unless something (real or stub) already occupies it."""
     if name not in sys.modules:
         stubs.put(name, _stub_module(name, package, attrs))
 
 
-def _install_redis_stub(stubs: ImportScopedStubSet) -> None:
+def _install_redis_stub(stubs: StubSet) -> None:
     if "autobot_shared.redis_client" in sys.modules:
         return
     rc = types.ModuleType("autobot_shared.redis_client")
@@ -105,10 +78,10 @@ def _install_redis_stub(stubs: ImportScopedStubSet) -> None:
     stubs.put("autobot_shared.redis_client", rc)
 
 
-def _install_shared_stubs(stubs: ImportScopedStubSet) -> None:
+def _install_shared_stubs(stubs: StubSet) -> None:
+    _put_missing(stubs, "utils", package=True)
     _put_missing(stubs, "utils.error_catalog", get_error=MagicMock())
     _put_missing(stubs, "utils.catalog_http_exceptions", raise_auth_error=MagicMock(), raise_http_error=MagicMock())
-    _put_missing(stubs, "utils", package=True)
     _put_missing(stubs, "auth_middleware", get_current_user=MagicMock())
     _put_missing(
         stubs,
@@ -124,7 +97,7 @@ def _install_shared_stubs(stubs: ImportScopedStubSet) -> None:
     _put_missing(stubs, "autobot_shared.security.path_validator", validate_path=MagicMock())
 
 
-def _install_error_boundaries(stubs: ImportScopedStubSet) -> None:
+def _install_error_boundaries(stubs: StubSet) -> None:
     """Run the canonical error_boundaries installer, then take ownership of what it added."""
     name = "autobot_shared.error_boundaries"
     if name in sys.modules:
@@ -133,7 +106,7 @@ def _install_error_boundaries(stubs: ImportScopedStubSet) -> None:
     stubs.put(name, sys.modules.pop(name))
 
 
-def _install_constants_stubs(stubs: ImportScopedStubSet) -> None:
+def _install_constants_stubs(stubs: StubSet) -> None:
     _put_missing(stubs, "constants", package=True)
     _put_missing(
         stubs,
@@ -143,7 +116,7 @@ def _install_constants_stubs(stubs: ImportScopedStubSet) -> None:
     _put_missing(stubs, "constants.threshold_constants", TimingConstants=MagicMock())
 
 
-def _load_schemas_workflows(stubs: ImportScopedStubSet, fallback: Optional[Callable[[], types.ModuleType]]) -> None:
+def _load_schemas_workflows(stubs: StubSet, fallback: Optional[Callable[[], types.ModuleType]]) -> None:
     """Real-load ``api.schemas_workflows`` (#12463); use *fallback*'s stub only if that fails."""
     if "api.schemas_workflows" in sys.modules:
         return
@@ -160,19 +133,23 @@ class ProbeModuleStubs(contextlib.ContextDecorator):
 
     def __init__(self, schemas_fallback: Optional[Callable[[], types.ModuleType]] = None) -> None:
         self._fallback = schemas_fallback
-        self._stubs = ImportScopedStubSet()
+        self._stubs = StubSet()
         self._snap: tuple[set, dict] = (set(), {})
 
     def __enter__(self) -> "ProbeModuleStubs":
-        self._snap = self._stubs.snapshot()
+        roots = set(_STUB_ROOTS) | {k.partition(".")[0] for k, m in list(sys.modules.items()) if _is_first_party(m)}
+        self._snap = self._stubs.snapshot(roots)
         _install_shared_stubs(self._stubs)
         _install_error_boundaries(self._stubs)
         _load_schemas_workflows(self._stubs, self._fallback)
         _install_constants_stubs(self._stubs)
         return self
 
+    def _should_own(self, key: str, module: Any) -> bool:
+        return key not in self._stubs._owned and _is_first_party(module)
+
     def __exit__(self, *exc: Any) -> None:
-        self._stubs.own_imported_since(self._snap)
+        self._stubs.own_imported_since(self._snap, self._should_own)
         self._stubs.restore()
 
 
