@@ -101,6 +101,10 @@ describe('sentence boundaries — opening chunk and cost (#23313)', () => {
   })
 
   it.each(['.', '！'])('scans a long unfinished %j run in linear time', (mark) => {
+    // Measured, not a test timeout: the scan is synchronous, so a timeout timer could not interrupt it.
+    // Linear takes milliseconds; the quadratic rescan took seconds on far shorter runs.
+    const started = performance.now()
     expect(findSentenceBoundaries(mark.repeat(50_000))).toEqual([])
-  }, 2000)
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
 })
