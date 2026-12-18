@@ -72,6 +72,7 @@ from .progress_tracker import _remove_queue_entries_redis  # noqa: F401
 from .progress_tracker import (
     _create_initial_task_state,
     _file_needs_reindex,
+    _forget_save_failure,
 )
 from .progress_tracker import _mark_task_completed as _pt_mark_completed
 from .progress_tracker import _mark_task_failed as _pt_mark_failed
@@ -451,6 +452,7 @@ async def _end_superseded(task_id: str, key: str) -> None:
     logger.warning("[Task %s] Index claim on %s is held by another run: stopping as superseded", task_id, key)
     async with _tasks_lock:
         indexing_tasks.setdefault(task_id, {}).update(status=STATUS_CANCELLED, error="superseded by a newer run")
+    _forget_save_failure(task_id)  # terminal: drop its save-outage state (#18764)
     await _save_task_to_redis_bound(task_id)
 
 

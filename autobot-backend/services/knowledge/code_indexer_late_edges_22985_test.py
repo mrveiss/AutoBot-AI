@@ -57,9 +57,16 @@ def _write(root: Path, files: dict[str, bytes]) -> None:
         (root / relative).write_bytes(content)
 
 
-def _indexer(collection: _Collection, tmp_path: Path) -> CodeIndexer:
+def _indexer(collection: _Collection, tmp_path: Path, unembeddable: str | None = None) -> CodeIndexer:
+    """An indexer whose embedding model raises for any text containing *unembeddable* (that node's upsert fails)."""
+
+    def embed(text: str) -> list[float]:
+        if unembeddable and unembeddable in text:
+            raise RuntimeError("embedding failed")
+        return [float(len(text) % 7)] * 4
+
     embed_model = MagicMock()
-    embed_model.get_text_embedding = MagicMock(side_effect=lambda text: [float(len(text) % 7)] * 4)
+    embed_model.get_text_embedding = MagicMock(side_effect=embed)
     return CodeIndexer(
         collection=collection, embed_model=embed_model, source_id=SOURCE, cache_file=tmp_path / ".cache.json"
     )
@@ -153,3 +160,16 @@ async def test_a_lost_lease_during_the_late_pass_is_raised_not_swallowed(tmp_pat
         await indexer.index_directory(str(tmp_path))
 
     assert indexer._late_edges is None
+
+
+@pytest.mark.asyncio
+async def test_a_caller_whose_edges_were_never_written_is_not_counted_as_resolved(tmp_path) -> None:
+    """The caller's node upsert fails, so it has no edge record; updating its id would be silently dropped."""
+    collection = _Collection()
+    await asyncio.to_thread(_write, tmp_path, FORWARD_CALL)
+
+    result = await _indexer(collection, tmp_path, unembeddable="FUNCTION run").index_directory(str(tmp_path))
+
+    assert not [m for m in collection.records.values() if m.get("record_type") == "edge"]
+    assert collection.update_calls == []
+    assert (result.resolved_edges, result.unresolved_edges) == (0, 1)

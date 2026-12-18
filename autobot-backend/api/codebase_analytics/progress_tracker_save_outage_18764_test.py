@@ -5,6 +5,7 @@
 """A Redis outage warns once per task, not on every progress update (#18764)."""
 
 import logging
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -88,4 +89,20 @@ async def test_a_finished_task_leaves_nothing_behind(outage) -> None:
 
     pt._forget_save_failure(TASK)
 
+    assert pt._failing_saves == set()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_task_leaves_nothing_behind(outage, monkeypatch) -> None:
+    """The user-cancel path ends a task in a terminal state, so its outage record must go too."""
+    from api.codebase_analytics.endpoints import indexing as indexing_endpoint
+
+    await _save(2)
+    assert pt._failing_saves == {TASK}
+    monkeypatch.setattr(indexing_endpoint, "indexing_tasks", {TASK: {"status": "running"}})
+    existing = MagicMock()
+
+    response = indexing_endpoint._cancel_active_task(TASK, existing)
+
+    assert response.status_code == 200
     assert pt._failing_saves == set()

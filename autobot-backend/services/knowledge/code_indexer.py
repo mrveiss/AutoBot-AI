@@ -904,10 +904,12 @@ class CodeIndexer:
 
         resolved_by_source = self._resolve_edges(extracted["edges"])
         unresolved = self._count_resolutions(resolved_by_source, result)
-        if unresolved and self._late_edges is not None:
-            self._late_edges[rel_path] = unresolved  # #22985: a later file may define the target
         if not await self._upsert_edges(resolved_by_source, rel_path, node_embeddings):
             result.errors.append(f"{rel_path}: failed to upsert call edges")
+        elif unresolved and self._late_edges is not None:
+            # #22985: a later file may define the target. Only edges that were written can be updated: a caller whose
+            # node upsert failed has no edge record (_build_edge_batch skips it) and the update would drop its ids.
+            self._late_edges[rel_path] = [call for call in unresolved if call[0] in node_embeddings]
 
     @staticmethod
     def _count_resolutions(resolved_by_source: dict, result: CodeIndexResult) -> list:

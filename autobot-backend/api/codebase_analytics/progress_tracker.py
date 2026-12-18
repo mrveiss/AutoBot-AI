@@ -135,9 +135,8 @@ async def _file_needs_reindex(
 
 
 _SAVE_FAILED_KEY = "task-state-save-failed:"
-_failing_saves: set[str] = (
-    set()
-)  # task ids whose latest save failed (#18764); dropped on recovery or when the task ends
+# task ids whose latest save failed (#18764); dropped on recovery or when the task reaches a terminal state
+_failing_saves: set[str] = set()
 
 
 def _forget_save_failure(task_id: str) -> bool:
