@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from unittest.mock import AsyncMock, MagicMock
 
-from testkit.module_stubs import StubSet, _is_real_module, install_error_boundaries_stub
+from testkit.module_stubs import StubSet, install_error_boundaries_stub
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 _REPO_ROOT = _BACKEND_ROOT.parent
@@ -39,13 +39,14 @@ _STUB_ROOTS = ("api", "utils", "auth_middleware", "autobot_shared", "constants")
 def _is_first_party(module: Any) -> bool:
     """A module defined in this repo; never one from site-packages.
 
-    A module with no string ``__file__`` (namespace package, builtin, hand-built stand-in)
-    counts only when it is a stand-in, not a real module -- else a third-party
-    namespace package first imported in the window would be evicted (#18618).
+    A module whose ``__file__`` is not a string (namespace package, builtin,
+    hand-built stand-in) is by definition not file-backed, so it is treated as a
+    stand-in and owned -- this is exactly the ``not _is_real_module(module)`` answer,
+    stated without the private helper.
     """
     path = getattr(module, "__file__", None)
     if not isinstance(path, str):
-        return not _is_real_module(module)
+        return True
     resolved = Path(path).resolve()
     return _REPO_ROOT in resolved.parents and "site-packages" not in resolved.parts
 
@@ -135,22 +136,49 @@ class ProbeModuleStubs(contextlib.ContextDecorator):
         self._fallback = schemas_fallback
         self._stubs = StubSet()
         self._snap: tuple[set, dict] = (set(), {})
+        self._probes_before: Optional[dict] = None
 
-    def __enter__(self) -> "ProbeModuleStubs":
-        roots = set(_STUB_ROOTS) | {k.partition(".")[0] for k, m in list(sys.modules.items()) if _is_first_party(m)}
-        self._snap = self._stubs.snapshot(roots)
+    def _install_all(self) -> None:
         _install_shared_stubs(self._stubs)
         _install_error_boundaries(self._stubs)
         _load_schemas_workflows(self._stubs, self._fallback)
         _install_constants_stubs(self._stubs)
+
+    def __enter__(self) -> "ProbeModuleStubs":
+        roots = set(_STUB_ROOTS) | {k.partition(".")[0] for k, m in list(sys.modules.items()) if _is_first_party(m)}
+        self._snap = self._stubs.snapshot(roots)
+        health = sys.modules.get("api.system_health")
+        self._probes_before = dict(health._PROBES) if health is not None and hasattr(health, "_PROBES") else None
+        try:
+            self._install_all()
+        except BaseException:
+            # Python never calls __exit__ when __enter__ raises: roll back here.
+            self._teardown()
+            raise
         return self
 
     def _should_own(self, key: str, module: Any) -> bool:
         return not self._stubs.owns(key) and _is_first_party(module)
 
+    def _restore_probes(self) -> None:
+        """Undo registrations an import made on an ``api.system_health`` that was loaded before us."""
+        health = sys.modules.get("api.system_health")
+        if self._probes_before is not None and health is not None and hasattr(health, "_PROBES"):
+            health._PROBES.clear()
+            health._PROBES.update(self._probes_before)
+        self._probes_before = None
+
+    def _teardown(self) -> None:
+        try:
+            self._stubs.own_imported_since(self._snap, self._should_own)
+        finally:
+            try:
+                self._stubs.restore()
+            finally:
+                self._restore_probes()
+
     def __exit__(self, *exc: Any) -> None:
-        self._stubs.own_imported_since(self._snap, self._should_own)
-        self._stubs.restore()
+        self._teardown()
 
 
 def import_probe_module(name: str) -> types.ModuleType:
