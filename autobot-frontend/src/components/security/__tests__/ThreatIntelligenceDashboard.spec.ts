@@ -13,16 +13,20 @@
 import { describe, it, expect, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import dashboardSource from '../ThreatIntelligenceDashboard.vue?raw'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import en from '@/i18n/locales/en.json'
+
+const mocks = vi.hoisted(() => ({
+  configured: false,
+  checkUrl: vi.fn(),
+}))
 
 vi.mock('@/composables/security/useThreatIntelligence', () => ({
   useThreatIntelligence: () => ({
     fetchThreatIntelStatus: async () => ({
-      any_service_configured: false,
-      virustotal: { configured: false },
-      urlvoid: { configured: false },
+      any_service_configured: mocks.configured,
+      virustotal: { configured: mocks.configured },
+      urlvoid: { configured: mocks.configured },
       cache_stats: { size: 0 },
     }),
     fetchDomainSecurityStats: async () => ({
@@ -32,7 +36,7 @@ vi.mock('@/composables/security/useThreatIntelligence', () => ({
       settings: null,
       threat_intelligence: null,
     }),
-    checkUrl: vi.fn(),
+    checkUrl: mocks.checkUrl,
   }),
 }))
 
@@ -87,13 +91,29 @@ describe('ThreatIntelligenceDashboard setup guide (#22614)', () => {
     }
   })
 
-  it('names the provider APIVoid via i18n and keeps no literal URLVoid label (#23063)', () => {
-    const dash = (en as { security: { threatDashboard: Record<string, string> } }).security.threatDashboard
-    expect(dash.urlVoid).toBe('APIVoid')
-    expect(dash.virusTotal).toBe('VirusTotal')
-    expect(dashboardSource).toContain("t('security.threatDashboard.urlVoid')")
-    expect(dashboardSource).toContain("t('security.threatDashboard.virusTotal')")
-    expect(dashboardSource).not.toContain('URLVoid:')
-    expect(dashboardSource).not.toContain('VirusTotal:')
+  it('renders the APIVoid and VirusTotal source labels from i18n, never URLVoid (#23063)', async () => {
+    mocks.configured = true
+    mocks.checkUrl.mockResolvedValue({
+      success: true,
+      url: 'https://example.test',
+      overall_score: 0.9,
+      threat_level: 'safe',
+      virustotal_score: 0.8,
+      urlvoid_score: 0.7,
+      sources_checked: 2,
+      cached: false,
+    })
+    try {
+      const wrapper = await mountGuide()
+      await wrapper.find('input.url-input').setValue('https://example.test')
+      await wrapper.find('input.url-input').trigger('keyup.enter')
+      await flushPromises()
+      const names = wrapper.findAll('.source-name').map((n) => n.text())
+      expect(names).toContain('VirusTotal:')
+      expect(names).toContain('APIVoid:')
+      expect(wrapper.text()).not.toContain('URLVoid')
+    } finally {
+      mocks.configured = false
+    }
   })
 })
