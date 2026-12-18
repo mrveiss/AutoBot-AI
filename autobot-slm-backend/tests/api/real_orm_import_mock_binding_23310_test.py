@@ -13,15 +13,18 @@ the stale helper. The synthetic modules below stand in for that helper; each is 
 
 import sys
 import types
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-from tests.api import _real_orm_import as helper
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _real_orm_import as helper  # noqa: E402
 
 _MOCK_NAME = "autobot_shared._synthetic_mock_func_23310"
 _REAL_NAME = "autobot_shared._synthetic_real_func_23310"
 _PLAIN_NAME = "autobot_shared._synthetic_plain_23310"
+_ERROR_NAME = "autobot_shared._synthetic_error_23310"
 
 
 @pytest.fixture
@@ -37,20 +40,24 @@ def synthetic_shared_modules():
     plain_mod = types.ModuleType(_PLAIN_NAME)
     plain_mod.value = 1
     plain_mod.event = MagicMock()  # own unrelated mock under a sqlalchemy-exported name: not stub-derived
-    for mod in (mock_mod, real_mod, plain_mod):
+    error_mod = types.ModuleType(_ERROR_NAME)
+    error_mod.func = stub.func  # stub-built like ``last_platform_admin``'s ``select``, but it owns an exception class
+    error_mod.SyntheticError = type("SyntheticError", (Exception,), {"__module__": _ERROR_NAME})
+    for mod in (mock_mod, real_mod, plain_mod, error_mod):
         sys.modules[mod.__name__] = mod
     try:
-        yield mock_mod, real_mod, plain_mod
+        yield mock_mod, real_mod, plain_mod, error_mod
     finally:
         sys.modules.clear()
         sys.modules.update(snapshot)
 
 
 def test_holds_mock_flags_only_the_mock_binding(synthetic_shared_modules):
-    mock_mod, real_mod, plain_mod = synthetic_shared_modules
+    mock_mod, real_mod, plain_mod, error_mod = synthetic_shared_modules
     assert helper._holds_mock_of_a_sqlalchemy_name(mock_mod)
     assert not helper._holds_mock_of_a_sqlalchemy_name(real_mod)
     assert not helper._holds_mock_of_a_sqlalchemy_name(plain_mod)
+    assert not helper._holds_mock_of_a_sqlalchemy_name(error_mod)
 
 
 def test_eviction_pass_rebuilds_mock_bound_shared_module_only(synthetic_shared_modules):
@@ -61,6 +68,7 @@ def test_eviction_pass_rebuilds_mock_bound_shared_module_only(synthetic_shared_m
         assert _MOCK_NAME not in sys.modules
         assert _REAL_NAME not in evicted and _REAL_NAME in sys.modules
         assert _PLAIN_NAME not in evicted and _PLAIN_NAME in sys.modules
+        assert _ERROR_NAME not in evicted and _ERROR_NAME in sys.modules  # exception identity is kept (#21018)
     finally:
         sys.modules.update(evicted)
     assert {n: m for n, m in before.items() if n in evicted} == evicted

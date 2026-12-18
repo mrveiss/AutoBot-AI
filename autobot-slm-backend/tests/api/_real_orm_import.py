@@ -215,6 +215,14 @@ def _real_sqlalchemy_exports() -> frozenset:
     )
 
 
+def _defines_exception(mod) -> bool:
+    """Whether *mod* defines an exception class of its own, whose identity importers match ``except`` against."""
+    return any(
+        isinstance(v, type) and issubclass(v, BaseException) and v.__module__ == mod.__name__
+        for v in vars(mod).values()
+    )
+
+
 def _holds_mock_of_a_sqlalchemy_name(mod) -> bool:
     """Whether *mod* binds, under a name real sqlalchemy exports, a mock descended from an ORM stub.
 
@@ -226,9 +234,14 @@ def _holds_mock_of_a_sqlalchemy_name(mod) -> bool:
     the rebuilt ``user_service``/``user_service_base`` bind that stale helper and
     ``test_slm_login_standalone_21153`` broke. Only a mock whose root is one of the stubs
     ``_evict_stub_built_modules`` recognises counts, so a module's own unrelated mocks (``event``, ``util``,
-    ``exc``...) are not over-matched. Pinned by ``real_orm_import_mock_binding_23310_test``.
+    ``exc``...) are not over-matched. A module that defines an exception class is never flagged: a test that
+    bound ``LastPlatformAdminError`` at collection (``last_platform_admin`` holds the stub's ``select``)
+    would otherwise see a rebuilt class the route's ``except`` no longer matches (#21018). Pinned by
+    ``real_orm_import_mock_binding_23310_test``.
     """
     stubs, exports = _orm_stub_ids(), _real_sqlalchemy_exports()
+    if _defines_exception(mod):
+        return False
     return any(
         name in exports and isinstance(value, NonCallableMock) and id(_mock_root(value)) in stubs
         for name, value in vars(mod).items()
