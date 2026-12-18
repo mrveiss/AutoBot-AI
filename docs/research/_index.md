@@ -103,6 +103,7 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[RES_tiered-moe-expert-streaming-local-inference]] | Tiered MoE expert offload, idle-model residency, prefix-cache reuse and speculative decoding — compared against AutoBot's LLM providers |
 | [[RES_bare-metal-moe-inference-latency-techniques]] | Prefix warm-up while composing and MoE active-parameter sizing for local inference, compared against AutoBot LLM providers and model selection |
 | [[deadlock-free-ordering-and-backpressure]] | Acyclic resource ordering, traffic-class lanes and per-lane back-pressure from a router reference design, compared against AutoBot workflow execution, agent coordination and live events; filed #23251–#23261 |
+| [[voice-desktop-agent-local-action-guard]] | Voice/text desktop agent with a local approval and target-verification guard, compared against AutoBot desktop, browser and MCP actuation and the voice path; filed umbrella #23346 (#23347–#23351, #23354), decision #23352 |
 
 ## Related Sections
 
