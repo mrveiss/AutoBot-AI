@@ -23,6 +23,18 @@ from autobot_shared.store_authority import legacy_conversation_transcripts_dir
 from chat_workflow.conversation import ConversationHandlerMixin
 from chat_workflow.models import WorkflowSession
 
+
+@pytest.fixture(autouse=True)
+def _plain_cache_write(monkeypatch):
+    """These tests fake ``redis.set``; the tombstone-aware write point (#23333) has its own tests."""
+
+    async def plain(redis, _session_id, key, value, ttl):
+        await redis.set(key, value, ex=ttl)
+        return True
+
+    monkeypatch.setattr("chat_workflow.conversation.set_unless_deleted", plain)
+
+
 SESSION = "sess-18293"
 
 

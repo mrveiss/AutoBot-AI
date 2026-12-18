@@ -28,6 +28,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import REDIS_KEY
 from autobot_shared.store_authority import system_of_record
+from chat_history.conversation_tombstone import set_unless_deleted
 from chat_history.rolling_summary import schedule_refresh
 
 from .models import WorkflowSession
@@ -131,15 +132,20 @@ class ConversationHandlerMixin:
         if self.redis_client is None:
             return
         try:
-            await asyncio.wait_for(
-                self.redis_client.set(
+            written = await asyncio.wait_for(  # the one write point: refused while the delete tombstone exists (#23333)
+                set_unless_deleted(
+                    self.redis_client,
+                    session_id,
                     self._get_conversation_key(session_id),
                     json.dumps(history),
-                    ex=self.conversation_history_ttl,
+                    self.conversation_history_ttl,
                 ),
                 timeout=config.timeout.redis_op,
             )
-            logger.debug("Saved conversation history for session %s to Redis", session_id)
+            if written:
+                logger.debug("Saved conversation history for session %s to Redis", session_id)
+            else:
+                logger.info("Session %s was deleted: conversation history not cached", session_id)
         except asyncio.TimeoutError:
             logger.warning(
                 "Redis set timeout after %gs for session %s - invalidating cached history",

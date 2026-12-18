@@ -1,0 +1,80 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Delete tombstone for the Redis conversation cache, and the one write point that honours it (#23333).
+
+``chat:conversation:{id}`` is a projection of ``chat_sessions``. A background refill that read the history
+before a delete could write it back after the delete had cleared the cache, leaving a deleted chat's text in
+Redis. The delete now writes ``chat:deleted:{id}`` BEFORE it drops the cache, and every cache writer goes
+through :func:`set_unless_deleted`, which refuses the write while the marker exists. The check and the write are
+one ``WATCH``/``MULTI`` transaction, so a marker written between them aborts the write instead of losing the race.
+
+A cheap ``chat_sessions`` existence check is deliberately not added: it would be a file read per refill and
+could not be atomic with the SET, whereas the marker covers exactly the window that matters.
+"""
+
+from __future__ import annotations
+
+from redis.exceptions import WatchError
+
+from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import REDIS_KEY
+from chat_history.file_io import run_in_chat_io_executor
+from constants.ttl_constants import TTL_1_HOUR, TTL_7_DAYS
+
+logger = get_logger(__name__)
+
+#: Seconds the marker outlives a delete (``AUTOBOT_CHAT_DELETE_TOMBSTONE_TTL``); it must exceed any in-flight refill.
+TOMBSTONE_TTL: int = env_int_clamped("AUTOBOT_CHAT_DELETE_TOMBSTONE_TTL", TTL_1_HOUR, min_v=60, max_v=TTL_7_DAYS)
+#: Tries made to drop a deleted session's cache keys before the delete is reported unclean.
+CACHE_DROP_ATTEMPTS: int = env_int_clamped("AUTOBOT_CHAT_CACHE_DROP_ATTEMPTS", 3, min_v=1, max_v=10)
+
+
+def tombstone_key(session_id: str) -> str:
+    return f"{REDIS_KEY.CHAT_DELETED_PREFIX}{session_id}"
+
+
+async def mark_deleted(redis_client, session_id: str) -> bool:
+    """Write the marker (sync client). False when it could not be written; the caller logs and carries on."""
+    if not redis_client:
+        return True
+    try:
+        await run_in_chat_io_executor(redis_client.set, tombstone_key(session_id), "1", ex=TOMBSTONE_TTL)
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.error("Could not write delete tombstone for session %s: %r", session_id, e)
+        return False
+
+
+async def set_unless_deleted(redis, session_id: str, key: str, value: str, ttl: int) -> bool:
+    """Atomically SET *key* only while the session's tombstone is absent (async client). True when written."""
+    marker = tombstone_key(session_id)
+    async with redis.pipeline(transaction=True) as pipe:
+        try:
+            await pipe.watch(marker)
+            if await pipe.exists(marker):
+                return False
+            pipe.multi()
+            pipe.set(key, value, ex=ttl)
+            await pipe.execute()
+            return True
+        except WatchError:  # the marker was written between the check and the write: the delete won
+            return False
+
+
+async def drop_session_cache(redis_client, session_id: str) -> bool:
+    """Delete the session's cache keys (sync client), retrying a bounded number of times. False if still failing."""
+    if not redis_client:
+        return True
+    keys = (f"chat:session:{session_id}", f"{REDIS_KEY.CHAT_CONVERSATION_PREFIX}{session_id}")
+    for attempt in range(1, CACHE_DROP_ATTEMPTS + 1):
+        try:
+            await run_in_chat_io_executor(redis_client.delete, *keys)  # #361: off-loop
+            await run_in_chat_io_executor(redis_client.zrem, REDIS_KEY.CHAT_RECENT, session_id)
+            return True
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Cache drop for session %s failed (%d/%d): %r", session_id, attempt, CACHE_DROP_ATTEMPTS, e)
+    logger.error("Cache for deleted session %s not cleared after %d tries", session_id, CACHE_DROP_ATTEMPTS)
+    return False

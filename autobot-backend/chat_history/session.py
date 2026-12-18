@@ -24,6 +24,7 @@ import aiofiles
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
 from chat_history.cache import _CHAT_RECENT_MAX_ENTRIES
+from chat_history.conversation_tombstone import drop_session_cache
 from chat_history.file_io import existing_chat_path, run_in_chat_io_executor
 from chat_history.graph_owner import create_entity_on_missing, session_owner_scope
 from chat_history.owner_keys import owner_from_metadata
@@ -683,26 +684,12 @@ class SessionMixin(SessionLockMixin):
             await run_in_chat_io_executor(os.remove, terminal_transcript)
             logger.debug("Deleted terminal transcript for session %s", session_id)
 
-    async def _clear_session_redis_cache(self, session_id: str) -> None:
-        """
-        Clear Redis cache entries for the session.
-
-        Args:
-            session_id: The session identifier.
+    async def _clear_session_redis_cache(self, session_id: str) -> bool:
+        """Clear the session's Redis cache entries, retried; False when they could not be cleared (#23333).
 
         Issue #620.
         """
-        if not self.redis_client:
-            return
-
-        try:
-            cache_key = f"chat:session:{session_id}"
-            context_key = f"{REDIS_KEY.CHAT_CONVERSATION_PREFIX}{session_id}"  # #18293: its LLM-context cache too
-            await run_in_chat_io_executor(self.redis_client.delete, cache_key, context_key)  # #361: off-loop
-            await run_in_chat_io_executor(self.redis_client.zrem, REDIS_KEY.CHAT_RECENT, session_id)
-            logger.debug("Cleared Redis cache for session %s", session_id)
-        except Exception as e:
-            logger.error("Failed to clear Redis cache: %s", e)
+        return await drop_session_cache(self.redis_client, session_id)
 
     async def _update_redis_session_cache(self, session_id: str, chat_data: Dict[str, Any]) -> None:
         """
