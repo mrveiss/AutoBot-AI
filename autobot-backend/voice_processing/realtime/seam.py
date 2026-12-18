@@ -8,7 +8,7 @@ Follow-up realtime provider seams (Issue #9025).
 These declare the extension points for additional realtime voice providers
 named in the AC (Gemini Live, ElevenLabs Conversational, Ultravox). They are
 NOT fake implementations: each reports ``is_configured`` honestly from its
-credential env var and raises ``RealtimeProviderError`` (503) from negotiate()
+credential in the System vault (#23169) and raises ``RealtimeProviderError`` (503) from negotiate()
 until the concrete upstream handshake is wired in a follow-up.
 
 This keeps the registry/selection/UI surface complete (providers appear with
@@ -18,8 +18,6 @@ of the architecture is unchanged.
 """
 
 from __future__ import annotations
-
-import os
 
 from autobot_shared.logging_manager import get_logger
 from voice_processing.realtime.base import (
@@ -51,7 +49,16 @@ class _SeamProvider(RealtimeVoiceProvider):
 
     @property
     def is_configured(self) -> bool:
-        return bool(self._credential_env and os.environ.get(self._credential_env))
+        """Configured when the System vault holds the credential; these names have no environment path (#23169)."""
+        from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
+
+        if not self._credential_env:
+            return False
+        try:
+            return bool(resolve_provider_key(self._credential_env, ""))
+        except VaultKeyUnavailableError as exc:  # reported unconfigured, like the OpenAI provider (#18094)
+            logger.error("%s unavailable: %s", self._display_name, exc)
+            return False
 
     @property
     def capabilities(self) -> RealtimeCapabilities:
