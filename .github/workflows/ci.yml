@@ -92,20 +92,65 @@ permissions:
   packages: read  # pull the ghcr CI image mirror (#18160)
 
 jobs:
+  # #22945: which self-hosted tiers have a runner ONLINE right now, asked BEFORE any job is placed on one. A tiny hosted job
+  # of its own, because `changes` picks its own runner and the query cannot run on the runner it is deciding whether to
+  # use. An offline pool takes jobs and queues them for ever (the kali host, 2026-12-18: every trusted run held a queued
+  # provision-packages (kali) job), so `changes` runs on the pool only when one is online, and the `route` step routes a
+  # shard only to a tier with an online runner (kali -> pooled -> hosted).
+  # `/actions/runners` is an administration endpoint GITHUB_TOKEN cannot read (403, see self-hosted-runner-health.yml),
+  # so the query uses AUTOBOT_PUSH_TOKEN, the repository's existing PAT secret (no new credential), and falls back to
+  # GITHUB_TOKEN. FAIL-SAFE: a failed query (no secret, a token without the scope, an API error) counts both tiers as
+  # 0, so the run goes hosted -- it can never queue for ever -- and a ::warning:: names the cause. It queries only
+  # while HEAVY_RUNNER is on.
+  live:
+    name: Count the online self-hosted runners
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      kali_online: ${{ steps.live.outputs.kali_online }}
+      pool_online: ${{ steps.live.outputs.pool_online }}
+    steps:
+      - name: Count the online self-hosted runners per tier
+        id: live
+        env:
+          GH_TOKEN: ${{ secrets.AUTOBOT_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAVY_ON: ${{ vars.HEAVY_RUNNER == 'on' }}
+        run: |
+          kali=0
+          heavy=0
+          if [ "${HEAVY_ON}" = "true" ]; then
+            if names=$(gh api --paginate "repos/${REPO}/actions/runners?per_page=100" \
+              --jq '.runners[] | select(.status == "online") | .labels[].name' 2>"${RUNNER_TEMP}/runners.err"); then
+              kali=$(printf '%s\n' "${names}" | grep -cx 'autobot-kali' || true)
+              heavy=$(printf '%s\n' "${names}" | grep -cx 'autobot-heavy' || true)
+            else
+              echo "::warning::runner query failed, so no self-hosted tier counts as online and the run goes hosted (#22945): $(head -c 300 "${RUNNER_TEMP}/runners.err")"
+            fi
+          fi
+          echo "kali_online=${kali}" >> "$GITHUB_OUTPUT"
+          echo "pool_online=${heavy}" >> "$GITHUB_OUTPUT"
+
   changes:
     # A hand dispatch on a pull request that is not admitted (land-next slot, or a main->release
     # promotion) is safe: `admitted` is read LIVE, every gate fails closed, so no required context can
     # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
-    # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job has no `needs`, so it cannot
-    # read the route step's verdict; it admits only a dispatch the coordinator marked `ours` on a stack, and refuses
+    # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job cannot
+    # read the route step's verdict (it runs before it); it admits only a dispatch the coordinator marked `ours` on a stack, and refuses
     # every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. The route step below re-checks
     # a pull request's live author, so this pre-filter is never looser than it.
+    # #22945: and only while the pool has an online runner (`live`; empty or 0 = hosted), else this job would queue for
+    # ever on an offline pool before any route is decided.
+    needs: [live]
     runs-on: >-
       ${{ vars.HEAVY_RUNNER == 'on' &&
       (github.event_name == 'workflow_dispatch' && inputs.ours == 'true' &&
       startsWith(github.ref, 'refs/heads/stack/')) &&
       !startsWith(github.ref, 'refs/heads/ci/pr-') &&
+      needs.live.outputs.pool_online != '' && needs.live.outputs.pool_online != '0' &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
@@ -225,35 +270,6 @@ jobs:
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
 
-      # #22945: which self-hosted tiers have a runner ONLINE right now. An offline pool takes jobs and queues them for
-      # ever (the kali host, 2026-12-18: every trusted run held a queued provision-packages (kali) job), so the
-      # `route` step below routes a shard only to a tier with an online runner and lets the rest fall through
-      # kali -> pooled -> hosted. `/actions/runners` is an administration endpoint GITHUB_TOKEN cannot read (403, see
-      # self-hosted-runner-health.yml), so the query uses AUTOBOT_PUSH_TOKEN, the repository's existing PAT secret
-      # (no new credential), and falls back to GITHUB_TOKEN. FAIL-SAFE: a failed query (no secret, a token without
-      # the scope, an API error) counts both tiers as 0, so the run goes hosted -- it can never queue for ever -- and
-      # a ::warning:: names the cause. It runs only while HEAVY_RUNNER is on.
-      - name: Count the online self-hosted runners per tier
-        id: live
-        env:
-          GH_TOKEN: ${{ secrets.AUTOBOT_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          HEAVY_ON: ${{ vars.HEAVY_RUNNER == 'on' }}
-        run: |
-          kali=0
-          heavy=0
-          if [ "${HEAVY_ON}" = "true" ]; then
-            if names=$(gh api --paginate "repos/${REPO}/actions/runners?per_page=100" \
-              --jq '.runners[] | select(.status == "online") | .labels[].name' 2>"${RUNNER_TEMP}/runners.err"); then
-              kali=$(printf '%s\n' "${names}" | grep -cx 'autobot-kali' || true)
-              heavy=$(printf '%s\n' "${names}" | grep -cx 'autobot-heavy' || true)
-            else
-              echo "::warning::runner query failed, so no self-hosted tier counts as online and the run goes hosted (#22945): $(head -c 300 "${RUNNER_TEMP}/runners.err")"
-            fi
-          fi
-          echo "kali_online=${kali}" >> "$GITHUB_OUTPUT"
-          echo "pool_online=${heavy}" >> "$GITHUB_OUTPUT"
-
       # The one routing decision (#22975). `HEAVY` is the trust gate: the repository variable `HEAVY_RUNNER == 'on'` is
       # the off switch (unset keeps the whole run hosted, so an absent pool cannot queue a run forever); only a
       # dispatch (only the owner and the coordinator can dispatch) whose head is trusted -- a same-repository head --
@@ -283,8 +299,8 @@ jobs:
           KALI_SHARDS: ${{ vars.HEAVY_RUNNER_KALI_SHARDS }}
           # #22945: online runners per tier (the `live` step). A tier with none gets no shards; its shards fall through
           # kali -> pooled -> hosted. Non-numeric = 0 (hosted). The pool label autobot-heavy is on the kali runners too.
-          KALI_ONLINE: ${{ steps.live.outputs.kali_online }}
-          POOL_ONLINE: ${{ steps.live.outputs.pool_online }}
+          KALI_ONLINE: ${{ needs.live.outputs.kali_online }}
+          POOL_ONLINE: ${{ needs.live.outputs.pool_online }}
           SHARD_COUNT: '8'
         run: |
           pool="${POOL_SHARDS}"

@@ -156,7 +156,7 @@ def test_a_tier_without_an_online_runner_gets_no_shards(
 
 
 def _live_outputs(tmp_path: Path, gh_body: str, heavy_on: str = "true") -> tuple[dict[str, str], str]:
-    step = next(s for s in ci_document()["jobs"]["changes"]["steps"] if s.get("id") == "live")
+    step = next(s for s in ci_document()["jobs"]["live"]["steps"] if s.get("id") == "live")
     (tmp_path / "bin").mkdir()
     gh = tmp_path / "bin" / "gh"
     gh.write_text("#!/bin/bash\n" + gh_body, encoding="utf-8")
@@ -190,8 +190,16 @@ def test_live_does_not_query_when_heavy_runner_is_off(tmp_path: Path) -> None:
 
 
 def test_live_uses_the_existing_push_token_not_a_new_secret() -> None:
-    step = next(s for s in ci_document()["jobs"]["changes"]["steps"] if s.get("id") == "live")
+    step = next(s for s in ci_document()["jobs"]["live"]["steps"] if s.get("id") == "live")
     assert step["env"]["GH_TOKEN"] == "${{ secrets.AUTOBOT_PUSH_TOKEN || secrets.GITHUB_TOKEN }}"
     env = _route_step()["env"]
-    assert env["KALI_ONLINE"] == "${{ steps.live.outputs.kali_online }}"
-    assert env["POOL_ONLINE"] == "${{ steps.live.outputs.pool_online }}"
+    assert env["KALI_ONLINE"] == "${{ needs.live.outputs.kali_online }}"
+    assert env["POOL_ONLINE"] == "${{ needs.live.outputs.pool_online }}"
+
+
+def test_live_is_a_hosted_job_and_changes_waits_for_it() -> None:
+    """#22945: the query cannot run on the runner it decides about, so `changes` needs a hosted `live`."""
+    jobs = ci_document()["jobs"]
+    assert jobs["live"]["runs-on"] == _HOSTED and "needs" not in jobs["live"]
+    assert jobs["changes"]["needs"] == ["live"]
+    assert jobs["live"]["outputs"]["pool_online"] == "${{ steps.live.outputs.pool_online }}"

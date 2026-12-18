@@ -39,7 +39,9 @@ _RUNNER_INPUT = "${{ needs.changes.outputs.runner }}"
 _GATE_RUNS_ON = "${{ fromJSON(needs.changes.outputs.gate_runner) }}"
 
 # ci.yml direct jobs that stay on GitHub-hosted runners, and why. None: release-eligible moved to its own workflow.
-_HOSTED_DIRECT: dict[str, str] = {}
+_HOSTED_DIRECT: dict[str, str] = {
+    "live": "#22945: the runner-liveness query cannot run on the pool it decides about",
+}
 
 # ci.yml `uses:` jobs that stay on GitHub-hosted runners, and why.
 _HOSTED_CALLS = {
@@ -194,7 +196,7 @@ def test_pool_by_hand_detector_contrast(name: str, text: str, called: set[str], 
     assert _reaches_pool_by_hand(name, text, called) is expected
 
 
-def _changes_routes(event: str, ref: str, var: str, ours: str) -> bool:
+def _changes_routes(event: str, ref: str, var: str, ours: str, online: str = "2") -> bool:
     """The `changes` runs-on expression, evaluated; True = it picks the pool."""
     expr = _norm(_jobs()["changes"]["runs-on"])
     body = expr.removeprefix("${{").removesuffix("}}").split("&& fromJSON(")[0]
@@ -202,7 +204,13 @@ def _changes_routes(event: str, ref: str, var: str, ours: str) -> bool:
     body = body.replace("!startsWith(github.ref, 'refs/heads/ci/pr-')", guard)
     stack = "'x' == 'x'" if ref.startswith("refs/heads/stack/") else "'x' == 'y'"
     body = body.replace("startsWith(github.ref, 'refs/heads/stack/')", stack)
-    ctx = {"github.event_name": event, "github.ref": ref, "vars.HEAVY_RUNNER": var, "inputs.ours": ours}
+    ctx = {
+        "github.event_name": event,
+        "github.ref": ref,
+        "vars.HEAVY_RUNNER": var,
+        "inputs.ours": ours,
+        "needs.live.outputs.pool_online": online,
+    }
     return evaluate("${{" + body + "}}", ctx)
 
 
@@ -287,3 +295,9 @@ def test_folded_pool_detector_contrast() -> None:
     assert _ungated_pool_bodies(_FOLDED_UNGATED)
     assert not _ungated_pool_bodies(_FOLDED_GATED)
     assert not _ungated_pool_bodies("jobs:\n  x:\n    runs-on: >-\n      ubuntu-latest\n")
+
+
+@pytest.mark.parametrize(("online", "expected"), [("2", True), ("1", True), ("0", False), ("", False)])
+def test_changes_job_runs_on_the_pool_only_while_a_runner_is_online(online: str, expected: bool) -> None:
+    """#22945: a trusted stack run whose pool is offline (or unknown) runs `changes` hosted, never queued."""
+    assert _changes_routes("workflow_dispatch", "refs/heads/stack/x", "on", "true", online) is expected
