@@ -113,6 +113,11 @@ jobs:
       pool_online: ${{ steps.live.outputs.pool_online }}
       light_online: ${{ steps.live.outputs.light_online }}
     steps:
+      # scripts/lib only: retry.sh gives `retry_gh` (#22828), so one GitHub 502 does not turn the count into hosted.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/lib
+          persist-credentials: false
       - name: Count the online self-hosted runners per tier
         id: live
         # A mirrored fork head (`ci/pr-*`) is always hosted (HEAVY is false), so the counts are unused there; the
@@ -127,7 +132,8 @@ jobs:
           heavy=0
           light=0
           if [ "${HEAVY_ON}" = "true" ]; then
-            if names=$(gh api --paginate "repos/${REPO}/actions/runners?per_page=100" \
+            source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+            if names=$(retry_gh api --paginate "repos/${REPO}/actions/runners?per_page=100" \
               --jq '.runners[] | select(.status == "online") | .labels[].name' 2>"${RUNNER_TEMP}/runners.err"); then
               kali=$(printf '%s\n' "${names}" | grep -cx 'autobot-kali' || true)
               heavy=$(printf '%s\n' "${names}" | grep -cx 'autobot-heavy' || true)
