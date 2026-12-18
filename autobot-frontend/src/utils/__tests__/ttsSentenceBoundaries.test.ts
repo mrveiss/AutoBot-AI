@@ -5,10 +5,11 @@
 //
 // #23313: golden fixtures for where a spoken sentence ends. Each FIXED case is
 // split wrongly by the regex the splitter used before (`(?<=[.!?])\s+`); each
-// GUARD case was already right and must stay right.
+// GUARD case was already right and must stay right. Decimals and URLs are guards:
+// the old regex needed whitespace after a terminator, so it never split inside them.
 
 import { describe, it, expect } from 'vitest'
-import { extractCompleteSentences } from '../ttsSentences'
+import { MIN_TTS_SENTENCE_CHARS, createTtsStream, extractCompleteSentences } from '../ttsSentences'
 
 /** Every sentence the splitter finds in `text`, plus the unterminated remainder. */
 function split(text: string): string[] {
@@ -44,6 +45,10 @@ const GUARDS: Array<[string, string, string[]]> = [
   ['domain at a sentence end', 'Visit example.com. Then log in.', ['Visit example.com.', 'Then log in.']],
   ['question and exclamation', 'Really? Yes! Good.', ['Really?', 'Yes!', 'Good.']],
   ['digit after a period', 'Step 1. 5 items remain.', ['Step 1.', '5 items remain.']],
+  ['full-width decimal point', 'The value is ３．１４ today. Next one.', ['The value is ３．１４ today.', 'Next one.']],
+  ['a unit that ends a sentence', 'It took 5 ms. Then it was done.', ['It took 5 ms.', 'Then it was done.']],
+  ['a name suffix that ends a sentence', 'I met John Smith Jr. Then we left.', ['I met John Smith Jr.', 'Then we left.']],
+  ['a line break before a lowercase word', 'Run the install.\nnpm then works.', ['Run the install.', 'npm then works.']],
 ]
 
 describe('sentence boundaries — fixed cases (#23313)', () => {
@@ -68,5 +73,19 @@ describe('sentence boundaries — streaming (#23313)', () => {
 
   it('never splits after an abbreviation at the end of a slice', () => {
     expect(extractCompleteSentences('Talk to Dr. ', 1).consumed).toBe(0)
+  })
+
+  it.each(['「行こう。」', '你呢！！', 'I think... '])('holds %j whole at the end of a slice', (text) => {
+    expect(extractCompleteSentences(text, 1).consumed).toBe(0)
+  })
+
+  it('merges short CJK sentences up to the minimum length (#1485)', () => {
+    const s = '今天天气很好。' // 7 characters
+    const { sentences } = extractCompleteSentences(s + s + s + '我', MIN_TTS_SENTENCE_CHARS)
+    expect(sentences).toEqual([s + s + s])
+  })
+
+  it('lets no opening chunk jump ahead of a short CJK sentence held for merging (#13103)', () => {
+    expect(createTtsStream().next('你好。我很好')).toEqual({ spans: [], consumed: 0 })
   })
 })
