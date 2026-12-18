@@ -80,6 +80,12 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #21048: the knowledge-wipe preview and proposal are called by an administrator over HTTP; there is no
     # UI for it yet. The operator script raises the same proposal directly through the same service.
     "/api/admin/knowledge-wipe": "an administrator, over HTTP (no UI yet)",
+    # #22614: the env-held provider-key listing and the migration proposal are called by an administrator over HTTP.
+    # The POST only creates a PENDING approval; nothing moves into the vault until a human approves it (#17038).
+    "/api/admin/provider-keys": (
+        "administrator over HTTP, moving provider keys held in env into the vault; POST creates a PENDING "
+        "approval (#17038); no UI yet -> #23058"
+    ),
     # #20744: the field-seal site listing and the re-seal proposal are called once by an administrator after rotating
     # the root key. The POST only creates a PENDING approval; nothing is rewritten until a human approves it.
     "/api/admin/field-seal": (
