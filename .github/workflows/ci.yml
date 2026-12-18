@@ -144,9 +144,11 @@ jobs:
               echo "::warning::runner query failed, so no self-hosted tier counts as online and the run goes hosted (#22945): ${why}"
             fi
           fi
-          echo "kali_online=${kali}" >> "$GITHUB_OUTPUT"
-          echo "pool_online=${heavy}" >> "$GITHUB_OUTPUT"
-          echo "light_online=${light}" >> "$GITHUB_OUTPUT"
+          {
+            echo "kali_online=${kali}"
+            echo "pool_online=${heavy}"
+            echo "light_online=${light}"
+          } >> "$GITHUB_OUTPUT"
 
   changes:
     # A hand dispatch on a pull request that is not admitted (land-next slot, or a main->release
