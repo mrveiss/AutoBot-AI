@@ -36,7 +36,7 @@
               : t('security.threatSettings.notConfigured')"
           />
         </div>
-        <a :href="t(provider.keyUrlKey)" target="_blank" rel="noopener noreferrer" class="external-link">
+        <a :href="status.key_urls[provider.id]" target="_blank" rel="noopener noreferrer" class="external-link">
           {{ t('security.threatSettings.getApiKey') }}
         </a>
       </div>
@@ -170,14 +170,12 @@ const providers = [
   {
     id: 'virustotal',
     titleKey: 'security.threatSettings.virusTotalIntegration',
-    descKey: 'security.threatSettings.virusTotalDesc',
-    keyUrlKey: 'security.threatSettings.virusTotalKeyUrl'
+    descKey: 'security.threatSettings.virusTotalDesc'
   },
   {
     id: 'urlvoid',
     titleKey: 'security.threatSettings.urlVoidIntegration',
-    descKey: 'security.threatSettings.urlVoidDesc',
-    keyUrlKey: 'security.threatSettings.urlVoidKeyUrl'
+    descKey: 'security.threatSettings.urlVoidDesc'
   }
 ] as const
 type ProviderId = (typeof providers)[number]['id']
@@ -190,7 +188,8 @@ const status = reactive({
   any_service_configured: false,
   virustotal: null as ProviderStatus | null,
   urlvoid: null as ProviderStatus | null,
-  cache_stats: null as Record<string, unknown> | null
+  cache_stats: null as Record<string, unknown> | null,
+  key_urls: {} as Record<string, string>
 })
 
 const domainSettings = reactive({ requireHttps: true, checkDns: true, maxRedirects: 5 })
@@ -230,6 +229,7 @@ function applyStatus(data: Record<string, unknown>) {
   status.virustotal = data.virustotal as ProviderStatus | null
   status.urlvoid = data.urlvoid as ProviderStatus | null
   status.cache_stats = data.cache_stats as Record<string, unknown> | null
+  status.key_urls = (data.key_urls as Record<string, string> | undefined) ?? {}
 }
 
 function applyDomainStats(data: Record<string, unknown>) {

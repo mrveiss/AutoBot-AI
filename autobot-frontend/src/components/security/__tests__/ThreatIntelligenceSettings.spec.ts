@@ -46,6 +46,12 @@ const quota = (used: number, exhausted: boolean) => ({
   exhausted,
 })
 
+//: What the backend returns in key_urls; the page must render exactly these hrefs (#23063).
+const KEY_URLS = {
+  virustotal: 'https://vt.example.test/key',
+  urlvoid: 'https://apivoid.example.test/key',
+}
+
 function respond(virustotal: Record<string, unknown>, urlvoid: Record<string, unknown>) {
   get.mockImplementation(async (url: string) => {
     if (url.endsWith('/security/threat-intel/status')) {
@@ -55,6 +61,7 @@ function respond(virustotal: Record<string, unknown>, urlvoid: Record<string, un
           virustotal,
           urlvoid,
           cache_stats: { size: 3 },
+          key_urls: KEY_URLS,
         },
       }
     }
@@ -89,12 +96,12 @@ describe('ThreatIntelligenceSettings (#22614)', () => {
     expect(links.length).toBe(2)
   })
 
-  it('sends the APIVoid get-key link to the current provider, not the legacy site (#23063)', async () => {
+  it('takes each get-key link from the status response, not a literal in the page (#23063)', async () => {
     const wrapper = await mountPage()
-    const href = wrapper.find('[data-provider="urlvoid"] a.external-link').attributes('href')
-    expect(href).toBe(en.security.threatSettings.urlVoidKeyUrl)
-    expect(href).toContain('apivoid.com')
-    expect(href).not.toContain('urlvoid.com')
+    for (const id of ['virustotal', 'urlvoid'] as const) {
+      const href = wrapper.find(`[data-provider="${id}"] a.external-link`).attributes('href')
+      expect(href).toBe(KEY_URLS[id])
+    }
   })
 
   it('shows configured / not configured from the status endpoint', async () => {
