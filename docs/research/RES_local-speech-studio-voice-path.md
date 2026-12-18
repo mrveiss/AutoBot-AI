@@ -56,9 +56,9 @@ The studio is a modular monolith: a FastAPI backend with about 50 routers that s
 **Today's voice turn:**
 
 1. Microphone capture in `autobot-frontend/src/composables/useVoiceConversation.ts` (Silero VAD / AudioWorklet VAD).
-2. A whole-clip `POST /api/voice/transcribe` (`autobot-backend/api/voice.py:524`) runs in-process Whisper (`autobot-backend/media/audio/pipeline.py:153`).
+2. Walkie-talkie and full-duplex recognise with the browser `SpeechRecognition` when it exists (`useVoiceConversation.ts:414`). Only after a recognition `network` error (`:487-490`) do they fall back to a whole-clip `POST /api/voice/transcribe` (`autobot-backend/api/voice.py:524`), which runs in-process Whisper (`autobot-backend/media/audio/pipeline.py:153`); the Silero VAD path posts clips there directly (`:743`).
 3. The transcript goes through the chat controller.
-4. The reply is sentence-split in `autobot-frontend/src/utils/ttsSentences.ts:40` and streamed over `/api/voice/stream` (`autobot-backend/api/voice_stream.py:140`) → `autobot-backend/services/tts_client.py` → the TTS worker (`autobot-slm-backend/ansible/roles/tts-worker/templates/tts-worker.py.j2:554`).
+4. `_dispatchTranscript` (`useVoiceConversation.ts:536`) sends the resolved reply as ONE payload (`speak` at `:590`, or `speakStreaming` -> one `speak_sentence` at `useVoiceOutput.ts:1021-1033`) and does not call the sentence extractor; `extractCompleteSentences` (`autobot-frontend/src/utils/ttsSentences.ts:40`) is used by the chat stream (`ChatInterface.vue:1273`). The payload is streamed over `/api/voice/stream` (`autobot-backend/api/voice_stream.py:140`) → `autobot-backend/services/tts_client.py` → the TTS worker (`autobot-slm-backend/ansible/roles/tts-worker/templates/tts-worker.py.j2:554`).
 5. Playback in `useVoiceOutput.ts`.
 
 The alternative path is OpenAI Realtime (`useRealtimeVoice.ts`). The voice agent shape is the streaming cascade through the AutoBot agent (#22988); every item below supports it.
@@ -72,7 +72,7 @@ The alternative path is OpenAI Realtime (`useRealtimeVoice.ts`). The voice agent
 | A3 | Sentence boundaries that handle abbreviations, decimals, URLs and CJK | Regex `(?<=[.!?])\s+` splits "Mr. Smith" and never splits `。！？` | Prosody, CJK first-audio time / per-language rule table | adopt, moderate | #23313 |
 | A4 | First-audio time from end of user speech | `tts_client.py:227` measures worker → client only | Makes the cascade latency measurable / one metric series | adopt, trivial | #21365 (comment) |
 | A5 | One supervised speech-worker shape, idle reaping, busy-guarded unload | Whisper runs in the backend process | Fault isolation, memory returned / one venv per engine rejected | already tracked | #20096, #20097, #17778 |
-| A6 | Provider for any OpenAI-compatible speech server | Recognition registry lists specific engines only; synthesis has no seam yet | Self-hosted servers plug in / egress through the guarded fetch, opt-in only | adopt, moderate | #23314, #23066 (comment) |
+| A6 | Provider for any OpenAI-compatible speech server | Recognition registry lists specific engines only; the HTTP synthesis routes already resolve a provider through the CapabilityRegistry (`api/voice.py:39-45`) while the WebSocket path calls `get_tts_client()` directly (`api/voice_stream.py:106`), so there is a seam to extend, not to create | Self-hosted servers plug in / egress through the guarded fetch, opt-in only | adopt, moderate | #23314, #23066 (comment) |
 | A7 | Lease on voice references during synthesis | Delete paths `api/voice.py:409` and `tts-worker.py.j2:691` check nothing | No delete racing a render / small registry under the existing lock | adopt, trivial | #23315 |
 | A8 | Clone-consent attestation and a synthetic-audio marker | `/clone-voice` (`api/voice.py:326`) is admin-gated only; no marker anywhere | Abuse resistance, provenance / a neural watermark adds latency and a model dependency | adopt consent + marker; watermark only after measurement | #23316 |
 
