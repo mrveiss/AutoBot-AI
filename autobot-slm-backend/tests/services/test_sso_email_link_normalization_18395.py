@@ -4,14 +4,16 @@
 # Author: mrveiss
 """An SSO email links to the existing account across case and compatibility forms (#18395).
 
-Drives the real service loaded by ``test_sso_service``'s bootstrap, whose ``select``/``func`` are conftest stubs.
-No database runs: the comparison is ``lower(column) == <normalised input>``, so a recording column stands in for
-``lower(column)`` and the value it is compared with is the proof.
+Drives the real service loaded by ``test_sso_service``'s bootstrap, whose ``select`` is a conftest stub, and the
+shared ``email_matches``, whose ``sqlalchemy`` is that stub too (the SLM conftest replaces the package).
+No database runs: the comparison is ``lower(column) IN <match forms>``, so a recording ``lower()`` stands in for
+``func.lower(column)`` and the forms it is compared with are the proof.
 """
 
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -21,10 +23,27 @@ from test_sso_service import SSOService, _make_full_provider, _sso_mod  # noqa: 
 
 
 class _LoweredColumn:
-    """Stands in for ``func.lower(column)``: ``== value`` records the value it was compared with."""
+    """Stands in for ``func.lower(column)``: ``in_(forms)`` records the forms it was compared with."""
 
-    def __eq__(self, other):
-        return ("lower(email) ==", other)
+    def in_(self, forms):
+        return ("lower(email) in", set(forms))
+
+
+def _stubbed_sql():
+    """The stubbed ``sqlalchemy`` has no real ``func``: give the shared predicate a recording ``lower``.
+
+    Patched in the globals ``sso_service``'s own ``email_matches`` resolves ``func`` from, not on an imported
+    module object: another test's ``sys.modules`` purge can leave this file holding a second copy of
+    ``email_normalization`` that the service never calls.
+    """
+    return patch.dict(_sso_mod.email_matches.__globals__, {"func": SimpleNamespace(lower=lambda _c: _LoweredColumn())})
+
+
+def _compared_with(select: MagicMock) -> set[str]:
+    """The strings ``lower(email)`` was compared with in the WHERE the service built (#18395, #23040)."""
+    label, forms = select.return_value.where.call_args.args[0]
+    assert label == "lower(email) in"
+    return forms
 
 
 def _service(existing) -> tuple[SSOService, AsyncMock]:
@@ -43,11 +62,26 @@ class TestEmailLinkLookupNormalises:
         select = MagicMock()
         with (
             patch.object(_sso_mod, "select", select),
-            patch.object(_sso_mod, "func", MagicMock(lower=lambda _c: _LoweredColumn())),
+            patch.object(_sso_mod, "User", MagicMock()),
+            _stubbed_sql(),
         ):
             assert await service._find_user_by_email(variant) is existing
-        assert select.return_value.where.call_args.args[0] == ("lower(email) ==", "bob@corp.com")
+        assert "bob@corp.com" in _compared_with(select)
         execute.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_legacy_eszett_row_is_linked_not_cloned(self):
+        """#23040: SQL ``lower()`` keeps the eszett of a legacy ``Straße@corp.com`` row, so the casefolded form alone
+        (``strasse@corp.com``) never matched it and SSO created a second account. Its lower() form is compared too."""
+        service, _ = _service(MagicMock(email="Straße@corp.com"))
+        select = MagicMock()
+        with (
+            patch.object(_sso_mod, "select", select),
+            patch.object(_sso_mod, "User", MagicMock()),
+            _stubbed_sql(),
+        ):
+            await service._find_user_by_email("Straße@corp.com")
+        assert {"strasse@corp.com", "straße@corp.com"} <= _compared_with(select)
 
     @pytest.mark.asyncio
     async def test_a_new_account_stores_the_normalised_email(self):
