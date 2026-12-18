@@ -11,6 +11,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+import agent_loop.slack_hook as hook_module
+from autobot_shared.ssot_constants import TTL_5_MINUTES
 from services import remote_approval_routing as routing_module
 from services.remote_approval_routing import RemoteApprovalRouting, RemoteTarget
 from services.remote_target_verification import Verdict
@@ -18,6 +20,7 @@ from services.slack_identity import SlackIdentity, SlackUnavailable
 
 SID = "s-1"
 KEY = f"approval:remote:{SID}"
+REVOKED = {KEY: {"revoked": b"backing_lost"}}
 BOUND = RemoteTarget("slack", "C1", ("U1",), bound_secret_id="sec", bound_owner_id="own", bound_version="v1")
 SAME = SlackIdentity(team_id="T", user_id="U1", secret_version="v1")
 
@@ -38,12 +41,12 @@ class FakeRedis:
     async def hgetall(self, key):
         return {k.encode(): v for k, v in self.hashes.get(key, {}).items()}
 
-    async def eval(self, script, numkeys, key, secret_id, version, senders):
+    async def eval(self, script, numkeys, key, secret_id, version, senders, reason, ttl):
         stored = self.hashes.get(key, {})
         current = tuple(stored.get(f, b"").decode() for f in ("bound_secret_id", "bound_version", "allowed_senders"))
         if current != (secret_id, version, senders):
             return 0
-        del self.hashes[key]
+        self.hashes[key] = {"revoked": reason.encode()}
         return 1
 
 
@@ -72,7 +75,7 @@ async def _register(target=BOUND):
 async def test_an_unbound_target_naming_senders_does_not_hold_and_is_dropped(redis):
     await _register(RemoteTarget("slack", "C1", ("U1",)))
     assert await RemoteApprovalRouting().target_for(SID) is None
-    assert redis.hashes == {}
+    assert redis.hashes == REVOKED
 
 
 @pytest.mark.asyncio
@@ -94,7 +97,7 @@ async def test_a_definite_mismatch_drops_the_target(redis):
     await _register()
     with _binding(False), _confirm(SAME):
         assert await RemoteApprovalRouting().target_for(SID) is None
-    assert redis.hashes == {}
+    assert redis.hashes == REVOKED
 
 
 @pytest.mark.asyncio
@@ -116,7 +119,7 @@ async def test_a_revoked_token_drops_the_target(redis):
     await _register()
     with _binding(True), _confirm(None):
         assert await RemoteApprovalRouting().target_for(SID) is None
-    assert redis.hashes == {}
+    assert redis.hashes == REVOKED
 
 
 @pytest.mark.asyncio
@@ -125,7 +128,7 @@ async def test_a_different_slack_user_than_the_registered_sender_drops_the_targe
     other = SlackIdentity(team_id="T", user_id="U2", secret_version="v1")
     with _binding(True), _confirm(other):
         assert await RemoteApprovalRouting().target_for(SID) is None
-    assert redis.hashes == {}
+    assert redis.hashes == REVOKED
 
 
 @pytest.mark.asyncio
@@ -160,7 +163,7 @@ async def test_invalid_auth_drops_the_target_and_reports_drop(redis):
     with _binding(True), _confirm(None):
         state = await RemoteApprovalRouting().target_state(SID)
     assert state.verdict is Verdict.DROP
-    assert redis.hashes == {}
+    assert redis.hashes == REVOKED
 
 
 @pytest.mark.asyncio
@@ -174,7 +177,7 @@ async def test_an_unreachable_store_is_unknown_not_absent():
         assert (await RemoteApprovalRouting().target_state(SID)).verdict is Verdict.UNKNOWN
 
 
-_LUA_ARGS = ("sec", "v1", "U1")
+_LUA_ARGS = ("sec", "v1", "U1", "backing_lost", 604800)  # pragma: allowlist secret
 
 
 @pytest.fixture
@@ -190,32 +193,91 @@ async def _hset(client, **fields):
 
 
 @pytest.mark.asyncio
-async def test_the_real_script_deletes_an_unchanged_hash(real_redis):
+async def test_the_real_script_turns_an_unchanged_hash_into_a_revoked_tombstone(real_redis):
     await _hset(real_redis)
-    assert await real_redis.eval(routing_module._DROP_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 1
-    assert await real_redis.exists(KEY) == 0
+    assert await real_redis.eval(routing_module._REVOKE_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 1
+    assert await real_redis.hgetall(KEY) == {"revoked": "backing_lost"}
+    assert 0 < await real_redis.ttl(KEY) <= 604800
+
+
+@pytest.mark.asyncio
+async def test_the_real_script_keeps_the_remaining_life_of_the_hash(real_redis):
+    await _hset(real_redis)
+    await real_redis.expire(KEY, TTL_5_MINUTES)
+    await real_redis.eval(routing_module._REVOKE_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS)
+    assert 0 < await real_redis.ttl(KEY) <= TTL_5_MINUTES
 
 
 @pytest.mark.asyncio
 async def test_the_real_script_spares_a_re_registered_hash(real_redis):
     await _hset(real_redis, bound_version="v2")
-    assert await real_redis.eval(routing_module._DROP_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 0
-    assert await real_redis.exists(KEY) == 1
+    assert await real_redis.eval(routing_module._REVOKE_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 0
+    assert await real_redis.hget(KEY, "bound_version") == "v2"
+    assert await real_redis.hexists(KEY, "revoked") == 0
 
 
 @pytest.mark.asyncio
-async def test_the_real_script_on_a_missing_key_returns_zero(real_redis):
-    assert await real_redis.eval(routing_module._DROP_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 0
+async def test_the_real_script_on_a_missing_key_returns_zero_and_creates_no_tombstone(real_redis):
+    assert await real_redis.eval(routing_module._REVOKE_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 0
+    assert await real_redis.exists(KEY) == 0
 
 
 @pytest.mark.asyncio
 async def test_the_real_script_spares_an_unbound_hash_under_mismatched_args(real_redis):
     await real_redis.hset(KEY, mapping={"platform": "slack", "channel_id": "C1"})
-    assert await real_redis.eval(routing_module._DROP_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 0
-    assert await real_redis.exists(KEY) == 1
+    assert await real_redis.eval(routing_module._REVOKE_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 0
+    assert await real_redis.hexists(KEY, "revoked") == 0
 
 
 @pytest.mark.asyncio
-async def test_the_real_script_deletes_an_unbound_hash_whose_empty_fields_match(real_redis):
+async def test_the_real_script_revokes_an_unbound_hash_whose_empty_fields_match(real_redis):
     await real_redis.hset(KEY, mapping={"platform": "slack", "channel_id": "C1", "allowed_senders": "U1"})
-    assert await real_redis.eval(routing_module._DROP_IF_UNCHANGED_LUA, 1, KEY, "", "", "U1") == 1
+    assert await real_redis.eval(routing_module._REVOKE_IF_UNCHANGED_LUA, 1, KEY, "", "", "U1", "backing_lost", 60) == 1
+    assert await real_redis.hgetall(KEY) == {"revoked": "backing_lost"}
+
+
+@pytest.mark.asyncio
+async def test_the_next_resolve_after_a_revocation_is_nobody_not_the_config_list(redis):
+    await _register()
+    with _binding(True), _confirm(None), patch.object(hook_module.config, "slack_approver_ids", "U9"):
+        assert await hook_module.resolve_slack_approvers(SID) == ()
+        assert redis.hashes == REVOKED
+        assert await hook_module.resolve_slack_approvers(SID) == ()
+
+
+@pytest.mark.asyncio
+async def test_a_tombstone_is_a_drop_without_a_target_and_is_not_rechecked(redis):
+    redis.hashes[KEY] = {"revoked": b"backing_lost"}
+    with _binding(OSError("must not be asked")):
+        state = await RemoteApprovalRouting().target_state(SID)
+    assert (state.target, state.verdict) == (None, Verdict.DROP)
+
+
+@pytest.mark.asyncio
+async def test_registering_again_replaces_a_tombstone(redis):
+    redis.hashes[KEY] = {"revoked": b"backing_lost"}
+    await _register()
+    assert "revoked" not in redis.hashes[KEY]
+    with _binding(True), _confirm(SAME):
+        assert (await RemoteApprovalRouting().target_state(SID)).verdict is Verdict.HOLDS
+
+
+@pytest.mark.asyncio
+async def test_clearing_removes_a_tombstone_entirely(redis):
+    redis.hashes[KEY] = {"revoked": b"backing_lost"}
+    assert await RemoteApprovalRouting().set_remote(SID, None)
+    assert redis.hashes == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fields", [{"platform": "slack"}, {"channel_id": "C1"}, {"allowed_senders": "U1"}])
+async def test_a_non_empty_incomplete_hash_is_unknown_not_absent(redis, fields):
+    redis.hashes[KEY] = {k: v.encode() for k, v in fields.items()}
+    state = await RemoteApprovalRouting().target_state(SID)
+    assert (state.target, state.verdict) == (None, Verdict.UNKNOWN)
+
+
+@pytest.mark.asyncio
+async def test_a_raising_redis_getter_is_unknown():
+    with patch.object(routing_module, "get_async_redis_client", AsyncMock(side_effect=ConnectionError("down"))):
+        assert (await RemoteApprovalRouting().target_state(SID)).verdict is Verdict.UNKNOWN

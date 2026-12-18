@@ -54,9 +54,11 @@ def _owner_id(ownership: Dict) -> str:
     return str(owner_id)
 
 
-def _data(session_id: str, target: Optional[RemoteTarget], unverified: bool = False) -> RemoteApprovalData:
+def _data(
+    session_id: str, target: Optional[RemoteTarget], unverified: bool = False, revoked: bool = False
+) -> RemoteApprovalData:
     if target is None:
-        return RemoteApprovalData(session_id=session_id, registered=False, unverified=unverified)
+        return RemoteApprovalData(session_id=session_id, registered=False, unverified=unverified, revoked=revoked)
     return RemoteApprovalData(
         session_id=session_id,
         registered=True,
@@ -132,7 +134,12 @@ async def get_remote_approval(
     request: Request,
     ownership: Dict = Depends(validate_session_owner),
 ):
-    """The current target, if any. ``unverified`` means one is stored but could not be confirmed just now."""
+    """The current target, if any.
+
+    ``unverified``: one is stored but could not be confirmed just now. ``revoked``: it was dropped because what backed
+    it was lost; registering again clears that.
+    """
     _owner_id(ownership)
     state = await RemoteApprovalRouting().target_state(session_id)
-    return DataResponse(data=_data(session_id, state.target, state.verdict is Verdict.UNKNOWN), message="OK")
+    data = _data(session_id, state.target, state.verdict is Verdict.UNKNOWN, state.verdict is Verdict.DROP)
+    return DataResponse(data=data, message="OK")

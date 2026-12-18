@@ -273,3 +273,26 @@ async def test_contrast_a_gone_secret_is_a_refusal(redis):
     store, _ = _store()
     with store, _version(None), patch.object(module, "get_http_client", MagicMock()):
         assert await module.confirm_slack_identity("owner", "sec") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error", [ValueError("bad json"), UnicodeDecodeError("utf-8", b"x", 0, 1, "bad"), KeyError("k")]
+)
+async def test_an_undecodable_or_undecryptable_secret_is_unavailable_not_a_refusal(redis, error):
+    store, _ = _store(error=error)
+    with (
+        store,
+        _version(),
+        patch.object(module, "get_http_client", MagicMock()),
+        pytest.raises(module.SlackUnavailable),
+    ):
+        await module.confirm_slack_identity("owner", "sec")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [LookupError("gone"), PermissionError("not yours")])
+async def test_contrast_a_missing_or_foreign_secret_is_still_a_definite_refusal(redis, error):
+    store, _ = _store(error=error)
+    with store, _version(), patch.object(module, "get_http_client", MagicMock()):
+        assert await module.confirm_slack_identity("owner", "sec") is None

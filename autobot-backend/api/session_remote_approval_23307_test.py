@@ -45,12 +45,12 @@ class FakeRedis:
     async def hgetall(self, key):
         return {k.encode(): v for k, v in self.hashes.get(key, {}).items()}
 
-    async def eval(self, script, numkeys, key, secret_id, version, senders):
+    async def eval(self, script, numkeys, key, secret_id, version, senders, reason, ttl):
         stored = self.hashes.get(key, {})
         current = tuple(stored.get(f, b"").decode() for f in ("bound_secret_id", "bound_version", "allowed_senders"))
         if current != (secret_id, version, senders):
             return 0
-        del self.hashes[key]
+        self.hashes[key] = {"revoked": reason.encode()}
         return 1
 
 
@@ -193,7 +193,7 @@ async def test_a_target_stops_holding_when_its_secret_is_deleted_or_rotated(clie
     assert redis.hashes[f"approval:remote:{SID}"]["bound_secret_id"] == b"sec-1"
     with patch("services.secret_binding.binding_holds", AsyncMock(return_value=False)):
         assert await RemoteApprovalRouting().target_for(SID) is None
-    assert redis.hashes == {}
+    assert redis.hashes == {f"approval:remote:{SID}": {"revoked": b"backing_lost"}}
 
 
 @pytest.mark.asyncio
@@ -216,3 +216,20 @@ def test_get_reports_unverified_not_no_target_when_the_check_could_not_be_made(c
 def test_contrast_get_reports_a_plain_no_target_as_not_unverified(client):
     data = client.get(URL).json()["data"]
     assert (data["registered"], data["unverified"]) == (False, False)
+
+
+def test_get_reports_revoked_after_the_target_was_dropped(client):
+    client.put(URL, json=_body())
+    with patch("services.secret_binding.binding_holds", AsyncMock(return_value=False)):
+        first = client.get(URL).json()["data"]
+        again = client.get(URL).json()["data"]
+    assert (first["registered"], first["revoked"]) == (False, True)
+    assert (again["registered"], again["revoked"], again["unverified"]) == (False, True, False)
+
+
+def test_registering_again_after_a_revocation_clears_it(client):
+    client.put(URL, json=_body())
+    with patch("services.secret_binding.binding_holds", AsyncMock(return_value=False)):
+        client.get(URL)
+    assert client.put(URL, json=_body()).status_code == 200
+    assert client.get(URL).json()["data"]["revoked"] is False

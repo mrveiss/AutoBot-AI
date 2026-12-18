@@ -44,15 +44,28 @@ _REMOTE_FLAG_KEY_PREFIX = "approval:remote:"
 REMOTE_FLAG_TTL_SECONDS = env_int("AUTOBOT_REMOTE_APPROVAL_FLAG_TTL_SECONDS", 604800)
 
 
-#: Delete the hash only while it still holds the bound secret, version and senders that were checked. One script,
-#: so a registration made between the check and the delete is not wiped.
-_DROP_IF_UNCHANGED_LUA = """
+#: Replace the hash with a revoked tombstone, but only while it still holds the bound secret, version and senders
+#: that were checked. One script, so a registration made between the check and the swap is not touched. The
+#: tombstone keeps the hash's remaining life (or ARGV[5] seconds if it had none) and has no target, so a session
+#: whose backing was lost stays "revoked" (no remote answerer, no fall-back to a wider list) until its owner
+#: registers again or clears it, or the tombstone expires.
+_REVOKE_IF_UNCHANGED_LUA = """
 local v = redis.call('HMGET', KEYS[1], 'bound_secret_id', 'bound_version', 'allowed_senders')
 if (v[1] or '') == ARGV[1] and (v[2] or '') == ARGV[2] and (v[3] or '') == ARGV[3] then
-  return redis.call('DEL', KEYS[1])
+  local ttl = redis.call('PTTL', KEYS[1])
+  redis.call('DEL', KEYS[1])
+  redis.call('HSET', KEYS[1], 'revoked', ARGV[4])
+  if ttl > 0 then
+    redis.call('PEXPIRE', KEYS[1], ttl)
+  else
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[5]))
+  end
+  return 1
 end
 return 0
 """
+_REVOKED_REASON = "backing_lost"
+_REVOKED_FIELD = "revoked"
 
 
 class ApprovalSender(Protocol):
@@ -108,6 +121,7 @@ class RemoteApprovalRouting:
             if target is None:
                 await redis.delete(key)
                 return True
+            await redis.delete(key)  # a revoked tombstone must not survive a fresh registration
             await redis.hset(
                 key,
                 mapping={
@@ -128,25 +142,25 @@ class RemoteApprovalRouting:
     async def target_state(self, session_id: str) -> TargetState:
         """The session's target and whether it still holds; the verdict says why there is none.
 
-        ``ABSENT`` is the only "nothing registered". ``UNKNOWN`` (the store or the check could not be reached) and
-        ``DROP`` (a definite loss, the target is deleted) carry no target, and a caller choosing a default must not
-        treat them as ``ABSENT``: an outage must never widen who may answer.
+        ``ABSENT`` is the only "nothing registered". ``UNKNOWN`` (the store or the check could not be reached, or the
+        stored hash is incomplete) and ``DROP`` (a definite loss, left as a revoked tombstone) carry no target, and a
+        caller choosing a default must not treat them as ``ABSENT``: neither may widen who may answer.
         """
-        redis = await get_async_redis_client()
-        if redis is None:
-            return TargetState(None, Verdict.UNKNOWN)
         try:
+            redis = await get_async_redis_client()
+            if redis is None:
+                return TargetState(None, Verdict.UNKNOWN)
             data = await redis.hgetall(f"{_REMOTE_FLAG_KEY_PREFIX}{session_id}")
         except Exception as exc:  # noqa: BLE001
-            logger.error("Failed to read remote routing for %s: %s", session_id, exc)
+            logger.error("Failed to read remote routing for %s: %s", session_id, type(exc).__name__)
             return TargetState(None, Verdict.UNKNOWN)
-        target = _target_from_hash(data)
+        target, verdict = _classify_hash(data)
         if target is None:
-            return TargetState(None, Verdict.ABSENT)
+            return TargetState(None, verdict)
         verdict = await target_verdict(target)
         if verdict is Verdict.DROP:
-            logger.warning("Remote routing for %s dropped: nothing backs its allowed senders any more", session_id)
-            await _drop_if_unchanged(redis, session_id, target)
+            logger.warning("Remote routing for %s revoked: nothing backs its allowed senders any more", session_id)
+            await _revoke_if_unchanged(redis, session_id, target)
         return TargetState(target if verdict is Verdict.HOLDS else None, verdict)
 
     async def target_for(self, session_id: str) -> Optional[RemoteTarget]:
@@ -158,19 +172,34 @@ class RemoteApprovalRouting:
         return (await self.target_state(session_id)).target
 
 
-async def _drop_if_unchanged(redis, session_id: str, target: RemoteTarget) -> None:
-    """Delete the target only while it is still the one that was checked, so a newer registration survives."""
+async def _revoke_if_unchanged(redis, session_id: str, target: RemoteTarget) -> None:
+    """Tombstone the target only while it is still the one that was checked, so a newer registration survives."""
     try:
         await redis.eval(
-            _DROP_IF_UNCHANGED_LUA,
+            _REVOKE_IF_UNCHANGED_LUA,
             1,
             f"{_REMOTE_FLAG_KEY_PREFIX}{session_id}",
             target.bound_secret_id,
             target.bound_version,
             ",".join(target.allowed_senders),
+            _REVOKED_REASON,
+            REMOTE_FLAG_TTL_SECONDS,
         )
-    except Exception as exc:  # noqa: BLE001 - the call is already refused; a stale key is dropped on a later use
-        logger.error("Could not drop remote routing for %s: %s", session_id, type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - the call is already refused; a later use revokes it again
+        logger.error("Could not revoke remote routing for %s: %s", session_id, type(exc).__name__)
+
+
+def _classify_hash(data: dict) -> tuple[Optional[RemoteTarget], Verdict]:
+    """A stored hash as (target, verdict): empty is ABSENT, a tombstone DROP, an incomplete one UNKNOWN."""
+    if not data:
+        return None, Verdict.ABSENT
+    if _decoded(data, _REVOKED_FIELD):
+        return None, Verdict.DROP
+    target = _target_from_hash(data)
+    if target is None:
+        logger.error("A stored remote routing hash is incomplete - treated as unverified, not as absent")
+        return None, Verdict.UNKNOWN
+    return target, Verdict.HOLDS
 
 
 def _target_from_hash(data: dict) -> Optional[RemoteTarget]:

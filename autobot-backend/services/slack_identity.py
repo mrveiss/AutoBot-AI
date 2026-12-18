@@ -125,13 +125,17 @@ async def _auth_test(token: str) -> Optional[SlackIdentity]:
 
 
 async def _read_token(owner_id: str, secret_id: str) -> Optional[str]:
-    """The owner's own stored Slack token; None when it is missing, not theirs or empty."""
+    """The owner's own stored Slack token; None when it is missing, not theirs or not a user token.
+
+    Only "no such secret" and "not yours" are definite. A value that will not decode or decrypt is
+    :class:`SlackUnavailable`: the stored bytes being unreadable says nothing about whether the token is valid.
+    """
     try:
         creds = await get_credential_store().load(secret_id, {}, BearerAuth, owner_id)
-    except (LookupError, PermissionError, ValueError) as exc:
+    except (LookupError, PermissionError) as exc:
         logger.warning("Slack credential %s is not usable for its caller: %s", secret_id, type(exc).__name__)
         return None
-    except Exception as exc:  # noqa: BLE001 - an unreadable store says nothing about the credential
+    except Exception as exc:  # noqa: BLE001 - bad JSON, a failed decrypt or a store error is not a verdict
         raise SlackUnavailable(type(exc).__name__) from exc
     token = creds.get("token")
     if not isinstance(token, str) or not token.startswith(_USER_TOKEN_PREFIX):

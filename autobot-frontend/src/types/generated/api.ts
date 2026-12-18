@@ -70187,6 +70187,11 @@ export interface components {
              * @default false
              */
             unverified: boolean;
+            /**
+             * Revoked
+             * @default false
+             */
+            revoked: boolean;
             /** Platform */
             platform?: string | null;
             /** Channel Id */

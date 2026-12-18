@@ -28,6 +28,8 @@ class RemoteApprovalData(BaseModel):
     registered: bool
     #: True when a target is stored but cannot be confirmed right now (an outage); it is not "no target".
     unverified: bool = False
+    #: True when the target was dropped because what backed it was lost; a new registration clears it.
+    revoked: bool = False
     platform: Optional[str] = None
     channel_id: Optional[str] = None
     answer_authority: Optional[str] = None
