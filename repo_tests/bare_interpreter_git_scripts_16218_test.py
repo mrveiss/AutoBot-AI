@@ -12,14 +12,27 @@ module is imported in a child with ``-I -S``: no site-packages, no user site, no
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 
 import pytest
 from repo_tests._paths import repo_root
 
-#: The modules a bare-interpreter workflow imports to run git.
-BARE_IMPORTS = ("autobot_shared.git_probe", "branch_sync", "train_content_gate")
+_GIT_PROBE_IMPORT = re.compile(
+    r"^\s*(?:from autobot_shared\.git_probe import|from autobot_shared import git_probe\b)", re.M
+)
+
+
+def _scripts_importing_git_probe() -> list[str]:
+    """Every pipeline script that imports the git runner: a new one is covered without editing this file."""
+    scripts = sorted((repo_root() / "pipeline-scripts").glob("*.py"))
+    found = [p for p in scripts if not p.stem.endswith("_test")]
+    return [p.stem for p in found if _GIT_PROBE_IMPORT.search(p.read_text(encoding="utf-8"))]
+
+
+#: The git runner itself, then every bare-interpreter script that imports it.
+BARE_IMPORTS = ("autobot_shared.git_probe", *_scripts_importing_git_probe())
 
 
 def _bare_import(module: str) -> subprocess.CompletedProcess:
@@ -35,6 +48,11 @@ def test_the_module_imports_with_no_site_packages(module):
     done = _bare_import(module)
 
     assert done.returncode == 0, f"{module} does not import on a bare interpreter:\n{done.stderr[-2000:]}"
+
+
+def test_the_discovery_finds_the_known_git_scripts():
+    """Contrast for the derived list: the two workflow scripts known to import the runner are both found."""
+    assert {"branch_sync", "train_content_gate"} <= set(BARE_IMPORTS)
 
 
 def test_the_bare_child_really_has_no_site_packages():
