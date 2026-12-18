@@ -32,6 +32,7 @@ def _factory(session):
 
 @pytest.mark.asyncio
 async def test_capture_itself_does_not_publish():
+    vault._hydrated_keys.pop(_NAME, None)
     with (
         patch.object(vault, "_find_system_secret_id", AsyncMock(return_value=None)),
         patch("services.envelope_secrets_service.EnvelopeSecretsService", return_value=MagicMock(create=AsyncMock())),
