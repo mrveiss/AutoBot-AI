@@ -44,7 +44,8 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_EVENT_SUBSCRIBER_DROPPED
 from autobot_shared.redis_client import get_async_redis_client
 from events.stream_config import CONTROL_EVENT_TYPES, MEMORY_MAX_EVENTS, SUBSCRIBER_QUEUE_MAX, EventStreamConfig
-from events.task_index import drop_task_index, evict_overflow, index_task_event, indexed_task_event_ids
+from events.stream_writes import delete_task_data, write_event
+from events.task_index import evict_overflow, indexed_task_event_ids
 from events.types import AgentEvent, EventType, ObservationContent, TaskArtifact
 
 logger = get_logger(__name__)
@@ -137,33 +138,7 @@ class RedisEventStreamManager(EventStreamManager):
         event_json = json.dumps(event_data, ensure_ascii=False, default=str)
 
         try:
-            # Store full event data in hash (with TTL)
-            event_key = f"{self.config.event_hash_prefix}{event.event_id}"
-            await redis_client.hset(event_key, mapping={"data": event_json})
-            await redis_client.expire(event_key, self.config.event_data_ttl)
-
-            # Add to main stream (with trimming)
-            await redis_client.xadd(
-                self.config.stream_key,
-                {"event_id": event.event_id, "type": event.event_type.name},
-                maxlen=self.config.max_stream_length,
-                approximate=True,
-            )
-
-            # Add to task-specific stream if task_id present
-            if event.task_id:
-                task_stream = f"{self.config.task_stream_prefix}{event.task_id}"
-                await redis_client.xadd(
-                    task_stream,
-                    {"event_id": event.event_id, "type": event.event_type.name},
-                    maxlen=self.config.max_task_stream_length,
-                    approximate=True,
-                )
-                await redis_client.expire(task_stream, self.config.task_stream_ttl)
-                await index_task_event(redis_client, self.config, event)
-
-            # Publish for real-time subscribers
-            await redis_client.publish(self.config.pubsub_channel, event_json)
+            await write_event(redis_client, self.config, event, event_json)
 
             logger.debug(
                 "Published event: %s (type=%s, task=%s)",
@@ -468,14 +443,7 @@ class RedisEventStreamManager(EventStreamManager):
         # Trimmed stream entries are gone but their payloads live on: the index covers them
         event_ids = list(set(event_ids) | await indexed_task_event_ids(redis_client, self.config, task_id))
 
-        # Delete event data hashes
-        for event_id in event_ids:
-            event_key = f"{self.config.event_hash_prefix}{event_id}"
-            await redis_client.delete(event_key)
-
-        # Delete task stream
-        await redis_client.delete(task_stream)
-        await drop_task_index(redis_client, self.config, task_id)
+        await delete_task_data(redis_client, self.config, task_id, event_ids)
 
         logger.info("Deleted %d events for task %s", len(event_ids), task_id)
         return len(event_ids)
