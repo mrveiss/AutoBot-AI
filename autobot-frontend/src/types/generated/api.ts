@@ -70182,6 +70182,11 @@ export interface components {
             session_id: string;
             /** Registered */
             registered: boolean;
+            /**
+             * Unverified
+             * @default false
+             */
+            unverified: boolean;
             /** Platform */
             platform?: string | null;
             /** Channel Id */

@@ -204,3 +204,15 @@ async def test_contrast_a_target_holds_while_its_secret_is_unchanged(client):
         target = await RemoteApprovalRouting().target_for(SID)
     assert target.allowed_senders == ("U_OWNER",)
     holds.assert_awaited_once_with(OWNER, "sec-1", "v1")
+
+
+def test_get_reports_unverified_not_no_target_when_the_check_could_not_be_made(client):
+    client.put(URL, json=_body())
+    with patch("services.secret_binding.binding_holds", AsyncMock(side_effect=OSError("db busy"))):
+        data = client.get(URL).json()["data"]
+    assert (data["registered"], data["unverified"]) == (False, True)
+
+
+def test_contrast_get_reports_a_plain_no_target_as_not_unverified(client):
+    data = client.get(URL).json()["data"]
+    assert (data["registered"], data["unverified"]) == (False, False)

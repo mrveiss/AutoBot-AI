@@ -34,6 +34,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_constants import TimingConstants
 from services.remote_approval import DeliveredApproval, RemoteApprovalStore, _decoded, embed_token
+from services.remote_target_verification import Verdict, target_verdict
 
 logger = get_logger(__name__)
 
@@ -81,6 +82,14 @@ class RemoteTarget:
     bound_version: str = ""
 
 
+@dataclass(frozen=True)
+class TargetState:
+    """A session's remote target when it holds, else None, with the verdict that explains the None."""
+
+    target: Optional[RemoteTarget]
+    verdict: Verdict
+
+
 class RemoteApprovalRouting:
     """Per-session 'the human is elsewhere' flag.
 
@@ -116,32 +125,37 @@ class RemoteApprovalRouting:
             logger.error("Failed to set remote routing for %s: %s", session_id, exc)
             return False
 
+    async def target_state(self, session_id: str) -> TargetState:
+        """The session's target and whether it still holds; the verdict says why there is none.
+
+        ``ABSENT`` is the only "nothing registered". ``UNKNOWN`` (the store or the check could not be reached) and
+        ``DROP`` (a definite loss, the target is deleted) carry no target, and a caller choosing a default must not
+        treat them as ``ABSENT``: an outage must never widen who may answer.
+        """
+        redis = await get_async_redis_client()
+        if redis is None:
+            return TargetState(None, Verdict.UNKNOWN)
+        try:
+            data = await redis.hgetall(f"{_REMOTE_FLAG_KEY_PREFIX}{session_id}")
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to read remote routing for %s: %s", session_id, exc)
+            return TargetState(None, Verdict.UNKNOWN)
+        target = _target_from_hash(data)
+        if target is None:
+            return TargetState(None, Verdict.ABSENT)
+        verdict = await target_verdict(target)
+        if verdict is Verdict.DROP:
+            logger.warning("Remote routing for %s dropped: nothing backs its allowed senders any more", session_id)
+            await _drop_if_unchanged(redis, session_id, target)
+        return TargetState(target if verdict is Verdict.HOLDS else None, verdict)
+
     async def target_for(self, session_id: str) -> Optional[RemoteTarget]:
         """Where *session_id*'s approvals go, or None to ask inline as today.
 
         None on any failure. An unreachable routing store must leave the
         approval on the screen it would already have used, never suppress it.
         """
-        redis = await get_async_redis_client()
-        if redis is None:
-            return None
-        try:
-            data = await redis.hgetall(f"{_REMOTE_FLAG_KEY_PREFIX}{session_id}")
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Failed to read remote routing for %s: %s", session_id, exc)
-            return None
-        target = _target_from_hash(data)
-        if target is None:
-            return None
-        from services.remote_target_verification import Verdict, target_verdict
-
-        verdict = await target_verdict(target)
-        if verdict is Verdict.HOLDS:
-            return target
-        if verdict is Verdict.DROP:
-            logger.warning("Remote routing for %s dropped: nothing backs its allowed senders any more", session_id)
-            await _drop_if_unchanged(redis, session_id, target)
-        return None
+        return (await self.target_state(session_id)).target
 
 
 async def _drop_if_unchanged(redis, session_id: str, target: RemoteTarget) -> None:

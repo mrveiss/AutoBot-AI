@@ -29,6 +29,8 @@ _SLACK = "slack"
 
 
 class Verdict(str, Enum):
+    #: No target is registered at all: the caller applies its default.
+    ABSENT = "absent"
     HOLDS = "holds"
     DROP = "drop"
     UNKNOWN = "unknown"

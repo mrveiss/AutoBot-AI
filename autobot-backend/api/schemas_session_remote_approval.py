@@ -26,6 +26,8 @@ class RemoteApprovalData(BaseModel):
 
     session_id: str
     registered: bool
+    #: True when a target is stored but cannot be confirmed right now (an outage); it is not "no target".
+    unverified: bool = False
     platform: Optional[str] = None
     channel_id: Optional[str] = None
     answer_authority: Optional[str] = None

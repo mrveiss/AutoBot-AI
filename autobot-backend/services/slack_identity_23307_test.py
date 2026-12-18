@@ -206,3 +206,49 @@ async def test_a_rotating_user_token_is_refused_without_asking_slack(redis):
     with store, _version(), patch.object(module, "get_http_client", return_value=http):
         assert await module.verified_slack_identity("owner", "sec") is None
     assert seen == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error", ["ratelimited", "internal_error", "fatal_error", "service_unavailable", "request_timeout", "never_seen"]
+)
+async def test_a_transient_or_unknown_ok_false_is_unavailable_not_a_refusal(redis, error):
+    with pytest.raises(module.SlackUnavailable):
+        await _confirm_with({"ok": False, "error": error})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [None, "text", [], {"ok": "yes"}, {}])
+async def test_an_unreadable_body_is_unavailable(redis, body):
+    with pytest.raises(module.SlackUnavailable):
+        await _confirm_with(body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", ["invalid_auth", "token_revoked", "token_expired", "account_inactive", "not_authed"])
+async def test_contrast_a_definite_auth_error_is_a_refusal(redis, error):
+    assert await _confirm_with({"ok": False, "error": error}) is None
+
+
+@pytest.mark.asyncio
+async def test_ok_without_a_user_id_is_a_refusal(redis):
+    assert await _confirm_with({"ok": True, "team_id": "T"}) is None
+
+
+@pytest.mark.asyncio
+async def test_an_existing_secret_with_an_empty_version_is_unavailable_not_gone(redis):
+    store, _ = _store()
+    with (
+        store,
+        _version(""),
+        patch.object(module, "get_http_client", MagicMock()),
+        pytest.raises(module.SlackUnavailable),
+    ):
+        await module.confirm_slack_identity("owner", "sec")
+
+
+@pytest.mark.asyncio
+async def test_contrast_a_gone_secret_is_a_refusal(redis):
+    store, _ = _store()
+    with store, _version(None), patch.object(module, "get_http_client", MagicMock()):
+        assert await module.confirm_slack_identity("owner", "sec") is None

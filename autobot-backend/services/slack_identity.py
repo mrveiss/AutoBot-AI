@@ -59,10 +59,37 @@ class SlackIdentity:
     secret_version: str = ""
 
 
+#: ``auth.test`` errors that say the token itself is not (or no longer) acceptable. Anything else Slack answers with
+#: ``ok: false`` (``ratelimited``, ``internal_error``, ``fatal_error``, ``service_unavailable``, ``request_timeout``,
+#: an error not seen before) is Slack's trouble, not a verdict on the token, and must not undo a registration.
+_DEFINITE_AUTH_ERRORS = frozenset(
+    {
+        "invalid_auth",
+        "not_authed",
+        "account_inactive",
+        "token_revoked",
+        "token_expired",
+        "no_permission",
+        "missing_scope",
+        "not_allowed_token_type",
+        "org_login_required",
+        "team_access_not_granted",
+        "access_denied",
+        "ekm_access_denied",
+    }
+)
+
+
 def _identity_from_body(body: Any) -> Optional[SlackIdentity]:
-    """The identity in an ``auth.test`` body, or None unless it is a successful, non-bot answer."""
-    if not isinstance(body, dict) or body.get("ok") is not True:
-        return None
+    """The identity in an ``auth.test`` body; None for a definite refusal; :class:`SlackUnavailable` otherwise."""
+    if not isinstance(body, dict):
+        raise SlackUnavailable("unreadable auth.test body")
+    if body.get("ok") is not True:
+        error = body.get("error")
+        if isinstance(error, str) and error in _DEFINITE_AUTH_ERRORS:
+            logger.warning("Slack refused the token: %s", error)
+            return None
+        raise SlackUnavailable("auth.test did not succeed")
     if body.get("bot_id"):
         logger.warning("Slack token resolved to a bot, not a person - refused as an approver identity")
         return None
@@ -158,7 +185,11 @@ async def _resolve(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
     if identity is not None:
         return identity
     version = await secret_version(owner_id, secret_id)
-    token = await _read_token(owner_id, secret_id) if version else None
+    if version is None:
+        return None
+    if not version:
+        raise SlackUnavailable("the secret carries no version to bind a verification to")
+    token = await _read_token(owner_id, secret_id)
     if token is None:
         return None
     verified = await _auth_test(token)

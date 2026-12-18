@@ -13,6 +13,7 @@ import pytest
 
 from services import remote_approval_routing as routing_module
 from services.remote_approval_routing import RemoteApprovalRouting, RemoteTarget
+from services.remote_target_verification import Verdict
 from services.slack_identity import SlackIdentity, SlackUnavailable
 
 SID = "s-1"
@@ -141,3 +142,80 @@ async def test_contrast_a_confirmed_sender_holds(redis):
     with _binding(True), _confirm(SAME):
         target = await RemoteApprovalRouting().target_for(SID)
     assert target.allowed_senders == ("U1",)
+
+
+@pytest.mark.asyncio
+async def test_a_slack_ratelimit_is_unknown_and_keeps_the_target(redis):
+    """Slack unavailable (the rate-limit case, classified in ``slack_identity_23307_test``): UNKNOWN, kept."""
+    await _register()
+    with _binding(True), _confirm(SlackUnavailable("auth.test did not succeed")):
+        state = await RemoteApprovalRouting().target_state(SID)
+    assert (state.target, state.verdict) == (None, Verdict.UNKNOWN)
+    assert KEY in redis.hashes
+
+
+@pytest.mark.asyncio
+async def test_invalid_auth_drops_the_target_and_reports_drop(redis):
+    await _register()
+    with _binding(True), _confirm(None):
+        state = await RemoteApprovalRouting().target_state(SID)
+    assert state.verdict is Verdict.DROP
+    assert redis.hashes == {}
+
+
+@pytest.mark.asyncio
+async def test_no_target_is_absent_not_unknown(redis):
+    assert (await RemoteApprovalRouting().target_state(SID)).verdict is Verdict.ABSENT
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_store_is_unknown_not_absent():
+    with patch.object(routing_module, "get_async_redis_client", AsyncMock(return_value=None)):
+        assert (await RemoteApprovalRouting().target_state(SID)).verdict is Verdict.UNKNOWN
+
+
+_LUA_ARGS = ("sec", "v1", "U1")
+
+
+@pytest.fixture
+def real_redis():
+    fakeredis_async = pytest.importorskip("fakeredis.aioredis")
+    pytest.importorskip("lupa")
+    return fakeredis_async.FakeRedis(decode_responses=True)
+
+
+async def _hset(client, **fields):
+    base = {"bound_secret_id": "sec", "bound_version": "v1", "allowed_senders": "U1"}  # pragma: allowlist secret
+    await client.hset(KEY, mapping={**base, **fields})
+
+
+@pytest.mark.asyncio
+async def test_the_real_script_deletes_an_unchanged_hash(real_redis):
+    await _hset(real_redis)
+    assert await real_redis.eval(routing_module._DROP_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 1
+    assert await real_redis.exists(KEY) == 0
+
+
+@pytest.mark.asyncio
+async def test_the_real_script_spares_a_re_registered_hash(real_redis):
+    await _hset(real_redis, bound_version="v2")
+    assert await real_redis.eval(routing_module._DROP_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 0
+    assert await real_redis.exists(KEY) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_real_script_on_a_missing_key_returns_zero(real_redis):
+    assert await real_redis.eval(routing_module._DROP_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 0
+
+
+@pytest.mark.asyncio
+async def test_the_real_script_spares_an_unbound_hash_under_mismatched_args(real_redis):
+    await real_redis.hset(KEY, mapping={"platform": "slack", "channel_id": "C1"})
+    assert await real_redis.eval(routing_module._DROP_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 0
+    assert await real_redis.exists(KEY) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_real_script_deletes_an_unbound_hash_whose_empty_fields_match(real_redis):
+    await real_redis.hset(KEY, mapping={"platform": "slack", "channel_id": "C1", "allowed_senders": "U1"})
+    assert await real_redis.eval(routing_module._DROP_IF_UNCHANGED_LUA, 1, KEY, "", "", "U1") == 1

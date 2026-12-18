@@ -26,6 +26,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 from services.remote_approval_routing import RemoteApprovalRouting
+from services.remote_target_verification import Verdict
 
 logger = get_logger(__name__)
 
@@ -43,15 +44,18 @@ def context_session_id(context: Any) -> str | None:
 
 
 async def resolve_slack_approvers(session_id: str | None) -> tuple[str, ...]:
-    """Slack user ids allowed to decide an approval for chat session *session_id* (#23292).
+    """Slack user ids allowed to decide an approval for chat session *session_id* (#23292, #23307).
 
-    With a session id that has a Slack remote target, that target's senders win. With no session id,
-    no target, or a non-Slack target, only the configured ``SLACK_APPROVER_IDS`` apply.
-    Empty means nobody, so the approval can only be answered in the web UI.
+    A session whose Slack remote target holds: that target's senders win. No session id, no registered target or a
+    non-Slack target: only the configured ``SLACK_APPROVER_IDS`` apply. A target that is registered but cannot be
+    confirmed right now (an outage, a revoked token) admits nobody from Slack, not the configured list: an outage
+    must never widen who may answer. Empty means nobody, so the approval can only be answered in the web UI.
     """
-    target = await RemoteApprovalRouting().target_for(session_id) if session_id else None
-    if target is not None and target.platform == "slack":
-        return target.allowed_senders
+    state = await RemoteApprovalRouting().target_state(session_id) if session_id else None
+    if state is not None and state.verdict in (Verdict.UNKNOWN, Verdict.DROP):
+        return ()
+    if state is not None and state.target is not None and state.target.platform == "slack":
+        return state.target.allowed_senders
     return tuple(part.strip() for part in config.slack_approver_ids.split(",") if part.strip())
 
 
