@@ -21,20 +21,20 @@ def _any_case(word: str) -> str:
 
 # `python`, `python3`, `python3.12`, any leading options, then `-m http.server` (or the Python 2 module). Each
 # option token parses ONE way, so the match is linear in the command length (#22845; CodeQL py/redos):
-# - a short-flag run ending in `W`/`X` takes the next word as its value (`-W ignore`, `-BW ignore`); attached,
-#   the value is the rest of the token (`-Wignore`, `-BWignore`);
+# - a short-flag run up to its first `W`/`X` takes that option's value: the next word when the letter ends the
+#   token (`-W ignore`, `-BW ignore`), else the rest of the token (`-Wignore`, `-BXW`: `-X` takes `W`);
 # - `--check-hash-based-pycs` takes one of its three values, which never start with `-`;
-# - any other long option is one token; any other short option is one token that neither starts with `m`, `W`
-#   or `X` nor ends with `W`/`X` (that run waits for its value), so `-BW` is never also a whole option.
+# - any other long option is one token; any other short-flag run holds no `m`, `W`, `X` or `-` at all (an
+#   `m` in a run takes the rest as the module, so `-Bmfoo` runs `foo`, not a later `-m`).
 # A `--check-hash-based-pycs` given no valid value is read as a plain option, so a following `-m` still counts:
 # stricter than `script_file_check._PYTHON`, which takes any next word as its value (Python rejects the rest).
 # Option letters are case-sensitive (`-x` takes no value, `-X` does); only the names ignore case, as before.
 _PY_OPTION = (
-    r"-[^\s\-mWX]*[WX]\s+\S+"  # a run ending in -W/-X, then its separate value
-    r"|-[WX]\S+"  # -W/-X with the value attached
+    r"-[^\s\-mWX]*[WX]\s+\S+"  # a run up to -W/-X, then its separate value
+    r"|-[^\s\-mWX]*[WX]\S+"  # a run up to -W/-X, the value attached
     r"|--check-hash-based-pycs\s+(?:default|always|never)"
     r"|--\S*"  # any other long option
-    r"|-[^\s\-mWX](?:\S*[^\sWX])?"  # any other short option or run, not ending in W/X
+    r"|-[^\s\-mWX]+"  # a run of value-less flags
 )
 HTTP_SERVER_RE = re.compile(
     rf"\b{_any_case('python')}[\d.]*(?:\s+(?:{_PY_OPTION}))*"

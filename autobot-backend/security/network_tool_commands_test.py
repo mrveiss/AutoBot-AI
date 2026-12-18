@@ -66,6 +66,9 @@ def test_other_python_uses_keep_their_class(cmd, expected):
         "python -BW ignore -m http.server",  # a flag run ending in -W takes the next word as its value
         "python -uX dev -m http.server",
         "python -BWignore -m http.server",
+        "python -BXW -mhttp.server",  # -X takes the attached `W`: the run is a whole option
+        "python -BWW -m http.server",
+        "python -uWX -m http.server",
     ],
 )
 def test_http_server_regex_matches(cmd):
@@ -89,6 +92,7 @@ def test_http_server_regex_is_linear_on_hostile_input():
         " x\x7f-!",
         " -W -W",
         " -BW -BW",
+        " -BXW -BXW",
     ],
 )
 def test_http_server_regex_is_linear_on_the_codeql_attack_strings(unit):
@@ -105,6 +109,18 @@ def test_a_valued_option_does_not_hide_its_value_as_the_module_flag():
     """`-W -m` gives `-m` to -W as its value, as Python's own parser does: no module is run."""
     assert HTTP_SERVER_RE.search("python -W -m http.server") is None
     assert HTTP_SERVER_RE.search("python -BW -m http.server") is None
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "python -BXW dev -m http.server",  # -X took `W`, so `dev` is the script and -m is its argument
+        "python -uWX dev -m http.server",
+        "python -Bmfoo -m http.server",  # -m in a run takes the rest: module `foo` runs, not http.server
+    ],
+)
+def test_a_run_that_already_holds_its_value_or_module_leaves_no_server(cmd):
+    assert HTTP_SERVER_RE.search(cmd) is None
 
 
 def test_a_flag_without_a_value_does_not_swallow_the_module_flag():
