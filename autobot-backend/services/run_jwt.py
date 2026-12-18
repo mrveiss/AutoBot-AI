@@ -55,10 +55,11 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 import uuid
 from datetime import timedelta
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from autobot_shared.auth.jwt_core import (
     JWTDecodeError,
@@ -112,6 +113,42 @@ _AGENT_TYPE_SCOPES: dict[str, list[str]] = {
     "worker": ["task:read", "task:write"],
 }
 _FALLBACK_SCOPES: list[str] = ["task:read"]
+
+
+_USER_CLAIM = "user_id"
+_USER_ROLE_CLAIM = "user_role"
+#: Where a run JWT is accepted by ``get_current_user`` (SEC-2 #6473).
+_RUN_JWT_ROUTE_PREFIXES = ("/api/runs/", "/api/mcp/")
+#: Where a user-bound run JWT (the dispatcher's, #23347) is also accepted: the bridge routes it calls in-process.
+_BRIDGE_ROUTE = re.compile(r"^/api/[A-Za-z0-9_]+/mcp/")
+
+
+def run_jwt_principal(claims: Dict[str, Any]) -> Dict[str, Any]:
+    """The principal a validated run JWT authenticates as (SEC-2 #6473; user-bound form #23347).
+
+    A token minted with a verified chat user acts AS that user (``user_id`` and ``role`` from its claims, least
+    privilege ``user`` when the role is blank); any other run JWT keeps the synthetic ``run_jwt`` role.
+    """
+    run_id = str(claims.get("run_id", ""))
+    principal: Dict[str, Any] = {
+        "username": f"run:{run_id}",
+        "role": "run_jwt",
+        "run_id": run_id,
+        "agent_id": str(claims.get("agent_id", "")),
+        "scope": list(claims.get("scope", [])),
+        "auth_method": "run_jwt",
+    }
+    if claims.get(_USER_CLAIM):
+        role = str(claims.get(_USER_ROLE_CLAIM) or "user")
+        principal.update({"user_id": str(claims[_USER_CLAIM]), "role": role, "user_bound": True})
+    return principal
+
+
+def run_jwt_path_allowed(principal: Dict[str, Any], path: str) -> bool:
+    """Whether a run JWT principal may use *path*: the run/MCP prefixes, or a bridge route for a user-bound token."""
+    if path.startswith(_RUN_JWT_ROUTE_PREFIXES):
+        return True
+    return bool(principal.get("user_bound")) and _BRIDGE_ROUTE.match(path) is not None
 
 
 def get_run_jwt_scopes(agent_type: str, task_type: str | None = None) -> list[str]:
@@ -181,6 +218,8 @@ def mint_run_jwt(
     agent_id: str,
     tenant_id: str,
     scope: List[str],
+    user_id: str | None = None,
+    user_role: str | None = None,
 ) -> str:
     """Mint a short-lived run-scoped JWT.
 
@@ -190,6 +229,9 @@ def mint_run_jwt(
         agent_id: Agent performing the run.
         tenant_id: Tenant/company identifier for multi-tenancy.
         scope: List of ``VALID_SCOPES`` strings the run requires.
+        user_id: The VERIFIED chat user an in-process MCP bridge call acts for (#23347). Only the dispatcher sets
+            it, from the server-verified context, never from tool arguments; ``run_jwt_principal`` reads it back.
+        user_role: That user's role, carried with ``user_id`` so the bridge authorises as the user would be.
 
     Returns:
         Signed JWT string.
@@ -213,6 +255,8 @@ def mint_run_jwt(
         "tenant_id": tenant_id,
         "scope": scope,
     }
+    if user_id:
+        payload.update({_USER_CLAIM: str(user_id), _USER_ROLE_CLAIM: str(user_role or "")})
     token = encode_jwt(payload, secret=_secret(), expires_delta=timedelta(seconds=ttl))
 
     audit_record(

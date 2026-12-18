@@ -48,7 +48,13 @@ def _canonical(arguments: Mapping[str, Any]) -> dict:
 def _mac(tool_name: str, arguments: Mapping[str, Any], expires: int, jti: str, user_id: str, session_id: str) -> str:
     from services.ai_line_enforcement import shown_call_fingerprint
 
-    bound = {"expires": expires, "jti": jti, "user": user_id, "session": session_id, "arguments": _canonical(arguments)}
+    bound = {
+        "expires": expires,
+        "jti": jti,
+        "user": str(user_id or ""),
+        "session": str(session_id or ""),
+        "arguments": _canonical(arguments),
+    }
     return shown_call_fingerprint(f"{_PURPOSE}:{tool_name}", bound)
 
 
@@ -89,7 +95,9 @@ def _checked_mac(
 ) -> Optional[str]:
     """The token's MAC when it is an unexpired, untampered grant for exactly this call, user and session."""
     parts = token.split(".") if isinstance(token, str) else []
-    if len(parts) != 3 or not parts[0].isdigit() or int(parts[0]) < (time.time() if now is None else now):
+    if len(parts) != 3 or not (parts[0].isascii() and parts[0].isdigit()):
+        return None
+    if int(parts[0]) < (time.time() if now is None else now):
         return None
     try:
         expected = _mac(tool_name, arguments, int(parts[0]), parts[1], user_id or "", session_id or "")
@@ -134,3 +142,13 @@ async def redeem_grant(
     except Exception:  # noqa: BLE001 - an unreachable ledger must refuse, never pass
         logger.exception("MCP approval grant for %r refused: the single-use ledger failed", tool_name)
         return False
+
+
+def grant_headers(
+    tool_name: str, bridge: str, arguments: Mapping[str, Any], user_id: Optional[str], session_id: Optional[str]
+) -> dict:
+    """The request headers carrying a person-approved call's grant; none for a bridge that does not redeem one."""
+    if bridge not in GRANT_BRIDGES:
+        return {}
+    grant = mint_grant(tool_name, arguments, user_id=user_id, session_id=session_id)
+    return {GRANT_HEADER: grant, GRANT_SESSION_HEADER: session_id or ""} if grant else {}

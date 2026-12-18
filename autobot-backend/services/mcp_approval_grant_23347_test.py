@@ -349,3 +349,123 @@ async def test_a_model_set_top_level_marker_survives_neither_pass(key):
     copy = {**call, key: True}  # a copy carrying the model's key into the second pass
     await _enforce(copy, ctx)
     assert MCP_BRIDGE_APPROVED_KEY not in copy and COMMAND_APPROVED_KEY not in copy
+
+
+# -- end to end: dispatcher -> ASGI transport -> the router behind the REAL get_current_user -----------------------
+
+CHAT_USER = "u-chat"
+
+
+class _AsgiResponse:
+    def __init__(self, response):
+        self._response = response
+        self.status = response.status_code
+
+    async def json(self):
+        return self._response.json()
+
+    async def text(self):
+        return self._response.text
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+
+class _AsgiPoster:
+    """The shared HTTP client, pointed at the app in-process; remembers what it sent so a replay can be made."""
+
+    def __init__(self, client):
+        self.client = client
+        self.sent = []
+
+    async def post(self, url, json=None, headers=None, **_kwargs):
+        from urllib.parse import urlsplit
+
+        path = urlsplit(url).path
+        self.sent.append((path, json, dict(headers or {})))
+        return _AsgiResponse(await self.client.post(path, json=json, headers=headers))
+
+
+@pytest.fixture
+def bridge_client(monkeypatch):
+    """The Redis bridge router mounted as in production, behind the real ``get_current_user``.
+
+    Only the credential stores are stubbed: no human session resolves, the run-JWT denylist is empty.
+    """
+    import httpx
+    from fastapi import FastAPI
+
+    import auth_middleware
+
+    monkeypatch.setenv("RUN_JWT_SECRET", "x" * 48)
+    app = FastAPI()
+    app.include_router(router_module.router, prefix="/api/redis")
+    middleware = SimpleNamespace(
+        get_user_from_request=lambda request: None,
+        _extract_user_from_run_jwt=lambda request: auth_middleware.AuthenticationMiddleware._extract_user_from_run_jwt(
+            None, request
+        ),
+    )
+    with (
+        patch.object(auth_middleware, "get_auth_middleware", return_value=middleware),
+        patch("services.run_jwt._is_denied", AsyncMock(return_value=False)),
+        patch("services.run_jwt.audit_record"),
+    ):
+        yield httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
+
+
+async def _dispatch_through_asgi(client, person_approved, handler):
+    poster = _AsgiPoster(client)
+    isolated = MagicMock(get_or_create=AsyncMock(return_value=None))
+    with (
+        patch("services.mcp_dispatch.get_http_client", return_value=poster),
+        patch("services.mcp_isolated_runtime.get_isolated_registry", return_value=isolated),
+        patch.dict(router_module._TOOL_HANDLERS, {"redis_delete": handler}),
+    ):
+        result = await MCPDispatcher()._call_bridge(
+            "redis_delete",
+            "redis_mcp",
+            "/api/redis/mcp/redis_delete",
+            ARGS,
+            "admin",
+            user_id=CHAT_USER,
+            session_id=SESSION,
+            person_approved=person_approved,
+        )
+    return result, poster
+
+
+@pytest.mark.asyncio
+async def test_an_approved_call_authenticates_as_the_chat_user_and_runs_once(bridge_client):
+    handler = AsyncMock(return_value={"deleted": 1})
+    result, _ = await _dispatch_through_asgi(bridge_client, True, handler)
+    assert result["success"] is True and result["result"] == {"deleted": 1}
+    handler.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_an_unapproved_call_is_authenticated_but_refused_at_the_gate(bridge_client):
+    handler = AsyncMock(return_value={"deleted": 1})
+    result, _ = await _dispatch_through_asgi(bridge_client, False, handler)
+    assert result["success"] is True and result["result"]["status"] == "approval_required"
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_replayed_approved_request_is_refused(bridge_client):
+    handler = AsyncMock(return_value={"deleted": 1})
+    _, poster = await _dispatch_through_asgi(bridge_client, True, handler)
+    path, body, headers = poster.sent[0]
+    with patch.dict(router_module._TOOL_HANDLERS, {"redis_delete": handler}):
+        replay = await bridge_client.post(path, json=body, headers=headers)
+    assert replay.status_code == 200 and replay.json()["status"] == "approval_required"
+    handler.assert_awaited_once()  # only the first use ran
+
+
+@pytest.mark.asyncio
+async def test_a_request_with_no_credential_is_still_refused_by_the_router(bridge_client):
+    response = await bridge_client.post("/api/redis/mcp/redis_get", json={"arguments": ARGS})
+    assert response.status_code == 401  # contrast: the bridge request is authenticated by the dispatcher's JWT

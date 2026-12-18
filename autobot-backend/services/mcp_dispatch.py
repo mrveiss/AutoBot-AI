@@ -34,7 +34,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from services.mcp_approval_grant import GRANT_BRIDGES, GRANT_HEADER, GRANT_SESSION_HEADER, mint_grant
+from services.mcp_approval_grant import grant_headers
 
 logger = get_logger(__name__)
 
@@ -343,7 +343,14 @@ class MCPDispatcher:
         # Issue #3232: emit CoT events around bridge call.
         _cot_start = emit_tool_call(tool_name, arguments, session_id=session_id)
         result = await self._call_bridge(
-            tool_name, bridge, endpoint, arguments, role, user_id, session_id, person_approved
+            tool_name,
+            bridge,
+            endpoint,
+            arguments,
+            role,
+            user_id=user_id,
+            session_id=session_id,
+            person_approved=person_approved,
         )
         emit_tool_result(
             tool_name,
@@ -356,8 +363,10 @@ class MCPDispatcher:
         return result
 
     @staticmethod
-    def _mint_bridge_jwt(bridge: str, tool_name: str) -> str | None:
-        """Mint a short-lived run JWT scoped to *bridge* (#13265).
+    def _mint_bridge_jwt(
+        bridge: str, tool_name: str, user_id: str | None = None, user_role: str | None = None
+    ) -> str | None:
+        """Mint a short-lived run JWT scoped to *bridge* (#13265), bound to the verified caller when given (#23347).
 
         Returns None when no signing secret is configured. That is not silent:
         it is logged, and the worker then rejects the call itself with a
@@ -374,6 +383,8 @@ class MCPDispatcher:
                 agent_id=f"mcp_dispatch:{bridge}",
                 tenant_id="default",
                 scope=scopes,
+                user_id=user_id,
+                user_role=user_role,
             )
         except (RuntimeError, ValueError) as exc:
             logger.warning(
@@ -427,17 +438,24 @@ class MCPDispatcher:
         path = "/" + endpoint.lstrip("/")
         return urlunsplit((backend.scheme, backend.netloc, backend.path.rstrip("/") + path, "", ""))
 
-    @staticmethod
-    def _grant_request_kwargs(
-        tool_name: str, bridge: str, arguments: dict, person_approved: bool, user_id: str | None, session_id: str | None
+    @classmethod
+    def _bridge_request_kwargs(
+        cls,
+        tool_name: str,
+        bridge: str,
+        arguments: dict,
+        role: str,
+        user_id: str | None,
+        session_id: str | None,
+        ok: bool,
     ) -> dict:
-        """The request headers carrying the person's grant: only for an approved call on a bridge that redeems it."""
-        if not person_approved or bridge not in GRANT_BRIDGES:
-            return {}
-        grant = mint_grant(tool_name, arguments, user_id=user_id, session_id=session_id)
-        if grant is None:
-            return {}
-        return {"headers": {GRANT_HEADER: grant, GRANT_SESSION_HEADER: session_id or ""}}
+        """Headers of the in-process bridge request (#23347): the verified caller's short-lived run JWT, so the
+        bridge's ``get_current_user`` resolves the chat user (no credential was sent before), plus the signed
+        single-use grant for a person-approved call to a bridge that redeems one."""
+        headers = grant_headers(tool_name, bridge, arguments, user_id, session_id) if ok else {}
+        if jwt := cls._mint_bridge_jwt(bridge, tool_name, user_id, role):
+            headers["Authorization"] = f"Bearer {jwt}"
+        return {"headers": headers} if headers else {}
 
     async def _call_bridge(
         self,
@@ -493,7 +511,7 @@ class MCPDispatcher:
                 json={"arguments": arguments},
                 timeout=aiohttp.ClientTimeout(total=30),
                 guard_egress=EGRESS_POLICY,
-                **self._grant_request_kwargs(tool_name, bridge, arguments, person_approved, user_id, session_id),
+                **self._bridge_request_kwargs(tool_name, bridge, arguments, role, user_id, session_id, person_approved),
             ) as response:
                 if response.status == 200:
                     result = await response.json()

@@ -119,7 +119,8 @@ async def _has_server_grant(
     """Whether the request carries the dispatcher's single-use grant for exactly this call, user and session (#23347).
 
     A tool argument never counts: ``approved`` in *args* is the model's to set, so it is not read here. The grant
-    is spent by this check, so a replay of the same header is refused.
+    is spent by this check, so a replay of the same header is refused. The spend happens BEFORE the namespace and
+    database validation below, so a 403/400 after it burns the grant and the retry needs a new approval.
     """
     if http_request is None:
         return False
