@@ -32,6 +32,7 @@ not see anything installed here).
 from __future__ import annotations
 
 import contextlib
+import functools
 import importlib
 import importlib.util
 import sys
@@ -45,12 +46,7 @@ SLM_ROOT = project_root() / "autobot-slm-backend"
 if str(SLM_ROOT) not in sys.path:
     sys.path.insert(0, str(SLM_ROOT))
 
-_SQLALCHEMY_MODULES = (
-    "sqlalchemy",
-    "sqlalchemy.ext",
-    "sqlalchemy.ext.asyncio",
-    "sqlalchemy.orm",
-)
+_SQLALCHEMY_MODULES = ("sqlalchemy", "sqlalchemy.ext", "sqlalchemy.ext.asyncio", "sqlalchemy.orm")
 
 
 def _is_sqlalchemy_key(name: str) -> bool:
@@ -67,12 +63,7 @@ def load_real_module(name: str, path: Path):
 
 
 # Real modules loaded after sqlalchemy, in dependency order, by default (what the routers' tests need).
-DEFAULT_REAL_MODULES = (
-    "models.database",
-    "models.schemas",
-    "models.fleet_schemas",
-    "models.post_sync_action_run",
-)
+DEFAULT_REAL_MODULES = ("models.database", "models.schemas", "models.fleet_schemas", "models.post_sync_action_run")
 
 
 def build_real_modules(names: tuple[str, ...] = DEFAULT_REAL_MODULES) -> dict:
@@ -191,7 +182,7 @@ def _evict_stub_built_modules(exclude: tuple) -> dict:
     so whoever imported them keeps the object it holds. Only a mock descended from one of THOSE stubs
     counts: a module a caller built against its own mocks on purpose (``_real_auth_import``) is kept.
     """
-    stubs = {id(mod) for name in REAL_MODULES if isinstance(mod := sys.modules.get(name), NonCallableMock)}
+    stubs = _orm_stub_ids()
     evicted = {}
     for name, mod in list(sys.modules.items()):
         if name in exclude or name in REAL_MODULES or name.split(".")[0] not in _FIRST_PARTY_ROOTS:
@@ -207,18 +198,36 @@ def _evict_stub_built_modules(exclude: tuple) -> dict:
 _SHARED_ROOTS = ("autobot_shared", "user_management")
 
 
-def _holds_mock_of_a_sqlalchemy_name(mod, homes: list) -> bool:
-    """Whether *mod* binds a mock under a name real sqlalchemy exports (``func``, ``select``, ...).
+def _orm_stub_ids() -> set:
+    """``id`` of each ORM stub: whatever mock stands under a ``REAL_MODULES`` key right now."""
+    return {id(mod) for name in REAL_MODULES if isinstance(mod := sys.modules.get(name), NonCallableMock)}
 
-    A mock's ``__module__`` is ``unittest.mock``, so the ``__module__`` check below cannot see it. Any
-    shared-root module first imported while sqlalchemy was the conftest stub keeps that mock as its global
-    and is then stale for every importer rebuilt against the real ORM. Observed (#23310): ``sso_service``
-    imports the shared ``autobot_shared/user_management/email_normalization.py`` under the stub, so it
-    caches ``func`` as a mock; the rebuilt ``user_service``/``user_service_base`` bind that stale helper
-    and ``test_slm_login_standalone_21153`` broke. Pinned by ``real_orm_import_mock_binding_23310_test``.
+
+@functools.lru_cache(maxsize=1)
+def _real_sqlalchemy_exports() -> frozenset:
+    """Every name the real ``sqlalchemy`` / ``sqlalchemy.orm`` modules in ``REAL_MODULES`` export (computed once)."""
+    return frozenset(
+        name for key in ("sqlalchemy", "sqlalchemy.orm") if key in REAL_MODULES for name in dir(REAL_MODULES[key])
+    )
+
+
+def _holds_mock_of_a_sqlalchemy_name(mod) -> bool:
+    """Whether *mod* binds, under a name real sqlalchemy exports, a mock descended from an ORM stub.
+
+    A mock's ``__module__`` is ``unittest.mock``, so the ``__module__`` check in ``_built_on_another_sqlalchemy``
+    cannot see it. Any shared-root module first imported while sqlalchemy was the conftest stub keeps a
+    child of that stub (``func``, ``select``, ...) as its global and is then stale for every importer rebuilt
+    against the real ORM. Observed (#23310): ``sso_service`` imports the shared
+    ``autobot_shared/user_management/email_normalization.py`` under the stub, so it caches ``func`` as a mock;
+    the rebuilt ``user_service``/``user_service_base`` bind that stale helper and
+    ``test_slm_login_standalone_21153`` broke. Only a mock whose root is one of the stubs
+    ``_evict_stub_built_modules`` recognises counts, so a module's own unrelated mocks (``event``, ``util``,
+    ``exc``...) are not over-matched. Pinned by ``real_orm_import_mock_binding_23310_test``.
     """
+    stubs, exports = _orm_stub_ids(), _real_sqlalchemy_exports()
     return any(
-        isinstance(value, NonCallableMock) and any(hasattr(h, name) for h in homes) for name, value in vars(mod).items()
+        name in exports and isinstance(value, NonCallableMock) and id(_mock_root(value)) in stubs
+        for name, value in vars(mod).items()
     )
 
 
@@ -230,7 +239,7 @@ def _built_on_another_sqlalchemy(mod) -> bool:
     Mixed with the copy used here, a model declares no primary key.
     """
     homes = [REAL_MODULES[n] for n in ("sqlalchemy", "sqlalchemy.orm") if n in REAL_MODULES]
-    if _holds_mock_of_a_sqlalchemy_name(mod, homes):
+    if _holds_mock_of_a_sqlalchemy_name(mod):
         return True
     for value in vars(mod).values():
         if not str(getattr(value, "__module__", "")).startswith("sqlalchemy"):
