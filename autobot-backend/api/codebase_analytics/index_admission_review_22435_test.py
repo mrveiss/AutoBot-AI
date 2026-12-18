@@ -21,6 +21,7 @@ from api.codebase_analytics.index_one_job_per_source_22435_test import (  # noqa
     _queue_both,
     _seed_queue,
     _shared,
+    _shared_is,
     _state,
     started,
     wait_until,
@@ -45,18 +46,18 @@ BOREALIS = {"source_id": "borealis", "root_path": "/clone/borealis"}
 
 @pytest.mark.asyncio
 async def test_a_source_queued_by_another_worker_is_promoted_by_an_idle_worker(started):
-    _seed_queue(started.redis, [ATLAS])  # worker A queued it and exited; this worker is idle with an empty deque
+    await _seed_queue(started.redis, [ATLAS])  # worker A queued it and exited; this worker is idle with an empty deque
     answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
     assert (answer["status"], answer["position"]) == ("queued", 1)
     indexing._persist_queue_entry.assert_not_awaited()  # no duplicate enqueue
     await wait_until(lambda: len(started.launched) == 1)  # the scheduled promotion runs and starts it
-    await eventually(lambda: _shared(started.redis) == [])  # the entry has left Redis: the promotion is done
-    assert [s for _, s in started.launched] == ["atlas"] and _shared(started.redis) == []  # once, out of Redis
+    await wait_until(lambda: _shared_is(started.redis, []))  # the entry has left Redis: the promotion is done
+    assert [s for _, s in started.launched] == ["atlas"] and await _shared(started.redis) == []  # once, out of Redis
 
 
 @pytest.mark.asyncio
 async def test_the_current_job_route_reports_an_entry_only_the_shared_queue_holds(started):
-    _seed_queue(started.redis, [ATLAS])
+    await _seed_queue(started.redis, [ATLAS])
     body = json.loads((await indexing.get_current_indexing_job("atlas")).body)
     assert (body["status"], body["position"], body["task_id"]) == ("queued", 1, None)
     assert json.loads((await indexing.get_current_indexing_job("borealis")).body)["status"] == "idle"  # control
@@ -66,7 +67,7 @@ async def test_the_current_job_route_reports_an_entry_only_the_shared_queue_hold
 async def test_the_queue_route_lists_the_shared_entries_after_this_workers(started, monkeypatch):
     monkeypatch.setattr(queue, "_active_tasks", {})
     indexing._index_queue.append(BOREALIS)
-    _seed_queue(started.redis, [BOREALIS, ATLAS])
+    await _seed_queue(started.redis, [BOREALIS, ATLAS])
     body = json.loads((await queue.get_index_queue()).body)
     assert [e["source_id"] for e in body["queue"]] == ["borealis", "atlas"] and body["queue_length"] == 2
 
@@ -75,15 +76,15 @@ async def test_the_queue_route_lists_the_shared_entries_after_this_workers(start
 async def test_an_idle_worker_starts_nothing_while_another_worker_holds_the_sources_mark(started, monkeypatch):
     monkeypatch.setattr(indexing, "INDEX_CONTENDED_RETRY_S", 0)
     mark = f"{index_dedup._QUEUED_PREFIX}source:borealis"
-    started.redis.data[mark] = "worker-a-token"  # A won the mark and has not appended its entry yet
+    await started.redis.set(mark, "worker-a-token")  # A won the mark and has not appended its entry yet
     answer = await indexing.start_or_queue_index("borealis", "/clone/borealis")
     assert answer["status"] == "contended" and not started.launched
-    assert f"{index_dedup._RUN_PREFIX}source:borealis" not in started.redis.data  # no claim was taken either
+    assert not await started.redis.exists(f"{index_dedup._RUN_PREFIX}source:borealis")  # no claim was taken either
     await progress_tracker._persist_queue_entry(BOREALIS)  # A appends, then releases its mark
-    del started.redis.data[mark]
+    await started.redis.delete(mark)
     assert (await indexing.start_or_queue_index("borealis", "/clone/borealis"))["status"] == "queued"
     await wait_until(lambda: len(started.launched) == 1)
-    await eventually(lambda: _shared(started.redis) == [])  # the entry has left Redis: the promotion is done
+    await wait_until(lambda: _shared_is(started.redis, []))  # the entry has left Redis: the promotion is done
     assert [s for _, s in started.launched] == ["borealis"]  # one accepted job for the concurrent requests
 
 
@@ -108,19 +109,19 @@ async def test_an_entry_this_worker_wins_from_redis_is_launched_and_one_it_loses
 
 @pytest.mark.asyncio
 async def test_recovery_keeps_the_first_of_byte_identical_entries_in_redis_and_in_memory(started):
-    _seed_queue(started.redis, [ATLAS, BOREALIS, ATLAS])
+    await _seed_queue(started.redis, [ATLAS, BOREALIS, ATLAS])
     await progress_tracker.recover_index_queue_into(asyncio.Lock(), indexing._index_queue)
     assert [e["source_id"] for e in indexing._index_queue] == ["atlas", "borealis"]
-    assert _shared(started.redis) == ["source:atlas", "source:borealis"]  # not [borealis, atlas]: the first stays
+    assert await _shared(started.redis) == ["source:atlas", "source:borealis"]  # not [borealis, atlas]: the first stays
 
 
 @pytest.mark.asyncio
 async def test_recovery_keeps_the_durable_copy_of_a_source_already_queued_in_memory(started):
     indexing._index_queue.append(dict(BOREALIS))  # queued here after startup, before recovery ran
-    _seed_queue(started.redis, [BOREALIS, ATLAS])
+    await _seed_queue(started.redis, [BOREALIS, ATLAS])
     await progress_tracker.recover_index_queue_into(asyncio.Lock(), indexing._index_queue)
     assert [e["source_id"] for e in indexing._index_queue] == ["borealis", "atlas"]  # borealis is not appended twice
-    assert _shared(started.redis) == ["source:borealis", "source:atlas"]  # and its Redis entry survives
+    assert await _shared(started.redis) == ["source:borealis", "source:atlas"]  # and its Redis entry survives
 
 
 @pytest.mark.asyncio
@@ -213,7 +214,7 @@ async def test_a_chain_task_of_a_closed_loop_does_not_block_a_new_chain_and_a_li
 @pytest.mark.asyncio
 async def test_a_scoped_request_finds_a_dev_root_entry_queued_before_the_scope_existed(started):
     root = "/dev/tree"
-    _seed_queue(started.redis, [{"source_id": None, "root_path": root}])  # the pre-#23166 shape: no source id
+    await _seed_queue(started.redis, [{"source_id": None, "root_path": root}])  # the pre-#23166 shape: no source id
     answer = await indexing.start_or_queue_index(analysis_scope(root), root)
     assert (answer["status"], answer["position"]) == ("queued", 1)  # not started beside the queued entry
     indexing._persist_queue_entry.assert_not_awaited()
@@ -228,7 +229,7 @@ async def test_an_idle_worker_with_only_shared_work_left_retries_the_drain(start
     monkeypatch.setattr(indexing, "_drain_chain", chain)
     await indexing._start_next_queued_job()
     chain.start.assert_not_called()  # nothing anywhere: no retry
-    _seed_queue(started.redis, [ATLAS])  # an empty deque must not hide an entry only Redis holds
+    await _seed_queue(started.redis, [ATLAS])  # an empty deque must not hide an entry only Redis holds
     await indexing._start_next_queued_job()
     chain.start.assert_called_once()
 
@@ -270,14 +271,14 @@ async def test_a_local_copy_is_kept_with_a_warning_when_redis_cannot_be_asked(st
     assert "source:atlas" in " ".join(r.getMessage() for r in caplog.records)
 
 
-def _run_elsewhere(started, source_id="atlas"):
-    started.redis.data[f"{index_dedup._RUN_PREFIX}source:{source_id}"] = "t-remote"
+async def _run_elsewhere(started, source_id="atlas"):
+    await started.redis.set(f"{index_dedup._RUN_PREFIX}source:{source_id}", "t-remote")
     started.states["t-remote"] = {**_state("running", 0), "source_id": source_id, "progress": {"current": 3}}
 
 
 @pytest.mark.asyncio
 async def test_a_poll_resolves_a_source_running_on_another_worker_instead_of_idle(started):
-    _run_elsewhere(started)
+    await _run_elsewhere(started)
     body = json.loads((await indexing.get_current_indexing_job("atlas")).body)
     assert (body["has_active_job"], body["task_id"], body["status"]) == (True, "t-remote", "running")
     assert body["progress"] == {"current": 3} and body["source_id"] == "atlas"
@@ -287,7 +288,7 @@ async def test_a_poll_resolves_a_source_running_on_another_worker_instead_of_idl
 @pytest.mark.asyncio
 @pytest.mark.parametrize("local_job_done", [False, True], ids=["running_job_of_another_source", "finished_job"])
 async def test_the_other_source_fallbacks_resolve_the_remote_run_before_idle(started, monkeypatch, local_job_done):
-    _run_elsewhere(started)
+    await _run_elsewhere(started)
     local = _fake_task()
     if local_job_done:
         local.cancel()
@@ -394,9 +395,9 @@ async def test_a_status_poll_never_releases_a_dead_holders_claim(started):
     await started.redis.set(claim, "t-dead", nx=True, ex=SHORT_TTL_S)
     started.states["t-dead"] = {"status": "completed"}
     assert await index_target.remote_running_body("atlas") is None
-    assert started.redis.data[claim] == "t-dead"  # a read-only poll leaves the claim for a claimer to release
+    assert await started.redis.get(claim) == "t-dead"  # a read-only poll leaves the claim for a claimer to release
     assert await index_dedup.running_task_for("source:atlas") is None  # contrast: a claimer does release it
-    assert claim not in started.redis.data
+    assert not await started.redis.exists(claim)
 
 
 @pytest.mark.asyncio
@@ -445,8 +446,8 @@ async def test_an_acquire_applied_by_redis_whose_reply_was_lost_is_won_on_the_re
 
     monkeypatch.setattr(started.redis, "eval", apply_then_lose_the_reply)
     assert await index_dedup.claim_run("source:atlas", "t-mine") is None  # the claim names this task: it is ours
-    assert started.redis.data[f"{index_dedup._RUN_PREFIX}source:atlas"] == "t-mine"
-    started.redis.data[f"{index_dedup._RUN_PREFIX}source:borealis"] = "t-other"  # contrast: another task's claim
+    assert await started.redis.get(f"{index_dedup._RUN_PREFIX}source:atlas") == "t-mine"
+    await started.redis.set(f"{index_dedup._RUN_PREFIX}source:borealis", "t-other")  # contrast: another task's claim
     started.states["t-other"] = _state("running", 1)
     assert await index_dedup.claim_run("source:borealis", "t-mine") == "t-other"
 
