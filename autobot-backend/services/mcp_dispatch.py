@@ -34,7 +34,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from services.mcp_approval_grant import GRANT_HEADER, mint_grant
+from services.mcp_approval_grant import GRANT_BRIDGES, GRANT_HEADER, GRANT_SESSION_HEADER, mint_grant
 
 logger = get_logger(__name__)
 
@@ -427,6 +427,18 @@ class MCPDispatcher:
         path = "/" + endpoint.lstrip("/")
         return urlunsplit((backend.scheme, backend.netloc, backend.path.rstrip("/") + path, "", ""))
 
+    @staticmethod
+    def _grant_request_kwargs(
+        tool_name: str, bridge: str, arguments: dict, person_approved: bool, user_id: str | None, session_id: str | None
+    ) -> dict:
+        """The request headers carrying the person's grant: only for an approved call on a bridge that redeems it."""
+        if not person_approved or bridge not in GRANT_BRIDGES:
+            return {}
+        grant = mint_grant(tool_name, arguments, user_id=user_id, session_id=session_id)
+        if grant is None:
+            return {}
+        return {"headers": {GRANT_HEADER: grant, GRANT_SESSION_HEADER: session_id or ""}}
+
     async def _call_bridge(
         self,
         tool_name: str,
@@ -455,8 +467,8 @@ class MCPDispatcher:
             role: Caller role, forwarded to MCPExternalBridge's allowed_roles check.
             user_id: Verified caller identity, forwarded to MCPExternalBridge's audit row (#20709).
             session_id: Chat session, recorded on that audit row (#20709).
-            person_approved: Stamp the request with the server-signed grant for this exact call (#23347). Only the
-                in-process HTTP route carries it; the isolated worker and external routes get none and so refuse.
+            person_approved: Stamp the request with the server-signed grant for this exact call, user and session
+                (#23347). Only the in-process HTTP route of a bridge in ``GRANT_BRIDGES`` carries it.
 
         Returns:
             Dict with keys: success, result, bridge.
@@ -481,7 +493,7 @@ class MCPDispatcher:
                 json={"arguments": arguments},
                 timeout=aiohttp.ClientTimeout(total=30),
                 guard_egress=EGRESS_POLICY,
-                **({"headers": {GRANT_HEADER: mint_grant(tool_name, arguments)}} if person_approved else {}),
+                **self._grant_request_kwargs(tool_name, bridge, arguments, person_approved, user_id, session_id),
             ) as response:
                 if response.status == 200:
                     result = await response.json()

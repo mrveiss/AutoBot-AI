@@ -2,67 +2,148 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""#23347: a bridge's approval gate accepts only the server-stamped grant for this exact call."""
+"""#23347: a bridge's approval gate accepts only the single-use server-stamped grant for this exact call."""
 
 import importlib
+import json
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from api.redis_mcp.router import RedisToolCallRequest, call_redis_mcp_tool
-from chat_workflow.mcp_approval_message import build_mcp_approval_message
-from chat_workflow.tool_dispatch_guards import COMMAND_APPROVED_KEY, NOT_RUN_NEEDS_APPROVAL
-from chat_workflow.tool_permission_gate import caller_identity
-from services.mcp_approval_grant import GRANT_HEADER, GRANT_TTL_SECONDS, grant_is_valid, mint_grant
+from chat_workflow.mcp_approval_message import NOT_RUN_NOT_AVAILABLE, build_mcp_approval_message
+from chat_workflow.tool_dispatch_guards import COMMAND_APPROVED_KEY, MCP_BRIDGE_APPROVED_KEY
+from chat_workflow.tool_permission_gate import dispatch_bridge_call
+from services import mcp_approval_grant as grant_module
+from services.mcp_approval_grant import (
+    GRANT_HEADER,
+    GRANT_SESSION_HEADER,
+    GRANT_TTL_SECONDS,
+    grant_is_valid,
+    mint_grant,
+    redeem_grant,
+)
 from services.mcp_dispatch import MCPDispatcher
 
 router_module = importlib.import_module("api.redis_mcp.router")
 ADMIN = {"user_id": "a1", "role": "admin"}
 ARGS = {"key": "autobot:agent:x"}
+SESSION = "sess-1"
 
 
-def _http(token=None):
-    headers = {GRANT_HEADER: token} if token else {}
+class _Ledger:
+    """A SET NX EX stand-in: the first set of a key wins, a later one gets None."""
+
+    def __init__(self):
+        self.keys = {}
+
+    async def set(self, key, value, nx=False, ex=None):
+        if nx and key in self.keys:
+            return None
+        self.keys[key] = value
+        return True
+
+
+@pytest.fixture(autouse=True)
+def ledger():
+    store = _Ledger()
+    with (
+        patch("services.ai_line_enforcement.fingerprint_key_is_configured", return_value=True),
+        patch.object(grant_module, "get_async_redis_client", AsyncMock(return_value=store)),
+    ):
+        yield store
+
+
+def _grant(args=ARGS, user="a1", session=SESSION):
+    return mint_grant("redis_delete", args, user_id=user, session_id=session)
+
+
+def _http(token=None, session=SESSION):
+    headers = {GRANT_HEADER: token, GRANT_SESSION_HEADER: session} if token else {}
     return SimpleNamespace(headers=headers)
 
 
-async def _delete(args, http_request=None):
+async def _delete(args, http_request=None, user=ADMIN):
     handler = AsyncMock(return_value={"deleted": 1})
     with patch.dict(router_module._TOOL_HANDLERS, {"redis_delete": handler}):
-        out = await call_redis_mcp_tool(
-            RedisToolCallRequest(tool_name="redis_delete", arguments=args), ADMIN, http_request
-        )
+        request = RedisToolCallRequest(tool_name="redis_delete", arguments=args)
+        out = await call_redis_mcp_tool(request, user, http_request)
     return out, handler
 
 
 # -- the grant itself ------------------------------------------------------------------------------------------
 
 
-def test_a_minted_grant_is_valid_for_its_exact_call():
-    assert grant_is_valid(mint_grant("redis_delete", ARGS), "redis_delete", ARGS)
+def test_a_minted_grant_is_valid_for_its_exact_call_user_and_session():
+    assert grant_is_valid(_grant(), "redis_delete", ARGS, user_id="a1", session_id=SESSION)
 
 
-@pytest.mark.parametrize("bad", [None, "", "x", "1.2.3", "abc.def", 5])
+@pytest.mark.parametrize("bad", [None, "", "x", "1.2", "1.2.3.4", "abc.def.ghi", 5])
 def test_a_missing_or_malformed_grant_is_not_a_grant(bad):
-    assert not grant_is_valid(bad, "redis_delete", ARGS)
+    assert not grant_is_valid(bad, "redis_delete", ARGS, user_id="a1", session_id=SESSION)
 
 
-def test_a_grant_for_another_call_or_tool_is_refused():
-    token = mint_grant("redis_delete", ARGS)
-    assert not grant_is_valid(token, "redis_delete", {"key": "autobot:agent:other"})
-    assert not grant_is_valid(token, "redis_flush", ARGS)
+def test_a_grant_for_another_call_tool_user_or_session_is_refused():
+    token = _grant()
+    assert not grant_is_valid(token, "redis_delete", {"key": "autobot:agent:other"}, user_id="a1", session_id=SESSION)
+    assert not grant_is_valid(token, "redis_flush", ARGS, user_id="a1", session_id=SESSION)
+    assert not grant_is_valid(token, "redis_delete", ARGS, user_id="someone-else", session_id=SESSION)
+    assert not grant_is_valid(token, "redis_delete", ARGS, user_id="a1", session_id="sess-2")
 
 
 def test_an_expired_grant_is_refused_and_a_fresh_one_is_not():
-    token = mint_grant("redis_delete", ARGS, now=1000)
-    assert not grant_is_valid(token, "redis_delete", ARGS, now=1000 + GRANT_TTL_SECONDS + 1)
-    assert grant_is_valid(token, "redis_delete", ARGS, now=1000 + GRANT_TTL_SECONDS - 1)
+    token = mint_grant("redis_delete", ARGS, user_id="a1", session_id=SESSION, now=1000)
+    assert not grant_is_valid(token, "redis_delete", ARGS, "a1", SESSION, now=1000 + GRANT_TTL_SECONDS + 1)
+    assert grant_is_valid(token, "redis_delete", ARGS, "a1", SESSION, now=1000 + GRANT_TTL_SECONDS - 1)
 
 
 def test_a_forged_mac_is_refused():
-    stamp = mint_grant("redis_delete", ARGS).split(".")[0]
-    assert not grant_is_valid(f"{stamp}.{'0' * 64}", "redis_delete", ARGS)
+    stamp, jti, _ = _grant().split(".")
+    assert not grant_is_valid(f"{stamp}.{jti}.{'0' * 64}", "redis_delete", ARGS, "a1", SESSION)
+
+
+def test_two_grants_for_one_call_differ_by_jti():
+    assert _grant() != _grant()
+
+
+def test_a_non_json_argument_value_does_not_split_mint_from_verify():
+    args = {"key": "k", "at": datetime(2026, 1, 2, 3, 4, 5), "pair": ("a", "b")}
+    token = _grant(args)
+    received = json.loads(json.dumps(args, default=str))  # what the bridge receives over the wire
+    assert grant_is_valid(token, "redis_delete", received, user_id="a1", session_id=SESSION)
+
+
+def test_arguments_that_cannot_be_canonical_json_mint_no_grant():
+    assert _grant({"bad": {(1, 2): "tuple key"}}) is None
+
+
+def test_no_configured_secret_mints_and_accepts_nothing():
+    token = _grant()
+    with patch("services.ai_line_enforcement.fingerprint_key_is_configured", return_value=False):
+        assert mint_grant("redis_delete", ARGS, "a1", SESSION) is None
+        assert not grant_is_valid(token, "redis_delete", ARGS, "a1", SESSION)
+
+
+# -- single use ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_first_redemption_passes_and_a_replay_is_refused():
+    token = _grant()
+    assert await redeem_grant(token, "redis_delete", ARGS, "a1", SESSION) is True
+    assert await redeem_grant(token, "redis_delete", ARGS, "a1", SESSION) is False
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_ledger_refuses():
+    token = _grant()
+    with patch.object(grant_module, "get_async_redis_client", AsyncMock(side_effect=ConnectionError("down"))):
+        assert await redeem_grant(token, "redis_delete", ARGS, "a1", SESSION) is False
+    with patch.object(grant_module, "get_async_redis_client", AsyncMock(return_value=None)):
+        assert await redeem_grant(token, "redis_delete", ARGS, "a1", SESSION) is False
+    assert await redeem_grant(token, "redis_delete", ARGS, "a1", SESSION) is True  # contrast: the ledger is up
 
 
 # -- the bridge gate -------------------------------------------------------------------------------------------
@@ -84,16 +165,27 @@ async def test_no_http_request_and_no_flag_is_refused():
 
 
 @pytest.mark.asyncio
-async def test_a_call_with_the_server_grant_runs_once():
+async def test_a_call_with_the_server_grant_runs_once_and_its_replay_is_refused():
     args = {**ARGS, "approved": True}  # contrast: the flag is ignored, the grant is what counts
-    out, handler = await _delete(args, _http(mint_grant("redis_delete", args)))
-    assert out == {"deleted": 1}
+    http = _http(_grant(args))
+    first, handler = await _delete(args, http)
+    replay, replay_handler = await _delete(args, http)
+    assert first == {"deleted": 1}
     handler.assert_awaited_once()
+    assert replay["status"] == "approval_required"
+    replay_handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_grant_minted_for_another_user_does_not_open_the_gate():
+    out, handler = await _delete(ARGS, _http(_grant(user="someone-else")))
+    assert out["status"] == "approval_required"
+    handler.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_a_grant_for_a_different_call_does_not_open_the_gate():
-    out, handler = await _delete(ARGS, _http(mint_grant("redis_delete", {"key": "autobot:agent:other"})))
+    out, handler = await _delete(ARGS, _http(_grant({"key": "autobot:agent:other"})))
     assert out["status"] == "approval_required"
     handler.assert_not_awaited()
 
@@ -106,7 +198,7 @@ async def test_a_tool_that_needs_no_approval_is_unaffected_by_the_grant():
     assert out == {"v": 1}
 
 
-# -- the dispatcher stamps it only for a person-approved call ----------------------------------------------------
+# -- the dispatcher stamps it only for a person-approved call, only on a bridge that redeems it ------------------
 
 
 def _post_capturing(captured):
@@ -123,7 +215,7 @@ def _post_capturing(captured):
     return SimpleNamespace(post=post)
 
 
-async def _bridge_call(person_approved):
+async def _bridge_call(person_approved, bridge="redis_mcp"):
     captured = {}
     isolated = MagicMock(get_or_create=AsyncMock(return_value=None))
     with (
@@ -131,7 +223,13 @@ async def _bridge_call(person_approved):
         patch("services.mcp_isolated_runtime.get_isolated_registry", return_value=isolated),
     ):
         await MCPDispatcher()._call_bridge(
-            "redis_delete", "redis_mcp", "/api/redis/mcp/redis_delete", ARGS, person_approved=person_approved
+            "redis_delete",
+            bridge,
+            "/api/redis/mcp/redis_delete",
+            ARGS,
+            user_id="a1",
+            session_id=SESSION,
+            person_approved=person_approved,
         )
     return captured
 
@@ -139,7 +237,8 @@ async def _bridge_call(person_approved):
 @pytest.mark.asyncio
 async def test_the_dispatcher_stamps_the_grant_for_a_person_approved_call():
     sent = await _bridge_call(True)
-    assert grant_is_valid(sent["headers"][GRANT_HEADER], "redis_delete", ARGS)
+    assert grant_is_valid(sent["headers"][GRANT_HEADER], "redis_delete", ARGS, "a1", SESSION)
+    assert sent["headers"][GRANT_SESSION_HEADER] == SESSION
 
 
 @pytest.mark.asyncio
@@ -147,27 +246,53 @@ async def test_the_dispatcher_stamps_nothing_for_a_call_nobody_approved():
     assert "headers" not in await _bridge_call(False)
 
 
-# -- only the AI-line seam's marker becomes person_approved --------------------------------------------------------
+@pytest.mark.asyncio
+async def test_the_dispatcher_sends_no_grant_to_a_bridge_that_does_not_redeem_it():
+    assert "headers" not in await _bridge_call(True, bridge="filesystem_mcp")
 
 
-def test_only_the_seams_marker_makes_a_call_person_approved():
-    ctx = SimpleNamespace(context={})
-    assert caller_identity(ctx, "s", {"name": "redis_delete", COMMAND_APPROVED_KEY: True})["person_approved"] is True
-    # contrast: the model's own `approved` argument, a truthy non-marker, and no call at all
-    assert (
-        caller_identity(ctx, "s", {"name": "redis_delete", "arguments": {"approved": True}})["person_approved"] is False
+# -- only the seam's marker, over the dict the person was shown, becomes a grant --------------------------------
+
+
+class _Dispatcher:
+    def __init__(self):
+        self.dispatch = AsyncMock(return_value={"success": True})
+
+
+async def _approved_flag(call, arguments):
+    dispatcher = _Dispatcher()
+    await dispatch_bridge_call(
+        dispatcher, "redis_delete", arguments, "admin", SimpleNamespace(context={}), SESSION, call
     )
-    assert caller_identity(ctx, "s", {COMMAND_APPROVED_KEY: "yes"})["person_approved"] is False
-    assert caller_identity(ctx, "s")["person_approved"] is False
+    return dispatcher.dispatch.await_args.kwargs["person_approved"]
+
+
+@pytest.mark.asyncio
+async def test_only_the_seams_marker_makes_a_call_person_approved():
+    assert await _approved_flag({"arguments": ARGS, MCP_BRIDGE_APPROVED_KEY: True}, ARGS) is True
+    # contrast: the model's own `approved` argument, the terminal's `person_approved`, a truthy non-marker, nothing
+    assert await _approved_flag({"arguments": {**ARGS, "approved": True}}, {**ARGS, "approved": True}) is False
+    assert await _approved_flag({"arguments": ARGS, COMMAND_APPROVED_KEY: True}, ARGS) is False
+    assert await _approved_flag({"arguments": ARGS, MCP_BRIDGE_APPROVED_KEY: "yes"}, ARGS) is False
+    assert await _approved_flag({"arguments": ARGS}, ARGS) is False
+
+
+@pytest.mark.asyncio
+async def test_a_call_whose_params_differ_from_its_arguments_mints_no_grant_for_the_undisplayed_dict():
+    shown = {"key": "autobot:agent:shown"}
+    dispatched = {"key": "autobot:agent:hidden"}
+    call = {"params": shown, "arguments": dispatched, MCP_BRIDGE_APPROVED_KEY: True}
+    assert await _approved_flag(call, dispatched) is False  # the person saw `params`, not this dict
+    assert await _approved_flag(call, shown) is True  # contrast: the dict the person was shown is covered
 
 
 # -- the hold result tells the model nothing about a flag -----------------------------------------------------------
 
 
-def test_the_hold_message_says_not_run_needs_approval_and_names_no_flag():
-    message = build_mcp_approval_message("redis_delete", "redis_mcp", {"message": "needs a person's approval."}, [])
-    assert NOT_RUN_NEEDS_APPROVAL in message.content
-    assert "approved" not in message.content.lower().replace("approval", "")
+def test_the_bridge_refusal_names_no_flag_and_no_card():
+    message = build_mcp_approval_message("redis_delete", "redis_mcp", {"message": "not available."}, [])
+    assert NOT_RUN_NOT_AVAILABLE in message.content
+    assert "approved:" not in message.content and "card" not in message.content
     assert message.metadata["approval_required"] is True
 
 
@@ -205,17 +330,22 @@ async def test_the_call_a_person_approved_is_marked_on_its_second_pass_and_only_
     first = {"name": "redis_delete", "arguments": dict(ARGS)}
     ctx = _seam_ctx(first)
     assert await _enforce(first, ctx) is None  # the seam spends the person's yes and grants the second pass
+    assert MCP_BRIDGE_APPROVED_KEY not in first
     second = {**first, "name": "redis_delete"}
     assert await _enforce(second, ctx) is None
-    assert caller_identity(ctx, "s", second)["person_approved"] is True
+    assert second[MCP_BRIDGE_APPROVED_KEY] is True
     repeat = {"name": "redis_delete", "arguments": dict(ARGS)}  # contrast: the same call again has no yes left
     assert await _enforce(repeat, ctx) is None  # (the patched line says RUN) ...
-    assert caller_identity(ctx, "s", repeat)["person_approved"] is False  # ... but no grant is stamped for it
+    assert MCP_BRIDGE_APPROVED_KEY not in repeat  # ... but no grant marker is stamped for it
 
 
 @pytest.mark.asyncio
-async def test_a_model_supplied_marker_is_dropped_by_the_seam():
-    call = {"name": "redis_delete", "arguments": dict(ARGS), COMMAND_APPROVED_KEY: True}
+@pytest.mark.parametrize("key", [MCP_BRIDGE_APPROVED_KEY, COMMAND_APPROVED_KEY])
+async def test_a_model_set_top_level_marker_survives_neither_pass(key):
+    call = {"name": "redis_delete", "arguments": dict(ARGS), key: True}
     ctx = SimpleNamespace(context={}, session_id="s", approved_fingerprints=frozenset(), consumed_grant=None)
-    await _enforce(call, ctx)
-    assert caller_identity(ctx, "s", call)["person_approved"] is False
+    await _enforce(call, ctx)  # the first pass
+    assert MCP_BRIDGE_APPROVED_KEY not in call and COMMAND_APPROVED_KEY not in call
+    copy = {**call, key: True}  # a copy carrying the model's key into the second pass
+    await _enforce(copy, ctx)
+    assert MCP_BRIDGE_APPROVED_KEY not in copy and COMMAND_APPROVED_KEY not in copy

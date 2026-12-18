@@ -2,47 +2,135 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A server-stamped grant: a person approved THIS exact bridge call (Issue #23347).
+"""A server-stamped, single-use grant: a person approved THIS exact bridge call (Issue #23347).
 
 An MCP bridge that guards a destructive tool of its own (the Redis bridge's ``APPROVAL_REQUIRED`` tools) must
 not take the model's word that a person said yes -- a tool argument is the model's to set. The dispatcher mints
 this grant only for a call the AI line's person-approval already covered, and the bridge accepts nothing else.
 
-The grant is an HMAC bound to the raw call (tool + arguments) and an expiry, keyed like the AI-line fingerprint
-(``services.ai_line_enforcement.shown_call_fingerprint``, domain-separated by purpose), so neither the model nor an
-API caller can compute one, and one minted for a call is not valid for any other. A missing, malformed, expired or
-mismatched grant is simply not a grant: the bridge refuses (fail closed).
+The grant is ``<expiry>.<jti>.<mac>``. The MAC binds the tool, the canonical arguments, the expiry, a random
+jti, the verified user and the chat session, and is keyed like the AI-line fingerprint
+(``services.ai_line_enforcement.shown_call_fingerprint``, domain-separated by purpose), so neither the model nor
+an API caller can compute one, and one minted for a call is not valid for any other call, user or session. The
+bridge spends the MAC once in Redis (``SET NX EX``), so a captured header cannot be replayed: this is a
+single-use token ledger, not a request-rate limiter. Anything missing, malformed, expired, mismatched, already
+spent or unreachable is simply not a grant: the bridge refuses (fail closed).
 """
 
 import hmac
+import json
 import os
+import secrets
 import time
 from typing import Any, Mapping, Optional
 
-#: The header the dispatcher stamps on the bridge request. Only the dispatcher can fill it with a valid value.
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_client import get_async_redis_client
+
+logger = get_logger(__name__)
+
+#: The headers the dispatcher stamps on the bridge request. Only the dispatcher can fill the grant validly.
 GRANT_HEADER = "X-AutoBot-Approval-Grant"
+GRANT_SESSION_HEADER = "X-AutoBot-Approval-Session"
+#: Only the in-process route of these bridges receives a grant: they are the ones whose router redeems it.
+GRANT_BRIDGES = frozenset({"redis_mcp"})
 #: How long a minted grant stays valid: long enough to cover the one bridge round trip it was minted for.
 GRANT_TTL_SECONDS = int(os.environ.get("AUTOBOT_MCP_APPROVAL_GRANT_TTL_SECONDS", "30"))
 _PURPOSE = "mcp-approval-grant"
+_SPENT_KEY_PREFIX = "mcp_approval_grant:spent:"
 
 
-def _mac(tool_name: str, arguments: Mapping[str, Any], expires: int) -> str:
+def _canonical(arguments: Mapping[str, Any]) -> dict:
+    """The JSON form of *arguments*: what the bridge receives, so mint and verify MAC the same thing."""
+    return json.loads(json.dumps(dict(arguments or {}), default=str, sort_keys=True))
+
+
+def _mac(tool_name: str, arguments: Mapping[str, Any], expires: int, jti: str, user_id: str, session_id: str) -> str:
     from services.ai_line_enforcement import shown_call_fingerprint
 
-    return shown_call_fingerprint(f"{_PURPOSE}:{tool_name}", {"expires": expires, "arguments": dict(arguments or {})})
+    bound = {"expires": expires, "jti": jti, "user": user_id, "session": session_id, "arguments": _canonical(arguments)}
+    return shown_call_fingerprint(f"{_PURPOSE}:{tool_name}", bound)
 
 
-def mint_grant(tool_name: str, arguments: Mapping[str, Any], now: Optional[float] = None) -> str:
-    """The grant for exactly this call, valid for ``GRANT_TTL_SECONDS``: ``<expiry>.<mac>``."""
+def _key_is_configured() -> bool:
+    from services.ai_line_enforcement import fingerprint_key_is_configured
+
+    if fingerprint_key_is_configured():
+        return True
+    logger.error(
+        "AUTOBOT_JWT_SECRET (and SECRET_KEY) are unset: MCP approval grants cannot be minted or checked "
+        "(a per-process key would refuse every approved call across workers); refusing"
+    )
+    return False
+
+
+def mint_grant(
+    tool_name: str,
+    arguments: Mapping[str, Any],
+    user_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Optional[str]:
+    """The grant for exactly this call, user and session; ``None`` (no grant) when it cannot be signed."""
+    if not _key_is_configured():
+        return None
     expires = int((time.time() if now is None else now) + GRANT_TTL_SECONDS)
-    return f"{expires}.{_mac(tool_name, arguments, expires)}"
+    jti = secrets.token_hex(16)
+    try:
+        mac = _mac(tool_name, arguments, expires, jti, user_id or "", session_id or "")
+    except (TypeError, ValueError) as exc:
+        logger.error("MCP approval grant for %r not minted, arguments are not canonical JSON: %s", tool_name, exc)
+        return None
+    return f"{expires}.{jti}.{mac}"
 
 
-def grant_is_valid(token: Any, tool_name: str, arguments: Mapping[str, Any], now: Optional[float] = None) -> bool:
-    """Whether *token* is an unexpired grant for exactly this tool and these arguments. Anything else is False."""
-    if not isinstance(token, str) or "." not in token:
+def _checked_mac(
+    token: Any, tool_name: str, arguments: Mapping[str, Any], user_id: str, session_id: str, now: Optional[float]
+) -> Optional[str]:
+    """The token's MAC when it is an unexpired, untampered grant for exactly this call, user and session."""
+    parts = token.split(".") if isinstance(token, str) else []
+    if len(parts) != 3 or not parts[0].isdigit() or int(parts[0]) < (time.time() if now is None else now):
+        return None
+    try:
+        expected = _mac(tool_name, arguments, int(parts[0]), parts[1], user_id or "", session_id or "")
+    except (TypeError, ValueError):
+        return None
+    return parts[2] if hmac.compare_digest(parts[2], expected) else None
+
+
+def grant_is_valid(
+    token: Any,
+    tool_name: str,
+    arguments: Mapping[str, Any],
+    user_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    now: Optional[float] = None,
+) -> bool:
+    """Whether *token* is an unexpired grant for exactly this call, user and session (does not spend it)."""
+    if not _key_is_configured():
         return False
-    stamp, _, mac = token.partition(".")
-    if not stamp.isdigit() or int(stamp) < (time.time() if now is None else now):
+    return _checked_mac(token, tool_name, arguments, user_id or "", session_id or "", now) is not None
+
+
+async def redeem_grant(
+    token: Any,
+    tool_name: str,
+    arguments: Mapping[str, Any],
+    user_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+) -> bool:
+    """Validate *token* and spend it once: a second redemption, or an unreachable ledger, is refused."""
+    if not _key_is_configured():
         return False
-    return hmac.compare_digest(mac, _mac(tool_name, arguments, int(stamp)))
+    mac = _checked_mac(token, tool_name, arguments, user_id or "", session_id or "", None)
+    if mac is None:
+        return False
+    try:
+        redis = await get_async_redis_client()
+        if redis is None:
+            logger.error("MCP approval grant for %r refused: the single-use ledger is unavailable", tool_name)
+            return False
+        return bool(await redis.set(f"{_SPENT_KEY_PREFIX}{mac}", "1", nx=True, ex=GRANT_TTL_SECONDS))
+    except Exception:  # noqa: BLE001 - an unreachable ledger must refuse, never pass
+        logger.exception("MCP approval grant for %r refused: the single-use ledger failed", tool_name)
+        return False

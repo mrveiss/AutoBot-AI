@@ -62,7 +62,7 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
-from services.mcp_approval_grant import GRANT_HEADER, grant_is_valid
+from services.mcp_approval_grant import GRANT_HEADER, GRANT_SESSION_HEADER, redeem_grant
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
@@ -113,20 +113,33 @@ async def get_redis_mcp_tools(
     return visible
 
 
-def _has_server_grant(http_request: Optional[Request], tool_name: str, args: Dict[str, Any]) -> bool:
-    """Whether the request carries the dispatcher's grant for exactly this call (#23347).
+async def _has_server_grant(
+    http_request: Optional[Request], tool_name: str, args: Dict[str, Any], current_user: dict
+) -> bool:
+    """Whether the request carries the dispatcher's single-use grant for exactly this call, user and session (#23347).
 
-    A tool argument never counts: ``approved`` in *args* is the model's to set, so it is not read here.
+    A tool argument never counts: ``approved`` in *args* is the model's to set, so it is not read here. The grant
+    is spent by this check, so a replay of the same header is refused.
     """
-    token = http_request.headers.get(GRANT_HEADER) if http_request is not None else None
-    return grant_is_valid(token, tool_name, args)
+    if http_request is None:
+        return False
+    return await redeem_grant(
+        http_request.headers.get(GRANT_HEADER),
+        tool_name,
+        args,
+        user_id=current_user.get("user_id"),
+        session_id=http_request.headers.get(GRANT_SESSION_HEADER),
+    )
 
 
 def _approval_required_result(tool_name: str, args: Dict[str, Any]) -> Metadata:
     return {
         "status": "approval_required",
         "tool": tool_name,
-        "message": f"Tool '{tool_name}' is a destructive operation and needs a person's approval.",
+        "message": (
+            f"Tool '{tool_name}' is a destructive operation that is not available on this route "
+            "unless a person approved this exact call."
+        ),
         "arguments": args,
     }
 
@@ -160,7 +173,8 @@ async def call_redis_mcp_tool(
     access = get_tool_access(tool_name, is_admin)
 
     # Approval gate for destructive admin ops (Issue #2622, #23347): only a server-stamped grant passes.
-    if access == ToolAccess.APPROVAL_REQUIRED and not _has_server_grant(http_request, tool_name, args):
+    needs_grant = access == ToolAccess.APPROVAL_REQUIRED
+    if needs_grant and not await _has_server_grant(http_request, tool_name, args, current_user):
         return _approval_required_result(tool_name, args)
 
     # Namespace validation for write tools — validate ALL keys (#2511)

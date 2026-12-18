@@ -83,7 +83,7 @@ from chat_workflow.tool_dispatch_guards import (
     llc_scope_error,
     unknown_tool_error,
 )
-from chat_workflow.tool_permission_gate import caller_identity, permission_denial
+from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, permission_denial
 from llc.agent_tools import LLC_TOOL_NAMES, LLC_TOOL_SCHEMAS, LLCToolError, dispatch_llc_tool
 from services.remote_approval import APPROVAL_LIFETIME_SECONDS, APPROVAL_MISMATCH_GRACE_SECONDS
 from services.remote_approval_sender import mirror_approval_request
@@ -995,9 +995,7 @@ async def _try_mcp_dispatch(
         return cancellation_message
 
     try:
-        mcp_result = await dispatcher.dispatch(
-            tool_name, arguments, role=role, **caller_identity(ctx, session_id, call)
-        )
+        mcp_result = await dispatch_bridge_call(dispatcher, tool_name, arguments, role, ctx, session_id, call)
         bridge = mcp_result.get("bridge", "unknown")
         success = mcp_result.get("success", False)
         raw_result = mcp_result.get("result", "")
@@ -1035,7 +1033,12 @@ async def _try_mcp_dispatch(
     except Exception as e:
         # Issue #4261: Wire TOOL_ERROR hook to allow error handling/logging
         await _emit_tool_error(tool_name, e, session_id, {})
-        logger.error("[Issue #2513] MCP dispatch error for tool %s: %s", tool_name, e, exc_info=True)
+        logger.error(
+            "[Issue #2513] MCP dispatch error for tool %s: %s",
+            tool_name,
+            e,
+            exc_info=True,
+        )
         raise
 
 

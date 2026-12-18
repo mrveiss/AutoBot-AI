@@ -228,7 +228,7 @@ def enforce_repetition(
     )
 
 
-def _call_params(tool_call: dict[str, Any]) -> dict[str, Any]:
+def call_params(tool_call: dict[str, Any]) -> dict[str, Any]:
     params = tool_call.get("params") or tool_call.get("arguments") or {}
     return params if isinstance(params, dict) else {"value": repr(params)}
 
@@ -253,11 +253,12 @@ def _is_granted_repeat(tool_call: dict[str, Any], ctx: "LLMIterationContext | No
     grant = getattr(ctx, "consumed_grant", None)
     if grant is not None:
         ctx.consumed_grant = None
-        shown = shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call))
+        shown = shown_call_fingerprint(tool_call.get("name", ""), call_params(tool_call))
         if grant[0] == shown and grant[1] is _params_anchor(tool_call):
-            tool_call[COMMAND_APPROVED_KEY] = True  # the person's yes for this call; the bridge grant reads it (#23347)
+            tool_call[MCP_BRIDGE_APPROVED_KEY] = True  # the person's yes for this call; a bridge grant reads it
             return True
     tool_call.pop(COMMAND_APPROVED_KEY, None)  # a person's yes sets it later; the model's call never does
+    tool_call.pop(MCP_BRIDGE_APPROVED_KEY, None)  # same for the bridge marker (#23347)
     return False
 
 
@@ -270,6 +271,12 @@ COMMAND_FORCE_APPROVAL_KEY = "force_approval"
 COMMAND_APPROVED_KEY = "person_approved"
 
 
+#: Set on the seam's copy of a registry-tool call whose second enforcement spent a person's yes (#23347). A key of
+#: its own, so a model-set ``person_approved`` (the terminal's) can never read as it; ``_is_granted_repeat`` drops
+#: a model-supplied copy on every pass but the one that matches the grant.
+MCP_BRIDGE_APPROVED_KEY = "mcp_bridge_person_approved"
+
+
 def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext | None", is_command: bool) -> bool:
     """Consume the person's yes for the call it approved -- the one place every tool kind passes (#22283).
 
@@ -280,7 +287,7 @@ def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext 
     """
     from services.ai_line_enforcement import shown_call_fingerprint
 
-    shown = shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call))
+    shown = shown_call_fingerprint(tool_call.get("name", ""), call_params(tool_call))
     approved = getattr(ctx, "approved_fingerprints", frozenset())
     if shown in approved:
         if is_command:
@@ -310,7 +317,7 @@ async def _grant_second_pass(tool_call: dict[str, Any], ctx: "LLMIterationContex
     if tool_call.get("params") is None and tool_call.get("arguments") is None:
         tool_call["params"] = {}  # a param-less call still gets an object only it holds (#22283)
     if (anchor := _params_anchor(tool_call)) is not None:
-        ctx.consumed_grant = (shown_call_fingerprint(name, _call_params(tool_call)), anchor)
+        ctx.consumed_grant = (shown_call_fingerprint(name, call_params(tool_call)), anchor)
 
 
 async def _settle_run(tool_call: dict[str, Any], ctx: "LLMIterationContext | None", is_command: bool) -> None:
@@ -348,7 +355,7 @@ async def enforce_ai_line(
     context = getattr(ctx, "context", None) or {}
     verdict = await enforce_line(
         tool_name=tool_name,
-        params=_call_params(tool_call),
+        params=call_params(tool_call),
         company_id=context.get(VERIFIED_COMPANY_KEY),  # server-verified, never the request's claim
         user_id=context.get(VERIFIED_USER_KEY),  # the personal scope of a user with no company
         requested_by=str(getattr(ctx, "session_id", None) or "chat"),
