@@ -199,7 +199,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/integrations/cloud_integration.py": 616,
     "autobot-backend/integrations/communication_integration.py": 605,
     "autobot-backend/integrations/project_management_integration.py": 743,
-    "autobot-backend/integrations/slack_integration.py": 739,
+    "autobot-backend/integrations/slack_integration.py": 664,
     "autobot-backend/integrations/whatsapp_integration.py": 745,
     "autobot-backend/intelligence/goal_processor.py": 609,
     "autobot-backend/intelligence/intelligent_agent.py": 848,
@@ -281,7 +281,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/prompt_manager.py": 1462,
     "autobot-backend/protocols/agent_communication.py": 646,
     "autobot-backend/research_browser_manager.py": 704,
-    "autobot-backend/secure_command_executor.py": 1051,
+    "autobot-backend/secure_command_executor.py": 947,
     "autobot-backend/secure_sandbox_executor.py": 1017,
     "autobot-backend/security/command_patterns.py": 607,
     "autobot-backend/security/domain_security.py": 713,
@@ -465,7 +465,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/redis_client.py": 674,
     "autobot_shared/redis_management/connection_manager.py": 1288,
     "autobot_shared/security/ssrf_guard_test.py": 633,
-    "autobot_shared/ssot_config.py": 3165,  # splits: #19319, #15501, #19934, #18057
+    "autobot_shared/ssot_config.py": 3162,  # splits: #19319, #15501, #19934, #18057
     "autobot_shared/ssot_config_test.py": 747,
     "autobot_shared/ssot_constants.py": 859,
     "autobot_shared/user_management/team_service.py": 659,
