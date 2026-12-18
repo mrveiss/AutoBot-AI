@@ -159,7 +159,7 @@ async def delete_provider_vault_row(
 
     Never resolved from the provider's name. With *db* (the request's session) the delete commits or rolls
     back with the caller's save. A delete needs no key: it works even when the root key is unusable.
-    Returns whether a vault entry was removed.
+    Returns whether a vault entry or its staged value was removed.
     """
     ref = _valid_ref(provider_dict)
     removed = bool(ref) and await slm_vault.delete_secret(db, ref, actor=actor or slm_vault.SERVICE_ACTOR)

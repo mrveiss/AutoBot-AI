@@ -424,7 +424,7 @@ async def _write_secret(
     operation: str | None = None,
     create_only: bool = False,
 ) -> str:
-    """The write behind :func:`set_secret` and :func:`set_pending`, past the reserved-name check."""
+    """The write behind :func:`set_secret` and :func:`slm_vault_pending.set_pending`, past the reserved-name check."""
     async with _scoped(db) as session:
         await rotation().refuse_during_rotation(session)
         await rotation().serialise_name(session, name)
@@ -476,7 +476,7 @@ def pending():
     return slm_vault_pending
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> object:
     """``slm_vault.set_pending`` and the other staged-value names resolve to :mod:`services.slm_vault_pending`."""
     if name in _PENDING_API:
         return getattr(pending(), name)
