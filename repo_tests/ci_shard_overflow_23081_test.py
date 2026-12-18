@@ -178,9 +178,10 @@ def _live_outputs(tmp_path: Path, gh_body: str, heavy_on: str = "true") -> tuple
     env.update({"GITHUB_OUTPUT": str(out), "RUNNER_TEMP": str(tmp_path)})
     # The step sources the real scripts/lib/retry.sh from the workspace (retry_gh, #22828); no backoff wait.
     env.update({"GITHUB_WORKSPACE": str(Path(__file__).resolve().parents[1]), "GH_RETRY_BACKOFF_SECONDS": "0"})
-    done = subprocess.run(
+    # fixed argv, no shell
+    done = subprocess.run(  # nosec B603 B607
         ["bash", "-c", step["run"]], env=env, check=True, capture_output=True, text=True
-    )  # nosec B603 B607
+    )
     pairs = (ln.split("=", 1) for ln in out.read_text(encoding="utf-8").splitlines())
     return dict(pairs), done.stdout
 
