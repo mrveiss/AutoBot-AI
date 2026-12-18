@@ -16,11 +16,8 @@ SEAMS = [GeminiLiveProvider, ElevenLabsConversationalProvider, UltravoxProvider]
 
 
 @pytest.fixture
-def reachable_vault(monkeypatch):
-    """A hydrated, reachable vault holding nothing; tests add the keys they need."""
-    monkeypatch.setattr(vault, "_vault_state", vault.VAULT_REACHABLE)
-    monkeypatch.setattr(vault, "_hydrated_keys", {})
-    monkeypatch.setattr(vault, "_unreadable_keys", set())
+def reachable_vault():
+    """The vault's hydrated cache; the autouse ``empty_reachable_provider_key_vault`` left it empty and reachable."""
     return vault._hydrated_keys
 
 
@@ -41,10 +38,12 @@ def test_a_credential_only_in_the_environment_does_not(provider_cls, reachable_v
 def test_the_credential_name_is_hydrated_from_the_vault(provider_cls):
     """Hydration reads only registered names, so an unregistered one is never found in the vault."""
     assert provider_cls._credential_env in vault.VAULT_RESOLVED_CREDENTIAL_NAMES
+    assert vault._CREDENTIAL_CONSUMERS[provider_cls._credential_env] == "voice_processing.realtime.seam"
 
 
-def test_an_unreadable_vault_reports_unconfigured_and_does_not_raise(reachable_vault, monkeypatch):
+def test_an_unreadable_vault_reports_unconfigured_and_logs_once(monkeypatch):
     monkeypatch.setattr(vault, "_unreadable_keys", {GeminiLiveProvider._credential_env})
     with patch.object(seam, "logger") as logger:
         assert GeminiLiveProvider().is_configured is False
-    logger.error.assert_called_once()
+        assert GeminiLiveProvider().is_configured is False
+    assert logger.log.call_count == 1

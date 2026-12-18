@@ -19,7 +19,10 @@ of the architecture is unchanged.
 
 from __future__ import annotations
 
+import logging
+
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from voice_processing.realtime.base import (
     RealtimeCapabilities,
     RealtimeNegotiation,
@@ -57,7 +60,15 @@ class _SeamProvider(RealtimeVoiceProvider):
         try:
             return bool(resolve_provider_key(self._credential_env, ""))
         except VaultKeyUnavailableError as exc:  # reported unconfigured, like the OpenAI provider (#18094)
-            logger.error("%s unavailable: %s", self._display_name, exc)
+            # Once per provider: every listing poll reads is_configured, and the vault logs each refusal itself.
+            log_once(
+                logger,
+                logging.ERROR,
+                f"realtime-seam-unavailable:{self.provider_id}",
+                "%s unavailable: %s",
+                self._display_name,
+                exc,
+            )
             return False
 
     @property
