@@ -17,6 +17,7 @@ from api import knowledge_code_indexing as kci
 from api.codebase_analytics import index_dedup, progress_tracker
 from api.codebase_analytics.endpoints import indexing
 from api.codebase_analytics.index_one_job_per_source_22435_test import (  # noqa: F401 (fixture)
+    _claim_gone,
     started,
     wait_until,
 )
@@ -65,7 +66,7 @@ async def test_two_concurrent_triggers_produce_one_build(graph_builds):
 async def test_a_trigger_after_the_build_ended_starts_a_new_one(graph_builds):
     first = await kci.queue_code_index("atlas", "/clone/atlas")
     graph_builds.gate.set()
-    await wait_until(lambda: f"{index_dedup._RUN_PREFIX}graph:atlas" not in graph_builds.redis.data)
+    await wait_until(lambda: _claim_gone(graph_builds.redis, "graph:atlas"))
     second = await kci.queue_code_index("atlas", "/clone/atlas")
     assert second != first
 
@@ -83,7 +84,7 @@ async def test_a_failed_start_gives_the_graph_claim_back(graph_builds, monkeypat
     monkeypatch.setattr(kci, "create_index_task", AsyncMock(side_effect=RuntimeError("down")))
     with pytest.raises(RuntimeError):
         await kci.queue_code_index("atlas", "/clone/atlas")
-    assert f"{index_dedup._RUN_PREFIX}graph:atlas" not in graph_builds.redis.data
+    assert await _claim_gone(graph_builds.redis, "graph:atlas")
 
 
 @pytest.mark.asyncio

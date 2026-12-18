@@ -6,14 +6,20 @@ The tables (wrappers, container CLIs, forbidden set) live in ``security.docker_u
 keeps a second list. Docker-grammar CLIs (docker, podman, docker-compose, nerdctl) get the escape-flag,
 mount and nsenter checks; ctr, crictl and ``kubectl exec`` are forbidden outright; ``sh|bash|dash|zsh -c``
 strings are split and re-checked, bounded by ``_MAX_DEPTH``; an opaque runner (``xargs``...) is denied
-when a container CLI follows it.
+when a container CLI follows it; ``find -exec|-execdir|-ok|-okdir`` operands are re-checked, and a shell fed by a
+pipeline (``echo "docker ..." | sh``) is denied when a container CLI is anywhere upstream (#22929).
 """
 
 import os
 import shlex
 from typing import List, Optional, Tuple
 
-from security.command_segments import UNTERMINATED_HEREDOC, command_segments, unparsed_segment_reasons
+from security.command_segments import (
+    UNTERMINATED_HEREDOC,
+    command_segments,
+    split_command_line,
+    unparsed_segment_reasons,
+)
 from security.docker_exec_check import docker_args, docker_escape_findings, split_or_fallback
 from security.docker_unwrap import (
     _MAX_DEPTH,
@@ -23,11 +29,14 @@ from security.docker_unwrap import (
     OPAQUE_WRAPPERS,
     SHELL_BINARIES,
     WRAPPERS,
+    command_args,
     container_cli_args,
     find_binary,
+    find_exec_operands,
     first_word_in,
     strip_docker_quoting,
 )
+from security.script_file_check import redirection
 
 # Shell options that take a separate value (``bash -o pipefail -c ...``, ``--rcfile f``): not the script.
 _SHELL_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
@@ -120,6 +129,7 @@ def _shell_findings(payload: str, args: List[str], depth: int) -> List[str]:
         return found
     segments = command_segments(payload)
     found.extend(unparsed_segment_reasons(segments))
+    found.extend(piped_shell_findings(payload))  # the pipes are lost once the string is split into segments
     for segment in segments:
         if segment != UNTERMINATED_HEREDOC:
             found.extend(container_cli_findings(segment, depth + 1))
@@ -195,6 +205,64 @@ def _cli_findings(head: List[str], depth: int) -> List[str]:
     return []
 
 
+_PIPES = frozenset({"|", "|&"})
+_FIND = frozenset({"find"})
+
+
+def _find_exec_findings(tokens: List[str], depth: int) -> List[str]:
+    """Findings for the commands ``find -exec|-execdir|-ok|-okdir`` runs: each operand list is re-checked (#22929)."""
+    head = command_args(tokens, _FIND)
+    found: List[str] = []
+    for operand in find_exec_operands(head) if head else []:
+        found.extend(container_cli_findings(shlex.join(operand), depth + 1))
+    return found
+
+
+def _shell_reads_stdin(head: List[str]) -> bool:
+    """True when the shell (tokens start at it) takes its program from stdin: no ``-c`` string, no script operand.
+
+    ``sh``, ``sh -``, ``sh -s`` (operands are then arguments) and ``bash -x`` read stdin; ``sh -c STR`` runs STR and
+    ``sh script`` reads a file, which is not stdin (a file that cannot be read is the owner's open question).
+    """
+    fish, stdin_flag, i = _is_fish(head), False, 1
+    while i < len(head):
+        tok = head[i]
+        if _sets_c(tok, fish):
+            return False
+        op, fd, used = redirection(tok, head[i + 1] if i + 1 < len(head) else None)
+        if used:  # ``> out``, ``2>&1`` and ``3< f`` leave stdin alone; ``< file`` and heredocs replace it
+            if op in ("<", "<<", "<<<") and fd in ("", "0"):  # not ``<&N``: the pipe may still be read
+                return False
+            i += used
+            continue
+        if tok == "--":  # the options end here; a later word is an operand, not an option
+            return stdin_flag or i + 1 == len(head) or head[i + 1] == "-"
+        if not tok.startswith(("-", "+")) or tok == "-":
+            return stdin_flag or tok == "-"
+        stdin_flag = stdin_flag or (not tok.startswith("--") and "s" in tok[1:])
+        i += 1 + _option_values(tok, _SHELL_VALUE_OPTS)
+    return True
+
+
+def piped_shell_findings(command: str) -> List[str]:
+    """A shell fed by a pipeline runs what the pipeline prints: a container CLI anywhere upstream is denied (#22929).
+
+    Needs the WHOLE line: the executor judges a chained line segment by segment and calls this on the line first.
+    """
+    pairs, found = split_command_line(command), []
+    for k, (segment, _op) in enumerate(pairs):
+        head = command_args(split_or_fallback(segment), SHELL_BINARIES) if k and pairs[k - 1][1] in _PIPES else None
+        if not head or not _shell_reads_stdin(head):
+            continue
+        start = k
+        while start and pairs[start - 1][1] in _PIPES:
+            start -= 1
+        cli = next((hit for upstream, _ in pairs[start:k] if (hit := first_word_in(upstream, CONTAINER_CLIS))), None)
+        if cli:
+            found.append(f"Container CLI feeds a shell that reads its program from stdin: {cli.split()[0]}")
+    return found
+
+
 def container_cli_findings(command: str, depth: int = 0) -> List[str]:
     """Every container-escape finding for a command line.
 
@@ -202,10 +270,12 @@ def container_cli_findings(command: str, depth: int = 0) -> List[str]:
     at the FIRST container CLI / shell / runner word, so ``docker`` named as data in an earlier segment would
     hide a runner in a later one. A single segment is judged too: ``command_segments`` strips the group
     openers (``(docker ...)``, ``{ docker ...; }``) that hide the CLI word from the whole-line scan.
+    A segment identical to the line is not judged twice: nested ``find -exec`` operands would double the work
+    at every level (2**depth calls).
     """
-    found = _line_findings(command, depth)
+    found = _line_findings(command, depth) + piped_shell_findings(command)
     for segment in command_segments(command):
-        if segment != UNTERMINATED_HEREDOC:
+        if segment not in (UNTERMINATED_HEREDOC, command):
             found.extend(_line_findings(segment, depth))
     return list(dict.fromkeys(found))
 
@@ -227,4 +297,5 @@ def _line_findings(command: str, depth: int) -> List[str]:
     )
     head = container_cli_args(tokens)
     found.extend(_cli_findings(head, depth) if head else [])
+    found.extend(_find_exec_findings(tokens, depth))
     return list(dict.fromkeys(found))
