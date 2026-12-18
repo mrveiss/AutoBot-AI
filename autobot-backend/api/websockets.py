@@ -589,12 +589,12 @@ async def _create_broadcast_event_handler(websocket: WebSocket, chat_history_man
                 return
             await websocket.send_json(event_data)
         except RuntimeError as e:
-            if "websocket" in str(e).lower() or "connection" in str(e).lower():
-                logger.info("WebSocket connection lost during broadcast: %s", e)
-            else:
-                logger.error("Runtime error in WebSocket broadcast: %s", e)
+            lost = "websocket" in str(e).lower() or "connection" in str(e).lower()
+            (logger.info if lost else logger.error)("WebSocket broadcast failed (lost=%s): %s", lost, e)
+            raise  # #23255: the ClientSender must see the failure to drop and close this client
         except Exception as e:
             logger.error("Unexpected error in WebSocket broadcast: %s", e)
+            raise
 
     return broadcast_event
 

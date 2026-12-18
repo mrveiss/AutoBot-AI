@@ -37,7 +37,7 @@ if __name__ == "__main__":
 
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.subprocess_reap import kill_and_reap
-from intelligence.stream_queue import new_chunk_queue
+from intelligence.stream_queue import cancel_and_reap, new_chunk_queue
 from utils.command_validator import CommandValidator
 
 logger = get_logger(__name__)
@@ -268,12 +268,12 @@ class StreamingCommandExecutor:
                 async for chunk in self._provide_completion_commentary(command, user_goal, execution_time):
                     yield chunk
         except asyncio.TimeoutError:
-            producer.cancel()
             yield self._create_timeout_error_chunk(timeout)
             await self._terminate_process_safely(process)
         except Exception as e:
-            producer.cancel()
             yield self._create_execution_error_chunk(e)
+        finally:
+            await cancel_and_reap(producer)  # #23255: an abandoned stream must not leave the producer parked
 
     async def _stream_process_output(
         self,

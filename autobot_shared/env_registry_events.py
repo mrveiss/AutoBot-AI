@@ -203,8 +203,8 @@ register_env_var(
         type=int,
         default=256,
         description=(
-            "Sentences queued per voice WebSocket for speech synthesis; a client that sends more "
-            "waits at the bound (#23256)."
+            "Sentences queued per voice WebSocket for speech synthesis; a sentence sent while the queue is "
+            "full is rejected with a sentence_queue_full error, never waited for (#23256)."
         ),
         component="events",
         range=(1, 100000),

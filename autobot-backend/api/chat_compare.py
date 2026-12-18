@@ -19,7 +19,7 @@ SSE event shapes:
 
 import asyncio
 import json
-from typing import AsyncIterator, Dict, List
+from typing import AsyncGenerator, AsyncIterator, Dict, List
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
@@ -156,12 +156,15 @@ async def _fan_out_stream(
     n_models = len(model_specs)
     sentinel_count = 0
 
-    async def _drain(gen: AsyncIterator[str]) -> None:
+    async def _drain(gen: AsyncGenerator[str, None]) -> None:
         try:
             async for item in gen:
                 await queue.put(item)
         finally:
-            queue.put_overbound(None)  # done sentinel: always sent, even if the generator raised or the queue is full
+            try:
+                await gen.aclose()  # #23255: finish the model stream (its spend record) before the join returns
+            finally:
+                queue.put_overbound(None)  # done sentinel: always sent, even if the generator raised or queue full
 
     # Launch all model streams concurrently
     tasks = [asyncio.create_task(_drain(_stream_single_model(spec, messages, user_id))) for spec in model_specs]

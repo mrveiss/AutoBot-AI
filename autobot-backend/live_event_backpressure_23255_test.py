@@ -300,3 +300,100 @@ async def test_a_message_enqueued_after_the_idle_waiter_completes_is_still_drain
     assert delivered == [{"m": 1}, {"m": 2}]
     assert order == ["sent1", "sent2", "drained"]
     await sender.aclose()
+
+
+@pytest.mark.asyncio
+async def test_abandoning_a_command_stream_cancels_and_awaits_its_producer():
+    from intelligence import stream_queue
+    from intelligence.streaming_executor import StreamingCommandExecutor
+
+    producer_stopped = []
+
+    async def endless(*_args, **_kwargs):
+        try:
+            while True:
+                yield "chunk"
+        finally:
+            producer_stopped.append(True)
+
+    process = MagicMock()
+    process.wait = AsyncMock(return_value=0)
+    executor = StreamingCommandExecutor(MagicMock(), MagicMock())
+    with (
+        patch.object(stream_queue, "CHUNK_QUEUE_MAX", 1),
+        patch.object(executor, "_stream_process_output", endless),
+    ):
+        stream = executor._execute_and_stream_output(process, "p", "cmd", "goal", 30, False, 0.0)
+        await stream.__anext__()
+        await asyncio.sleep(0.05)  # the producer is now parked at the bound
+        await stream.aclose()
+
+    assert producer_stopped == [True]  # cancelled and awaited before aclose returned
+
+
+def test_cancelling_a_started_sender_without_a_running_loop_is_safe():
+    loop = asyncio.new_event_loop()
+    try:
+        holder = {}
+
+        async def start():
+            sender = client_sender.ClientSender(
+                _never_returns, namespace="live_events", failure_reason="x", on_drop=AsyncMock()
+            )
+            sender.enqueue({"m": 1})
+            await asyncio.sleep(0)
+            holder["sender"] = sender
+
+        loop.run_until_complete(start())
+        sender = holder["sender"]
+        sender.cancel()  # no running loop here: current_task() must not be consulted
+
+        loop.run_until_complete(asyncio.sleep(0.01))
+        assert sender.closed and sender._task.cancelled()
+    finally:
+        loop.close()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_broadcast_send_drops_and_closes_the_client():
+    from api import websockets as ws_api
+
+    ws = _ws(AsyncMock(side_effect=RuntimeError("websocket is closed")))
+    handler = await ws_api._create_broadcast_event_handler(ws, None, "user", None)
+    dropped = []
+
+    async def on_drop(_sender, reason):
+        dropped.append(reason)
+
+    sender = client_sender.ClientSender(handler, namespace="live_events", failure_reason="cb_failed", on_drop=on_drop)
+    with patch.object(ws_api, "_event_is_for_user", AsyncMock(return_value=True)):
+        sender.enqueue({"type": "e"})
+        await _until(lambda: bool(dropped))
+
+    assert dropped == ["cb_failed"]
+    await sender.aclose()
+
+
+@pytest.mark.asyncio
+async def test_closing_the_fan_out_finishes_each_model_stream_before_it_returns():
+    from api import chat_compare
+
+    finished = []
+
+    async def endless(_spec, _messages, _user_id=None):
+        try:
+            while True:
+                yield "x"
+        finally:
+            finished.append(True)  # stands in for the spend record in recorded_stream's finally
+
+    with (
+        patch.object(chat_compare, "COMPARE_QUEUE_MAX", 1),
+        patch.object(chat_compare, "_stream_single_model", endless),
+    ):
+        fan_out = chat_compare._fan_out_stream(["a"], [])
+        await fan_out.__anext__()
+        await asyncio.sleep(0.05)  # the drain is parked in queue.put
+        await fan_out.aclose()
+
+    assert finished == [True]  # not deferred to the event loop's generator finaliser
