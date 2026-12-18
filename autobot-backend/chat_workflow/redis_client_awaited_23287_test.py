@@ -124,3 +124,66 @@ async def test_a_get_failure_during_cache_comparison_is_logged_with_its_error(ca
         and "AttributeError" in r.getMessage()
         for r in caplog.records
     )
+
+
+# --- the cache is published only after chat_sessions committed the turn (#23287) ---------------------------------
+
+
+def _turn_handler(redis, durable):
+    """A handler whose durable write is *durable* and whose cache write is the real Redis refill."""
+    handler = ConversationHandlerMixin.__new__(ConversationHandlerMixin)
+    handler.redis_client = redis
+    handler.conversation_history_ttl = 60
+    handler._persist_workflow_messages = durable
+
+    async def cache_write(session_id, _session, message, llm_response, model=None):
+        await handler._save_conversation_history(session_id, [{"user": message, "assistant": llm_response}])
+
+    handler._persist_conversation = AsyncMock(side_effect=cache_write)
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_turn_failed_durable_write_publishes_no_cache_entry():
+    redis = _fake_redis()
+    durable = AsyncMock(side_effect=OSError("chat_sessions unwritable"))
+    handler = _turn_handler(redis, durable)
+    assert await handler._persist_turn("s1", object(), "q", "uncommitted reply", "m", [], []) is None
+    assert await redis.get(handler._get_conversation_key("s1")) is None
+    handler._persist_conversation.assert_not_awaited()
+    assert durable.await_args.kwargs["raise_on_failure"] is True
+
+
+@pytest.mark.asyncio
+async def test_turn_committed_durable_write_publishes_the_cache_entry():
+    redis = _fake_redis()
+    handler = _turn_handler(redis, AsyncMock(return_value="proof"))
+    assert await handler._persist_turn("s1", object(), "q", "committed reply", "m", [], []) == "proof"
+    cached = json.loads(await redis.get(handler._get_conversation_key("s1")))
+    assert cached == [{"user": "q", "assistant": "committed reply"}]
+
+
+@pytest.mark.asyncio
+async def test_writer_raises_only_when_asked_and_logs_either_way(caplog):
+    manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
+    with patch("chat_history.ChatHistoryManager", side_effect=OSError("down")), caplog.at_level(logging.ERROR):
+        assert await manager._persist_workflow_messages("s1", [], []) is None
+        with pytest.raises(OSError):
+            await manager._persist_workflow_messages("s1", [], [], raise_on_failure=True)
+    assert sum("Failed to persist WorkflowMessages" in r.getMessage() for r in caplog.records) == 2
+
+
+@pytest.mark.asyncio
+async def test_interpretation_caches_only_after_the_chat_session_save():
+    from chat_workflow.llm_handler import LLMHandlerMixin
+
+    results = {}
+    for saved in (False, True):
+        handler = LLMHandlerMixin.__new__(LLMHandlerMixin)
+        handler._get_interpretation_from_llm = AsyncMock(return_value="kernel 6.1")
+        handler._save_to_chat_history = AsyncMock(return_value=saved)
+        handler._persist_to_conversation_history = AsyncMock()
+        with patch("chat_workflow.llm_handler.provide_config_manager"):
+            await handler.interpret_terminal_command("uname", "", "", 0, "s1")
+        results[saved] = handler._persist_to_conversation_history.await_count
+    assert results == {False: 0, True: 1}

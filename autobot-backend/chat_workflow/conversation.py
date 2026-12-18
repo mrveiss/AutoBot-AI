@@ -243,6 +243,32 @@ class ConversationHandlerMixin:
 
         await self._save_conversation_history(session_id, session.conversation_history)
 
+    async def _persist_turn(
+        self,
+        session_id: str,
+        session: WorkflowSession,
+        message: str,
+        llm_response: str,
+        model: Optional[str],
+        workflow_messages: list,
+        all_llm_responses: List[str],
+        **persist_kwargs,
+    ):
+        """Commit the turn to chat_sessions, then publish the Redis context cache -- in that order (#23287).
+
+        The cache is a projection of chat_sessions, so it may only ever hold a reply chat_sessions accepted.
+        When the durable write fails nothing is cached (and the in-process history is not extended), so a later
+        fallback read cannot serve a reply the system of record never saw. Returns the proof message or None.
+        """
+        try:
+            proof = await self._persist_workflow_messages(
+                session_id, workflow_messages, all_llm_responses, raise_on_failure=True, **persist_kwargs
+            )
+        except Exception:  # noqa: BLE001 - already logged with traceback by the writer
+            return None
+        await self._persist_conversation(session_id, session, message, llm_response, model=model)
+        return proof
+
     def _register_user_message_in_history(self, session: WorkflowSession, message: str) -> None:
         """
         Register user message in session history immediately (before LLM call).
