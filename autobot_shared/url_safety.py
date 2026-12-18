@@ -149,6 +149,20 @@ def _ip_is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_pr
     return True
 
 
+def _literal_verdict(host: str, *, allow_private: bool = False) -> bool | None:
+    """The verdict on *host* when it is an IP literal, else ``None`` (it needs resolving) (#23332).
+
+    The one classification of a literal, shared by the sync and the async guard, so neither depends on what a
+    resolver answers for a numeric host. inet_aton forms (``127.1``, ``2130706433``, ``0x7f.1``) do not parse
+    here and stay with the resolver and the post-resolution check.
+    """
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return None
+    return _ip_is_public(ip, allow_private=allow_private)
+
+
 def is_public_url(url: str, *, allow_private: bool = False) -> bool:
     """Return True only for public HTTP/HTTPS URLs.
 
@@ -175,10 +189,9 @@ def is_public_url(url: str, *, allow_private: bool = False) -> bool:
         if any(host.endswith(tld) for tld in _PRIVATE_TLDS) and not allow_private:
             return False
         # If host is a literal IP, check directly without DNS.
-        try:
-            return _ip_is_public(ipaddress.ip_address(host), allow_private=allow_private)
-        except ValueError:
-            pass
+        literal = _literal_verdict(host, allow_private=allow_private)
+        if literal is not None:
+            return literal
         # Resolve hostname and reject if *any* A/AAAA record is non-public.
         prev_timeout = socket.getdefaulttimeout()
         socket.setdefaulttimeout(_DNS_TIMEOUT_SECONDS)
@@ -289,6 +302,16 @@ async def _resolve_addresses(host: str, timeout: float) -> list[ipaddress.IPv4Ad
     return found
 
 
+def _safe_literal_ip(host: str, allow_private: bool) -> str | None:
+    """*host* as an IP literal when it is an acceptable target, ``None`` for a name, ``ValueError`` if refused."""
+    verdict = _literal_verdict(host, allow_private=allow_private)
+    if verdict is None:
+        return None
+    if not verdict:
+        raise ValueError(f"Host '{host}' resolves to a non-public address: {host}")
+    return host.strip("[]").split("%", 1)[0]
+
+
 async def resolve_safe_ip_async(
     host: str, *, timeout: float = _DNS_TIMEOUT_SECONDS, allow_private: bool = False
 ) -> str:
@@ -307,6 +330,9 @@ async def resolve_safe_ip_async(
     timeout:
         DNS resolution timeout in seconds (default 2.0); past it, ``ValueError``.
     """
+    literal_ip = _safe_literal_ip(host, allow_private)
+    if literal_ip is not None:  # #23332: an IP literal is classified here, never left to the resolver's answer
+        return literal_ip
     loop = asyncio.get_running_loop()
     try:
         infos = await asyncio.wait_for(loop.getaddrinfo(host, None, type=socket.SOCK_STREAM), timeout=timeout)
