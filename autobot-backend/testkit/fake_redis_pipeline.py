@@ -45,40 +45,37 @@ from typing import Any, Iterable, Mapping, Optional
 
 from redis.exceptions import WatchError
 
-from testkit.fake_redis_pipeline_trim import TRIM_COMMANDS
-
 __all__ = ["COMMANDS", "DualReply", "FakeAsyncPipeline", "FakePipeline", "WatchError"]
 
 #: Every command the tests and their fake clients queue through a pipeline (#18991); each exists on redis-py's pipeline.
-COMMANDS = (
-    frozenset(
-        {
-            "delete",
-            "eval",
-            "exists",
-            "expire",
-            "get",
-            "hget",
-            "hgetall",
-            "hincrby",
-            "hincrbyfloat",
-            "hset",
-            "hstrlen",
-            "incrby",
-            "lpush",
-            "lrange",
-            "ltrim",
-            "rpush",
-            "sadd",
-            "set",
-            "setex",
-            "srem",
-            "zadd",
-            "zcard",
-            "zrem",
-        }
-    )
-    | TRIM_COMMANDS
+COMMANDS = frozenset(
+    {
+        "delete",
+        "eval",
+        "exists",
+        "expire",
+        "get",
+        "hget",
+        "hgetall",
+        "hincrby",
+        "hincrbyfloat",
+        "hset",
+        "hstrlen",
+        "incrby",
+        "lpush",
+        "lrange",
+        "ltrim",
+        "rpush",
+        "sadd",
+        "set",
+        "setex",
+        "srem",
+        "zadd",
+        "zcard",
+        "zrem",
+        "zremrangebyrank",
+        "zremrangebyscore",
+    }
 )
 
 

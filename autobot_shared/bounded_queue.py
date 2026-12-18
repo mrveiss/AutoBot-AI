@@ -28,6 +28,7 @@ bound simply has no room until it drains below it.
 """
 
 import asyncio
+import itertools
 import logging
 from collections import deque
 from typing import Any
@@ -37,6 +38,9 @@ from autobot_shared.logging_once import log_once, rearm_once
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL, record_message_dropped
 
 logger = get_logger(__name__)
+
+#: Unique per queue instance for the life of the process (``id()`` is reused after GC).
+_QUEUE_SEQ = itertools.count()
 
 
 class BoundedEventQueue:
@@ -57,7 +61,8 @@ class BoundedEventQueue:
         self._items: deque[tuple[bool, Any]] = deque()  # (droppable, value), oldest first
         self._getters: deque[asyncio.Future] = deque()
         self._putters: deque[asyncio.Future] = deque()
-        self._overbound_key = f"overbound:{self._name}:{id(self)}"
+        self._overbound_key = f"overbound:{self._name}:{next(_QUEUE_SEQ)}"
+        self._overbound_active = False
 
     @property
     def maxsize(self) -> int:
@@ -144,12 +149,14 @@ class BoundedEventQueue:
 
     def _rearm_overbound_warning(self) -> None:
         """Once the queue is back below its bound, the next over-bound episode warns again."""
-        if not self.full():
+        if self._overbound_active and not self.full():
+            self._overbound_active = False
             rearm_once(logger.name, self._overbound_key)
 
     def put_overbound(self, item: Any) -> None:
         """Queue *item* even when full (synchronous content producer, or a terminal sentinel)."""
         if self.full():
+            self._overbound_active = True
             # One line per episode (log_once, re-armed above); flood_exempt because the episode gate
             # IS the rate limit and the flood filter would otherwise swallow the next episode's line.
             log_once(
