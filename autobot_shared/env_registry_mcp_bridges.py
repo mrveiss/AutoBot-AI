@@ -1,5 +1,7 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
 """MCP bridge AUTOBOT_* environment variable registrations: isolated bridge workers (#20924) and the HTTP client
 bridge (#18087, #17827).
 
