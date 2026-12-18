@@ -161,6 +161,20 @@ def import_modules_with_real_orm(import_names: tuple, path_loaded: dict | None =
 
 _FIRST_PARTY_ROOTS = ("api", "models", "services")
 
+# The shared user-service base layer, in dependency order, for a caller that rebuilds ``user_service`` (#23310).
+# These modules bind sqlalchemy names (``func``, ``select``...) that their methods read at CALL time, so one first
+# imported while sqlalchemy was the conftest stub keeps mocks for good: name them in ``import_names`` ahead of
+# ``autobot_shared.user_management.user_service`` so they are rebuilt once, at import. ``user_service_errors``,
+# ``base_service`` and ``last_platform_admin`` are deliberately left cached: callers hold classes from them
+# (``DuplicateUserError``, ``TenantContext``, ``LastPlatformAdminError``); a rebuilt copy splits identity (#21018).
+USER_SERVICE_BASE_LAYER = (
+    "autobot_shared.user_management.email_normalization",
+    "autobot_shared.user_management.user_service_base",
+    "autobot_shared.user_management.user_service_access",
+    "autobot_shared.user_management.user_service_lifecycle",
+    "autobot_shared.user_management.user_service_conflict",
+)
+
 
 def _mock_root(value):
     """The top of a mock's parent chain: ``stub.select().where`` -> ``stub``."""

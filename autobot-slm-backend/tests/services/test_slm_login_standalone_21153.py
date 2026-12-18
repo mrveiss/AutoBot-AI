@@ -16,13 +16,19 @@ import secrets
 import sys
 import uuid
 from pathlib import Path
+from unittest.mock import NonCallableMock
 
 import pytest
 
 from autobot_shared.user_management.base_service import TenantContext
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
-from _real_orm_import import REAL_MODULES, import_modules_with_real_orm, real_modules_swapped  # noqa: E402
+from _real_orm_import import (  # noqa: E402
+    REAL_MODULES,
+    USER_SERVICE_BASE_LAYER,
+    import_modules_with_real_orm,
+    real_modules_swapped,
+)
 
 _SLM = Path(__file__).resolve().parents[2]
 
@@ -31,20 +37,13 @@ _SLM = Path(__file__).resolve().parents[2]
 # (SQLAlchemy's class registry is weak, so a dropped ``Organization`` would stop ``Role`` resolving it).
 # The base layer is named here, not left to chance: a cached ``user_service_base`` / ``email_normalization`` first
 # imported while sqlalchemy was the stub binds ``func`` to a mock, and ``authenticate`` reads it at call time
-# (#23310). Rebuilding them per test is the honest fix -- a helper-wide rebuild would split class identities (#21018).
-_BASE_LAYER = (
-    "autobot_shared.user_management.email_normalization",
-    "autobot_shared.user_management.user_service_base",
-    "autobot_shared.user_management.user_service_access",
-    "autobot_shared.user_management.user_service_lifecycle",
-    "autobot_shared.user_management.user_service_conflict",
-)
+# (#23310). Rebuilt once, at import -- a helper-wide rebuild would split class identities (#21018).
 _IMPORT_NAMES = (
     "user_management",
     "user_management.models",
     "user_management.models.api_key",
     "user_management.models.user",
-    *_BASE_LAYER,
+    *USER_SERVICE_BASE_LAYER,
     "autobot_shared.user_management.user_service",
     "services.main_backend_client",
 )
@@ -124,15 +123,29 @@ async def test_login_works_from_the_local_copy_with_the_main_app_unreachable(ses
     assert main_app_down == []
 
 
-@pytest.mark.parametrize("name", _BASE_LAYER)
-def test_rebuilt_base_layer_reads_the_real_sqlalchemy_at_call_time(name):
-    """The globals ``authenticate`` reads at call time hold real sqlalchemy names, not stub mocks (#23310)."""
+_B = "autobot_shared.user_management."
+_SQLALCHEMY_NAMES_READ_AT_CALL_TIME = [
+    (_B + "user_service_base", ("func", "or_", "select")),
+    (_B + "user_service_access", ("select",)),
+    (_B + "user_service_lifecycle", ("select",)),
+    (_B + "email_normalization", ()),  # no sqlalchemy names on main; add "func" once #23062 lands
+    (_B + "user_service_conflict", ()),  # none either: only pinned as rebuilt
+]
+
+
+@pytest.mark.parametrize(("name", "required_attrs"), _SQLALCHEMY_NAMES_READ_AT_CALL_TIME)
+def test_rebuilt_base_layer_reads_the_real_sqlalchemy_at_call_time(name, required_attrs):
+    """The globals ``authenticate`` reads at call time are real sqlalchemy objects, not stub mocks (#23310)."""
     rebuilt, real = _BY_NAME[name], REAL_MODULES["sqlalchemy"]
-    for attr in ("func", "or_", "select"):
-        if hasattr(rebuilt, attr):
-            assert getattr(rebuilt, attr) is getattr(real, attr)
-    cached = sys.modules.get(name)  # contrast: a cached, non-rebuilt copy is not the rebuilt one
-    assert cached is None or cached is not rebuilt
+    cached = sys.modules.get(name)
+    assert cached is not rebuilt  # rebuilt for this module, the cached copy was put back
+    for attr in required_attrs:
+        assert getattr(rebuilt, attr) is getattr(real, attr)
+        stale = getattr(cached, attr, None)
+        if isinstance(stale, NonCallableMock):  # contrast: the stub-built cached copy still holds the mock
+            assert getattr(rebuilt, attr) is not stale
+        else:
+            pytest.skip(f"{name} is not cached stub-built here; nothing to contrast")
 
 
 @pytest.mark.asyncio
