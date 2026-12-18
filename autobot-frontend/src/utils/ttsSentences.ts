@@ -11,6 +11,8 @@
  * replies (#12502).
  */
 
+import { findSentenceBoundaries } from './ttsSentenceBoundaries'
+
 export interface ExtractedSentences {
   /** Complete sentences (>= minChars) ready to dispatch to TTS. */
   sentences: string[]
@@ -33,9 +35,10 @@ export interface ExtractedSentences {
 }
 
 /**
- * Extract sentences terminated by ". ", "! ", or "? " from `text`. A trailing
- * fragment with no terminator (and any sub-`minChars` candidate) stays buffered
- * for the next call. Returns the accepted sentences plus the exact consumed span.
+ * Extract complete sentences from `text`, ending where the rule table in
+ * ttsSentenceBoundaries.ts says a sentence ends (#23313). A trailing fragment
+ * with no boundary (and any sub-`minChars` candidate) stays buffered for the
+ * next call. Returns the accepted sentences plus the exact consumed span.
  */
 export function extractCompleteSentences(
   text: string,
@@ -43,15 +46,13 @@ export function extractCompleteSentences(
 ): ExtractedSentences {
   const sentences: string[] = []
   const spans: string[] = []
-  const terminators = /(?<=[.!?])\s+/g
   let lastEnd = 0
-  let match: RegExpExecArray | null
-  while ((match = terminators.exec(text)) !== null) {
-    const candidate = text.slice(lastEnd, match.index + 1)
+  for (const { end, next } of findSentenceBoundaries(text)) {
+    const candidate = text.slice(lastEnd, end)
     if (candidate.length >= minChars) {
       sentences.push(candidate)
-      spans.push(text.slice(lastEnd, match.index + match[0].length))
-      lastEnd = match.index + match[0].length
+      spans.push(text.slice(lastEnd, next))
+      lastEnd = next
     }
   }
   return { sentences, spans, consumed: lastEnd }
@@ -280,7 +281,7 @@ export function extractOpeningChunk(
   text: string,
   min: OpeningThresholds = DEFAULT_OPENING,
 ): SpeechChunk | null {
-  if (/[.!?]\s/.test(text)) return null
+  if (findSentenceBoundaries(text).length > 0) return null
   const clause = /[,;:—–]\s+/g
   let m: RegExpExecArray | null
   while ((m = clause.exec(text)) !== null) {
