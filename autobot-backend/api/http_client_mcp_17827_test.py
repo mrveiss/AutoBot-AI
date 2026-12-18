@@ -10,7 +10,6 @@ IP-pinning connector) is faked, so the allowlist ``hop_check`` and the hop cap a
 
 from __future__ import annotations
 
-import ipaddress
 from contextlib import ExitStack
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlparse
@@ -20,6 +19,7 @@ from fastapi import HTTPException
 
 from api import http_client_mcp
 from autobot_shared.security.ssrf_guard import CREDENTIAL_HEADERS
+from testkit.fake_resolver import fake_getaddrinfo
 
 ALLOWED = "https://api.github.com/start"
 ALLOWED_2 = "https://api.github.com/next"
@@ -63,14 +63,7 @@ def _fake_session_class(responses: list, calls: list):
     return _Session
 
 
-def _getaddrinfo(host, port, *args, **kwargs):
-    """A resolver faithful to the real one: an IP literal answers as itself, a known name as its fixture."""
-    try:
-        ipaddress.ip_address(host)
-        answer = host
-    except ValueError:
-        answer = _DNS.get(host, _PUBLIC_IP)
-    return [(2, 1, 6, "", (answer, 0))]
+_getaddrinfo = fake_getaddrinfo(_DNS, _PUBLIC_IP)
 
 
 async def _run(
@@ -89,6 +82,8 @@ async def _run(
         stack.enter_context(patch("autobot_shared.egress_allowlist.is_internal_origin", _is_internal))
         stack.enter_context(patch("api.http_client_mcp_fetch.get_http_client", return_value=manager))
         if real_pin:
+            # The privacy switch refuses EVERY pin, so the refusal reason asserted below would be the wrong one.
+            stack.enter_context(patch("autobot_shared.security.ssrf_guard.external_apis_disabled", lambda: False))
             stack.enter_context(patch("autobot_shared.url_safety.socket.getaddrinfo", _getaddrinfo))
         else:
             stack.enter_context(
@@ -150,22 +145,35 @@ def test_ordinary_headers_still_pass() -> None:
     assert http_client_mcp.validate_headers({"Accept": "application/json", "Idempotency-Key": "1"}) is True
 
 
+_NON_PUBLIC = "resolves to a non-public address"  # url_safety.resolve_safe_ip_async's refusal reason
+
+
+def _assert_refused_as_non_public(logged: MagicMock, address: str) -> None:
+    """The 403 detail is deliberately generic; the SSRFError cause is logged, so assert the reason there."""
+    reasons = [str(c.args[1]) for c in logged.call_args_list if c.args and "SSRF guard" in str(c.args[0])]
+    assert any(_NON_PUBLIC in r and address in r for r in reasons), reasons
+
+
 # ---- #17827 AC2: the REAL pin refuses an allowlisted name that resolves to cloud metadata -----------------
 
 
 @pytest.mark.asyncio
 async def test_allowlisted_host_redirecting_to_metadata_address_is_refused_by_the_real_pin() -> None:
     hop2 = "https://raw.githubusercontent.com/x"  # on the allowlist, but DNS answers 169.254.169.254
-    result, calls, _ = await _run([_response(302, hop2), _response(200, url=hop2)], real_pin=True)
+    with patch.object(http_client_mcp.logger, "warning") as logged:
+        result, calls, _ = await _run([_response(302, hop2), _response(200, url=hop2)], real_pin=True)
     assert isinstance(result, HTTPException) and result.status_code == 403
     assert [c["url"] for c in calls] == [ALLOWED]  # hop 2 never connected
+    _assert_refused_as_non_public(logged, "169.254.169.254")
 
 
 @pytest.mark.asyncio
 async def test_redirect_to_a_loopback_literal_is_refused_by_the_real_pin() -> None:
-    result, calls, _ = await _run([_response(302, "http://127.0.0.1/x"), _response(200)], real_pin=True)
+    with patch.object(http_client_mcp.logger, "warning") as logged:
+        result, calls, _ = await _run([_response(302, "http://127.0.0.1/x"), _response(200)], real_pin=True)
     assert isinstance(result, HTTPException) and result.status_code == 403
     assert len(calls) == 1
+    _assert_refused_as_non_public(logged, "127.0.0.1")
 
 
 # ---- trust_internal: only a chain that STARTS internal may stay unpinned ---------------------------------
@@ -186,19 +194,25 @@ async def test_an_internal_start_may_reach_an_internal_hop_unpinned() -> None:
 async def test_trust_ends_at_the_first_public_hop_so_internal_public_internal_is_refused() -> None:
     internal = ("http://127.0.0.1:8001", "http://localhost:8002")
     hops = [_response(302, ALLOWED_2), _response(302, "http://localhost:8002/back"), _response(200)]
-    result, calls, _ = await _run(hops, url=INTERNAL, real_pin=True, internal=internal)
+    with patch.object(http_client_mcp.logger, "warning") as logged:
+        result, calls, _ = await _run(hops, url=INTERNAL, real_pin=True, internal=internal)
     assert isinstance(result, HTTPException) and result.status_code == 403
     assert [c["url"] for c in calls] == [INTERNAL, ALLOWED_2]  # the return to an internal origin never connected
     assert calls[0]["connector"] is None and calls[1]["connector"] is not None
+    _assert_refused_as_non_public(logged, "127.0.0.1")
 
 
 @pytest.mark.asyncio
 async def test_a_public_start_redirecting_to_an_internal_origin_is_pinned_and_refused() -> None:
     internal = ("http://127.0.0.1:8001",)
     hop2 = "http://127.0.0.1:8001/start"  # on the tool allowlist AND internal, but the chain started public
-    result, calls, _ = await _run([_response(302, hop2), _response(200, url=hop2)], real_pin=True, internal=internal)
+    with patch.object(http_client_mcp.logger, "warning") as logged:
+        result, calls, _ = await _run(
+            [_response(302, hop2), _response(200, url=hop2)], real_pin=True, internal=internal
+        )
     assert isinstance(result, HTTPException) and result.status_code == 403
     assert len(calls) == 1
+    _assert_refused_as_non_public(logged, "127.0.0.1")
 
 
 # ---- the body rides only hops that keep the method ---------------------------------------------------------

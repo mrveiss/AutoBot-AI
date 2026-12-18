@@ -11,7 +11,6 @@ before it connects.
 
 from __future__ import annotations
 
-import ipaddress
 from contextlib import ExitStack
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -19,6 +18,7 @@ import httpx
 import pytest
 
 from services.autoresearch import osint_engine
+from testkit.fake_resolver import fake_getaddrinfo
 from web_fetch import robots, site_mapper
 
 _PRIVATE = "http://169.254.169.254/latest/meta-data"
@@ -52,20 +52,13 @@ def _fake_session(calls: list):
     return _Session
 
 
-def _getaddrinfo(host, port, *args, **kwargs):
-    """Faithful to the real resolver: an IP literal answers as itself, any name as a public address."""
-    try:
-        ipaddress.ip_address(host)
-        answer = host
-    except ValueError:
-        answer = "93.184.216.34"
-    return [(2, 1, 6, "", (answer, 0))]
-
-
 def _guarded(calls: list) -> ExitStack:
     stack = ExitStack()
     stack.enter_context(patch("aiohttp.ClientSession", _fake_session(calls)))
-    stack.enter_context(patch("autobot_shared.url_safety.socket.getaddrinfo", _getaddrinfo))
+    # The privacy switch refuses every pin whatever the address, which would pass these tests for the wrong
+    # reason: pin it off so CI environment drift cannot flip them.
+    stack.enter_context(patch("autobot_shared.security.ssrf_guard.external_apis_disabled", lambda: False))
+    stack.enter_context(patch("autobot_shared.url_safety.socket.getaddrinfo", fake_getaddrinfo()))
     return stack
 
 
