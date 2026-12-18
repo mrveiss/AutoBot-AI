@@ -31,10 +31,12 @@ from api.chat_sessions import list_user_sessions, log_request_context, resolve_c
 from api.chat_sessions import router as sessions_router
 from api.chat_sessions_thinking import effective_thinking
 from api.chat_streaming import (
+    SSE_HEADERS,
     _stream_chat_workflow_messages,
     _stream_direct_response,
     _stream_graph_resume,
     attach_scope,
+    parse_stream_format,
     principal_scope,
     resume_attachment_verdict,
     resume_decision,
@@ -923,8 +925,7 @@ async def stream_chat_response(
         _generate_llm_stream(message, chat_history_manager, llm_service, request_id),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
+            **SSE_HEADERS,  # #23259: the one set, X-Accel-Buffering included
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Headers": "Cache-Control",
         },
@@ -1449,11 +1450,7 @@ def _create_streaming_response(generator):
     return StreamingResponse(
         generator,
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+        headers=dict(SSE_HEADERS),
     )
 
 
@@ -1539,6 +1536,7 @@ async def send_chat_message_by_id(
             # explicitly not trusted for this.
             auth_role=(current_user or {}).get("role"),
             auth_scope=await attach_scope(current_user, chat_id, request, context),  # #18430/#20195: verified
+            stream_format=parse_stream_format(request_data),  # #23257: "delta" opts in; default is cumulative
         )
     )
 
@@ -2366,8 +2364,7 @@ async def stream_ai_stack_chat(
         _generate_ai_stack_stream(message, request, request_id, preferences),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
+            **SSE_HEADERS,  # #23259: the one set, X-Accel-Buffering included
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Headers": "Cache-Control",
         },

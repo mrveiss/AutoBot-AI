@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Unit tests for StepExecutorAgent (#690)."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -24,7 +25,7 @@ from agents.overseer.types import (
     StepChunk,
     StepRunResult,
 )
-from tests.helpers._fake_pty_shell import FakeManager, FakeShell
+from tests.helpers._fake_pty_shell import WORKSPACE, FakeManager, FakeShell
 
 
 @pytest.fixture()
@@ -39,6 +40,12 @@ def mock_explanation_service():
     )
     svc.explain_output = AsyncMock(return_value=OutputExplanation(summary="Test output", key_findings=["finding 1"]))
     return svc
+
+
+@pytest.fixture(autouse=True)
+def _chat_workspace(monkeypatch):
+    """The chat's workspace resolves (ownership, company and lease are covered by session_workspace_23105_test)."""
+    monkeypatch.setattr(step_executor_module, "conversation_workspace", AsyncMock(return_value=WORKSPACE))
 
 
 @pytest.fixture()
@@ -346,15 +353,30 @@ class TestPtyExecution:
         assert step_executor_module.simple_pty_manager.created == []
 
     @pytest.mark.asyncio
+    async def test_a_cancelled_step_wait_sends_ctrl_c_and_reraises(self, executor, shell):
+        stream = executor._execute_command_streaming("sleep 999")
+        task = asyncio.ensure_future(self._drain(stream))
+        await asyncio.sleep(0.1)
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert shell.writes[-1] == "\x03", "the command is stopped, not left running after the cancel"
+
+    @staticmethod
+    async def _drain(stream):
+        return [chunk async for chunk in stream]
+
+    @pytest.mark.asyncio
     async def test_without_a_pty_the_subprocess_fallback_runs(self, executor, monkeypatch):
         monkeypatch.setattr(step_executor_module, "PTY_AVAILABLE", False)
         fallback = MagicMock()
 
-        async def _subprocess(command, task_id):
-            fallback(command)
+        async def _subprocess(command, task_id, cwd):
+            fallback(command, cwd)
             yield StepChunk(task_id, 0, "return_code", "0", True)
 
         monkeypatch.setattr(executor, "_execute_subprocess_streaming", _subprocess)
 
         assert (await self._run(executor, "ls"))[1] == "0"
-        fallback.assert_called_once_with("ls")
+        fallback.assert_called_once_with("ls", WORKSPACE)

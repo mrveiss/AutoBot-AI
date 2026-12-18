@@ -45,17 +45,31 @@ waiting.
 Until #16962 authenticates the envelope, anything with write access to Redis can push
 to any inbox. The caps above bound what such a writer can cost a recipient; they do
 not authenticate it.
+
+**Priority (#23261).** ``MessageHeader.priority`` is honoured wherever this process
+holds a message that is waiting to be taken: the direct inbox, the Redis channel's
+local delivery queue, and the protocol's handler backlog are all
+:class:`PriorityInbox` / :class:`PriorityBacklog`, ordered by ``(-priority, arrival)``
+so a higher priority is taken first and equal priorities stay FIFO. What a Redis
+*list* cannot do is reorder what has not been popped: the inbox list is ``RPUSH`` /
+``BLPOP`` FIFO, so priority orders only the messages this process has already read
+from it, not those still waiting in Redis.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
+import heapq
+import itertools
+import logging
 import uuid
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Dict, Set
+from typing import TYPE_CHECKING, Any, Dict, Set
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.redis_client import get_redis_client
 from constants.threshold_constants import TimingConstants
 
@@ -106,6 +120,106 @@ def inbox_key(agent_id: str) -> str:
     return f"{INBOX_KEY_PREFIX}{agent_id}"
 
 
+@functools.cache
+def _priority_types() -> tuple[type, Any]:
+    """``(MessagePriority, _parse_priority)``, resolved once.
+
+    They live in ``agent_communication``, which imports this module, so they cannot be
+    imported at the top; the first push resolves them and every later one reuses them.
+    """
+    from protocols.agent_communication import MessagePriority, _parse_priority
+
+    return MessagePriority, _parse_priority
+
+
+def _priority_rank(message: StandardMessage) -> int:
+    """Sort key of *message*: smaller is taken first, so a higher priority is more negative.
+
+    A priority that is not a ``MessagePriority`` (None, a raw int or str off the wire) goes
+    through the protocol's ``_parse_priority``; None or a value it cannot read is NORMAL.
+    """
+    priority_type, parse = _priority_types()
+    priority = message.header.priority
+    if not isinstance(priority, priority_type):
+        try:
+            priority = parse(priority)
+        except (ValueError, KeyError):
+            log_once(
+                logger,
+                logging.WARNING,
+                f"unknown-priority:{priority!r:.40}",
+                "Unknown priority %r (first seen on %s); treating it as NORMAL",
+                priority,
+                message.header.message_id,
+            )
+            priority = priority_type.NORMAL
+    return -priority.value
+
+
+class _PriorityHeap:
+    """A heap of items taken by ``(-priority, arrival)``: highest priority first, FIFO within one."""
+
+    def __init__(self) -> None:
+        self._heap: list[tuple[int, int, Any]] = []
+        self._arrivals = itertools.count()
+
+    def push(self, message: StandardMessage, item: Any) -> None:
+        heapq.heappush(self._heap, (_priority_rank(message), next(self._arrivals), item))
+
+    def pop(self) -> Any:
+        return heapq.heappop(self._heap)[2]
+
+    def clear(self) -> None:
+        self._heap.clear()
+
+    def __len__(self) -> int:
+        return len(self._heap)
+
+
+class PriorityInbox(asyncio.Queue):
+    """An ``asyncio.Queue`` of messages that yields the highest ``header.priority`` first (#23261)."""
+
+    def _init(self, maxsize: int) -> None:
+        self._queue = _PriorityHeap()
+
+    def _put(self, message: StandardMessage) -> None:
+        self._queue.push(message, message)
+
+    def _get(self) -> StandardMessage:
+        return self._queue.pop()
+
+
+class PriorityBacklog(_PriorityHeap):
+    """Handler backlog of ``(message, channel_id)`` pairs, with the deque calls the protocol makes."""
+
+    def append(self, entry: tuple[StandardMessage, str]) -> None:
+        self.push(entry[0], entry)
+
+    def popleft(self) -> tuple[StandardMessage, str]:
+        return self.pop()
+
+    def displace(self, entry: tuple[StandardMessage, str]) -> tuple[StandardMessage, str]:
+        """Admit *entry* into a full backlog and return the entry dropped for it.
+
+        An arrival that outranks the lowest-ranked queued entry evicts it (the newest among
+        equals) and is queued; otherwise the arrival itself is the one dropped.
+
+        The scan and re-heapify are O(n), at most once per arrival and only while the backlog
+        is at its cap, so the cost is bounded by ``INBOX_MAX_LENGTH`` (the protocol's cap).
+        """
+        if not self._heap:  # a zero-length cap: nothing to evict, the arrival is the one dropped
+            return entry
+        worst = max(range(len(self._heap)), key=lambda i: self._heap[i][:2])
+        if _priority_rank(entry[0]) >= self._heap[worst][0]:
+            return entry
+        victim = self._heap[worst][2]
+        self._heap[worst] = self._heap[-1]
+        self._heap.pop()
+        heapq.heapify(self._heap)
+        self.append(entry)
+        return victim
+
+
 def _text(value) -> str | None:
     return value.decode() if isinstance(value, bytes) else value
 
@@ -150,7 +264,7 @@ class RedisCommunicationChannel(CommunicationChannel):
         """Initialize Redis channel with client connection and message queue."""
         super().__init__(channel_id)
         self.redis_client = get_redis_client()
-        self.message_queue = asyncio.Queue()
+        self.message_queue = PriorityInbox()
         self.listener_task = None
         self.instance = uuid.uuid4().hex
 
@@ -294,7 +408,7 @@ class RedisCommunicationChannel(CommunicationChannel):
 
 
 #: In-process inbound queues of every open direct channel, by owner agent id.
-_DIRECT_INBOXES: Dict[str, asyncio.Queue] = {}
+_DIRECT_INBOXES: Dict[str, PriorityInbox] = {}
 
 
 class DirectCommunicationChannel(CommunicationChannel):
@@ -303,7 +417,7 @@ class DirectCommunicationChannel(CommunicationChannel):
     def __init__(self, channel_id: str):
         """Initialize direct in-memory channel with message queue."""
         super().__init__(channel_id)
-        self.message_queue = asyncio.Queue()
+        self.message_queue = PriorityInbox()
         self.is_active = True
 
     def bind(self, owner: str) -> None:

@@ -26,9 +26,6 @@ CROSS_SOURCE_PATHS: frozenset[str] = frozenset(
         "/embedding-stats",
         "/env-analysis/default-model",
         "/patterns/tasks",
-        # The code-graph collection is not tagged with a code source (#20513); the
-        # route states that in every response (`source_scope`).
-        "/impact",
     }
 )
 

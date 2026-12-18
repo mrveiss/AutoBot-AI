@@ -9,8 +9,8 @@ Two halves, one mechanism (the reach registry's own ``staleness`` rule, never a 
 * B -- the landing stack enforces it. ``ci.yml`` enables the audit (``pipeline-scripts/reach_audit_scope.py``, shared with
   #22147) on a stack tip and on a merge group (a push to main starts no CI), so the merge that
   crossed the line is the one whose stack goes red.
-* A -- ``repin-reach-floors.yml`` runs ``scripts/repin_reach_floors.py`` on main and opens, or
-  updates, ONE pull request.
+* A -- ``repin-reach-floors.yml`` runs ``scripts/repin_reach_floors.py`` on main and opens ONE pull
+  request; with one already open it only comments (#22203, ``reach_floor_bot_workflow_test.py``).
 
 The detector is proved by contrast: a floor in the band is refused, one just above it is not.
 """
@@ -140,8 +140,11 @@ def _evaluate(expr: str, **context: str) -> bool:
     for name in ("head_ref", "event_name", "ref"):
         expr = expr.replace(f"github.{name}", name)
     expr = re.sub(r"steps\.repin\.outputs\.(\w+)", r"out_\1", expr)
+    # Main is still the measured commit here; reach_floor_bot_workflow_test holds the moved case (#23280).
+    expr = expr.replace("steps.tip.outputs.current", "tip_current")
     expr = expr.replace("&&", " and ").replace("||", " or ")
     values = {"head_ref": "", "event_name": "", "ref": "", "out_changed": "", "out_stale_left": ""}
+    values["tip_current"] = "true"
     functions = {"startsWith": lambda text, prefix: text.startswith(prefix), "always": lambda: True}
     return bool(
         eval(expr, {"__builtins__": {}}, {**values, **functions, **context})
@@ -175,14 +178,14 @@ def test_the_repin_workflow_pushes_only_the_bot_branch_and_looks_up_open_prs() -
     for step in _repin()["jobs"]["repin"]["steps"]:
         assert "BRANCH" not in step.get("env", {}), "BRANCH is declared once, at the workflow level"
     assert 'gh pr list --head "$BRANCH" --state open' in text, "gh pr view matches closed PRs too (#20057)"
-    assert "gh pr view" not in _step("Open or update")["run"]
+    assert "gh pr view" not in _step("Open the re-pin PR")["run"]
     assert "gh pr close" not in text, "no PR is closed without a merge"
     assert "gh pr comment" in _step("no longer needed")["run"], "an obsolete re-pin PR gets a comment, never a close"
     assert "secrets.GITHUB_TOKEN" not in text
 
 
 def test_the_bot_pr_carries_the_milestone_label_and_a_proof_table() -> None:
-    run = _step("Open or update")["run"]
+    run = _step("Open the re-pin PR")["run"]
     assert '--milestone "$PR_MILESTONE" --label "$PR_PHASE_LABEL"' in run
     env = _repin()["env"]
     assert env["PR_MILESTONE"].startswith("M5") and env["PR_PHASE_LABEL"] == "phase:M5.7"

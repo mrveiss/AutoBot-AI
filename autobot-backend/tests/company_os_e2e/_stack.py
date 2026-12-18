@@ -35,6 +35,7 @@ import httpx
 import redis
 from sqlalchemy.engine import URL
 
+from autobot_shared.paths import project_root
 from testkit.isolated_child import isolated_child_env, scratch_data_dir
 from testkit.root_key import fresh_root_key
 
@@ -47,8 +48,8 @@ SCHEDULER_TIMEOUT_SECONDS = float(os.environ.get(ENV_PREFIX + "SCHEDULER_TIMEOUT
 HTTP_TIMEOUT_SECONDS = float(os.environ.get(ENV_PREFIX + "HTTP_TIMEOUT", "60"))
 STOP_TIMEOUT_SECONDS = float(os.environ.get(ENV_PREFIX + "STOP_TIMEOUT", "60"))
 
-BACKEND_ROOT = Path(__file__).resolve().parents[2]
-REPO_ROOT = BACKEND_ROOT.parent
+BACKEND_ROOT = project_root() / "autobot-backend"
+REPO_ROOT = project_root()
 LOGIN_USERNAME = "e2e-owner"
 LOGIN_PASSWORD = secrets.token_urlsafe(24)
 

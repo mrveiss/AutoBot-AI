@@ -197,12 +197,14 @@ class TestConfigServiceFileLocking:
 
 @pytest.fixture
 def file_backed_config(monkeypatch, tmp_path):
-    """ConfigService pointed at a temp config.yaml (patched on the consumer, see #13083/#13084)."""
+    """ConfigService and the merge reader on one temp config.yaml (patched on the consumers, #13083/#13084)."""
+    import services.config_merge as config_merge_module
     import services.config_service as config_service_module
     from services.config_service import ConfigService
 
     manager = FileBackedConfigManager(tmp_path / "config.yaml")
     monkeypatch.setattr(config_service_module, "config_manager", manager)
+    monkeypatch.setattr(config_merge_module, "config_manager", manager)  # the merge reads the same temp file (#19802)
     ConfigService.clear_cache()
     yield ConfigService, manager
     ConfigService.clear_cache()
@@ -292,9 +294,10 @@ class TestStaleSettingsWriteChangesNothing18493:
 
     def test_a_write_without_a_version_stays_unconditional(self, file_backed_config):
         config_service, manager = file_backed_config
+        manager.base_config_file.write_text("keep: 1\n", encoding="utf-8")
         config_service.save_full_config({"a": 1})
-        config_service.save_full_config({"a": 2})
-        assert manager.to_dict() == {"a": 2}
+        config_service.save_full_config({"a": 2})  # no expected_version: never version-checked, never refused
+        assert manager.to_dict() == {"keep": 1, "a": 2}  # merged over the file, not replacing it (#19802)
 
 
 class TestExistingLockVerification:

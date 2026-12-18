@@ -67,8 +67,7 @@ from dataclasses import dataclass
 # imported as a module. A `tools.lint.` path works only in the second
 # case and fails the first with ModuleNotFoundError.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-# The repo root too, so the shared docstring helper resolves when run as a script (#22586).
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent.parent))
+# The repo root, for the shared docstring helper (#22586), is put on the path by `_scan_helpers` (#18101).
 
 from _scan_helpers import configure_logging  # noqa: E402
 from _scan_helpers import project_root as repo_root  # noqa: E402

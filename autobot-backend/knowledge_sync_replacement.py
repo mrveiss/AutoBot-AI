@@ -17,6 +17,7 @@ import asyncio
 from typing import Any, Dict, Iterable, List, Set
 
 from autobot_shared.logging_manager import get_llm_logger
+from knowledge.serving import SUPERSEDED_FIELD
 
 logger = get_llm_logger("knowledge_sync_replacement")
 
@@ -52,6 +53,7 @@ _SYNC_FACT_KEYS = frozenset(
         "content_fingerprint",
         "access_count",  # usage counters, surfaced on read
         "last_accessed",
+        SUPERSEDED_FIELD,  # withheld while its removal awaits approval (#22384); written by the sync itself
     }
 )
 

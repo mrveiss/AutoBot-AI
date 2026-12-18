@@ -147,7 +147,7 @@ with no trigger, called by workflows as one step). `OrgChart`, `ProcessCanvas`,
 decisions are made.
 
 **Three lines for AI (owner, 2026-10-12 — #18430).** Every tool action, process and meta skill is
-*Autonomous*, *AI drafts, a person sends* (waits in Approvals) or *AI never touches*. Unset = the
+*Autonomous*, *AI drafts, a person sends* (held in the surface's own prompt) or *AI never touches*. Unset = the
 middle line; agents never change a line; changing one is an approval. A process shows its effective
 line (strictest of its own and its tool actions'). Setting up an automation is **four moves** —
 connect, set the line, give the job, wire the trigger — `AutomationSetup`.

@@ -263,11 +263,13 @@ jobs:
           set -euo pipefail
           # Scan the BUILT user frontend (as served by nginx) against the CSP
           # actually deployed on co-located installs (strict headers template).
+          # #23274: a fresh per-job directory; `cp` into a leftover one nests html/ and the scan reads stale files.
+          dist="$(mktemp -d "${RUNNER_TEMP}/colocated.XXXXXX")"
           docker compose --env-file docker/.env.docker cp \
-            autobot-frontend:/usr/share/nginx/html /tmp/colocated-html
+            autobot-frontend:/usr/share/nginx/html "${dist}/html"
           python3 scripts/check_colocated_csp.py \
             --csp-template autobot-slm-backend/ansible/roles/slm_manager/templates/autobot-security-headers-strict.conf.j2 \
-            --dist /tmp/colocated-html
+            --dist "${dist}/html"
 
       # #22910: after the smoke passed (success() of every step above), from a trusted ref only.
       - name: Save Docker layers

@@ -65,7 +65,7 @@ class TestSaveVersion:
     async def test_returns_version_1_for_new_workflow(self) -> None:
         store = WorkflowVersionStore()
         mock_redis = make_async_redis()
-        mock_redis.zrevrange.return_value = []
+        mock_redis.eval.return_value = 1  # the atomic reservation (#23222)
 
         with patch_async_redis("services.workflow_versioning.get_async_redis_client", redis=mock_redis):
             version = await store.save_version("wf-1", _make_data())
@@ -76,7 +76,7 @@ class TestSaveVersion:
     async def test_auto_increments_existing_versions(self) -> None:
         store = WorkflowVersionStore()
         mock_redis = make_async_redis()
-        mock_redis.zrevrange.return_value = ["3"]  # highest existing version
+        mock_redis.eval.return_value = 4  # the atomic reservation (#23222)
 
         with patch_async_redis("services.workflow_versioning.get_async_redis_client", redis=mock_redis):
             version = await store.save_version("wf-1", _make_data())
@@ -87,7 +87,7 @@ class TestSaveVersion:
     async def test_stores_record_and_updates_sorted_set(self) -> None:
         store = WorkflowVersionStore()
         mock_redis = make_async_redis()
-        mock_redis.zrevrange.return_value = []
+        mock_redis.eval.return_value = 1  # the atomic reservation (#23222)
 
         with patch_async_redis("services.workflow_versioning.get_async_redis_client", redis=mock_redis):
             await store.save_version("wf-2", _make_data(), notes="initial save")
@@ -130,7 +130,7 @@ class TestSaveVersion:
         mock_redis = make_async_redis()
         mock_redis.set.side_effect = fake_set
         mock_redis.get.side_effect = fake_get
-        mock_redis.zrevrange.return_value = []
+        mock_redis.eval.return_value = 1  # the atomic reservation (#23222)
 
         with patch_async_redis("services.workflow_versioning.get_async_redis_client", redis=mock_redis):
             version = await store.save_version("wf-rt", data, notes="rt")
@@ -441,7 +441,7 @@ class TestDiffVersions:
         with patch_async_redis("services.workflow_versioning.get_async_redis_client", redis=mock_redis):
             diff = await store.diff_versions("wf-same", v1=1, v2=2)
 
-        assert diff == {"added": [], "removed": [], "modified": []}
+        assert diff == {"added": [], "removed": [], "modified": [], "changed_fields": {}}
 
 
 # ---------------------------------------------------------------------------

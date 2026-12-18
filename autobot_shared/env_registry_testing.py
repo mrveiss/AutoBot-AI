@@ -464,3 +464,18 @@ register_env_var(
         range=(0, 50),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PROJECT_ROOT_FIXTURE",
+        type=bool,
+        default=False,
+        description=(
+            "Set to 1 by a test fixture whose AUTOBOT_PROJECT_ROOT names a checkout-shaped throwaway "
+            "tree on purpose (#18101). Without it, an override naming a different checkout than the "
+            "one running raises ProjectRootOverrideMismatch (autobot_shared/paths.py), because every "
+            "guard would otherwise sweep that other checkout and pass without reading this one."
+        ),
+        component="testing",
+    )
+)

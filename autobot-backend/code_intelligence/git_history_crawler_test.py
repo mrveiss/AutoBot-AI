@@ -300,7 +300,9 @@ def test_a_construction_time_subprocess_failure_propagates(repo, monkeypatch):
     def _timeout(*_args, **_kwargs):
         raise subprocess.TimeoutExpired(cmd="git", timeout=1)
 
-    monkeypatch.setattr(miner_module.subprocess, "run", _timeout)
+    # ``Popen`` is the one seam every spawn path passes through: ``subprocess.run`` constructs one, and so does
+    # ``run_git``'s own session spawn (#23263), so this holds whichever of the two the miner's ``_run_git`` uses.
+    monkeypatch.setattr(miner_module.subprocess, "Popen", _timeout)
 
     with pytest.raises(GitCommandError):
         GitHistoryCrawler(str(repo))

@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Literal
 
 from autobot_shared.audit_actions import canonical_action
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import MatchPolicy, is_credential_entry
 from autobot_shared.ssot_config import config
 from constants.network_constants import NetworkConstants
 from services.audit import audit as canonical
@@ -52,9 +53,6 @@ SYSTEM_ACTOR = "system"
 #: Default query window when the caller gives no start time.
 _DEFAULT_QUERY_WINDOW = timedelta(days=1)
 
-_SENSITIVE_KEYS = frozenset(
-    {"password", "token", "secret", "api_key", "private_key", "session_token", "jwt", "authorization", "cookie"}
-)
 _ENTRY_META_KEYS = ("user_role", "vm_name", "vm_source", "performance_ms")
 
 # Audit operation categories (the dashboard's filter vocabulary). Dotted canonical
@@ -123,7 +121,9 @@ class AuditEntry:
     def sanitize(self) -> "AuditEntry":
         """Drop sensitive keys from ``details`` (OWASP: never log secrets)."""
         if self.details:
-            self.details = {k: v for k, v in self.details.items() if k.lower() not in _SENSITIVE_KEYS}
+            self.details = {
+                k: v for k, v in self.details.items() if not is_credential_entry(k, v, MatchPolicy.AUDIT_DETAIL)
+            }
         return self
 
     def to_event(self) -> AuditEvent:
