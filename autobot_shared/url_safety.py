@@ -105,6 +105,28 @@ _PRIVATE_EXTRA = (
 )
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")  # RFC 6052 well-known prefix: the low 32 bits ARE the IPv4 address
+
+
+def embedded_ipv4(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 address carries, for the one encoding each of these uses (#18261), else ``None``.
+
+    IPv4-mapped (``::ffff:a.b.c.d``), NAT64 (``64:ff9b::/96``), IPv4-compatible (``::a.b.c.d``, deprecated;
+    ``::`` and ``::1`` keep their own classification) and Teredo (the client address). 6to4 is NOT unwrapped:
+    ``2002::/16`` is refused whole by ``_NEVER_ROUTABLE``. An IPv4 cannot embed further, so one level is all.
+    """
+    if not isinstance(ip, ipaddress.IPv6Address):
+        return None
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    if int(ip) >> 32 == 0 and int(ip) > 1:
+        return ipaddress.IPv4Address(int(ip))
+    teredo = ip.teredo
+    return teredo[1] if teredo is not None else None
+
+
 def _ip_is_hard_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Return True for addresses that are never a legitimate egress target (#13625).
 
@@ -114,11 +136,14 @@ def _ip_is_hard_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
     on an RFC-1918 address is a real deployment, whereas an operator hosting it
     on the metadata endpoint is not.
     """
-    # Unwrap ::ffff:a.b.c.d explicitly so v4 policy applies to it by intent
-    # rather than incidentally via is_reserved.
-    mapped = getattr(ip, "ipv4_mapped", None)
-    if mapped is not None:
-        return _ip_is_hard_blocked(mapped)
+    # Unwrap the embedded IPv4 explicitly so v4 policy applies to it by intent rather than incidentally via
+    # is_reserved: a mapped address is judged by it alone; the other encodings by it AND their own address.
+    embedded = embedded_ipv4(ip)
+    if embedded is not None:
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            return _ip_is_hard_blocked(embedded)
+        if _ip_is_hard_blocked(embedded):
+            return True
     if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
         return True
     return any(ip in net for net in _NEVER_ROUTABLE if ip.version == net.version)
@@ -142,6 +167,9 @@ def _ip_is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_pr
     Confluence/GitLab/Nextcloud instances legitimately live there — while the
     hard blocks above still apply. Default is unchanged: public only.
     """
+    embedded = embedded_ipv4(ip)
+    if embedded is not None and not _ip_is_public(embedded, allow_private=allow_private):
+        return False  # NAT64 / compat / Teredo around a private or hard-blocked IPv4 (#18261)
     if _ip_is_hard_blocked(ip):
         return False
     if _ip_is_private(ip):
@@ -240,9 +268,9 @@ def ip_locality(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str:
     Private is RFC 1918, ULA, CGNAT and link-local (``fe80::/10`` included). Multicast, reserved and unspecified
     addresses are never a place a prompt is kept on the operator's network, so they classify as ``public``.
     """
-    mapped = getattr(ip, "ipv4_mapped", None)
-    if mapped is not None:
-        ip = mapped
+    embedded = embedded_ipv4(ip)
+    if embedded is not None:
+        ip = embedded
     if ip.is_loopback:
         return LOOPBACK
     if ip.is_link_local or _ip_is_private(ip):
@@ -446,6 +474,7 @@ def host_matches(host: str, domain: str) -> bool:
 
 
 __all__ = [
+    "embedded_ipv4",
     "is_public_url",
     "is_public_url_async",
     "resolve_safe_ip_async",
