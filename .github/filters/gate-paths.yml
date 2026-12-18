@@ -94,6 +94,8 @@ migrations:
   - 'autobot-backend/services/*secret*.py'
   - 'autobot-backend/services/credential_*.py'
   - 'autobot-backend/services/orphan_repair*.py'
+  - 'autobot-backend/services/provider_key_vault.py'
+  # #23255: the vault's split-out provider_key_*.py modules, which its migration tests import
   - 'autobot-backend/services/provider_key_*.py'
   - 'autobot-backend/api/**'
   - 'autobot_shared/secrets_envelope.py'

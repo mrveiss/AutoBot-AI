@@ -44,7 +44,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_EVENT_SUBSCRIBER_DROPPED
 from autobot_shared.redis_client import get_async_redis_client
 from events.stream_config import CONTROL_EVENT_TYPES, MEMORY_MAX_EVENTS, SUBSCRIBER_QUEUE_MAX, EventStreamConfig
-from events.stream_writes import delete_task_data, write_event
+from events.stream_writes import delete_task_data, write_stream_event
 from events.task_index import evict_overflow, indexed_task_event_ids
 from events.types import AgentEvent, EventType, ObservationContent, TaskArtifact
 
@@ -138,7 +138,7 @@ class RedisEventStreamManager(EventStreamManager):
         event_json = json.dumps(event_data, ensure_ascii=False, default=str)
 
         try:
-            await write_event(redis_client, self.config, event, event_json)
+            await write_stream_event(redis_client, self.config, event, event_json)
 
             logger.debug(
                 "Published event: %s (type=%s, task=%s)",

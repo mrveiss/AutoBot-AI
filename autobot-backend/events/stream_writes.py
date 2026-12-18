@@ -11,7 +11,7 @@ from events.task_index import drop_task_index, index_task_event
 from events.types import AgentEvent
 
 
-async def write_event(redis_client: Any, config: EventStreamConfig, event: AgentEvent, event_json: str) -> None:
+async def write_stream_event(redis_client: Any, config: EventStreamConfig, event: AgentEvent, event_json: str) -> None:
     """Store *event* in its hash, the main stream, its task stream and index, then publish it for subscribers."""
     event_key = f"{config.event_hash_prefix}{event.event_id}"
     await redis_client.hset(event_key, mapping={"data": event_json})
