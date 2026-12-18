@@ -1,0 +1,91 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A Redis outage warns once per task, not on every progress update (#18764)."""
+
+import logging
+
+import pytest
+
+from api.codebase_analytics import progress_tracker as pt
+from autobot_shared.logging_once import reset_log_once
+
+TASK = "task-18764"
+
+
+class _Redis:
+    def __init__(self) -> None:
+        self.saved = 0
+
+    async def set(self, key, value, ex=None) -> None:
+        self.saved += 1
+
+
+@pytest.fixture
+def outage(monkeypatch):
+    """A switchable Redis: ``outage.up`` selects a working client or a connection error."""
+    log = logging.getLogger("test.progress_tracker.18764")
+    monkeypatch.setattr(pt, "logger", log)
+    reset_log_once()
+    pt._failing_saves.clear()
+
+    class _Switch:
+        up = False
+        client = _Redis()
+
+    async def _client(**_kwargs):
+        if not _Switch.up:
+            raise ConnectionError("redis down")
+        return _Switch.client
+
+    monkeypatch.setattr(pt, "get_async_redis_client", _client)
+    yield _Switch
+    reset_log_once()
+    pt._failing_saves.clear()
+
+
+def _messages(caplog, level):
+    return [r.getMessage() for r in caplog.records if r.name == "test.progress_tracker.18764" and r.levelno == level]
+
+
+async def _save(times: int) -> None:
+    tasks = {TASK: {"status": "running"}}
+    for _ in range(times):
+        await pt._save_task_to_redis(TASK, tasks)
+
+
+@pytest.mark.asyncio
+async def test_repeated_failures_in_one_outage_warn_once_with_the_error_text(outage, caplog) -> None:
+    with caplog.at_level(logging.DEBUG, logger="test.progress_tracker.18764"):
+        await _save(5)
+
+    warnings = _messages(caplog, logging.WARNING)
+    assert len(warnings) == 1
+    assert TASK in warnings[0] and "redis down" in warnings[0]
+
+
+@pytest.mark.asyncio
+async def test_recovery_is_logged_once_and_a_later_outage_warns_again(outage, caplog) -> None:
+    with caplog.at_level(logging.DEBUG, logger="test.progress_tracker.18764"):
+        await _save(2)
+        outage.up = True
+        await _save(3)
+        outage.up = False
+        await _save(2)
+
+    assert len(_messages(caplog, logging.WARNING)) == 2
+    assert [m for m in _messages(caplog, logging.INFO) if "recovered" in m] == [
+        f"[Task {TASK}] Redis task state save recovered"
+    ]
+    assert outage.client.saved == 3
+
+
+@pytest.mark.asyncio
+async def test_a_finished_task_leaves_nothing_behind(outage) -> None:
+    await _save(2)
+    assert pt._failing_saves == {TASK}
+
+    pt._forget_save_failure(TASK)
+
+    assert pt._failing_saves == set()

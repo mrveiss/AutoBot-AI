@@ -11,6 +11,7 @@ Issue #2013: Decomposed from scanner.py god module.
 import asyncio
 import hashlib
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -30,6 +31,7 @@ from api.codebase_analytics.index_queue_reservation import (
 from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, RunKilled
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once, reset_log_once
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from constants.path_constants import PATH
@@ -132,6 +134,26 @@ async def _file_needs_reindex(
     return stored_hash != current_hash, current_hash
 
 
+_SAVE_FAILED_KEY = "task-state-save-failed:"
+_failing_saves: set[str] = (
+    set()
+)  # task ids whose latest save failed (#18764); dropped on recovery or when the task ends
+
+
+def _forget_save_failure(task_id: str) -> bool:
+    """Forget a task's save outage so the next one warns again. True when it had one."""
+    reset_log_once(logger, _SAVE_FAILED_KEY + task_id)
+    had_failed = task_id in _failing_saves
+    _failing_saves.discard(task_id)
+    return had_failed
+
+
+def _note_save_recovered(task_id: str) -> None:
+    """A save succeeded: say so once if the task's saves had been failing (#18764)."""
+    if _failing_saves and _forget_save_failure(task_id):
+        logger.info("[Task %s] Redis task state save recovered", task_id)
+
+
 async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
     """Persist task state to Redis so all uvicorn workers can read it (#1179)."""
     try:
@@ -141,14 +163,20 @@ async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
             if state:
                 # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
                 stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
-                await redis.set(
-                    f"{_TASK_REDIS_PREFIX}{task_id}",
-                    json.dumps(stamped, default=str),
-                    ex=_TASK_REDIS_TTL,
-                )
+                await redis.set(f"{_TASK_REDIS_PREFIX}{task_id}", json.dumps(stamped, default=str), ex=_TASK_REDIS_TTL)
+                _note_save_recovered(task_id)
     except Exception as e:
-        # #18764: a lost write leaves /index/status at 0/0 while the run proceeds; that must show at the default level
-        logger.warning("[Task %s] Redis task state save failed (non-fatal): %s", task_id, e)
+        # #18764: a lost write leaves /index/status at 0/0 while the run proceeds, so it shows at the default
+        # level, once per task per outage (every progress update would otherwise repeat it).
+        _failing_saves.add(task_id)
+        log_once(
+            logger,
+            logging.WARNING,
+            _SAVE_FAILED_KEY + task_id,
+            "[Task %s] Redis task state save failed: %s",
+            task_id,
+            e,
+        )
 
 
 async def load_task_from_redis(task_id: str) -> Dict | None:
@@ -446,6 +474,7 @@ def _mark_task_completed(
     task_id: str, analysis_results: Dict, hardcodes_stored: int, storage_type: str, indexing_tasks: Dict
 ) -> None:
     """Mark the task completed with results (#398); #6669: drop the Code Quality Dashboard's cached scan output."""
+    _forget_save_failure(task_id)
     task = indexing_tasks[task_id]
     task["status"] = "completed"
     total_files = analysis_results["stats"]["total_files"]
@@ -475,6 +504,7 @@ def _mark_task_failed(task_id: str, error: Exception, indexing_tasks: Dict) -> N
     """
     # #21003: a killed worker is "killed", not a generic failure.
     killed = isinstance(error, RunKilled)
+    _forget_save_failure(task_id)
     indexing_tasks[task_id]["status"] = STATUS_KILLED if killed else STATUS_FAILED
     # #21416 (CWE-209): the record is served to clients by /index/status and /index/current,
     # so it carries the failure class only; the full text goes to the log.

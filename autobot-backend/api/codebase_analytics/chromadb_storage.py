@@ -305,10 +305,9 @@ async def _recreate_chromadb_collection(task_id: str, source_id: str | None = No
     require_source_id(source_id, "collection recreate")
     from knowledge.backends import get_async_default_client
 
+    db_path = str(chromadb_data_dir())
     try:
-        client = await get_async_default_client(
-            db_path=str(chromadb_data_dir()), allow_reset=False, anonymized_telemetry=False
-        )
+        client = await get_async_default_client(db_path=db_path, allow_reset=False, anonymized_telemetry=False)
         description = "Codebase analytics: functions, classes, problems, duplicates"
         collection = await client.get_or_create_collection(name="autobot_code", metadata={"description": description})
         await _delete_source_documents(collection, task_id, source_id)
