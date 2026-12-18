@@ -18,6 +18,9 @@ from typing import Dict, List, Tuple
 from api.codebase_analytics.index_dedup import entry_key, running_task_for, unique_entries
 from api.codebase_analytics.index_fence import ensure_lease
 from api.codebase_analytics.index_queue_reservation import QUEUE_REDIS_KEY as _QUEUE_REDIS_KEY
+from api.codebase_analytics.index_queue_reservation import (
+    outstanding_reservations,
+)
 from api.codebase_analytics.index_queue_reservation import (  # noqa: F401 (scanner re-exports it)
     pop_queue_entry_redis as _pop_queue_entry_redis,
 )
@@ -314,6 +317,10 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
     Returns the number of recovered entries.
     """
     await requeue_lapsed()
+    if await outstanding_reservations():  # a worker may have died holding the last one: nothing else would look
+        from .endpoints.indexing import arm_drain_retry  # noqa: PLC0415 (indexing imports this module)
+
+        arm_drain_retry()
     raw = await _load_queue_from_redis()
     if not raw:
         return 0

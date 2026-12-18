@@ -18,7 +18,7 @@ clocks agree on when a reservation lapsed.
 import json
 from typing import Dict
 
-from api.codebase_analytics.index_dedup import LOCAL_ONLY, claim_redis, entry_key, running_task_for
+from api.codebase_analytics.index_dedup import LOCAL_ONLY, entry_key, run_claim_readable, running_task_for
 from autobot_shared.env_registry_analytics import INDEX_RESERVATION_TTL_DEFAULT_S
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
@@ -48,18 +48,28 @@ redis.call('ZADD', KEYS[2], now + ARGV[2], ARGV[1])
 return ARGV[1]
 """
 
-# KEYS[1] = reserved set. The reservations whose expiry the Redis clock has passed.
+# KEYS[1] = reserved set. The reservations whose expiry the Redis clock has passed, as member, score, member, ...
 _LAPSED_LUA = _NOW_MS_LUA + """
-return redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now)
+return redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now, 'WITHSCORES')
 """
 
-# KEYS[1] = reserved set, KEYS[2] = queue list; ARGV[1] = raw entry. 1 = this call moved it back, 0 = it was not
-# reserved any more (acknowledged, or re-queued by another worker), so it is never queued twice.
-_REQUEUE_LUA = """
-if redis.call('ZREM', KEYS[1], ARGV[1]) == 0 then return 0 end
+# The guard of a settle: KEYS[1] = reserved set; ARGV[1] = raw entry, ARGV[2] = the expiry score read with the
+# snapshot. A newer reservation of the same raw entry carries another score, so a stale snapshot cannot touch it.
+_SAME_RESERVATION_LUA = """
+local score = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if not score or tonumber(score) ~= tonumber(ARGV[2]) then return 0 end
+redis.call('ZREM', KEYS[1], ARGV[1])
+"""
+
+# KEYS[2] = queue list. 1 = this call moved it back, 0 = that reservation is gone (acknowledged, re-queued by
+# another worker, or reserved anew), so it is never queued twice.
+_REQUEUE_LUA = _SAME_RESERVATION_LUA + """
 redis.call('RPUSH', KEYS[2], ARGV[1])
 return 1
 """
+
+# 1 = that reservation was dropped, 0 = it is gone or newer.
+_DROP_LUA = _SAME_RESERVATION_LUA + "return 1"
 
 
 def entry_raw(entry: dict) -> str:
@@ -86,37 +96,50 @@ async def ack_entry(redis, entry: dict) -> bool:
 async def _source_is_live(entry: dict) -> bool | None:
     """Whether a live run claim names the entry's source; None = the claim cannot be read (fail closed)."""
     key = entry_key(entry)
-    if await claim_redis(key) is None:
-        return None
-    return await running_task_for(key) is not None
+    if await running_task_for(key) is not None:
+        return True
+    return False if await run_claim_readable(key) else None  # a failed read looks like "no holder": ask again
 
 
-async def _settle_expired(redis, raw: str) -> int:
-    """One lapsed reservation: dropped (acknowledged) when its source runs, else back on the queue. 1 = re-queued."""
+async def _settle_expired(redis, raw: str, score: str) -> int:
+    """One lapsed reservation: dropped when its source runs, else back on the queue. 1 = re-queued.
+
+    Both moves hold only while the reservation still has the expiry read with the snapshot (``score``).
+    """
     try:
         entry = json.loads(raw)
     except ValueError:
         logger.warning("Reserved index entry is not readable and is dropped: %.80s", raw)
-        await redis.zrem(RESERVED_REDIS_KEY, raw)  # logged once: acknowledged, so no later pass meets it again
+        await redis.eval(_DROP_LUA, 1, RESERVED_REDIS_KEY, raw, score)  # logged once: no later pass meets it again
         return 0
     live = await _source_is_live(entry)
     if live is None:
         return 0  # a claim that cannot be read is not proof that none exists: keep the reservation
     if live:
         logger.info("Reserved index entry for %s dropped: its source already runs", entry_key(entry))
-        await redis.zrem(RESERVED_REDIS_KEY, raw)
+        await redis.eval(_DROP_LUA, 1, RESERVED_REDIS_KEY, raw, score)
         return 0
-    return int(await redis.eval(_REQUEUE_LUA, 2, RESERVED_REDIS_KEY, QUEUE_REDIS_KEY, raw))
+    return int(await redis.eval(_REQUEUE_LUA, 2, RESERVED_REDIS_KEY, QUEUE_REDIS_KEY, raw, score))
 
 
 async def requeue_expired(redis) -> int:
     """Put the lapsed reservations of sources that do not run back on the queue; returns how many."""
+    flat = await redis.eval(_LAPSED_LUA, 1, RESERVED_REDIS_KEY)
     requeued = 0
-    for raw in await redis.eval(_LAPSED_LUA, 1, RESERVED_REDIS_KEY):
-        requeued += await _settle_expired(redis, _text(raw))
+    for raw, score in zip(flat[::2], flat[1::2]):
+        requeued += await _settle_expired(redis, _text(raw), _text(score))
     if requeued:
         logger.warning("Re-queued %d index entries whose reservation lapsed (#23264)", requeued)
     return requeued
+
+
+async def _reserved_count(redis) -> int:
+    return await redis.zcard(RESERVED_REDIS_KEY)
+
+
+async def outstanding_reservations() -> int:
+    """How many reservations are held, lapsed or not: each is work a drain has not settled yet (#23264)."""
+    return await _on_queue_redis(_reserved_count) or 0
 
 
 async def _on_queue_redis(operation, *args):

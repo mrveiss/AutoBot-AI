@@ -6,16 +6,18 @@
 
 import asyncio
 from collections import deque
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
 import pytest
 import pytest_asyncio
 
+from api.codebase_analytics import index_dedup
 from api.codebase_analytics import index_queue_reservation as res
 from api.codebase_analytics import progress_tracker
 from api.codebase_analytics.endpoints import indexing
 from api.codebase_analytics.index_dedup import CONTENDED
+from autobot_shared.eventually import eventually
 
 ATLAS = {"source_id": "atlas", "root_path": "/clone/atlas"}
 TTL_MS = res.INDEX_RESERVATION_TTL_S * res.MS_PER_S
@@ -28,7 +30,7 @@ async def env(monkeypatch):
     live = {}
     monkeypatch.setattr(progress_tracker, "get_async_redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(res, "get_async_redis_client", AsyncMock(return_value=redis))
-    monkeypatch.setattr(res, "claim_redis", AsyncMock(return_value=redis))
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=redis))  # the run-claim read
     monkeypatch.setattr(res, "running_task_for", AsyncMock(side_effect=live.get))
     monkeypatch.setattr(progress_tracker, "running_task_for", AsyncMock(side_effect=live.get))
     monkeypatch.setattr(indexing, "_index_queue", deque())
@@ -156,9 +158,22 @@ async def test_an_expired_reservation_with_a_live_claim_is_never_requeued_or_lau
 async def test_a_claim_that_cannot_be_read_keeps_the_reservation(env, monkeypatch):
     await progress_tracker._pop_queue_entry_redis(ATLAS)
     await _lapse(env)
-    monkeypatch.setattr(res, "claim_redis", AsyncMock(return_value=None))
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
     assert await res.requeue_expired(env.redis) == 0
     assert list(await _reserved(env)) == [env.raw] and (await _queue(env)) == []
+
+
+@pytest.mark.asyncio
+async def test_a_holder_read_that_fails_keeps_the_reservation(env, monkeypatch):
+    await progress_tracker._pop_queue_entry_redis(ATLAS)
+    await _lapse(env)
+    broken = MagicMock(get=AsyncMock(side_effect=ConnectionError("read failed")))  # a client, but the GET fails
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=broken))
+    assert await res.requeue_expired(env.redis) == 0  # "no holder" would requeue it: a failed read is not that
+    assert list(await _reserved(env)) == [env.raw] and (await _queue(env)) == []
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=env.redis))
+    assert await res.requeue_expired(env.redis) == 1  # contrast: once the read works, it is re-queued
+    assert (await _reserved(env)) == {} and (await _queue(env)) == [env.raw]
 
 
 @pytest.mark.asyncio
@@ -171,3 +186,76 @@ async def test_an_unreadable_reservation_is_logged_once_and_acknowledged(env, ca
     assert [r.getMessage() for r in caplog.records].count(
         "Reserved index entry is not readable and is dropped: not json"
     ) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["contended", "launch_raises"])
+async def test_a_local_only_requeue_does_not_acknowledge_the_reservation(env, monkeypatch, failure):
+    monkeypatch.setattr(indexing, "_persist_queue_entry", AsyncMock(return_value=False))  # Redis refuses the re-queue
+    if failure == "contended":
+        indexing.claim_run.return_value = CONTENDED
+    else:
+        indexing._launch_job.side_effect = RuntimeError("cannot launch")
+    assert await _dequeue_and_start() is False
+    assert list(await _reserved(env)) == [env.raw]  # the only Redis copy stays, so recovery can re-queue it
+    assert [e.get("local_only") for e in indexing._index_queue] == [True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source_runs", [False, True])
+async def test_a_stale_snapshot_does_not_settle_a_newer_reservation(env, source_runs):
+    await progress_tracker._pop_queue_entry_redis(ATLAS)
+    await _lapse(env)
+    flat = await env.redis.eval(res._LAPSED_LUA, 1, res.RESERVED_REDIS_KEY)
+    raw, stale_score = flat[0], flat[1]
+    await progress_tracker._persist_queue_entry(ATLAS)  # the entry was queued again ...
+    await progress_tracker._pop_queue_entry_redis(ATLAS)  # ... and reserved anew: same raw member, a fresh expiry
+    fresh = await _reserved(env)
+    env.live["source:atlas"] = "task" if source_runs else None
+    assert await res._settle_expired(env.redis, raw, stale_score) == 0
+    assert await _reserved(env) == fresh and (await _queue(env)) == []  # not re-queued, not dropped
+
+
+@pytest.mark.asyncio
+async def test_an_outstanding_reservation_is_pending_work_for_the_drain(env):
+    await progress_tracker._pop_queue_entry_redis(ATLAS)
+    assert (await _queue(env)) == [] and await res.outstanding_reservations() == 1
+    assert await indexing._drain_pass() is True  # nothing queued, nothing running, one reservation not yet lapsed
+    await res.ack_queue_entry_redis(ATLAS)
+    assert await indexing._drain_pass() is False
+
+
+@pytest.mark.asyncio
+async def test_the_drain_chain_keeps_rescheduling_until_the_reservation_is_settled(env, monkeypatch):
+    monkeypatch.setattr(indexing, "KEEPALIVE_INTERVAL_S", 0.01)
+    monkeypatch.setattr(indexing, "INDEX_CLAIM_TTL_S", 0.01)  # the backoff stays env-backed; the test shortens it
+    passes, real_pass = [], indexing._drain_pass
+
+    async def counted():
+        passes.append(await real_pass())
+        return passes[-1]
+
+    monkeypatch.setattr(indexing, "_drain_pass", counted)
+    await progress_tracker._pop_queue_entry_redis(ATLAS)  # reserved by a worker that then died: not lapsed yet
+    indexing.arm_drain_retry()
+    try:
+        await eventually(lambda: len(passes) >= 3, deadline=5)
+        assert all(passes) and indexing._drain_chain.pending() and not indexing._launch_job.await_count
+        await _lapse(env)
+        await eventually(lambda: indexing._launch_job.await_count == 1, deadline=5)  # recovered by the chain itself
+        await eventually(lambda: not indexing._drain_chain.pending(), deadline=5)  # settled: the chain ends
+    finally:
+        indexing._drain_chain._task.cancel()
+    assert (await _reserved(env)) == {} and (await _queue(env)) == []
+
+
+@pytest.mark.asyncio
+async def test_startup_recovery_schedules_a_pass_only_when_a_reservation_is_outstanding(env, monkeypatch):
+    chain = MagicMock()
+    monkeypatch.setattr(indexing, "_drain_chain", chain)
+    await progress_tracker.recover_index_queue_into(asyncio.Lock(), deque())  # control: the queue holds ATLAS only
+    chain.start.assert_not_called()
+    await progress_tracker._persist_queue_entry(ATLAS)
+    await progress_tracker._pop_queue_entry_redis(ATLAS)  # a worker died holding it, not lapsed at startup
+    assert await progress_tracker.recover_index_queue_into(asyncio.Lock(), deque()) == 0
+    chain.start.assert_called_once_with(indexing._drain_pass, indexing.KEEPALIVE_INTERVAL_S, indexing.INDEX_CLAIM_TTL_S)

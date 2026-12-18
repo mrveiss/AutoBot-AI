@@ -156,6 +156,19 @@ async def claim_redis(key: str):
     return await _redis(key)
 
 
+async def run_claim_readable(key: str) -> bool:
+    """Whether the run claim on ``key`` can be read from Redis now (False: no Redis, or the read fails)."""
+    redis = await _redis(key)
+    if redis is None:
+        return False
+    try:
+        await redis.get(f"{_RUN_PREFIX}{key}")
+    except Exception as exc:
+        _warn_per_process(key, exc)
+        return False
+    return True
+
+
 def holds_local_claim(key: str, task_id: str) -> bool:
     """Whether ``task_id`` holds ``key`` by a claim taken without Redis (process-local, nothing shared to mark)."""
     return _local_only.get(key) == task_id

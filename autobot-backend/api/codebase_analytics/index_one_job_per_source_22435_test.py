@@ -5,6 +5,7 @@
 """One index job per source: no duplicate run, no duplicate queue entry (#22435)."""
 
 import asyncio
+import inspect
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -153,6 +154,14 @@ async def _shared(redis):
     return [index_dedup.entry_key(json.loads(raw)) for raw in items]
 
 
+async def _shared_is(redis, keys) -> bool:
+    return await _shared(redis) == keys
+
+
+async def _claim_gone(redis, key) -> bool:
+    return not await redis.exists(f"{index_dedup._RUN_PREFIX}{key}")
+
+
 @pytest.mark.asyncio
 async def test_restore_from_redis_drops_duplicates_and_running_sources(started):
     await _seed_queue(
@@ -262,10 +271,14 @@ def _fake_task():
 
 
 async def wait_until(condition, timeout=5.0):
-    """Wait for the async ``condition()`` to hold, bounded: a miss fails with a timeout instead of passing a sleep."""
+    """Wait for ``condition()`` (a plain value or an awaitable) to hold, bounded: a miss times out, never sleeps."""
+
+    async def _holds():
+        result = condition()
+        return await result if inspect.isawaitable(result) else result
 
     async def _spin():
-        while not await condition():
+        while not await _holds():
             await asyncio.sleep(0.005)
 
     await asyncio.wait_for(_spin(), timeout)
