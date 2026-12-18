@@ -101,6 +101,25 @@ def test_a_delete_removes_the_staged_value_so_a_promote_cannot_recreate_the_entr
     assert ("delete", _NAME + ":pending") in [(e["operation"], e["resource"]) for e in vault.audit]
 
 
+def test_a_delete_of_an_absent_active_name_still_removes_a_staged_only_value(vault):
+    _stage(vault)
+    assert vault.names() == [_NAME + ":pending"]
+
+    assert _run(vault.module.delete_secret(None, _NAME)) is True  # on the old code: False, the staged row survived
+
+    assert vault.names() == []
+    assert _run(vault.module.promote_pending(None, _NAME)) is None  # cannot recreate the deleted name
+    assert _run(vault.module.get_secret(None, _NAME)) is None
+    assert [(e["operation"], e["resource"]) for e in vault.audit if e["operation"] == "delete"] == [
+        ("delete", _NAME + ":pending")
+    ]
+
+
+def test_a_delete_of_a_name_with_nothing_active_or_staged_is_false_and_audits_nothing(vault):
+    assert _run(vault.module.delete_secret(None, _NAME)) is False
+    assert vault.audit == []
+
+
 def test_staging_still_leaves_the_active_value_and_a_restage_replaces_the_staged_one(vault):
     _run(vault.module.set_secret(None, _NAME, "active-value-0123", secret_type=_TYPE))
     _stage(vault, value="first-staged-0123")

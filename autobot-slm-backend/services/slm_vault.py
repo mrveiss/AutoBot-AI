@@ -33,10 +33,7 @@ test replaces to run the real envelope without a database.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import logging
-import secrets
 import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
@@ -60,7 +57,6 @@ from autobot_shared.secrets_envelope import (
     wrap_dek,
 )
 from autobot_shared.secrets_vault import VaultKind, VaultRef
-from autobot_shared.security.constant_time import secure_compare
 from models.slm_vault_secret import SlmVaultSecret
 from services.rollback_audit import SUCCESS, AuditRowUnavailable, record_audit_step
 from user_management.services.vault_client import VaultClientError
@@ -417,19 +413,6 @@ async def set_secret(
     return await _write_secret(db, name, value, secret_type, actor, category, description, operation, create_only)
 
 
-async def _drop_stale_pending(session: AsyncSession, name: str, actor: str) -> None:
-    """Remove the value staged for *name* (same transaction, same name lock): the active write is the newest word.
-
-    A staged name itself is exempt. ``promote_pending`` writes via ``_row_for_write`` and removes its own source.
-    """
-    if name.endswith(PENDING_SUFFIX):
-        return
-    stale = await _find(session, pending_name(name), lock=True)
-    if stale is not None:
-        await _remove(session, stale)
-        await _audit(pending_name(name), OP_DELETE, actor)
-
-
 async def _write_secret(
     db: AsyncSession | None,
     name: str,
@@ -449,14 +432,14 @@ async def _write_secret(
         row.category = category or row.category or "system"
         row.description = description if description is not None else row.description
         _seal_into(row, value)
-        await _drop_stale_pending(session, name, actor)
+        await pending().drop_stale(session, name, actor)
         await session.flush()
         await _audit(name, operation or verb, actor)
         return operation or verb
 
 
 async def delete_secret(db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR) -> bool:
-    """Remove *name*; ``False`` when it was not there (nothing is audited then)."""
+    """Remove *name* and any value staged for it; ``False`` when neither was there (nothing is audited then)."""
     refuse_reserved_vault_name(name)
     return await _delete_row(db, name, actor)
 
@@ -467,35 +450,15 @@ async def _delete_row(db: AsyncSession | None, name: str, actor: str) -> bool:
         await rotation().refuse_during_rotation(session)
         await rotation().serialise_name(session, name)
         row = await _find(session, name)
+        if row is not None:
+            await _remove(session, row)
+        dropped = await pending().drop_stale(session, name, actor)  # also for a name only staged, never promotable
         if row is None:
-            return False
-        await _remove(session, row)
-        await _drop_stale_pending(session, name, actor)
+            await session.flush()
+            return dropped
         await session.flush()
         await _audit(name, OP_DELETE, actor)
         return True
-
-
-def pending_name(name: str) -> str:
-    """The entry that holds *name*'s next value until it is promoted."""
-    return f"{name}{PENDING_SUFFIX}"
-
-
-async def set_pending(
-    db: AsyncSession | None, name: str, value: str, *, secret_type: str, actor: str = SERVICE_ACTOR
-) -> str:
-    """Store *value* as *name*'s PENDING next value (#23201); the active value is untouched and still served.
-
-    A retry replaces the earlier pending value. :func:`promote_pending` makes it current. Audited (``pending``).
-    """
-    refuse_reserved_vault_name(name)
-    return await _write_secret(db, pending_name(name), value, secret_type, actor, operation=OP_PENDING)
-
-
-async def delete_pending(db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR) -> bool:
-    """Drop *name*'s staged value (a two-phase write's transient copy), audited, when *name* itself is being deleted."""
-    refuse_reserved_vault_name(name)
-    return await _delete_row(db, pending_name(name), actor)
 
 
 async def ensure_writable(session: AsyncSession) -> None:
@@ -503,50 +466,21 @@ async def ensure_writable(session: AsyncSession) -> None:
     await rotation().refuse_during_rotation(session)
 
 
-#: Keys :func:`staged_token`; random per process, so a token cannot be checked offline and means nothing elsewhere.
-_STAGED_TOKEN_KEY = secrets.token_bytes(32)
+_PENDING_API = frozenset({"pending_name", "set_pending", "delete_pending", "promote_pending", "staged_token"})
 
 
-def staged_token(value: str) -> str:
-    """A keyed digest identifying the value a request staged; :func:`promote_pending` promotes only a match.
+def pending():
+    """The staged-value module (:mod:`services.slm_vault_pending`), imported on first use (it imports this one)."""
+    from services import slm_vault_pending
 
-    An HMAC under a per-process random key: valid only inside the process (the stage and the promotion of one
-    request). NEVER serialise, store or log it, and never send it to a client.
-    """
-    return hmac.new(_STAGED_TOKEN_KEY, value.encode("utf-8"), hashlib.sha256).hexdigest()
+    return slm_vault_pending
 
 
-def _refuse_superseded(row: SlmVaultSecret | None, staged: str | None) -> None:
-    """Refuse a *row* (the pending value, or the active one when none is pending) other than the one staged."""
-    if staged is not None and row is not None and not secure_compare(staged_token(_open(row)), staged):
-        raise SlmVaultStagedSuperseded("the value was replaced by a later request")
-
-
-async def promote_pending(
-    db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR, staged: str | None = None
-) -> str | None:
-    """Make *name*'s pending value current and drop the pending entry, in one commit; returns the active ``secret_id``.
-
-    ``None`` when nothing is pending (an earlier promotion already landed), so a retry is idempotent, but with
-    *staged* only if the active value is that one. The previous value is replaced only here, never when the pending
-    one is written. Audited (``promote``). With *staged* (the :func:`staged_token` of the caller's own value) a
-    pending value that differs raises ``SlmVaultStagedSuperseded``: another request's value is never activated here.
-    """
-    async with _scoped(db) as session:
-        await rotation().refuse_during_rotation(session)
-        await rotation().serialise_name(session, name)
-        pending = await _find(session, pending_name(name), lock=True)
-        if pending is None:  # an earlier promotion landed: it must be this request's own, not a rival's
-            _refuse_superseded(await _find(session, name), staged)
-            return None
-        _refuse_superseded(pending, staged)
-        row, _ = await _row_for_write(session, name, pending.secret_type, False)
-        row.category = row.category or pending.category or "system"
-        _seal_into(row, _open(pending))
-        await _remove(session, pending)
-        await session.flush()
-        await _audit(name, OP_PROMOTE, actor)
-        return row.secret_id
+def __getattr__(name: str):
+    """``slm_vault.set_pending`` and the other staged-value names resolve to :mod:`services.slm_vault_pending`."""
+    if name in _PENDING_API:
+        return getattr(pending(), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def rotation():

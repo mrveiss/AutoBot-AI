@@ -254,8 +254,10 @@ async def rewrap_secret(
 ) -> bool:
     """Re-wrap *name*'s DEK, and that of its staged value, to the KEK a new root key derives.
 
-    ``False`` when the vault holds no entry *name* (a staged value is still re-wrapped, so ``finish_rotation`` never
-    stalls on a row a failed value rotation left behind).
+    The return value describes the ACTIVE row only: ``False`` when the vault holds no entry *name*. A staged value
+    (``<name>:pending``) is re-wrapped regardless, so ``finish_rotation`` never stalls on a row a failed value
+    rotation left behind; that move is real even when this returns ``False``: it marks the rotation and commits, so a
+    caller that then fails on its own fallback (``rotate_kek``) leaves a committed move behind.
 
     Idempotent: an entry already under the new key is left as is (nothing audited, no marker created), so a retry
     succeeds, also after ``finish_rotation``. It opens only once the process runs with the new root key: rewrap

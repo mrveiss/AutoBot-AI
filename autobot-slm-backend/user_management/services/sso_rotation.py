@@ -228,6 +228,10 @@ async def rotate_kek(
 
     The sealed plaintext is unchanged (key-hygiene rotation only).
     Returns metadata from the vault response.
+
+    ``rewrap_secret`` also moves a staged ``<name>:pending`` row, even when the active entry is not in the SLM vault
+    (it returns ``False`` then). That move marks the rotation and is committed on its own, so a failure of the
+    main-backend fallback below leaves it in place: a retry finds it already moved (idempotent), never half-undone.
     """
 
     name = sso_vault_name(provider_id, field)

@@ -166,6 +166,17 @@ def _load_rotation(monkeypatch, double: Double) -> None:
     double.rotation = module
 
 
+def _load_pending(monkeypatch) -> object:
+    """Load ``services.slm_vault_pending`` (the staged-value half of the vault; it imports the loaded vault)."""
+    spec = importlib.util.spec_from_file_location(
+        "services.slm_vault_pending", _BACKEND / "services" / "slm_vault_pending.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "services.slm_vault_pending", module)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _patch_rows(monkeypatch, double: Double) -> None:
     module = double.module
 
@@ -253,6 +264,7 @@ def install(monkeypatch, *consumers) -> Double:
     monkeypatch.setattr(package, "slm_vault", module, raising=False)
     _load_rotation(monkeypatch, double)
     monkeypatch.setattr(package, "slm_vault_rotation", double.rotation, raising=False)
+    monkeypatch.setattr(package, "slm_vault_pending", _load_pending(monkeypatch), raising=False)
     _bind_consumers(monkeypatch, module, consumers)
     # A consumer loaded earlier holds the client that was live then, not necessarily the one in sys.modules now.
     for consumer in (*(sys.modules.get(name) for name in _CONSUMERS), *consumers):

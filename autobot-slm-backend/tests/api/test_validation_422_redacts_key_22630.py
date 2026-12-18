@@ -33,13 +33,22 @@ def _client(*, redacting: bool) -> TestClient:
     return TestClient(app)
 
 
-def test_the_default_422_echoes_the_submitted_value():
-    """The contrast: without the handler the marker comes back in ``input``."""
-    answer = _client(redacting=False).post("/rotation", json={"new_key": _MARKER})
+# Each body is invalid for ``RotationKey`` AND carries the marker where the default 422 puts it (in ``input``).
+_BODIES = [
+    {"new_key": _MARKER},  # the wrong field name: ``input`` is the whole body
+    {"new_root_key": [_MARKER]},  # a wrong type: ``input`` is the list
+    {"new_root_key": {"k": _MARKER}},  # a wrong type: ``input`` is the object
+]
+
+
+@pytest.mark.parametrize("body", _BODIES)
+def test_the_default_422_echoes_the_submitted_value(body):
+    """The contrast: without the handler the marker comes back, so the redaction assert below is not vacuous."""
+    answer = _client(redacting=False).post("/rotation", json=body)
     assert answer.status_code == 422 and _MARKER in answer.text
 
 
-@pytest.mark.parametrize("body", [{"new_key": _MARKER}, {"new_root_key": 5, "extra": _MARKER}, {"new_root_key": ""}])
+@pytest.mark.parametrize("body", _BODIES)
 def test_the_registered_handler_answers_422_without_the_value_and_keeps_loc_msg_type(body):
     answer = _client(redacting=True).post("/rotation", json=body)
 
