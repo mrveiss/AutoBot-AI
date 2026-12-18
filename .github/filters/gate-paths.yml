@@ -94,7 +94,7 @@ migrations:
   - 'autobot-backend/services/*secret*.py'
   - 'autobot-backend/services/credential_*.py'
   - 'autobot-backend/services/orphan_repair*.py'
-  - 'autobot-backend/services/provider_key_vault.py'
+  - 'autobot-backend/services/provider_key_*.py'
   - 'autobot-backend/api/**'
   - 'autobot_shared/secrets_envelope.py'
   - 'autobot_shared/status_enums.py'
