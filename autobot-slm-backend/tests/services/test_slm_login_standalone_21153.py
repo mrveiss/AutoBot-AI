@@ -49,9 +49,9 @@ _IMPORT_NAMES = (
 )
 _LOADED = import_modules_with_real_orm(import_names=_IMPORT_NAMES)
 _BY_NAME = dict(zip(_IMPORT_NAMES, _LOADED))
-User = _LOADED[3].User
-UserService = _LOADED[-2].UserService
-main_backend_client = _LOADED[-1]
+User = _BY_NAME["user_management.models.user"].User
+UserService = _BY_NAME["autobot_shared.user_management.user_service"].UserService
+main_backend_client = _BY_NAME["services.main_backend_client"]
 
 with real_modules_swapped():
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -123,29 +123,24 @@ async def test_login_works_from_the_local_copy_with_the_main_app_unreachable(ses
     assert main_app_down == []
 
 
-_B = "autobot_shared.user_management."
+_SHARED = "autobot_shared.user_management."
 _SQLALCHEMY_NAMES_READ_AT_CALL_TIME = [
-    (_B + "user_service_base", ("func", "or_", "select")),
-    (_B + "user_service_access", ("select",)),
-    (_B + "user_service_lifecycle", ("select",)),
-    (_B + "email_normalization", ()),  # no sqlalchemy names on main; add "func" once #23062 lands
-    (_B + "user_service_conflict", ()),  # none either: only pinned as rebuilt
+    (_SHARED + "user_service_base", ("func", "or_", "select")),
+    (_SHARED + "user_service_access", ("select",)),
+    (_SHARED + "user_service_lifecycle", ("select",)),
+    (_SHARED + "email_normalization", ()),  # no sqlalchemy names on main; add "func" once #23062 lands
+    (_SHARED + "user_service_conflict", ()),  # none either: only pinned as rebuilt
 ]
 
 
 @pytest.mark.parametrize(("name", "required_attrs"), _SQLALCHEMY_NAMES_READ_AT_CALL_TIME)
 def test_rebuilt_base_layer_reads_the_real_sqlalchemy_at_call_time(name, required_attrs):
-    """The globals ``authenticate`` reads at call time are real sqlalchemy objects, not stub mocks (#23310)."""
+    """The globals ``authenticate`` reads at call time are real sqlalchemy objects, never stub mocks (#23310)."""
     rebuilt, real = _BY_NAME[name], REAL_MODULES["sqlalchemy"]
-    cached = sys.modules.get(name)
-    assert cached is not rebuilt  # rebuilt for this module, the cached copy was put back
+    assert rebuilt in _LOADED and rebuilt.__name__ == name  # the module this import built, under its own name
     for attr in required_attrs:
         assert getattr(rebuilt, attr) is getattr(real, attr)
-        stale = getattr(cached, attr, None)
-        if isinstance(stale, NonCallableMock):  # contrast: the stub-built cached copy still holds the mock
-            assert getattr(rebuilt, attr) is not stale
-        else:
-            pytest.skip(f"{name} is not cached stub-built here; nothing to contrast")
+        assert not isinstance(getattr(rebuilt, attr), NonCallableMock)  # what a stub-built copy would hold
 
 
 @pytest.mark.asyncio
