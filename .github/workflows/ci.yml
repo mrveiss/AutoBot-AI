@@ -101,7 +101,7 @@ jobs:
   # so the query uses AUTOBOT_PUSH_TOKEN, the repository's existing PAT secret (no new credential), and falls back to
   # GITHUB_TOKEN. FAIL-SAFE: a failed query (no secret, a token without the scope, an API error) counts both tiers as
   # 0, so the run goes hosted -- it can never queue for ever -- and a ::warning:: names the cause. It queries only
-  # while HEAVY_RUNNER is on.
+  # while HEAVY_RUNNER is on, and never on a mirrored fork head (`ci/pr-*`, always hosted).
   live:
     name: Count the online self-hosted runners
     runs-on: ubuntu-latest
@@ -154,6 +154,9 @@ jobs:
     # #22945: it also needs an online `autobot-heavy` runner (`live`; empty or 0 = hosted), else this job would
     # queue for ever on an offline pool before any route is decided.
     needs: [live]
+    # A failed or cancelled-around `live` leaves its outputs empty, which `runs-on` and the route step read as hosted,
+    # so the run degrades to hosted instead of ending red. `!cancelled()` still stops a cancelled run.
+    if: ${{ !cancelled() }}
     runs-on: >-
       ${{ vars.HEAVY_RUNNER == 'on' &&
       (github.event_name == 'workflow_dispatch' && inputs.ours == 'true' &&
@@ -330,9 +333,6 @@ jobs:
           pooled=$(( pool - kali ))
           [ "${pooled}" -le "${shared}" ] || pooled="${shared}"
           pool=$(( kali + pooled ))
-          if [ "${HEAVY}" = "true" ]; then
-            echo "Heavy routing (#22945): online runners kali=${KALI_ONLINE} heavy-labelled=${POOL_ONLINE} light=${LIGHT_ONLINE}; shards kali=${kali} pooled=${pooled} hosted=$(( SHARD_COUNT - pool ))" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-          fi
           kali_route="\"runner\":[\"self-hosted\",\"autobot-kali\"],\"pool\":true"
           pooled_route="\"runner\":[\"self-hosted\",\"autobot-heavy\"],\"pool\":true"
           hosted_route="\"runner\":\"ubuntu-latest\",\"pool\":false"
@@ -371,6 +371,9 @@ jobs:
           if [ "${HEAVY}" = "true" ] && [ "${LIGHT_ONLINE}" -gt 0 ]; then gate_runner='["self-hosted","autobot-light"]'; fi
           echo "runner=${runner}" >> "$GITHUB_OUTPUT"
           echo "gate_runner=${gate_runner}" >> "$GITHUB_OUTPUT"
+          if [ "${HEAVY}" = "true" ]; then
+            echo "Heavy routing (#22945): online runners kali=${KALI_ONLINE} heavy-labelled=${POOL_ONLINE} light=${LIGHT_ONLINE}; shards kali=${kali} pooled=${pooled} hosted=$(( SHARD_COUNT - pool )); runner=${runner} gate_runner=${gate_runner}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
 
       # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
       - name: Pick the python-suite shard lane

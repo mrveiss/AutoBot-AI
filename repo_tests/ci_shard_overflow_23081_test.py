@@ -246,3 +246,10 @@ def test_the_run_wide_runners_follow_the_online_runners(
     """#22945: `runner` and `gate_runner` are the pool only while a runner of their label is online, independently."""
     out = _outputs(tmp_path, heavy, "4", "2", kali, pool, light)
     assert (out["runner"], out["gate_runner"]) == (runner, gate)
+
+
+def test_changes_survives_a_failed_live_job_and_runs_hosted() -> None:
+    """#22945: `changes` still runs when `live` fails (its outputs are empty, which every reader treats as hosted)."""
+    changes = ci_document()["jobs"]["changes"]
+    assert changes["if"] == "${{ !cancelled() }}"
+    assert "pool_online != ''" in " ".join(str(changes["runs-on"]).split())
