@@ -20804,6 +20804,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/provider-keys/env-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_env_held_keys_api_admin_provider_keys_env_keys_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/provider-keys/migration-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_provider_key_migration_api_admin_provider_keys_migration_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/llm-auth/providers": {
         parameters: {
             query?: never;
@@ -55041,6 +55073,13 @@ export interface components {
          * @enum {string}
          */
         EntryPoint: "org_chart" | "wizard_exit" | "workflow_area" | "replan";
+        /** EnvKeysResponse */
+        EnvKeysResponse: {
+            /** Names */
+            names: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** ErrorBudgetResetResponse */
         ErrorBudgetResetResponse: {
             /** Message */
@@ -59206,6 +59245,19 @@ export interface components {
             kb_collection_id: string | null;
             /** Pushed By */
             pushed_by: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** KeyMigrationResponse */
+        KeyMigrationResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+            /** Names */
+            names: string[];
         } & {
             [key: string]: unknown;
         };
@@ -120902,6 +120954,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_env_held_keys_api_admin_provider_keys_env_keys_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvKeysResponse"];
+                };
+            };
+        };
+    };
+    propose_provider_key_migration_api_admin_provider_keys_migration_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyMigrationResponse"];
                 };
             };
         };
