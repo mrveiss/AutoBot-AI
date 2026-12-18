@@ -140,7 +140,9 @@ def test_rebuilt_base_layer_reads_the_real_sqlalchemy_at_call_time(name, require
     assert rebuilt in _LOADED and rebuilt.__name__ == name  # the module this import built, under its own name
     for attr in required_attrs:
         assert getattr(rebuilt, attr) is getattr(real, attr)
-        assert not isinstance(getattr(rebuilt, attr), NonCallableMock)  # what a stub-built copy would hold
+        assert not isinstance(
+            getattr(rebuilt, attr), NonCallableMock
+        )  # redundant with the line above; names the failure
 
 
 @pytest.mark.asyncio
