@@ -114,16 +114,17 @@ async def test_6to4_stays_refused_whole() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_public_ipv4_inside_nat64_is_not_refused() -> None:
-    assert is_public_url("http://[64:ff9b::808:808]/") is True
-    assert await resolve_safe_ip_async("64:ff9b::808:808") == "64:ff9b::808:808"
+@pytest.mark.parametrize("address", ["64:ff9b::808:808", "64:ff9b::a00:5"])
+@pytest.mark.parametrize("allow_private", [False, True])
+async def test_nat64_stays_refused_whole_by_the_guard_whatever_it_embeds(address: str, allow_private: bool) -> None:
+    """Unchanged from main: ::/8 is reserved, so even a public IPv4 inside NAT64 is refused (no policy widening).
 
-
-@pytest.mark.asyncio
-async def test_a_private_ipv4_inside_nat64_is_refused_unless_private_is_allowed() -> None:
+    These cases hold with or without the embedded unwrap; the unwrap itself is pinned by the direct
+    ``embedded_ipv4`` tests and by the allowlist tests below.
+    """
+    assert is_public_url(f"http://[{address}]/", allow_private=allow_private) is False
     with pytest.raises(ValueError, match="non-public"):
-        await resolve_safe_ip_async("64:ff9b::a00:5")  # 10.0.0.5
-    assert await resolve_safe_ip_async("64:ff9b::a00:5", allow_private=True) == "64:ff9b::a00:5"
+        await resolve_safe_ip_async(address, allow_private=allow_private)
 
 
 @pytest.mark.parametrize(

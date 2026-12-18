@@ -128,11 +128,6 @@ def embedded_ipv4(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddres
     return teredo[1] if teredo is not None else None
 
 
-def _is_translated(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """True for the encodings whose whole point is to carry an IPv4 address: IPv4-mapped and NAT64 (/96)."""
-    return isinstance(ip, ipaddress.IPv6Address) and (ip.ipv4_mapped is not None or ip in _NAT64)
-
-
 def _ip_is_hard_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Return True for addresses that are never a legitimate egress target (#13625).
 
@@ -142,15 +137,16 @@ def _ip_is_hard_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
     on an RFC-1918 address is a real deployment, whereas an operator hosting it
     on the metadata endpoint is not.
     """
-    # Unwrap the embedded IPv4 explicitly so v4 policy applies to it by intent rather than incidentally via
-    # is_reserved. A mapped or NAT64 (RFC 6052) address is judged by it alone, since ::/8 would otherwise
-    # refuse every one of them; compat and Teredo by it AND their own address.
+    # Unwrap ::ffff:a.b.c.d explicitly so v4 policy applies to it by intent
+    # rather than incidentally via is_reserved.
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        return _ip_is_hard_blocked(mapped)
+    # Every other encoding (NAT64, compat, Teredo) is judged by its OWN address too, below: ::/8 refuses NAT64
+    # and compat whole, so the embedded IPv4 only adds a refusal and never admits an address (#18261).
     embedded = embedded_ipv4(ip)
-    if embedded is not None:
-        if _is_translated(ip):
-            return _ip_is_hard_blocked(embedded)
-        if _ip_is_hard_blocked(embedded):
-            return True
+    if embedded is not None and _ip_is_hard_blocked(embedded):
+        return True
     if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
         return True
     return any(ip in net for net in _NEVER_ROUTABLE if ip.version == net.version)
