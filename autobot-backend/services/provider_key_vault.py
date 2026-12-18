@@ -387,6 +387,7 @@ async def capture_provider_key(
     :func:`mirror_provider_key_best_effort` for the best-effort wrapper.
     ``root_key`` defaults to loading ``AUTOBOT_SECRETS_ROOT_KEY`` (production
     behaviour); tests pass an explicit key. ``create_only`` returns False for a held name, never rotating it.
+    The caller commits, then publishes with :func:`refresh_hydrated_key`; a rolled-back write is never served.
     """
     if name not in VAULT_RESOLVED_CREDENTIAL_NAMES:
         return False
@@ -409,7 +410,6 @@ async def capture_provider_key(
             plaintext=plaintext.encode("utf-8"),
             created_by=created_by,
         )
-    refresh_hydrated_key(name, plaintext)
     return True
 
 
@@ -457,6 +457,7 @@ async def mirror_provider_key_best_effort(name: str, value: str, created_by: uui
             wrote = await capture_provider_key(session, name=name, plaintext=value, created_by=created_by)
             if wrote:
                 await session.commit()
+                refresh_hydrated_key(name, value)  # only after the commit: a rolled-back write stays unserved
             return wrote
     except Exception as exc:  # noqa: BLE001 - vault is optional in dev/test; never break the caller
         # No credential name or value is logged (#17850): only the failure class.
