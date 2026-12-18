@@ -37,7 +37,7 @@ if __name__ == "__main__":
 
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.subprocess_reap import kill_and_reap
-from intelligence.stream_queue import cancel_and_reap, new_chunk_queue
+from intelligence.stream_queue import cancel_and_reap, new_chunk_queue, pump_chunks
 from utils.command_validator import CommandValidator
 
 logger = get_logger(__name__)
@@ -240,14 +240,8 @@ class StreamingCommandExecutor:
         sentinel = object()
         chunk_queue = new_chunk_queue()
 
-        async def _produce_chunks() -> None:
-            try:
-                async for c in self._stream_process_output(process, process_id, user_goal, provide_commentary):
-                    await chunk_queue.put(c)
-            finally:
-                chunk_queue.put_overbound(sentinel)
-
-        producer = asyncio.create_task(_produce_chunks())
+        source = self._stream_process_output(process, process_id, user_goal, provide_commentary)
+        producer = asyncio.create_task(pump_chunks(source, chunk_queue, sentinel))
         loop = asyncio.get_event_loop()
         deadline = loop.time() + timeout
 
@@ -268,6 +262,7 @@ class StreamingCommandExecutor:
                 async for chunk in self._provide_completion_commentary(command, user_goal, execution_time):
                     yield chunk
         except asyncio.TimeoutError:
+            producer.cancel()
             yield self._create_timeout_error_chunk(timeout)
             await self._terminate_process_safely(process)
         except Exception as e:

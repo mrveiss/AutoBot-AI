@@ -377,23 +377,82 @@ async def test_a_failed_broadcast_send_drops_and_closes_the_client():
 @pytest.mark.asyncio
 async def test_closing_the_fan_out_finishes_each_model_stream_before_it_returns():
     from api import chat_compare
+    from autobot_shared.bounded_queue import BoundedEventQueue
 
-    finished = []
+    order, produced = [], {"n": 0}
+    real_put_overbound = BoundedEventQueue.put_overbound
+
+    def recording_put_overbound(self, item):
+        order.append("sentinel" if item is None else "item")
+        real_put_overbound(self, item)
 
     async def endless(_spec, _messages, _user_id=None):
         try:
             while True:
+                produced["n"] += 1
                 yield "x"
         finally:
-            finished.append(True)  # stands in for the spend record in recorded_stream's finally
+            order.append("stream_finally")  # stands in for the spend record in recorded_stream's finally
 
     with (
         patch.object(chat_compare, "COMPARE_QUEUE_MAX", 1),
         patch.object(chat_compare, "_stream_single_model", endless),
+        patch.object(BoundedEventQueue, "put_overbound", recording_put_overbound),
     ):
         fan_out = chat_compare._fan_out_stream(["a"], [])
         await fan_out.__anext__()
-        await asyncio.sleep(0.05)  # the drain is parked in queue.put
+        await _until(lambda: produced["n"] >= 3)  # one consumed, one queued, the third parked in queue.put
         await fan_out.aclose()
 
-    assert finished == [True]  # not deferred to the event loop's generator finaliser
+    assert order == ["stream_finally", "sentinel"]  # finished first, then the done sentinel; not left to the finaliser
+
+
+def _loop_in_a_thread():
+    import threading
+
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    return loop, thread
+
+
+def _start_sender_on(loop):
+    async def start():
+        sender = client_sender.ClientSender(
+            _never_returns, namespace="live_events", failure_reason="x", on_drop=AsyncMock()
+        )
+        sender.enqueue({"m": 1})
+        await asyncio.sleep(0)
+        return sender
+
+    return asyncio.run_coroutine_threadsafe(start(), loop).result(2.0)
+
+
+def test_cancelling_a_sender_whose_loop_runs_in_another_thread_cancels_its_writer():
+    import time
+
+    loop, thread = _loop_in_a_thread()
+    try:
+        sender = _start_sender_on(loop)
+        sender.cancel()  # from this thread, while the writer's loop is running elsewhere
+
+        deadline = time.monotonic() + 2.0
+        while not sender._task.cancelled() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert sender._task.cancelled()
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(2.0)
+        loop.close()
+
+
+def test_cancelling_a_sender_whose_loop_has_closed_does_not_raise():
+    loop, thread = _loop_in_a_thread()
+    sender = _start_sender_on(loop)
+    loop.call_soon_threadsafe(loop.stop)
+    thread.join(2.0)
+    loop.close()
+
+    sender.cancel()  # the loop is gone between the check and the call: treated as already stopped
+
+    assert sender.closed

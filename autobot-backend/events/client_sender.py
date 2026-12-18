@@ -148,7 +148,7 @@ class ClientSender:
         """Stop the writer from synchronous code (never from inside the writer itself)."""
         self._closed = True
         task = self._task
-        if task is None or task.done() or task.get_loop().is_closed():  # a closed loop can never run it again
+        if task is None or task.done():
             return
         loop = task.get_loop()
         try:
@@ -158,10 +158,11 @@ class ClientSender:
         if running is loop:
             if task is not asyncio.current_task():
                 task.cancel()
-        elif loop.is_running():
-            loop.call_soon_threadsafe(task.cancel)  # the writer's loop runs in another thread
-        else:
-            task.cancel()  # its loop is idle: the cancellation is delivered when it next runs
+            return
+        try:
+            loop.call_soon_threadsafe(task.cancel)  # safe whether the loop runs in another thread or starts later
+        except RuntimeError:
+            logger.debug("Writer loop already closed; the sender task cannot run again, nothing to cancel")
 
     async def aclose(self) -> None:
         """Cancel the writer and wait for it to finish."""

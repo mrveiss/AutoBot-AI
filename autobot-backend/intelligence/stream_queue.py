@@ -10,6 +10,7 @@ only the end-of-stream sentinel is admitted past the bound.
 """
 
 import asyncio
+from typing import Any, AsyncIterator
 
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.env_utils import env_int_clamped
@@ -26,7 +27,7 @@ def new_chunk_queue() -> BoundedEventQueue:
     return BoundedEventQueue(CHUNK_QUEUE_MAX, name="exec chunk queue")
 
 
-async def cancel_and_reap(task: "asyncio.Task") -> None:
+async def cancel_and_reap(task: asyncio.Task) -> None:
     """Cancel *task* and wait until it has finished (#23255).
 
     The producer of a bounded queue parks at ``put`` once the consumer stops reading, so an abandoned
@@ -37,4 +38,13 @@ async def cancel_and_reap(task: "asyncio.Task") -> None:
     task.cancel()
     await asyncio.wait({task})
     if not task.cancelled() and task.exception() is not None:
-        logger.error("Stream producer failed: %s", task.exception(), exc_info=task.exception())
+        logger.error("Stream producer failed", exc_info=task.exception())
+
+
+async def pump_chunks(source: AsyncIterator[Any], chunk_queue: BoundedEventQueue, sentinel: object) -> None:
+    """Move *source* into *chunk_queue* (blocking at the bound); the sentinel is always admitted at the end."""
+    try:
+        async for chunk in source:
+            await chunk_queue.put(chunk)
+    finally:
+        chunk_queue.put_overbound(sentinel)

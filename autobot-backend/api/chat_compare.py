@@ -78,7 +78,7 @@ async def _stream_single_model(
     model_spec: str,
     messages: List[Dict],
     user_id: str | None = None,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     """
     Yield SSE data lines for a single model using real provider streaming (#5013).
 
