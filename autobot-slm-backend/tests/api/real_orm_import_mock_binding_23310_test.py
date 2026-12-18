@@ -63,5 +63,4 @@ def test_eviction_pass_rebuilds_mock_bound_shared_module_only(synthetic_shared_m
         assert _PLAIN_NAME not in evicted and _PLAIN_NAME in sys.modules
     finally:
         sys.modules.update(evicted)
-    assert all(sys.modules[name] is mod for name, mod in evicted.items())
     assert {n: m for n, m in before.items() if n in evicted} == evicted

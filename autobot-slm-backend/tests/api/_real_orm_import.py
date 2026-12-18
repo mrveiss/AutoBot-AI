@@ -205,9 +205,13 @@ def _orm_stub_ids() -> set:
 
 @functools.lru_cache(maxsize=1)
 def _real_sqlalchemy_exports() -> frozenset:
-    """Every name the real ``sqlalchemy`` / ``sqlalchemy.orm`` modules in ``REAL_MODULES`` export (computed once)."""
+    """Every public name real ``sqlalchemy`` and ``sqlalchemy.orm`` (from ``REAL_MODULES``) export, computed once."""
     return frozenset(
-        name for key in ("sqlalchemy", "sqlalchemy.orm") if key in REAL_MODULES for name in dir(REAL_MODULES[key])
+        name
+        for key in ("sqlalchemy", "sqlalchemy.orm")
+        if key in REAL_MODULES
+        for name in dir(REAL_MODULES[key])
+        if not name.startswith("_")
     )
 
 
