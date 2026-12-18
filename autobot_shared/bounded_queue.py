@@ -28,10 +28,12 @@ bound simply has no room until it drains below it.
 """
 
 import asyncio
+import logging
 from collections import deque
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once, rearm_once
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL, record_message_dropped
 
 logger = get_logger(__name__)
@@ -55,7 +57,7 @@ class BoundedEventQueue:
         self._items: deque[tuple[bool, Any]] = deque()  # (droppable, value), oldest first
         self._getters: deque[asyncio.Future] = deque()
         self._putters: deque[asyncio.Future] = deque()
-        self._overbound_warned = False
+        self._overbound_key = f"overbound:{self._name}:{id(self)}"
 
     @property
     def maxsize(self) -> int:
@@ -143,13 +145,22 @@ class BoundedEventQueue:
     def _rearm_overbound_warning(self) -> None:
         """Once the queue is back below its bound, the next over-bound episode warns again."""
         if not self.full():
-            self._overbound_warned = False
+            rearm_once(logger.name, self._overbound_key)
 
     def put_overbound(self, item: Any) -> None:
         """Queue *item* even when full (synchronous content producer, or a terminal sentinel)."""
-        if self.full() and not self._overbound_warned:
-            self._overbound_warned = True
-            logger.warning("%s is full (max %d); admitting non-droppable items past it", self._name, self._maxsize)
+        if self.full():
+            # One line per episode (log_once, re-armed above); flood_exempt because the episode gate
+            # IS the rate limit and the flood filter would otherwise swallow the next episode's line.
+            log_once(
+                logger,
+                logging.WARNING,
+                self._overbound_key,
+                "%s is full (max %d); admitting non-droppable items past it",
+                self._name,
+                self._maxsize,
+                extra={"flood_exempt": True},
+            )
         self._append(False, item)
 
     def _pop(self) -> Any:

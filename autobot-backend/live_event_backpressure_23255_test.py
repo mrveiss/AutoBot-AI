@@ -91,8 +91,12 @@ async def test_queue_overflow_drops_and_closes_the_client_with_a_metric(manager)
             manager._ensure_sender(ws)
         await asyncio.wait_for(manager.publish("global", "e", {"n": 0}), 0.5)
         await eventually(manager._senders[id(stalled)]._queue.empty)  # the writer took it and is stuck sending
+        await _until(lambda: healthy.send_json.await_count == 1)
         for n in (1, 2):
             await asyncio.wait_for(manager.publish("global", "e", {"n": n}), 0.5)
+            # AsyncMock awaits never yield, so without this the healthy client's one-slot queue also
+            # overflows (a second, correct, drop and metric) before its writer runs: only the stalled one may.
+            await _until(lambda: healthy.send_json.await_count == n + 1)
 
     await _until(lambda: stalled.close.await_count == 1)
     assert stalled.close.await_args.kwargs == {"code": 1013}  # retryable: the client reconnects
