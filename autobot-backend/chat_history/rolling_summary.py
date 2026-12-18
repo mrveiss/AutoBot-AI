@@ -85,6 +85,7 @@ from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.store_authority import system_of_record
 from chat_history.context_overflow import ConversationSummarizer
+from chat_history.conversation_tombstone import tombstone_key
 from chat_history.summarization_prompt import SUMMARIZER_TIMEOUT_SECONDS
 from chat_history.turn_projection import load_session_messages, project_indexed_pairs
 
@@ -124,7 +125,8 @@ _SUMMARY_KEY_PREFIX = "chat:rolling_summary:"
 _LOCK_KEY_PREFIX = "chat:rolling_summary_lock:"
 
 
-_STORE_IF_LOCKED = (
+_STORE_IF_LOCKED = (  # KEYS[3] is the delete tombstone (#23333): a deleted chat's summary is never written
+    "if redis.call('exists', KEYS[3]) == 1 then return 0 end "
     "if redis.call('get', KEYS[1]) == ARGV[1] then "
     "redis.call('set', KEYS[2], ARGV[2], 'EX', ARGV[3]); return 1 else return 0 end"
 )
@@ -288,6 +290,7 @@ class _RefreshLock:
         self.redis = redis
         self.key = f"{_LOCK_KEY_PREFIX}{session_id}"
         self.summary_key = f"{_SUMMARY_KEY_PREFIX}{session_id}"
+        self.deleted_key = tombstone_key(session_id)
         self.token = uuid.uuid4().hex
 
     async def acquire(self) -> bool:
@@ -309,16 +312,17 @@ class _RefreshLock:
         stored = await _redis_op(
             self.redis.eval(
                 _STORE_IF_LOCKED,
-                2,
+                3,
                 self.key,
                 self.summary_key,
+                self.deleted_key,
                 self.token,
                 json.dumps(asdict(entry)),
                 ROLLING_SUMMARY_TTL_SECONDS,
             )
         )
         if not stored:
-            logger.warning("Rolling summary lock lost mid-refresh; the write was refused (%s)", self.summary_key)
+            logger.warning("Rolling summary write refused: lock lost or chat deleted (%s)", self.summary_key)
         return bool(stored)
 
     async def release(self) -> None:

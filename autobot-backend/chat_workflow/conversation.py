@@ -28,7 +28,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import REDIS_KEY
 from autobot_shared.store_authority import system_of_record
-from chat_history.conversation_tombstone import set_unless_deleted
+from chat_history.conversation_tombstone import is_deleted, set_unless_deleted
 from chat_history.rolling_summary import schedule_refresh
 
 from .models import WorkflowSession
@@ -59,6 +59,8 @@ class ConversationHandlerMixin:
 
         key = self._get_conversation_key(session_id)
         try:
+            if await is_deleted(self.redis_client, session_id):  # #23333: a tombstoned chat never serves its leftover
+                return None
             history_json = await asyncio.wait_for(self.redis_client.get(key), timeout=config.timeout.redis_op)
             if history_json:
                 logger.debug("Loaded conversation history from Redis for session %s", session_id)

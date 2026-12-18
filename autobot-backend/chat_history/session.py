@@ -24,7 +24,7 @@ import aiofiles
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
 from chat_history.cache import _CHAT_RECENT_MAX_ENTRIES
-from chat_history.conversation_tombstone import drop_session_cache
+from chat_history.conversation_tombstone import add_to_recent, drop_session_cache, run_unless_deleted_sync
 from chat_history.file_io import existing_chat_path, run_in_chat_io_executor
 from chat_history.graph_owner import create_entity_on_missing, session_owner_scope
 from chat_history.owner_keys import owner_from_metadata
@@ -356,10 +356,9 @@ class SessionMixin(SessionLockMixin):
         try:
             cache_key = f"chat:session:{session_id}"
             await self._async_cache_session(cache_key, chat_data)
-            # Update recent chats sorted set for fast listing
-            # Issue #361 - avoid blocking
-            # #7570: trim after insert so the set stays bounded
-            await run_in_chat_io_executor(self.redis_client.zadd, REDIS_KEY.CHAT_RECENT, {session_id: time.time()})
+            # Recent-chats sorted set for fast listing (#361 off-loop; #7570 trim after insert; #23333 not once deleted)
+            recent_add = add_to_recent(session_id)
+            await run_in_chat_io_executor(run_unless_deleted_sync, self.redis_client, session_id, recent_add)
             await run_in_chat_io_executor(
                 self.redis_client.zremrangebyrank,
                 REDIS_KEY.CHAT_RECENT,

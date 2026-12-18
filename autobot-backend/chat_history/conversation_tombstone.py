@@ -16,6 +16,9 @@ could not be atomic with the SET, whereas the marker covers exactly the window t
 
 from __future__ import annotations
 
+import time
+from typing import Any, Callable
+
 from redis.exceptions import WatchError
 
 from autobot_shared.env_utils import env_int_clamped
@@ -48,8 +51,12 @@ async def mark_deleted(redis_client, session_id: str) -> bool:
         return False
 
 
-async def set_unless_deleted(redis, session_id: str, key: str, value: str, ttl: int) -> bool:
-    """Atomically SET *key* only while the session's tombstone is absent (async client). True when written."""
+async def run_unless_deleted(redis, session_id: str, queue: Callable[[Any], None]) -> bool:
+    """Run the commands *queue* adds to a transaction, only while the tombstone is absent (async client).
+
+    The one WATCH/EXISTS/MULTI/EXEC skeleton every session-keyed writer shares. A marker written between the
+    check and EXEC aborts the transaction (``WatchError``): the delete won, nothing is written. True when written.
+    """
     marker = tombstone_key(session_id)
     async with redis.pipeline(transaction=True) as pipe:
         try:
@@ -57,11 +64,42 @@ async def set_unless_deleted(redis, session_id: str, key: str, value: str, ttl: 
             if await pipe.exists(marker):
                 return False
             pipe.multi()
-            pipe.set(key, value, ex=ttl)
+            queue(pipe)
             await pipe.execute()
             return True
-        except WatchError:  # the marker was written between the check and the write: the delete won
+        except WatchError:
             return False
+
+
+def run_unless_deleted_sync(redis, session_id: str, queue: Callable[[Any], None]) -> bool:
+    """:func:`run_unless_deleted` for the sync client the chat history manager holds; run it in the chat executor."""
+    marker = tombstone_key(session_id)
+    with redis.pipeline(transaction=True) as pipe:
+        try:
+            pipe.watch(marker)
+            if pipe.exists(marker):
+                return False
+            pipe.multi()
+            queue(pipe)
+            pipe.execute()
+            return True
+        except WatchError:
+            return False
+
+
+async def set_unless_deleted(redis, session_id: str, key: str, value: str, ttl: int) -> bool:
+    """Atomically SET *key* only while the session's tombstone is absent (async client). True when written."""
+    return await run_unless_deleted(redis, session_id, lambda pipe: pipe.set(key, value, ex=ttl))
+
+
+def add_to_recent(session_id: str) -> Callable[[Any], None]:
+    """The ``chat:recent`` member write, as the operation :func:`run_unless_deleted_sync` guards (#23333)."""
+    return lambda pipe: pipe.zadd(REDIS_KEY.CHAT_RECENT, {session_id: time.time()})
+
+
+async def is_deleted(redis, session_id: str) -> bool:
+    """True while the session's tombstone exists (async client). Read paths use it to refuse a stale cache entry."""
+    return bool(await redis.exists(tombstone_key(session_id)))
 
 
 async def drop_session_cache(redis_client, session_id: str) -> bool:

@@ -32,7 +32,11 @@ def _plain_cache_write(monkeypatch):
         await redis.set(key, value, ex=ttl)
         return True
 
+    async def not_deleted(*_args):
+        return False
+
     monkeypatch.setattr("chat_workflow.conversation.set_unless_deleted", plain)
+    monkeypatch.setattr("chat_workflow.conversation.is_deleted", not_deleted)
 
 
 SESSION = "sess-18293"
