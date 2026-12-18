@@ -71,6 +71,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_once import log_once
 from autobot_shared.plugin_sdk.credential_binding import CredentialUnavailableError
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from services.provider_key_hydration_stage import (
+    STAGE_ATTR,
+    STAGE_LIST,
+    STAGE_OPEN_SESSION,
+    STAGE_READ,
+    STAGE_REGISTER,
+    staged,
+)
 from services.provider_key_publication import mark_changed, publication_counts, publication_lock, reconcile_publication
 
 if TYPE_CHECKING:  # pragma: no cover -- annotation-only; zero runtime import cost
@@ -162,6 +170,8 @@ LLM_OAUTH_CLIENT_SECRET_NAMES: frozenset[str] = frozenset(
         "AUTOBOT_LLM_OAUTH_HUGGINGFACE_CLIENT_SECRET",
     }
 )
+#: Realtime voice seam provider credentials (#23169). Vault only -- there is no env fallback for these.
+REALTIME_VOICE_KEY_NAMES: frozenset[str] = frozenset({"GEMINI_API_KEY", "ELEVENLABS_API_KEY", "ULTRAVOX_API_KEY"})
 #: The full set of names eligible for capture-time mirroring and startup
 #: hydration -- provider-agnostic per #15267's suggestion, since this module
 #: is no longer LLM-only once search joins it.
@@ -172,6 +182,7 @@ VAULT_RESOLVED_CREDENTIAL_NAMES: frozenset[str] = (
     | IMAGE_PROVIDER_KEY_NAMES
     | VIDEO_PROVIDER_KEY_NAMES
     | LLM_OAUTH_CLIENT_SECRET_NAMES
+    | REALTIME_VOICE_KEY_NAMES
 )
 
 #: Which module resolves each name -- the ``secret_dependencies`` edge
@@ -183,6 +194,7 @@ _CREDENTIAL_CONSUMERS: dict[str, str] = {
     **{name: "api.video_generation" for name in VIDEO_PROVIDER_KEY_NAMES},
     **{name: "llm_shared.llm_oauth_registry" for name in LLM_OAUTH_CLIENT_SECRET_NAMES},
     **{name: "voice_processing.providers.lv.tilde_provider" for name in ("TILDE_API_KEY",)},
+    **{name: "voice_processing.realtime.seam" for name in REALTIME_VOICE_KEY_NAMES},
     "SLACK_BOT_TOKEN": "integrations.capability_registry",  # nosec B105  # module path, not a credential
     "DISCORD_BOT_TOKEN": "integrations.capability_registry",  # nosec B105  # module path, not a credential
     "GOOGLE_API_KEY": "services.provider_health.providers",
@@ -518,26 +530,6 @@ async def hydrate_provider_keys_from_vault(session: AsyncSession, *, root_key: b
     return hydrated
 
 
-_STAGE_ATTR = "vault_hydration_stage"
-_STAGE_OPEN_SESSION = "open session"
-_STAGE_LIST = "list"
-_STAGE_REGISTER = "register dependency"
-_STAGE_READ = "read"
-
-
-async def _staged(stage: str, awaitable):
-    """Await one hydration step; an exception leaves it carrying the stage that raised it (#21089)."""
-    try:
-        return await awaitable
-    except Exception as exc:
-        if not hasattr(exc, _STAGE_ATTR):
-            try:
-                setattr(exc, _STAGE_ATTR, stage)
-            except AttributeError:  # a slotted exception cannot carry it: the log names the default stage
-                pass
-        raise
-
-
 def _publish(keys: dict[str, str], unreadable: set[str], seen: dict[str, int]) -> None:
     """Swap the hydrated state in, deferring to any evict/refresh made since *seen* (#22641)."""
     global _hydrated_keys, _unreadable_keys
@@ -557,21 +549,21 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
     any_dependency_registered = False
     for name in VAULT_RESOLVED_CREDENTIAL_NAMES:
         try:
-            secret_id = await _staged(_STAGE_LIST, _find_system_secret_id(session, name))
+            secret_id = await staged(STAGE_LIST, _find_system_secret_id(session, name))
         except AmbiguousSecretError:
             unreadable.add(name)  # several copies, none chosen by order (#17850): refuse this key only
             continue
         if secret_id is None:
             continue  # nothing vaulted: resolution falls back to the env var
-        await _staged(_STAGE_REGISTER, _register_credential_dependency(session, name=name, secret_id=secret_id))
+        await staged(STAGE_REGISTER, _register_credential_dependency(session, name=name, secret_id=secret_id))
         any_dependency_registered = True
-        value = await _staged(_STAGE_READ, _read_one_key(session, service, name=name, secret_id=secret_id))
+        value = await staged(STAGE_READ, _read_one_key(session, service, name=name, secret_id=secret_id))
         if value is None:
             unreadable.add(name)
         else:
             keys[name] = value
     if any_dependency_registered:
-        await _staged(_STAGE_REGISTER, session.commit())  # the edge is only durable once committed (#21156)
+        await staged(STAGE_REGISTER, session.commit())  # the edge is only durable once committed (#21156)
     _publish(keys, unreadable, seen)
     return list(keys)
 
@@ -594,7 +586,7 @@ async def hydrate_at_startup(get_session_factory: Callable[[], Callable]) -> lis
         logger.error(
             "provider-key-vault: vault unreachable (stage: %s, %s): every vault-resolved provider key is "
             "refused, never taken from env, until a hydration succeeds",
-            getattr(exc, _STAGE_ATTR, _STAGE_OPEN_SESSION),
+            getattr(exc, STAGE_ATTR, STAGE_OPEN_SESSION),
             type(exc).__name__,
         )
         return []
