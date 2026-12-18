@@ -22,23 +22,34 @@ import pytest
 from autobot_shared.user_management.base_service import TenantContext
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
-from _real_orm_import import import_modules_with_real_orm, real_modules_swapped  # noqa: E402
+from _real_orm_import import REAL_MODULES, import_modules_with_real_orm, real_modules_swapped  # noqa: E402
 
 _SLM = Path(__file__).resolve().parents[2]
 
 # This directory's conftest stands in for sqlalchemy and the SLM's ``user_management`` package; the real ones are the
 # system under test. The shared helper imports them once, for real, and the references are held for the whole module
 # (SQLAlchemy's class registry is weak, so a dropped ``Organization`` would stop ``Role`` resolving it).
-_LOADED = import_modules_with_real_orm(
-    import_names=(
-        "user_management",
-        "user_management.models",
-        "user_management.models.api_key",
-        "user_management.models.user",
-        "autobot_shared.user_management.user_service",
-        "services.main_backend_client",
-    )
+# The base layer is named here, not left to chance: a cached ``user_service_base`` / ``email_normalization`` first
+# imported while sqlalchemy was the stub binds ``func`` to a mock, and ``authenticate`` reads it at call time
+# (#23310). Rebuilding them per test is the honest fix -- a helper-wide rebuild would split class identities (#21018).
+_BASE_LAYER = (
+    "autobot_shared.user_management.email_normalization",
+    "autobot_shared.user_management.user_service_base",
+    "autobot_shared.user_management.user_service_access",
+    "autobot_shared.user_management.user_service_lifecycle",
+    "autobot_shared.user_management.user_service_conflict",
 )
+_IMPORT_NAMES = (
+    "user_management",
+    "user_management.models",
+    "user_management.models.api_key",
+    "user_management.models.user",
+    *_BASE_LAYER,
+    "autobot_shared.user_management.user_service",
+    "services.main_backend_client",
+)
+_LOADED = import_modules_with_real_orm(import_names=_IMPORT_NAMES)
+_BY_NAME = dict(zip(_IMPORT_NAMES, _LOADED))
 User = _LOADED[3].User
 UserService = _LOADED[-2].UserService
 main_backend_client = _LOADED[-1]
@@ -111,6 +122,17 @@ async def test_login_works_from_the_local_copy_with_the_main_app_unreachable(ses
     assert user is not None and user.username == "admin" and user.is_platform_admin
     assert by_email is not None and by_email.id == user.id
     assert main_app_down == []
+
+
+@pytest.mark.parametrize("name", _BASE_LAYER)
+def test_rebuilt_base_layer_reads_the_real_sqlalchemy_at_call_time(name):
+    """The globals ``authenticate`` reads at call time hold real sqlalchemy names, not stub mocks (#23310)."""
+    rebuilt, real = _BY_NAME[name], REAL_MODULES["sqlalchemy"]
+    for attr in ("func", "or_", "select"):
+        if hasattr(rebuilt, attr):
+            assert getattr(rebuilt, attr) is getattr(real, attr)
+    cached = sys.modules.get(name)  # contrast: a cached, non-rebuilt copy is not the rebuilt one
+    assert cached is None or cached is not rebuilt
 
 
 @pytest.mark.asyncio
