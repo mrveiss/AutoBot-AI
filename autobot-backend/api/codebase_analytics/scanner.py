@@ -28,6 +28,7 @@ Sub-module responsibilities
 import asyncio
 import threading
 from collections import deque
+from functools import partial
 from pathlib import Path
 from typing import Callable, Dict, List, Tuple
 
@@ -357,15 +358,10 @@ async def scan_codebase(
         redis_client = await get_redis_connection()
 
     try:
+        results = _create_empty_analysis_results()
         return await _scan_and_process(
-            Path(root_path),
-            _create_empty_analysis_results(),
-            progress_callback,
-            immediate_store_collection,
-            redis_client,
-            source_id,
+            Path(root_path), results, progress_callback, immediate_store_collection, redis_client, source_id
         )
-
     except IndexLeaseLost:
         raise
     except Exception as e:
@@ -465,6 +461,43 @@ async def _end_failed(task_id: str, source_id: str | None, error: Exception) -> 
     await record_run_finished(source_id, task_id, STATUS_FAILED, f"indexing failed ({type(error).__name__})")
 
 
+async def _register_task(task_id: str, source_id: str | None) -> None:
+    """Create and persist the task's initial state; #3685: source_id lets the stats endpoint filter by project."""
+    async with _tasks_lock:
+        state = _create_initial_task_state_bound()
+        state["source_id"] = source_id
+        indexing_tasks[task_id] = state
+        await _save_task_to_redis_bound(task_id)
+
+
+async def _finish_run(
+    task_id: str,
+    root_path: str,
+    source_id: str | None,
+    analysis_results,
+    hardcodes_stored,
+    update_phase,
+    update_progress,
+) -> None:
+    """Finalize a run whose phases all completed: verify, cross-file rules, mark completed, record the run."""
+    update_phase("finalize", "running")
+    # #18055: the supervisor reads task state from Redis, so a phase
+    # change it cannot see is not a liveness signal.  update_phase only
+    # mutates in-process state; persist it here.
+    await _save_task_to_redis_bound(task_id)
+
+    await ensure_lease()
+    await _verify_chromadb_storage(task_id, analysis_results)
+    await _run_cross_file_rules(task_id, root_path, source_id, update_progress)
+    await ensure_lease()
+    _mark_task_completed_bound(task_id, analysis_results, hardcodes_stored, "chromadb")
+    update_phase("finalize", "completed")
+    await _save_task_to_redis_bound(task_id)
+    # #21003: only this advances the "latest complete run" pointer.
+    await record_run_finished(source_id, task_id, STATUS_COMPLETED)
+    logger.info("[Task %s] Indexing completed successfully", task_id)
+
+
 async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str | None = None):
     """Background task: Index codebase with real-time progress updates.
 
@@ -473,55 +506,19 @@ async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str
     """
     try:
         logger.info("[Task %s] Starting background codebase indexing for: %s", task_id, root_path)
-
-        async with _tasks_lock:
-            state = _create_initial_task_state_bound()
-            # Issue #3685: Store source_id so stats endpoint can filter by project
-            state["source_id"] = source_id
-            indexing_tasks[task_id] = state
-            await _save_task_to_redis_bound(task_id)
-
-        def update_phase(phase_id, status):
-            _update_task_phase_bound(task_id, phase_id, status)
-
-        def update_batch_info(c, t, i=0):
-            _update_task_batch_info_bound(task_id, c, t, i)
-
-        def update_stats(**kwargs):
-            _update_task_stats_bound(task_id, **kwargs)
-
+        await _register_task(task_id, source_id)
+        update_phase = partial(_update_task_phase_bound, task_id)
+        update_batch_info = partial(_update_task_batch_info_bound, task_id)
+        update_stats = partial(_update_task_stats_bound, task_id)
         update_progress = _create_progress_updater(task_id, update_phase, update_batch_info)
         bind_run(source_id, root_path, task_id)
 
+        phases = (update_progress, update_phase, update_batch_info, update_stats)
         analysis_results, hardcodes_stored = await _ip_run_indexing_phases(
-            task_id,
-            root_path,
-            update_progress,
-            update_phase,
-            update_batch_info,
-            update_stats,
-            scan_codebase,
-            _tasks_lock,
-            indexing_tasks,
-            source_id=source_id,
+            task_id, root_path, *phases, scan_codebase, _tasks_lock, indexing_tasks, source_id=source_id
         )
-
-        update_phase("finalize", "running")
-        # #18055: the supervisor reads task state from Redis, so a phase
-        # change it cannot see is not a liveness signal.  update_phase only
-        # mutates in-process state; persist it here.
-        await _save_task_to_redis_bound(task_id)
-
-        await ensure_lease()
-        await _verify_chromadb_storage(task_id, analysis_results)
-        await _run_cross_file_rules(task_id, root_path, source_id, update_progress)
-        await ensure_lease()
-        _mark_task_completed_bound(task_id, analysis_results, hardcodes_stored, "chromadb")
-        update_phase("finalize", "completed")
-        await _save_task_to_redis_bound(task_id)
-        # #21003: only this advances the "latest complete run" pointer.
-        await record_run_finished(source_id, task_id, STATUS_COMPLETED)
-        logger.info("[Task %s] Indexing completed successfully", task_id)
+        done = (analysis_results, hardcodes_stored)
+        await _finish_run(task_id, root_path, source_id, *done, update_phase, update_progress)
 
     except IndexLeaseUnverifiable as unverified:  # Redis could not answer: an infrastructure failure, not a takeover
         await _end_failed(task_id, source_id, unverified)
