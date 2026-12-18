@@ -240,8 +240,13 @@ class StreamingCommandExecutor:
         sentinel = object()
         chunk_queue = new_chunk_queue()
 
-        source = self._stream_process_output(process, process_id, user_goal, provide_commentary)
-        producer = asyncio.create_task(pump_chunks(source, chunk_queue, sentinel))
+        producer = asyncio.create_task(
+            pump_chunks(
+                self._stream_process_output(process, process_id, user_goal, provide_commentary),
+                chunk_queue,
+                sentinel,
+            )
+        )
         loop = asyncio.get_event_loop()
         deadline = loop.time() + timeout
 

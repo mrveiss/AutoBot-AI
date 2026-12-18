@@ -448,10 +448,12 @@ def test_cancelling_a_sender_whose_loop_runs_in_another_thread_cancels_its_write
 
 def test_cancelling_a_sender_whose_loop_has_closed_does_not_raise():
     loop, thread = _loop_in_a_thread()
-    sender = _start_sender_on(loop)
-    loop.call_soon_threadsafe(loop.stop)
-    thread.join(2.0)
-    loop.close()
+    try:
+        sender = _start_sender_on(loop)
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(2.0)
+        loop.close()
 
     sender.cancel()  # the loop is gone between the check and the call: treated as already stopped
 
