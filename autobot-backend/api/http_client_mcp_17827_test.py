@@ -150,7 +150,7 @@ _NON_PUBLIC = "resolves to a non-public address"  # url_safety.resolve_safe_ip_a
 
 def _assert_refused_as_non_public(logged: MagicMock, address: str) -> None:
     """The 403 detail is deliberately generic; the SSRFError cause is logged, so assert the reason there."""
-    reasons = [str(c.args[1]) for c in logged.call_args_list if c.args and "SSRF guard" in str(c.args[0])]
+    reasons = [str(c.args[1]) for c in logged.call_args_list if len(c.args) > 1 and "SSRF guard" in str(c.args[0])]
     assert any(_NON_PUBLIC in r and address in r for r in reasons), reasons
 
 

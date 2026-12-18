@@ -6,6 +6,9 @@
 
 An IP literal answers as itself (so a loopback or metadata literal is really refused by the pin), a name answers
 from the ``names`` map, and any other name answers ``default`` (a public address).
+
+Patch it over ``socket.getaddrinfo`` (the module the guard reaches through ``loop.getaddrinfo`` in
+``autobot_shared.url_safety``): the patch is process-global for the duration of the test.
 """
 
 import ipaddress
