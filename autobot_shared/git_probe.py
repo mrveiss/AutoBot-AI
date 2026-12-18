@@ -39,7 +39,6 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import scrubbed_git_env, strict_git_env
 from autobot_shared.process_group import stop_process_group
-from autobot_shared.subprocess_reap import kill_and_reap
 
 logger = get_logger(__name__)
 
@@ -180,7 +179,14 @@ _GROUP_LEADERS: "weakref.WeakSet[asyncio.subprocess.Process]" = weakref.WeakSet(
 
 
 async def _stop_git(proc: asyncio.subprocess.Process) -> None:
-    """Kill and reap *proc*; its whole process group when :func:`start_git` gave it its own session."""
+    """Kill and reap *proc*; its whole process group when :func:`start_git` gave it its own session.
+
+    Imported here, not at module top: ``subprocess_reap`` reads the settings (pydantic), and the bare-interpreter
+    scripts that import this module for ``run_git`` (pipeline-scripts/branch_sync.py, train_content_gate.py) have
+    none -- repo_tests/bare_interpreter_git_scripts_16218_test.py holds that line.
+    """
+    from autobot_shared.subprocess_reap import kill_and_reap  # noqa: PLC0415 (stdlib-only import path, #16218)
+
     await kill_and_reap(proc, bounded=True, process_group=proc in _GROUP_LEADERS)
 
 
