@@ -146,7 +146,7 @@ class ProbeModuleStubs(contextlib.ContextDecorator):
         return self
 
     def _should_own(self, key: str, module: Any) -> bool:
-        return key not in self._stubs._owned and _is_first_party(module)
+        return not self._stubs.owns(key) and _is_first_party(module)
 
     def __exit__(self, *exc: Any) -> None:
         self._stubs.own_imported_since(self._snap, self._should_own)

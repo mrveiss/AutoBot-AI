@@ -162,6 +162,9 @@ class StubSet:
             module.__package__ = name
         return self._install(name, module)
 
+    def owns(self, name: str) -> bool:
+        return name in self._owned
+
     def put(self, name: str, module: types.ModuleType) -> types.ModuleType:
         """Install the caller-built *module* under *name* (refusing a real one), recording what it displaced."""
         self._refuse_if_real(name)
@@ -277,11 +280,10 @@ class StubSet:
 
     def own_imported_since(self, snap: Tuple[set, dict], should_own: Callable[[str, Any], bool]) -> None:
         """Own each module added since *snap* for which ``should_own(key, module)`` holds, so restore drops it."""
-        before, attrs_before = snap
-        for key in [k for k in sys.modules if k not in before and should_own(k, sys.modules[k])]:
+        for key in [k for k in sys.modules if k not in snap[0] and should_own(k, sys.modules[k])]:
             self._displaced.setdefault(key, _MISSING)
             self._owned[key] = sys.modules[key]
-            self._record_import_bind(key, before, attrs_before)
+            self._record_import_bind(key, *snap)
 
     def _record_import_bind(self, key: str, before: set, attrs_before: dict) -> None:
         """Remember the parent attribute the import machinery bound for a key we now own.

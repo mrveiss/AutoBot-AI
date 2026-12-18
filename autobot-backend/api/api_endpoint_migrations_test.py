@@ -25,8 +25,7 @@ Tests validated in Phase 2a migrations:
 - knowledge.py: /health, /search
 - Many subsequent batches (see individual class docstrings for scope)
 
-When reviving a class: remove its per-class skip + add behavior coverage
-elsewhere first, OR convert the class to exercise the endpoint via TestClient.
+When reviving a class: remove its per-class skip + add behavior coverage elsewhere first, OR convert it to TestClient.
 Converted tests go to a module without this skip; do not restore the file-level skip without updating #22754.
 """
 
@@ -40,9 +39,10 @@ import pytest
 from testkit.probe_module_stubs import import_probe_module
 
 # Skipped ON PURPOSE -- #22754 converts it to TestClient behaviour tests per router module (owner: convert, not delete).
+# collection_coverage_test.py checks only that `autobot-backend` is in BACKEND_RUN, not this file.
 pytestmark = pytest.mark.skip(
     reason="#22754 -- PARKED, not passing. 164 classes of inspect.getsource() assertions on the @with_error_handling "
-    "Phase 2a migration rot on refactors; #22754 replaces each with a TestClient behaviour test and lifts this skip."
+    "Phase 2a migration rot on refactors; #22754 replaces each with TestClient tests and lifts this skip."
 )
 
 
