@@ -80,8 +80,20 @@ def _is_concatenated_git_argv(node: ast.Call) -> bool:
     return isinstance(first, ast.Constant) and isinstance(first.value, str) and _names_git(first.value)
 
 
-def _is_qualified_async_spawn(node: ast.Call) -> bool:
-    """``asyncio.subprocess.create_subprocess_exec(...)``: the shared predicate needs a ``Name`` receiver (#22435)."""
+def _asyncio_roots(tree: ast.Module) -> set[str]:
+    """Names bound to the ``asyncio`` package itself: ``asyncio``, plus any ``import asyncio as aio``."""
+    roots = {"asyncio"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots.update(a.asname for a in node.names if a.name == "asyncio" and a.asname)
+    return roots
+
+
+def _is_qualified_async_spawn(node: ast.Call, asyncio_roots: set[str]) -> bool:
+    """``asyncio.subprocess.create_subprocess_exec(...)``, ``asyncio`` under any of its bound names (#22435).
+
+    The shared predicate needs a ``Name`` receiver, so the nested ``<asyncio>.subprocess`` one is matched here.
+    """
     func = node.func
     if not isinstance(func, ast.Attribute) or func.attr not in _ASYNC_SUBPROCESS_CALLS:
         return False
@@ -90,7 +102,7 @@ def _is_qualified_async_spawn(node: ast.Call) -> bool:
         isinstance(owner, ast.Attribute)
         and owner.attr == "subprocess"
         and isinstance(owner.value, ast.Name)
-        and owner.value.id == "asyncio"
+        and owner.value.id in asyncio_roots
     )
 
 
@@ -107,6 +119,7 @@ def count_git_spawns(source: str, *, strict: bool = False) -> int:
             raise
         return 0
     modules, functions = _bindings(tree)
+    asyncio_roots = _asyncio_roots(tree)
     return sum(
         1
         for node in ast.walk(tree)
@@ -114,7 +127,7 @@ def count_git_spawns(source: str, *, strict: bool = False) -> int:
         and (
             _is_subprocess_call(node, modules, functions)
             or _is_async_subprocess_call(node, modules, functions)
-            or _is_qualified_async_spawn(node)
+            or _is_qualified_async_spawn(node, asyncio_roots)
         )
         and (_is_git_argv(node) or _is_concatenated_git_argv(node))
     )
