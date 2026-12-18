@@ -106,6 +106,7 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[deadlock-free-ordering-and-backpressure]] | Acyclic resource ordering, traffic-class lanes and per-lane back-pressure from a router reference design, compared against AutoBot workflow execution, agent coordination and live events; filed #23251–#23261 |
 | [[RES_local-speech-studio-voice-path]] | Local speech studio patterns (echo cancellation, sentence boundaries, engine sidecars, voice leases, provenance) compared against the AutoBot voice path; filed #23312–#23316 |
 | [[okf-bundle-support]] | Open Knowledge Format (OKF) v0.3 compared against the KB trust metadata and the memory library — the existing v0.1 adapter drops every trust field and has no production caller; verification as events with a derived tier, generated-by, sources and stale_after adopted; attested computations and OKF-as-primary-store rejected by hidden metrics; filed umbrella #23345 (#23339–#23344, reopened #10617, #1252) |
+| [[voice-desktop-agent-local-action-guard]] | Voice/text desktop agent with a local approval and target-verification guard, compared against AutoBot desktop, browser and MCP actuation and the voice path; filed umbrella #23346 (#23347–#23351, #23354), decision #23352 |
 
 ## Related Sections
 
