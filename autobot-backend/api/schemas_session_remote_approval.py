@@ -8,16 +8,17 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-#: A Gateway session id (see ``services.remote_approval_sender.gateway_sender``). A destination, never an
-#: authorisation input; whether it is the caller's own Slack conversation is checked against the Gateway.
-_CHANNEL_ID_PATTERN = r"^[A-Za-z0-9_.:-]{1,128}$"
+#: The shape of a channel id (a destination hint, never an authorisation input) and of a stored secret id.
+_ID_PATTERN = r"^[A-Za-z0-9_.:-]{1,128}$"
+#: What the response states about who may answer, so a client never presents ``channel_id`` as the audience.
+ANSWER_AUTHORITY = "verified Slack identity of the session owner; channel_id is a destination hint only"
 
 
 class RemoteApprovalRegister(BaseModel):
     """Body of ``PUT /chat/sessions/{session_id}/remote-approval``; there is deliberately no sender field."""
 
-    secret_id: str = Field(min_length=1, max_length=128)
-    channel_id: str = Field(pattern=_CHANNEL_ID_PATTERN)
+    secret_id: str = Field(pattern=_ID_PATTERN)
+    channel_id: str = Field(pattern=_ID_PATTERN)
 
 
 class RemoteApprovalData(BaseModel):
@@ -27,3 +28,4 @@ class RemoteApprovalData(BaseModel):
     registered: bool
     platform: Optional[str] = None
     channel_id: Optional[str] = None
+    answer_authority: Optional[str] = None

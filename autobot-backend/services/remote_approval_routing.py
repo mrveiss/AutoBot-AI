@@ -63,6 +63,11 @@ class RemoteTarget:
     #: Sender ids allowed to decide this session's approvals (#14068). Empty is
     #: a target nobody may answer from — see ``DeliveredApproval``.
     allowed_senders: tuple[str, ...] = ()
+    #: The stored secret ``allowed_senders`` was verified from (#23307). Empty for a target nothing was verified
+    #: from. While set, the target holds only as long as that secret exists, is still its owner's and is unrotated.
+    bound_secret_id: str = ""
+    bound_owner_id: str = ""
+    bound_version: str = ""
 
 
 class RemoteApprovalRouting:
@@ -89,6 +94,9 @@ class RemoteApprovalRouting:
                     "platform": target.platform,
                     "channel_id": target.channel_id,
                     "allowed_senders": ",".join(sid for sid in target.allowed_senders if sid),
+                    "bound_secret_id": target.bound_secret_id,
+                    "bound_owner_id": target.bound_owner_id,
+                    "bound_version": target.bound_version,
                 },
             )
             await redis.expire(key, REMOTE_FLAG_TTL_SECONDS)
@@ -111,15 +119,40 @@ class RemoteApprovalRouting:
         except Exception as exc:  # noqa: BLE001
             logger.error("Failed to read remote routing for %s: %s", session_id, exc)
             return None
-        platform = _decoded(data, "platform")
-        channel_id = _decoded(data, "channel_id")
-        if not platform or not channel_id:
-            return None
-        return RemoteTarget(
-            platform=platform,
-            channel_id=channel_id,
-            allowed_senders=tuple(part for part in _decoded(data, "allowed_senders").split(",") if part),
-        )
+        target = _target_from_hash(data)
+        if target is None or await self._binding_holds(target):
+            return target
+        logger.warning("Remote routing for %s dropped: the secret it was verified from changed or is gone", session_id)
+        await self.set_remote(session_id, None)
+        return None
+
+    @staticmethod
+    async def _binding_holds(target: RemoteTarget) -> bool:
+        """A target bound to a secret holds only while that secret is unchanged; an unbound one always holds."""
+        if not target.bound_secret_id:
+            return True
+        from services.secret_binding import binding_holds
+
+        try:
+            return await binding_holds(target.bound_owner_id, target.bound_secret_id, target.bound_version)
+        except Exception as exc:  # noqa: BLE001 - unverifiable is not verified: fail closed to in-app
+            logger.error("Could not re-verify the secret a remote target is bound to: %s", exc)
+            return False
+
+
+def _target_from_hash(data: dict) -> Optional[RemoteTarget]:
+    platform = _decoded(data, "platform")
+    channel_id = _decoded(data, "channel_id")
+    if not platform or not channel_id:
+        return None
+    return RemoteTarget(
+        platform=platform,
+        channel_id=channel_id,
+        allowed_senders=tuple(part for part in _decoded(data, "allowed_senders").split(",") if part),
+        bound_secret_id=_decoded(data, "bound_secret_id"),
+        bound_owner_id=_decoded(data, "bound_owner_id"),
+        bound_version=_decoded(data, "bound_version"),
+    )
 
 
 async def deliver_approval(

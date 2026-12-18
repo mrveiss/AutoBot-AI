@@ -12,6 +12,7 @@ refused. Every failure returns None: no verified identity means no remote target
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -23,14 +24,17 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.slack_api import SLACK_API_BASE
 from knowledge.connectors.base import VENDOR_API_EGRESS
 from knowledge.connectors.credential_store import get_credential_store
-from knowledge.connectors.slack import _SLACK_API_BASE
+from services.secret_binding import secret_version
 
 logger = get_logger(__name__)
 
 _CACHE_KEY_PREFIX = "slack:identity:"
 _AUTH_TEST_TIMEOUT_SECONDS = 15.0
+#: A Slack user token. A bot token (``xoxb-``) or any other credential is not a person's identity.
+_USER_TOKEN_PREFIX = "xoxp-"  # nosec B105  # the Slack token-kind marker, not a credential
 
 #: How long a verified identity is trusted before ``auth.test`` is asked again.
 SLACK_IDENTITY_TTL_SECONDS = env_int("AUTOBOT_SLACK_IDENTITY_TTL_SECONDS", 300)
@@ -42,6 +46,8 @@ class SlackIdentity:
 
     team_id: str
     user_id: str
+    #: The version of the stored secret this was verified against; any other version means "verify again".
+    secret_version: str = ""
 
 
 def _identity_from_body(body: Any) -> Optional[SlackIdentity]:
@@ -62,7 +68,7 @@ async def _auth_test(token: str) -> Optional[SlackIdentity]:
     try:
         async with get_http_client().tracked_request(
             "POST",
-            f"{_SLACK_API_BASE}/auth.test",
+            f"{SLACK_API_BASE}/auth.test",
             headers={"Authorization": f"Bearer {token}"},
             timeout=aiohttp.ClientTimeout(total=_AUTH_TEST_TIMEOUT_SECONDS),
             suppress_error_log=True,
@@ -85,29 +91,40 @@ async def _read_token(owner_id: str, secret_id: str) -> Optional[str]:
         logger.warning("Slack credential %s is not usable for its caller: %s", secret_id, type(exc).__name__)
         return None
     token = creds.get("token")
-    return token if isinstance(token, str) and token else None
+    if not isinstance(token, str) or not token.startswith(_USER_TOKEN_PREFIX):
+        logger.warning("Secret %s is not a Slack user token - refused as an approver identity", secret_id)
+        return None
+    return token
 
 
 def _cache_key(owner_id: str, secret_id: str) -> str:
-    return f"{_CACHE_KEY_PREFIX}{owner_id}:{secret_id}"
+    """Hash of the pair, so no two different (owner, secret) pairs can share a key however they are spelled."""
+    digest = hashlib.sha256(f"{owner_id}\0{secret_id}".encode("utf-8")).hexdigest()
+    return f"{_CACHE_KEY_PREFIX}{digest}"
+
+
+def _decode_cached(raw: Any) -> SlackIdentity:
+    data = json.loads(raw)
+    return SlackIdentity(team_id=data["team_id"], user_id=data["user_id"], secret_version=data["secret_version"])
 
 
 async def _cached(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
+    """The cached identity, only while its secret is still there, still the owner's and not rotated since."""
     redis = await get_async_redis_client()
     if redis is None:
         return None
     try:
         raw = await redis.get(_cache_key(owner_id, secret_id))
-        if not raw:
-            return None
-        data = json.loads(raw)
-        return SlackIdentity(team_id=data["team_id"], user_id=data["user_id"])
+        identity = _decode_cached(raw) if raw else None
     except (KeyError, TypeError, ValueError) as exc:
         logger.warning("Ignoring an unreadable cached Slack identity: %s", type(exc).__name__)
         return None
     except Exception as exc:  # noqa: BLE001 - a cache miss is safe, it only costs one auth.test
         logger.error("Slack identity cache read failed: %s", exc)
         return None
+    if identity is None or identity.secret_version != await secret_version(owner_id, secret_id):
+        return None
+    return identity
 
 
 async def _remember(owner_id: str, secret_id: str, identity: SlackIdentity) -> None:
@@ -115,7 +132,9 @@ async def _remember(owner_id: str, secret_id: str, identity: SlackIdentity) -> N
     if redis is None:
         return
     try:
-        payload = json.dumps({"team_id": identity.team_id, "user_id": identity.user_id})
+        payload = json.dumps(
+            {"team_id": identity.team_id, "user_id": identity.user_id, "secret_version": identity.secret_version}
+        )
         await redis.set(_cache_key(owner_id, secret_id), payload, ex=SLACK_IDENTITY_TTL_SECONDS)
     except Exception as exc:  # noqa: BLE001 - not caching is safe, the next call verifies again
         logger.error("Slack identity cache write failed: %s", exc)
@@ -125,16 +144,21 @@ async def verified_slack_identity(owner_id: str, secret_id: str) -> Optional[Sla
     """The Slack person *owner_id*'s stored token *secret_id* proves, else None.
 
     The credential store releases a secret only to its own owner, so one person's token can never vouch for another.
+    A cached answer is used only while the secret's version is unchanged; the version is read **before** the token,
+    so a rotation racing the read leaves a version older than the token and the next use verifies again.
     """
     if not owner_id or not secret_id:
         return None
     identity = await _cached(owner_id, secret_id)
     if identity is not None:
         return identity
-    token = await _read_token(owner_id, secret_id)
+    version = await secret_version(owner_id, secret_id)
+    token = await _read_token(owner_id, secret_id) if version else None
     if token is None:
         return None
-    identity = await _auth_test(token)
-    if identity is not None:
-        await _remember(owner_id, secret_id, identity)
+    verified = await _auth_test(token)
+    if verified is None:
+        return None
+    identity = SlackIdentity(verified.team_id, verified.user_id, version)
+    await _remember(owner_id, secret_id, identity)
     return identity

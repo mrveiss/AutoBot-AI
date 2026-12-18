@@ -70186,6 +70186,8 @@ export interface components {
             platform?: string | null;
             /** Channel Id */
             channel_id?: string | null;
+            /** Answer Authority */
+            answer_authority?: string | null;
         } & {
             [key: string]: unknown;
         };

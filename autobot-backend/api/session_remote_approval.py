@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Request
 
 from api.chat_session_sharing import validate_session_owner
 from api.schemas_common import DataResponse
-from api.schemas_session_remote_approval import RemoteApprovalData, RemoteApprovalRegister
+from api.schemas_session_remote_approval import ANSWER_AUTHORITY, RemoteApprovalData, RemoteApprovalRegister
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
@@ -31,34 +31,34 @@ router = APIRouter(tags=["chat-sessions"])
 _PLATFORM = "slack"
 
 
+#: Ownership reasons that mean nothing was checked: the caller may be the synthetic dev user, so no person is proven.
+_UNPROVEN_OWNERSHIP_REASONS = frozenset({"auth_disabled", "enforcement_disabled"})
+
+
 def _owner_id(ownership: Dict) -> str:
-    """The authenticated owner's id; an unidentifiable caller is refused like an outsider."""
-    owner_id = (ownership.get("user_data") or {}).get("user_id")
+    """The authenticated owner's id; an unidentifiable or unproven caller is refused like an outsider.
+
+    With auth or ownership enforcement disabled the "owner" is a synthetic default user, never a person who proved
+    anything, so no remote target may be written or changed in those modes.
+    """
+    user_data = ownership.get("user_data") or {}
+    if ownership.get("reason") in _UNPROVEN_OWNERSHIP_REASONS or user_data.get("auth_disabled"):
+        raise fixed_refusal(403)
+    owner_id = user_data.get("user_id")
     if not owner_id:
         raise fixed_refusal(403)
     return str(owner_id)
-
-
-async def _require_own_slack_channel(channel_id: str, *identities: str) -> None:
-    """The Gateway session must exist, sit on Slack and belong to the person (their AutoBot or Slack id).
-
-    One refusal for every miss, so an unknown id and someone else's conversation look the same: an approval
-    question is never sent into a conversation the owner is not part of.
-    """
-    from services.gateway.gateway import get_gateway
-
-    gateway_session = await (await get_gateway()).session_manager.get_session(channel_id)
-    if gateway_session is None or gateway_session.channel.value != _PLATFORM:
-        raise fixed_refusal(404)
-    if gateway_session.user_id not in identities:
-        raise fixed_refusal(404)
 
 
 def _data(session_id: str, target: Optional[RemoteTarget]) -> RemoteApprovalData:
     if target is None:
         return RemoteApprovalData(session_id=session_id, registered=False)
     return RemoteApprovalData(
-        session_id=session_id, registered=True, platform=target.platform, channel_id=target.channel_id
+        session_id=session_id,
+        registered=True,
+        platform=target.platform,
+        channel_id=target.channel_id,
+        answer_authority=ANSWER_AUTHORITY,
     )
 
 
@@ -74,13 +74,25 @@ async def register_remote_approval(
     request: Request,
     ownership: Dict = Depends(validate_session_owner),
 ):
-    """Route this session's approvals to a Slack channel; only the verified Slack owner may answer them."""
+    """Register where this session's approvals are asked remotely.
+
+    ``channel_id`` is a destination hint, validated for shape only: nothing here proves the question is delivered
+    only to the owner. The answer authority is separate and comes only from the verified Slack identity of the
+    owner's own stored user token; a request can never name who may answer. The target is bound to that secret and
+    stops holding when the secret is deleted or rotated.
+    """
     owner_id = _owner_id(ownership)
     identity = await verified_slack_identity(owner_id, body.secret_id)
     if identity is None:
         raise fixed_refusal(409)
-    await _require_own_slack_channel(body.channel_id, owner_id, identity.user_id)
-    target = RemoteTarget(platform=_PLATFORM, channel_id=body.channel_id, allowed_senders=(identity.user_id,))
+    target = RemoteTarget(
+        platform=_PLATFORM,
+        channel_id=body.channel_id,
+        allowed_senders=(identity.user_id,),
+        bound_secret_id=body.secret_id,
+        bound_owner_id=owner_id,
+        bound_version=identity.secret_version,
+    )
     if not await RemoteApprovalRouting().set_remote(session_id, target):
         raise fixed_refusal(503)
     logger.info("Remote approval target registered for session %s on %s", session_id, _PLATFORM)

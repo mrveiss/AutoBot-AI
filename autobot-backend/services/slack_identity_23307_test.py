@@ -54,17 +54,21 @@ def _store(token="xoxp-1", error=None):
 GOOD = {"ok": True, "team_id": "T1", "user_id": "U1"}
 
 
-async def _verify(body, status=200):
+def _version(value="v1"):
+    return patch.object(module, "secret_version", AsyncMock(return_value=value))
+
+
+async def _verify(body, status=200, token="xoxp-1", version="v1"):
     http, seen = _http(body, status)
-    store, load = _store()
-    with store, patch.object(module, "get_http_client", return_value=http):
+    store, load = _store(token=token)
+    with store, _version(version), patch.object(module, "get_http_client", return_value=http):
         return await module.verified_slack_identity("owner", "sec"), seen, load
 
 
 @pytest.mark.asyncio
 async def test_a_user_token_resolves_to_its_slack_user_through_guarded_egress(redis):
     identity, seen, load = await _verify(GOOD)
-    assert identity == module.SlackIdentity(team_id="T1", user_id="U1")
+    assert identity == module.SlackIdentity(team_id="T1", user_id="U1", secret_version="v1")
     assert seen["guard_egress"] is module.VENDOR_API_EGRESS
     assert seen["headers"] == {"Authorization": "Bearer xoxp-1"}
     assert load.await_args.args[-1] == "owner"
@@ -94,7 +98,7 @@ async def test_a_non_200_is_refused(redis):
 async def test_a_credential_that_is_not_the_callers_never_reaches_slack(redis, error):
     store, _ = _store(error=error)
     http = MagicMock()
-    with store, patch.object(module, "get_http_client", http):
+    with store, _version(), patch.object(module, "get_http_client", http):
         assert await module.verified_slack_identity("other", "sec") is None
     http.assert_not_called()
 
@@ -103,9 +107,52 @@ async def test_a_credential_that_is_not_the_callers_never_reaches_slack(redis, e
 async def test_a_verified_identity_is_cached_so_slack_is_asked_once(redis):
     await _verify(GOOD)
     store, load = _store()
-    with store, patch.object(module, "get_http_client", MagicMock()):
+    http = MagicMock()
+    with store, _version(), patch.object(module, "get_http_client", http):
         assert (await module.verified_slack_identity("owner", "sec")).user_id == "U1"
     load.assert_not_awaited()
+    http.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_cache_hit_after_the_secret_is_deleted_is_refused(redis):
+    await _verify(GOOD)
+    store, load = _store()
+    with store, _version(None), patch.object(module, "get_http_client", MagicMock()):
+        assert await module.verified_slack_identity("owner", "sec") is None
+    load.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_cache_hit_after_a_rotation_verifies_again(redis):
+    await _verify(GOOD)
+    rotated = {**GOOD, "user_id": "U2"}
+    identity, seen, load = await _verify(rotated, version="v2")
+    assert (identity.user_id, identity.secret_version) == ("U2", "v2")
+    assert seen["url"].endswith("/auth.test")
+    load.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("token", ["xoxb-bot", "plain", "xapp-1"])
+async def test_a_secret_that_is_not_a_slack_user_token_never_reaches_slack(redis, token):
+    http, seen = _http(GOOD)
+    store, _ = _store(token=token)
+    with store, _version(), patch.object(module, "get_http_client", return_value=http):
+        assert await module.verified_slack_identity("owner", "sec") is None
+    assert seen == {}
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [(("a:b", "c"), ("a", "b:c")), (("a", "b\0c"), ("a\0b", "c")), (("ab", ""), ("a", "b"))],
+)
+def test_cache_keys_of_different_pairs_never_collide(first, second):
+    assert module._cache_key(*first) != module._cache_key(*second)
+
+
+def test_contrast_the_same_pair_has_the_same_key():
+    assert module._cache_key("o", "s") == module._cache_key("o", "s")
 
 
 @pytest.mark.asyncio
