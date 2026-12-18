@@ -6,9 +6,9 @@
 
 ``<name>:pending`` holds *name*'s next value until :func:`promote_pending` makes it current. This module is the
 whole life of that row: stage it, drop it, promote it, and invalidate it when the active name is written or deleted
-(:func:`drop_stale`). It reaches the vault's rows only through ``services.slm_vault`` (looked up at call time), and
-``slm_vault`` exposes the public names (``set_pending``, ``delete_pending``, ``promote_pending``, ``pending_name``,
-``staged_token``) as its own, so no caller imports this module.
+(:func:`drop_stale_pending`). It reaches the vault's rows only through ``services.slm_vault`` (looked up at call
+time), and ``slm_vault`` exposes the public names (``set_pending``, ``delete_pending``, ``promote_pending``,
+``pending_name``, ``staged_token``) as its own, so no caller imports this module.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ async def delete_pending(db: AsyncSession | None, name: str, *, actor: str = slm
     return await slm_vault._delete_row(db, pending_name(name), actor)
 
 
-async def drop_stale(session: AsyncSession, name: str, actor: str) -> bool:
+async def drop_stale_pending(session: AsyncSession, name: str, actor: str) -> bool:
     """Remove the value staged for *name* (same transaction, same name lock); ``True`` when one was there.
 
     The active write or delete is the newest word, so an earlier staged value must not be promoted over it, nor

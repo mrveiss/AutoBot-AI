@@ -432,7 +432,7 @@ async def _write_secret(
         row.category = category or row.category or "system"
         row.description = description if description is not None else row.description
         _seal_into(row, value)
-        await pending().drop_stale(session, name, actor)
+        await pending().drop_stale_pending(session, name, actor)
         await session.flush()
         await _audit(name, operation or verb, actor)
         return operation or verb
@@ -452,7 +452,8 @@ async def _delete_row(db: AsyncSession | None, name: str, actor: str) -> bool:
         row = await _find(session, name)
         if row is not None:
             await _remove(session, row)
-        dropped = await pending().drop_stale(session, name, actor)  # also for a name only staged, never promotable
+        # Also for a name only staged, never promotable.
+        dropped = await pending().drop_stale_pending(session, name, actor)
         if row is None:
             await session.flush()
             return dropped
