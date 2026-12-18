@@ -195,6 +195,7 @@ _REAL_SERVICE_MODULES = (
     # #22277: the pure self-model reconcile; its co-located test imports it directly.
     "self_model_reconcile",
     "slm_locale_inputs",  # #22744: code_sync awaits it in the self-sync path; its test imports it
+    "background_tasks",  # #23200: lifespan cancel-all-then-await; its co-located test awaits the real coroutines
 )
 
 # The placeholder a failed real-load falls back to (#15563). Loaded by path for
