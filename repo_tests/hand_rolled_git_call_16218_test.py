@@ -181,6 +181,8 @@ _ALIAS_IMPORT_GIT = "import asyncio.subprocess as sp\nsp.create_subprocess_exec(
 _ALIAS_IMPORT_OTHER = "import asyncio.subprocess as sp\nsp.create_subprocess_exec('ls', 'git')\n"
 _ALIAS_FROM_GIT = "from asyncio import subprocess as sp\nsp.create_subprocess_exec('git', 'status')\n"
 _ALIAS_FROM_OTHER = "from asyncio import subprocess as sp\nsp.create_subprocess_exec('ls', 'git')\n"
+_QUALIFIED_GIT = "import asyncio.subprocess\nasyncio.subprocess.create_subprocess_exec('git', 'status')\n"
+_QUALIFIED_OTHER = "import asyncio.subprocess\nasyncio.subprocess.create_subprocess_exec('ls', 'git')\n"
 _CONCAT_GIT_TUPLE_CHAIN = "import subprocess\nsubprocess.run(('git',) + ['-C', d] + ['fetch'])\n"
 _CONCAT_NOT_GIT = "import subprocess\nsubprocess.run(['terraform'] + ['git'])\n"
 _CONCAT_TAIL_ONLY = "import subprocess\nsubprocess.run(rest + ['git'])\n"
@@ -200,6 +202,7 @@ def test_detector_flags_each_spawn_shape() -> None:
         _CONCAT_GIT_TUPLE_CHAIN,
         _ALIAS_IMPORT_GIT,
         _ALIAS_FROM_GIT,
+        _QUALIFIED_GIT,
     ):
         assert count_git_spawns(source) == 1, source
 
@@ -215,6 +218,7 @@ def test_detector_leaves_alone_what_is_not_a_hand_rolled_spawn() -> None:
         _CONCAT_TAIL_ONLY,
         _ALIAS_IMPORT_OTHER,
         _ALIAS_FROM_OTHER,
+        _QUALIFIED_OTHER,
         "def (:\n",
     ):
         assert count_git_spawns(source) == 0, source

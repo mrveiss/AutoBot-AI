@@ -44,6 +44,8 @@ def repo(tmp_path, monkeypatch):
     _git(tmp_path, "config", "user.name", "t")
     _git(tmp_path, "config", "commit.gpgsign", "false")  # start_git drops GIT_CONFIG_*; keep a global signing key out
     _git(tmp_path, "config", "tag.gpgsign", "false")
+    (tmp_path / "no-hooks").mkdir()  # a host-global core.hooksPath must not reach start_git, which drops GIT_CONFIG_*
+    _git(tmp_path, "config", "core.hooksPath", str(tmp_path / "no-hooks"))
     (tmp_path / "f.txt").write_text("1\n", encoding="utf-8")
     _git(tmp_path, "add", "-A")
     _git(tmp_path, "commit", "-qm", "one")

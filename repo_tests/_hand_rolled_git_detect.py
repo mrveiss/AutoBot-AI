@@ -80,6 +80,20 @@ def _is_concatenated_git_argv(node: ast.Call) -> bool:
     return isinstance(first, ast.Constant) and isinstance(first.value, str) and _names_git(first.value)
 
 
+def _is_qualified_async_spawn(node: ast.Call) -> bool:
+    """``asyncio.subprocess.create_subprocess_exec(...)``: the shared predicate needs a ``Name`` receiver (#22435)."""
+    func = node.func
+    if not isinstance(func, ast.Attribute) or func.attr not in _ASYNC_SUBPROCESS_CALLS:
+        return False
+    owner = func.value
+    return (
+        isinstance(owner, ast.Attribute)
+        and owner.attr == "subprocess"
+        and isinstance(owner.value, ast.Name)
+        and owner.value.id == "asyncio"
+    )
+
+
 def count_git_spawns(source: str, *, strict: bool = False) -> int:
     """Number of hand-rolled git process spawns in *source*.
 
@@ -97,6 +111,10 @@ def count_git_spawns(source: str, *, strict: bool = False) -> int:
         1
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and (_is_subprocess_call(node, modules, functions) or _is_async_subprocess_call(node, modules, functions))
+        and (
+            _is_subprocess_call(node, modules, functions)
+            or _is_async_subprocess_call(node, modules, functions)
+            or _is_qualified_async_spawn(node)
+        )
         and (_is_git_argv(node) or _is_concatenated_git_argv(node))
     )
