@@ -357,7 +357,13 @@ async def _find_system_secret_id(session: AsyncSession, name: str) -> uuid.UUID 
 
 
 async def capture_provider_key(
-    session: AsyncSession, *, name: str, plaintext: str, created_by: uuid.UUID, root_key: bytes | None = None
+    session: AsyncSession,
+    *,
+    name: str,
+    plaintext: str,
+    created_by: uuid.UUID,
+    root_key: bytes | None = None,
+    create_only: bool = False,
 ) -> bool:
     """Mirror a provider-key value into the System vault (idempotent).
 
@@ -368,7 +374,7 @@ async def capture_provider_key(
     generic secrets mirror. Raises on a genuine vault error; callers use
     :func:`mirror_provider_key_best_effort` for the best-effort wrapper.
     ``root_key`` defaults to loading ``AUTOBOT_SECRETS_ROOT_KEY`` (production
-    behaviour); tests pass an explicit key.
+    behaviour); tests pass an explicit key. ``create_only`` returns False for a held name, never rotating it.
     """
     if name not in VAULT_RESOLVED_CREDENTIAL_NAMES:
         return False
@@ -376,12 +382,11 @@ async def capture_provider_key(
 
     service = EnvelopeSecretsService(root_key=root_key)
     existing_id = await _find_system_secret_id(session, name)
+    if existing_id is not None and create_only:
+        return False
     if existing_id is not None:
         await service.rotate_value(
-            session,
-            secret_id=existing_id,
-            new_plaintext=plaintext.encode("utf-8"),
-            actor_vaults={_SYSTEM_VAULT},
+            session, secret_id=existing_id, new_plaintext=plaintext.encode("utf-8"), actor_vaults={_SYSTEM_VAULT}
         )
     else:
         await service.create(
