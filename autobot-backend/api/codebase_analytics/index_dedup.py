@@ -156,17 +156,19 @@ async def claim_redis(key: str):
     return await _redis(key)
 
 
-async def run_claim_readable(key: str) -> bool:
-    """Whether the run claim on ``key`` can be read from Redis now (False: no Redis, or the read fails)."""
+UNREADABLE = object()  # a claim read that could not be made: not the same answer as "no holder" (None)
+
+
+async def run_claim_holder(key: str):
+    """The task the run claim on ``key`` names: None = no claim, ``UNREADABLE`` = no Redis or the read failed."""
     redis = await _redis(key)
     if redis is None:
-        return False
+        return UNREADABLE
     try:
-        await redis.get(f"{_RUN_PREFIX}{key}")
+        return _decode(await redis.get(f"{_RUN_PREFIX}{key}"))
     except Exception as exc:
         _warn_per_process(key, exc)
-        return False
-    return True
+        return UNREADABLE
 
 
 def holds_local_claim(key: str, task_id: str) -> bool:
@@ -253,14 +255,20 @@ async def _beat_is_fresh(task_id: str) -> bool:
 
 
 async def _redis_holder(key: str) -> str | None:
-    redis = await _redis(key)
-    if redis is None:
-        return None
-    try:
-        return _decode(await redis.get(f"{_RUN_PREFIX}{key}"))
-    except Exception as exc:
-        _warn_per_process(key, exc)
-        return None
+    holder = await run_claim_holder(key)
+    return None if holder is UNREADABLE else holder
+
+
+async def live_task_for(key: str):
+    """``running_task_for`` from one claim read: ``UNREADABLE`` when the claim cannot be read, else the live task."""
+    holder = _running.get(key) or await run_claim_holder(key)
+    if holder is None or holder is UNREADABLE:
+        return holder
+    if await _is_live(holder):
+        return holder
+    logger.warning("Index claim on %s names task %s, which is not running: releasing it", key, holder)
+    await release_run(key, holder)
+    return None
 
 
 async def running_task_for(key: str) -> str | None:
@@ -268,14 +276,8 @@ async def running_task_for(key: str) -> str | None:
 
     A holder whose task is gone (crash, restart) is released here and does not count.
     """
-    holder = _running.get(key) or await _redis_holder(key)
-    if holder is None:
-        return None
-    if await _is_live(holder):
-        return holder
-    logger.warning("Index claim on %s names task %s, which is not running: releasing it", key, holder)
-    await release_run(key, holder)
-    return None
+    live = await live_task_for(key)
+    return None if live is UNREADABLE else live
 
 
 async def peek_running_task(key: str) -> str | None:

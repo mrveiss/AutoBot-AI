@@ -18,7 +18,7 @@ clocks agree on when a reservation lapsed.
 import json
 from typing import Dict
 
-from api.codebase_analytics.index_dedup import LOCAL_ONLY, entry_key, run_claim_readable, running_task_for
+from api.codebase_analytics.index_dedup import LOCAL_ONLY, UNREADABLE, entry_key, live_task_for
 from autobot_shared.env_registry_analytics import INDEX_RESERVATION_TTL_DEFAULT_S
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
@@ -95,10 +95,8 @@ async def ack_entry(redis, entry: dict) -> bool:
 
 async def _source_is_live(entry: dict) -> bool | None:
     """Whether a live run claim names the entry's source; None = the claim cannot be read (fail closed)."""
-    key = entry_key(entry)
-    if await running_task_for(key) is not None:
-        return True
-    return False if await run_claim_readable(key) else None  # a failed read looks like "no holder": ask again
+    holder = await live_task_for(entry_key(entry))  # one read: a failed read is never taken for "no holder"
+    return None if holder is UNREADABLE else holder is not None
 
 
 async def _settle_expired(redis, raw: str, score: str) -> int:
@@ -138,7 +136,10 @@ async def _reserved_count(redis) -> int:
 
 
 async def outstanding_reservations() -> int:
-    """How many reservations are held, lapsed or not: each is work a drain has not settled yet (#23264)."""
+    """How many reservations are held, lapsed or not: each is work a drain has not settled yet (#23264).
+
+    0 when Redis cannot be asked: the chain then ends, but the reservation survives for the next ``requeue_lapsed``.
+    """
     return await _on_queue_redis(_reserved_count) or 0
 
 

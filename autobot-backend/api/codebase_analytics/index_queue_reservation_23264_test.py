@@ -31,7 +31,7 @@ async def env(monkeypatch):
     monkeypatch.setattr(progress_tracker, "get_async_redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(res, "get_async_redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=redis))  # the run-claim read
-    monkeypatch.setattr(res, "running_task_for", AsyncMock(side_effect=live.get))
+    monkeypatch.setattr(res, "live_task_for", AsyncMock(side_effect=live.get))
     monkeypatch.setattr(progress_tracker, "running_task_for", AsyncMock(side_effect=live.get))
     monkeypatch.setattr(indexing, "_index_queue", deque())
     monkeypatch.setattr(indexing, "claim_run", AsyncMock(return_value=None))
@@ -158,22 +158,23 @@ async def test_an_expired_reservation_with_a_live_claim_is_never_requeued_or_lau
 async def test_a_claim_that_cannot_be_read_keeps_the_reservation(env, monkeypatch):
     await progress_tracker._pop_queue_entry_redis(ATLAS)
     await _lapse(env)
-    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
+    monkeypatch.setattr(res, "live_task_for", AsyncMock(return_value=index_dedup.UNREADABLE))
     assert await res.requeue_expired(env.redis) == 0
     assert list(await _reserved(env)) == [env.raw] and (await _queue(env)) == []
 
 
 @pytest.mark.asyncio
-async def test_a_holder_read_that_fails_keeps_the_reservation(env, monkeypatch):
+async def test_a_holder_read_that_fails_once_never_requeues_a_live_source(env, monkeypatch):
     await progress_tracker._pop_queue_entry_redis(ATLAS)
     await _lapse(env)
-    broken = MagicMock(get=AsyncMock(side_effect=ConnectionError("read failed")))  # a client, but the GET fails
-    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=broken))
-    assert await res.requeue_expired(env.redis) == 0  # "no holder" would requeue it: a failed read is not that
+    flaky = MagicMock(get=AsyncMock(side_effect=[ConnectionError("read failed"), "task-live"]))  # then a live holder
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=flaky))
+    monkeypatch.setattr(index_dedup, "_is_live", AsyncMock(return_value=True))
+    monkeypatch.setattr(res, "live_task_for", index_dedup.live_task_for)  # the real single read
+    assert await res.requeue_expired(env.redis) == 0  # one read, and it failed: keep, never "no holder"
     assert list(await _reserved(env)) == [env.raw] and (await _queue(env)) == []
-    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=env.redis))
-    assert await res.requeue_expired(env.redis) == 1  # contrast: once the read works, it is re-queued
-    assert (await _reserved(env)) == {} and (await _queue(env)) == [env.raw]
+    assert await res.requeue_expired(env.redis) == 0  # the holder is live: dropped, still never re-queued
+    assert (await _reserved(env)) == {} and (await _queue(env)) == []
 
 
 @pytest.mark.asyncio
