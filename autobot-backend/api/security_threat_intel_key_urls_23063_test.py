@@ -3,6 +3,7 @@
 """The threat-intel status response carries each provider's key page (#23063)."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlparse
 
 import pytest
 
@@ -12,8 +13,7 @@ from constants.threat_intel_constants import KEY_URLS, URLVOID, VIRUSTOTAL
 
 def test_key_urls_name_the_current_providers():
     assert set(KEY_URLS) == {VIRUSTOTAL, URLVOID}
-    assert "apivoid.com" in KEY_URLS[URLVOID]
-    assert "urlvoid.com" not in KEY_URLS[URLVOID]
+    assert urlparse(KEY_URLS[URLVOID]).hostname == "www.apivoid.com"  # the current provider, never the legacy host
 
 
 def test_response_model_declares_key_urls():

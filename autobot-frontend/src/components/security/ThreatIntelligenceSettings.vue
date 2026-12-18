@@ -36,7 +36,10 @@
               : t('security.threatSettings.notConfigured')"
           />
         </div>
-        <a :href="status.key_urls[provider.id]" target="_blank" rel="noopener noreferrer" class="external-link">
+        <a
+          v-if="status.key_urls[provider.id]"
+          :href="status.key_urls[provider.id]"
+          target="_blank" rel="noopener noreferrer" class="external-link">
           {{ t('security.threatSettings.getApiKey') }}
         </a>
       </div>
