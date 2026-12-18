@@ -92,20 +92,85 @@ permissions:
   packages: read  # pull the ghcr CI image mirror (#18160)
 
 jobs:
+  # #22945: which self-hosted tiers have a runner ONLINE right now, asked BEFORE any job is placed on one. A tiny hosted job
+  # of its own, because `changes` picks its own runner and the query cannot run on the runner it is deciding whether to
+  # use. An offline pool takes jobs and queues them for ever (the kali host, 2026-12-18: every trusted run held a queued
+  # provision-packages (kali) job), so `changes` runs on the pool only when one is online, and the `route` step routes a
+  # shard only to a tier with an online runner (kali -> pooled -> hosted).
+  # `/actions/runners` is an administration endpoint GITHUB_TOKEN cannot read (403, see self-hosted-runner-health.yml),
+  # so the query uses AUTOBOT_PUSH_TOKEN, the repository's existing PAT secret (no new credential), and falls back to
+  # GITHUB_TOKEN. FAIL-SAFE: a failed query (no secret, a token without the scope, an API error) counts both tiers as
+  # 0, so the run goes hosted -- it can never queue for ever -- and a ::warning:: names the cause. It queries only
+  # while HEAVY_RUNNER is on, and never on a mirrored fork head (`ci/pr-*`, always hosted).
+  live:
+    name: Count the online self-hosted runners
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      kali_online: ${{ steps.live.outputs.kali_online }}
+      pool_online: ${{ steps.live.outputs.pool_online }}
+      light_online: ${{ steps.live.outputs.light_online }}
+    steps:
+      # scripts/lib only: retry.sh gives `retry_gh` (#22828), so one GitHub 502 does not turn the count into hosted.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/lib
+          persist-credentials: false
+      - name: Count the online self-hosted runners per tier
+        id: live
+        # A mirrored fork head (`ci/pr-*`) is always hosted (HEAVY is false), so the counts are unused there; the
+        # outputs stay empty, which the route step reads as 0 (hosted).
+        if: ${{ !startsWith(github.ref, 'refs/heads/ci/pr-') }}
+        env:
+          GH_TOKEN: ${{ secrets.AUTOBOT_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAVY_ON: ${{ vars.HEAVY_RUNNER == 'on' }}
+        run: |
+          kali=0
+          heavy=0
+          light=0
+          if [ "${HEAVY_ON}" = "true" ]; then
+            source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+            if names=$(retry_gh api --paginate "repos/${REPO}/actions/runners?per_page=100" \
+              --jq '.runners[] | select(.status == "online") | .labels[].name' 2>"${RUNNER_TEMP}/runners.err"); then
+              kali=$(printf '%s\n' "${names}" | grep -cx 'autobot-kali' || true)
+              heavy=$(printf '%s\n' "${names}" | grep -cx 'autobot-heavy' || true)
+              light=$(printf '%s\n' "${names}" | grep -cx 'autobot-light' || true)
+            else
+              # The error text is API-controlled: one line, and no leading `::` that would read as a workflow command.
+              why=$(head -c 300 "${RUNNER_TEMP}/runners.err" | tr '\n\r' '  ' | sed -E 's/^[[:space:]]*(::)+//')
+              echo "::warning::runner query failed, so no self-hosted tier counts as online and the run goes hosted (#22945): ${why}"
+            fi
+          fi
+          {
+            echo "kali_online=${kali}"
+            echo "pool_online=${heavy}"
+            echo "light_online=${light}"
+          } >> "$GITHUB_OUTPUT"
+
   changes:
     # A hand dispatch on a pull request that is not admitted (land-next slot, or a main->release
     # promotion) is safe: `admitted` is read LIVE, every gate fails closed, so no required context can
     # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
-    # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job has no `needs`, so it cannot
-    # read the route step's verdict; it admits only a dispatch the coordinator marked `ours` on a stack, and refuses
-    # every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. The route step below re-checks
-    # a pull request's live author, so this pre-filter is never looser than it.
+    # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job runs before the route
+    # step, so it cannot read that step's verdict. It admits only a dispatch the coordinator marked `ours` on a
+    # stack, and refuses every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. The
+    # route step below re-checks a pull request's live author, so this pre-filter is never looser than it.
+    # #22945: it also needs an online `autobot-heavy` runner (`live`; empty or 0 = hosted), else this job would
+    # queue for ever on an offline pool before any route is decided.
+    needs: [live]
+    # A failed or cancelled-around `live` leaves its outputs empty, which `runs-on` and the route step read as hosted,
+    # so the run degrades to hosted instead of ending red. `!cancelled()` still stops a cancelled run.
+    if: ${{ !cancelled() }}
     runs-on: >-
       ${{ vars.HEAVY_RUNNER == 'on' &&
       (github.event_name == 'workflow_dispatch' && inputs.ours == 'true' &&
       startsWith(github.ref, 'refs/heads/stack/')) &&
       !startsWith(github.ref, 'refs/heads/ci/pr-') &&
+      needs.live.outputs.pool_online != '' && needs.live.outputs.pool_online != '0' &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
@@ -252,6 +317,13 @@ jobs:
           # count) by ci_shard_overflow_23081_test.py.
           POOL_SHARDS: ${{ vars.HEAVY_RUNNER_CAPACITY }}
           KALI_SHARDS: ${{ vars.HEAVY_RUNNER_KALI_SHARDS }}
+          # #22945: online runners per label (the `live` job). A tier with none gets no shards; its shards fall through
+          # kali -> pooled -> hosted. Non-numeric = 0 (hosted). The label autobot-heavy is on the kali runners too, so
+          # the shared-host count is POOL_ONLINE - KALI_ONLINE. The run-wide `runner` is the pool only while one
+          # heavy-capable runner is online, and `gate_runner` only while an `autobot-light` runner is.
+          KALI_ONLINE: ${{ needs.live.outputs.kali_online }}
+          POOL_ONLINE: ${{ needs.live.outputs.pool_online }}
+          LIGHT_ONLINE: ${{ needs.live.outputs.light_online }}
           SHARD_COUNT: '8'
         run: |
           pool="${POOL_SHARDS}"
@@ -260,6 +332,15 @@ jobs:
           kali="${KALI_SHARDS}"
           case "${kali}" in ''|*[!0-9]*) kali=0 ;; esac
           [ "${kali}" -le "${pool}" ] || kali="${pool}"
+          case "${KALI_ONLINE}" in ''|*[!0-9]*) KALI_ONLINE=0 ;; esac
+          case "${POOL_ONLINE}" in ''|*[!0-9]*) POOL_ONLINE=0 ;; esac
+          case "${LIGHT_ONLINE}" in ''|*[!0-9]*) LIGHT_ONLINE=0 ;; esac
+          shared=$(( POOL_ONLINE - KALI_ONLINE ))
+          [ "${shared}" -ge 0 ] || shared=0
+          [ "${kali}" -le "${KALI_ONLINE}" ] || kali="${KALI_ONLINE}"
+          pooled=$(( pool - kali ))
+          [ "${pooled}" -le "${shared}" ] || pooled="${shared}"
+          pool=$(( kali + pooled ))
           kali_route="\"runner\":[\"self-hosted\",\"autobot-kali\"],\"pool\":true"
           pooled_route="\"runner\":[\"self-hosted\",\"autobot-heavy\"],\"pool\":true"
           hosted_route="\"runner\":\"ubuntu-latest\",\"pool\":false"
@@ -290,12 +371,16 @@ jobs:
             [ -z "${kind}" ] || provision="${provision:+${provision},}${kind}"
           done
           echo "provision_routes=[${provision}]" >> "$GITHUB_OUTPUT"
+          # The run-wide runners (#22945): each is the pool only on a trusted run AND while a runner with its label is
+          # online; otherwise hosted, so no direct or reusable-workflow job queues on an offline pool. Independent.
+          runner='"ubuntu-latest"'
+          gate_runner='"ubuntu-latest"'
+          if [ "${HEAVY}" = "true" ] && [ "${POOL_ONLINE}" -gt 0 ]; then runner='["self-hosted","autobot-heavy"]'; fi
+          if [ "${HEAVY}" = "true" ] && [ "${LIGHT_ONLINE}" -gt 0 ]; then gate_runner='["self-hosted","autobot-light"]'; fi
+          echo "runner=${runner}" >> "$GITHUB_OUTPUT"
+          echo "gate_runner=${gate_runner}" >> "$GITHUB_OUTPUT"
           if [ "${HEAVY}" = "true" ]; then
-            echo 'runner=["self-hosted","autobot-heavy"]' >> "$GITHUB_OUTPUT"
-            echo 'gate_runner=["self-hosted","autobot-light"]' >> "$GITHUB_OUTPUT"
-          else
-            echo 'runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
-            echo 'gate_runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
+            echo "Heavy routing (#22945): online runners kali=${KALI_ONLINE} heavy-labelled=${POOL_ONLINE} light=${LIGHT_ONLINE}; shards kali=${kali} pooled=${pooled} hosted=$(( SHARD_COUNT - pool )); runner=${runner} gate_runner=${gate_runner}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           fi
 
       # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
