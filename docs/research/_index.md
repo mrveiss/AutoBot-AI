@@ -103,6 +103,7 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[RES_tiered-moe-expert-streaming-local-inference]] | Tiered MoE expert offload, idle-model residency, prefix-cache reuse and speculative decoding — compared against AutoBot's LLM providers |
 | [[RES_bare-metal-moe-inference-latency-techniques]] | Prefix warm-up while composing and MoE active-parameter sizing for local inference, compared against AutoBot LLM providers and model selection |
 | [[deadlock-free-ordering-and-backpressure]] | Acyclic resource ordering, traffic-class lanes and per-lane back-pressure from a router reference design, compared against AutoBot workflow execution, agent coordination and live events; filed #23251–#23261 |
+| [[okf-bundle-support]] | Open Knowledge Format (OKF) v0.3 compared against the KB trust metadata and the memory library — the existing v0.1 adapter drops every trust field and has no production caller; verification as events with a derived tier, generated-by, sources and stale_after adopted; attested computations and OKF-as-primary-store rejected by hidden metrics; filed umbrella #23345 (#23339–#23344, reopened #10617, #1252) |
 
 ## Related Sections
 
