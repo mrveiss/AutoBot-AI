@@ -210,9 +210,12 @@ _SHARED_ROOTS = ("autobot_shared", "user_management")
 def _holds_mock_of_a_sqlalchemy_name(mod, homes: list) -> bool:
     """Whether *mod* binds a mock under a name real sqlalchemy exports (``func``, ``select``, ...).
 
-    A mock's ``__module__`` is ``unittest.mock``, so the check below cannot see it: a ``user_service_base``
-    first imported against the conftest's sqlalchemy stub kept ``func`` as a mock and broke the login
-    lookup of ``test_slm_login_standalone_21153`` (#23310).
+    A mock's ``__module__`` is ``unittest.mock``, so the ``__module__`` check below cannot see it. Any
+    shared-root module first imported while sqlalchemy was the conftest stub keeps that mock as its global
+    and is then stale for every importer rebuilt against the real ORM. Observed (#23310): ``sso_service``
+    imports the shared ``autobot_shared/user_management/email_normalization.py`` under the stub, so it
+    caches ``func`` as a mock; the rebuilt ``user_service``/``user_service_base`` bind that stale helper
+    and ``test_slm_login_standalone_21153`` broke. Pinned by ``real_orm_import_mock_binding_23310_test``.
     """
     return any(
         isinstance(value, NonCallableMock) and any(hasattr(h, name) for h in homes) for name, value in vars(mod).items()
