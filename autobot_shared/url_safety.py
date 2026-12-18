@@ -149,6 +149,13 @@ def _ip_is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_pr
     return True
 
 
+def _bare_literal(host: str) -> str:
+    """*host* without ONE enclosing ``[...]`` pair and without an IPv6 zone id; stray brackets are kept."""
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    return host.split("%", 1)[0]
+
+
 def _literal_verdict(host: str, *, allow_private: bool = False) -> bool | None:
     """The verdict on *host* when it is an IP literal, else ``None`` (it needs resolving) (#23332).
 
@@ -157,7 +164,7 @@ def _literal_verdict(host: str, *, allow_private: bool = False) -> bool | None:
     here and stay with the resolver and the post-resolution check.
     """
     try:
-        ip = ipaddress.ip_address(host.strip("[]"))
+        ip = ipaddress.ip_address(_bare_literal(host))
     except ValueError:
         return None
     return _ip_is_public(ip, allow_private=allow_private)
@@ -307,9 +314,10 @@ def _safe_literal_ip(host: str, allow_private: bool) -> str | None:
     verdict = _literal_verdict(host, allow_private=allow_private)
     if verdict is None:
         return None
+    bare = _bare_literal(host)
     if not verdict:
-        raise ValueError(f"Host '{host}' resolves to a non-public address: {host}")
-    return host.strip("[]").split("%", 1)[0]
+        raise ValueError(f"Host '{host}' resolves to a non-public address: {bare}")
+    return bare
 
 
 async def resolve_safe_ip_async(

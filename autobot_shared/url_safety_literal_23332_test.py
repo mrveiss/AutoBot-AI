@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import socket
 from unittest.mock import patch
 
 import pytest
@@ -25,11 +26,15 @@ _REFUSED = [
     "fc00::1",
     "::ffff:169.254.169.254",
 ]
+_MALFORMED = ["8.8.8.8]", "[8.8.8.8", "[[8.8.8.8]]", "[::1"]  # stray brackets: never a literal
 _PUBLIC = ["93.184.216.34", "8.8.8.8", "2606:2800:220:1:248:1893:25c8:1946"]
 
 
 class _Spy:
-    """A getaddrinfo that answers a PUBLIC address for everything (the broken-shim case; autobot_shared tests cannot import testkit) and counts calls."""
+    """A getaddrinfo that answers a PUBLIC address for everything (the broken-shim case) and counts calls.
+
+    Local, because autobot_shared tests cannot import testkit.
+    """
 
     def __init__(self) -> None:
         self.calls: list = []
@@ -94,16 +99,47 @@ async def test_inet_aton_loopback_forms_are_refused_by_the_post_resolution_check
     assert calls == [form]
 
 
+def _unresolvable(calls: list):
+    """A getaddrinfo like the real one for a bracket-malformed name: it cannot resolve it."""
+
+    def _resolve(host, *args, **kwargs):
+        calls.append(host)
+        raise socket.gaierror("name or service not known")
+
+    return _resolve
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("literal", _REFUSED + _PUBLIC)
+@pytest.mark.parametrize("host", _MALFORMED)
+async def test_a_host_with_stray_brackets_is_not_a_literal_and_is_never_public(host: str) -> None:
+    """Sync says not public; async hands it to the resolver (it is no literal) and is refused."""
+    calls: list = []
+    with patch(_GETADDRINFO, _unresolvable(calls)):
+        assert not is_public_url(f"http://{host}/")
+        calls.clear()
+        with pytest.raises(ValueError):
+            await resolve_safe_ip_async(host)
+    assert calls == [host]
+
+
+@pytest.mark.asyncio
+async def test_the_refusal_names_the_bare_address_like_the_post_check() -> None:
+    for host, bare in (("[::1]", "::1"), ("fe80::1%eth0", "fe80::1")):
+        with pytest.raises(ValueError, match=f"resolves to a non-public address: {bare}$"):
+            await resolve_safe_ip_async(host)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("literal", _REFUSED + _PUBLIC + _MALFORMED)
 async def test_sync_and_async_guards_agree_on_every_literal(literal: str) -> None:
-    host = f"[{literal}]" if ":" in literal else literal
-    try:
-        await resolve_safe_ip_async(literal)
-        async_verdict = True
-    except ValueError:
-        async_verdict = False
-    assert is_public_url(f"http://{host}/") is async_verdict
+    host = f"[{literal}]" if ":" in literal and not literal.startswith("[") else literal
+    with patch(_GETADDRINFO, _unresolvable([])):
+        try:
+            await resolve_safe_ip_async(literal)
+            async_verdict = True
+        except ValueError:
+            async_verdict = False
+        assert is_public_url(f"http://{host}/") is async_verdict
 
 
 @pytest.mark.asyncio
