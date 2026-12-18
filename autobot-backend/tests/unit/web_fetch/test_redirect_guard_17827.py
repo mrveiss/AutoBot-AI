@@ -11,6 +11,7 @@ before it connects.
 
 from __future__ import annotations
 
+import ipaddress
 from contextlib import ExitStack
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -51,11 +52,20 @@ def _fake_session(calls: list):
     return _Session
 
 
+def _getaddrinfo(host, port, *args, **kwargs):
+    """Faithful to the real resolver: an IP literal answers as itself, any name as a public address."""
+    try:
+        ipaddress.ip_address(host)
+        answer = host
+    except ValueError:
+        answer = "93.184.216.34"
+    return [(2, 1, 6, "", (answer, 0))]
+
+
 def _guarded(calls: list) -> ExitStack:
     stack = ExitStack()
     stack.enter_context(patch("aiohttp.ClientSession", _fake_session(calls)))
-    infos = [(2, 1, 6, "", ("93.184.216.34", 0))]
-    stack.enter_context(patch("autobot_shared.url_safety.socket.getaddrinfo", return_value=infos))
+    stack.enter_context(patch("autobot_shared.url_safety.socket.getaddrinfo", _getaddrinfo))
     return stack
 
 

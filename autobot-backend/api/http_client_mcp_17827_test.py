@@ -10,6 +10,7 @@ IP-pinning connector) is faked, so the allowlist ``hop_check`` and the hop cap a
 
 from __future__ import annotations
 
+import ipaddress
 from contextlib import ExitStack
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlparse
@@ -40,7 +41,8 @@ def _response(status: int, location: str | None = None, url: str = ALLOWED) -> M
 
 
 _PUBLIC_IP = "140.82.112.5"
-_DNS = {"raw.githubusercontent.com": "169.254.169.254"}  # an allowlisted name that resolves to cloud metadata
+# an allowlisted name that resolves to cloud metadata, and the name every resolver maps to loopback
+_DNS = {"raw.githubusercontent.com": "169.254.169.254", "localhost": "127.0.0.1"}
 INTERNAL = "http://127.0.0.1:8001/start"  # allowlisted by the tool; "internal" only when a test says so
 
 
@@ -62,7 +64,13 @@ def _fake_session_class(responses: list, calls: list):
 
 
 def _getaddrinfo(host, port, *args, **kwargs):
-    return [(2, 1, 6, "", (_DNS.get(host, _PUBLIC_IP), 0))]
+    """A resolver faithful to the real one: an IP literal answers as itself, a known name as its fixture."""
+    try:
+        ipaddress.ip_address(host)
+        answer = host
+    except ValueError:
+        answer = _DNS.get(host, _PUBLIC_IP)
+    return [(2, 1, 6, "", (answer, 0))]
 
 
 async def _run(
