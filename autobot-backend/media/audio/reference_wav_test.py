@@ -113,6 +113,11 @@ async def test_a_converter_output_that_is_not_wav_is_rejected():
 # -- the route: what the worker is sent -------------------------------------------------------------------------
 
 
+#: The consent a clone attests (#23316); these tests are about the reference audio, so every clone has it.
+_CONSENT_FIELDS = {"consent_self": True, "consent_speaker": ""}
+_CONSENTED = {"current_user": {"user_id": "u1"}, **_CONSENT_FIELDS}
+
+
 def _upload(data: bytes, name: str) -> UploadFile:
     return UploadFile(file=io.BytesIO(data), filename=name)
 
@@ -124,7 +129,7 @@ async def test_the_route_sends_the_worker_wav_for_an_m4a_and_the_wav_unchanged_f
     sent = []
 
     class Tts:
-        async def create_voice(self, name, audio_bytes, filename):
+        async def create_voice(self, name, audio_bytes, filename, consent=None):
             sent.append((audio_bytes, filename))
             return {"id": "v1", "name": name}
 
@@ -134,9 +139,9 @@ async def test_the_route_sends_the_worker_wav_for_an_m4a_and_the_wav_unchanged_f
         patch("api.voice.resolve_tts_provider", return_value=Tts()),
         patch.object(reference_wav, "get_ffmpeg_service", return_value=service),
     ):
-        await voice_create_api(name="n", audio=_upload(b"\x00\x00\x00\x20ftypM4A..", "memo.m4a"))
+        await voice_create_api(name="n", audio=_upload(b"\x00\x00\x00\x20ftypM4A..", "memo.m4a"), **_CONSENTED)
         original = _wav_bytes()
-        await voice_create_api(name="n", audio=_upload(original, "ref.wav"))
+        await voice_create_api(name="n", audio=_upload(original, "ref.wav"), **_CONSENTED)
     assert sent[0] == (converted, "ref.wav") and is_wav(sent[0][0])  # the m4a reached the worker as WAV
     assert sent[1] == (original, "ref.wav")  # the WAV is untouched
 
@@ -152,7 +157,7 @@ async def test_the_route_answers_garbage_with_a_4xx_and_never_calls_the_worker()
         patch.object(reference_wav, "get_ffmpeg_service", return_value=service),
     ):
         with pytest.raises(HTTPException) as caught:
-            await voice_create_api(name="n", audio=_upload(b"garbage bytes", "memo.m4a"))
+            await voice_create_api(name="n", audio=_upload(b"garbage bytes", "memo.m4a"), **_CONSENTED)
     assert 400 <= caught.value.status_code < 500 and caught.value.detail["code"] == UNSUPPORTED_AUDIO_CODE
     tts.create_voice.assert_not_called()
 
@@ -165,7 +170,7 @@ async def test_a_worker_422_becomes_the_same_4xx():
     tts = type("T", (), {"create_voice": AsyncMock(side_effect=TTSReferenceAudioRejected("Format not recognised"))})()
     with patch("api.voice.resolve_tts_provider", return_value=tts):
         with pytest.raises(HTTPException) as caught:
-            await voice_create_api(name="n", audio=_upload(_wav_bytes(), "ref.wav"))
+            await voice_create_api(name="n", audio=_upload(_wav_bytes(), "ref.wav"), **_CONSENTED)
     assert caught.value.status_code == 422 and caught.value.detail["code"] == UNSUPPORTED_AUDIO_CODE
 
 
@@ -178,7 +183,7 @@ async def test_the_upload_size_cap_still_applies_before_any_conversion():
         patch.object(reference_wav, "get_ffmpeg_service") as svc,
     ):
         with pytest.raises(HTTPException) as caught:
-            await voice_create_api(name="n", audio=_upload(b"x" * 100, "memo.m4a"))
+            await voice_create_api(name="n", audio=_upload(b"x" * 100, "memo.m4a"), **_CONSENTED)
     assert caught.value.status_code == 413
     svc.assert_not_called()
 
@@ -304,7 +309,9 @@ async def _clone(tts, audio: UploadFile):
     from api.voice import voice_clone_api
 
     with patch("api.voice.resolve_tts_provider", return_value=tts):
-        return await voice_clone_api(_clone_request(), text="t", reference_audio=audio, current_user={"role": "user"})
+        return await voice_clone_api(
+            _clone_request(), text="t", reference_audio=audio, current_user={"role": "user"}, **_CONSENT_FIELDS
+        )
 
 
 @pytest.mark.asyncio

@@ -14,8 +14,8 @@ import os
 import re
 from typing import List
 
+from autobot_shared.git_probe import communicate_git, git_verb, start_git
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
@@ -74,12 +74,22 @@ class SkillPromoter:
             await _run_cmd(["ruff", "check", "--fix", skill_py_path])
         ref = f" (#{issue_ref})" if issue_ref else ""
         msg = f"feat(skills): promote {name} skill to builtin{ref}"
-        await _run_cmd(["git", "add", dest], must_succeed=True, env=scrubbed_git_env())
-        await _run_cmd(["git", "commit", "-m", msg], must_succeed=True, env=scrubbed_git_env())
+        await _run_git_must_succeed("add", dest)
+        await _run_git_must_succeed("commit", "-m", msg)
         logger.info("Committed promoted skill: %s", name)
 
 
-async def _run_cmd(cmd: List[str], must_succeed: bool = False, env: dict[str, str] | None = None) -> None:
+async def _run_git_must_succeed(*argv: str) -> None:
+    """Run ``git <argv>`` through the canonical strict-env start (#16218); RuntimeError on failure."""
+    proc = await start_git(*argv)
+    try:
+        _, stderr = await communicate_git(proc, git_verb(argv))
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError(f"Command git {git_verb(argv)} timed out") from exc
+    _check_exit(proc, "git", stderr, must_succeed=True)
+
+
+async def _run_cmd(cmd: List[str], must_succeed: bool = False) -> None:
     """Run a subprocess command; log stderr on failure.
 
     Raises RuntimeError if must_succeed is True and command fails.
@@ -88,11 +98,20 @@ async def _run_cmd(cmd: List[str], must_succeed: bool = False, env: dict[str, st
         *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env=env,
     )
+    await _finish_cmd(proc, cmd[0], must_succeed)
+
+
+async def _finish_cmd(proc: "asyncio.subprocess.Process", name: str, must_succeed: bool) -> None:
+    """Wait for *proc*; log (or raise when *must_succeed*) its stderr on a non-zero exit."""
     _, stderr = await proc.communicate()
+    _check_exit(proc, name, stderr, must_succeed)
+
+
+def _check_exit(proc: "asyncio.subprocess.Process", name: str, stderr: bytes, must_succeed: bool) -> None:
+    """Log (or raise when *must_succeed*) *stderr* of a command that exited non-zero."""
     if proc.returncode != 0:
-        msg = f"Command {cmd[0]} failed: {stderr.decode('utf-8', errors='replace')}"
+        msg = f"Command {name} failed: {stderr.decode('utf-8', errors='replace')}"
         if must_succeed:
             raise RuntimeError(msg)
         logger.warning(msg)

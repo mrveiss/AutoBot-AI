@@ -52,6 +52,9 @@ logger = get_logger(__name__)
 
 VNC_OBSERVATION_TIMEOUT_S = env_int("AUTOBOT_VNC_OBSERVATION_TIMEOUT_S", 1)
 VNC_STATUS_PROBE_TIMEOUT_S = env_int("AUTOBOT_VNC_STATUS_PROBE_TIMEOUT_S", 5)
+# noVNC page path (#22144): one SSOT value for the upstream fetch and probe. The proxy's own route stays the literal
+# `/{vnc_type}/vnc.html`: it is AutoBot's public URL that the frontends call, and the static route guards read it.
+VNC_CLIENT_PATH = config.port.vnc_client_path
 
 REGISTRY_VNC_TYPES = frozenset({"desktop"})  # the desktop VM is the SLM's registered node (find_desktop_vm)
 
@@ -291,7 +294,7 @@ async def get_vnc_client(vnc_type: str, current_user: dict = Depends(get_current
 
     try:
         http_client = get_http_client()
-        async with await http_client.get(f"{endpoint}/vnc.html", guard_egress=EGRESS_POLICY) as response:
+        async with await http_client.get(f"{endpoint}{VNC_CLIENT_PATH}", guard_egress=EGRESS_POLICY) as response:
             if response.status == 200:
                 content = await response.read()
                 return Response(
@@ -309,7 +312,7 @@ async def get_vnc_client(vnc_type: str, current_user: dict = Depends(get_current
                     detail=f"VNC server returned {response.status}",
                 )
     except aiohttp.ClientError as e:
-        logger.error("Failed to fetch vnc.html from %s: %s", endpoint, e)
+        logger.error("Failed to fetch noVNC page %s from %s: %s", VNC_CLIENT_PATH, endpoint, e)
         raise HTTPException(status_code=503, detail="VNC server unavailable")
 
 
@@ -335,7 +338,7 @@ async def get_vnc_status(vnc_type: str, current_user: dict = Depends(get_current
     try:
         http_client = get_http_client()
         async with await http_client.get(
-            f"{endpoint}/vnc.html",
+            f"{endpoint}{VNC_CLIENT_PATH}",
             timeout=aiohttp.ClientTimeout(total=VNC_STATUS_PROBE_TIMEOUT_S),
             guard_egress=EGRESS_POLICY,
         ) as response:
