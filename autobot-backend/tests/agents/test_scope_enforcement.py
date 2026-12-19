@@ -123,14 +123,19 @@ async def test_the_renewal_stops_when_the_run_does(redis, monkeypatch):
 async def test_a_release_failure_does_not_replace_the_runs_outcome(redis, monkeypatch):
     """A registry error in `finally` would surface as a task failure it did not cause."""
 
+    called: list[str] = []
+
     async def _failing_release(scope, **kwargs):
+        called.append(scope)
         raise RuntimeError("redis went away")
 
     monkeypatch.setattr("autobot_shared.coordination.work_claims.release_hold", _failing_release)
 
     async with hold_scopes(["path:a/b.py"], agent_id="agent-1", task_id="t1", intent="write") as held:
         assert held.granted
-    # Reaching here at all is the assertion: the context manager exited cleanly.
+    # Reaching here is the outcome assertion: the context manager exited cleanly. The call record proves the
+    # failing release actually ran, so a future rename of the release call cannot make this test vacuous.
+    assert called == ["path:a/b.py"]
 
 
 @pytest.mark.asyncio
