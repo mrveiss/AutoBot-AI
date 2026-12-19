@@ -170,6 +170,31 @@ def _install_stubs(monkeypatch, vault: SimpleNamespace) -> types.ModuleType:
     return client
 
 
+def _install_pending_store(monkeypatch) -> SimpleNamespace:
+    """Stand in for ``services/pending_backend_copy_deletes`` (#23200): note what was recorded and drained, and when."""
+    pending = SimpleNamespace(recorded=[], drained=[])
+
+    async def record_pending(db, copy_id, provider_name, actor):
+        pending.recorded.append((copy_id, provider_name, actor, db.commits))
+
+    async def drain_pending_quietly(bounded=False):
+        pending.drained.append(_LastDb.db.commits if _LastDb.db is not None else None)
+
+    _module(
+        monkeypatch,
+        "services.pending_backend_copy_deletes",
+        record_pending=record_pending,
+        drain_pending_quietly=drain_pending_quietly,
+    )
+    return pending
+
+
+class _LastDb:
+    """The session of the request in flight, so the stand-in drain can read its commit count."""
+
+    db: "_Db | None" = None
+
+
 @pytest.fixture()
 def vault() -> SimpleNamespace:
     return SimpleNamespace(configured=True, create=AsyncMock(), rotate=AsyncMock(), read=AsyncMock())
@@ -179,11 +204,14 @@ def vault() -> SimpleNamespace:
 def client_for(monkeypatch, vault):
     vault_client = _install_stubs(monkeypatch, vault)
     slm_double = _install_slm_vault(monkeypatch)  # after the stubs, so its error class derives from the stub's
+    pending = _install_pending_store(monkeypatch)
     llm_config = _load(monkeypatch, "_llm_config_under_test_17826", "api/llm_config.py")
 
     def build(db: _Db) -> TestClient:
         app = FastAPI()
         app.include_router(llm_config.router)
+
+        _LastDb.db = db
 
         async def _db():
             yield db
@@ -192,6 +220,7 @@ def client_for(monkeypatch, vault):
         return TestClient(app)
 
     build.slm = slm_double
+    build.pending = pending
     build.vault_client = vault_client
     return build
 
@@ -393,16 +422,39 @@ def test_a_failed_key_delete_is_a_503_and_the_save_does_not_commit(client_for, s
     assert slm.names() == sorted([_REF_NAME, _GONE_REF])
 
 
-def test_a_failed_earlier_copy_delete_is_a_503_and_the_save_does_not_commit(client_for, slm, vault, monkeypatch):
+def test_a_dropped_providers_backend_copy_is_recorded_before_the_commit_and_deleted_only_after_it(
+    client_for, slm, monkeypatch
+):
+    """#23200: the external delete moved after the commit; the save only records it, in its own transaction."""
     uvc = client_for.vault_client
-    monkeypatch.setattr(uvc, "delete_backend_copy", AsyncMock(side_effect=uvc.VaultClientError("down")), raising=False)
-    stored = [{"name": "openai", "enabled": True}, {"name": "gone", "api_key_vault_id": str(uuid.uuid4())}]
+    backend = AsyncMock(return_value=True)
+    monkeypatch.setattr(uvc, "delete_backend_copy", backend, raising=False)
+    copy_id = uuid.uuid4()
+    stored = [{"name": "openai", "enabled": True}, {"name": "gone", "api_key_vault_id": str(copy_id)}]
     db = _Db({"llm_providers": json.dumps(stored)})
 
     put = _put_providers(client_for(db), [{"name": "openai", "enabled": True}])
 
-    assert put.status_code == 503, put.text
-    assert (db.rollbacks, db.commits) == (1, 0)
+    assert put.status_code == 200, put.text
+    backend.assert_not_called()  # the save itself never makes the external call
+    assert client_for.pending.recorded == [(copy_id, "gone", "admin", 0)]  # recorded before the commit ...
+    assert client_for.pending.drained == [1] and db.commits == 1  # ... and performed after it
+
+
+def test_a_failing_commit_after_a_dropped_provider_deletes_no_backend_copy(client_for, slm, monkeypatch):
+    """#23200: the kept provider's key copy is still there when the save's commit fails."""
+    uvc = client_for.vault_client
+    backend = AsyncMock(return_value=True)
+    monkeypatch.setattr(uvc, "delete_backend_copy", backend, raising=False)
+    stored = [{"name": "openai", "enabled": True}, {"name": "gone", "api_key_vault_id": str(uuid.uuid4())}]
+    db = _Db({"llm_providers": json.dumps(stored)})
+    monkeypatch.setattr(db, "commit", AsyncMock(side_effect=RuntimeError("commit failed")))
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        _put_providers(client_for(db), [{"name": "openai", "enabled": True}])
+
+    backend.assert_not_called()
+    assert client_for.pending.drained == []  # the post-commit step never ran
 
 
 def test_a_rename_that_leaves_the_new_name_keyless_is_refused_and_nothing_is_deleted(client_for, slm):
@@ -466,9 +518,11 @@ def test_a_failed_vault_delete_for_the_second_dropped_provider_calls_no_backend_
     assert (db.rollbacks, db.commits) == (1, 0)
 
 
-def test_a_phase_two_backend_failure_on_a_later_provider_is_a_503_and_rolls_back(client_for, slm, vault, monkeypatch):
+def test_two_dropped_providers_record_two_pending_deletes_and_call_no_backend_delete(
+    client_for, slm, vault, monkeypatch
+):
     uvc = client_for.vault_client
-    backend = AsyncMock(side_effect=[True, uvc.VaultClientError("down")])
+    backend = AsyncMock(return_value=True)
     monkeypatch.setattr(uvc, "delete_backend_copy", backend, raising=False)
     vault_delete = AsyncMock(side_effect=[True, True])
     monkeypatch.setattr(slm.module, "delete_secret", vault_delete)
@@ -477,14 +531,13 @@ def test_a_phase_two_backend_failure_on_a_later_provider_is_a_503_and_rolls_back
 
     put = _put_providers(client_for(db), [{"name": "openai", "enabled": True}])
 
-    assert put.status_code == 503, put.text
-    assert put.json()["detail"] == slm.module.EARLIER_COPY_DETAIL
+    assert put.status_code == 200, put.text
     _assert_vault_deletes(vault_delete, refs)
-    assert [c.args for c in backend.await_args_list] == [
-        (uuid.UUID(stored[1]["api_key_vault_id"]),),
-        (uuid.UUID(stored[2]["api_key_vault_id"]),),
+    backend.assert_not_called()
+    assert [(c, n) for c, n, _a, _k in client_for.pending.recorded] == [
+        (uuid.UUID(stored[1]["api_key_vault_id"]), "one"),
+        (uuid.UUID(stored[2]["api_key_vault_id"]), "two"),
     ]
-    assert backend.await_count == 2 and (db.rollbacks, db.commits) == (1, 0)
 
 
 def test_a_rename_with_the_key_re_entered_replaces_the_old_key(client_for, slm):

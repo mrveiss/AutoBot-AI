@@ -47,7 +47,9 @@ redis.call('SET', prefix .. mine, payload, 'EX', ttl)
 redis.call('SADD', idx, mine)
 if renewing then
   local fresh = cjson.decode(payload)
-  fresh.renewals = (cjson.decode(prior).renewals or 0) + 1
+  local before = cjson.decode(prior)
+  fresh.renewals = (before.renewals or 0) + 1
+  fresh.holds = (before.holds or 1) + 1
   payload = cjson.encode(fresh)
   redis.call('SET', prefix .. mine, payload, 'EX', ttl)
   return {'renewed', payload, pruned}
@@ -64,6 +66,31 @@ local idx, prefix = KEYS[1], ARGV[1]
 local mine = ARGV[2] .. '|' .. ARGV[3] .. '|' .. ARGV[4]
 redis.call('SREM', idx, mine)
 return redis.call('DEL', prefix .. mine)
+"""
+
+# One hold gives back its share of a claim. A claim several concurrent holds of one holder
+# share (siblings, or nested) is deleted only when the last of them lets go (#23272); an
+# earlier one just lowers the count and keeps the key's remaining TTL. A claim written
+# before `holds` existed counts as one hold. Returns 0 nothing held, 1 deleted, 2 kept.
+_RELEASE_HOLD_LUA = """
+local idx, prefix = KEYS[1], ARGV[1]
+local mine = ARGV[2] .. '|' .. ARGV[3] .. '|' .. ARGV[4]
+local key = prefix .. mine
+local raw = redis.call('GET', key)
+if not raw then
+  redis.call('SREM', idx, mine)
+  return 0
+end
+local held = cjson.decode(raw)
+local holds = held.holds or 1
+if holds > 1 then
+  held.holds = holds - 1
+  redis.call('SET', key, cjson.encode(held), 'KEEPTTL')
+  return 2
+end
+redis.call('SREM', idx, mine)
+redis.call('DEL', key)
+return 1
 """
 
 # Renew rewrites the payload rather than only calling EXPIRE: `expires_at` is

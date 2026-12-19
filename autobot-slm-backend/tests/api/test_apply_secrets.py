@@ -219,6 +219,8 @@ def vault_routes(monkeypatch):
     monkeypatch.setattr(_secrets_mod, "retrieve_secret", resolver.retrieve_secret)
     monkeypatch.setattr(_secrets_mod, "_legacy_row", AsyncMock(return_value=None))
     monkeypatch.setattr(_secrets_mod, "delete_vault_copy", AsyncMock())
+    monkeypatch.setattr(_secrets_mod, "record_backend_copy_tombstone", AsyncMock())  # #23199: its own test file
+    monkeypatch.setattr(resolver, "_find_tombstone", AsyncMock(return_value=None))
     monkeypatch.setattr(_secrets_mod, "SECRET_TYPE", "system-secret")
     return double
 
@@ -417,3 +419,159 @@ def test_a_create_that_loses_a_concurrent_race_is_a_409_and_rolled_back(vault_ro
 
     assert refused.value.status_code == 409 and db.commits == 0 and db.rollbacks >= 1
     assert race.await_args.kwargs["create_only"] is True
+
+
+class _Refused(Exception):
+    """A real ``ApprovalRefused`` stand-in: the route catches it, so a MagicMock class would never match."""
+
+    def __init__(self, status_code: int, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _delete_without_credentials(vault_routes, monkeypatch, *, proposal):
+    """Delete a key whose main-backend copy could not be looked for; *proposal* is the queue's AsyncMock."""
+    monkeypatch.setattr(_secrets_mod, "delete_vault_copy", AsyncMock(return_value=True))
+    monkeypatch.setattr(_secrets_mod, "propose_remote_copy_removal", proposal)
+    monkeypatch.setattr(_secrets_mod, "ApprovalRefused", _Refused)
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    db.commit = AsyncMock()
+    _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
+    return db
+
+
+def test_a_delete_without_backend_credentials_files_a_removal_proposal_and_audits_the_possible_copy(
+    vault_routes, monkeypatch
+):
+    proposal = AsyncMock(return_value={"approval_id": "a", "status": "pending", "created": True})
+    db = _delete_without_credentials(vault_routes, monkeypatch, proposal=proposal)
+
+    proposal.assert_awaited_once_with(_KEY)
+    db.commit.assert_awaited()
+    assert vault_routes.names() == []
+    trail = [e for e in vault_routes.audit if e["operation"] == "remote-copy-possible"]
+    assert len(trail) == 1 and trail[0]["resource"] == _KEY and trail[0]["proposal"] == "filed"
+    assert "first-value-0123" not in repr(vault_routes.audit)
+
+
+def test_a_standalone_delete_still_succeeds_when_no_approval_queue_exists_and_the_audit_keeps_the_record(
+    vault_routes, monkeypatch
+):
+    proposal = AsyncMock(side_effect=_Refused(503, "the queue cannot be reached"))
+    db = _delete_without_credentials(vault_routes, monkeypatch, proposal=proposal)
+
+    db.commit.assert_awaited()
+    assert vault_routes.names() == []
+    trail = [e for e in vault_routes.audit if e["operation"] == "remote-copy-possible"]
+    assert len(trail) == 1 and trail[0]["proposal"] == "unavailable"
+
+
+def test_a_delete_that_could_consult_the_backend_files_no_proposal_and_records_no_possible_copy(
+    vault_routes, monkeypatch
+):
+    proposal = AsyncMock()
+    monkeypatch.setattr(_secrets_mod, "propose_remote_copy_removal", proposal)
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    monkeypatch.setattr(_secrets_mod, "delete_vault_copy", AsyncMock(return_value=False))
+
+    _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
+
+    proposal.assert_not_awaited()
+    assert [e["operation"] for e in vault_routes.audit] == ["set", "delete"]
+
+
+def _new_root() -> str:
+    import base64
+    import os
+
+    return base64.urlsafe_b64encode(os.urandom(32)).decode()
+
+
+def test_the_abort_route_lifts_a_marked_rotation_audits_it_and_commits(vault_routes):
+    new_root = _new_root()
+    _run(_slm_double.mark_rotation_unmoved(vault_routes, new_root))
+    db = FakeAsyncSession()
+    db.commit = AsyncMock()
+
+    result = _run(_secrets_mod.abort_vault_rotation(_secrets_mod.RotationKey(new_root_key=new_root), db, _ADMIN))
+
+    assert result == {"aborted": True}
+    db.commit.assert_awaited_once()
+    assert [e["operation"] for e in vault_routes.audit] == ["rotation-abort"]
+    assert vault_routes.module.ROTATION_MARKER not in vault_routes.rows
+
+
+def test_the_abort_route_is_a_409_naming_the_entries_already_under_the_new_key(vault_routes):
+    from fastapi import HTTPException
+
+    _run(
+        _secrets_mod.create_secret(
+            _secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), FakeAsyncSession(), _ADMIN
+        )
+    )
+    new_root = _new_root()
+    _run(vault_routes.rotation.rewrap_secret(None, _KEY, new_root, actor="admin"))
+    db = FakeAsyncSession()
+    db.rollback = AsyncMock()
+
+    with pytest.raises(HTTPException) as refused:
+        _run(_secrets_mod.abort_vault_rotation(_secrets_mod.RotationKey(new_root_key=new_root), db, _ADMIN))
+
+    assert refused.value.status_code == 409 and _KEY in refused.value.detail
+    db.rollback.assert_awaited()
+    assert vault_routes.module.ROTATION_MARKER in vault_routes.rows
+
+
+def test_the_abort_route_is_a_404_when_no_rotation_is_marked_and_a_422_for_a_malformed_key(vault_routes):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as none:
+        _run(
+            _secrets_mod.abort_vault_rotation(
+                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
+            )
+        )
+    with pytest.raises(HTTPException) as malformed:
+        _run(
+            _secrets_mod.abort_vault_rotation(
+                _secrets_mod.RotationKey(new_root_key="not-32-bytes"), FakeAsyncSession(), _ADMIN
+            )
+        )
+    assert none.value.status_code == 404 and malformed.value.status_code == 422
+
+
+def test_the_finish_route_removes_the_marker_audits_it_and_commits(vault_routes, monkeypatch):
+    new_root = _new_root()
+    monkeypatch.setenv(_slm_double.ROOT_KEY_ENV, new_root)  # this process has cut over
+    _run(_slm_double.mark_rotation_unmoved(vault_routes, new_root))
+    db = FakeAsyncSession()
+    db.commit = AsyncMock()
+
+    result = _run(_secrets_mod.finish_vault_rotation(_secrets_mod.RotationKey(new_root_key=new_root), db, _ADMIN))
+
+    assert result == {"finished": True}
+    db.commit.assert_awaited_once()
+    assert [e["operation"] for e in vault_routes.audit] == ["rotation-finish"]
+    assert vault_routes.module.ROTATION_MARKER not in vault_routes.rows
+
+
+def test_the_finish_route_is_a_404_without_a_rotation_and_a_422_for_a_key_that_is_not_the_marked_one(vault_routes):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as none:
+        _run(
+            _secrets_mod.finish_vault_rotation(
+                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
+            )
+        )
+    _run(_slm_double.mark_rotation_unmoved(vault_routes, _new_root()))
+    with pytest.raises(HTTPException) as wrong:
+        _run(
+            _secrets_mod.finish_vault_rotation(
+                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
+            )
+        )
+    assert none.value.status_code == 404 and wrong.value.status_code == 422
+    assert vault_routes.module.ROTATION_MARKER in vault_routes.rows
