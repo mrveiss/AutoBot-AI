@@ -40,18 +40,19 @@ class TranscriberOrchestrator:
         self.diarization_service = get_diarization_service()
         self.provider_registry = get_speech_provider_registry()
 
-    async def _route_language(self, recording_id: int, wav_path: str, filename: str) -> tuple[str, str]:
+    async def _route_language(self, recording_id: int, wav_path: str, filename: str) -> tuple[str, str | None]:
         """The language to route the transcription on, and the one to record (#22302).
 
         A decided language with no registered provider (one Whisper hears but no provider covers), and
         audio nobody could decide, are both routed as AUTO_LANGUAGE: Whisper transcribes with no hint.
-        The recorded language is then the audio's best guess, so the stored value is never the routing key.
+        The recorded language is the decided code. Undecided audio records None, not its below-threshold
+        guess, so a stored language is never a guess passed off as a decision, nor the routing key.
         """
         detected = await detect_audio_language(audio_path=wav_path, filename_hint=filename)
         if detected is None:
             raise FileNotFoundError(f"Recording {recording_id}: extracted audio is missing: {wav_path}")
         routing = detected.code if self.provider_registry.get_all_providers(detected.code) else AUTO_LANGUAGE
-        recorded = detected.guess if routing == AUTO_LANGUAGE and detected.guess else detected.code
+        recorded = None if detected.uncertain else detected.code
         logger.info(
             "Recording %d: language=%s routed=%s source=%s confidence=%s",
             recording_id,

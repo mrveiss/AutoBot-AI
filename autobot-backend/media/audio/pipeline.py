@@ -325,7 +325,7 @@ def _first_step_logits(pipe: Any, clip: np.ndarray) -> np.ndarray:
     features = features.to(device=model.device, dtype=model.dtype)
     start = torch.tensor([[model.config.decoder_start_token_id]], device=model.device)
     with _whisper_inference_lock, torch.no_grad():
-        logits = model(input_features=features, decoder_input_ids=start).logits
+        logits = model(input_features=features, decoder_input_ids=start, use_cache=False).logits
     return logits[0, -1].float().cpu().numpy()
 
 

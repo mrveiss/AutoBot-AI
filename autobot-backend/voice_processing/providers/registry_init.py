@@ -85,7 +85,10 @@ def initialize_providers():
     for lang in whisper.supported_languages:
         registry.register(lang, whisper, priority=WHISPER_PRIORITY)
     # #22302: audio heard below the language-ID threshold goes to Whisper with no hint. Only a local model
-    # takes it: no external provider is ever handed audio whose language nobody has decided.
+    # takes it: no external provider is ever handed audio whose language nobody has decided. Generic cannot
+    # take a no-hint transcription anyway. AUTO is routed only after Whisper itself identified the language,
+    # so it is loaded. Its failing at transcribe time ends as TranscriptionUnavailableError, the same as any
+    # local failure.
     registry.register(AUTO_LANGUAGE, whisper, priority=WHISPER_PRIORITY)
 
     # ── Generic fallback ──────────────────────────────────────────────────────

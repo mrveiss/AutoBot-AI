@@ -90,7 +90,11 @@ def filename_language(filename: str) -> Optional[str]:
 
 
 def decide_language(guess: Optional[LanguageGuess], hint: Optional[str]) -> DetectedLanguage:
-    """A confident audio guess wins; below the threshold the filename decides; with neither, AUTO."""
+    """A confident audio guess wins; below the threshold the filename decides; with neither, AUTO.
+
+    Below the threshold a filename token wins even when it contradicts the guess. The uploader named the
+    language, and an uncertain guess is no better evidence than that.
+    """
     if guess is not None and guess.confidence >= env("AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE"):
         return DetectedLanguage(guess.code, SOURCE_AUDIO, guess.code, guess.confidence)
     heard = (guess.code, guess.confidence) if guess is not None else (None, None)
