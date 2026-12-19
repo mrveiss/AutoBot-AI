@@ -99,7 +99,8 @@ async function loadState(): Promise<void> {
   } catch (err) {
     if (gen !== generation) return
     logger.error('Failed to load the remote approval target:', err)
-    errorKey.value = remoteApprovalErrorKey(err)
+    // With nothing known yet the "unknown" alert says it; a refresh that fails after a good read uses the error line.
+    if (stateKnown.value) errorKey.value = remoteApprovalErrorKey(err)
   } finally {
     if (gen === generation) loading.value = false
   }

@@ -201,6 +201,8 @@ async def _legacy_allows_vault_copy(
 
     With *raise_unavailable* that error raises :class:`VaultStoreUnavailable` instead: a failed liveness read is
     "cannot be told", and a caller binding to the served copy must not read it as a confirmed change (#23307).
+    A ``ValueError`` (a corrupt legacy timestamp) is persistent, not transient: such a binding stays UNKNOWN, refused
+    but never revoked or widened, until the row is repaired.
     """
     from services import secrets_service  # local import: the minimal migration-gate promise (module docstring)
 
@@ -208,9 +210,10 @@ async def _legacy_allows_vault_copy(
         db_path = secrets_service.get_secrets_service().db_path
         return await asyncio.to_thread(_legacy_row_is_live_sync, db_path, secret_id, vault_stamp)
     except (sqlite3.Error, ValueError) as exc:
-        logger.warning("Legacy liveness check failed (%s) -- the vault copy is not served", type(exc).__name__)
         if raise_unavailable:
+            logger.warning("Legacy liveness check failed (%s) -- the served copy cannot be told", type(exc).__name__)
             raise VaultStoreUnavailable(type(exc).__name__) from exc
+        logger.warning("Legacy liveness check failed (%s) -- the vault copy is not served", type(exc).__name__)
         return False
 
 
