@@ -123,3 +123,23 @@ def test_an_unreadable_vault_key_is_logged_once_not_on_every_poll(caplog):
     ):
         assert [provider.is_available() for _ in range(3)] == [False] * 3
     assert caplog.text.count("unavailable") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("handler", ["list_providers", "set_provider"])
+async def test_the_provider_routes_read_configured_state_off_the_event_loop(handler):
+    import transcriber.routes.providers as routes
+
+    loop_thread = threading.get_ident()
+    seen: list[int] = []
+
+    def listing() -> list:
+        seen.append(threading.get_ident())
+        return []
+
+    with patch.object(routes, "list_available_providers", listing), patch.object(routes, "set_active_asr_provider"):
+        if handler == "list_providers":
+            await routes.list_providers()
+        else:
+            await routes.set_provider(routes.SetProviderRequest(provider=None))
+    assert seen and loop_thread not in seen
