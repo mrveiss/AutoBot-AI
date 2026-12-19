@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from autobot_shared.http_client import get_http_client
 from llm_shared.models import LLMRequest, LLMSettings, ToolCall, ToolDefinition
 from llm_shared.providers.ollama import OllamaRequestExecutor, _model_supports_tools
@@ -316,3 +318,33 @@ class TestRequestNumCtx:
         provider = _make_provider()
         data = provider.build_request_data(_make_request(), "llama3.1", use_streaming=False)
         assert data["options"]["num_ctx"] == provider.settings.num_ctx
+
+
+class TestStreamCutWithNoAnswer:
+    """#23416: a stream cut by a chunk cap before any answer token fails; it never yields an empty reply."""
+
+    @staticmethod
+    def _response(lines: list[bytes]):
+        async def _gen():
+            for line in lines:
+                yield line
+
+        return MagicMock(content=_gen())
+
+    async def test_a_cap_cut_with_no_content_raises(self):
+        provider = _make_provider()
+        provider.settings.max_total_chunks = 3
+        thinking = b'{"message": {"content": "", "thinking": "hmm"}}\n'
+
+        with pytest.raises(RuntimeError, match="before any answer content"):
+            await provider._process_stream_response(self._response([thinking] * 10), "req-1")
+
+    async def test_the_stream_failure_reaches_the_llm_response_as_an_error_not_an_empty_reply(self):
+        provider = _make_provider()
+        provider.streaming_manager.should_use_streaming.return_value = True
+        provider.stream_response = AsyncMock(side_effect=RuntimeError("stream ended before any answer content"))
+
+        result = await provider.chat_completion(_make_request())
+
+        assert result.error and "any answer content" in result.error
+        assert result.content != "", "the failure text is never an empty stored reply"

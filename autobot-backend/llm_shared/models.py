@@ -97,6 +97,11 @@ class LLMSettings(BaseSettings):
         default=ModelConfig.DEFAULT_MAX_CHUNKS,
         validation_alias="LLM_MAX_CHUNKS",
     )
+    # Bound on every chunk incl. thinking-only ones, so a runaway think loop still ends (#23416)
+    max_total_chunks: int = Field(
+        default=ModelConfig.DEFAULT_MAX_TOTAL_CHUNKS,
+        validation_alias="LLM_MAX_TOTAL_CHUNKS",
+    )
 
 
 @dataclass

@@ -207,6 +207,7 @@ class OllamaRequestExecutor:
         request_id: str,
         fallback_used: bool = False,
         tool_calls: list[ToolCall] | None = None,
+        error: str | None = None,
     ) -> LLMResponse:
         """
         Build LLMResponse from extracted content.
@@ -219,6 +220,7 @@ class OllamaRequestExecutor:
             request_id: Request identifier
             fallback_used: Whether fallback was used
             tool_calls: Optional list of ToolCall objects
+            error: Failure the caller must see instead of the content (#23416)
 
         Returns:
             LLMResponse object
@@ -233,6 +235,7 @@ class OllamaRequestExecutor:
             usage=response.get("usage") or ollama_usage(response) or {},  # #22123: a non-streamed body's own counts
             fallback_used=fallback_used,
             tool_calls=tool_calls,
+            error=error,
             # Issue #14211: populated by _process_stream_response for streamed
             # replies so the TTFT Prometheus histogram receives real samples.
             time_to_first_token_seconds=response.get("time_to_first_token_seconds"),
@@ -349,6 +352,7 @@ class OllamaRequestExecutor:
             processing_time,
             request_id,
             fallback_used=True,
+            error=str(error),  # callers read ``.error`` first; the text is not an answer (#23416)
         )
 
     def _create_streaming_timeout(self) -> aiohttp.ClientTimeout:
@@ -388,12 +392,17 @@ class OllamaRequestExecutor:
             response,
             provider="ollama",
             max_chunks=self.settings.max_chunks,
+            max_total_chunks=self.settings.max_total_chunks,
             max_buffer_size=10 * 1024 * 1024,  # 10MB protection
             usage_sink=usage,
         )
 
         if not completed_successfully:
             logger.warning(f"[{request_id}] Stream did not complete properly")
+            if not accumulated_content:
+                # A thinking model cut by a chunk cap before any answer token must fail, never store "" (#23416)
+                logger.error("[%s] Stream ended with no answer content (chunk cap or provider error)", request_id)
+                raise RuntimeError("stream ended before any answer content was produced")
 
         logger.info(f"[{request_id}] Stream processing completed: " f"{len(accumulated_content)} chars")
 

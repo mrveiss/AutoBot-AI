@@ -90,3 +90,36 @@ class TestTimeToFirstToken:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+_THINKING = b'{"message": {"role": "assistant", "content": "", "thinking": "hmm"}}\n'
+_ANSWER = b'{"message": {"content": "ok"}}\n'
+_DONE = b'{"done": true}\n'
+
+
+class TestThinkingChunksAndChunkCaps:
+    """#23416: ``max_chunks`` bounds content-bearing chunks; ``max_total_chunks`` bounds every chunk."""
+
+    async def test_thinking_only_chunks_do_not_count_toward_max_chunks(self):
+        response = _FakeResponse([_THINKING] * 50 + [_ANSWER, _DONE])
+
+        content, completed, _ = await process_llm_stream(response, provider="ollama", max_chunks=5)
+
+        assert (content, completed) == ("ok", True), "50 thinking chunks must not hit a 5-chunk content cap"
+
+    async def test_content_chunks_still_hit_max_chunks(self):
+        response = _FakeResponse([_ANSWER] * 10 + [_DONE])
+
+        content, completed, _ = await process_llm_stream(response, provider="ollama", max_chunks=3)
+
+        assert completed is False
+        assert content == "ok" * 3
+
+    async def test_thinking_chunks_count_toward_max_total_chunks(self):
+        response = _FakeResponse([_THINKING] * 50 + [_ANSWER, _DONE])
+
+        content, completed, _ = await process_llm_stream(
+            response, provider="ollama", max_chunks=1000, max_total_chunks=10
+        )
+
+        assert (content, completed) == ("", False), "a runaway think loop still ends at the total bound"

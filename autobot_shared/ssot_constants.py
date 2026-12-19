@@ -207,6 +207,7 @@ class ModelConfig:
     DEFAULT_MAX_CONCURRENT_REQUESTS: int = 8
     DEFAULT_CACHE_TTL: int = 300  # TTL_5_MINUTES — hardcoded to avoid forward-ref
     DEFAULT_MAX_CHUNKS: int = 1000
+    DEFAULT_MAX_TOTAL_CHUNKS: int = 16000  # all chunks, thinking too: ~1/token = 1000 answer + ~15k thinking (#23416)
 
     # RAG search settings
     RAG_DEFAULT_MAX_RESULTS: int = 5
@@ -283,8 +284,7 @@ class ModelConstants:
 # #15912: `MODEL_PRICING_PER_1K_TOKENS` and `MODEL_COSTS_PER_1M_TOKENS` were two
 # more literal price tables here. Both are now views over
 # `autobot_shared.model_pricing.MODEL_PRICING_PER_1M_TOKENS` and are imported from
-# that module. They are not re-exported here for the same circular-import reason
-# the note above gives for the canonical table.
+# that module, not re-exported here for the circular-import reason noted above.
 #
 # They were kept in step by hand and had stopped being: the per-1K table priced
 # `gpt-4o` at 5.00/15.00 and `gpt-3.5-turbo` at 1.50/2.00 per 1M, against
