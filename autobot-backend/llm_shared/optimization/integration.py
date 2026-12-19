@@ -181,6 +181,7 @@ class OptimizedLLMMiddleware:
             model_name=request.model_name,
             temperature=request.temperature,
             max_tokens=request.max_tokens,
+            max_tokens_explicit=request.max_tokens_explicit,  # a caller cap survives compression (#23416)
             top_p=request.top_p,
             frequency_penalty=request.frequency_penalty,
             presence_penalty=request.presence_penalty,

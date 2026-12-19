@@ -83,6 +83,12 @@ export { initialsOf } from './src/utils/initials'
 export { default as BasePagination } from './src/components/BasePagination.vue'
 export type { PaginationLabels } from './src/components/BasePagination.vue'
 
+export { default as BaseTree } from './src/components/BaseTree.vue'
+export type { TreeItem, TreeNodeScope, TreeContext } from './src/components/BaseTreeItem.vue'
+
+export { default as BaseTimeline } from './src/components/BaseTimeline.vue'
+export type { TimelineItem, TimelineStatus, TimelineLabels } from './src/components/BaseTimeline.vue'
+
 export { default as BaseFormField } from './src/components/BaseFormField.vue'
 
 // Page title row and trail (#17563).
