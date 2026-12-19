@@ -108,6 +108,7 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[okf-bundle-support]] | Open Knowledge Format (OKF) v0.3 compared against the KB trust metadata and the memory library — the existing v0.1 adapter drops every trust field and has no production caller; verification as events with a derived tier, generated-by, sources and stale_after adopted; attested computations and OKF-as-primary-store rejected by hidden metrics; filed umbrella #23345 (#23339–#23344, reopened #10617, #1252) |
 | [[voice-desktop-agent-local-action-guard]] | Voice/text desktop agent with a local approval and target-verification guard, compared against AutoBot desktop, browser and MCP actuation and the voice path; filed umbrella #23346 (#23347–#23351, #23354), decision #23352 |
 | [[company-workspace-and-kb-integration]] | Flowplan as a Company OS plugin: documents, databases and whiteboards in an outside container, signed in through AutoBot, synced into the KB with source permissions kept; umbrella #23335 (#23336–#23338, #23353, #23355, #23356) |
+| [[evolved-pairwise-preference-evaluator]] | Evolving an interpretable LLM-judge evaluator from pairwise human preferences, compared against the judges, the trajectory eval harness and its comparison; a sign-test change gate with harm check and judge–human agreement reporting adopted, full evaluator evolution and pair mining rejected by hidden metrics; filed #23465, #23466, additions on #19789, #16133, #23450 |
 
 ## Related Sections
 
