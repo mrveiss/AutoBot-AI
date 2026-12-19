@@ -1076,7 +1076,11 @@ app.post('/automation', async (req, res) => {
         if (target.error) {
           return res.status(400).json({ success: false, error: target.error, action });
         }
-        await target.locator.click({ timeout: params.timeout || 10000 });
+        try {
+          await target.handle.click({ timeout: params.timeout || 10000 });
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
         result = { success: true, index: params.index, resolved: target.element };
         break;
       }
@@ -1085,7 +1089,11 @@ app.post('/automation', async (req, res) => {
         if (target.error) {
           return res.status(400).json({ success: false, error: target.error, action });
         }
-        await target.locator.fill(params.value, { timeout: params.timeout || 10000 });
+        try {
+          await target.handle.fill(params.value, { timeout: params.timeout || 10000 });
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
         result = { success: true, index: params.index, resolved: target.element };
         break;
       }
@@ -1094,7 +1102,11 @@ app.post('/automation', async (req, res) => {
         if (target.error) {
           return res.status(400).json({ success: false, error: target.error, action });
         }
-        await target.locator.selectOption(params.value);
+        try {
+          await target.handle.selectOption(params.value);
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
         result = { success: true, index: params.index, resolved: target.element };
         break;
       }
@@ -1103,7 +1115,11 @@ app.post('/automation', async (req, res) => {
         if (target.error) {
           return res.status(400).json({ success: false, error: target.error, action });
         }
-        await target.locator.hover();
+        try {
+          await target.handle.hover();
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
         result = { success: true, index: params.index, resolved: target.element };
         break;
       }

@@ -365,15 +365,15 @@ def _get_browser_interaction_tools() -> List[MCPTool]:
 
 _TIMEOUT_PROPERTY = {"timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000}}
 _VALUE_PROPERTY = {"value": {"type": "string", "description": "Value for the element"}}
-
-_BY_INDEX = " by its numbered index from the page's element menu"
+_NUMBERED = " by its numbered index"
+_BY_INDEX = _NUMBERED + " from the page's element menu"
 
 #: (name, description, extra input properties, extra required) for each index-addressed tool (#11537).
 _INDEXED_TOOL_SPECS = (
     ("click_index", "Click an interactive element" + _BY_INDEX, _TIMEOUT_PROPERTY, []),
     ("fill_index", "Fill an interactive element" + _BY_INDEX, {**_VALUE_PROPERTY, **_TIMEOUT_PROPERTY}, ["value"]),
-    ("select_index", "Select a dropdown option on an element" + _BY_INDEX, _VALUE_PROPERTY, ["value"]),
-    ("hover_index", "Hover over an interactive element" + _BY_INDEX, {}, []),
+    ("select_index", "Select a dropdown option on an element identified" + _NUMBERED, _VALUE_PROPERTY, ["value"]),
+    ("hover_index", "Hover over an interactive element" + _NUMBERED, {}, []),
 )
 
 

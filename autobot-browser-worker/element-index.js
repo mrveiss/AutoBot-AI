@@ -159,34 +159,52 @@ function resolveElementByIndex(elements, index, binding) {
   return mismatch ? { error: `Page changed: ${mismatch} ${PAGE_CHANGED_HINT}` } : { element: target };
 }
 
-const LIVE_CHECK_TIMEOUT_MS = Number(process.env.AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS) || 5000;
+const DEFAULT_LIVE_CHECK_TIMEOUT_MS = 5000;
+
+/** The action-time re-check timeout from the environment; non-numeric or non-positive yields the default. */
+function liveCheckTimeoutMs(env = process.env) {
+  const parsed = parseInt(env.AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS || '', 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_LIVE_CHECK_TIMEOUT_MS;
+}
+
+const REVERIFY_FAILED = (index) =>
+  `Page changed: element [${index}] could not be re-verified. ${PAGE_CHANGED_HINT}`;
 
 /**
  * Close the check-to-act window (#23348). The menu snapshot was verified against the binding, but the action runs on
- * a positional xpath, so the node can change in between. Re-read role/name from the located node itself (same
+ * a positional xpath, so the node can change in between. Re-read role/name from the pinned node itself (same
  * derivation as the menu) and run the same bindingMismatch on it. Fails closed: an unreadable node is a refusal.
- * @param {object} locator - Playwright Locator (or a test double exposing `.evaluate`).
+ * @param {object} handle - Playwright ElementHandle (or a test double exposing `.evaluate`).
  * @param {object} element - The resolved menu entry (supplies the index for the refusal text).
  * @param {{role:*, name:*}} binding - See bindingFromParams().
  * @returns {Promise<string|null>} A refusal message (never live page text), or null when still the approved element.
  */
-async function liveBindingMismatch(locator, element, binding) {
+async function liveBindingMismatch(handle, element, binding) {
   let live;
   try {
-    live = await locator.evaluate(LIVE_ELEMENT_SCRIPT, undefined, { timeout: LIVE_CHECK_TIMEOUT_MS });
+    live = await handle.evaluate(LIVE_ELEMENT_SCRIPT);
   } catch (err) {
-    return `Page changed: element [${element.index}] could not be re-verified. ${PAGE_CHANGED_HINT}`;
+    return REVERIFY_FAILED(element.index);
   }
   const mismatch = bindingMismatch({ index: element.index, ...live }, binding);
   return mismatch ? `Page changed: ${mismatch} ${PAGE_CHANGED_HINT}` : null;
 }
 
+/** Pin ONE node for check and act: the handle, or null when the selector no longer resolves (fail closed). */
+async function pinElement(page, selector) {
+  try {
+    return await page.locator(selector).elementHandle({ timeout: liveCheckTimeoutMs() });
+  } catch (err) {
+    return null;
+  }
+}
+
 /**
  * The single entry for all four index actions: fresh menu, count/role/name binding on the snapshot, then the
- * action-time re-check on the located element. Act only on the returned `locator`.
+ * action-time re-check on one pinned element handle. Act only on the returned `handle`, and dispose it afterwards.
  * @param {object} page - Playwright Page.
  * @param {object} params - Raw tool params.
- * @returns {Promise<{element:object, locator:object}|{error:string}>}
+ * @returns {Promise<{element:object, handle:object}|{error:string}>}
  */
 async function resolveLiveIndexTarget(page, params) {
   const elements = await collectIndexedElements(page);
@@ -195,9 +213,16 @@ async function resolveLiveIndexTarget(page, params) {
   if (resolved.error) {
     return resolved;
   }
-  const locator = page.locator(resolved.element.selector);
-  const error = await liveBindingMismatch(locator, resolved.element, binding);
-  return error ? { error } : { element: resolved.element, locator };
+  const handle = await pinElement(page, resolved.element.selector);
+  if (!handle) {
+    return { error: REVERIFY_FAILED(resolved.element.index) };
+  }
+  const error = await liveBindingMismatch(handle, resolved.element, binding);
+  if (error) {
+    await handle.dispose().catch(() => {});
+    return { error };
+  }
+  return { element: resolved.element, handle };
 }
 
 /*
@@ -257,4 +282,7 @@ module.exports = {
   liveBindingMismatch,
   resolveLiveIndexTarget,
   LIVE_ELEMENT_SCRIPT,
+  DESCRIBE_ELEMENT_SRC,
+  liveCheckTimeoutMs,
+  DEFAULT_LIVE_CHECK_TIMEOUT_MS,
 };
