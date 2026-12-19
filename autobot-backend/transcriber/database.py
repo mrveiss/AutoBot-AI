@@ -442,9 +442,7 @@ async def get_transcriber_db() -> Database:
     if _db_instance is None:
         async with _db_lock:
             if _db_instance is None:  # re-check: another caller may have built it
-                path = transcriber_db_path()  # the backend's file too, never a cwd literal (#23454)
-                path.parent.mkdir(parents=True, exist_ok=True)  # Celery may start before the backend made it
-                db_path = str(path)
+                db_path = str(transcriber_db_path())  # the backend's file too; its directory is made there (#23454)
                 db = Database(db_path)
                 await db.connect()  # publish the singleton only once setup succeeded
                 _db_instance = db

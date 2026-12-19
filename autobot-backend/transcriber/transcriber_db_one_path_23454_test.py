@@ -100,3 +100,10 @@ async def test_celery_creates_the_directory_when_it_starts_before_the_backend(ba
 def test_a_relative_upload_dir_is_resolved_against_base_dir_not_the_cwd(base: Path, monkeypatch) -> None:
     monkeypatch.setattr(upload_security, "_configured_upload_dir", lambda: " uploads-x ")
     assert upload_security.get_upload_base_dir() == (base / "uploads-x").resolve()
+
+
+@pytest.mark.asyncio
+async def test_the_backend_creates_an_overrides_missing_directory_at_startup(base: Path, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_DB_PATH", str(tmp_path / "not-yet" / "t.db"))
+    await lifespan._init_transcriber_db(SimpleNamespace(state=SimpleNamespace()))
+    assert (tmp_path / "not-yet").is_dir()

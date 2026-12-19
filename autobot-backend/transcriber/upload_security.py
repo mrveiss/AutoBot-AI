@@ -48,10 +48,13 @@ def transcriber_db_path() -> Path:
     """The transcriber's SQLite file: the one path the backend and the Celery pipeline both open (#23454).
 
     ``AUTOBOT_TRANSCRIBER_DB_PATH`` (SSOT ``base_dir``-relative unless absolute), else ``transcriber.db``
-    in :func:`transcriber_data_dir`.
+    in :func:`transcriber_data_dir`. Its directory is created here, so whichever process opens the file
+    first (the backend at startup, or Celery) never fails on a missing parent.
     """
     configured = (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
-    return config.path.resolve(configured).resolve() if configured else transcriber_data_dir() / TRANSCRIBER_DB_NAME
+    path = config.path.resolve(configured).resolve() if configured else transcriber_data_dir() / TRANSCRIBER_DB_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def _configured_upload_dir() -> str:
