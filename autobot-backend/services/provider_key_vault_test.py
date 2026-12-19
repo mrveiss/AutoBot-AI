@@ -223,7 +223,6 @@ async def test_create_only_never_rotates_a_held_name_and_still_creates_an_absent
     monkeypatch.setattr(vault, "_find_system_secret_id", AsyncMock(return_value=uuid.uuid4() if held else None))
     monkeypatch.setattr(EnvelopeSecretsService, "rotate_value", rotate)
     monkeypatch.setattr(EnvelopeSecretsService, "create", create)
-    monkeypatch.setattr(vault, "refresh_hydrated_key", lambda *_a: None)
 
     wrote = await vault.capture_provider_key(
         object(),
