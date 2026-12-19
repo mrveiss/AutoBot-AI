@@ -781,6 +781,9 @@
     "speech": {
       "url": "um link",
       "path": "um caminho de arquivo"
+    },
+    "errors": {
+      "inUse": "Esta voz está a ser usada numa síntese neste momento. Tente eliminá-la novamente daqui a pouco."
     }
   },
   "analytics": {
