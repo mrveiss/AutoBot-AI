@@ -77,8 +77,11 @@ def test_exit_leaves_probes_alone_when_untouched(fake_health):
 
 def test_exit_restores_even_when_ownership_scan_raises(fake_health, monkeypatch):
     """try/finally: restore and probe rollback still run if own_imported_since raises."""
+    # A real utils.error_catalog loaded by an earlier test makes the stub install a no-op: unload it so the stub is ours.
+    monkeypatch.delitem(sys.modules, _MARKER, raising=False)
     stubs = ProbeModuleStubs(schemas_fallback=_boom_free_fallback)
     stubs.__enter__()
+    assert _MARKER in sys.modules
     fake_health._PROBES["leaked"] = object()
     monkeypatch.setattr(stubs._stubs, "own_imported_since", lambda *a: (_ for _ in ()).throw(ValueError("scan")))
     with pytest.raises(ValueError):

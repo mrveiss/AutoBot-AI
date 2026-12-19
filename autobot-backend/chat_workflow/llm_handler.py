@@ -995,13 +995,13 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         Raises:
             asyncio.TimeoutError: If Redis operation times out (logged, returns None)
         """
-        if (client := await self._chat_redis()) is None:
+        if (redis := await self._chat_redis()) is None:
             return None
 
         session_key = f"chat:session:{session_id}"
         try:
             session_data_json = await asyncio.wait_for(
-                client.get(session_key),
+                redis.get(session_key),
                 timeout=_ssot_config.timeout.redis_op,
             )
             if not session_data_json:
