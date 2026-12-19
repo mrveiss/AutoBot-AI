@@ -61,6 +61,12 @@ export class HttpError extends Error {
   get detail(): string | null {
     return detailText(this.details?.detail)
   }
+
+  /** The backend's stable refusal code, `{"detail": {"code": ...}}`, else null: match on it, never on the text. */
+  get code(): string | null {
+    const detail = this.details?.detail as { code?: unknown } | null | undefined
+    return typeof detail === 'object' && detail !== null && typeof detail.code === 'string' ? detail.code : null
+  }
 }
 
 /** Narrowing helper for catch blocks: `if (isHttpError(e) && e.status === 404)`. */
