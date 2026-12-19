@@ -4,7 +4,7 @@
     <p class="text-sm text-autobot-text-secondary mb-3">{{ $t('chat.settings.remoteApproval.description') }}</p>
 
     <p v-if="state.registered" data-testid="remote-approval-status">
-      {{ $t('chat.settings.remoteApproval.registered', { channel: state.channel_id }) }}
+      {{ $t('chat.settings.remoteApproval.registered') }}
     </p>
     <p v-else-if="state.revoked" role="alert" data-testid="remote-approval-revoked">
       {{ $t('chat.settings.remoteApproval.revoked') }}
@@ -20,9 +20,6 @@
         <option value="" disabled>{{ $t('chat.settings.remoteApproval.accountPlaceholder') }}</option>
         <option v-for="s in secrets" :key="s.id" :value="s.id">{{ labelOf(s) }}</option>
       </select>
-      <input v-model.trim="channelId" type="text" class="w-full px-3 py-2 border border-autobot-border rounded-md text-sm bg-autobot-bg-secondary text-autobot-text-primary" data-testid="remote-approval-channel"
-        :aria-label="$t('chat.settings.remoteApproval.channelLabel')"
-        :placeholder="$t('chat.settings.remoteApproval.channelPlaceholder')" />
       <div class="flex gap-2">
         <BaseButton size="sm" :disabled="!canSave || busy || loading" data-testid="remote-approval-save" @click="save">
           {{ $t('chat.settings.remoteApproval.save') }}
@@ -69,14 +66,13 @@ const ROUTE = '/api/chat/sessions/{session_id}/remote-approval' as const
 const state = ref<RemoteApprovalState>(emptyRemoteApproval(props.sessionId))
 const secrets = ref<OwnSecret[]>([])
 const secretId = ref('')
-const channelId = ref('')
 const busy = ref(false)
 // True until the session's target read settles: a mutation started earlier would supersede the only read,
 // and a refused one would then leave the empty placeholder state on screen.
 const loading = ref(true)
 const errorKey = ref('')
 const accountsErrorKey = ref('')
-const canSave = computed(() => !!secretId.value && !!channelId.value)
+const canSave = computed(() => !!secretId.value)
 
 // Bumped by every read start, mutation start and session change: a completion applies only while it is current,
 // so a late read never overwrites a save, and nothing from another session lands in this one.
@@ -126,7 +122,7 @@ async function loadSecrets(): Promise<void> {
 }
 
 async function save(): Promise<void> {
-  const body = { secret_id: secretId.value, channel_id: channelId.value }
+  const body = { secret_id: secretId.value }
   await run(() => ApiClient.call('put', ROUTE, { path: { session_id: props.sessionId }, body }))
 }
 

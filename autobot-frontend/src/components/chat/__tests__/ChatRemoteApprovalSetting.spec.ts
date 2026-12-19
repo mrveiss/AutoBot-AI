@@ -31,7 +31,7 @@ function answer(state: Record<string, unknown>) {
   call.mockImplementation(async (method: string, path: string) => {
     if (path === '/api/chat/remote-approval/accounts') return { data: { accounts: [{ id: 'sec-1', name: 'My Slack' }] } }
     if (method === 'get') return data(state)
-    return data({ registered: method === 'put', channel_id: 'C1' })
+    return data({ registered: method === 'put' })
   })
 }
 
@@ -47,7 +47,7 @@ beforeEach(() => {
 
 describe('ChatRemoteApprovalSetting', () => {
   it('reads the current target for the session and lists the caller-owned accounts from the owner-scoped route', async () => {
-    answer({ registered: true, channel_id: 'C1' })
+    answer({ registered: true })
     const wrapper = await mountSetting()
     expect(call).toHaveBeenCalledWith('get', ROUTE, { path: { session_id: SID } })
     expect(call).toHaveBeenCalledWith('get', '/api/chat/remote-approval/accounts')
@@ -63,20 +63,19 @@ describe('ChatRemoteApprovalSetting', () => {
     expect((await mountSetting()).find('[data-testid="remote-approval-unverified"]').exists()).toBe(true)
   })
 
-  it('saves the chosen secret and channel with PUT', async () => {
+  it('saves the chosen secret alone with PUT (no channel)', async () => {
     answer({})
     const wrapper = await mountSetting()
     await wrapper.find('[data-testid="remote-approval-secret"]').setValue('sec-1')
-    await wrapper.find('[data-testid="remote-approval-channel"]').setValue('C1')
     await wrapper.find('[data-testid="remote-approval-save"]').trigger('click')
     await flushPromises()
     expect(call).toHaveBeenCalledWith('put', ROUTE, {
-      path: { session_id: SID }, body: { secret_id: 'sec-1', channel_id: 'C1' },
+      path: { session_id: SID }, body: { secret_id: 'sec-1' },
     })
   })
 
   it('removes the target with DELETE', async () => {
-    answer({ registered: true, channel_id: 'C1' })
+    answer({ registered: true })
     const wrapper = await mountSetting()
     await wrapper.find('[data-testid="remote-approval-clear"]').trigger('click')
     await flushPromises()
@@ -91,7 +90,6 @@ describe('ChatRemoteApprovalSetting', () => {
     const wrapper = await mountSetting()
     call.mockRejectedValueOnce(new HttpError(status))
     await wrapper.find('[data-testid="remote-approval-secret"]').setValue('sec-1')
-    await wrapper.find('[data-testid="remote-approval-channel"]').setValue('C1')
     await wrapper.find('[data-testid="remote-approval-save"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="remote-approval-error"]').text()).toBe(key)
@@ -102,7 +100,7 @@ describe('ChatRemoteApprovalSetting', () => {
     call.mockImplementation((method: string, path: string, opts?: { path?: { session_id?: string } }) => {
       if (path === '/api/chat/remote-approval/accounts') return Promise.resolve({ data: { accounts: [{ id: 'sec-1', name: 'S' }] } })
       if (method === 'get' && opts?.path?.session_id === SID) return new Promise((resolve) => { releaseOldRead = resolve })
-      return Promise.resolve(data({ session_id: 'sess-2', registered: true, channel_id: 'C1' }))
+      return Promise.resolve(data({ session_id: 'sess-2', registered: true }))
     })
     const wrapper = mount(ChatRemoteApprovalSetting, { props: { sessionId: SID }, global: { plugins: [i18n] } })
     await flushPromises()
@@ -124,11 +122,10 @@ describe('ChatRemoteApprovalSetting', () => {
     const wrapper = mount(ChatRemoteApprovalSetting, { props: { sessionId: SID }, global: { plugins: [i18n] } })
     await flushPromises()
     await wrapper.find('[data-testid="remote-approval-secret"]').setValue('sec-1')
-    await wrapper.find('[data-testid="remote-approval-channel"]').setValue('C1')
     await wrapper.find('[data-testid="remote-approval-save"]').trigger('click')
     await wrapper.setProps({ sessionId: 'sess-2' })
     await flushPromises()
-    releasePut(data({ registered: true, channel_id: 'C1' }))
+    releasePut(data({ registered: true }))
     await flushPromises()
     expect(wrapper.find('[data-testid="remote-approval-clear"]').exists()).toBe(false)
   })
@@ -191,9 +188,8 @@ describe('ChatRemoteApprovalSetting', () => {
     })
     const wrapper = await mountSetting()
     await wrapper.find('[data-testid="remote-approval-secret"]').setValue('sec-1')
-    await wrapper.find('[data-testid="remote-approval-channel"]').setValue('C1')
     expect(wrapper.find('[data-testid="remote-approval-save"]').attributes('disabled')).toBeDefined()
-    finishRead(data({ registered: true, channel_id: 'C1' }))
+    finishRead(data({ registered: true }))
     await flushPromises()
     expect(wrapper.find('[data-testid="remote-approval-save"]').attributes('disabled')).toBeUndefined()
     expect(wrapper.find('[data-testid="remote-approval-clear"]').attributes('disabled')).toBeUndefined()
