@@ -13,6 +13,8 @@ Growth has a hard ceiling, ``SUBSCRIBER_HARD_MAX``. A subscription whose queue r
 silently thinned: it receives the terminal ``SUBSCRIBER_END`` sentinel (``subscribe`` stops its iterator
 there, after the consumer has drained everything queued before it), is removed from the manager, and the
 drop is counted under ``DROP_REASON_EVENT_SUBSCRIBER_ENDED``. The consumer sees end-of-stream, not a gap.
+Consumers that read end-of-stream as a result (the agent loop's approval and human-answer waits) cannot yet
+tell an ended subscription from a shut-down stream; that is #23371.
 """
 
 from autobot_shared.bounded_queue import BoundedEventQueue
@@ -51,6 +53,7 @@ def _end_subscription(subscribers: list[BoundedEventQueue], queue: BoundedEventQ
 
 def fan_out_event(subscribers: list[BoundedEventQueue], event: AgentEvent) -> None:
     """Admit *event* to every subscriber without blocking; end any subscription at the hard ceiling."""
+    # The ceiling never sits below the bound: a raised SUBSCRIBER_QUEUE_MAX must not end queues early.
     ceiling = max(SUBSCRIBER_HARD_MAX, SUBSCRIBER_QUEUE_MAX)
     for queue in list(subscribers):
         if queue.qsize() >= ceiling:
