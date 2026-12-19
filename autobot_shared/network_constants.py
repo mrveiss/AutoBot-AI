@@ -311,9 +311,9 @@ class NetworkConstants(metaclass=_LazyConfigMeta):
 
 
 def _vnc_page_url(host: str) -> str:
-    from autobot_shared.ssot_config import config  # lazy (circular); URLs are built on access (#12773, #22144)
+    from autobot_shared.ssot_value import ssot_value  # lazy; section-scoped like VNC_PORT, built on access (#12773)
 
-    return f"http://{host}:{NetworkConstants.VNC_PORT}{config.port.vnc_client_path}"
+    return f"http://{host}:{NetworkConstants.VNC_PORT}{ssot_value('port.vnc_client_path')}"
 
 
 _LAZY_SERVICE_URLS: dict = {  # #12773: each URL is built on access, never at import, so SSOT changes reach a process

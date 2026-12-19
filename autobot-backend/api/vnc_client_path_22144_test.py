@@ -49,7 +49,12 @@ def _fetched_urls(call):
 
 def test_default_is_the_novnc_page(monkeypatch):
     monkeypatch.delenv("AUTOBOT_VNC_CLIENT_PATH", raising=False)
-    assert PortConfig().vnc_client_path == "/vnc.html"
+    assert PortConfig(_env_file=None).vnc_client_path == "/vnc.html"
+
+
+def test_a_value_without_its_leading_slash_is_normalised(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_VNC_CLIENT_PATH", "vnc_lite.html")
+    assert PortConfig(_env_file=None).vnc_client_path == "/vnc_lite.html"
 
 
 def test_env_override_changes_the_path_and_the_ssot_urls(monkeypatch):

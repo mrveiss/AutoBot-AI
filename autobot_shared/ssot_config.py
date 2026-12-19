@@ -72,12 +72,12 @@ from autobot_shared.ssot_ssh import SSHIdentitySettings
 from autobot_shared.ssot_tls import TLSConfig, TLSMode
 
 _Env = Annotated[str, BeforeValidator(_profile.env_field), Field(validation_alias=AliasChoices(*_profile.ENV_NAMES))]
-# Determine project root for .env file location.
-# The resolution itself lives in ``autobot_shared.paths`` (#13149) so that the
-# 50-odd standalone tooling scripts that also need the project root can ask for
-# it without importing this module, which builds every pydantic settings model.
-# Keeping one implementation is the point: the same defect was fixed in
-# isolation twice (#4945, #13092) and both times failed to propagate.
+# A root-relative URL path: one leading slash however the env value is written (#22144).
+_RootPath = Annotated[str, BeforeValidator(lambda v: "/" + str(v).lstrip("/"))]
+# Determine project root for .env file location. The resolution itself lives in ``autobot_shared.paths``
+# (#13149) so that the 50-odd standalone tooling scripts that also need the project root can ask for it
+# without importing this module, which builds every pydantic settings model. Keeping one implementation
+# is the point: the same defect was fixed in isolation twice (#4945, #13092) and both times failed to propagate.
 PROJECT_ROOT = project_root()
 
 
@@ -189,7 +189,7 @@ class PortConfig(RedactedSettings):
     redis: int = Field(default=6379, alias="AUTOBOT_REDIS_PORT")
     ollama: int = Field(default=11434, alias="AUTOBOT_OLLAMA_PORT")
     vnc: int = Field(default=6080, alias="AUTOBOT_VNC_PORT")
-    vnc_client_path: str = Field(default="/vnc.html", alias="AUTOBOT_VNC_CLIENT_PATH")  # noVNC page (#22144)
+    vnc_client_path: _RootPath = Field(default="/vnc.html", alias="AUTOBOT_VNC_CLIENT_PATH")  # noVNC page (#22144)
     # Raw VNC protocol port (x11vnc), NOT the noVNC web port above (#14173); network-config.sh's old 5902 was off:
     # roles/vnc/defaults/main.yml computes 5900 + vnc_display (default 1 -> 5901), as does status-all-vms.sh.
     vnc_server: int = Field(default=5901, alias="AUTOBOT_VNC_SERVER_PORT")
