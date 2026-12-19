@@ -113,12 +113,15 @@ describe('no capture bypasses the helper', () => {
   // Any call form counts (a constraints variable, nested braces, `?.(`): only a
   // literal video-only request, which opens no microphone, is let through.
   const VIDEO_ONLY = 'getUserMedia({ video: true })'
+  // Vite keys each match by its shortest path from this file, so the helper beside `__tests__` is '../micCapture.ts'.
+  const HELPER_KEY = '../micCapture.ts'
   const ANY_CALL = /getUserMedia(\?\.)?\(/ // no space before `(`: a prose mention `getUserMedia (#1059)` is not a call
 
   it('getUserMedia is called only in micCapture.ts, apart from video-only requests', () => {
     expect(Object.keys(sources).length).toBeGreaterThan(100) // the glob reached the source tree
+    expect(sources).toHaveProperty([HELPER_KEY]) // the one exemption names a real key, the helper itself
     const offenders = Object.entries(sources)
-      .filter(([path]) => !path.endsWith('/composables/micCapture.ts'))
+      .filter(([path]) => path !== HELPER_KEY)
       .filter(([, text]) => ANY_CALL.test(text.split(VIDEO_ONLY).join('')))
       .map(([path]) => path)
     expect(offenders).toEqual([])
