@@ -15,7 +15,7 @@
 
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import { useI18n } from 'vue-i18n'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   useAutobotApi,
   autobotApiErrorMessage,
@@ -24,12 +24,14 @@ import {
   type AgentDirectReport,
   type AgentOrgNode,
 } from '@/composables/useAutobotApi'
-import { BaseFormField, BaseButton } from '@autobot/ui'
-import OrgTreeNode from './OrgTreeNode.vue'
+import { BaseFormField, BaseButton, BaseBadge, BaseTree } from '@autobot/ui'
+import OrgTreeNode, { roleText, roleVariant } from './OrgTreeNode.vue'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const api = useAutobotApi()
 const tree = ref<AgentOrgNode[]>([])
+const expandedIds = ref(new Set<string>())
+const selectedId = computed(() => selectedNode.value?.agent_id ?? null)
 const loading = ref(true)
 const error = ref<string | null>(null)
 const selectedNode = ref<AgentOrgNode | null>(null)
@@ -40,11 +42,29 @@ const showDelegateForm = ref(false)
 const delegateForm = ref({ assignee_id: '', task_description: '' })
 const delegateError = ref<string | null>(null)
 
+const nodeKey = (node: AgentOrgNode): string => node.agent_id
+const nodeName = (node: AgentOrgNode): string => node.name
+const nodeChildren = (node: AgentOrgNode): AgentOrgNode[] => node.children
+
+// The chart opens fully expanded: every agent id is in the expanded set (the user may still collapse).
+function collectIds(nodes: AgentOrgNode[]): Set<string> {
+  const ids = new Set<string>()
+  const walk = (list: AgentOrgNode[]): void => {
+    for (const node of list) {
+      ids.add(node.agent_id)
+      walk(node.children)
+    }
+  }
+  walk(nodes)
+  return ids
+}
+
 async function fetchTree() {
   loading.value = true
   error.value = null
   try {
     tree.value = await api.getAgentOrgTree()
+    expandedIds.value = collectIds(tree.value)
   } catch (err) {
     error.value = autobotApiErrorMessage(err, t('agents.orgChartTab.loadFailed'))
   } finally {
@@ -82,16 +102,6 @@ async function submitDelegation() {
   }
 }
 
-function roleBadgeClass(role: string): string {
-  const map: Record<string, string> = {
-    manager: 'badge-purple',
-    coordinator: 'badge-blue',
-    specialist: 'badge-green',
-    worker: 'badge-gray',
-  }
-  return map[role] || 'badge-gray'
-}
-
 function statusBadgeClass(status: string): string {
   const map: Record<string, string> = {
     pending: 'badge-gray',
@@ -123,25 +133,29 @@ onMounted(fetchTree)
         <div v-if="tree.length === 0" class="empty-state">
           {{ $t('agents.orgChartTab.noAgentsRegisteredIn') }}
         </div>
-        <ul v-else class="tree-list">
-          <OrgTreeNode
-            v-for="node in tree"
-            :key="node.agent_id"
-            :node="node"
-            :depth="0"
-            :selected-id="selectedNode?.agent_id ?? null"
-            @select="selectNode($event)"
-          />
-        </ul>
+        <BaseTree
+          v-else
+          v-model:expanded="expandedIds"
+          :selected="selectedId"
+          :items="tree"
+          :label="$t('agents.orgChartTab.agentHierarchy')"
+          :get-key="nodeKey"
+          :get-label="nodeName"
+          :get-children="nodeChildren"
+          class="tree-list"
+          @activate="selectNode($event)"
+        >
+          <template #node="{ item }"><OrgTreeNode :node="item" /></template>
+        </BaseTree>
       </div>
 
       <!-- Detail panel -->
       <div v-if="selectedNode" class="detail-panel">
         <div class="detail-header">
           <h3>{{ selectedNode.name }}</h3>
-          <span :class="['role-badge', roleBadgeClass(selectedNode.org_role)]">{{
-            selectedNode.org_role
-          }}</span>
+          <BaseBadge :variant="roleVariant(selectedNode.org_role)" size="xs" :rounded="false">{{
+            roleText(t, te, selectedNode.org_role)
+          }}</BaseBadge>
         </div>
         <p v-if="selectedNode.title" class="agent-title">{{ selectedNode.title }}</p>
         <p v-if="selectedNode.capabilities" class="capabilities">
@@ -170,9 +184,9 @@ onMounted(fetchTree)
           <h4>{{ $t('agents.orgChartTab.directReportsCount', { count: directReports.length }) }}</h4>
           <ul>
             <li v-for="r in directReports" :key="r.agent_id">
-              <span :class="['role-badge', 'small', roleBadgeClass(r.org_role)]">{{
-                r.org_role
-              }}</span>
+              <BaseBadge :variant="roleVariant(r.org_role)" size="xs" :rounded="false">{{
+                roleText(t, te, r.org_role)
+              }}</BaseBadge>
               {{ r.name }}
             </li>
           </ul>
@@ -241,16 +255,7 @@ onMounted(fetchTree)
 .org-layout { display: grid; grid-template-columns: 380px 1fr; gap: var(--spacing-6); }
 .tree-panel, .detail-panel { background: white; border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); }
 .tree-panel h3, .detail-panel h3 { font-size: var(--text-lg); font-weight: 600; margin: 0 0 var(--spacing-4) 0; color: var(--text-primary); }
-.tree-list { list-style: none; padding: 0; margin: 0; max-height: 600px; overflow-y: auto; }
-.tree-list li { padding: 10px var(--spacing-3); border-radius: var(--radius-lg); cursor: pointer; display: flex; align-items: center; gap: var(--spacing-2); margin-bottom: 2px; }
-.tree-list li:hover { background: var(--bg-tertiary); }
-.tree-list li.selected { background: var(--color-primary-bg); }
-.indent-1 { padding-left: 36px !important; }
-.node-name { font-weight: 500; color: var(--text-primary); }
-.reports-count { font-size: 11px; color: var(--text-secondary); margin-left: auto; }
-.role-badge { font-size: 10px; padding: 2px var(--spacing-2); border-radius: var(--radius-default); font-weight: 600; text-transform: uppercase; }
-.role-badge.small { font-size: 9px; padding: 1px 6px; }
-.badge-purple { background: color-mix(in srgb, var(--chart-5) 10%, transparent); color: var(--chart-5); }
+.tree-list { max-height: 600px; overflow-y: auto; }
 .badge-blue { background: var(--info-bg); color: var(--info-fg); }
 .badge-green { background: var(--color-success-bg); color: var(--color-success-hover); }
 .badge-gray { background: var(--bg-tertiary); color: var(--muted); }

@@ -10,10 +10,6 @@ const meta = {
   title: 'Agents/OrgTreeNode',
   component: OrgTreeNode,
   tags: ['autodocs'],
-  argTypes: {
-    depth: { control: { type: 'number', min: 0, max: 5 } },
-    selectedId: { control: 'text' },
-  },
 } satisfies Meta<typeof OrgTreeNode>
 
 export default meta
@@ -29,8 +25,6 @@ export const Manager = {
       direct_reports_count: 5,
       children: [],
     },
-    depth: 0,
-    selectedId: null,
   },
 }
 
@@ -45,23 +39,5 @@ export const Specialist = {
       direct_reports_count: 0,
       children: [],
     },
-    depth: 1,
-    selectedId: null,
-  },
-}
-
-export const Selected = {
-  args: {
-    node: {
-      agent_id: 'agent-003',
-      name: 'BackendEngineer',
-      org_role: 'specialist',
-      title: 'Backend Engineer',
-      capabilities: 'FastAPI, Redis, ChromaDB',
-      direct_reports_count: 0,
-      children: [],
-    },
-    depth: 1,
-    selectedId: 'agent-003',
   },
 }
