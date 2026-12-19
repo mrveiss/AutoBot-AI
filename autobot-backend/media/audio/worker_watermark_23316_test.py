@@ -103,12 +103,14 @@ def _worker_namespace(enabled: bool, load_module):
 
 
 def test_startup_preloads_weights_and_generator_when_the_switch_is_on():
-    calls: list[str] = []
+    calls: list = []
     module = types.SimpleNamespace(
-        ensure_weights=lambda: calls.append("weights"), load_watermarker=lambda: calls.append("generator")
+        GENERATOR_FILE="generator.pth",
+        ensure_weights=lambda names: calls.append(("weights", names)),
+        load_watermarker=lambda: calls.append("generator"),
     )
     _worker_namespace(True, lambda: module)["_preload_watermark"]()
-    assert calls == ["weights", "generator"]
+    assert calls == [("weights", ("generator.pth",)), "generator"], "only the generator; the detector is diagnostic"
 
 
 def test_startup_loads_nothing_when_the_switch_is_off():
@@ -122,7 +124,7 @@ def test_a_preload_failure_is_logged_with_its_cause_and_stops_startup(caplog):
     def _broken():
         raise ImportError("No module named 'audioseal'")
 
-    module = types.SimpleNamespace(ensure_weights=lambda: None, load_watermarker=_broken)
+    module = types.SimpleNamespace(GENERATOR_FILE="g", ensure_weights=lambda names: None, load_watermarker=_broken)
     with caplog.at_level(logging.ERROR, logger="t"), pytest.raises(ImportError, match="audioseal"):
         _worker_namespace(True, lambda: module)["_preload_watermark"]()
     assert "refusing to start" in caplog.text and "audioseal" in caplog.text
@@ -191,7 +193,7 @@ def test_a_sha256_mismatch_fails_closed_and_audioseal_never_loads(watermark_modu
     with pytest.raises(RuntimeError, match="sha256"):
         w.module.load_watermarker()
     with pytest.raises(RuntimeError, match="sha256"):
-        w.module.ensure_weights()
+        w.module.ensure_weights(("generator_base.pth",))
     assert w.loaded == [] and w.module._generator is None
 
 
@@ -211,11 +213,17 @@ def test_verified_weights_load_from_the_hashed_bytes_in_a_private_copy_then_it_i
     assert marked.dtype == np.float32 and elapsed_ms >= 0
 
 
-def test_ensure_weights_verifies_both_files(watermark_module):
+def test_the_preload_verifies_only_what_it_is_given_and_the_loader_reuses_it(watermark_module):
     w = watermark_module
     _trust_the_files(w)
-    w.module.ensure_weights()
-    assert {d["filename"] for d in w.downloads} == {"generator_base.pth", "detector_base.pth"}
+
+    w.module.ensure_weights(("generator_base.pth",))
+    w.module.load_watermarker()
+
+    assert [d["filename"] for d in w.downloads] == ["generator_base.pth"], "fetched and hashed once, no detector"
+    ((_, seen),) = w.loaded
+    assert seen == w.weights["generator_base.pth"].read_bytes()
+    assert w.module._verified == {}, "the handed-over bytes are released"
 
 
 def test_once_loaded_a_chunk_takes_no_lock(watermark_module):
@@ -235,12 +243,13 @@ def test_once_loaded_a_chunk_takes_no_lock(watermark_module):
     assert len(w.loaded) == 1, "the generator loads once"
 
 
-@pytest.mark.parametrize("frames", [1, 100, _FRAME - 1])
-def test_a_tail_chunk_shorter_than_a_frame_is_padded_and_trimmed_not_a_crash(watermark_module, frames):
+@pytest.mark.parametrize("frames", [0, 1, 100, _FRAME - 1, _FRAME, _FRAME + 1])
+def test_watermark_preserves_the_length_exactly_for_any_chunk_size(watermark_module, frames):
+    """Under 0.25 s the input is padded for the generator and trimmed back; a longer one is untouched."""
     w = watermark_module
     _trust_the_files(w)
 
     marked, _ = w.module.watermark(np.full(frames, 0.25, dtype=np.float32), _RATE)
 
-    assert marked.shape == (frames,)
+    assert marked.shape == (frames,) and marked.dtype == np.float32
     np.testing.assert_allclose(marked, 0.75)

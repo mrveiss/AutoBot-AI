@@ -62,7 +62,7 @@ def _load_executor():
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)  # pins: tests cover the systemd wrap and staging, not exit proof (#19475)
         mod.ansible_exit_code, mod.with_limit_proof = (lambda _o, _h, rc: rc), (lambda r, *_a, **_k: r)
-        mod.refusal_without_code_source, mod.deploy_ref_vars = (lambda *_a, **_k: None), AsyncMock(return_value={})
+        mod.refusal_without_code_source = lambda *_a, **_k: None
         mod.merge_run_vars = AsyncMock(side_effect=lambda s, e, *_: ({**s, **(e or {})}, tuple(e or ())))  # #23461
         return mod
     finally:

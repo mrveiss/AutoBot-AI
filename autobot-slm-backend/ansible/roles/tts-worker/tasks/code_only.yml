@@ -39,6 +39,33 @@
   when: tts_watermark_enabled | bool
   tags: ['tts', 'deploy']
 
+# Constrained exactly as main.yml's pip tasks are: the constraints file is staged onto the node first
+# (a node provisioned before this task existed may hold a stale or no copy) and passed with `-c`.
+# Tagged `always` for the reason given at main.yml's own staging task.
+- name: "TTS Worker | Stage the shared constraints for the watermark install (#17246, #23316)"
+  ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
+  when:
+    - tts_watermark_enabled | bool
+    - not (autobot_shared_manifests_staged | default(false))
+  tags: [always]
+
+- name: "TTS Worker | Find the staged constraints file (#23316)"
+  ansible.builtin.stat:
+    path: "{{ autobot.base_dir }}/constraints/shared.txt"
+  register: _tts_constraints_file
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'deploy']
+
+# Fail closed: an unconstrained install could move numpy or torch under the running worker.
+- name: "TTS Worker | The shared constraints must exist before installing (#23316)"
+  ansible.builtin.assert:
+    that: _tts_constraints_file.stat.exists
+    fail_msg: >-
+      {{ autobot.base_dir }}/constraints/shared.txt is missing on {{ inventory_hostname }}, so the watermark
+      packages are not installed: they must never be installed without the shared version constraints.
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'deploy']
+
 - name: "TTS Worker | Install the watermark packages into the worker venv (#23316)"
   ansible.builtin.pip:
     name:
@@ -46,6 +73,9 @@
       - "{{ _tts_manifest_requirements['huggingface_hub'] }}"
     virtualenv: "{{ tts_install_dir }}/venv"
     state: present
+    extra_args: >-
+      --timeout 300
+      -c {{ autobot.base_dir }}/constraints/shared.txt
   become_user: "{{ tts_user }}"
   environment:
     PIP_DEFAULT_TIMEOUT: "300"

@@ -36,10 +36,14 @@ AUDIOSEAL_DIGESTS = {
     "detector_base.pth": "8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9",
 }
 
+GENERATOR_FILE = "generator_base.pth"
+DETECTOR_FILE = "detector_base.pth"
+
 #: Shortest input given to the generator: the worker's regular stream chunk (_STREAM_CHUNK_MS = 250).
 _MIN_SECONDS = 0.25
 
 _lock = threading.Lock()
+_verified: dict = {}  # filename -> bytes checked by ensure_weights, until the loader takes them
 _generator = None
 _detector = None
 
@@ -61,20 +65,30 @@ def _fetch_verified(filename: str) -> bytes:
     return data
 
 
-def ensure_weights() -> None:
-    """Fetch and verify every pinned weight file (the worker's startup preload)."""
-    for filename in AUDIOSEAL_DIGESTS:
-        _fetch_verified(filename)
+def ensure_weights(filenames) -> None:
+    """Fetch and verify *filenames* now (the worker's startup preload) and keep the verified bytes.
+
+    The loader takes those bytes instead of fetching and hashing the file again. A mismatch raises.
+    """
+    for filename in filenames:
+        _verified[filename] = _fetch_verified(filename)
+
+
+def _take_verified(filename: str) -> bytes:
+    """The bytes ``ensure_weights`` verified (handed over once, then released), else fetched and verified now."""
+    return _verified.pop(filename, None) or _fetch_verified(filename)
 
 
 @contextmanager
 def _verified_local_path(filename: str):
     """A private (0700 directory) copy of the verified bytes, for AudioSeal to load from a path.
 
+    Relies on audioseal 0.2.1 ``loader.py`` ``load_model_checkpoint``: ``if Path(model_path).is_file(): return
+    _safe_load_checkpoint(...)``, i.e. an existing local file is read with no download and no other lookup.
     Loading from the shared cache path would leave a window between the hash and the load; this copy is
     written from the hashed bytes and removed afterwards.
     """
-    data = _fetch_verified(filename)
+    data = _take_verified(filename)
     with tempfile.TemporaryDirectory(prefix="audioseal-") as directory:
         path = Path(directory) / filename
         path.write_bytes(data)
@@ -89,7 +103,7 @@ def load_watermarker():
             if _generator is None:
                 from audioseal import AudioSeal
 
-                with _verified_local_path("generator_base.pth") as path:
+                with _verified_local_path(GENERATOR_FILE) as path:
                     _generator = AudioSeal.load_generator(str(path))
                 logger.info("AudioSeal generator loaded (revision %s)", AUDIOSEAL_REVISION[:12])
     return _generator
@@ -103,7 +117,7 @@ def load_detector():
             if _detector is None:
                 from audioseal import AudioSeal
 
-                with _verified_local_path("detector_base.pth") as path:
+                with _verified_local_path(DETECTOR_FILE) as path:
                     _detector = AudioSeal.load_detector(str(path))
     return _detector
 

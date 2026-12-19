@@ -134,6 +134,30 @@ async def test_a_secret_wins_over_a_role_var_of_the_same_name(sessions, ansible_
 
 
 @pytest.mark.asyncio
+async def test_the_full_precedence_is_secrets_then_role_vars_then_the_deploy_ref_then_the_caller(
+    sessions, ansible_dir, monkeypatch
+):
+    async def _deploy_ref(_playbook_name):
+        return {"b": "ref", "c": "ref", "d": "ref"}
+
+    monkeypatch.setattr(role_settings, "deploy_ref_vars", _deploy_ref)
+    # pragma: allowlist nextline secret
+    _register("one", {_SECRET_VAR: "from-settings", "a": "role", "b": "role", "c": "role", "s": "role"})
+    secrets = {_SECRET_VAR: "from-vault", "s": "vault"}  # pragma: allowlist secret
+
+    merged, _ = await _merge(ansible_dir, secrets=secrets, extra={"c": "caller"})
+
+    assert merged == {
+        _SECRET_VAR: "from-vault",  # pragma: allowlist secret
+        "s": "vault",  # a secret beats a role var of the same name
+        "a": "role",  # a role var alone
+        "b": "ref",  # the deploy ref beats a role var
+        "c": "caller",  # the caller beats the deploy ref and the role var
+        "d": "ref",
+    }
+
+
+@pytest.mark.asyncio
 async def test_a_failing_provider_refuses_a_playbook_that_uses_its_vars(sessions, ansible_dir):
     role_settings.register_role_vars_provider("broken", _broken, ["a_var"])
 

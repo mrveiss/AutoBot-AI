@@ -29,10 +29,14 @@ async def _no_deploy_ref(_playbook_name: str) -> dict:
     return {}
 
 
-def stub_module(monkeypatch, name: str, **attrs) -> types.ModuleType:
-    """Install ``name`` in ``sys.modules`` for the test; importable as a package parent (empty ``__path__``)."""
+def stub_module(monkeypatch, name: str, *, package: bool = True, **attrs) -> types.ModuleType:
+    """Install ``name`` in ``sys.modules`` for the test; by default importable as a package parent (empty ``__path__``).
+
+    ``package=False`` is a plain module, for the tests whose stubs never carry submodules.
+    """
     module = types.ModuleType(name)
-    module.__path__ = []  # type: ignore[attr-defined]
+    if package:
+        module.__path__ = []  # type: ignore[attr-defined]
     for attr, value in attrs.items():
         setattr(module, attr, value)
     monkeypatch.setitem(sys.modules, name, module)

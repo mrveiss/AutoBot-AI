@@ -302,7 +302,7 @@ def _preload_watermark() -> None:
         return
     try:
         module = _load_watermark_module()
-        module.ensure_weights()
+        module.ensure_weights((module.GENERATOR_FILE,))  # the detector is diagnostic-only
         module.load_watermarker()
     except Exception:
         logger.exception("TTS_WATERMARK is on but the AudioSeal watermark cannot load; refusing to start")
