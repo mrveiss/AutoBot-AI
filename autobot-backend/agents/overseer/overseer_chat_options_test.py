@@ -70,7 +70,9 @@ async def test_call_llm_body_matches_unmocked_helpers_with_env_keep_alive(factor
     finally:
         note_chat_turn_model(None)
     body = client.post_json.await_args.kwargs["json_data"]
+    assert ChatGraphSettings.model_fields["llm_keep_alive"].alias == "AUTOBOT_LLM_KEEP_ALIVE"
+    assert isinstance(config.llm, ChatGraphSettings)  # LLMConfig subclasses ChatGraphSettings
     assert expected_alive == {"keep_alive": "17m"}
     assert body["keep_alive"] == "17m" == expected_alive["keep_alive"]
     assert "num_ctx" in expected_options
-    assert body["options"]["num_ctx"] == expected_options["num_ctx"]
+    assert {k: body["options"][k] for k in expected_options} == expected_options
