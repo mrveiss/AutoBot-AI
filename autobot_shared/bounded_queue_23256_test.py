@@ -184,6 +184,24 @@ def test_put_nowait_raises_queue_full_at_the_bound():
         queue.put_nowait("b")
 
 
+@pytest.mark.asyncio
+async def test_put_terminal_admits_into_a_full_queue_wakes_the_consumer_and_writes_no_warning(caplog):
+    queue = _queue(1)
+    await queue.put("t1")
+    with caplog.at_level("WARNING"):
+        queue.put_terminal(None)
+    assert queue.qsize() == 2 and not caplog.records
+    assert [await queue.get(), await queue.get()] == ["t1", None]
+
+
+def test_contrast_put_overbound_into_a_full_queue_still_warns(caplog):
+    queue = _queue(1)
+    queue.put_nowait("a")
+    with caplog.at_level("WARNING"):
+        queue.put_overbound("b")
+    assert len(caplog.records) == 1
+
+
 def test_overbound_warning_is_rearmed_when_the_queue_drops_below_the_bound(caplog):
     queue = _queue(1)
     queue.put_nowait("a")

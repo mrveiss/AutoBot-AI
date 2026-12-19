@@ -139,7 +139,7 @@ async def _finish_cancelled(turn: _Turn, queue: BoundedEventQueue) -> None:
     logger.info("Chat turn cancelled: session=%s reason=%s", turn.session_id, turn.reason)
     await _record_unfinished(turn, turn.reason)
     await _drop_checkpoint(turn.session_id)
-    queue.put_overbound({"type": "cancelled", "content": CANCELLED_MESSAGE, "metadata": {"reason": turn.reason}})
+    queue.put_terminal({"type": "cancelled", "content": CANCELLED_MESSAGE, "metadata": {"reason": turn.reason}})
 
 
 async def _finish_failed(turn: _Turn, queue: BoundedEventQueue, exc: Exception, deadline_expired: bool) -> None:
@@ -152,7 +152,7 @@ async def _finish_failed(turn: _Turn, queue: BoundedEventQueue, exc: Exception, 
     await _record_unfinished(turn, REASON_TIMEOUT if timed_out else REASON_ERROR)
     await _drop_checkpoint(turn.session_id)
     # Issue #9410: never leak exception details in SSE streams.
-    queue.put_overbound({"type": "error", "content": TIMEOUT_MESSAGE if timed_out else ERROR_MESSAGE})
+    queue.put_terminal({"type": "error", "content": TIMEOUT_MESSAGE if timed_out else ERROR_MESSAGE})
 
 
 def _is_progress(data: Any) -> bool:
@@ -176,7 +176,7 @@ async def emit_turn_message_async(queue: BoundedEventQueue, data: Any) -> None:
     if _is_progress(data):
         queue.put_droppable(data)
     elif _is_terminal_error(data):
-        queue.put_overbound(data)
+        queue.put_terminal(data)
     else:
         await queue.put(data)
 
@@ -195,7 +195,7 @@ async def _run_turn(body: TurnBody, queue: BoundedEventQueue, turn: _Turn) -> No
     except Exception as exc:  # noqa: BLE001 - reported to the client, never raised into the consumer
         await _finish_failed(turn, queue, exc, deadline.expired())
     finally:
-        queue.put_overbound(None)
+        queue.put_terminal(None)
 
 
 async def _settle(task: "asyncio.Task[None]") -> None:

@@ -85,13 +85,26 @@ async def test_a_legacy_terminal_error_is_admitted_past_a_full_queue_without_blo
 
 
 class _RecordingQueue(BoundedEventQueue):
-    """A turn queue that remembers the deepest it ever got."""
+    """A turn queue that remembers the deepest its content and progress ever got.
+
+    Terminal items (the end sentinel, a final error or cancel) are admitted past the bound by design, at most one or
+    two per turn, so they are not part of the depth the bound promises.
+    """
 
     deepest = 0
+    _admitting_terminal = False
+
+    def put_terminal(self, item):
+        self._admitting_terminal = True
+        try:
+            super().put_terminal(item)
+        finally:
+            self._admitting_terminal = False
 
     def _append(self, droppable, item):
         super()._append(droppable, item)
-        type(self).deepest = max(type(self).deepest, self.qsize())
+        if not self._admitting_terminal:
+            type(self).deepest = max(type(self).deepest, self.qsize())
 
 
 class _ChattyGraph:
@@ -159,3 +172,13 @@ async def test_no_content_admitted_past_the_bound_warning_is_written_for_graph_c
     assert len(got) == 20
     assert "admitting non-droppable items past it" not in caplog.text
     assert not hasattr(turn_control, "emit_turn_message")  # the synchronous, over-bound entry point is gone
+
+
+@pytest.mark.asyncio
+async def test_the_turn_queue_never_calls_the_warning_over_bound_path(slow_turn, monkeypatch):
+    calls = []
+    monkeypatch.setattr(_RecordingQueue, "put_overbound", lambda self, item: calls.append(item), raising=False)
+    got = [m async for m in turn_control.stream_graph_turn(object(), _ChattyGraph(10), "s-23269-o", "resume")]
+
+    assert len(got) == 10
+    assert calls == []  # content waits, terminal items use put_terminal: nothing reaches put_overbound

@@ -170,6 +170,14 @@ class BoundedEventQueue:
             )
         self._append(False, item)
 
+    def put_terminal(self, item: Any) -> None:
+        """Queue a turn-ending item (end sentinel, final error or cancel notice) even when full, without a warning.
+
+        A producer emits at most one or two of these in its lifetime, so admitting them past the bound cannot grow
+        the queue without limit; the over-bound warning is for producers that can (:meth:`put_overbound`) (#23269).
+        """
+        self._append(False, item)
+
     def _pop(self) -> Any:
         _, item = self._items.popleft()
         self._rearm_overbound_warning()
