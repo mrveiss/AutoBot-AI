@@ -21,6 +21,10 @@ from autobot_shared.pinned_model_registry import ModelIntegrityError
 
 logger = get_logger(__name__)
 
+#: The routing key for audio whose language identification stayed below its confidence threshold (#22302):
+#: providers registered under it take no language hint and let the model detect the language itself.
+AUTO_LANGUAGE = "auto"
+
 
 @dataclass
 class TranscriptSegment:

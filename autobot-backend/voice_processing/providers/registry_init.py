@@ -10,7 +10,7 @@ Part of Issue MVA-2185, Issue #10147.
 """
 
 from autobot_shared.logging_manager import get_logger
-from voice_processing.providers import get_speech_provider_registry
+from voice_processing.providers import AUTO_LANGUAGE, get_speech_provider_registry
 from voice_processing.providers.generic_provider import GenericProvider
 from voice_processing.providers.lv.late_provider import LateProvider
 from voice_processing.providers.lv.tilde_provider import TildeProvider
@@ -84,6 +84,9 @@ def initialize_providers():
     whisper = WhisperProvider()
     for lang in whisper.supported_languages:
         registry.register(lang, whisper, priority=WHISPER_PRIORITY)
+    # #22302: audio heard below the language-ID threshold goes to Whisper with no hint. Only a local model
+    # takes it: no external provider is ever handed audio whose language nobody has decided.
+    registry.register(AUTO_LANGUAGE, whisper, priority=WHISPER_PRIORITY)
 
     # ── Generic fallback ──────────────────────────────────────────────────────
     generic = GenericProvider()

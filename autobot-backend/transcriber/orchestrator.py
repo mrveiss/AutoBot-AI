@@ -19,7 +19,12 @@ from media.audio.ffmpeg_service import get_ffmpeg_service
 from transcriber.database import Database, get_transcriber_db
 from transcriber.models import RecordingStatus
 from voice_processing.language_detection import detect_audio_language
-from voice_processing.providers import TranscriptionUnavailableError, TranscriptSegment, get_speech_provider_registry
+from voice_processing.providers import (
+    AUTO_LANGUAGE,
+    TranscriptionUnavailableError,
+    TranscriptSegment,
+    get_speech_provider_registry,
+)
 
 logger = get_logger(__name__)
 
@@ -34,6 +39,28 @@ class TranscriberOrchestrator:
         self.ffmpeg_service = get_ffmpeg_service()
         self.diarization_service = get_diarization_service()
         self.provider_registry = get_speech_provider_registry()
+
+    async def _route_language(self, recording_id: int, wav_path: str, filename: str) -> tuple[str, str]:
+        """The language to route the transcription on, and the one to record (#22302).
+
+        A decided language with no registered provider (one Whisper hears but no provider covers), and
+        audio nobody could decide, are both routed as AUTO_LANGUAGE: Whisper transcribes with no hint.
+        The recorded language is then the audio's best guess, so the stored value is never the routing key.
+        """
+        detected = await detect_audio_language(audio_path=wav_path, filename_hint=filename)
+        if detected is None:
+            raise FileNotFoundError(f"Recording {recording_id}: extracted audio is missing: {wav_path}")
+        routing = detected.code if self.provider_registry.get_all_providers(detected.code) else AUTO_LANGUAGE
+        recorded = detected.guess if routing == AUTO_LANGUAGE and detected.guess else detected.code
+        logger.info(
+            "Recording %d: language=%s routed=%s source=%s confidence=%s",
+            recording_id,
+            recorded,
+            routing,
+            detected.source,
+            detected.confidence,
+        )
+        return routing, recorded
 
     async def process_recording(self, recording_id: int) -> dict:
         """Process a recording through the full pipeline.
@@ -69,10 +96,9 @@ class TranscriberOrchestrator:
             await self.db.update_recording_duration(recording_id, duration)
             logger.info("Recording %d: audio duration=%.2fs", recording_id, duration)
 
-            language = await detect_audio_language(audio_path=tmp_wav_path, filename_hint=recording["filename"])
-            logger.info("Recording %d: detected language=%s", recording_id, language)
+            routing, language = await self._route_language(recording_id, tmp_wav_path, recording["filename"])
 
-            transcribed = await self.provider_registry.transcribe_with_fallback(tmp_wav_path, language)
+            transcribed = await self.provider_registry.transcribe_with_fallback(tmp_wav_path, routing)
             provider, transcript_segments = transcribed.provider, transcribed.segments
 
             speaker_ids = await self._persist_transcript(
