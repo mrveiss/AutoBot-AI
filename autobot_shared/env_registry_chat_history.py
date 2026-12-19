@@ -295,3 +295,43 @@ register_env_var(
         component="chat",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_DELETE_TOMBSTONE_TTL",
+        type=int,
+        default=3600,
+        description=(
+            "Seconds the delete tombstone (#23333) keeps the Redis conversation cache from being republished for a "
+            "deleted chat. Must exceed any in-flight cache refill. Clamped to 60-604800."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_CACHE_DROP_ATTEMPTS",
+        type=int,
+        default=3,
+        description=(
+            "Tries made to clear a deleted chat's Redis cache keys before the delete is logged as unclean (#23333). "
+            "Clamped to 1-10."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_REDIS_REACQUIRE_INTERVAL_S",
+        type=int,
+        default=30,
+        description=(
+            "Seconds a chat handler that found no Redis client (disabled, or down) waits before asking for one "
+            "again, so the conversation cache comes back without a connect attempt on every request (#23287). "
+            "Clamped to 1-3600."
+        ),
+        component="chat",
+    )
+)
