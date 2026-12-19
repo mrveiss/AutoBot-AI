@@ -458,7 +458,11 @@ def test_a_failing_commit_after_a_dropped_provider_deletes_no_backend_copy(clien
 
 
 def test_a_failing_commit_after_a_dropped_provider_leaves_the_kept_providers_key_readable(client_for, slm, monkeypatch):
-    """#23200 AC2: the kept provider holds a stored key and a backend copy; a failed commit loses neither."""
+    """#23200 AC2: the kept provider holds a stored key and a backend copy; a failed commit loses neither.
+
+    The in-memory ``_Db`` has no rollback, so this proves the save does not strip the kept key and does not
+    prove a DB rollback.
+    """
     from user_management.services.llm_secrets import retrieve_provider_api_key
 
     _seed(slm, _REF_NAME, _GONE_REF)
