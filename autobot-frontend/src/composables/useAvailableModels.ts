@@ -12,9 +12,8 @@
  */
 
 import { ref, computed } from 'vue'
-import ApiClient from '@/utils/ApiClient'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
-import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from './useLoadingState'
 
 const logger = createLogger('useAvailableModels')
@@ -69,7 +68,9 @@ export function useAvailableModels() {
 
   async function loadModels(): Promise<void> {
     try {
-      const data = await ApiClient.get<AvailableModelsResult>(`${getApiBase()}/models/available`)
+      // The route declares DataResponse[ModelsAvailableData] but replies with the bare list (JSONResponse in
+      // api/models.py), and `call` does not unwrap `data`, so the reply is read as AvailableModelsResult.
+      const data = (await apiClient.call('get', '/api/models/available')) as unknown as AvailableModelsResult
       models.value = data.models ?? []
       providersQueried.value = data.providers_queried ?? []
       providersErrored.value = data.providers_errored ?? []
