@@ -33,7 +33,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_ledger,
     env_registry_llc,
     env_registry_logging,
-    env_registry_mcp_isolated,
+    env_registry_mcp_bridges,
     env_registry_memory,
     env_registry_mesh_reembed,
     env_registry_npu,

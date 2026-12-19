@@ -34,7 +34,21 @@ const DEFAULT_MAX_ELEMENTS = parseInt(process.env.BROWSER_STATE_MAX_ELEMENTS || 
 // returned entry is directly clickable/fillable server-side. Playwright's
 // Node evaluate() accepts a function source string, matching the pattern
 // already used for `_JS_COLLECT_REGIONS` in api/playwright.py.
+// The one role/name derivation, in-page. The menu script and the action-time re-check (#23348) both embed this
+// exact source, so what the approver was shown and what is re-verified on the live node cannot drift apart.
+const DESCRIBE_ELEMENT_SRC = `(el) => {
+  const role = el.getAttribute('role') || el.tagName.toLowerCase();
+  const name = (el.textContent || '').trim().slice(0, 120)
+    || el.getAttribute('aria-label') || el.getAttribute('placeholder')
+    || el.getAttribute('value') || el.getAttribute('alt') || '';
+  return { role, name };
+}`;
+
+// Executed in-page via handle.evaluate(LIVE_ELEMENT_SCRIPT): the role/name of the pinned node itself.
+const LIVE_ELEMENT_SCRIPT = `(el) => (${DESCRIBE_ELEMENT_SRC})(el)`;
+
 const INDEX_ELEMENTS_SCRIPT = `(maxElements) => {
+  const describeElement = ${DESCRIBE_ELEMENT_SRC};
   const INTERACTIVE_SELECTOR = [
     'a[href]', 'button', 'input', 'select', 'textarea',
     '[role="button"]', '[role="link"]', '[role="checkbox"]', '[role="radio"]',
@@ -59,10 +73,7 @@ const INDEX_ELEMENTS_SCRIPT = `(maxElements) => {
       node = node.parentElement;
     }
     xpath = '/html/body' + xpath;
-    const role = el.getAttribute('role') || el.tagName.toLowerCase();
-    const name = (el.textContent || '').trim().slice(0, 120)
-      || el.getAttribute('aria-label') || el.getAttribute('placeholder')
-      || el.getAttribute('value') || el.getAttribute('alt') || '';
+    const { role, name } = describeElement(el);
     results.push({ role, name, tag: el.tagName.toLowerCase(), selector: 'xpath=' + xpath });
     if (results.length >= maxElements) break;
   }
@@ -81,39 +92,154 @@ async function collectIndexedElements(page, maxElements = DEFAULT_MAX_ELEMENTS) 
 }
 
 /**
- * Resolve an `index` param against a freshly-collected element list. Pure/no
- * I/O — this is what "resolved server-side" means for click_index /
- * fill_index / select_index / hover_index: the index never reaches the DOM
- * directly, it is translated to a concrete locator here first.
+ * Name normalisation for the index binding (#23348). Both the name the caller approved and the name the live
+ * element carries are compared after the same two steps and nothing else: every run of whitespace becomes one
+ * space, then the ends are trimmed. The comparison is exact and case-sensitive, because the browser_state menu the
+ * caller copied the name from does not fold case either. A non-string normalises to '' (and '' never matches).
+ * @param {*} value
+ * @returns {string}
+ */
+function normalizeElementName(value) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+}
+
+const PAGE_CHANGED_HINT = 'The page changed since browser_state was read; nothing was done. Call browser_state again.';
+
+/** The binding the caller approved, lifted from the raw tool params (the one place the param names are mapped). */
+function bindingFromParams(params) {
+  return { expectedCount: params.expected_element_count, role: params.role, name: params.name };
+}
+
+/** Why `binding` does not match `target`, or null when the element is the one that was approved. Fail closed. */
+function bindingMismatch(target, binding) {
+  const role = typeof binding.role === 'string' ? binding.role.trim() : '';
+  const name = normalizeElementName(binding.name);
+  if (!role || !name) {
+    return 'role and name of the element are required.';
+  }
+  const liveRole = typeof target.role === 'string' ? target.role.trim() : '';
+  if (!liveRole || liveRole !== role || normalizeElementName(target.name) !== name) {
+    return `element [${target.index}] is no longer the approved ${role} "${name}".`;
+  }
+  return null;
+}
+
+/**
+ * Resolve an `index` param against a freshly-collected element list. Pure/no I/O: the index never reaches the
+ * DOM directly, it is translated to a concrete locator here first.
  *
- * Stale-index guard (review MINOR 3): if the caller supplies `expectedCount`
- * — the element count it saw when it chose the index, e.g. from a prior
- * browser_state call — and the live count differs, the page changed shape
- * since then and the index may no longer point at the element the caller
- * intended. Returned as a clear error rather than silently acting on
- * whatever now happens to sit at that index.
+ * The index is a position, not an identity, so the call must carry what the approver was shown (#23348):
+ * `binding.expectedCount` (the element count of the browser_state it was chosen against, REQUIRED), and the
+ * element's `role` and `name` (REQUIRED). The action is refused, never retried, unless the count is unchanged
+ * and the element now at `index` has that role and that normalised name. The refusal never echoes page text.
  *
  * @param {Array<object>} elements - Result of collectIndexedElements().
  * @param {*} index - The raw `index` param from the tool call.
- * @param {*} [expectedCount] - Element count the caller chose the index against.
+ * @param {{expectedCount:*, role:*, name:*}} binding - See bindingFromParams().
  * @returns {{element:object}|{error:string}}
  */
-function resolveElementByIndex(elements, index, expectedCount) {
+function resolveElementByIndex(elements, index, binding) {
   if (typeof index !== 'number' || !Number.isInteger(index)) {
     return { error: 'index must be an integer' };
   }
-  if (typeof expectedCount === 'number' && expectedCount !== elements.length) {
+  const { expectedCount } = binding || {};
+  if (typeof expectedCount !== 'number' || !Number.isInteger(expectedCount)) {
+    return { error: `expected_element_count is required. ${PAGE_CHANGED_HINT}` };
+  }
+  if (expectedCount !== elements.length) {
     return {
-      error:
-        `Page changed since state was captured (expected ${expectedCount} elements, ` +
-        `found ${elements.length}) — call browser_state again before retrying.`,
+      error: `Page changed (expected ${expectedCount} elements, found ${elements.length}). ${PAGE_CHANGED_HINT}`,
     };
   }
   const target = elements[index];
   if (!target) {
     return { error: `Index ${index} out of range (${elements.length} elements)` };
   }
-  return { element: target };
+  const mismatch = bindingMismatch(target, binding);
+  return mismatch ? { error: `Page changed: ${mismatch} ${PAGE_CHANGED_HINT}` } : { element: target };
+}
+
+const DEFAULT_LIVE_CHECK_TIMEOUT_MS = 5000;
+// setTimeout's ceiling: a larger delay overflows and fires at once (TimeoutOverflowWarning).
+const MAX_TIMER_DELAY_MS = 2147483647;
+
+/** The action-time re-check timeout from the env; non-numeric, non-positive or over the timer ceiling: the default. */
+function liveCheckTimeoutMs(env = process.env) {
+  const raw = String(env.AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS || '').trim();
+  const parsed = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_TIMER_DELAY_MS ? parsed : DEFAULT_LIVE_CHECK_TIMEOUT_MS;
+}
+
+const REVERIFY_FAILED = (index) =>
+  `Page changed: element [${index}] could not be re-verified. ${PAGE_CHANGED_HINT}`;
+
+/** *work* settled within *ms*, else a rejection; the timer is always cleared. */
+async function withLiveDeadline(work, ms) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('live re-check timed out')), ms);
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Close the check-to-act window (#23348). The menu snapshot was verified against the binding, but the action runs on
+ * a positional xpath, so the node can change in between. Re-read role/name from the pinned node itself (same
+ * derivation as the menu) and run the same bindingMismatch on it. Fails closed: an unreadable node is a refusal.
+ * @param {object} handle - Playwright ElementHandle (or a test double exposing `.evaluate`).
+ * @param {object} element - The resolved menu entry (supplies the index for the refusal text).
+ * @param {{role:*, name:*}} binding - See bindingFromParams().
+ * @param {object} [env] - Environment for the re-check timeout.
+ * @returns {Promise<string|null>} A refusal message (never live page text), or null when still the approved element.
+ */
+async function liveBindingMismatch(handle, element, binding, env = process.env) {
+  let live;
+  try {
+    live = await withLiveDeadline(handle.evaluate(LIVE_ELEMENT_SCRIPT), liveCheckTimeoutMs(env));
+  } catch (err) {
+    return REVERIFY_FAILED(element.index);
+  }
+  const mismatch = bindingMismatch({ index: element.index, ...live }, binding);
+  return mismatch ? `Page changed: ${mismatch} ${PAGE_CHANGED_HINT}` : null;
+}
+
+/** Pin ONE node for check and act: the handle, or null when the selector no longer resolves (fail closed). */
+async function pinElement(page, selector) {
+  try {
+    return await page.locator(selector).elementHandle({ timeout: liveCheckTimeoutMs() });
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * The single entry for all four index actions: fresh menu, count/role/name binding on the snapshot, then the
+ * action-time re-check on one pinned element handle. Act only on the returned `handle`, and dispose it afterwards.
+ * @param {object} page - Playwright Page.
+ * @param {object} params - Raw tool params.
+ * @returns {Promise<{element:object, handle:object}|{error:string}>}
+ */
+async function resolveLiveIndexTarget(page, params) {
+  const elements = await collectIndexedElements(page);
+  const binding = bindingFromParams(params);
+  const resolved = resolveElementByIndex(elements, params.index, binding);
+  if (resolved.error) {
+    return resolved;
+  }
+  const handle = await pinElement(page, resolved.element.selector);
+  if (!handle) {
+    return { error: REVERIFY_FAILED(resolved.element.index) };
+  }
+  const error = await liveBindingMismatch(handle, resolved.element, binding);
+  if (error) {
+    await handle.dispose().catch(() => {});
+    return { error };
+  }
+  return { element: resolved.element, handle };
 }
 
 /*
@@ -168,4 +294,12 @@ module.exports = {
   INDEX_ELEMENTS_SCRIPT,
   collectIndexedElements,
   resolveElementByIndex,
+  normalizeElementName,
+  bindingFromParams,
+  liveBindingMismatch,
+  resolveLiveIndexTarget,
+  LIVE_ELEMENT_SCRIPT,
+  DESCRIBE_ELEMENT_SRC,
+  liveCheckTimeoutMs,
+  DEFAULT_LIVE_CHECK_TIMEOUT_MS,
 };
