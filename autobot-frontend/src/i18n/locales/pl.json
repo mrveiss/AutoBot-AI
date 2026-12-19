@@ -776,6 +776,9 @@
     "speech": {
       "url": "link",
       "path": "ścieżka pliku"
+    },
+    "errors": {
+      "inUse": "Ten głos jest teraz używany przez syntezę mowy. Spróbuj go usunąć ponownie za chwilę."
     }
   },
   "analytics": {

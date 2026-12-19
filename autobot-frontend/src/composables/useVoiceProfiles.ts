@@ -9,6 +9,7 @@
  */
 
 import { ref, computed } from 'vue'
+import { isHttpError } from '@autobot/ui'
 import type { ApiResourceOutcome } from '@/composables/useApiResource'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useApiClient } from '@/plugins/api'
@@ -45,6 +46,15 @@ const selectedVoiceId = ref<string>(
 // loading and wrap are module-level to preserve the singleton pattern
 const { isLoading: loading, wrap } = useLoadingState()
 const error = ref<string | null>(null)
+/** An i18n key for a refusal the backend codes, shown translated instead of `error`'s raw text (#23369). */
+const errorKey = ref<string | null>(null)
+/** The backend's `detail.code` on a 409 delete of a voice a running synthesis holds (`VOICE_IN_USE_CODE`, #23315). */
+export const VOICE_IN_USE_CODE = 'voice.in_use'
+
+function clearErrors(): void {
+  error.value = null
+  errorKey.value = null
+}
 // Personality-assigned voice — overrides user selection when set (#1135)
 const personalityVoiceId = ref<string>('')
 // Per-language voice map from personality profile (#1333)
@@ -108,7 +118,7 @@ export function useVoiceProfiles() {
 
   /** Outcome distinguishes a completed fetch from a failed/aborted one (#11802). */
   async function fetchVoices(): Promise<ApiResourceOutcome> {
-    error.value = null
+    clearErrors()
     return voicesEndpoint.loadOutcome()
   }
 
@@ -123,7 +133,7 @@ export function useVoiceProfiles() {
     audioBlob: Blob,
     filename: string,
   ): Promise<boolean> {
-    error.value = null
+    clearErrors()
     return wrap(async () => {
       const formData = new FormData()
       formData.append('name', name)
@@ -139,7 +149,7 @@ export function useVoiceProfiles() {
   }
 
   async function deleteVoice(voiceId: string): Promise<boolean> {
-    error.value = null
+    clearErrors()
     return wrap(async () => {
       await api.delete(`${getApiBase()}/voice/voices/${voiceId}`)
       if (selectedVoiceId.value === voiceId) {
@@ -148,6 +158,11 @@ export function useVoiceProfiles() {
       await fetchVoices()
       return true
     }).catch((e: unknown) => {
+      if (isHttpError(e) && e.status === 409 && e.code === VOICE_IN_USE_CODE) {
+        logger.info('deleteVoice refused, voice in use:', voiceId)
+        errorKey.value = 'voice.errors.inUse' // the voice stays listed and selected; a later retry can succeed
+        return false
+      }
       logger.error('deleteVoice error:', e)
       error.value = String(e)
       return false
@@ -171,6 +186,7 @@ export function useVoiceProfiles() {
     effectiveVoiceId,
     loading,
     error,
+    errorKey,
     fetchVoices,
     selectVoice,
     createVoice,
