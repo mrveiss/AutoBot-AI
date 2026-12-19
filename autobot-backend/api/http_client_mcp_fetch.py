@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict
 
 import aiohttp
+from yarl import URL
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.security.ssrf_guard import HopCheck, pinned_request_with_redirects
@@ -29,6 +30,20 @@ def build_body_kwargs(json_body: JSONObject | None, form_data: Dict[str, str] | 
     return body_kwargs
 
 
+def prepare_request_target(
+    headers: Dict[str, str] | None, url: str, params: Dict[str, str] | None
+) -> tuple[Dict[str, str], str]:
+    """The request headers (default User-Agent added) and the target URL with ``params`` merged in."""
+    request_headers = headers or {}
+    if "User-Agent" not in request_headers:
+        request_headers["User-Agent"] = "AutoBot-HTTP-Client/1.0"
+
+    # encoded=True: the URL is already percent-encoded, so yarl must not re-quote it (the allowlist check
+    # and the connection then see the same bytes).
+    target = str(URL(url, encoded=True).update_query(params)) if params else url
+    return request_headers, target
+
+
 @asynccontextmanager
 async def guarded_request(
     method: str,
@@ -40,12 +55,7 @@ async def guarded_request(
     hop_check: HopCheck,
     max_redirects: int,
 ) -> AsyncIterator[aiohttp.ClientResponse]:
-    """The guarded fetch, counted as in-flight so a pool resize cannot close the shared pool mid-request.
-
-    #17827: every redirect hop is re-checked by the shared guarded fetch (allowlist via hop_check, public
-    address via per-hop IP pinning) and the chain is capped. #12119: the manager's active-request counter is
-    held for the whole request, as ``tracked_session()`` did before this tool left the shared session.
-    """
+    """The guarded fetch (#17827: every hop re-checked), counted in-flight so a pool resize cannot close it (#12119)."""
     http_client = get_http_client()
     await http_client.increment_active()
     try:

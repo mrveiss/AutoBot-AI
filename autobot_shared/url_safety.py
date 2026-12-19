@@ -213,6 +213,36 @@ def _literal_verdict(host: str, *, allow_private: bool = False) -> bool | None:
     return None if ip is None else _ip_is_public(ip, allow_private=allow_private)
 
 
+def _name_verdict(host: str, allow_private: bool) -> bool | None:
+    """The verdict on *host* needing no DNS (private name, private TLD, IP literal), else ``None``."""
+    # Reject bare private names and private TLDs outright — no DNS needed.
+    if host == "localhost":
+        return False  # loopback is hard-blocked in both states (#13625)
+    if any(host.endswith(tld) for tld in _PRIVATE_TLDS) and not allow_private:
+        return False
+    # If host is a literal IP, check directly without DNS.
+    return _literal_verdict(host, allow_private=allow_private)
+
+
+def _resolves_all_public(host: str, allow_private: bool) -> bool:
+    """Resolve *host* (blocking) and reject if *any* A/AAAA record is non-public."""
+    prev_timeout = socket.getdefaulttimeout()
+    socket.setdefaulttimeout(_DNS_TIMEOUT_SECONDS)
+    try:
+        infos = socket.getaddrinfo(host, None)
+    finally:
+        socket.setdefaulttimeout(prev_timeout)
+    if not infos:
+        return False
+    for info in infos:
+        addr = info[4][0]
+        # Strip IPv6 scope id (e.g. "fe80::1%eth0") before parsing.
+        addr = addr.split("%", 1)[0]  # type: ignore[union-attr]  # GH#7105: info[4] is always (str,...) for TCP/UDP
+        if not _ip_is_public(ipaddress.ip_address(addr), allow_private=allow_private):
+            return False
+    return True
+
+
 def is_public_url(url: str, *, allow_private: bool = False) -> bool:
     """Return True only for public HTTP/HTTPS URLs.
 
@@ -233,31 +263,10 @@ def is_public_url(url: str, *, allow_private: bool = False) -> bool:
         host = (parsed.hostname or "").lower()
         if not host:
             return False
-        # Reject bare private names and private TLDs outright — no DNS needed.
-        if host == "localhost":
-            return False  # loopback is hard-blocked in both states (#13625)
-        if any(host.endswith(tld) for tld in _PRIVATE_TLDS) and not allow_private:
-            return False
-        # If host is a literal IP, check directly without DNS.
-        literal = _literal_verdict(host, allow_private=allow_private)
-        if literal is not None:
-            return literal
-        # Resolve hostname and reject if *any* A/AAAA record is non-public.
-        prev_timeout = socket.getdefaulttimeout()
-        socket.setdefaulttimeout(_DNS_TIMEOUT_SECONDS)
-        try:
-            infos = socket.getaddrinfo(host, None)
-        finally:
-            socket.setdefaulttimeout(prev_timeout)
-        if not infos:
-            return False
-        for info in infos:
-            addr = info[4][0]
-            # Strip IPv6 scope id (e.g. "fe80::1%eth0") before parsing.
-            addr = addr.split("%", 1)[0]  # type: ignore[union-attr]  # GH#7105: info[4] is always (str,...) for TCP/UDP
-            if not _ip_is_public(ipaddress.ip_address(addr), allow_private=allow_private):
-                return False
-        return True
+        verdict = _name_verdict(host, allow_private)
+        if verdict is not None:
+            return verdict
+        return _resolves_all_public(host, allow_private)
     except (socket.gaierror, socket.timeout, ValueError, OSError):
         # Fail closed — any failure to verify means "not public".
         return False
@@ -365,6 +374,33 @@ def _safe_literal_ip(host: str, allow_private: bool) -> str | None:
     return bare
 
 
+def _first_safe_ip(host: str, infos: list, allow_private: bool) -> str:
+    """The first usable IP literal of *infos*; ``ValueError`` if any result is non-public or none is usable."""
+    safe_ip: str | None = None
+    for info in infos:
+        # getaddrinfo was asked for SOCK_STREAM, so every result is AF_INET or
+        # AF_INET6 and sockaddr[0] is the address string. typeshed widens it to
+        # str | int for the packet families this call cannot return; narrow it
+        # rather than assume, and let anything else fall to the no-usable-IP
+        # raise below instead of being treated as an address (#15134).
+        host_part = info[4][0]
+        if not isinstance(host_part, str):
+            continue
+        ip_str = host_part.split("%", 1)[0]  # strip IPv6 scope id
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            continue
+        if not _ip_is_public(ip, allow_private=allow_private):
+            raise ValueError(f"Host '{host}' resolves to a non-public address: {ip_str}")
+        if safe_ip is None:
+            safe_ip = ip_str
+
+    if safe_ip is None:
+        raise ValueError(f"Host '{host}' has no usable public IP address")
+    return safe_ip
+
+
 async def resolve_safe_ip_async(
     host: str, *, timeout: float = _DNS_TIMEOUT_SECONDS, allow_private: bool = False
 ) -> str:
@@ -394,29 +430,7 @@ async def resolve_safe_ip_async(
     except (socket.gaierror, OSError) as exc:
         raise ValueError(f"Could not resolve host '{host}': {exc}") from exc
 
-    safe_ip: str | None = None
-    for info in infos:
-        # getaddrinfo was asked for SOCK_STREAM, so every result is AF_INET or
-        # AF_INET6 and sockaddr[0] is the address string. typeshed widens it to
-        # str | int for the packet families this call cannot return; narrow it
-        # rather than assume, and let anything else fall to the no-usable-IP
-        # raise below instead of being treated as an address (#15134).
-        host_part = info[4][0]
-        if not isinstance(host_part, str):
-            continue
-        ip_str = host_part.split("%", 1)[0]  # strip IPv6 scope id
-        try:
-            ip = ipaddress.ip_address(ip_str)
-        except ValueError:
-            continue
-        if not _ip_is_public(ip, allow_private=allow_private):
-            raise ValueError(f"Host '{host}' resolves to a non-public address: {ip_str}")
-        if safe_ip is None:
-            safe_ip = ip_str
-
-    if safe_ip is None:
-        raise ValueError(f"Host '{host}' has no usable public IP address")
-    return safe_ip
+    return _first_safe_ip(host, infos, allow_private)
 
 
 def require_allowlisted_https(url: str, allowed_hosts: Collection[str]) -> None:

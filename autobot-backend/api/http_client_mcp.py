@@ -27,12 +27,12 @@ Issue #49 - Additional MCP Bridges (Browser, HTTP, Database, Git)
 
 import asyncio
 import json
+from contextlib import AbstractAsyncContextManager
 from typing import Dict, List
 from urllib.parse import urlparse
 
 import aiohttp
 from fastapi import APIRouter, Depends, HTTPException
-from yarl import URL
 
 from api.schemas_workflows import (
     HTTPClientMCPTool,
@@ -55,7 +55,7 @@ from services.mcp_bridge_manifest import MCPBridgeManifest
 from type_defs.common import JSONObject, Metadata
 from utils.template_loader import load_mcp_tools, mcp_tools_exist
 
-from .http_client_mcp_fetch import build_body_kwargs, guarded_request
+from .http_client_mcp_fetch import build_body_kwargs, guarded_request, prepare_request_target
 from .schemas_code import HTTPClientMCPStatusResponse, HTTPRequestResultResponse
 
 MANIFEST = MCPBridgeManifest(
@@ -526,6 +526,44 @@ async def get_http_client_mcp_tools() -> List[HTTPClientMCPTool]:
 # Tool Implementations
 
 
+def _guarded_hops(
+    method: str,
+    target: str,
+    headers: Dict[str, str],
+    timeout: int,
+    json_body: JSONObject | None,
+    form_data: Dict[str, str] | None,
+) -> AbstractAsyncContextManager[aiohttp.ClientResponse]:
+    """The guarded fetch of *target*: every redirect hop re-checked against the allowlist (#17827)."""
+    return guarded_request(
+        method,
+        target,
+        headers,
+        timeout,
+        build_body_kwargs(json_body, form_data),
+        hop_check=_assert_hop_allowed,
+        max_redirects=MAX_REDIRECTS,
+    )
+
+
+async def _read_guarded_response(response: aiohttp.ClientResponse, method: str) -> JSONObject:
+    """Size-check, read and package the response of a guarded request."""
+    # Check response size before reading (if Content-Length provided)
+    content_length = response.headers.get("Content-Length")
+    if content_length and int(content_length) > MAX_RESPONSE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Response too large: {content_length} bytes (max: {MAX_RESPONSE_SIZE})",
+        )
+
+    # Read response body (Issue #315 - uses helper)
+    body = None if method.upper() == "HEAD" else await _read_response_body_chunked(response)
+    json_response = _try_parse_json(body)
+
+    # Build response (Issue #665: uses extracted helper)
+    return _build_http_response(response, method, body, json_response)
+
+
 async def execute_http_request(
     method: str,
     url: str,
@@ -535,49 +573,11 @@ async def execute_http_request(
     form_data: Dict[str, str] | None = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> JSONObject:
-    """
-    Execute HTTP request with security controls.
-
-    Issue #665: Refactored to use build_body_kwargs and _build_http_response helpers.
-
-    This is the core HTTP execution layer with:
-    - Timeout management
-    - Response size limits
-    - Comprehensive error handling
-    """
+    """Execute HTTP request with security controls: timeout, response size limits, error handling (#665)."""
     try:
-        # Prepare headers with default User-Agent
-        request_headers = headers or {}
-        if "User-Agent" not in request_headers:
-            request_headers["User-Agent"] = "AutoBot-HTTP-Client/1.0"
-
-        # encoded=True: the URL is already percent-encoded, so yarl must not re-quote it (the allowlist check
-        # and the connection then see the same bytes).
-        target = str(URL(url, encoded=True).update_query(params)) if params else url
-        async with guarded_request(
-            method,
-            target,
-            request_headers,
-            timeout,
-            build_body_kwargs(json_body, form_data),
-            hop_check=_assert_hop_allowed,
-            max_redirects=MAX_REDIRECTS,
-        ) as response:
-            # Check response size before reading (if Content-Length provided)
-            content_length = response.headers.get("Content-Length")
-            if content_length and int(content_length) > MAX_RESPONSE_SIZE:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"Response too large: {content_length} bytes (max: {MAX_RESPONSE_SIZE})",
-                )
-
-            # Read response body (Issue #315 - uses helper)
-            body = None if method.upper() == "HEAD" else await _read_response_body_chunked(response)
-            json_response = _try_parse_json(body)
-
-            # Build response (Issue #665: uses extracted helper)
-            return _build_http_response(response, method, body, json_response)
-
+        request_headers, target = prepare_request_target(headers, url, params)
+        async with _guarded_hops(method, target, request_headers, timeout, json_body, form_data) as response:
+            return await _read_guarded_response(response, method)
     except SSRFError as e:
         logger.warning("HTTP request refused by the SSRF guard: %s", e)
         raise HTTPException(status_code=403, detail="Request target refused (redirect or address not allowed)")
