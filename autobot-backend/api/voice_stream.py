@@ -21,7 +21,8 @@ Protocol (JSON messages):
 
   Server -> Client:
     {"type": "state", "state": "idle|listening|processing|speaking"}
-    {"type": "tts_start", "text": "..."}   - TTS synthesis beginning
+    {"type": "tts_start", "text": "...", "X-Synthetic-Audio": "ai-generated"}
+                                           - TTS synthesis beginning; the marker says the audio is generated (#23316)
     {"type": "tts_audio", "data": "<base64>", "chunk": N}
     {"type": "tts_end"}                     - TTS playback complete
     {"type": "error", "message": "..."}
@@ -46,6 +47,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL, record_message_dropped
 from autobot_shared.websocket_subprotocol import accept_websocket
 from services.personality_service import resolve_voice_id
+from services.synthetic_audio import mark_synthetic
 from services.tts_client import get_tts_client
 
 logger = get_logger(__name__)
@@ -103,7 +105,7 @@ async def _stream_chunks_pipelined(
     does not leave the worker generating (and holding the model lock for)
     audio no one will hear (#12501).
     """
-    await _send_json(ws, {"type": "tts_start", "text": text})
+    await _send_json(ws, mark_synthetic({"type": "tts_start", "text": text}))  # #23316
 
     if not text:
         await _send_json(ws, {"type": "tts_end"})

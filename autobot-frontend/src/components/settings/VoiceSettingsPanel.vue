@@ -63,6 +63,12 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
         >
           {{ voice.builtin ? $t('voice.builtIn') : $t('voice.custom') }}
         </span>
+        <span
+          v-if="!voice.builtin && !voice.consent"
+          class="voice-badge bg-[var(--color-warning-bg)] text-[var(--color-warning)]"
+        >
+          {{ $t('voice.consent.notRecorded') }}
+        </span>
         <button
           v-if="!voice.builtin"
           class="delete-btn"
@@ -140,11 +146,23 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
             <Icon name="microphone" /> {{ audioFileName }}
           </div>
         </div>
+        <fieldset class="form-group border-0 p-0" :aria-describedby="consentHintId">
+          <legend class="mb-[var(--spacing-xs)] p-0 text-sm text-secondary">{{ $t('voice.consent.title') }}</legend>
+          <label>
+            <input v-model="consentSelf" type="checkbox" class="mr-[var(--spacing-xs)]" />
+            {{ $t('voice.consent.self') }}
+          </label>
+          <template v-if="!consentSelf">
+            <label :for="speakerInputId">{{ $t('voice.consent.speakerLabel') }}</label>
+            <input :id="speakerInputId" v-model="consentSpeaker" type="text" class="form-input" />
+          </template>
+          <p :id="consentHintId" class="mb-0 mt-[var(--spacing-xs)] text-xs text-tertiary">{{ $t('voice.consent.hint') }}</p>
+        </fieldset>
         <div class="dialog-actions">
           <button class="cancel-btn" @click="closeDialog">{{ $t('common.cancel') }}</button>
           <button
             class="submit-btn"
-            :disabled="!newVoiceName || !audioFile || creating"
+            :disabled="!newVoiceName || !audioFile || !consent || creating"
             @click="handleCreate"
           >
             {{ creating ? $t('voice.creating') : $t('common.create') }}
@@ -160,7 +178,7 @@ import Icon from '@/components/ui/Icon.vue'
 import VoiceBundleInfo from '@/views/voice/VoiceBundleInfo.vue'
 import { ref, computed, onMounted, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
+import { useVoiceProfiles, type ConsentAttestation } from '@/composables/useVoiceProfiles'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { createLogger } from '@/utils/debugUtils'
 import { micAudioProcessing, openMicStream, setMicAudioProcessing } from '@/composables/micCapture'
@@ -195,6 +213,16 @@ const audioFileName = ref('')
 const creating = ref(false)
 const isRecording = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
+// #23316: who agreed to be cloned; the backend refuses a clone that attests neither.
+const consentSelf = ref(false)
+const consentSpeaker = ref('')
+const consent = computed<ConsentAttestation | null>(() => {
+  if (consentSelf.value) return { self: true }
+  const speaker = consentSpeaker.value.trim()
+  return speaker ? { self: false, speaker } : null
+})
+const consentHintId = `voice-consent-hint-${useId()}`
+const speakerInputId = `voice-consent-speaker-${useId()}`
 
 let mediaRecorder: MediaRecorder | null = null
 let recordedChunks: Blob[] = []
@@ -244,12 +272,13 @@ async function toggleRecording() {
 }
 
 async function handleCreate() {
-  if (!newVoiceName.value || !audioFile.value) return
+  if (!newVoiceName.value || !audioFile.value || !consent.value) return
   creating.value = true
   const ok = await createVoice(
     newVoiceName.value,
     audioFile.value,
     audioFileName.value,
+    consent.value,
   )
   creating.value = false
   if (ok) closeDialog()
@@ -266,6 +295,8 @@ function closeDialog() {
   newVoiceName.value = ''
   audioFile.value = null
   audioFileName.value = ''
+  consentSelf.value = false
+  consentSpeaker.value = ''
 }
 
 async function handleDelete(voiceId: string, name: string) {
