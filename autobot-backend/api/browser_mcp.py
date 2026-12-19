@@ -76,6 +76,7 @@ from api.schemas_system import (
     BrowserWaitForSelectorResponse,
 )
 from auth_middleware import check_admin_permission
+from autobot_shared.browser.index_binding import index_tool_schema
 from autobot_shared.env_registry import env
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
@@ -369,13 +370,8 @@ def _get_indexed_interaction_tools() -> List[MCPTool]:
     clicks/fills by index instead of inventing a CSS selector; the index is
     resolved to a concrete element server-side in the browser worker.
     """
-    index_field = {"type": "integer", "description": "Element index from the numbered element menu."}
-    # Stale-index guard (#11538 review MINOR 3): echo browser_state's element_count
-    # back so the worker rejects the call if the page changed shape since then.
-    expected_count_field = {
-        "type": "integer",
-        "description": "Optional: element_count from the browser_state call this index was chosen against.",
-    }
+    timeout = {"type": "integer", "description": "Timeout in milliseconds", "default": 10000}
+    value = {"type": "string", "description": "Value for the element"}
     return [
         MCPTool(
             name="browser_state",
@@ -387,51 +383,24 @@ def _get_indexed_interaction_tools() -> List[MCPTool]:
         MCPTool(
             name="click_index",
             description="Click an interactive element by its numbered index from the page's element menu",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "index": index_field,
-                    "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-                    "expected_element_count": expected_count_field,
-                },
-                "required": ["index"],
-            },
+            input_schema=index_tool_schema(extra_properties={"timeout": timeout}),
         ),
         MCPTool(
             name="fill_index",
             description="Fill an interactive element by its numbered index from the page's element menu",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "index": index_field,
-                    "value": {"type": "string", "description": "Value to fill into the element"},
-                    "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-                    "expected_element_count": expected_count_field,
-                },
-                "required": ["index", "value"],
-            },
+            input_schema=index_tool_schema(
+                extra_properties={"value": value, "timeout": timeout}, extra_required=["value"]
+            ),
         ),
         MCPTool(
             name="select_index",
             description="Select a dropdown option on an element identified by its numbered index",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "index": index_field,
-                    "value": {"type": "string", "description": "Value to select"},
-                    "expected_element_count": expected_count_field,
-                },
-                "required": ["index", "value"],
-            },
+            input_schema=index_tool_schema(extra_properties={"value": value}, extra_required=["value"]),
         ),
         MCPTool(
             name="hover_index",
             description="Hover over an interactive element by its numbered index",
-            input_schema={
-                "type": "object",
-                "properties": {"index": index_field, "expected_element_count": expected_count_field},
-                "required": ["index"],
-            },
+            input_schema=index_tool_schema(),
         ),
     ]
 
@@ -1063,6 +1032,8 @@ async def click_index_mcp(request: BrowserClickIndexRequest) -> Metadata:
         {
             "index": request.index,
             "timeout": request.timeout,
+            "role": request.role,
+            "name": request.name,
             "expected_element_count": request.expected_element_count,
         },
         session_id=request.session_id or DEFAULT_BROWSER_SESSION_ID,
@@ -1097,6 +1068,8 @@ async def fill_index_mcp(request: BrowserFillIndexRequest) -> Metadata:
             "index": request.index,
             "value": request.value,
             "timeout": request.timeout,
+            "role": request.role,
+            "name": request.name,
             "expected_element_count": request.expected_element_count,
         },
         session_id=request.session_id or DEFAULT_BROWSER_SESSION_ID,
@@ -1131,6 +1104,8 @@ async def select_index_mcp(request: BrowserSelectIndexRequest) -> Metadata:
         {
             "index": request.index,
             "value": request.value,
+            "role": request.role,
+            "name": request.name,
             "expected_element_count": request.expected_element_count,
         },
         session_id=request.session_id or DEFAULT_BROWSER_SESSION_ID,
@@ -1162,7 +1137,12 @@ async def hover_index_mcp(request: BrowserHoverIndexRequest) -> Metadata:
 
     result = await send_to_browser_vm(
         "hover_index",
-        {"index": request.index, "expected_element_count": request.expected_element_count},
+        {
+            "index": request.index,
+            "role": request.role,
+            "name": request.name,
+            "expected_element_count": request.expected_element_count,
+        },
         session_id=request.session_id or DEFAULT_BROWSER_SESSION_ID,
         internal_ok=True,
     )

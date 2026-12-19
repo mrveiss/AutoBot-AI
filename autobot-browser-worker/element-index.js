@@ -81,39 +81,71 @@ async function collectIndexedElements(page, maxElements = DEFAULT_MAX_ELEMENTS) 
 }
 
 /**
- * Resolve an `index` param against a freshly-collected element list. Pure/no
- * I/O — this is what "resolved server-side" means for click_index /
- * fill_index / select_index / hover_index: the index never reaches the DOM
- * directly, it is translated to a concrete locator here first.
+ * Name normalisation for the index binding (#23348). Both the name the caller approved and the name the live
+ * element carries are compared after the same two steps and nothing else: every run of whitespace becomes one
+ * space, then the ends are trimmed. The comparison is exact and case-sensitive, because the browser_state menu the
+ * caller copied the name from does not fold case either. A non-string normalises to '' (and '' never matches).
+ * @param {*} value
+ * @returns {string}
+ */
+function normalizeElementName(value) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+}
+
+const PAGE_CHANGED_HINT = 'The page changed since browser_state was read; nothing was done. Call browser_state again.';
+
+/** The binding the caller approved, lifted from the raw tool params (the one place the param names are mapped). */
+function bindingFromParams(params) {
+  return { expectedCount: params.expected_element_count, role: params.role, name: params.name };
+}
+
+/** Why `binding` does not match `target`, or null when the element is the one that was approved. Fail closed. */
+function bindingMismatch(target, binding) {
+  const role = typeof binding.role === 'string' ? binding.role.trim() : '';
+  const name = normalizeElementName(binding.name);
+  if (!role || !name) {
+    return 'role and name of the element are required.';
+  }
+  const liveRole = typeof target.role === 'string' ? target.role.trim() : '';
+  if (!liveRole || liveRole !== role || normalizeElementName(target.name) !== name) {
+    return `element [${target.index}] is no longer the approved ${role} "${name}".`;
+  }
+  return null;
+}
+
+/**
+ * Resolve an `index` param against a freshly-collected element list. Pure/no I/O: the index never reaches the
+ * DOM directly, it is translated to a concrete locator here first.
  *
- * Stale-index guard (review MINOR 3): if the caller supplies `expectedCount`
- * — the element count it saw when it chose the index, e.g. from a prior
- * browser_state call — and the live count differs, the page changed shape
- * since then and the index may no longer point at the element the caller
- * intended. Returned as a clear error rather than silently acting on
- * whatever now happens to sit at that index.
+ * The index is a position, not an identity, so the call must carry what the approver was shown (#23348):
+ * `binding.expectedCount` (the element count of the browser_state it was chosen against, REQUIRED), and the
+ * element's `role` and `name` (REQUIRED). The action is refused, never retried, unless the count is unchanged
+ * and the element now at `index` has that role and that normalised name. The refusal never echoes page text.
  *
  * @param {Array<object>} elements - Result of collectIndexedElements().
  * @param {*} index - The raw `index` param from the tool call.
- * @param {*} [expectedCount] - Element count the caller chose the index against.
+ * @param {{expectedCount:*, role:*, name:*}} binding - See bindingFromParams().
  * @returns {{element:object}|{error:string}}
  */
-function resolveElementByIndex(elements, index, expectedCount) {
+function resolveElementByIndex(elements, index, binding) {
   if (typeof index !== 'number' || !Number.isInteger(index)) {
     return { error: 'index must be an integer' };
   }
-  if (typeof expectedCount === 'number' && expectedCount !== elements.length) {
+  const { expectedCount } = binding || {};
+  if (typeof expectedCount !== 'number' || !Number.isInteger(expectedCount)) {
+    return { error: `expected_element_count is required. ${PAGE_CHANGED_HINT}` };
+  }
+  if (expectedCount !== elements.length) {
     return {
-      error:
-        `Page changed since state was captured (expected ${expectedCount} elements, ` +
-        `found ${elements.length}) — call browser_state again before retrying.`,
+      error: `Page changed (expected ${expectedCount} elements, found ${elements.length}). ${PAGE_CHANGED_HINT}`,
     };
   }
   const target = elements[index];
   if (!target) {
     return { error: `Index ${index} out of range (${elements.length} elements)` };
   }
-  return { element: target };
+  const mismatch = bindingMismatch(target, binding);
+  return mismatch ? { error: `Page changed: ${mismatch} ${PAGE_CHANGED_HINT}` } : { element: target };
 }
 
 /*
@@ -168,4 +200,6 @@ module.exports = {
   INDEX_ELEMENTS_SCRIPT,
   collectIndexedElements,
   resolveElementByIndex,
+  normalizeElementName,
+  bindingFromParams,
 };

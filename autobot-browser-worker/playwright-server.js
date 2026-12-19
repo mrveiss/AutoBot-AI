@@ -8,7 +8,7 @@ const express = require('express');
 const FRONTEND_URL = process.env.AUTOBOT_FRONTEND_URL || 'http://localhost:5173';
 const { SessionStore } = require('./session-store');
 const { ensureActivePage, peekActivePage } = require('./session-page');
-const { collectIndexedElements, resolveElementByIndex, pageExcerpt } = require('./element-index');
+const { collectIndexedElements, resolveElementByIndex, bindingFromParams, pageExcerpt } = require('./element-index');
 const { extractSnippet } = require('./search-snippet');
 const app = express();
 
@@ -1073,7 +1073,7 @@ app.post('/automation', async (req, res) => {
       }
       case 'click_index': {
         const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
+        const resolved = resolveElementByIndex(elements, params.index, bindingFromParams(params));
         if (resolved.error) {
           return res.status(400).json({ success: false, error: resolved.error, action });
         }
@@ -1083,7 +1083,7 @@ app.post('/automation', async (req, res) => {
       }
       case 'fill_index': {
         const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
+        const resolved = resolveElementByIndex(elements, params.index, bindingFromParams(params));
         if (resolved.error) {
           return res.status(400).json({ success: false, error: resolved.error, action });
         }
@@ -1093,7 +1093,7 @@ app.post('/automation', async (req, res) => {
       }
       case 'select_index': {
         const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
+        const resolved = resolveElementByIndex(elements, params.index, bindingFromParams(params));
         if (resolved.error) {
           return res.status(400).json({ success: false, error: resolved.error, action });
         }
@@ -1103,7 +1103,7 @@ app.post('/automation', async (req, res) => {
       }
       case 'hover_index': {
         const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
+        const resolved = resolveElementByIndex(elements, params.index, bindingFromParams(params));
         if (resolved.error) {
           return res.status(400).json({ success: false, error: resolved.error, action });
         }

@@ -19,7 +19,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { collectIndexedElements, resolveElementByIndex, DEFAULT_MAX_ELEMENTS } = require('../element-index');
+const {
+  collectIndexedElements,
+  resolveElementByIndex,
+  normalizeElementName,
+  bindingFromParams,
+  DEFAULT_MAX_ELEMENTS,
+} = require('../element-index');
 
 function fakePage(rawElements) {
   return {
@@ -57,75 +63,104 @@ test('collectIndexedElements passes the configured max element cap into page.eva
   assert.equal(receivedMax, DEFAULT_MAX_ELEMENTS);
 });
 
-test('resolveElementByIndex returns the matching element for a valid index', () => {
-  const elements = [
-    { index: 0, role: 'button', name: 'Submit', selector: 'xpath=/html/body/button[1]' },
-    { index: 1, role: 'link', name: 'Home', selector: 'xpath=/html/body/a[1]' },
-  ];
+const MENU = [
+  { index: 0, role: 'button', name: 'Submit', selector: 'xpath=/html/body/button[1]' },
+  { index: 1, role: 'link', name: 'Home', selector: 'xpath=/html/body/a[1]' },
+];
 
-  const result = resolveElementByIndex(elements, 1);
-  assert.deepEqual(result, { element: elements[1] });
+/** The binding a caller approved: the count, role and name of the element it was shown. */
+function approved(overrides = {}) {
+  return { expectedCount: 2, role: 'link', name: 'Home', ...overrides };
+}
+
+test('resolveElementByIndex returns the matching element for a valid index', () => {
+  assert.deepEqual(resolveElementByIndex(MENU, 1, approved()), { element: MENU[1] });
 });
 
 test('resolveElementByIndex rejects an out-of-range index with a descriptive error', () => {
-  const elements = [{ index: 0, role: 'button', name: 'Submit', selector: 'xpath=/html/body/button[1]' }];
-
-  const result = resolveElementByIndex(elements, 5);
-  assert.ok(result.error);
+  const result = resolveElementByIndex([MENU[0]], 5, approved({ expectedCount: 1 }));
   assert.match(result.error, /Index 5 out of range \(1 elements\)/);
 });
 
 test('resolveElementByIndex rejects a non-integer index without touching the DOM', () => {
-  const elements = [{ index: 0, role: 'button', name: 'Submit', selector: 'xpath=/html/body/button[1]' }];
-
-  assert.ok(resolveElementByIndex(elements, '1').error);
-  assert.ok(resolveElementByIndex(elements, 1.5).error);
-  assert.ok(resolveElementByIndex(elements, null).error);
-  assert.ok(resolveElementByIndex(elements, undefined).error);
+  for (const bad of ['1', 1.5, null, undefined]) {
+    assert.ok(resolveElementByIndex(MENU, bad, approved()).error);
+  }
 });
 
 test('resolveElementByIndex on an empty element list always errors', () => {
-  const result = resolveElementByIndex([], 0);
-  assert.ok(result.error);
-  assert.match(result.error, /0 elements/);
+  assert.match(resolveElementByIndex([], 0, approved({ expectedCount: 0 })).error, /0 elements/);
 });
 
-// --- Stale-index guard (review MINOR 3) ---
-// A caller that fetched browser_state, then acted on an index against a page
-// that changed shape in between (e.g. a modal opened/closed), must be told
-// to re-fetch rather than silently clicking whatever now sits at that index.
+// --- Index binding (#23348): the approved call names the element, not just its position ---
 
-test('resolveElementByIndex succeeds when expectedCount matches the live element count', () => {
-  const elements = [
-    { index: 0, role: 'button', name: 'Submit', selector: 'xpath=/html/body/button[1]' },
-    { index: 1, role: 'link', name: 'Home', selector: 'xpath=/html/body/a[1]' },
-  ];
-
-  const result = resolveElementByIndex(elements, 1, 2);
-  assert.deepEqual(result, { element: elements[1] });
+test('an unchanged page acts once: matching count, role and name resolve the element', () => {
+  assert.deepEqual(resolveElementByIndex(MENU, 0, approved({ role: 'button', name: 'Submit' })), {
+    element: MENU[0],
+  });
 });
 
-test('resolveElementByIndex rejects a stale index when expectedCount no longer matches', () => {
-  const elements = [{ index: 0, role: 'button', name: 'Submit', selector: 'xpath=/html/body/button[1]' }];
-
-  const result = resolveElementByIndex(elements, 0, 5); // caller expected 5 elements, page now has 1
-  assert.ok(result.error);
-  assert.match(result.error, /Page changed since state was captured/);
-  assert.match(result.error, /expected 5 elements, found 1/);
+test('same count with a reordered element is refused', () => {
+  const reordered = [MENU[1], MENU[0]].map((el, index) => ({ ...el, index })); // still 2 elements
+  const result = resolveElementByIndex(reordered, 0, approved({ role: 'button', name: 'Submit' }));
+  assert.match(result.error, /no longer the approved button "Submit"/);
+  assert.match(result.error, /call browser_state again/i);
+  assert.equal(result.element, undefined);
 });
 
-test('resolveElementByIndex skips the stale-index guard when expectedCount is omitted (backward compatible)', () => {
-  const elements = [{ index: 0, role: 'button', name: 'Submit', selector: 'xpath=/html/body/button[1]' }];
-
-  assert.deepEqual(resolveElementByIndex(elements, 0), { element: elements[0] });
-  assert.deepEqual(resolveElementByIndex(elements, 0, undefined), { element: elements[0] });
-  assert.deepEqual(resolveElementByIndex(elements, 0, null), { element: elements[0] });
+test('a role mismatch is refused', () => {
+  const result = resolveElementByIndex(MENU, 1, approved({ role: 'button' }));
+  assert.match(result.error, /no longer the approved button "Home"/);
 });
 
-test('resolveElementByIndex stale-index guard runs before the out-of-range check', () => {
-  const elements = [{ index: 0, role: 'button', name: 'Submit', selector: 'xpath=/html/body/button[1]' }];
+test('a name mismatch is refused, and the refusal does not echo the live page text', () => {
+  const result = resolveElementByIndex(MENU, 1, approved({ name: 'Delete account' }));
+  assert.match(result.error, /no longer the approved link "Delete account"/);
+  assert.doesNotMatch(result.error, /Home/);
+});
 
-  // index 9 is out of range AND the count is stale — the clearer "page changed" error wins.
-  const result = resolveElementByIndex(elements, 9, 5);
-  assert.match(result.error, /Page changed since state was captured/);
+test('the name is compared exactly: case differs is a mismatch', () => {
+  assert.ok(resolveElementByIndex(MENU, 1, approved({ name: 'home' })).error);
+});
+
+test('whitespace runs and surrounding space are normalised on both sides', () => {
+  const live = [{ index: 0, role: 'button', name: '  Save \n  draft ', selector: 'x' }];
+  const ok = resolveElementByIndex(live, 0, { expectedCount: 1, role: 'button', name: 'Save draft' });
+  assert.deepEqual(ok, { element: live[0] });
+  assert.equal(normalizeElementName(' a\t\n b  '), 'a b');
+  assert.equal(normalizeElementName(undefined), '');
+});
+
+test('a missing role or name in the call is refused (fail closed)', () => {
+  assert.ok(resolveElementByIndex(MENU, 1, approved({ role: undefined })).error);
+  assert.ok(resolveElementByIndex(MENU, 1, approved({ name: '' })).error);
+  assert.ok(resolveElementByIndex(MENU, 1, approved({ name: '   ' })).error);
+});
+
+test('an element with no role or no name is refused even when the call is blank-free', () => {
+  const nameless = [{ index: 0, role: 'button', name: '', selector: 'x' }];
+  assert.ok(resolveElementByIndex(nameless, 0, { expectedCount: 1, role: 'button', name: 'Go' }).error);
+  const roleless = [{ index: 0, name: 'Go', selector: 'x' }];
+  assert.ok(resolveElementByIndex(roleless, 0, { expectedCount: 1, role: 'button', name: 'Go' }).error);
+});
+
+test('a missing expected_element_count is rejected', () => {
+  for (const missing of [undefined, null, '2', 1.5]) {
+    const result = resolveElementByIndex(MENU, 1, approved({ expectedCount: missing }));
+    assert.match(result.error, /expected_element_count is required/);
+  }
+  assert.match(resolveElementByIndex(MENU, 1).error, /expected_element_count is required/);
+});
+
+test('a changed element count is refused with the page-changed message', () => {
+  const result = resolveElementByIndex([MENU[0]], 0, approved({ expectedCount: 5, role: 'button', name: 'Submit' }));
+  assert.match(result.error, /Page changed \(expected 5 elements, found 1\)/);
+});
+
+test('the stale-count guard runs before the out-of-range check', () => {
+  assert.match(resolveElementByIndex([MENU[0]], 9, approved({ expectedCount: 5 })).error, /Page changed/);
+});
+
+test('bindingFromParams maps the tool params to the binding', () => {
+  assert.deepEqual(bindingFromParams({ index: 1, expected_element_count: 2, role: 'link', name: 'Home' }), approved());
 });
