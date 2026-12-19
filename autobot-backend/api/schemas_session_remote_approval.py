@@ -33,3 +33,16 @@ class RemoteApprovalData(BaseModel):
     platform: Optional[str] = None
     channel_id: Optional[str] = None
     answer_authority: Optional[str] = None
+
+
+class RemoteApprovalAccount(BaseModel):
+    """One of the caller's own stored secrets, as a picker entry: its id and display name, never its value."""
+
+    id: str
+    name: str
+
+
+class RemoteApprovalAccounts(BaseModel):
+    """data payload of ``GET /chat/remote-approval/accounts``: the caller's own secrets only."""
+
+    accounts: list[RemoteApprovalAccount]

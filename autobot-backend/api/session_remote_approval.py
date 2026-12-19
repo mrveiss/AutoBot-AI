@@ -11,19 +11,28 @@ no target is written and approvals stay in-app, the same as a session that was n
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+import asyncio
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.chat_session_sharing import validate_session_owner
 from api.schemas_common import DataResponse
-from api.schemas_session_remote_approval import ANSWER_AUTHORITY, RemoteApprovalData, RemoteApprovalRegister
+from api.schemas_session_remote_approval import (
+    ANSWER_AUTHORITY,
+    RemoteApprovalAccount,
+    RemoteApprovalAccounts,
+    RemoteApprovalData,
+    RemoteApprovalRegister,
+)
+from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from services.remote_approval_routing import RemoteApprovalRouting, RemoteTarget
 from services.remote_target_verification import TargetVerdict
-from services.slack_identity import SlackUnavailable, confirm_slack_identity
+from services.secrets_service import get_secrets_service
+from services.slack_identity import SlackIdentity, SlackUnavailable, confirm_slack_identity
 
 logger = get_logger(__name__)
 
@@ -70,6 +79,45 @@ def _data(
     )
 
 
+def _verified_target(body: RemoteApprovalRegister, owner_id: str, identity: SlackIdentity) -> RemoteTarget:
+    """The target bound to the secret and the verified identity; the request names no sender."""
+    return RemoteTarget(
+        platform=_PLATFORM,
+        channel_id=body.channel_id,
+        allowed_senders=(identity.user_id,),
+        bound_secret_id=body.secret_id,
+        bound_owner_id=owner_id,
+        bound_version=identity.secret_version,
+    )
+
+
+def _own_secret_choices(owner_id: str) -> List[RemoteApprovalAccount]:
+    """Id and name of the secrets *owner_id* created. Metadata only: no value is read, and nobody else's row passes."""
+    rows = get_secrets_service().list_secrets()
+    return [
+        RemoteApprovalAccount(id=str(row["id"]), name=str(row.get("name") or row["id"]))
+        for row in rows
+        if row.get("created_by") == owner_id and row.get("id")
+    ]
+
+
+@router.get("/chat/remote-approval/accounts", response_model=DataResponse[RemoteApprovalAccounts])
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="list_remote_approval_accounts",
+    error_code_prefix="CHAT_SESSIONS",
+)
+async def list_remote_approval_accounts(request: Request, user: Dict = Depends(get_current_user)):
+    """The caller's own secrets the Slack account picker may offer (id and name only).
+
+    Open to any authenticated user but scoped to the caller: the owner identity is resolved by ``_owner_id`` exactly
+    as the registration route resolves it, so an unauthenticated, synthetic dev or unidentifiable caller is refused.
+    """
+    owner_id = _owner_id({"user_data": user})
+    accounts = await asyncio.to_thread(_own_secret_choices, owner_id)
+    return DataResponse(data=RemoteApprovalAccounts(accounts=accounts), message="OK")
+
+
 @router.put("/chat/sessions/{session_id}/remote-approval", response_model=DataResponse[RemoteApprovalData])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -96,14 +144,7 @@ async def register_remote_approval(
         raise HTTPException(status_code=503, detail=_UNAVAILABLE_DETAIL) from None
     if identity is None:
         raise HTTPException(status_code=409, detail=_UNVERIFIED_DETAIL)
-    target = RemoteTarget(
-        platform=_PLATFORM,
-        channel_id=body.channel_id,
-        allowed_senders=(identity.user_id,),
-        bound_secret_id=body.secret_id,
-        bound_owner_id=owner_id,
-        bound_version=identity.secret_version,
-    )
+    target = _verified_target(body, owner_id, identity)
     if not await RemoteApprovalRouting().set_remote(session_id, target):
         raise fixed_refusal(503)
     logger.info("Remote approval target registered for session %s on %s", session_id, _PLATFORM)

@@ -66,10 +66,14 @@ const errorKey = ref('')
 const canSave = computed(() => !!secretId.value && !!channelId.value)
 
 async function loadState(): Promise<void> {
+  const requested = props.sessionId
   try {
-    const res = await ApiClient.call('get', ROUTE, { path: { session_id: props.sessionId } })
-    state.value = (res?.data ?? emptyRemoteApproval(props.sessionId)) as RemoteApprovalState
+    const res = await ApiClient.call('get', ROUTE, { path: { session_id: requested } })
+    if (requested !== props.sessionId) return // the session changed while this was in flight
+    state.value = (res?.data ?? emptyRemoteApproval(requested)) as RemoteApprovalState
+    errorKey.value = ''
   } catch (err) {
+    if (requested !== props.sessionId) return
     logger.error('Failed to load the remote approval target:', err)
     errorKey.value = remoteApprovalErrorKey(err)
   }
@@ -77,10 +81,10 @@ async function loadState(): Promise<void> {
 
 async function loadSecrets(): Promise<void> {
   try {
-    const res = (await ApiClient.call('get', '/api/secrets/')) as unknown as { secrets?: OwnSecret[] }
-    secrets.value = (res?.secrets ?? []).filter((s) => !!s.id && !!s.name)
+    const res = await ApiClient.call('get', '/api/chat/remote-approval/accounts')
+    secrets.value = res?.data?.accounts ?? []
   } catch (err) {
-    logger.error('Failed to load own secrets:', err)
+    logger.error('Failed to load own accounts:', err)
   }
 }
 

@@ -20292,6 +20292,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/remote-approval/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_remote_approval_accounts_api_chat_remote_approval_accounts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{session_id}/remote-approval": {
         parameters: {
             query?: never;
@@ -52013,6 +52029,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** DataResponse[RemoteApprovalAccounts] */
+        DataResponse_RemoteApprovalAccounts_: {
+            /**
+             * Success
+             * @default true
+             */
+            success: boolean;
+            data?: components["schemas"]["RemoteApprovalAccounts"] | null;
+            /** Message */
+            message?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** DataResponse[RemoteApprovalData] */
         DataResponse_RemoteApprovalData_: {
             /**
@@ -70173,6 +70204,22 @@ export interface components {
             require_approval_for_hires?: boolean | null;
             /** Require Approval For Budget Raises */
             require_approval_for_budget_raises?: boolean | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RemoteApprovalAccount */
+        RemoteApprovalAccount: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RemoteApprovalAccounts */
+        RemoteApprovalAccounts: {
+            /** Accounts */
+            accounts: components["schemas"]["RemoteApprovalAccount"][];
         } & {
             [key: string]: unknown;
         };
@@ -119929,6 +119976,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_remote_approval_accounts_api_chat_remote_approval_accounts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalAccounts_"];
                 };
             };
         };

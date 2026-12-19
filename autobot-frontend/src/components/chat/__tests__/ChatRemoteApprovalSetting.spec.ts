@@ -29,7 +29,7 @@ function data(extra: Record<string, unknown> = {}) {
 
 function answer(state: Record<string, unknown>) {
   call.mockImplementation(async (method: string, path: string) => {
-    if (path === '/api/secrets/') return { secrets: [{ id: 'sec-1', name: 'My Slack' }] }
+    if (path === '/api/chat/remote-approval/accounts') return { data: { accounts: [{ id: 'sec-1', name: 'My Slack' }] } }
     if (method === 'get') return data(state)
     return data({ registered: method === 'put', channel_id: 'C1' })
   })
@@ -44,10 +44,12 @@ async function mountSetting() {
 beforeEach(() => call.mockReset())
 
 describe('ChatRemoteApprovalSetting', () => {
-  it('reads the current target for the session and lists only own secret names', async () => {
+  it('reads the current target for the session and lists the caller's own accounts from the owner-scoped route', async () => {
     answer({ registered: true, channel_id: 'C1' })
     const wrapper = await mountSetting()
     expect(call).toHaveBeenCalledWith('get', ROUTE, { path: { session_id: SID } })
+    expect(call).toHaveBeenCalledWith('get', '/api/chat/remote-approval/accounts')
+    expect(call).not.toHaveBeenCalledWith('get', '/api/secrets/')
     expect(wrapper.find('[data-testid="remote-approval-secret"]').text()).toContain('My Slack')
     expect(wrapper.find('[data-testid="remote-approval-clear"]').exists()).toBe(true)
   })
