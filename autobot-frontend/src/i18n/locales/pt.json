@@ -5378,5 +5378,10 @@
     "spoken": "Falado:",
     "speakToInteractWith": "Fale e ouça a leitura em voz alta",
     "voiceId": "ID da voz"
+  },
+  "sandboxFileTree": {
+    "label": "Árvore de arquivos do sandbox",
+    "empty": "O sandbox está vazio",
+    "loading": "Carregando…"
   }
 }
