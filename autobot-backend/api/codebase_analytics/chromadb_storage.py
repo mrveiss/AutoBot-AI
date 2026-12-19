@@ -475,24 +475,10 @@ async def _prepare_imports_batch(
     return items_prepared
 
 
-def _stats_metadata(stats: Dict, source_id: str) -> Dict:
-    """Stats as ChromaDB metadata: values become strings, dicts are serialized as JSON."""
-    metadata = {"type": "stats"}
-    for k, v in stats.items():
-        metadata[k] = json.dumps(v) if isinstance(v, dict) else str(v)
-    metadata["source_id"] = source_id
-    return metadata
-
-
-def _prepare_stats_document(analysis_results: Dict, source_id: str | None = None) -> tuple:
-    """Prepare stats document for ChromaDB storage (Issue #281: extracted)."""
-    source_id = require_source_id(source_id, "codebase stats document id")  # #17665
-    stats = analysis_results["stats"]
-
-    # Get category counts for document
+def _stats_document_text(stats: Dict) -> str:
+    """The stats document's searchable text."""
     lines_by_cat = stats.get("lines_by_category", {})
-
-    stats_doc = f"""
+    return f"""
 Codebase Statistics:
 Total Files: {stats['total_files']}
 Total Lines: {stats['total_lines']}
@@ -507,7 +493,17 @@ Total Classes: {stats['total_classes']}
 Last Indexed: {stats['last_indexed']}
     """.strip()
 
-    return f"codebase_stats_{source_id}", stats_doc, _stats_metadata(stats, source_id)
+
+def _prepare_stats_document(analysis_results: Dict, source_id: str | None = None) -> tuple:
+    """Prepare stats document for ChromaDB storage (Issue #281: extracted)."""
+    source_id = require_source_id(source_id, "codebase stats document id")  # #17665
+    stats = analysis_results["stats"]
+    # Values become strings for ChromaDB, dicts serialized as JSON; metadata stays here for the #17651 contract.
+    metadata = {"type": "stats"}
+    for k, v in stats.items():
+        metadata[k] = json.dumps(v) if isinstance(v, dict) else str(v)
+    metadata["source_id"] = source_id
+    return f"codebase_stats_{source_id}", _stats_document_text(stats), metadata
 
 
 def _append_prepared(batch_ids: list, batch_documents: list, batch_metadatas: list, prepared: tuple) -> None:

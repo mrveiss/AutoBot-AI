@@ -33,13 +33,12 @@ async def re_resolve_late_edges(
     pending_by_file: dict[str, list],
     known_ids: set,
     source_id: str,
-    write: Callable[..., Awaitable[None]],
-    update: Callable[..., Any],
+    write_metadata: Callable[..., Awaitable[None]],
     aggregate: Any,
 ) -> None:
     """Rewrite the edges whose call now resolves and move them from unresolved to resolved in *aggregate*.
 
-    *write* is the indexer's fenced write and *update* the collection's update method. A lost lease is raised;
+    *write_metadata* is the indexer's fenced edge-metadata rewrite. A lost lease is raised;
     any other write failure is logged and the file's edges stay as first written.
     """
     for rel_path, pending in pending_by_file.items():
@@ -48,7 +47,7 @@ async def re_resolve_late_edges(
         ids = [f"edge::{caller_id}::{edge['target_name']}" for caller_id, edge, _ in changed]
         metas = [_build_edge_metadata(caller_id, edge, new, rel_path, source_id) for caller_id, edge, new in changed]
         try:
-            await write(update, ids=ids, metadatas=metas)
+            await write_metadata(ids=ids, metadatas=metas)
         except WriteFenced:
             raise
         except Exception as exc:

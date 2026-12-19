@@ -931,8 +931,14 @@ class CodeIndexer:
 
     async def _re_resolve_late_edges(self, aggregate: CodeIndexResult) -> None:
         """#22985: resolve the calls a later file defined, now that every node of the run is known."""
-        pending, ids, source = self._late_edges or {}, self._known_ids, self._source_id
-        await re_resolve_late_edges(pending, ids, source, self._write, self._collection.update, aggregate)
+        if self._late_edges:
+            await re_resolve_late_edges(
+                self._late_edges, self._known_ids, self._source_id, self._write_edge_metadata, aggregate
+            )
+
+    async def _write_edge_metadata(self, **kwargs: Any) -> None:
+        """Rewrite late-resolved edges' metadata; the collection is reached only when an edge changed (#22985)."""
+        await self._write(self._collection.update, **kwargs)
 
     def _resolve_edges(self, edges: list[dict]) -> dict[str, list[tuple[dict, ResolvedCall]]]:
         """Resolve every raw edge's target_name to a node id with honest provenance (#13469, #13482 Q2)."""
