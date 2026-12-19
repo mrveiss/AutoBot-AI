@@ -565,7 +565,10 @@
       "hintResponding": "AutoBot odpowiada...",
       "hintRespondingShort": "Odpowiadanie...",
       "hintAutoStart": "Słuchanie rozpocznie się automatycznie",
-      "hintTapToSpeak": "Kliknij, aby mówić"
+      "hintTapToSpeak": "Kliknij, aby mówić",
+      "walkieTalkie": "Krótkofalówka",
+      "micRequired": "Tryb „{mode}” wymaga dostępu do mikrofonu.",
+      "micUnavailable": "Dostęp do mikrofonu w trybie „{mode}” nie jest możliwy. Twoja przeglądarka wymaga zaufanego certyfikatu HTTPS. Rozwiązanie: zainstaluj certyfikat CA AutoBot jako zaufany certyfikat główny albo w Chrome/Edge otwórz chrome://flags/#unsafely-treat-insecure-origin-as-secure i dodaj {origin}."
     },
     "typing": {
       "aiAssistant": "Asystent AI",
@@ -779,6 +782,10 @@
     },
     "errors": {
       "inUse": "Ten głos jest teraz używany przez syntezę mowy. Spróbuj go usunąć ponownie za chwilę."
+    },
+    "micProcessing": {
+      "label": "Oczyszczanie dźwięku z mikrofonu",
+      "hint": "Usuwanie echa, tłumienie szumów i automatyczne wzmocnienie, aby głos asystenta z głośników nie był słyszany jako Twój. Wyłącz przy zestawie słuchawkowym lub mikrofonie studyjnym."
     }
   },
   "analytics": {
