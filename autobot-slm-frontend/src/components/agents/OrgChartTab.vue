@@ -59,11 +59,13 @@ function collectIds(nodes: AgentOrgNode[]): Set<string> {
   return ids
 }
 
-// Every agent starts expanded; a refetch opens only agents it has not seen, so a collapsed branch stays collapsed.
+// Every agent starts expanded; a refetch opens only agents it has not seen, so a collapsed branch stays collapsed,
+// and ids that left the tree are dropped from both sets.
 const knownIds = new Set<string>()
 function openNewNodes(ids: Set<string>): void {
-  const next = new Set(expandedIds.value)
+  const next = new Set([...expandedIds.value].filter((id) => ids.has(id)))
   for (const id of ids) if (!knownIds.has(id)) next.add(id)
+  knownIds.clear()
   ids.forEach((id) => knownIds.add(id))
   expandedIds.value = next
 }
