@@ -11,7 +11,6 @@ import { HttpError, getEnvPositiveInt } from '@autobot/ui';
 import ServiceDiscovery from './ServiceDiscovery.js';
 import { INTERNAL_SERVICE_PROTOCOL, NetworkConstants } from '../constants/network.ts';
 import { createLogger } from '@/utils/debugUtils';
-import { VNC_CLIENT_PATH } from '@/config/vnc-client';
 import { getApiBase, getApiTimeout, getConfig, PORT_DEFAULTS } from '@/config/ssot-config';
 
 const logger = createLogger('AppConfig');
@@ -213,7 +212,8 @@ export class AppConfigService {
       ...options.extraParams
     });
 
-    const url = `${backendUrl}/api/vnc-proxy/${proxyPath}${VNC_CLIENT_PATH}?${params.toString()}`;
+    // AutoBot's own proxy route, fixed by its decorator (api/vnc_proxy.py); only its upstream reads VNC_CLIENT_PATH.
+    const url = `${backendUrl}/api/vnc-proxy/${proxyPath}/vnc.html?${params.toString()}`;
     this.log(`Generated VNC URL for ${type} (via backend proxy):`, url);
     return url;
   }

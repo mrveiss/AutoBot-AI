@@ -52,8 +52,11 @@ describe('VITE_VNC_CLIENT_PATH reaches every URL builder', () => {
     expect(urls.ssotVncUrl).toContain(`${OVERRIDE}`)
     expect(urls.vncLocal).toMatch(new RegExp(`${OVERRIDE}$`))
     expect(urls.defaultVncUrl).toContain(`box.example.test:6081${OVERRIDE}?`)
-    expect(urls.proxyVncUrl).toContain(`/api/vnc-proxy/desktop${OVERRIDE}?`)
-    for (const url of Object.values(urls)) expect(url).not.toContain('/vnc.html')
+    const { proxyVncUrl, ...upstream } = urls
+    for (const url of Object.values(upstream)) expect(url).not.toContain('/vnc.html')
+    // Contrast: the backend proxy route is AutoBot's own public URL and stays fixed (api/vnc_proxy.py, #22144).
+    expect(proxyVncUrl).toContain('/api/vnc-proxy/desktop/vnc.html?')
+    expect(proxyVncUrl).not.toContain(OVERRIDE)
   })
 
   it('keeps /vnc.html in each builder when unset (contrast)', async () => {
