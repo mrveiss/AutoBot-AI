@@ -93,8 +93,14 @@ async def test_a_slack_entry_is_accepted_up_to_the_token_read():
 OWNER = "owner"
 
 
+@contextlib.contextmanager
 def _stamp(value):
-    return patch("services.secret_binding.served_vault_stamp", AsyncMock(return_value=value))
+    """The vault-on world: the flag is forced on (whatever the environment says) and the stamp is *value*."""
+    with (
+        patch("services.secret_binding._vault_read_enabled", return_value=True),
+        patch("services.secret_binding.served_vault_stamp", AsyncMock(return_value=value)),
+    ):
+        yield
 
 
 async def _version():
@@ -212,13 +218,77 @@ async def test_the_stamp_is_empty_when_the_legacy_row_says_the_vault_copy_is_not
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["root_key_unset", "vault_read_error", "no_imported_row"])
-async def test_every_fail_closed_path_of_the_stamp_accessor_returns_empty(case):
+@pytest.mark.parametrize("case", ["root_key_unset", "no_imported_row"])
+async def test_every_confirmed_not_served_path_of_the_stamp_accessor_returns_empty(case):
     decrypt = AsyncMock(return_value=b"x")
     unset = MagicMock(side_effect=RuntimeError("unset")) if case == "root_key_unset" else None
     patches = list(_vault(decrypt, root_key=unset))
-    if case == "vault_read_error":
-        patches.append(patch.object(credential_read, "_imported_row", AsyncMock(side_effect=OSError("down"))))
     if case == "no_imported_row":
         patches.append(patch.object(credential_read, "_imported_row", AsyncMock(return_value=None)))
     assert await _stamp_with(*patches) == ""
+
+
+def _down():
+    return patch.object(credential_read, "_imported_row", AsyncMock(side_effect=OSError("down")))
+
+
+@pytest.mark.asyncio
+async def test_a_transient_vault_error_makes_the_stamp_raise_instead_of_reading_as_not_served():
+    with pytest.raises(credential_read.VaultStoreUnavailable):
+        await _stamp_with(*_vault(AsyncMock(return_value=b"x")), _down())
+
+
+@pytest.mark.asyncio
+async def test_a_transient_vault_error_makes_the_version_and_binding_check_raise_not_return_false():
+    with (
+        patch("services.secret_binding._vault_read_enabled", return_value=True),
+        patch("services.secret_binding.get_secrets_service", return_value=_service(GOOD)),
+        patch("services.secret_binding.served_vault_stamp", credential_read.served_vault_stamp),
+        contextlib.ExitStack() as stack,
+    ):
+        for each in (*_vault(AsyncMock(return_value=b"x")), _down()):
+            stack.enter_context(each)
+        with pytest.raises(credential_read.VaultStoreUnavailable):
+            await secret_binding.secret_version(OWNER, "sec-1")
+        with pytest.raises(credential_read.VaultStoreUnavailable):
+            await secret_binding.binding_holds(OWNER, "sec-1", "v1|")
+
+
+@pytest.mark.asyncio
+async def test_a_transient_vault_error_makes_the_slack_identity_unavailable_never_a_refusal():
+    with (
+        patch("services.secret_binding._vault_read_enabled", return_value=True),
+        patch("services.secret_binding.get_secrets_service", return_value=_service(GOOD)),
+        patch("services.secret_binding.served_vault_stamp", credential_read.served_vault_stamp),
+        patch.object(identity_module, "get_async_redis_client", AsyncMock(return_value=None)),
+        contextlib.ExitStack() as stack,
+    ):
+        for each in (*_vault(AsyncMock(return_value=b"x")), _down()):
+            stack.enter_context(each)
+        with pytest.raises(identity_module.SlackUnavailable):
+            await identity_module.confirm_slack_identity(OWNER, "sec-1")
+
+
+@pytest.mark.asyncio
+async def test_a_transient_vault_error_leaves_a_target_unknown_not_dropped():
+    from services.remote_approval_routing import RemoteTarget
+    from services.remote_target_verification import TargetVerdict, target_verdict
+
+    target = RemoteTarget("slack", "C1", ("U1",), bound_secret_id="sec-1", bound_owner_id=OWNER, bound_version="v1|")
+    with (
+        patch("services.secret_binding._vault_read_enabled", return_value=True),
+        patch("services.secret_binding.get_secrets_service", return_value=_service(GOOD)),
+        patch("services.secret_binding.served_vault_stamp", credential_read.served_vault_stamp),
+        contextlib.ExitStack() as stack,
+    ):
+        for each in (*_vault(AsyncMock(return_value=b"x")), _down()):
+            stack.enter_context(each)
+        assert await target_verdict(target) is TargetVerdict.UNKNOWN
+
+
+@pytest.mark.asyncio
+async def test_load_still_falls_back_to_the_legacy_store_on_a_transient_vault_error():
+    with contextlib.ExitStack() as stack:
+        for each in (*_vault(AsyncMock(return_value=b"x")), _down()):
+            stack.enter_context(each)
+        assert await credential_read.load_imported_credential("sec-1", OWNER) is None

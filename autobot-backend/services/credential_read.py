@@ -88,10 +88,18 @@ async def read_imported_credential_in_session(session, secret_id: str, owner_id:
     return found[0] if found else None
 
 
-async def _served_vault_copy(secret_id: str, owner_id: str) -> tuple[dict, datetime | None] | None:
+class VaultStoreUnavailable(RuntimeError):
+    """The vault store could not be read right now: not "the legacy copy is served", only "cannot be told" (#23307)."""
+
+
+async def _served_vault_copy(
+    secret_id: str, owner_id: str, *, raise_unavailable: bool = False
+) -> tuple[dict, datetime | None] | None:
     """The ``(secret, vault_stamp)`` the credential store serves from the vault, or ``None`` for the legacy store.
 
     The one decision both :func:`load_imported_credential` and :func:`served_vault_stamp` make, so they cannot drift.
+    An unreachable store falls back (``None``) for ``load``; with *raise_unavailable* it raises
+    :class:`VaultStoreUnavailable` instead, so a caller that must not mistake a blip for "not served" can tell.
     """
     from autobot_shared.secrets_envelope import load_root_key
     from user_management.database import get_async_session_factory
@@ -107,6 +115,8 @@ async def _served_vault_copy(secret_id: str, owner_id: str) -> tuple[dict, datet
             found = await read_imported_credential_with_stamp_in_session(session, secret_id, owner_id, root_key)
     except _VAULT_READ_ERRORS as exc:  # an unreachable or unusable store falls back, logged; a code bug propagates
         logger.warning("Vault read unavailable (%s) -- falling back to the legacy store", type(exc).__name__)
+        if raise_unavailable:
+            raise VaultStoreUnavailable(type(exc).__name__) from exc
         return None
     if found is None:
         return None
@@ -131,8 +141,12 @@ async def served_vault_stamp(secret_id: str, owner_id: str) -> str:
     It runs the same decision as ``load`` (so a copy that does not decrypt is ``""``, as ``load`` then serves the
     legacy row) and returns only the vault row's ``updated_at``. The decrypted value is dropped at once: never
     logged, cached or returned. The caller checks the vault-read flag (the credential store imports this module).
+
+    Raises :class:`VaultStoreUnavailable` when the store cannot be read: a transient outage is not "not served", and
+    must never be turned into a changed version (which would revoke a binding that is still good). An unset root
+    key is a configuration fact, so it stays ``""``.
     """
-    found = await _served_vault_copy(secret_id, owner_id)
+    found = await _served_vault_copy(secret_id, owner_id, raise_unavailable=True)
     # A served copy with no stamp cannot occur (updated_at is NOT NULL); "" there only ever invalidates a binding.
     if found is None or found[1] is None:
         return ""
