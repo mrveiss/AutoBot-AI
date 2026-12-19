@@ -764,6 +764,9 @@
     "speech": {
       "url": "un lien",
       "path": "un chemin de fichier"
+    },
+    "errors": {
+      "inUse": "Cette voix est en cours d'utilisation par une synthèse. Réessayez de la supprimer dans un instant."
     }
   },
   "analytics": {
