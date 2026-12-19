@@ -11,13 +11,13 @@ Pool sizes are coordinated via SSOT config (#2860).
 """
 
 import asyncio  # noqa: F401  # test_init_database_crashloop patches db.asyncio.sleep (the retry sleeps in shared)
-import os
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from autobot_shared.db_session import async_session_scope
+from autobot_shared.env_utils import env_registered
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.user_management import database as shared_db
 from config import config_manager
@@ -29,29 +29,11 @@ logger = get_logger(__name__)
 _holder = shared_db.LazyEngine()
 
 
-def _env_int(name: str, default: int, minimum: int) -> int:
-    """Parse a positive-integer env var, falling back safely on garbage (#12293)."""
-    try:
-        return max(minimum, int(os.getenv(name, str(default))))
-    except (TypeError, ValueError):
-        logger.warning("Invalid %s — using default %d", name, default)
-        return default
-
-
-def _env_float(name: str, default: float, minimum: float) -> float:
-    """Parse a non-negative-float env var, falling back safely on garbage (#12293)."""
-    try:
-        return max(minimum, float(os.getenv(name, str(default))))
-    except (TypeError, ValueError):
-        logger.warning("Invalid %s — using default %s", name, default)
-        return default
-
-
 # Issue #12293: Bounded startup retry for *transient* DB unavailability (e.g. the
 # database container is still coming up). Permanent credential/authorization
 # faults fail fast with zero retries. Tunable via env -- never hardcoded.
-_DB_INIT_MAX_ATTEMPTS = _env_int("AUTOBOT_DB_INIT_MAX_ATTEMPTS", 5, minimum=1)
-_DB_INIT_RETRY_DELAY_SECONDS = _env_float("AUTOBOT_DB_INIT_RETRY_DELAY_SECONDS", 3.0, minimum=0.0)
+_DB_INIT_MAX_ATTEMPTS = env_registered("AUTOBOT_DB_INIT_MAX_ATTEMPTS")
+_DB_INIT_RETRY_DELAY_SECONDS = env_registered("AUTOBOT_DB_INIT_RETRY_DELAY_SECONDS")
 
 # Kept under its historical name: callers and tests reference it here.
 _is_permanent_db_error = shared_db.is_permanent_db_error

@@ -70,8 +70,8 @@ def test_package_reexports_the_public_surface():
 _REPO = pathlib.Path(__file__).resolve().parents[2]
 _SHARED = _REPO / "autobot_shared" / "user_management"
 _SERVICES = ("autobot-backend", "autobot-slm-backend")
-# Instrument floor: each service currently has 17 modules with a shared counterpart
-# (34 total). The floor only catches an empty or missing scan (a guard that passes
+# Instrument floor: the backend has 18 modules with a shared counterpart and the SLM 17
+# (#22559 added config.py and database.py to both). The floor only catches an empty or missing scan (a guard that passes
 # vacuously). A deliberate consolidation that deletes a service module with a shared
 # counterpart is a legitimate de-fork step (#22559) and lowers this floor in the same PR.
 _MIN_SCANNED_PER_SERVICE = 17

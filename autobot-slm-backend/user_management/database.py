@@ -12,7 +12,6 @@ Two SQLAlchemy async engines:
 Pool sizes are coordinated via SSOT config (#2860).
 """
 
-import logging
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -20,10 +19,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from autobot_shared.db_session import async_session_scope
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.user_management.database import LazyEngine, create_pooled_engine
 from user_management.config import get_autobot_db_config, get_slm_db_config
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Engine + session maker per database, each behind its own lazy double-checked
 # holder (#2854, shared in #22559).
