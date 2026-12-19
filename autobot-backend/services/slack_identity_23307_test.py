@@ -368,4 +368,5 @@ async def test_a_guard_that_stalls_before_the_request_still_ends_at_the_deadline
     with store, _version(), patch.object(module, "get_http_client", return_value=http):
         with patch.object(module, "_AUTH_TEST_TIMEOUT_SECONDS", 0.01), pytest.raises(module.SlackUnavailable):
             # The outer bound makes a missing deadline fail here instead of hanging the job.
-            await asyncio.wait_for(module.verified_slack_identity("owner", "sec"), _REGRESSION_BOUND_SECONDS)
+            # confirm_slack_identity, not verified_slack_identity: the latter turns SlackUnavailable into None.
+            await asyncio.wait_for(module.confirm_slack_identity("owner", "sec"), _REGRESSION_BOUND_SECONDS)
