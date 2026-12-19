@@ -4,6 +4,7 @@
 # Author: mrveiss
 """#23307: a Slack identity is only what Slack reports for the person's own stored user token."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -52,6 +53,8 @@ def _store(token="xoxp-1", error=None):
 
 
 GOOD = {"ok": True, "team_id": "T1", "user_id": "U1"}
+# A stalled call that the deadline should end must not hang the job when that deadline is missing.
+_REGRESSION_BOUND_SECONDS = 5
 
 
 def _version(value="v1"):
@@ -348,3 +351,21 @@ async def test_a_failing_cache_client_degrades_to_an_uncached_verification():
     assert identity.user_id == "U1"
     assert seen["url"].endswith("/auth.test")
     load.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_guard_that_stalls_before_the_request_still_ends_at_the_deadline(redis):
+    """The egress guard's DNS check runs before the request; the deadline must cover it, not only the HTTP call."""
+    never = asyncio.Event()
+
+    @asynccontextmanager
+    async def stalled_request(method, url, **kwargs):
+        await never.wait()  # an occupied executor: the guard never hands over to the request
+        yield _response(GOOD)
+
+    store, _load = _store()
+    http = SimpleNamespace(tracked_request=stalled_request)
+    with store, _version(), patch.object(module, "get_http_client", return_value=http):
+        with patch.object(module, "_AUTH_TEST_TIMEOUT_SECONDS", 0.01), pytest.raises(module.SlackUnavailable):
+            # The outer bound makes a missing deadline fail here instead of hanging the job.
+            await asyncio.wait_for(module.verified_slack_identity("owner", "sec"), _REGRESSION_BOUND_SECONDS)

@@ -17,6 +17,7 @@ former.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from dataclasses import dataclass
@@ -119,14 +120,19 @@ async def _auth_test(token: str) -> Optional[SlackIdentity]:
     :class:`SlackUnavailable`: it says nothing about the token.
     """
     try:
-        async with get_http_client().tracked_request(
-            "POST",
-            f"{SLACK_API_BASE}/auth.test",
-            headers={"Authorization": f"Bearer {token}"},
-            timeout=aiohttp.ClientTimeout(total=_AUTH_TEST_TIMEOUT_SECONDS),
-            suppress_error_log=True,
-            guard_egress=VENDOR_API_EGRESS,
-        ) as resp:
+        # The deadline covers the whole guarded call: the egress guard's DNS check runs before the request
+        # starts, outside what ``ClientTimeout`` bounds.
+        async with (
+            asyncio.timeout(_AUTH_TEST_TIMEOUT_SECONDS),
+            get_http_client().tracked_request(
+                "POST",
+                f"{SLACK_API_BASE}/auth.test",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=aiohttp.ClientTimeout(total=_AUTH_TEST_TIMEOUT_SECONDS),
+                suppress_error_log=True,
+                guard_egress=VENDOR_API_EGRESS,
+            ) as resp,
+        ):
             if resp.status != 200:
                 raise SlackUnavailable(f"auth.test answered HTTP {resp.status}")
             return _identity_from_body(await resp.json(content_type=None))
