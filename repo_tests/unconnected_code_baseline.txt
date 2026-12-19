@@ -11,7 +11,7 @@
 # A second, #21428: following a router included through a package router unmasked twelve routes, added once and frozen.
 # A third, #21651 (2026-11-15/16): judging SLM routes at their real mount unmasked seven routes, added once and frozen.
 # A fourth, #21927 (owner ruling 2026-11-21, recorded on #10603): the collection-wide bulk-delete route, added once and frozen.
-# A fifth, #21366 (owner ruling 2026-12-19, via coordinator): prose mentions stopped counting as callers; five routes, frozen.
+# A fifth, #21366 (owner ruling 2026-12-19, via coordinator): prose mentions stopped counting as callers; five routes (re-derived), frozen.
 #
 # What it cannot see: a function nobody calls inside a module somebody imports; a module imported
 # only by another unused module; callers that build a path or key at runtime; plugins and
@@ -341,6 +341,7 @@ route:autobot-backend/api/embeddings.py:POST /providers/{provider_name}/refresh-
 route:autobot-backend/api/enterprise_features.py:POST /deployment/zero-downtime	#10603
 route:autobot-backend/api/enterprise_features.py:POST /features/bulk-enable	#10603
 route:autobot-backend/api/enterprise_features.py:POST /performance/optimize	#10603
+route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/status/{task_id}	#10603
 route:autobot-backend/api/envelope_secrets.py:DELETE /{secret_id}/dependencies/{dependent_kind}/{dependent_id}	#10603
 route:autobot-backend/api/envelope_secrets.py:GET /{secret_id}/access	#10603
 route:autobot-backend/api/envelope_secrets.py:GET /{secret_id}/dependencies	#10603
@@ -1446,9 +1447,9 @@ frontend:autobot-slm-frontend/src/composables/useNodeHealth.ts	#21629
 # collection-wide delete from #21885 has no frontend caller because no collections UI exists yet. It is wired in when that UI is built (#10603).
 route:autobot-backend/api/knowledge_collections.py:POST /collections/{collection_id}/bulk-delete	#10603
 # The one-time addition of #21366 (frozen in unconnected_code_remeasure_21366.txt; owner ruling 2026-12-19, via coordinator): routes
-# only a prose mention connected. Wired in by #23185 (envelope_secrets, workflow approve) and #23397 (clone-voice).
+# only a prose mention connected. Wired in by #23185 (envelope_secrets), #23397 (clone-voice) and #10603 (index/status,
+# provisional: no wiring issue of its own exists). The workflow approve route is not here: a served JS template calls it.
 route:autobot-backend/api/envelope_secrets.py:DELETE /{secret_id}/share/{grantee}	#23185
 route:autobot-backend/api/envelope_secrets.py:GET 	#23185
 route:autobot-backend/api/envelope_secrets.py:POST 	#23185
 route:autobot-backend/api/voice.py:POST /clone-voice	#23397
-route:autobot-backend/api/workflow.py:POST /workflow/{workflow_id}/approve	#23185

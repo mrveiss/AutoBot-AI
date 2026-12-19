@@ -9,22 +9,30 @@ that route. In a Python file that is wrong whenever the string is a *message*: a
 to ``POST /api/knowledge_base/index/code`` (``impact.py``, then ``code_graph_queries.py``) marked the route
 connected for as long as the sentence existed, and wired nothing.
 
-:func:`blank_mentions` returns a Python source with every MENTION blanked, so the caller scan reads only
-call sites. A string piece is a mention when
+:func:`blank_mentions` returns a source with every MENTION blanked, so the caller scan reads only call sites.
+It reads ``.py`` and ``.py.j2`` (a Jinja template is parsed as-is, then with ``{{ }}`` / ``{% %}`` neutralised);
+shell, YAML, TypeScript and the like are unchanged, as is source that does not parse. A string piece is a
+mention when it holds the path AND whitespace-separated words, names no URL base (``://``) or ``curl``/``wget``,
+and is one of
 
-* it is prose: a literal holding the path AND whitespace-separated words (``"index the source (POST /api/x)"``,
-  a docstring, the text parts of an f-string), unless it names a URL base (``://``) or a ``curl``/``wget``; or
-* it is a bare path constant (``HINT_PATH = "/api/x"``) whose every use is inside such prose, so the constant
+* a docstring (the first statement of a module, class or function);
+* an argument of a ``logger``/``log``/``warn``/``error``/``exception`` call, of an exception constructor
+  (``HTTPException(detail=...)``) or of a ``raise``;
+* a message: three or more words and no code marker (``<``, ``>``, ``${``, ``=>``, ``{{``, a newline), as in
+  ``HINT = "index the source (POST /api/x)"`` or the ``"message"`` of a response body; or
+* a bare path constant (``HINT_PATH = "/api/x"``) whose every use is inside such prose, so the constant
   exists only to be printed.
 
-A constant with no use, one passed to a client, one in a ``requests.post(...)`` argument, one used inside a
-call within an f-string interpolation (``f"returned {client.post(PATH).status_code}"``), one in an f-string a
-client call consumes (``client.get(f"{PATH}?q=hello world")``), or glued to a base (``f"{base}/api/x"``) is a
-call. Only ``.py`` is read this way; shell, YAML, Jinja and TypeScript are unchanged.
+The words are only a necessary condition: a literal handed to a client (``client.get("/api/x?q=a b")``), a code
+template (the JS a Python string serves: it has markup and newlines), a constant a client uses, one used inside
+a call within an f-string interpolation (``f"returned {client.post(PATH).status_code}"``), one in an f-string a
+client call consumes (``client.get(f"{PATH}?q=hello world")``), or one glued to a base (``f"{base}/api/x"``)
+is a call and keeps counting.
 
 KNOWN GAPS: a constant printed in prose in one module and imported by another that sends requests is
 read in each file alone (the importer's use is not followed); a prose literal that also carries a real
-URL base stays a call; source that does not parse is returned unchanged.
+URL base stays a call; a ``#`` comment is not blanked and still counts as a caller (reading comments
+would surface routes this gate has never measured without them).
 """
 
 from __future__ import annotations
@@ -52,10 +60,62 @@ def _parents(tree: ast.Module) -> dict[ast.AST, ast.AST]:
     return {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
 
 
-def _prose_pieces(tree: ast.Module) -> list[ast.Constant]:
+_DOC_OWNERS = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+_REPORT_CALLS = frozenset({"debug", "info", "warning", "warn", "error", "exception", "critical", "fatal", "log"})
+_CODE_MARKER = re.compile(r"[<>\n]|\$\{|=>|\{\{")
+_PASS_THROUGH = (ast.BinOp, ast.Tuple, ast.keyword, ast.JoinedStr, ast.FormattedValue)
+
+
+def _is_docstring(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
+    expr = parents.get(node)
+    owner = parents.get(expr)
+    return isinstance(expr, ast.Expr) and isinstance(owner, _DOC_OWNERS) and owner.body[0] is expr
+
+
+def _argument_of(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.AST | None:
+    """The ``Call`` or ``Raise`` that *node* is an argument of, climbing through ``%``/``+``, tuples and keywords."""
+    while isinstance(parents.get(node), _PASS_THROUGH):
+        node = parents[node]
+    parent = parents.get(node)
+    if isinstance(parent, ast.Call) and node is not parent.func:
+        return parent
+    return parent if isinstance(parent, ast.Raise) else None
+
+
+def _is_report_call(call: ast.AST | None) -> bool:
+    """Whether *call* writes a message: a ``raise``, a logger call, or an exception constructor."""
+    if isinstance(call, ast.Raise):
+        return True
+    name = _call_name(call) if isinstance(call, ast.Call) else ""
+    return name in _REPORT_CALLS or name.endswith(("Error", "Exception", "Warning"))
+
+
+def _is_message_text(value: str) -> bool:
+    """Three or more words and no code marker: a sentence, not markup or a request target."""
+    return len(value.split()) >= 3 and not _CODE_MARKER.search(value)
+
+
+def _is_prose_piece(piece: ast.Constant, parents: dict[ast.AST, ast.AST]) -> bool:
+    """Whether a string piece with the path and words in it is a docstring, a logged/raised text or a message."""
+    if not _is_prose(piece.value):
+        return False
+    if _is_docstring(piece, parents):
+        return True
+    whole = piece
+    while isinstance(parents.get(whole), (ast.JoinedStr, ast.FormattedValue)):
+        whole = parents[whole]
+    call = _argument_of(whole, parents)
+    if isinstance(call, ast.Call) and _call_name(call) in _CLIENT_CALLS:
+        return False
+    return _is_report_call(call) or _is_message_text(piece.value)
+
+
+def _prose_pieces(tree: ast.Module, parents: dict[ast.AST, ast.AST]) -> list[ast.Constant]:
     """Every string constant (a whole literal or an f-string text part) that is prose about a path."""
     return [
-        n for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and _is_prose(n.value)
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and _is_prose_piece(n, parents)
     ]
 
 
@@ -66,10 +126,8 @@ def _call_name(call: ast.Call) -> str:
 
 def _consumed_by_client(joined: ast.JoinedStr, parents: dict[ast.AST, ast.AST]) -> bool:
     """Whether a client call (``client.get(f"...")``, ``url=f"..."``) takes the formatted string as an argument."""
-    parent = parents.get(joined)
-    if isinstance(parent, ast.keyword):
-        parent = parents.get(parent)
-    return isinstance(parent, ast.Call) and joined is not parent.func and _call_name(parent) in _CLIENT_CALLS
+    call = _argument_of(joined, parents)
+    return isinstance(call, ast.Call) and _call_name(call) in _CLIENT_CALLS
 
 
 def _in_prose_fstring(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
@@ -151,5 +209,6 @@ def blank_mentions(rel: str, text: str) -> str:
     tree = _parse(rel, text)
     if tree is None:
         return text
-    nodes = _prose_pieces(tree) + _printed_only_constants(tree, _parents(tree))
+    parents = _parents(tree)
+    nodes = _prose_pieces(tree, parents) + _printed_only_constants(tree, parents)
     return _blank(text, nodes) if nodes else text

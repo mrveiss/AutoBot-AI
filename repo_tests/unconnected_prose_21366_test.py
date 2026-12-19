@@ -79,6 +79,38 @@ def test_a_real_call_is_still_a_caller_21366(label: str, source: str) -> None:
     assert _PATH in _callers("scripts/index_client.py", source), label
 
 
+_JS_TEMPLATE = (
+    'COMPONENT = """<script setup>\n'
+    "const approve = async (id) => {\n"
+    f"  await apiService.post(`{_PATH}/${{id}}/approve`, {{ approved: true }})\n"
+    '}\n</script>"""\n'
+)
+
+
+def test_a_js_template_that_calls_a_route_is_still_a_caller_21366() -> None:
+    """A Python string that serves JS is code: it has words and a path, and it is the only call site."""
+    assert _callers("tools/gen_ui.py", _JS_TEMPLATE)
+    assert blank_mentions("tools/gen_ui.py", _JS_TEMPLATE) == _JS_TEMPLATE
+
+
+def test_a_client_call_literal_with_a_space_is_still_a_caller_21366() -> None:
+    source = f'client.get("{_PATH}?q=a b")\n'
+    assert _PATH in _callers("scripts/index_client.py", source)
+    assert blank_mentions("scripts/index_client.py", source) == source
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        f'logger.warning("run POST {_PATH} first")\n',
+        f'raise HTTPException(status_code=409, detail="run POST {_PATH} first")\n',
+        f'BODY = {{"message": ("Poll " f"{_PATH}/{{task}} for progress.")}}\n',
+    ],
+)
+def test_logged_raised_and_message_texts_are_not_callers_21366(source: str) -> None:
+    assert _callers("autobot-backend/api/hint.py", source) == set()
+
+
 def test_only_python_is_read_for_prose_21366() -> None:
     """A path in a shell `curl`, a YAML task or a template is a call by shape; those suffixes are unchanged."""
     shell = f'echo "run POST {_PATH} first"\n'
