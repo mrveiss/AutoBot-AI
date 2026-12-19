@@ -195,6 +195,16 @@ describe('BaseTree keyboard (WAI-ARIA tree)', () => {
     await press(w, 'a', 'b')
     expect(w.emitted('update:selected')).toBeUndefined()
   })
+
+  it('a click on a slotted control does not activate the row; the label still does', async () => {
+    const w = render({}, { actions: '<template #actions><button class="inner">x</button></template>' })
+    await row(w, 'b').find('.inner').trigger('click')
+    expect(w.emitted('update:selected')).toBeUndefined()
+    expect(w.emitted('activate')).toBeUndefined()
+    await row(w, 'b').find('.aui-tree__label').trigger('click')
+    expect(w.emitted('update:selected')![0]).toEqual(['b'])
+    expect(w.emitted('activate')![0]).toEqual([items[1]])
+  })
 })
 
 const tabbable = (w: ReturnType<typeof render>) =>

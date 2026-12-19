@@ -38,6 +38,7 @@ export interface TreeContext<T> {
 
 <script setup lang="ts" generic="T">
 import { computed } from 'vue'
+import { FOCUSABLE_SELECTOR } from '../composables/useFocusTrap'
 
 defineOptions({ name: 'BaseTreeItem' })
 
@@ -59,6 +60,13 @@ const scope = computed<TreeNodeScope<T>>(() => ({
   hasChildren: hasChildren.value,
 }))
 
+// A click on a control inside a slot (an action button, a link) is that control's, not the row's.
+function onRowClick(event: MouseEvent): void {
+  const control = (event.target as Element).closest(FOCUSABLE_SELECTOR)
+  if (control && (event.currentTarget as Element).contains(control)) return
+  props.ctx.choose(props.item)
+}
+
 const rowIndent = computed(
   () => `calc(${props.level - 1} * var(--aui-tree-indent, var(--aui-space-4)) + var(--aui-space-2))`,
 )
@@ -79,7 +87,7 @@ const rowIndent = computed(
       class="aui-tree__row"
       :class="{ 'aui-tree__row--selected': selected, 'aui-tree__row--disabled': disabled }"
       :style="{ paddingInlineStart: rowIndent }"
-      @click="ctx.choose(item)"
+      @click="onRowClick"
     >
       <span
         v-if="hasChildren"
