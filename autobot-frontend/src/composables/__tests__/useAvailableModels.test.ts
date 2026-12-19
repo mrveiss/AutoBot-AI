@@ -23,7 +23,9 @@ function deferred<T>() {
 const payload = { models: [{ name: 'm1' }], providers_queried: ['ollama'], providers_errored: [] }
 
 describe('useAvailableModels retry (#23175)', () => {
-  beforeEach(() => call.mockReset())
+  beforeEach(() => {
+    call.mockReset()
+  })
 
   it('joins a fetch already in flight instead of issuing a second request', async () => {
     const d = deferred<typeof payload>()
