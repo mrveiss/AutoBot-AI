@@ -157,7 +157,7 @@ async def _drain_model(gen: AsyncGenerator[str, None], queue: BoundedEventQueue)
         try:
             await gen.aclose()  # #23255: finish the model stream (its spend record) before the join returns
         finally:
-            queue.put_overbound(None)  # done sentinel: always sent, even if the generator raised or queue full
+            queue.put_terminal(None)  # done sentinel: always sent, even if the generator raised or queue full
 
 
 def _start_model_drains(

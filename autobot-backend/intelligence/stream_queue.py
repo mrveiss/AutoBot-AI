@@ -57,7 +57,7 @@ async def pump_chunks(source: AsyncIterator[Any], chunk_queue: BoundedEventQueue
             if aclose is not None:
                 await aclose()
     finally:
-        chunk_queue.put_overbound(sentinel)  # unconditional: a failing aclose must not block the terminal admission
+        chunk_queue.put_terminal(sentinel)  # unconditional: a failing aclose must not block the terminal admission
 
 
 def start_pump(source: AsyncIterator[Any]) -> tuple[asyncio.Task, BoundedEventQueue, object]:

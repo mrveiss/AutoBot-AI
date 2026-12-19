@@ -18,8 +18,11 @@ depends on what the item is, so each producer states its class:
 * **content from a synchronous producer** (a callback that cannot ``await``) --
   ``queue.put_overbound(item)``: it can neither block nor be dropped, so it is
   admitted past the bound with a warning once per over-bound episode (re-armed when the queue
-  drains below the bound). Also used for the terminal sentinel, which must reach the consumer even
-  if the queue is full and nothing is reading (a blocked ``put`` in a cancelled task's ``finally`` would hang it).
+  drains below the bound).
+* **a terminal item** (end sentinel, final error or cancel notice) -- ``queue.put_terminal(item)``:
+  admitted past the bound with no warning. It must reach the consumer even if the queue is full and
+  nothing is reading (a blocked ``put`` in a cancelled task's ``finally`` would hang it), and a producer
+  emits at most one or two, so it cannot grow the queue (#23269).
 
 The queue is self-contained (a ``deque`` plus futures for waiting getters and
 putters); it uses no private ``asyncio.Queue`` attributes. Over-bound content
@@ -154,7 +157,7 @@ class BoundedEventQueue:
             rearm_once(logger.name, self._overbound_key)
 
     def put_overbound(self, item: Any) -> None:
-        """Queue *item* even when full (synchronous content producer, or a terminal sentinel)."""
+        """Queue *item* even when full: content from a synchronous producer (a terminal item uses put_terminal)."""
         if self.full():
             self._overbound_active = True
             # One line per episode (log_once, re-armed above); flood_exempt because the episode gate

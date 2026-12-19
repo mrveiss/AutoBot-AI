@@ -309,7 +309,7 @@ async def _handle_ws_message(
         await _queue_sentence(msg, ws, ctx["sentence_queue"])
 
     elif msg_type == "flush":
-        ctx["sentence_queue"].put_overbound(None)  # sentinel: never blocks the receive loop
+        ctx["sentence_queue"].put_terminal(None)  # sentinel: never blocks the receive loop
 
     elif msg_type == "ping":
         await _send_json(ws, {"type": "pong"})
