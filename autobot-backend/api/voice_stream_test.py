@@ -178,12 +178,26 @@ class TestSentenceQueueBound:
         queue.put_nowait(("two", "v", "en"))  # full; the worker is stalled
         for _ in range(50):
             _queue_flush(queue)
-        assert queue.qsize() <= queue.maxsize + 1
+        assert queue.qsize() == queue.maxsize
 
         queue.get_nowait()
         queue.get_nowait()
         _queue_flush(queue)
         assert queue.get_nowait() is None  # a flush once there is room still queues its sentinel
+
+    @pytest.mark.asyncio
+    async def test_a_flood_of_flushes_on_a_non_full_queue_leaves_room_for_speak_sentence(self):
+        from api.voice_stream import _queue_flush
+        from autobot_shared.bounded_queue import BoundedEventQueue
+
+        queue = BoundedEventQueue(4)
+        queue.put_nowait(("one", "v", "en"))
+        for _ in range(50):
+            _queue_flush(queue)
+        assert queue.qsize() == 2  # one sentence, one pending sentinel
+        queue.put_nowait(("two", "v", "en"))  # speak_sentence still has room
+        _queue_flush(queue)  # a sentinel after content is a new boundary
+        assert queue.qsize() == 4
 
     @pytest.mark.asyncio
     async def test_speak_sentence_on_a_full_queue_returns_promptly_with_an_error_frame_and_barge_in_still_works(self):

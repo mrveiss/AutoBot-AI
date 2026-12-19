@@ -2625,7 +2625,7 @@ before summarizing.
         error_msg = WorkflowMessage(
             type="error",
             content=f"Failed to connect to LLM: {str(error)}",
-            metadata={"error": True},
+            metadata={"error": True, FINAL_ERROR_KEY: True},  # the caller returns right after it (#23269)
         )
         workflow_messages.append(error_msg)
         return error_msg

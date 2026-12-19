@@ -90,6 +90,10 @@ class BoundedEventQueue:
         """True when nothing is queued."""
         return not self._items
 
+    def ends_with(self, item: Any) -> bool:
+        """True when the newest queued item IS *item* (identity; a sentinel check that cannot be fooled by equality)."""
+        return bool(self._items) and self._items[-1][1] is item
+
     def full(self) -> bool:
         """True when there is no room for a bounded put."""
         return len(self._items) >= self._maxsize

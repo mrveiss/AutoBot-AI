@@ -65,6 +65,7 @@ from chat_workflow.tool_call_loop import (
     _append_loop_abort_message,
     planned_loop_update,
 )
+from chat_workflow.turn_control import final_error_message
 from chat_workflow.verifier_flag import needs_card
 
 try:
@@ -229,7 +230,7 @@ async def initialize_session(state: ChatState, config: RunnableConfig) -> dict:
         }
     except Exception as exc:
         logger.error("initialize_session failed: %s", exc, exc_info=True)
-        error_msg = {"type": "error", "content": "Session initialization failed"}
+        error_msg = final_error_message("Session initialization failed")
         if stream_cb:
             await stream_cb(error_msg)
         return {"error": "Session initialization failed", "workflow_messages": [error_msg]}
@@ -507,7 +508,7 @@ async def _generate_response_planned(
         )
     except aiohttp.ClientError as exc:
         logger.error("LLM call failed (plan-only): %s", exc)
-        error_msg = {"type": "error", "content": "LLM error: Request failed"}
+        error_msg = final_error_message("LLM error: Request failed")
         messages.append(error_msg)
         if stream_cb:
             await stream_cb(error_msg)

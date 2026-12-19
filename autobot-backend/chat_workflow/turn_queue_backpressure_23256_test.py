@@ -86,6 +86,27 @@ async def test_a_final_error_is_admitted_past_a_full_queue_without_blocking():
 
 
 @pytest.mark.asyncio
+async def test_the_graph_entry_node_failure_is_a_final_error_admitted_past_a_full_queue():
+    from unittest.mock import MagicMock
+
+    from chat_workflow.graph import initialize_session
+
+    queue = _queue(1)
+    await turn_control.emit_turn_message_async(queue, {"type": "response", "content": "a"})
+    config = {
+        "configurable": {
+            "manager": MagicMock(),
+            "stream_callback": lambda data: turn_control.emit_turn_message_async(queue, data),
+        }
+    }
+
+    await asyncio.wait_for(initialize_session({}, config), 0.5)  # an empty state: the guard's final error
+
+    assert queue.qsize() == 2 and queue.waiting_putters == 0
+    assert [(await queue.get())["type"], (await queue.get())["type"]] == ["response", "error"]
+
+
+@pytest.mark.asyncio
 async def test_a_non_final_error_waits_for_room_like_content():
     queue = _queue(1)
     await turn_control.emit_turn_message_async(queue, {"type": "response", "content": "a"})

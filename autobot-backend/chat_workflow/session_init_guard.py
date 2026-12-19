@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any, Awaitable, Callable, Dict, Mapping
 
 from autobot_shared.logging_manager import get_logger
+from chat_workflow.turn_control import final_error_message
 
 logger = get_logger(__name__)
 
@@ -31,7 +32,7 @@ async def missing_turn_state(
         "initialize_session entered without %s; the graph has no turn to start",
         ", ".join(missing),
     )
-    error_msg = {"type": "error", "content": NO_TURN_MESSAGE}
+    error_msg = final_error_message(NO_TURN_MESSAGE)
     if stream_cb:
         await stream_cb(error_msg)
     return {"error": NO_TURN_MESSAGE, "workflow_messages": [error_msg]}

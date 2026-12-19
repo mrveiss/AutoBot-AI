@@ -156,7 +156,18 @@ async def _finish_failed(turn: _Turn, queue: BoundedEventQueue, exc: Exception, 
 
 
 #: ``metadata`` key marking an ``error`` item that ends the turn (admitted past the bound; any other error waits).
+#: Qualifies: the turn-ending error, emitted once and last (nothing is streamed after it, it cannot repeat within
+#: the turn). A tool failure or any error the turn continues past does NOT qualify. Setters, so a future turn-ending
+#: error knows to set it: :func:`final_error_message` (graph ``initialize_session`` failure and LLM plan-only failure,
+#: ``session_init_guard.missing_turn_state``), ``manager._create_processing_error_message`` and
+#: ``manager._create_llm_error_message``. ``manager._create_llm_service_error`` is NOT one: the turn goes on to persist
+#: and may stream the proof after it.
 FINAL_ERROR_KEY = "final"
+
+
+def final_error_message(content: str) -> dict:
+    """The one builder for a graph-path turn-ending ``error`` item, marked with :data:`FINAL_ERROR_KEY`."""
+    return {"type": "error", "content": content, "metadata": {FINAL_ERROR_KEY: True}}
 
 
 def _is_progress(data: Any) -> bool:

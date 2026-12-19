@@ -235,9 +235,11 @@ def _queue_flush(queue: BoundedEventQueue) -> None:
     """Queue the flush sentinel without blocking the receive loop, and without ever growing the queue.
 
     ``flush`` is client-repeatable, so it takes no over-bound admission: a full queue already holds work that wakes
-    the worker, and the sentinel is a no-op there, so a flush on a full queue adds nothing and is skipped (#23269).
+    the worker, and the sentinel is a no-op there, so a flush on a full queue adds nothing and is skipped. A flush
+    right behind a pending sentinel is skipped too, so a flood of flushes cannot fill the slots that
+    ``speak_sentence`` needs (#23269).
     """
-    if not queue.full():
+    if not queue.full() and not queue.ends_with(None):
         queue.put_terminal(None)
 
 
