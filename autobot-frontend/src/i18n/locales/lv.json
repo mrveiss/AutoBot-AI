@@ -572,8 +572,8 @@
       "hintRespondingShort": "Atbildot...",
       "hintAutoStart": "Klausīšanās sāksies automātiski",
       "hintTapToSpeak": "Pieskarieties, lai runātu",
-      "micRequired": "Režīmam {mode} nepieciešama piekļuve mikrofonam.",
-      "micUnavailable": "Piekļuve mikrofonam režīmā {mode} nav pieejama. Pārlūkam nepieciešams uzticams HTTPS sertifikāts. Risinājums: instalējiet AutoBot CA sertifikātu kā uzticamu saknes sertifikātu vai pārlūkā Chrome/Edge atveriet chrome://flags/#unsafely-treat-insecure-origin-as-secure un pievienojiet {origin}."
+      "micRequired": "Režīmam „{mode}” nepieciešama piekļuve mikrofonam.",
+      "micUnavailable": "Piekļuve mikrofonam režīmā „{mode}” nav pieejama. Pārlūkam nepieciešams uzticams HTTPS sertifikāts. Risinājums: instalējiet AutoBot CA sertifikātu kā uzticamu saknes sertifikātu vai pārlūkā Chrome/Edge atveriet chrome://flags/#unsafely-treat-insecure-origin-as-secure un pievienojiet {origin}."
     },
     "typing": {
       "aiAssistant": "AI palīgs",

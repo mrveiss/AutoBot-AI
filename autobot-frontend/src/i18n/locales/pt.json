@@ -539,8 +539,8 @@
     "voice": {
       "title": "Bate-papo por voz",
       "conversationMode": "Modo de conversa",
-      "walkieTalkie": "Walkietalkie",
-      "handsFree": "Viva-voz",
+      "walkieTalkie": "Intercomunicador",
+      "handsFree": "Mãos livres",
       "connected": "Conectado",
       "disconnected": "Desconectado",
       "languageLabel": "Idioma de voz",
@@ -569,8 +569,8 @@
       "hintAutoStart": "A escuta começará automaticamente",
       "hintTapToSpeak": "Toque para falar",
       "fullDuplex": "Duplex completo",
-      "micRequired": "O acesso ao microfone é necessário para o modo {mode}.",
-      "micUnavailable": "O acesso ao microfone não está disponível para o modo {mode}. Seu navegador exige um certificado HTTPS confiável. Solução: instale o certificado da CA do AutoBot como raiz confiável ou, no Chrome/Edge, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure e adicione {origin}."
+      "micRequired": "O acesso ao microfone é necessário para o modo “{mode}”.",
+      "micUnavailable": "O acesso ao microfone não está disponível para o modo “{mode}”. Seu navegador exige um certificado HTTPS confiável. Solução: instale o certificado da CA do AutoBot como raiz confiável ou, no Chrome/Edge, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure e adicione {origin}."
     },
     "typing": {
       "aiAssistant": "Assistente de IA",
@@ -790,7 +790,7 @@
     },
     "micProcessing": {
       "label": "Limpar o áudio do microfone",
-      "hint": "Cancelamento de eco, supressão de ruído e ganho automático, para que a voz do assistente nos seus altifalantes não seja ouvida como a sua. Desative com auscultadores ou um microfone de estúdio."
+      "hint": "Cancelamento de eco, supressão de ruído e ganho automático, para que a voz do assistente nos seus alto-falantes não seja ouvida como a sua. Desative com fones de ouvido ou um microfone de estúdio."
     }
   },
   "analytics": {

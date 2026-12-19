@@ -34,10 +34,11 @@ function readStored(): boolean {
   }
 }
 
-// Another tab flipping the switch applies here too, from the next capture on.
+// Another tab flipping the switch applies here too, from the next capture on. A null key is that
+// tab's localStorage.clear(), which resets the switch to its default.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('storage', (event) => {
-    if (event.key === STORAGE_KEY) micAudioProcessing.value = readStored()
+    if (event.key === STORAGE_KEY || event.key === null) micAudioProcessing.value = readStored()
   })
 }
 
@@ -58,7 +59,11 @@ export function micConstraints(processing: boolean): MediaTrackConstraints {
 
 /** Whether this page can open the microphone: `getUserMedia` exists only in a secure, trusted-HTTPS context (#1059). */
 export function canOpenMic(): boolean {
-  return typeof window !== 'undefined' && !!window.isSecureContext && !!navigator.mediaDevices?.getUserMedia
+  return (
+    typeof window !== 'undefined' &&
+    !!window.isSecureContext &&
+    !!navigator.mediaDevices?.getUserMedia
+  )
 }
 
 /** Open the microphone with the processing the user chose; the one place audio `getUserMedia` is called. */

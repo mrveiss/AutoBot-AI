@@ -718,7 +718,7 @@
     "voice": {
       "title": "Voice Chat",
       "walkieTalkie": "بی‌سیم (فشار برای صحبت)",
-      "handsFree": "بدون دست",
+      "handsFree": "دست‌آزاد",
       "fullDuplex": "دوطرفهٔ کامل",
       "micRequired": "حالت {mode} به دسترسی میکروفون نیاز دارد.",
       "micUnavailable": "دسترسی به میکروفون برای حالت {mode} در دسترس نیست. مرورگر شما به یک گواهی HTTPS معتبر نیاز دارد. راه‌حل: گواهی CA مربوط به AutoBot را به‌عنوان ریشهٔ مورد اعتماد نصب کنید، یا در Chrome/Edge صفحهٔ chrome://flags/#unsafely-treat-insecure-origin-as-secure را باز کنید و {origin} را اضافه کنید."

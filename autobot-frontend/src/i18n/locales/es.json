@@ -569,8 +569,8 @@
       "hintRespondingShort": "Respondiendo...",
       "hintAutoStart": "La escucha comenzará automáticamente",
       "hintTapToSpeak": "Toca para hablar",
-      "micRequired": "Se requiere acceso al micrófono para el modo {mode}.",
-      "micUnavailable": "El acceso al micrófono no está disponible para el modo {mode}. Tu navegador requiere un certificado HTTPS de confianza. Solución: instala el certificado de la CA de AutoBot como raíz de confianza, o en Chrome/Edge abre chrome://flags/#unsafely-treat-insecure-origin-as-secure y añade {origin}."
+      "micRequired": "Se requiere acceso al micrófono para el modo «{mode}».",
+      "micUnavailable": "El acceso al micrófono no está disponible para el modo «{mode}». Tu navegador requiere un certificado HTTPS de confianza. Solución: instala el certificado de la CA de AutoBot como raíz de confianza, o en Chrome/Edge abre chrome://flags/#unsafely-treat-insecure-origin-as-secure y añade {origin}."
     },
     "typing": {
       "aiAssistant": "Asistente de IA",

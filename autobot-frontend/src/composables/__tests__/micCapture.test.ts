@@ -32,7 +32,10 @@ describe('openMicStream', () => {
     localStorage.clear()
     info.mockClear()
     getUserMedia = vi.fn().mockResolvedValue(fakeStream({ ...ON }))
-    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true })
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia },
+      configurable: true,
+    })
   })
   afterEach(() => localStorage.clear())
 
@@ -52,7 +55,9 @@ describe('openMicStream', () => {
   })
 
   it('logs what the browser applied, once per session', async () => {
-    getUserMedia.mockResolvedValue(fakeStream({ echoCancellation: true, noiseSuppression: false, autoGainControl: true }))
+    getUserMedia.mockResolvedValue(
+      fakeStream({ echoCancellation: true, noiseSuppression: false, autoGainControl: true }),
+    )
     const { openMicStream } = await freshCapture()
     await openMicStream()
     await openMicStream()
@@ -68,10 +73,21 @@ describe('openMicStream', () => {
   it('a switch flipped in another tab applies to the next capture here', async () => {
     const { openMicStream, micAudioProcessing } = await freshCapture()
     localStorage.setItem('autobot-mic-audio-processing', 'off') // the other tab's write
-    window.dispatchEvent(new StorageEvent('storage', { key: 'autobot-mic-audio-processing', newValue: 'off' }))
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: 'autobot-mic-audio-processing', newValue: 'off' }),
+    )
     expect(micAudioProcessing.value).toBe(false)
     await openMicStream()
     expect(getUserMedia).toHaveBeenCalledWith({ audio: OFF })
+  })
+
+  it('another tab clearing storage resets the switch to its default', async () => {
+    localStorage.setItem('autobot-mic-audio-processing', 'off')
+    const { micAudioProcessing } = await freshCapture()
+    expect(micAudioProcessing.value).toBe(false)
+    localStorage.clear() // the other tab's clear()
+    window.dispatchEvent(new StorageEvent('storage', { key: null }))
+    expect(micAudioProcessing.value).toBe(true)
   })
 
   it('a stream without readable track settings is still returned, unlogged', async () => {
@@ -85,7 +101,12 @@ describe('openMicStream', () => {
 
 describe('no capture bypasses the helper', () => {
   const sources = import.meta.glob(
-    ['../../**/*.{ts,vue,js}', '!../../**/__tests__/**', '!../../**/*.{test,spec}.*', '!../../**/*.stories.*'],
+    [
+      '../../**/*.{ts,vue,js}',
+      '!../../**/__tests__/**',
+      '!../../**/*.{test,spec}.*',
+      '!../../**/*.stories.*',
+    ],
     { query: '?raw', import: 'default', eager: true },
   ) as Record<string, string>
 
@@ -104,7 +125,11 @@ describe('no capture bypasses the helper', () => {
   })
 
   it('CONTROL: the matcher catches the forms a narrower pattern missed', () => {
-    for (const call of ['md.getUserMedia(c)', 'md.getUserMedia?.({ audio: true })', 'md.getUserMedia({ video: { width: 1 }, audio: true })']) {
+    for (const call of [
+      'md.getUserMedia(c)',
+      'md.getUserMedia?.({ audio: true })',
+      'md.getUserMedia({ video: { width: 1 }, audio: true })',
+    ]) {
       expect(ANY_CALL.test(call.split(VIDEO_ONLY).join('')), call).toBe(true)
     }
     expect(ANY_CALL.test('cannot provide getUserMedia (#1059)')).toBe(false)
