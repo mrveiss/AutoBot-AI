@@ -10,7 +10,7 @@ default); ``autobot-frontend`` imports ``DEFAULT_SSH_PORT`` from ``@autobot/ui``
 ``ssh_port or 22``, ``ssh_port=22``, ``ssh_port: int = 22``, ``.get("ssh_port", 22)``,
 ``ssh_port || 22`` -- in non-test code is a second home and fails here.
 
-``_DEFERRED`` lists the files still carrying the literal because an open PR owns them; each entry
+``_DEFERRED`` lists the files still carrying the literal, each with the issue that removes it; each entry
 must still match (a file that was fixed has to leave the list) so the list can only shrink.
 """
 
@@ -51,13 +51,10 @@ _TEST_PARTS = (
     "/node_modules/",
 )
 
-#: Files an open PR owns; each still carries the literal and is left to that PR (shrink-only).
+#: Files still carrying the literal, each with the issue that removes it (shrink-only).
 _DEFERRED = frozenset(
     {
-        "autobot-slm-backend/api/nodes_execution.py",  # PR #22390
-        "autobot-slm-backend/services/sync_orchestrator.py",  # PR #22390
-        "autobot-slm-backend/models/schemas.py",  # PR #22418
-        "autobot-slm-frontend/src/views/SetupWizardView.vue",  # PR #22659
+        "autobot-slm-frontend/src/views/SetupWizardView.vue",  # #23436 (frontend PR, FE/BE split)
     }
 )
 
