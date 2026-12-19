@@ -56,12 +56,12 @@ def get_autobot_engine() -> AsyncEngine:
 
 
 def get_slm_session_maker() -> async_sessionmaker[AsyncSession]:
-    """Get SLM session maker."""
+    """The SLM database's session factory (expire_on_commit off), built on first use and shared by the process."""
     return _slm.session_maker(_build_slm_engine, expire_on_commit=False)
 
 
 def get_autobot_session_maker() -> async_sessionmaker[AsyncSession]:
-    """Get AutoBot session maker."""
+    """The main AutoBot database's session factory, read by the SLM; built on first use, expire_on_commit off."""
     return _autobot.session_maker(_build_autobot_engine, expire_on_commit=False)
 
 
