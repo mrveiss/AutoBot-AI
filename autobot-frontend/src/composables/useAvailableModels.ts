@@ -69,7 +69,8 @@ export function useAvailableModels() {
   async function loadModels(): Promise<void> {
     try {
       // The route declares DataResponse[ModelsAvailableData] but replies with the bare list (JSONResponse in
-      // api/models.py), and `call` does not unwrap `data`, so the reply is read as AvailableModelsResult.
+      // api/models.py), and `call` does not unwrap `data`, so the reply is read as AvailableModelsResult. The cast goes
+      // when the route's wire shape matches its contract (#23399).
       const data = (await apiClient.call('get', '/api/models/available')) as unknown as AvailableModelsResult
       models.value = data.models ?? []
       providersQueried.value = data.providers_queried ?? []
