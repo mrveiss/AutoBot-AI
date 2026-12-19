@@ -48,6 +48,7 @@ interface DependentsRefusal {
 export function refusalOf(error: unknown): DependentsRefusal | null {
   if (!isHttpError(error) || error.status !== 409) return null
   if (error.code !== 'secret_has_dependents') return null
+  // The code matched, so `detail` is an object (HttpError.code reads it only from one).
   const detail = error.details?.detail as { dependents?: Dependent[]; dependents_digest?: string }
   return { dependents: detail.dependents ?? [], digest: detail.dependents_digest }
 }

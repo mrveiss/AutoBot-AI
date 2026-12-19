@@ -51,7 +51,7 @@ const errorKey = ref<string | null>(null)
 /** The backend's `detail.code` on a 409 delete of a voice a running synthesis holds (`VOICE_IN_USE_CODE`, #23315). */
 export const VOICE_IN_USE_CODE = 'voice.in_use'
 /** The i18n key shown for that refusal; present in every locale under `voice.errors`. */
-export const VOICE_IN_USE_KEY = 'voice.errors.inUse'
+const VOICE_IN_USE_KEY = 'voice.errors.inUse'
 
 function clearErrors(): void {
   error.value = null

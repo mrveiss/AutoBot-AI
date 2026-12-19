@@ -36,7 +36,7 @@ describe('deleteVoice refused while a synthesis holds the voice', () => {
     del.mockRejectedValueOnce(new HttpError(409, 'Conflict', refusal))
 
     expect(await p.deleteVoice('custom-1')).toBe(false)
-    expect(p.errorKey.value).toBe(mod.VOICE_IN_USE_KEY)
+    expect(p.errorKey.value).toBe('voice.errors.inUse')
     expect(p.error.value).toBeNull()
     expect(p.selectedVoiceId.value).toBe('custom-1')
     expect(loadOutcome).not.toHaveBeenCalled() // the list is left as it is: the voice stays listed
@@ -53,6 +53,15 @@ describe('deleteVoice refused while a synthesis holds the voice', () => {
     await p.deleteVoice('custom-1')
     expect(p.errorKey.value).toBeNull()
     expect(p.error.value).toContain('HTTP 500')
+  })
+
+  it('every locale carries the in-use message', () => {
+    const locales = import.meta.glob('@/i18n/locales/*.json', { eager: true, import: 'default' })
+    expect(Object.keys(locales).length).toBeGreaterThan(0)
+    for (const [path, messages] of Object.entries(locales)) {
+      const text = (messages as { voice?: { errors?: { inUse?: unknown } } }).voice?.errors?.inUse
+      expect(typeof text === 'string' && text.length > 0, path).toBe(true)
+    }
   })
 
   it('a retry that succeeds clears the in-use key', async () => {
