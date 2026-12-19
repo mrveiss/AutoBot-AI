@@ -1,0 +1,121 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The approved-only executor of the env-override log purge (#23456, #17038)."""
+
+import uuid
+from types import SimpleNamespace
+
+import pytest
+
+from services import approval_execution
+from services import log_env_override_purge_action as action
+from services.approval_execution import set_verified_decider
+from services.log_env_override_scan_test import OLD, OTHER, SECRET  # noqa: F401  (fixture-free constants)
+
+pytestmark = pytest.mark.asyncio
+
+
+class _Session:
+    def __init__(self):
+        self.added = []
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    async def commit(self):
+        pass
+
+
+@pytest.fixture
+def audit(monkeypatch):
+    rows = []
+
+    async def attempt(op, **fields):
+        rows.append(("attempt", op, fields))
+        return SimpleNamespace(id="a1")
+
+    async def outcome(att, result, failure=None, details=None):
+        rows.append(("outcome", result, failure, details))
+        return True
+
+    monkeypatch.setattr(action, "record_control_attempt", attempt)
+    monkeypatch.setattr(action, "record_control_outcome", outcome)
+    return rows
+
+
+@pytest.fixture
+def logs(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_LOGS_DIR", str(tmp_path))
+    (tmp_path / "backend.log").write_text(OTHER + OLD, encoding="utf-8")  # noqa: async_blocking_io
+    return tmp_path
+
+
+def _approval(status="approved", decider=True, context=None):
+    ap = SimpleNamespace(id=uuid.uuid4(), status=status, context=context or {"action": action.ACTION})
+    if decider:
+        set_verified_decider(ap, uuid.uuid4())
+    return ap
+
+
+def test_action_registered_server_only_admin_only_with_proposer():
+    action.register_log_env_override_purge_action()
+    assert approval_execution.is_registered_action(action.ACTION)
+    assert approval_execution.is_server_only_action(action.ACTION)
+    assert approval_execution.action_needs_elevated_approver(action.ACTION)
+    assert approval_execution.registered_action_proposers()[action.ACTION] == action.PROPOSED_BY
+
+
+@pytest.mark.parametrize("status,decider", [("pending", True), ("approved", False), ("rejected", True)])
+async def test_no_purge_without_an_approved_approval(logs, audit, status, decider):
+    before = (logs / "backend.log").read_bytes()  # noqa: async_blocking_io
+    with pytest.raises(PermissionError):
+        await action.execute_log_env_override_purge(_approval(status, decider), _Session())
+    assert (logs / "backend.log").read_bytes() == before  # noqa: async_blocking_io
+    assert audit == []
+
+
+async def test_execute_purges_and_audits_names_counts_approver(logs, audit):
+    session = _Session()
+    await action.execute_log_env_override_purge(_approval(), session)
+    assert (logs / "backend.log").read_text(encoding="utf-8") == OTHER  # noqa: async_blocking_io
+    kinds = [r[0] for r in audit]
+    assert kinds == ["attempt", "outcome"]
+    details = audit[1][3]
+    assert details["files"] == [{"name": "backend.log", "dropped": 1}]
+    assert details["approver"] and details["executed_at"] and details["rotation"].startswith("manual")
+    assert SECRET not in repr(audit) and SECRET not in "".join(c.body for c in session.added)
+
+
+async def test_execute_refuses_when_attempt_audit_unwritable(logs, monkeypatch):
+    async def none(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(action, "record_control_attempt", none)
+    before = (logs / "backend.log").read_bytes()  # noqa: async_blocking_io
+    with pytest.raises(RuntimeError):
+        await action.execute_log_env_override_purge(_approval(), _Session())
+    assert (logs / "backend.log").read_bytes() == before  # noqa: async_blocking_io
+
+
+async def test_execute_ignores_payload_files_so_traversal_names_do_nothing(logs, audit, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("o") / "victim.log"
+    outside.write_text(OLD, encoding="utf-8")  # noqa: async_blocking_io
+    ctx = {"action": action.ACTION, "files": [{"name": f"../{outside.parent.name}/victim.log", "matches": 1}]}
+    await action.execute_log_env_override_purge(_approval(context=ctx), _Session())
+    assert outside.read_text(encoding="utf-8") == OLD  # noqa: async_blocking_io
+
+
+async def test_comment_states_rotation_is_manual(logs, audit):
+    session = _Session()
+    await action.execute_log_env_override_purge(_approval(), session)
+    assert "manual step" in session.added[0].body and "NOT done" in session.added[0].body
+
+
+async def test_no_matches_is_noop_success(tmp_path, monkeypatch, audit):
+    monkeypatch.setenv("AUTOBOT_LOGS_DIR", str(tmp_path))
+    (tmp_path / "a.log").write_text(OTHER, encoding="utf-8")  # noqa: async_blocking_io
+    await action.execute_log_env_override_purge(_approval(), _Session())
+    assert (tmp_path / "a.log").read_text(encoding="utf-8") == OTHER  # noqa: async_blocking_io
+    assert audit[1][1] == "success" and audit[1][3]["total_dropped"] == 0

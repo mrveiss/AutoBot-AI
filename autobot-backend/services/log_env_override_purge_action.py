@@ -1,0 +1,112 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Executes an APPROVED proposal to drop the log lines that captured env-override values (#23456, #23427, #17038).
+
+The proposal (``api/admin_log_env_override_purge.py``) is an ordinary approval gate::
+
+    {"action": "log_env_override_purge", "files": [{"name": "...", "matches": N}], "total_matches": N,
+     "out_of_scope": ["..."], "rotation": "manual"}
+
+Names and counts only, never a path or a line. At execution the logs directory is scanned again and the payload's
+``files`` are ignored, so an approval purges only what the matcher finds in the allowed set. This handler is the ONLY
+caller of the purge, and it refuses unless the approval route supplied a verified approving administrator and the
+approval is APPROVED: no approval, no rewrite. One durable audit pair (attempt, then outcome) is written per
+execution: file names, counts, approver, time; never line content. Rotating the exposed credential is a manual human
+step that this action neither performs nor tracks; ``*.gz`` and ``backup/`` copies are #23494.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING
+
+from autobot_shared.logging_manager import get_logger
+from models.approval import ApprovalComment, ApprovalStatus
+from services.approval_execution import register_post_approval_action, verified_decider
+from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
+from services.log_env_override_scan import PurgeReport, purge_all
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from models.approval import Approval
+
+logger = get_logger(__name__)
+
+#: The ``context["action"]`` value a proposal names to route here.
+ACTION = "log_env_override_purge"
+#: The production module that PROPOSES this action (#17315).
+PROPOSED_BY = "api.admin_log_env_override_purge"
+OPERATION = "log_purge.env_override.execute"
+PROPOSED_OPERATION = "log_purge.env_override.proposed"
+RESOURCE = "logs_dir"
+ROTATION_NOTE = "Credential rotation is a manual step and is NOT done by this action."
+
+
+def _summary(report: PurgeReport) -> str:
+    total = sum(f.matches for f in report.files)
+    parts = ", ".join(f"{f.name}: {f.matches}" for f in report.files) or "no matching lines"
+    tail = f"; FAILED files: {', '.join(report.failed)}" if report.failed else ""
+    tail += f"; skipped (too large): {', '.join(report.skipped)}" if report.skipped else ""
+    return f"Log purge dropped {total} line(s) ({parts}){tail}. {ROTATION_NOTE}"
+
+
+def _details(report: PurgeReport, approval_id: str, approver: str) -> dict:
+    return {
+        "approval_id": approval_id,
+        "approver": approver,
+        "executed_at": datetime.now(timezone.utc).isoformat(),
+        "files": [{"name": f.name, "dropped": f.matches} for f in report.files],
+        "total_dropped": sum(f.matches for f in report.files),
+        "failed": report.failed,
+        "skipped": report.skipped,
+        "rotation": "manual, not performed",
+    }
+
+
+async def _comment(session: "AsyncSession", approval: "Approval", body: str) -> None:
+    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
+    await session.commit()
+
+
+def _require_approved(approval: "Approval") -> str:
+    """The verified approver id; refuses (raises) unless a human approved this approval through the route."""
+    decider = verified_decider(approval)
+    if decider is None or approval.status != ApprovalStatus.APPROVED.value:
+        raise PermissionError(f"approval {approval.id} is not an approved decision; nothing was rewritten")
+    return str(decider)
+
+
+async def execute_log_env_override_purge(approval: "Approval", session: "AsyncSession") -> None:
+    """Purge the old-shape lines from the backend's own log files, audit it, and say rotation is manual."""
+    approver = _require_approved(approval)
+    approval_id = str(approval.id)  # copied out: plain values only below
+    attempt = await record_control_attempt(
+        OPERATION, user_id=approver, resource=RESOURCE, details={"approval_id": approval_id}
+    )
+    if attempt is None:
+        raise RuntimeError("the attempt audit row could not be written; nothing was rewritten")
+    try:
+        report = await asyncio.to_thread(purge_all)
+    except Exception as exc:
+        await record_control_outcome(attempt, FAILED, type(exc).__name__)
+        raise
+    ok = not report.failed
+    outcome, failure = (SUCCESS, None) if ok else (FAILED, "partial")
+    await record_control_outcome(attempt, outcome, failure, _details(report, approval_id, approver))
+    await _comment(session, approval, _summary(report))
+    if not ok:
+        raise RuntimeError("some log files could not be purged; see the approval comment")
+
+
+def register_log_env_override_purge_action() -> None:
+    """Idempotent. Server-only and admin-only: the proposal is the proposer's to build, never a caller's."""
+    register_post_approval_action(
+        ACTION, execute_log_env_override_purge, proposed_by=PROPOSED_BY, server_only=True, admin_only=True
+    )
+
+
+__all__ = ["ACTION", "PROPOSED_BY", "execute_log_env_override_purge", "register_log_env_override_purge_action"]

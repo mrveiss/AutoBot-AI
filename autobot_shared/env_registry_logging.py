@@ -96,3 +96,21 @@ register_env_var(
         component="logging",
     )
 )
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LOG_ENV_PURGE_MAX_FILES",
+        type=int,
+        default=50,
+        description="Most log files one env-override log purge scans or rewrites in a pass (#23456).",
+        component="logging",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LOG_ENV_PURGE_MAX_FILE_BYTES",
+        type=int,
+        default=1073741824,
+        description="A log file larger than this many bytes is skipped, and named, by the env-override purge (#23456).",
+        component="logging",
+    )
+)

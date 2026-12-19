@@ -22,6 +22,7 @@ from api.admin_cleanup_proposals import router as admin_cleanup_proposals_router
 from api.admin_event_logs import router as admin_event_logs_router  # Issue #4461
 from api.admin_field_reseal import router as admin_field_reseal_router  # #20744
 from api.admin_kb_wipe import router as admin_kb_wipe_router  # #21048
+from api.admin_log_env_override_purge import router as admin_log_env_override_purge_router  # #23456
 from api.admin_oauth_bundle_strip import router as admin_oauth_bundle_strip_router  # #13630
 from api.admin_org_tier_column import router as admin_org_tier_column_router  # #19997
 from api.admin_orphan_repair import router as admin_orphan_repair_router  # #15779, #16927
@@ -554,12 +555,7 @@ def _get_credential_admin_routers() -> list:
         (admin_org_tier_column_router, "", ["admin", "org-tier-column"], "admin_org_tier_column"),
         (internal_slm_credential_proposals_router, "", ["internal", "slm"], "internal_slm_credential_proposals"),
         (internal_slm_stale_file_proposals_router, "", ["internal", "slm"], "internal_slm_stale_file_proposals"),
-        (
-            internal_slm_legacy_email_approvals_router,
-            "",
-            ["internal", "slm"],
-            "internal_slm_legacy_email_approvals",
-        ),
+        (internal_slm_legacy_email_approvals_router, "", ["internal", "slm"], "internal_slm_legacy_email_approvals"),
         (admin_cleanup_proposals_router, "", ["admin", "cleanup-proposals"], "admin_cleanup_proposals"),
         (admin_secret_duplicates_router, "", ["admin", "secret-duplicates"], "admin_secret_duplicates"),  # #17850
         (
@@ -570,6 +566,7 @@ def _get_credential_admin_routers() -> list:
         ),
         (admin_kb_wipe_router, "", ["admin", "knowledge-wipe"], "admin_kb_wipe"),
         (admin_field_reseal_router, "", ["admin", "field-seal"], "admin_field_reseal"),  # #20744
+        (admin_log_env_override_purge_router, "", ["admin", "log-purge"], "admin_log_env_override_purge"),  # #23456
     ]
 
 
