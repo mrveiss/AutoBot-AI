@@ -39,16 +39,10 @@
   when: tts_watermark_enabled | bool
   tags: ['tts', 'deploy']
 
-# Constrained exactly as main.yml's pip tasks are: the constraints file is staged onto the node first
-# (a node provisioned before this task existed may hold a stale or no copy) and passed with `-c`.
-# Tagged `always` for the reason given at main.yml's own staging task.
-- name: "TTS Worker | Stage the shared constraints for the watermark install (#17246, #23316)"
-  ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
-  when:
-    - tts_watermark_enabled | bool
-    - not (autobot_shared_manifests_staged | default(false))
-  tags: [always]
-
+# Constrained exactly as main.yml's pip tasks are, with `-c` on the constraints file a provision staged.
+# It is not re-staged here: the shared staging task also rewrites the root requirements and
+# .python-version from the controller's checkout, which a settings Apply must not do. A node with no
+# staged constraints fails closed below and needs a full provision first.
 - name: "TTS Worker | Find the staged constraints file (#23316)"
   ansible.builtin.stat:
     path: "{{ autobot.base_dir }}/constraints/shared.txt"
@@ -63,6 +57,7 @@
     fail_msg: >-
       {{ autobot.base_dir }}/constraints/shared.txt is missing on {{ inventory_hostname }}, so the watermark
       packages are not installed: they must never be installed without the shared version constraints.
+      Run a full provision of the tts-worker role to stage them.
   when: tts_watermark_enabled | bool
   tags: ['tts', 'deploy']
 

@@ -253,3 +253,12 @@ def test_watermark_preserves_the_length_exactly_for_any_chunk_size(watermark_mod
 
     assert marked.shape == (frames,) and marked.dtype == np.float32
     np.testing.assert_allclose(marked, 0.75)
+
+
+def test_an_empty_chunk_is_returned_without_loading_the_generator(watermark_module, monkeypatch):
+    def _must_not_load():
+        raise AssertionError("an empty chunk must not load or run the generator")
+
+    monkeypatch.setattr(watermark_module.module, "load_watermarker", _must_not_load)
+    marked, elapsed = watermark_module.module.watermark(np.zeros(0, dtype=np.float32), _RATE)
+    assert marked.shape == (0,) and marked.dtype == np.float32 and elapsed == 0.0

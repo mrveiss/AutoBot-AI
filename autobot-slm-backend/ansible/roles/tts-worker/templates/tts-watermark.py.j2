@@ -135,6 +135,8 @@ def watermark(samples: np.ndarray, sample_rate: int):
     ``forward`` returns the input plus the watermark. A stream's tail chunk can be shorter than the
     generator's frame; it is zero-padded to the size of a regular chunk and trimmed back afterwards.
     """
+    if samples.shape[0] == 0:
+        return samples.astype(np.float32), 0.0  # an empty chunk carries nothing to mark
     generator = load_watermarker()
     started = time.perf_counter()
     padded = np.pad(samples, (0, max(0, int(sample_rate * _MIN_SECONDS) - samples.shape[0])))
