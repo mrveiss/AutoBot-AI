@@ -9,6 +9,8 @@ Moved out of ``protocols/agent_communication.py`` (#16950), where it sat under
 apart from its imports.
 """
 
+from typing import Any
+
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from protocols.agent_communication import (
@@ -26,7 +28,7 @@ from protocols.agent_request_error import AgentRequestError
 logger = get_logger(__name__)
 
 
-async def request_peer(sender_id: str, recipient_id: str, request_data):
+async def request_peer(sender_id: str, recipient_id: str, request_data: Any) -> Any | None:
     """Ask a peer and return its reply; None when it did not answer or its handler failed (#23270).
 
     The demo reports a failed peer and carries on to the next step instead of aborting the round trip.
