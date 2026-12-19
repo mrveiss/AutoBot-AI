@@ -80,7 +80,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
     </div>
 
     <div v-if="errorKey" class="error-msg" role="alert">{{ $t(errorKey) }}</div>
-    <div v-else-if="error" class="error-msg">{{ error }}</div>
+    <div v-else-if="error" class="error-msg" role="alert">{{ error }}</div>
 
     <!-- Add Voice -->
     <div class="add-voice-section">

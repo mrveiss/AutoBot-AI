@@ -7,11 +7,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { HttpError } from '@autobot/ui'
 
-const { del } = vi.hoisted(() => ({ del: vi.fn() }))
+const { del, loadOutcome } = vi.hoisted(() => ({ del: vi.fn(), loadOutcome: vi.fn(async () => 'ok') }))
 
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ delete: del }) }))
 vi.mock('@/composables/api/useFetchEndpoint', () => ({
-  useFetchEndpoint: () => ({ loadOutcome: vi.fn(async () => 'ok'), load: vi.fn(async () => undefined) }),
+  useFetchEndpoint: () => ({ loadOutcome, load: vi.fn(async () => undefined) }),
 }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 
@@ -25,6 +25,7 @@ async function profiles() {
 describe('deleteVoice refused while a synthesis holds the voice', () => {
   beforeEach(() => {
     del.mockReset()
+    loadOutcome.mockClear()
     localStorage.clear()
   })
 
@@ -35,9 +36,10 @@ describe('deleteVoice refused while a synthesis holds the voice', () => {
     del.mockRejectedValueOnce(new HttpError(409, 'Conflict', refusal))
 
     expect(await p.deleteVoice('custom-1')).toBe(false)
-    expect(p.errorKey.value).toBe('voice.errors.inUse')
+    expect(p.errorKey.value).toBe(mod.VOICE_IN_USE_KEY)
     expect(p.error.value).toBeNull()
     expect(p.selectedVoiceId.value).toBe('custom-1')
+    expect(loadOutcome).not.toHaveBeenCalled() // the list is left as it is: the voice stays listed
   })
 
   it('keeps the raw error for any other failure, an uncoded 409 included', async () => {

@@ -47,10 +47,8 @@ interface DependentsRefusal {
 /** The dependents (and their digest) the backend refused the delete for (409), or null for any other error (#20557). */
 export function refusalOf(error: unknown): DependentsRefusal | null {
   if (!isHttpError(error) || error.status !== 409) return null
-  const detail = error.details?.detail as
-    | { code?: string; dependents?: Dependent[]; dependents_digest?: string }
-    | undefined
-  if (detail?.code !== 'secret_has_dependents') return null
+  if (error.code !== 'secret_has_dependents') return null
+  const detail = error.details?.detail as { dependents?: Dependent[]; dependents_digest?: string }
   return { dependents: detail.dependents ?? [], digest: detail.dependents_digest }
 }
 

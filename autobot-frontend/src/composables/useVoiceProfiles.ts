@@ -50,6 +50,8 @@ const error = ref<string | null>(null)
 const errorKey = ref<string | null>(null)
 /** The backend's `detail.code` on a 409 delete of a voice a running synthesis holds (`VOICE_IN_USE_CODE`, #23315). */
 export const VOICE_IN_USE_CODE = 'voice.in_use'
+/** The i18n key shown for that refusal; present in every locale under `voice.errors`. */
+export const VOICE_IN_USE_KEY = 'voice.errors.inUse'
 
 function clearErrors(): void {
   error.value = null
@@ -160,7 +162,7 @@ export function useVoiceProfiles() {
     }).catch((e: unknown) => {
       if (isHttpError(e) && e.status === 409 && e.code === VOICE_IN_USE_CODE) {
         logger.info('deleteVoice refused, voice in use:', voiceId)
-        errorKey.value = 'voice.errors.inUse' // the voice stays listed and selected; a later retry can succeed
+        errorKey.value = VOICE_IN_USE_KEY // the voice stays listed and selected; a later retry can succeed
         return false
       }
       logger.error('deleteVoice error:', e)
