@@ -65,6 +65,11 @@
         </label>
       </div>
     </div>
+
+    <!-- #23307: Slack remote approvals for the open chat session -->
+    <div v-if="sessionId" class="setting-group">
+      <ChatRemoteApprovalSetting :session-id="sessionId" />
+    </div>
   </BaseModal>
 </template>
 
@@ -73,10 +78,12 @@ import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseModal } from '@autobot/ui'
 import { usePreferences } from '@/composables/usePreferences'
+import ChatRemoteApprovalSetting from './ChatRemoteApprovalSetting.vue'
 import { useDisplaySettings, type DisplaySettings } from '@/composables/useDisplaySettings'
 
 interface Props {
   show: boolean
+  sessionId?: string
 }
 
 interface Emits {
