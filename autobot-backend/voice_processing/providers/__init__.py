@@ -173,6 +173,9 @@ class SpeechProviderRegistry:
         """Initialize empty provider registry."""
         self._providers: Dict[str, List[SpeechProvider]] = {}
         self._primary_external: Dict[str, SpeechProvider] = {}
+        #: Set by ``registry_init.initialize_providers`` once it filled this registry (#22302), so its two
+        #: callers (the import-time call and the startup lifespan) never register every provider twice.
+        self.defaults_registered = False
 
     def declare_primary_external(self, language: str, provider: SpeechProvider) -> None:
         """Declare *provider* the primary external provider of *language* (owner decision, #17778).

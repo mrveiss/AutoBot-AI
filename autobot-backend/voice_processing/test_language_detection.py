@@ -192,18 +192,38 @@ class TestRouting:
             await provider.transcribe("/tmp/x.wav", AUTO_LANGUAGE)
         blocking.assert_called_once_with("/tmp/x.wav", "")
 
-    def test_a_latvian_routing_selects_a_latvian_provider_and_auto_only_local_whisper(self):
-        """AC2 against the real registry: ``lv`` puts a Latvian provider first; AUTO reaches no external party."""
-        from voice_processing.providers import registry_init  # noqa: F401  populates the registry on import
-        from voice_processing.providers import get_speech_provider_registry
+    def test_a_latvian_routing_selects_a_latvian_provider_and_auto_only_local_whisper(self, monkeypatch):
+        """AC2 against the registry exactly as ``initialize_providers`` builds it, with no cloud key.
+
+        Built fresh, never from the import-time singleton: another test may have imported ``registry_init``
+        first while a monkeypatched registry was in place, leaving the singleton empty.
+        """
+        import voice_processing.providers as providers_pkg
+        import voice_processing.providers.registry_init as registry_init
+        from voice_processing.providers import SpeechProviderRegistry, selection
         from voice_processing.providers.generic_provider import GenericProvider
         from voice_processing.providers.lv.late_provider import LateProvider
         from voice_processing.providers.whisper_provider import WhisperProvider
 
-        registry = get_speech_provider_registry()
-        kinds = [type(provider) for provider in registry.get_all_providers("lv")]
-        # A configured cloud key may rank a cloud provider first; LATE still precedes the generic fallback.
-        assert LateProvider in kinds and kinds.index(LateProvider) < kinds.index(GenericProvider)
+        fresh = SpeechProviderRegistry()
+        monkeypatch.setattr(providers_pkg, "_registry", fresh)
+        monkeypatch.setattr(selection, "_PROVIDER_MAP", {})
+        registry_init.initialize_providers()
+        kinds = [type(provider) for provider in fresh.get_all_providers("lv")]
+        assert kinds[0] is LateProvider and kinds.index(LateProvider) < kinds.index(GenericProvider)
         assert WhisperProvider not in kinds  # Whisper is not registered for Latvian; routing lv never reaches it
-        auto = registry.get_all_providers(AUTO_LANGUAGE)
-        assert len(auto) == 1 and isinstance(auto[0], WhisperProvider)
+        assert [type(provider) for provider in fresh.get_all_providers(AUTO_LANGUAGE)] == [WhisperProvider]
+
+    def test_initializing_twice_registers_each_provider_once(self, monkeypatch):
+        """Startup imports registry_init (which initializes) and then calls it again (#22302)."""
+        import voice_processing.providers as providers_pkg
+        import voice_processing.providers.registry_init as registry_init
+        from voice_processing.providers import SpeechProviderRegistry, selection
+
+        fresh = SpeechProviderRegistry()
+        monkeypatch.setattr(providers_pkg, "_registry", fresh)
+        monkeypatch.setattr(selection, "_PROVIDER_MAP", {})
+        registry_init.initialize_providers()
+        once = {lang: len(fresh.get_all_providers(lang)) for lang in ("en", "lv", AUTO_LANGUAGE)}
+        registry_init.initialize_providers()
+        assert {lang: len(fresh.get_all_providers(lang)) for lang in once} == once

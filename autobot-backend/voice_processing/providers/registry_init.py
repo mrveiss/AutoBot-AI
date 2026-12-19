@@ -34,8 +34,15 @@ def initialize_providers():
 
     Cloud providers are credential-gated: only registered when API key present.
     Never crashes startup — each cloud registration is wrapped in try/except.
+
+    Idempotent per registry (#22302). Startup imports this module, whose import already calls it, and then
+    calls it again. Registering twice listed every provider twice, so a provider that raised was retried
+    as its own duplicate.
     """
     registry = get_speech_provider_registry()
+    if registry.defaults_registered:
+        return
+    registry.defaults_registered = True
 
     # ── Cloud providers (Issue #10147) ────────────────────────────────────────
     # Import selection module to discover which provider (if any) is active.

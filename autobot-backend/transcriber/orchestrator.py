@@ -175,7 +175,7 @@ class TranscriberOrchestrator:
         self,
         recording_id: int,
         wav_path: str,
-        language: str,
+        language: str | None,
         provider: Optional[object],
         transcript_segments: List[TranscriptSegment],
     ) -> Dict[str, int]:
@@ -198,7 +198,7 @@ class TranscriberOrchestrator:
         self,
         recording_id: int,
         transcript_segments: List[TranscriptSegment],
-        language: str,
+        language: str | None,
     ) -> Dict[str, int]:
         """Create speaker rows from provider-supplied speaker labels on segments.
 
@@ -233,7 +233,7 @@ class TranscriberOrchestrator:
         self,
         recording_id: int,
         diar_segments: List[SpeakerSegment],
-        language: str,
+        language: str | None,
     ) -> Dict[str, int]:
         """Create speaker rows; return {label: speaker_id}."""
         if diar_segments:
