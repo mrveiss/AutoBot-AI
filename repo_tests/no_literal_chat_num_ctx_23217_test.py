@@ -91,7 +91,7 @@ REACH = declare(
     discover=_population,
     what="non-test python source",
     roots=_ROOTS,
-    floor=4135,  # the live population is 4285: pinned mid-window (``FloorWindow.window``), explicit until base has it
+    floor=4135,  # mid-window: population 4285, window (3985, 4285); explicit until base has it (#23217)
     growth=300,
 )
 
