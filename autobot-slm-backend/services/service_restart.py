@@ -47,7 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.restart_flush import RESPONSE_FLUSH_DELAY_SECONDS
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_ssh import effective_ssh_port
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from models.database import Node, Service, SystemdState
 from services.docker_proxy_client import is_compose_node, run_compose_service_action
 from services.journal_fetch import build_journal_command, fetch_service_journal
@@ -77,7 +77,7 @@ def build_service_ssh_base_cmd(node: Node) -> list:
 
     Raises ``InvalidSshDestination`` for a user or host that ssh would read as an option (#18366).
     """
-    ssh_user = node.ssh_user or "autobot"
+    ssh_user = effective_ssh_user(node.ssh_user)
     ssh_port = effective_ssh_port(node.ssh_port)
     ssh_key = config.path.ssh_key_path  # canonical inter-node key (#12429)
     return [

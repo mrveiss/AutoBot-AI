@@ -170,7 +170,7 @@ class NodeCreate(BaseModel):
     node_id: str | None = None  # Custom node_id; if not provided, derived from hostname
     roles: List[str] = Field(default_factory=list)
     ssh_user: SshUser | None = config.path.ssh_user  # #19730
-    ssh_port: int | None = 22
+    ssh_port: int | None = config.path.ssh_port
     ssh_password: SshPassword | None = None
     auth_method: str | None = "password"
     import_existing: bool = False
@@ -199,7 +199,7 @@ class NodeResponse(BaseModel):
     roles: List[str] | None = []
     detected_roles: List[str] = Field(default_factory=list)
     ssh_user: str | None = config.path.ssh_user
-    ssh_port: int | None = 22
+    ssh_port: int | None = config.path.ssh_port
     auth_method: str | None = "key"
     cpu_percent: float
     memory_percent: float
@@ -498,7 +498,7 @@ class ConnectionTestRequest(BaseModel):
 
     ip_address: SshHost
     ssh_user: SshUser = config.path.ssh_user
-    ssh_port: int = 22
+    ssh_port: int = config.path.ssh_port
     auth_method: str = "password"
     password: str | None = None
 
