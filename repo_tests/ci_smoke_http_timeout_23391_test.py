@@ -25,7 +25,6 @@ def _step(prefix):
     return next(s for s in _steps() if s.get("name", "").startswith(prefix))
 
 
-_WORKFLOWS = repo_root() / ".github" / "workflows"
 _INJECT = 'set -- wget -T "$SMOKE_HTTP_TIMEOUT_S" --tries="$SMOKE_HTTP_TRIES" "$@"'
 
 
@@ -46,7 +45,7 @@ def test_fe_bounds_every_wget_it_runs_and_the_in_container_wgets_carry_the_bound
 def test_every_wget_in_the_workflows_goes_through_fe_or_a_bounding_helper():
     """A bare `wget` in a smoke step would bypass fe's bounds; every one must be `fe wget` or a lib.sh helper."""
     sites = []
-    for wf in sorted(_WORKFLOWS.glob("*.yml")):
+    for wf in sorted(repo_root().glob(".github/workflows/*.yml")):
         text = wf.read_text(encoding="utf-8")
         if ".github/smoke/lib.sh" not in text:
             continue
