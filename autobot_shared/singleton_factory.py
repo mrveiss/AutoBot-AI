@@ -90,6 +90,69 @@ def _recording(factory: Callable[..., Any], errors: _LastError) -> Callable[...,
     return _build
 
 
+class _SyncSlot:
+    """Thread-safe cached slot behind the sync factories: value, lock, last build error, first-args guard.
+
+    ``unset`` is the "not built yet" marker: ``None`` for ``lazy_singleton``, a private sentinel for
+    ``lazy_optional_singleton`` (where ``None`` is a legitimate cached value).
+    """
+
+    def __init__(self, factory: Callable[..., Any], unset: Any) -> None:
+        self.unset = unset
+        self.value: Any = unset
+        self.lock = Lock()
+        self.errors = _LastError()
+        self.first: tuple | None = None  # (args, kwargs) of the call that built the value
+        self._build = _recording(factory, self.errors)
+
+    def get(self, *args: Any, **kwargs: Any) -> Any:
+        # Read into a local: reset() can flip ``value`` back to unset after the unlocked
+        # check, and callers must never observe that transition (or the sentinel).
+        result = self.value
+        if result is not self.unset:
+            if args or kwargs:
+                self._check_args(args, kwargs)
+            return result
+        with self.lock:
+            if self.value is self.unset:
+                self.value = self._build(*args, **kwargs)
+                self.first = (args, dict(kwargs))
+            return self.value
+
+    def _check_args(self, args: tuple, kwargs: dict) -> None:
+        with self.lock:  # guard state is mutated by reset(); snapshot under lock
+            first_args, first_kwargs = self.first or (None, None)
+        if args != first_args or kwargs != first_kwargs:
+            raise RuntimeError(
+                f"lazy_singleton: called with different args after first construction. "
+                f"First: args={first_args!r}, kwargs={first_kwargs!r}. "
+                f"Now: args={args!r}, kwargs={kwargs!r}."
+            )
+
+    def peek(self) -> Any:
+        result = self.value
+        return None if result is self.unset else result
+
+    def reset(self) -> None:
+        with self.lock:
+            self.value = self.unset
+            self.first = None
+            self.errors.clear()
+
+    def set_for_test(self, value: Any) -> None:
+        with self.lock:
+            self.value = value
+            self.first = ((), {})
+
+
+def _attach(get: Callable[..., Any], slot: _SyncSlot) -> Callable[..., Any]:
+    """Give ``get`` the test seams and the non-building ``peek`` every sync factory carries."""
+    get.reset = slot.reset  # type: ignore[attr-defined]
+    get.set_for_test = slot.set_for_test  # type: ignore[attr-defined]
+    get.peek = _mark_peek(slot.peek, slot.errors)  # type: ignore[attr-defined]
+    return get
+
+
 def lazy_optional_singleton(factory: Callable[[], T | None]) -> Callable[[], T | None]:
     """Return a factory that creates and caches a thread-safe optional singleton.
 
@@ -105,43 +168,12 @@ def lazy_optional_singleton(factory: Callable[[], T | None]) -> Callable[[], T |
     replacement, including ``None``). Test seams only — production code must
     not call them.
     """
-    _lock = Lock()
-    _UNSET: Any = object()
-    _instance: Any = _UNSET
-    _errors = _LastError()
-    _build = _recording(factory, _errors)
+    slot = _SyncSlot(factory, object())
 
     def _get() -> T | None:
-        nonlocal _instance
-        # Read into a local: reset() can flip _instance back to _UNSET after
-        # the unlocked check, and the sentinel must never leak to callers.
-        result = _instance
-        if result is _UNSET:
-            with _lock:
-                if _instance is _UNSET:
-                    _instance = _build()
-                result = _instance
-        return result  # type: ignore[return-value]
+        return slot.get()
 
-    def _reset() -> None:
-        nonlocal _instance
-        with _lock:
-            _instance = _UNSET
-            _errors.clear()
-
-    def _set_for_test(value: T | None) -> None:
-        nonlocal _instance
-        with _lock:
-            _instance = value
-
-    def _peek() -> T | None:
-        result = _instance
-        return None if result is _UNSET else result
-
-    _get.reset = _reset  # type: ignore[attr-defined]
-    _get.set_for_test = _set_for_test  # type: ignore[attr-defined]
-    _get.peek = _mark_peek(_peek, _errors)  # type: ignore[attr-defined]
-    return _get
+    return _attach(_get, slot)
 
 
 def lazy_singleton(factory: Callable[..., T]) -> Callable[..., T]:
@@ -159,56 +191,12 @@ def lazy_singleton(factory: Callable[..., T]) -> Callable[..., T]:
     the factory with no args). Test seams only — production code must not
     call them.
     """
-    instance: T | None = None
-    lock = Lock()
-    _first_args: tuple | None = None
-    _first_kwargs: dict | None = None
-    errors = _LastError()
-    build = _recording(factory, errors)
+    slot = _SyncSlot(factory, None)
 
     def get(*args, **kwargs) -> T:
-        nonlocal instance, _first_args, _first_kwargs
-        # Read into a local: reset() can flip instance back to None after the
-        # unlocked check, and callers must never observe that transition.
-        result = instance
-        if result is None:
-            with lock:
-                if instance is None:
-                    instance = build(*args, **kwargs)
-                    _first_args = args
-                    _first_kwargs = dict(kwargs)
-                result = instance
-        elif args or kwargs:
-            with lock:  # guard state is mutated by reset(); snapshot under lock
-                first_args = _first_args
-                first_kwargs = _first_kwargs
-            if args != first_args or kwargs != first_kwargs:
-                raise RuntimeError(
-                    f"lazy_singleton: called with different args after first construction. "
-                    f"First: args={first_args!r}, kwargs={first_kwargs!r}. "
-                    f"Now: args={args!r}, kwargs={kwargs!r}."
-                )
-        return result
+        return slot.get(*args, **kwargs)
 
-    def _reset() -> None:
-        nonlocal instance, _first_args, _first_kwargs
-        with lock:
-            instance = None
-            _first_args = None
-            _first_kwargs = None
-            errors.clear()
-
-    def _set_for_test(value: T) -> None:
-        nonlocal instance, _first_args, _first_kwargs
-        with lock:
-            instance = value
-            _first_args = ()
-            _first_kwargs = {}
-
-    get.reset = _reset  # type: ignore[attr-defined]
-    get.set_for_test = _set_for_test  # type: ignore[attr-defined]
-    get.peek = _mark_peek(lambda: instance, errors)  # type: ignore[attr-defined]
-    return get
+    return _attach(get, slot)
 
 
 class _SingleFlight:
@@ -253,24 +241,15 @@ class _SingleFlight:
 
 
 def async_lazy_singleton(factory: Callable[..., Any]) -> Callable[[], Awaitable[T]]:
-    """Return an async factory that creates and caches a single-flight lazy singleton.
+    """Return an async factory that creates and caches a single-flight lazy singleton (#5632, #23426).
 
-    The factory may be a plain callable (sync) or a coroutine function (async def).
-    Construction runs exactly once: the first ``await get()`` starts ONE
-    loop-owned task for the factory and every caller awaits that same task
-    through ``asyncio.shield``, so a cancelled waiter (e.g. a health-probe
-    timeout) leaves the build running instead of abandoning it and letting the
-    next caller start another (#23426).  A failed build is cleared so the next
-    call retries (#19156) and its error class is recorded (``get.peek.last_error()``).
+    The factory may be sync or ``async def``. The first ``await get()`` starts ONE loop-owned task and every
+    caller awaits it through ``asyncio.shield``, so a cancelled waiter (e.g. a health-probe timeout) leaves the
+    build running instead of letting the next caller start another. A failed build is cleared so the next call
+    retries (#19156); its error class is recorded (``get.peek.last_error()``).
 
-    Issue #5632: extracted from ~7 repeated async double-checked locking patterns.
-
-    The returned factory exposes ``peek()`` (cached instance or ``None``;
-    never builds), ``await reset()`` (clear the cached instance and drop any
-    in-flight build — it is a coroutine and MUST be awaited; a bare
-    ``get.reset()`` is a silent no-op) and ``set_for_test(instance)``
-    (synchronous injection of a test double). Test seams only — production
-    code must not call ``reset``/``set_for_test``.
+    Exposes ``peek()`` (cached instance or ``None``; never builds), ``await reset()`` (a coroutine: MUST be
+    awaited; drops the instance and any in-flight build) and ``set_for_test(instance)``. Test seams only.
     """
     errors = _LastError()
     flight = _SingleFlight(factory, errors)
