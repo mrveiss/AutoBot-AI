@@ -14,16 +14,16 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
     </div>
 
     <!-- Microphone processing: echo cancellation, noise suppression, gain control (#23312) -->
-    <label class="mic-processing">
+    <label class="voice-item">
       <input
         type="checkbox"
         :checked="micAudioProcessing"
         :aria-describedby="micHintId"
         @change="onMicProcessingChange"
       />
-      <span class="mic-processing-label">{{ $t('voice.micProcessing.label') }}</span>
+      <span class="voice-name">{{ $t('voice.micProcessing.label') }}</span>
     </label>
-    <p :id="micHintId" class="mic-processing-hint">{{ $t('voice.micProcessing.hint') }}</p>
+    <p :id="micHintId" class="m-0 px-3 pb-2 text-sm text-secondary">{{ $t('voice.micProcessing.hint') }}</p>
 
     <div class="voice-list" v-if="!loading">
       <!-- Default (no profile) -->
@@ -358,21 +358,6 @@ async function handleDelete(voiceId: string, name: string) {
 .loading-indicator {
   color: var(--text-secondary);
   padding: var(--spacing-md);
-}
-
-.mic-processing {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-sm) var(--spacing-md);
-  cursor: pointer;
-}
-
-.mic-processing-hint {
-  margin: 0;
-  padding: 0 var(--spacing-md) var(--spacing-sm);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
 }
 
 .error-msg {
