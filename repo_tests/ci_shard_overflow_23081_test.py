@@ -180,9 +180,9 @@ def _live_outputs(tmp_path: Path, gh_body: str, heavy_on: str = "true", token: s
     env["GITHUB_STEP_SUMMARY"] = str(tmp_path / "summary.md")  # #23452: the visible failure entry
     # The step sources the real scripts/lib/retry.sh from the workspace (retry_gh, #22828); no backoff wait.
     env.update({"GITHUB_WORKSPACE": str(Path(__file__).resolve().parents[1]), "GH_RETRY_BACKOFF_SECONDS": "0"})
-    # fixed argv, no shell
+    # fixed argv, no shell; -e as GitHub runs a step (bash -e {0}), so the fail-safe branches are proven under it
     done = subprocess.run(  # nosec B603 B607
-        ["bash", "-c", step["run"]], env=env, check=True, capture_output=True, text=True
+        ["bash", "-e", "-c", step["run"]], env=env, check=True, capture_output=True, text=True
     )
     pairs = (ln.split("=", 1) for ln in out.read_text(encoding="utf-8").splitlines())
     return dict(pairs), done.stdout
