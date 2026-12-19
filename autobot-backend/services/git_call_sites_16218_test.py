@@ -459,7 +459,7 @@ def hung_git(monkeypatch):
         return _HungGit()
 
     monkeypatch.setattr(git_probe, "GIT_PROBE_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(git_probe, "kill_and_reap", fake_kill)
+    monkeypatch.setattr("autobot_shared.subprocess_reap.kill_and_reap", fake_kill)  # git_probe imports it lazily
     monkeypatch.setattr(git_probe.logger, "warning", lambda msg, *a: warnings.append(msg % a))
     monkeypatch.setattr("skills.promoter.start_git", fake_start)
     monkeypatch.setattr("utils.branch_metrics.start_git", fake_start)

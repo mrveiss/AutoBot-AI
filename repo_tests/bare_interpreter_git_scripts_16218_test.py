@@ -21,6 +21,8 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
+
 _GIT_PROBE_IMPORT = re.compile(
     r"^\s*(?:from autobot_shared\.git_probe import|from autobot_shared import git_probe\b"
     r"|import autobot_shared\.git_probe\b)",
@@ -31,7 +33,7 @@ _GIT_PROBE_IMPORT = re.compile(
 def _scripts_importing_git_probe(root: Path) -> list[Path]:
     """Every pipeline script that imports the git runner: a new one is covered without editing this file."""
     scripts = sorted((root / "pipeline-scripts").glob("*.py"))
-    found = [p for p in scripts if not p.stem.endswith("_test")]
+    found = [p for p in scripts if not is_test_filename(p.name)]
     return [p for p in found if _GIT_PROBE_IMPORT.search(p.read_text(encoding="utf-8"))]
 
 
