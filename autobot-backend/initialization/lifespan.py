@@ -2130,7 +2130,7 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
         report.failed("SLM client shutdown", slm_error)
 
     await shutdown_steps.stop_gateway(app, report)
-
+    await shutdown_steps.stop_event_client_senders(report)
     # Issue #726: Stop SLM reconciler
     # REMOVED as part of Issue #729 - SLM moved to slm-server
     # SLM server manages its own reconciler lifecycle
