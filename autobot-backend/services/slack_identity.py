@@ -133,6 +133,8 @@ async def _read_token(owner_id: str, secret_id: str) -> Optional[str]:
     """
     try:
         creds = await get_credential_store().load(secret_id, {}, BearerAuth, owner_id)
+    except KeyError as exc:  # a LookupError subclass, but here a malformed stored value, not "no such secret"
+        raise SlackUnavailable(type(exc).__name__) from exc
     except (LookupError, PermissionError) as exc:
         logger.warning("Slack credential %s is not usable for its caller: %s", secret_id, type(exc).__name__)
         return None
@@ -146,8 +148,12 @@ async def _read_token(owner_id: str, secret_id: str) -> Optional[str]:
 
 
 def _cache_key(owner_id: str, secret_id: str) -> str:
-    """Hash of the pair, so no two different (owner, secret) pairs can share a key however they are spelled."""
-    digest = hashlib.sha256(f"{owner_id}\0{secret_id}".encode("utf-8")).hexdigest()
+    """Hash of the pair, so no two different (owner, secret) pairs can share a key however they are spelled.
+
+    The pair is JSON-encoded as a list first: quoting and separators make the encoding injective, which a joined
+    string with any separator character is not (that character can appear inside either part).
+    """
+    digest = hashlib.sha256(json.dumps([owner_id, secret_id]).encode("utf-8")).hexdigest()
     return f"{_CACHE_KEY_PREFIX}{digest}"
 
 

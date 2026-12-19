@@ -227,11 +227,15 @@ def test_contrast_a_definite_refusal_is_still_the_fixed_409(client):
     assert (response.status_code, response.json()["detail"]) == (409, route._UNVERIFIED_DETAIL)
 
 
+#: The real accessor, bound at import, before the ``client`` fixture replaces the module attribute with a mock.
+_REAL_CONFIRM = identity_module.confirm_slack_identity
+
+
 def _real_identity(version, load_error=None):
     """Run the real accessor with only its stores faked: *version* None means not the caller's (or gone)."""
     load = AsyncMock(side_effect=load_error) if load_error else AsyncMock(return_value={"token": "xoxp-1"})
     return (
-        patch.object(route, "confirm_slack_identity", identity_module.confirm_slack_identity),
+        patch.object(route, "confirm_slack_identity", _REAL_CONFIRM),
         patch.object(identity_module, "get_async_redis_client", AsyncMock(return_value=None)),
         patch.object(identity_module, "secret_version", AsyncMock(return_value=version)),
         patch.object(identity_module, "get_credential_store", return_value=MagicMock(load=load)),
@@ -268,7 +272,7 @@ def _real_metadata(row):
     load = AsyncMock(side_effect=AssertionError("a secret that is not the caller's must never be loaded"))
     service = MagicMock(get_secret=MagicMock(return_value=row))
     patches = (
-        patch.object(route, "confirm_slack_identity", identity_module.confirm_slack_identity),
+        patch.object(route, "confirm_slack_identity", _REAL_CONFIRM),
         patch.object(identity_module, "get_async_redis_client", AsyncMock(return_value=None)),
         patch("services.secret_binding.get_secrets_service", return_value=service),
         patch.object(identity_module, "get_credential_store", return_value=MagicMock(load=load)),
