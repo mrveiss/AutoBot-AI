@@ -116,7 +116,9 @@ class SprintKbSummarizer:
         docs = await self._fetch_documents(sprint_collection)
 
         try:
-            summary_text = await self._merge_into_project(docs, project_collection, sprint_id, project_id, sprint)
+            summary_text = await self._merge_into_project(
+                docs, project_collection, sprint_id, project_id, sprint, src_collection=sprint_collection
+            )
         except Exception:
             # #20209: the sprint collection is the only copy of the sprint's knowledge until the merge has
             # landed, so a failed merge leaves it in place for the re-run (scan in llc.scheduler.sprint_autoclose).
@@ -140,6 +142,7 @@ class SprintKbSummarizer:
         sprint_id: uuid.UUID,
         project_id: uuid.UUID,
         sprint: Optional[LLCSprint],
+        src_collection: Optional[str] = None,
     ) -> Optional[str]:
         """Merge the sprint's documents into the project KB; return the summary text, or None if empty."""
         doc_count = len(docs)
@@ -147,9 +150,11 @@ class SprintKbSummarizer:
             logger.info("Sprint %s KB collection is empty; nothing to merge", sprint_id)
             return None
         if doc_count <= _SUMMARIZE_THRESHOLD:
-            await self._direct_merge(docs, project_collection, sprint_id, project_id)
+            await self._direct_merge(docs, project_collection, sprint_id, project_id, src_collection)
             return f"[direct-merged: {doc_count} docs]"
-        return await self._llm_summarize_and_index(docs, project_collection, sprint_id, project_id, sprint=sprint)
+        return await self._llm_summarize_and_index(
+            docs, project_collection, sprint_id, project_id, sprint=sprint, src_collection=src_collection
+        )
 
     async def has_unarchived_collection(self, sprint_id: uuid.UUID) -> bool:
         """True while the sprint's KB collection still exists, i.e. its knowledge is not yet merged and archived."""
@@ -236,7 +241,11 @@ class SprintKbSummarizer:
         ]
 
     async def _fetch_documents(self, collection_name: str) -> List[Dict[str, Any]]:
-        """Return all documents from a ChromaDB collection as a list of dicts, read in pages (#23426)."""
+        """Return every row of a ChromaDB collection (id, text, metadata; no vectors), read in pages (#23426).
+
+        The vectors are not kept: only a direct merge needs them, and it streams them page by page itself, so
+        the rows held here are text and metadata only.
+        """
         from knowledge import get_knowledge_base  # lazy — avoids chromadb at import time
 
         docs: List[Dict[str, Any]] = []
@@ -246,9 +255,7 @@ class SprintKbSummarizer:
             col = await kb._async_chroma_client.get_collection_or_none(collection_name)
             if col is None:
                 return []
-            pages = iter_collection_pages(
-                col.get, page_size=EMBEDDING_PAGE_SIZE, include=["documents", "metadatas", "embeddings"]
-            )
+            pages = iter_collection_pages(col.get, page_size=EMBEDDING_PAGE_SIZE, include=["documents", "metadatas"])
             async for page in pages:
                 docs.extend(self._rows_of(page))
         except Exception as exc:
@@ -266,8 +273,14 @@ class SprintKbSummarizer:
         dst_collection: str,
         sprint_id: uuid.UUID,
         project_id: uuid.UUID,
+        src_collection: Optional[str] = None,
     ) -> None:
-        """Copy documents as-is into the destination collection."""
+        """Copy documents as-is into the destination collection.
+
+        With ``src_collection`` the rows are re-read from it one page at a time, vectors included, and each page is
+        upserted before the next is read (#23426), so at most one page of vectors is ever held.  Without it ``docs``
+        are upserted as given.  Upserts are idempotent, and the source is never touched here.
+        """
         from knowledge import get_knowledge_base  # lazy
 
         kb = await get_knowledge_base()
@@ -275,27 +288,43 @@ class SprintKbSummarizer:
             name=dst_collection,
             metadata={"entity_type": "project", "entity_id": str(project_id)},
         )
-        ids = [d["id"] for d in docs]
-        texts = [d["document"] for d in docs]
-        metadatas = [d["metadata"] for d in docs]
-        embeddings = [d["embedding"] for d in docs]
-
-        if any(e is not None for e in embeddings):
-            await dst.upsert(ids=ids, documents=texts, metadatas=metadatas, embeddings=embeddings)
+        merged = len(docs)
+        if src_collection is None:
+            await dst.upsert(**self._upsert_args(docs))
         else:
-            await dst.upsert(ids=ids, documents=texts, metadatas=metadatas)
+            merged = await self._stream_upsert(kb, src_collection, dst)
+        logger.info("Direct-merged %d docs from sprint:%s into %s", merged, sprint_id, dst_collection)
 
-        logger.info("Direct-merged %d docs from sprint:%s into %s", len(docs), sprint_id, dst_collection)
+    @staticmethod
+    def _upsert_args(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Keyword arguments for ``upsert``; ``embeddings`` only when some row has one (Chroma rejects all-None)."""
+        args: Dict[str, Any] = {
+            "ids": [r["id"] for r in rows],
+            "documents": [r["document"] for r in rows],
+            "metadatas": [r["metadata"] for r in rows],
+        }
+        embeddings = [r["embedding"] for r in rows]
+        if any(e is not None for e in embeddings):
+            args["embeddings"] = embeddings
+        return args
 
-    async def _llm_summarize_and_index(
-        self,
-        docs: List[Dict[str, Any]],
-        dst_collection: str,
-        sprint_id: uuid.UUID,
-        project_id: uuid.UUID,
-        sprint: Optional[LLCSprint] = None,
-    ) -> str:
-        """LLM-summarize docs and index the result into the destination collection."""
+    async def _stream_upsert(self, kb: Any, src_collection: str, dst: Any) -> int:
+        """Upsert ``src_collection`` into ``dst`` one page (vectors included) at a time; returns the rows copied."""
+        src = await kb._async_chroma_client.get_collection_or_none(src_collection)
+        if src is None:
+            raise RuntimeError(f"sprint collection {src_collection} vanished before its rows were merged")
+        merged = 0
+        async for page in iter_collection_pages(
+            src.get, page_size=EMBEDDING_PAGE_SIZE, include=["documents", "metadatas", "embeddings"]
+        ):
+            rows = self._rows_of(page)
+            await dst.upsert(**self._upsert_args(rows))
+            merged += len(rows)
+        return merged
+
+    @staticmethod
+    def _combined_text(docs: List[Dict[str, Any]], sprint_id: uuid.UUID) -> str:
+        """The documents' text joined for the summary prompt, truncated to ``_MAX_PROMPT_CHARS``."""
         combined = "\n---\n".join(d["document"] for d in docs if d["document"])
         if len(combined) > _MAX_PROMPT_CHARS:
             logger.warning(
@@ -305,7 +334,19 @@ class SprintKbSummarizer:
                 _MAX_PROMPT_CHARS,
             )
             combined = combined[:_MAX_PROMPT_CHARS]
-        prompt = _SUMMARIZE_PROMPT.format(documents=combined)
+        return combined
+
+    async def _llm_summarize_and_index(
+        self,
+        docs: List[Dict[str, Any]],
+        dst_collection: str,
+        sprint_id: uuid.UUID,
+        project_id: uuid.UUID,
+        sprint: Optional[LLCSprint] = None,
+        src_collection: Optional[str] = None,
+    ) -> str:
+        """LLM-summarize docs and index the result into the destination collection."""
+        prompt = _SUMMARIZE_PROMPT.format(documents=self._combined_text(docs, sprint_id))
 
         from services.llm_service import get_llm_service  # lazy
 
@@ -322,12 +363,12 @@ class SprintKbSummarizer:
                 sprint_id,
                 exc,
             )
-            await self._direct_merge(docs, dst_collection, sprint_id, project_id)
+            await self._direct_merge(docs, dst_collection, sprint_id, project_id, src_collection)
             return "[direct-merged: LLM summarization raised]"
 
         if response.error:
             logger.error("LLM summarization failed for sprint %s: %s", sprint_id, response.error)
-            await self._direct_merge(docs, dst_collection, sprint_id, project_id)
+            await self._direct_merge(docs, dst_collection, sprint_id, project_id, src_collection)
             return "[direct-merged: LLM summarization failed]"
 
         summary_text: str = response.content or ""
@@ -336,7 +377,7 @@ class SprintKbSummarizer:
                 "LLM returned empty content for sprint %s; falling back to direct merge",
                 sprint_id,
             )
-            await self._direct_merge(docs, dst_collection, sprint_id, project_id)
+            await self._direct_merge(docs, dst_collection, sprint_id, project_id, src_collection)
             return "[direct-merged: LLM returned empty content]"
         closed_at = utc_timestamp()
         sprint_name = sprint.name if sprint else str(sprint_id)
