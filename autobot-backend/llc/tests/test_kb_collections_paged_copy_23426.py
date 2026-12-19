@@ -132,10 +132,7 @@ async def test_merge_of_an_empty_source_writes_nothing():
     events, src = [], _Source()
     dst = _Destination(events)
     kb, _ = _kb(src, dst, events)
-    with (
-        patch.object(module, "EMBEDDING_PAGE_SIZE", 2),
-        patch.object(type(src), "get", AsyncMock(return_value={"ids": []})),
-    ):
+    with patch.object(type(src), "get", AsyncMock(return_value={"ids": []})):
         with patch("knowledge.get_knowledge_base", AsyncMock(return_value=kb)):
             await KbCollectionManager().merge_collection("sprint", ENTITY, "project", PROJECT)
     assert dst.added == []
@@ -191,3 +188,9 @@ async def test_a_fully_present_page_adds_nothing_and_an_archive_retry_still_dele
 
 async def _copy_again(src, dst):
     await module._copy_pages(src, dst)
+
+
+def test_missing_rows_names_a_column_shorter_than_ids():
+    page = {"ids": ["a", "b", "c"], "documents": ["x", "y"], "metadatas": [{}, {}, {}]}
+    with pytest.raises(ValueError, match="documents"):
+        module._missing_rows(page, set())

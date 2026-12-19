@@ -25,12 +25,16 @@ _COPY_INCLUDE = ["documents", "metadatas", "embeddings"]
 
 def _missing_rows(page: dict, present: set) -> dict:
     """The columns of ``page`` restricted to rows whose id is not in ``present``, filtered consistently."""
-    keep = [i for i, row_id in enumerate(page["ids"]) if row_id not in present]
-    rows: dict = {"ids": [page["ids"][i] for i in keep]}
+    ids = page["ids"]
+    keep = [i for i, row_id in enumerate(ids) if row_id not in present]
+    rows: dict = {"ids": [ids[i] for i in keep]}
     for column in ("documents", "metadatas", "embeddings"):
         values = page.get(column)
-        if values is not None:
-            rows[column] = [values[i] for i in keep]
+        if values is None:
+            continue
+        if len(values) != len(ids):
+            raise ValueError(f"page column '{column}' has {len(values)} entries for {len(ids)} ids")
+        rows[column] = [values[i] for i in keep]
     return rows
 
 
