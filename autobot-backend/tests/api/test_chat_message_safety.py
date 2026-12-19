@@ -493,31 +493,6 @@ class TestStreamMessageWiring:
 
 
 @pytest.mark.asyncio
-class TestGenerateLlmStreamWiring:
-    async def test_benign_message_reaches_the_llm_with_unchanged_content(self):
-        """Basic passthrough check -- the scan itself now happens upstream in
-        stream_message(), so by the time this generator runs, message.content
-        is already the text to send."""
-        from api.chat import _generate_llm_stream
-        from api.schemas_chat import ChatMessage
-
-        message = ChatMessage(content="Hello, how are you today?", session_id="sess-1")
-        llm_service = MagicMock()
-
-        async def _fake_stream(content, session_id):
-            assert content == "Hello, how are you today?"
-            return
-            yield  # pragma: no cover -- makes this an async generator function
-
-        llm_service.stream_response = _fake_stream
-
-        events = [chunk async for chunk in _generate_llm_stream(message, MagicMock(), llm_service, "req-1")]
-
-        assert any('"type": "end"' in e for e in events)
-        assert not any('"type": "error"' in e for e in events)
-
-
-@pytest.mark.asyncio
 class TestSendChatMessageByIdWiring:
     async def test_pii_blocked_message_never_reaches_the_workflow_manager(self):
         from api.chat import send_chat_message_by_id

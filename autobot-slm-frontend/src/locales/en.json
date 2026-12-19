@@ -4570,5 +4570,11 @@
     },
     "tabName": "AutoBot Config",
     "title": "AutoBot Configuration"
+  },
+  "orgRoles": {
+    "manager": "Manager",
+    "coordinator": "Coordinator",
+    "specialist": "Specialist",
+    "worker": "Worker"
   }
 }

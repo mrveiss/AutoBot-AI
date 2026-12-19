@@ -378,6 +378,13 @@ REACH_ROOTS = {
         "autobot-slm-backend",
         "autobot_shared",
     ),
+    "repo_tests/ollama_single_payload_builder_23416_test.py": (
+        "autobot-backend",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot_shared",
+    ),
     "repo_tests/ollama_urls_single_builder_21856_test.py": (
         "autobot-backend",
         "autobot-infrastructure",
@@ -389,9 +396,4 @@ REACH_ROOTS = {
     "repo_tests/one_aead_core_17981_test.py": ("autobot_shared",),
     "repo_tests/one_after_commit_queue_21107_test.py": ("autobot-backend", "autobot_shared"),
     "repo_tests/one_anthropic_message_split_16815_test.py": ("autobot-backend/llm_shared/providers",),
-    "repo_tests/one_backoff_formula_15402_test.py": (
-        "autobot-frontend/src",
-        "autobot-slm-frontend/src",
-        "libs/autobot-ui",
-    ),
 }
