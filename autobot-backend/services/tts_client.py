@@ -16,7 +16,6 @@ Usage:
         wav_bytes = await client.synthesize("Hello world", voice_id="alba")
 """
 
-import asyncio
 import io
 import json
 import time
@@ -34,6 +33,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.tts import REALTIME_FACTOR_FLOOR, TtsRoute
 from autobot_shared.ssot_config import config, get_config
 from autobot_shared.ssot_constants import TTL_5_MINUTES
+from services.tts_stream_framing import STREAM_END_MARKER_HEADER, read_stream_frames
 
 logger = get_logger(__name__)
 
@@ -298,50 +298,6 @@ async def _error_body(resp: aiohttp.ClientResponse) -> str:
         return f"<error body unreadable: {type(exc).__name__}>"
 
 
-#: The worker's stream terminal frames (#23372); must match ``tts-worker.py.j2``. A worker that sends them says so
-#: with this response header; one that predates them ends its stream at EOF, which this client still accepts.
-STREAM_END_MARKER_HEADER = "X-TTS-Stream-End"
-STREAM_ERROR_LENGTH = 0xFFFFFFFF
-
-
-class TTSStreamFailed(RuntimeError):
-    """A stream the worker had started could not finish (#23372); ``code`` is the worker's, when it sent one."""
-
-    def __init__(self, message: str, code: str | None = None) -> None:
-        super().__init__(f"{message} ({code})" if code else message)
-        self.code = code
-
-
-async def _read_stream_error(content: aiohttp.StreamReader) -> TTSStreamFailed:
-    """The failure an error frame carries: ``[4-byte length][UTF-8 code]`` after its header."""
-    try:
-        size = int.from_bytes(await content.readexactly(4), "big")
-        code = (await content.readexactly(size)).decode("utf-8", errors="replace")
-    except asyncio.IncompleteReadError:
-        return TTSStreamFailed("TTS stream failed; its error frame was cut off")
-    return TTSStreamFailed("TTS stream failed on the worker", code=code)
-
-
-async def _stream_frames(content: aiohttp.StreamReader, marked: bool) -> AsyncIterator[bytes]:
-    """Yield each WAV frame; with ``marked``, end only at the end frame and raise on anything else (#23372)."""
-    while True:
-        try:
-            header = await content.readexactly(4)
-        except asyncio.IncompleteReadError as e:
-            if marked:
-                raise TTSStreamFailed("TTS stream ended without its end frame") from e
-            return  # a worker that predates the end frame ends at EOF
-        chunk_len = int.from_bytes(header, "big")
-        if marked and chunk_len == 0:
-            return
-        if marked and chunk_len == STREAM_ERROR_LENGTH:
-            raise await _read_stream_error(content)
-        try:
-            yield await content.readexactly(chunk_len)
-        except asyncio.IncompleteReadError as e:
-            raise RuntimeError("TTS stream truncated mid-chunk") from e
-
-
 class TTSStreamUnsupported(RuntimeError):
     """The worker does not serve ``/tts/synthesize/stream`` (#12886).
 
@@ -397,7 +353,7 @@ class TTSClient:
 
         Consumes the worker's length-prefixed framing
         (``[4-byte big-endian length][WAV bytes]``, then its terminal frame, see
-        ``/tts/synthesize/stream`` in tts-worker.py.j2 and ``_stream_frames``) and yields each
+        ``/tts/synthesize/stream`` in tts-worker.py.j2 and ``read_stream_frames``) and yields each
         chunk's raw WAV bytes as soon as it arrives, so the caller can
         forward audio to the client the instant the first ~250ms is ready
         instead of waiting for the whole utterance.
@@ -419,7 +375,7 @@ class TTSClient:
             if resp.status != 200:
                 raise_for_worker_status(resp.status, await _error_body(resp))
             marked = resp.headers.get(STREAM_END_MARKER_HEADER) == "1"
-            async with aclosing(_stream_frames(resp.content, marked)) as frames:
+            async with aclosing(read_stream_frames(resp.content, marked)) as frames:
                 async for chunk in frames:
                     yield chunk
 
