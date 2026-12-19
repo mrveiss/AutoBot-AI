@@ -53,7 +53,10 @@ def store():
 
 def test_only_the_callers_own_secrets_are_listed_by_id_and_name(store):
     body = _client(ME).get(URL).json()["data"]["accounts"]
-    assert body == [{"id": "s1", "name": "mine"}, {"id": "s4", "name": "also mine"}]
+    assert body == [
+        {"id": "s1", "name": "mine", "created_at": None},
+        {"id": "s4", "name": "also mine", "created_at": None},
+    ]
 
 
 def test_no_value_or_other_field_is_ever_in_the_response(store):

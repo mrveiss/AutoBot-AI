@@ -70213,6 +70213,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Created At */
+            created_at?: string | null;
         } & {
             [key: string]: unknown;
         };

@@ -18,7 +18,7 @@
       <select v-model="secretId" class="remote-field" data-testid="remote-approval-secret"
         :aria-label="$t('chat.settings.remoteApproval.accountLabel')">
         <option value="" disabled>{{ $t('chat.settings.remoteApproval.accountPlaceholder') }}</option>
-        <option v-for="s in secrets" :key="s.id" :value="s.id">{{ s.name }}</option>
+        <option v-for="s in secrets" :key="s.id" :value="s.id">{{ labelOf(s) }}</option>
       </select>
       <input v-model.trim="channelId" type="text" class="remote-field" data-testid="remote-approval-channel"
         :aria-label="$t('chat.settings.remoteApproval.channelLabel')"
@@ -49,10 +49,12 @@
  * own stored secrets, never typed here; the server verifies it and decides who may answer.
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { BaseButton, isHttpError } from '@autobot/ui'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import {
+  accountLabel,
   emptyRemoteApproval,
   remoteApprovalErrorKey,
   type OwnSecret,
@@ -60,6 +62,7 @@ import {
 } from './remoteApprovalState'
 
 const props = defineProps<{ sessionId: string }>()
+const { t } = useI18n()
 const logger = createLogger('ChatRemoteApprovalSetting')
 const ROUTE = '/api/chat/sessions/{session_id}/remote-approval' as const
 
@@ -91,12 +94,22 @@ async function loadState(): Promise<void> {
   }
 }
 
+function labelOf(secret: OwnSecret): string {
+  return accountLabel(secret, (date) => t('chat.settings.remoteApproval.slackAccountOption', { date }))
+}
+
+// Its own counter: only the latest accounts request may apply its result or its failure.
+let accountsGeneration = 0
+
 async function loadSecrets(): Promise<void> {
+  const gen = ++accountsGeneration
   accountsErrorKey.value = ''
   try {
     const res = await ApiClient.call('get', '/api/chat/remote-approval/accounts')
+    if (gen !== accountsGeneration) return
     secrets.value = res?.data?.accounts ?? []
   } catch (err) {
+    if (gen !== accountsGeneration) return
     logger.error('Failed to load own accounts:', err)
     accountsErrorKey.value = 'chat.settings.remoteApproval.accountsLoadFailed'
   }

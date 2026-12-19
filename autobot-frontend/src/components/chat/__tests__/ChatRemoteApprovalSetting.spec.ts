@@ -152,4 +152,21 @@ describe('ChatRemoteApprovalSetting', () => {
     expect(wrapper.find('[data-testid="remote-approval-accounts-error"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="remote-approval-secret"]').text()).toContain('My Slack')
   })
+
+  it('labels a stored Slack token by its date, since every one has the same stored name', async () => {
+    call.mockImplementation(async (_m: string, path: string) => {
+      if (path === '/api/chat/remote-approval/accounts') {
+        return { data: { accounts: [{ id: 'a1', name: 'connector:slack:u1:auth', created_at: '2026-12-19T10:00:00' }] } }
+      }
+      return data({})
+    })
+    const labelled = createI18n({
+      legacy: false, locale: 'en', messages: { en: { chat: { settings: { remoteApproval: { slackAccountOption: 'Slack account added {date}' } } } } },
+    })
+    const wrapper = mount(ChatRemoteApprovalSetting, { props: { sessionId: SID }, global: { plugins: [labelled] } })
+    await flushPromises()
+    const option = wrapper.find('[data-testid="remote-approval-secret"] option[value="a1"]')
+    expect(option.text()).toContain('2026-12-19')
+    expect(option.text()).not.toContain('connector:slack')
+  })
 })

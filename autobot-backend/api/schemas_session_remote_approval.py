@@ -40,6 +40,8 @@ class RemoteApprovalAccount(BaseModel):
 
     id: str
     name: str
+    #: When it was stored: tells apart secrets that share a stored name.
+    created_at: Optional[str] = None
 
 
 class RemoteApprovalAccounts(BaseModel):

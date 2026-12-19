@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * #23307: the Slack user token entry creates through the connector-bridged branch of POST /api/secrets/
- * (connector_id "slack", bearer credential), so the chat settings account picker can offer it.
+ * (a per-token "slack:<uuid>" connector id, bearer credential), so the chat settings account picker can offer it.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -16,6 +16,9 @@ vi.mock('@/utils/SecretsApiClient', () => ({
   secretsApiClient: { createSecret: (...args: unknown[]) => createSecret(...args) }
 }))
 
+const userStore = { isAdmin: true }
+vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => userStore }))
+
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const TOKEN = 'xoxp-1-2-3'
 
@@ -23,7 +26,10 @@ function mountForm() {
   return mount(SlackUserTokenForm, { global: { plugins: [i18n] } })
 }
 
-beforeEach(() => createSecret.mockReset().mockResolvedValue({}))
+beforeEach(() => {
+  userStore.isAdmin = true
+  createSecret.mockReset().mockResolvedValue({})
+})
 
 describe('SlackUserTokenForm', () => {
   it('sends the token as a bearer credential of the slack connector and announces the change', async () => {
@@ -32,7 +38,8 @@ describe('SlackUserTokenForm', () => {
     await wrapper.find('[data-testid="slack-token-save"]').trigger('click')
     await flushPromises()
     const body = createSecret.mock.calls[0][0]
-    expect(body).toMatchObject({ connector_id: 'slack', auth_type: 'BearerAuth', credentials: { token: TOKEN } })
+    expect(body).toMatchObject({ auth_type: 'BearerAuth', credentials: { token: TOKEN } })
+    expect(body.connector_id).toMatch(/^slack:[0-9a-f-]{36}$/)
     expect(wrapper.emitted('changed')).toHaveLength(1)
   })
 
@@ -51,5 +58,22 @@ describe('SlackUserTokenForm', () => {
     await flushPromises()
     expect(wrapper.text()).toContain(en.security.secretsManager.slackUserToken.failed)
     expect(wrapper.emitted('changed')).toBeUndefined()
+  })
+
+  it('gives every token its own connector id so no two share a stored name', async () => {
+    const wrapper = mountForm()
+    for (let i = 0; i < 2; i++) {
+      await wrapper.find('[data-testid="slack-token-input"]').setValue(TOKEN)
+      await wrapper.find('[data-testid="slack-token-save"]').trigger('click')
+      await flushPromises()
+    }
+    expect(createSecret.mock.calls[0][0].connector_id).not.toBe(createSecret.mock.calls[1][0].connector_id)
+  })
+
+  it('shows a non-admin only an explanatory note, with no input', () => {
+    userStore.isAdmin = false
+    const wrapper = mountForm()
+    expect(wrapper.find('[data-testid="slack-token-admin-note"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="slack-token-input"]').exists()).toBe(false)
   })
 })

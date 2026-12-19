@@ -92,10 +92,12 @@ def _verified_target(body: RemoteApprovalRegister, owner_id: str, identity: Slac
 
 
 def _own_secret_choices(owner_id: str) -> List[RemoteApprovalAccount]:
-    """Id and name of the secrets *owner_id* created. Metadata only: no value is read, and nobody else's row passes."""
+    """Id, name and creation time of the secrets *owner_id* created; metadata only, nobody else's row passes."""
     rows = get_secrets_service().list_secrets()
     return [
-        RemoteApprovalAccount(id=str(row["id"]), name=str(row.get("name") or row["id"]))
+        RemoteApprovalAccount(
+            id=str(row["id"]), name=str(row.get("name") or row["id"]), created_at=row.get("created_at") or None
+        )
         for row in rows
         if row.get("created_by") == owner_id and row.get("id")
     ]
