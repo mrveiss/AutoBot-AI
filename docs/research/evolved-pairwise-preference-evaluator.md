@@ -17,7 +17,7 @@ A research tool that **evolves an LLM-judge evaluator** for open-ended outputs f
 - **Task-disjoint splits:** FIT / CHECK / CONFIRM (default 1500/1000/1500 pairs), split by task so no task leaks across.
 - **Selection-aware validation:** the k-th selection on the same CONFIRM set must clear `z ≥ Φ⁻¹(1 − α_c/k)` — a multiple-comparisons correction so repeatedly trying candidates on one validation set does not select luck.
 - **Attempt records** (`records.py`): every attempt's change, both checks, and whether the distinction predicts rater choices beyond the existing score margin; the agent reads this history, and a rule the evidence went against is refused if re-proposed unchanged.
-- OpenAI-compatible JSON-schema client with an on-disk cache (`llm.py`); concurrency cap env var; offline tests with a simulated model.
+- chat-completions-compatible JSON-schema client with an on-disk cache (`llm.py`); concurrency cap env var; offline tests with a simulated model.
 
 ### Notable Implementation Details
 - **Disagreement-based preference mining** (`mining.py`): signals choose *which pairs to ask about*, not which wins; selects pairs where signals disagree on the same quality dimension plus random anchor pairs; blinded questions, adjudication. Paper: 37% more decisive labels than random at the same budget (324 vs 236 of 400).
