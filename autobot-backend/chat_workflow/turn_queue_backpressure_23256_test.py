@@ -5,32 +5,28 @@
 """The chat turn queue is bounded, with a policy per message class (#23256)."""
 
 import asyncio
+import logging
+from unittest.mock import AsyncMock
 
 import pytest
 
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.eventually import eventually
-from chat_workflow import turn_control
+from chat_workflow import turn_cancel_bus, turn_control
+from tests.helpers._fake_pubsub_redis import FakeRedis
 
 
 def _queue(maxsize: int) -> BoundedEventQueue:
     return BoundedEventQueue(maxsize, drop_namespace="queues", drop_reason="turn_progress_dropped_oldest")
 
 
-def test_progress_messages_drop_oldest_and_keep_the_newest():
+@pytest.mark.asyncio
+async def test_progress_messages_drop_oldest_and_keep_the_newest():
     queue = _queue(2)
     for n in range(3):
-        turn_control.emit_turn_message(queue, {"type": "thought", "content": str(n)})
+        await turn_control.emit_turn_message_async(queue, {"type": "thought", "content": str(n)})
 
     assert [queue.get_nowait()["content"] for _ in range(2)] == ["1", "2"]
-
-
-def test_sync_content_is_never_dropped_even_past_the_bound():
-    queue = _queue(1)
-    for n in range(3):
-        turn_control.emit_turn_message(queue, {"type": "response", "content": str(n)})
-
-    assert [queue.get_nowait()["content"] for _ in range(3)] == ["0", "1", "2"]
 
 
 @pytest.mark.asyncio
@@ -86,3 +82,80 @@ async def test_a_legacy_terminal_error_is_admitted_past_a_full_queue_without_blo
     await asyncio.wait_for(turn_control.emit_turn_message_async(queue, {"type": "error", "content": "boom"}), 0.5)
 
     assert [(await queue.get())["type"], (await queue.get())["type"]] == ["response", "error"]
+
+
+class _RecordingQueue(BoundedEventQueue):
+    """A turn queue that remembers the deepest it ever got."""
+
+    deepest = 0
+
+    def _append(self, droppable, item):
+        super()._append(droppable, item)
+        type(self).deepest = max(type(self).deepest, self.qsize())
+
+
+class _ChattyGraph:
+    """A graph whose node streams *total* content messages through the config's ``stream_callback``."""
+
+    def __init__(self, total: int):
+        self.total = total
+
+    async def ainvoke(self, _input, config):
+        for n in range(self.total):
+            await config["configurable"]["stream_callback"]({"type": "response", "content": str(n)})
+        return {}
+
+
+@pytest.fixture
+def slow_turn(monkeypatch):
+    monkeypatch.setattr(turn_cancel_bus, "get_async_redis_client", AsyncMock(return_value=FakeRedis()))
+    monkeypatch.setattr(turn_control, "TURN_QUEUE_MAX", 3)
+    monkeypatch.setattr(turn_control, "BoundedEventQueue", _RecordingQueue)
+    _RecordingQueue.deepest = 0
+
+
+@pytest.mark.asyncio
+async def test_graph_content_waits_for_room_so_a_slow_consumer_never_grows_the_queue_past_its_bound(slow_turn):
+    total, received = 40, []
+    stream = turn_control.stream_graph_turn(object(), _ChattyGraph(total), "s-23269", "resume")
+    async for message in stream:
+        received.append(message.content)
+        await asyncio.sleep(0)  # the consumer is slower than the producer, which never yields on its own
+
+    assert _RecordingQueue.deepest <= 3  # AC1: the bound holds for graph content
+    assert received == [str(n) for n in range(total)]  # AC2: nothing dropped, order kept
+
+
+@pytest.mark.asyncio
+async def test_a_graph_producer_parks_while_the_consumer_is_stalled_and_resumes_when_it_reads(slow_turn):
+    stream = turn_control.stream_graph_turn(object(), _ChattyGraph(10), "s-23269-park", "resume")
+    first = await stream.__anext__()  # the turn is started and the producer runs ahead until the queue is full
+    await eventually(lambda: _RecordingQueue.deepest >= 3)
+    await asyncio.sleep(0)  # give a producer that would overrun the bound the chance to do it
+    assert _RecordingQueue.deepest == 3  # parked at the bound, not admitted past it
+
+    rest = [m.content async for m in stream]
+    assert [first.content, *rest] == [str(n) for n in range(10)]
+
+
+@pytest.mark.asyncio
+async def test_graph_progress_still_drops_the_oldest_when_the_consumer_is_stalled(slow_turn):
+    class _ThoughtGraph:
+        async def ainvoke(self, _input, config):
+            for n in range(10):
+                await config["configurable"]["stream_callback"]({"type": "thought", "content": str(n)})
+            return {}
+
+    got = [m.content async for m in turn_control.stream_graph_turn(object(), _ThoughtGraph(), "s-23269-p", "resume")]
+
+    assert got == ["7", "8", "9"]  # progress is the droppable class: the bound held and the newest were kept
+
+
+@pytest.mark.asyncio
+async def test_no_content_admitted_past_the_bound_warning_is_written_for_graph_content(slow_turn, caplog):
+    with caplog.at_level(logging.WARNING):
+        got = [m async for m in turn_control.stream_graph_turn(object(), _ChattyGraph(20), "s-23269-w", "resume")]
+
+    assert len(got) == 20
+    assert "admitting non-droppable items past it" not in caplog.text
+    assert not hasattr(turn_control, "emit_turn_message")  # the synchronous, over-bound entry point is gone

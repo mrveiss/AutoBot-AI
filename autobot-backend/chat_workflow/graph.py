@@ -179,7 +179,7 @@ async def initialize_session(state: ChatState, config: RunnableConfig) -> dict:
     """Initialize chat session, load history, detect exit intent."""
     manager = config["configurable"]["manager"]
     stream_cb = config["configurable"].get("stream_callback")
-    if (incomplete := missing_turn_state(state, stream_cb)) is not None:  # #21939
+    if (incomplete := await missing_turn_state(state, stream_cb)) is not None:  # #21939
         return incomplete
 
     try:
@@ -231,7 +231,7 @@ async def initialize_session(state: ChatState, config: RunnableConfig) -> dict:
         logger.error("initialize_session failed: %s", exc, exc_info=True)
         error_msg = {"type": "error", "content": "Session initialization failed"}
         if stream_cb:
-            stream_cb(error_msg)
+            await stream_cb(error_msg)
         return {"error": "Session initialization failed", "workflow_messages": [error_msg]}
 
 
@@ -261,7 +261,7 @@ async def detect_intent(state: ChatState, config: RunnableConfig) -> dict:
             msg_dict = item.to_dict() if hasattr(item, "to_dict") else item
             messages.append(msg_dict)
             if stream_cb:
-                stream_cb(msg_dict)
+                await stream_cb(msg_dict)
 
     return {
         "special_intent_handled": handled,
@@ -462,16 +462,16 @@ async def _run_llm_iteration_plan(manager, ctx, iteration, messages, stream_cb):
         if isinstance(item, tuple) and len(item) == 3:
             llm_response, tool_calls, should_stop = item
         else:
-            _store_plan_item(item, iteration, messages, stream_cb)
+            await _store_plan_item(item, iteration, messages, stream_cb)
 
     return messages, llm_response, tool_calls, should_stop
 
 
-def _store_plan_item(item, iteration: int, messages: list, stream_cb) -> None:
+async def _store_plan_item(item, iteration: int, messages: list, stream_cb) -> None:
     """Stream a plan-pass item and store what persists: whole messages, and a streamed reply's id marker (#23204)."""
     msg_dict = item.to_dict() if hasattr(item, "to_dict") else item
     if stream_cb:
-        stream_cb(msg_dict)
+        await stream_cb(msg_dict)
     if not msg_dict.get("metadata", {}).get("streaming", False):
         messages.append(msg_dict)
     elif marker := stored_stream_marker(item, iteration, messages):  # stored only, so the reply keeps its id
@@ -510,7 +510,7 @@ async def _generate_response_planned(
         error_msg = {"type": "error", "content": "LLM error: Request failed"}
         messages.append(error_msg)
         if stream_cb:
-            stream_cb(error_msg)
+            await stream_cb(error_msg)
         emit_step_complete(step_name, cot_start, output_summary="LLM error: Request failed", session_id=session_id)
         await _emit_planned_agent_error_hooks(session_id, iteration, exc)
         return {"error": str(exc), "workflow_messages": messages}
@@ -538,7 +538,7 @@ async def _generate_response_planned(
         session_id=session_id,
     )
 
-    return apply_parse_feedback(
+    return await apply_parse_feedback(
         state,
         {
             "llm_response": llm_response or "",
@@ -772,7 +772,7 @@ async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
 
     refusals: list = []
     if decision and not decision.get("approved", False):  # #19957: the refused calls become results; the rest run
-        send_denied_message(decision, iteration, messages, stream_cb)
+        await send_denied_message(decision, iteration, messages, stream_cb)
         tool_calls, refusals = split_refused(tool_calls, decision)
         if not tool_calls:
             emit_step_complete(
@@ -799,7 +799,7 @@ async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
 
     # Issue #3254: tell the user why the assistant stopped.
     if tool_loop_count >= _LOOP_ABORT_THRESHOLD and stall_mode(state) == "stop":  # "ask" says it at ask_human (#21022)
-        _append_loop_abort_message(messages, stream_cb, iteration)
+        await _append_loop_abort_message(messages, stream_cb, iteration)
 
     exec_history = [*exec_history, *refusals]
     await emit_tool_complete_hook(session_id, exec_history)
@@ -1041,7 +1041,7 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
         logger.error("Failed to persist conversation: %s", exc, exc_info=True)
 
     if proof is not None and (stream_cb := config["configurable"].get("stream_callback")):
-        stream_cb(proof)  # #21976: sources and proof, live as stored; outside the try: not a persist failure
+        await stream_cb(proof)  # #21976: sources and proof, live as stored; outside the try: not a persist failure
     return {}
 
 

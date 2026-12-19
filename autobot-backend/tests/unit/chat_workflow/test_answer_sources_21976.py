@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from async_chat_workflow import WorkflowMessage
+from autobot_shared.awaitable_recorder import awaiting
 from chat_history.messages import MessagesMixin
 from chat_workflow.answer_sources import build_answer_sources, check_quoted_values, proof_message
 from chat_workflow.manager import ChatWorkflowManager
@@ -191,7 +192,7 @@ async def test_the_graph_path_streams_the_proof_it_persisted(monkeypatch):
     )
     manager._persist_turn = ConversationHandlerMixin._persist_turn.__get__(manager)  # the real ordering (#23287)
     sent = []
-    config = {"configurable": {"manager": manager, "stream_callback": sent.append}}
+    config = {"configurable": {"manager": manager, "stream_callback": awaiting(sent)}}
     state = {"session_id": "s", "user_message": "weather?", "all_llm_responses": ["a"], "execution_history": _search()}
     await graph_mod.persist_conversation(state, config)
     assert sent == [proof]

@@ -89,7 +89,7 @@ async def run_final_pass(state, config) -> dict:
     messages = [*messages[:before], *kept]
     for message in kept:
         if stream_cb and not is_stream_marker(message):  # #23204: the id marker is stored, never streamed
-            stream_cb(message)
+            await stream_cb(message)
     session_id = state.get("session_id")
     await _emit_planned_agent_complete_hook(session_id, iteration, reply)
     emit_step_complete(

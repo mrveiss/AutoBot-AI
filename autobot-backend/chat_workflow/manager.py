@@ -3589,7 +3589,7 @@ before summarizing.
         """Run the LangGraph StateGraph for chat processing.
 
         Issue #1043: Graph nodes delegate to existing manager methods.
-        A stream_callback + asyncio.Queue bridges graph execution to the
+        An awaitable stream_callback + the bounded turn queue bridges graph execution to the
         SSE async generator expected by the API layer.
         """
         from .graph import get_compiled_graph

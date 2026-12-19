@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import pytest
+
+from autobot_shared.awaitable_recorder import awaiting
 from chat_workflow import limits
 from chat_workflow.graph import route_after_generation
 from chat_workflow.graph_parse_feedback import apply_parse_feedback
@@ -25,25 +28,28 @@ def _update(text: str = BROKEN, iteration: int = 2, calls: list | None = None) -
     }
 
 
-def test_an_unparsed_call_is_recorded_cleaned_and_sent_back_to_generation():
-    out = apply_parse_feedback({"parse_retries": 0}, _update())
+@pytest.mark.asyncio
+async def test_an_unparsed_call_is_recorded_cleaned_and_sent_back_to_generation():
+    out = await apply_parse_feedback({"parse_retries": 0}, _update())
     assert out["parse_retry_pending"] and out["parse_retries"] == 1
     assert out["execution_history"][-1]["tool"] == "tool_call_parse"
     assert "TOOL_CALL" not in out["all_llm_responses"][-1]
     assert route_after_generation({**out, "tool_calls": []}) == "generate_response"
 
 
-def test_a_spent_budget_gives_the_readable_fallback_and_no_markup():
+@pytest.mark.asyncio
+async def test_a_spent_budget_gives_the_readable_fallback_and_no_markup():
     seen: list = []
-    out = apply_parse_feedback({"parse_retries": limits.INVALID_CALL_LIMIT}, _update(), seen.append)
+    out = await apply_parse_feedback({"parse_retries": limits.INVALID_CALL_LIMIT}, _update(), awaiting(seen))
     assert not out["parse_retry_pending"] and out["llm_response"] == ""
     assert out["workflow_messages"][-1]["content"] == NO_ANSWER_FALLBACK and seen == out["workflow_messages"]
     assert out["all_llm_responses"] == ["earlier", ""]
 
 
-def test_a_clean_reply_or_a_parsed_call_is_left_alone():
-    assert not apply_parse_feedback({}, _update("a plain answer"))["parse_retry_pending"]
-    assert not apply_parse_feedback({}, _update(calls=[{"name": "x"}]))["parse_retry_pending"]
+@pytest.mark.asyncio
+async def test_a_clean_reply_or_a_parsed_call_is_left_alone():
+    assert not (await apply_parse_feedback({}, _update("a plain answer")))["parse_retry_pending"]
+    assert not (await apply_parse_feedback({}, _update(calls=[{"name": "x"}])))["parse_retry_pending"]
 
 
 def test_a_stale_refine_does_not_regenerate_after_the_fallback_emptied_the_reply():
@@ -55,7 +61,8 @@ def test_a_stale_refine_does_not_regenerate_after_the_fallback_emptied_the_reply
     assert route_after_reflection({**state, "llm_response": "an answer"}) == "generate_response"
 
 
-def test_reflect_refine_then_unparsed_replies_emit_exactly_one_fallback():
+@pytest.mark.asyncio
+async def test_reflect_refine_then_unparsed_replies_emit_exactly_one_fallback():
     from chat_workflow.graph import route_after_reflection
 
     state = {
@@ -76,7 +83,7 @@ def test_reflect_refine_then_unparsed_replies_emit_exactly_one_fallback():
             "workflow_messages": state["workflow_messages"],
             "tool_calls": [],
         }
-        state = {**state, **apply_parse_feedback(state, update)}
+        state = {**state, **await apply_parse_feedback(state, update)}
         fallbacks = sum(1 for m in state["workflow_messages"] if m["content"] == NO_ANSWER_FALLBACK)
         node = route_after_generation(state)
         if node == "reflect_on_response":  # reflect returns {} for an empty reply: history stays stale

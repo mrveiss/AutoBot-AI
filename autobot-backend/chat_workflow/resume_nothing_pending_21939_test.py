@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
+from autobot_shared.awaitable_recorder import awaiting
 from chat_workflow import stall_pending
 from chat_workflow.graph import initialize_session
 from chat_workflow.session_init_guard import NO_TURN_MESSAGE
@@ -46,7 +47,7 @@ async def test_the_entry_node_on_an_empty_state_reports_instead_of_raising_key_e
     sent = []
     manager = MagicMock()
     manager._initialize_chat_session = AsyncMock()
-    config = {"configurable": {"manager": manager, "stream_callback": sent.append}}
+    config = {"configurable": {"manager": manager, "stream_callback": awaiting(sent)}}
     update = await initialize_session({}, config)
     assert update["error"] == NO_TURN_MESSAGE
     assert sent == [{"type": "error", "content": NO_TURN_MESSAGE}]

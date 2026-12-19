@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autobot_shared.awaitable_recorder import awaiting
 from chat_workflow import invalid_call_abort, limits
 from chat_workflow.models import LLMIterationContext
 
@@ -53,7 +54,7 @@ async def test_the_graph_abort_node_streams_and_audits_the_same_stop_20848():
         "workflow_messages": [],
         "consecutive_invalid_tool_calls": limits.INVALID_TOOL_ABORT_LIMIT,
     }
-    config = {"configurable": {"stream_callback": streamed.append}}
+    config = {"configurable": {"stream_callback": awaiting(streamed)}}
     with patch.object(invalid_call_abort, "audit_log", AsyncMock(return_value=True)) as audit:
         update = await invalid_call_abort.abort_invalid_tools(state, config)
     assert update["workflow_messages"] == streamed

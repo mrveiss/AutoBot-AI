@@ -28,6 +28,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from async_chat_workflow import WorkflowMessage
+from autobot_shared.awaitable_recorder import awaiting
 from chat_history.messages import MessagesMixin
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.models import LLMIterationContext, StreamingMessage
@@ -433,7 +434,9 @@ async def _persisted_turn(store, monkeypatch, segments, lightweight=False):
         "iteration_count": 1,
     }
     sent: List[Any] = []
-    await graph_mod.persist_conversation(state, {"configurable": {"manager": manager, "stream_callback": sent.append}})
+    await graph_mod.persist_conversation(
+        state, {"configurable": {"manager": manager, "stream_callback": awaiting(sent)}}
+    )
     return streamed, sent, _assistant_turns(await store.load_session(SESSION_ID))
 
 

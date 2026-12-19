@@ -85,7 +85,7 @@ def detect_tool_call_loop(
     return is_loop, updated
 
 
-def _append_loop_abort_message(messages: list, stream_cb, iteration: int) -> None:
+async def _append_loop_abort_message(messages: list, stream_cb, iteration: int) -> None:
     abort_msg = {
         "type": "response",
         "content": (
@@ -97,7 +97,7 @@ def _append_loop_abort_message(messages: list, stream_cb, iteration: int) -> Non
     }
     messages.append(abort_msg)
     if stream_cb:
-        stream_cb(abort_msg)
+        await stream_cb(abort_msg)
 
 
 def planned_loop_update(state: Mapping[str, Any], tool_calls: List[Dict[str, Any]]) -> Dict[str, Any]:

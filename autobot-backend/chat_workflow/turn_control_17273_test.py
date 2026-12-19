@@ -46,7 +46,7 @@ class _FakeGraph:
 
     async def ainvoke(self, _input, config):
         self.started = True
-        config["configurable"]["stream_callback"]({"type": "response", "content": "partial"})
+        await config["configurable"]["stream_callback"]({"type": "response", "content": "partial"})
         try:
             self.llm_started.set()
             await asyncio.sleep(self.llm_seconds)  # stands in for the streaming LLM request

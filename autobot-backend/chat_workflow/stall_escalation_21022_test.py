@@ -14,6 +14,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 
+from autobot_shared.awaitable_recorder import awaiting
 from autobot_shared.ssot_config import config
 from chat_workflow import graph, stall_escalation
 from chat_workflow.tool_call_loop import _LOOP_ABORT_THRESHOLD
@@ -79,7 +80,7 @@ def _mini_graph():
 
 
 def _cfg(sent):
-    return {"configurable": {"thread_id": "s1", "stream_callback": sent.append}}
+    return {"configurable": {"thread_id": "s1", "stream_callback": awaiting(sent)}}
 
 
 async def test_ask_interrupts_publishes_on_the_task_channel_and_resumes_with_the_answer(bus):
@@ -132,7 +133,7 @@ async def _run_stalled_pass(monkeypatch):
     monkeypatch.setattr(graph, "emit_tool_complete_hook", AsyncMock())
     monkeypatch.setattr(graph, "advance_after_tools", AsyncMock(return_value={}))
     sent = []
-    cfg = {"configurable": {"manager": object(), "stream_callback": sent.append}}
+    cfg = {"configurable": {"manager": object(), "stream_callback": awaiting(sent)}}
     return await graph.execute_tools(_planned_pass_state(), cfg), sent
 
 

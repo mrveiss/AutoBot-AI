@@ -43,7 +43,7 @@ async def emit_tool_complete_hook(session_id, exec_history: List[Dict[str, Any]]
         logger.debug("Plugin hook ON_TOOL_COMPLETE failed (non-fatal): %s", _hook_exc)
 
 
-def send_denied_message(decision: Dict[str, Any], iteration: int, messages: list, stream_cb) -> None:
+async def send_denied_message(decision: Dict[str, Any], iteration: int, messages: list, stream_cb) -> None:
     deny_msg = {
         "type": "response",
         "content": f"Command denied: {decision.get('reason', 'User denied')}",
@@ -51,7 +51,7 @@ def send_denied_message(decision: Dict[str, Any], iteration: int, messages: list
     }
     messages.append(deny_msg)
     if stream_cb:
-        stream_cb(deny_msg)
+        await stream_cb(deny_msg)
 
 
 def split_refused(tool_calls: List[Dict[str, Any]], decision: Dict[str, Any]) -> Tuple[list, List[Dict[str, Any]]]:
@@ -134,7 +134,7 @@ async def dispatch_approved_calls(
             msg_dict.setdefault("metadata", {})["iteration"] = iteration
             # Stream ALL messages for real-time display
             if stream_cb:
-                stream_cb(msg_dict)
+                await stream_cb(msg_dict)
             # Only persist non-streaming chunks (#1064)
             is_streaming = msg_dict.get("metadata", {}).get("streaming", False)
             if not is_streaming:

@@ -20,6 +20,7 @@ import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from autobot_shared.ai_lines import ATTACHMENT_TURN_KEY, VERIFIED_ATTACHMENT_ACCESS_KEY, VERIFIED_USER_KEY
+from autobot_shared.awaitable_recorder import awaiting
 from chat_history.messages import MessagesMixin
 from chat_workflow import attachment_context, limits
 from chat_workflow.manager import ChatWorkflowManager
@@ -267,7 +268,7 @@ def test_the_graph_node_streams_the_notice_and_the_attachment_reaches_its_prompt
             VERIFIED_ATTACHMENT_ACCESS_KEY: True,
         },
     }
-    config = {"configurable": {"manager": chat, "stream_callback": seen.append}}
+    config = {"configurable": {"manager": chat, "stream_callback": awaiting(seen)}}
     out = asyncio.run(graph.prepare_llm(state, config))
     assert _FACT not in json.dumps(out)  # #20195: nothing the node returns to the Redis checkpoint holds file text
     ctx = graph._build_llm_iteration_context({**state, **out})  # what generate_response builds from the checkpoint
@@ -342,7 +343,7 @@ def test_the_graph_node_stores_the_notice_with_the_turn_so_a_reload_reads_it_bac
         "context": {"attachments": ["no-such-id"], VERIFIED_USER_KEY: "alice", VERIFIED_ATTACHMENT_ACCESS_KEY: True},
     }
     seen: list = []
-    asyncio.run(graph.prepare_llm(state, {"configurable": {"manager": chat, "stream_callback": seen.append}}))
+    asyncio.run(graph.prepare_llm(state, {"configurable": {"manager": chat, "stream_callback": awaiting(seen)}}))
     stored = asyncio.run(world.history.load_session(_ALICE))
     assert [(m["sender"], m["messageType"], m["metadata"]["code"]) for m in stored] == [
         ("system", "attachment_notice", "unavailable")
@@ -363,7 +364,7 @@ def test_a_failing_store_does_not_stop_the_live_notice(world, monkeypatch):
 
     monkeypatch.setattr("chat_history.ChatHistoryManager", _boom)
     seen: list = []
-    asyncio.run(attachment_context.deliver_notices(_ALICE, params, seen.append))
+    asyncio.run(attachment_context.deliver_notices(_ALICE, params, awaiting(seen)))
     assert [m["metadata"]["code"] for m in seen] == ["unavailable"]
 
 
@@ -442,7 +443,7 @@ def test_a_store_that_reports_failure_is_logged_as_a_lost_notice_and_the_stream_
     monkeypatch.setattr(world.history, "add_messages_batch", AsyncMock(return_value=False))
     seen: list = []
     with caplog.at_level(logging.ERROR):
-        asyncio.run(attachment_context.deliver_notices(_ALICE, params, seen.append))
+        asyncio.run(attachment_context.deliver_notices(_ALICE, params, awaiting(seen)))
     assert "Attachment notices not stored" in caplog.text
     assert [m["metadata"]["code"] for m in seen] == ["unavailable"]
 

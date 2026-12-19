@@ -52,8 +52,8 @@ CHAT_LLM_CALL_TIMEOUT_SECONDS: float = env_float_clamped(
 
 #: #23256: messages buffered between a turn and its SSE consumer. Full-queue policy per message class:
 #: progress (:data:`PROGRESS_TYPES`) drops the oldest progress message, counted; content is never dropped --
-#: ``await emit_turn_message_async`` blocks the producer, and a synchronous ``emit_turn_message`` (the graph's
-#: ``stream_callback`` cannot await) admits it past the bound with a warning (#23269 tracks making it block).
+#: ``await emit_turn_message_async`` blocks the producer. Both the legacy generator and the graph's awaitable
+#: ``stream_callback`` (#23269) emit through it, so graph content waits for room too.
 #: Terminal messages and the end sentinel are always admitted. Streaming chunks are content, whatever their type.
 TURN_QUEUE_MAX = env_int_clamped("AUTOBOT_CHAT_TURN_QUEUE_MAX", 2000, 1, 1_000_000)
 PROGRESS_TYPES = frozenset({"thought", "planning", "debug", "utility", "progress"})
@@ -169,21 +169,10 @@ def _is_terminal_error(data: Any) -> bool:
     return (data.get("type") if isinstance(data, dict) else getattr(data, "type", None)) == "error"
 
 
-def emit_turn_message(queue: BoundedEventQueue, data: Any) -> None:
-    """Queue *data* from a synchronous producer: progress drops oldest, content is never dropped (#23256).
-
-    A synchronous producer (the graph's ``stream_callback``) cannot block, so content is admitted PAST the
-    bound by ``put_overbound``; making graph content block is #23269.
-    """
-    if _is_progress(data):
-        queue.put_droppable(data)
-    else:
-        queue.put_overbound(data)
-
-
 async def emit_turn_message_async(queue: BoundedEventQueue, data: Any) -> None:
-    """Queue *data* from an async producer: progress drops oldest, content blocks the producer, a terminal
-    error is admitted past the bound so it is never replaced by the timeout message (#23256)."""
+    """Queue *data*: progress drops oldest, content blocks the producer (the legacy generator and the graph's
+    awaitable ``stream_callback`` both come through here), a terminal error is admitted past the bound so it is
+    never replaced by the timeout message (#23256)."""
     if _is_progress(data):
         queue.put_droppable(data)
     elif _is_terminal_error(data):
@@ -278,12 +267,12 @@ def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> Asyn
     async def body(queue: BoundedEventQueue) -> None:
         if new_turn:
             await previous_turn_id(graph, session_id, prior)
-        callback = partial(emit_turn_message, queue)
+        callback = partial(emit_turn_message_async, queue)  # awaitable: graph content blocks like legacy (#23269)
         config = {"configurable": {"thread_id": session_id, "manager": manager, "stream_callback": callback}}
         result = await graph.ainvoke(graph_input, config=config)
         # An interrupt (command approval needed) is the turn's last output.
         for intr in result.get("__interrupt__") or []:
-            emit_turn_message(queue, intr.value)
+            await emit_turn_message_async(queue, intr.value)
 
     def unfinished(reason: str) -> Awaitable[None]:
         return record_unfinished_turn(manager, graph, session_id, reason, prior if new_turn else None)
