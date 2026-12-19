@@ -187,6 +187,9 @@ class FAISSIVFPQBuilder:
         the training pass reads ``open_sample()`` (default ``open_pages()``; pass evenly spaced pages so the
         sample covers the whole collection) only until ``IVFPQ_TRAIN_SAMPLE`` vectors are held, the second pass
         adds every page. Never holds the whole collection's vectors.
+
+        Returns None only when there is nothing to build (faiss missing, empty sample); a failed build is logged
+        and re-raised, so the caller can retry it rather than treat it as done.
         """
         if not _FAISS_AVAILABLE:
             logger.warning("faiss not available — skipping IVFPQ build")
@@ -202,7 +205,7 @@ class FAISSIVFPQBuilder:
             return index
         except Exception as exc:
             logger.warning("FAISSIVFPQBuilder: paged build failed (%s) — no index", exc)
-            return None
+            raise
 
     async def _train_from_sample(self, open_pages: Callable[[], AsyncIterator[Mapping[str, Any]]]) -> Optional[Any]:
         """Read pages until the training sample is full, then train a fresh index on it."""

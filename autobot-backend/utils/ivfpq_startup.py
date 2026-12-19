@@ -35,11 +35,12 @@ def _excluded_collection_names() -> frozenset[str]:
     return frozenset({code_graph_collection_name()})
 
 
-async def _build_one(search: Any, name: str) -> bool:
-    """Load or build the IVFPQ index of one collection and hand it to ``search``; False when the build failed.
+async def _build_one(search: Any, name: str) -> None:
+    """Load or build the IVFPQ index of one collection and hand it to ``search``; raises when the build failed.
 
-    A collection too small to index is not a failure.  The builder swallows its own errors and returns None, which
-    here means "no index although one was due".
+    A collection too small to index, or one the builder finds nothing to train on (None), is skipped, not failed:
+    a retry would read it again for the same result.  A build error propagates to ``build_ivfpq_indexes``, which
+    records the collection as failed so the bounded retry covers it.
     """
     from utils.faiss_ivfpq_builder import FAISSIVFPQBuilder  # noqa: PLC0415
 
@@ -48,7 +49,7 @@ async def _build_one(search: Any, name: str) -> bool:
     count = await asyncio.to_thread(collection.count)
     if count < config.ivfpq_min_vectors:
         logger.debug("IVFPQ startup: skipping %s (%d < %d vectors)", name, count, config.ivfpq_min_vectors)
-        return True
+        return
     builder = FAISSIVFPQBuilder(dim=config.embedding_dim, index_dir=config.ivfpq_index_dir, collection_name=name)
     index = await builder.load_verified(count)
     if index is None:
@@ -60,10 +61,10 @@ async def _build_one(search: Any, name: str) -> bool:
             ),
         )
     if index is None:
-        return False
+        logger.info("IVFPQ startup: nothing to build for collection '%s'; skipped", name)
+        return
     search.set_ivfpq_index(name, index)
     logger.info("IVFPQ startup: index ready for collection '%s' (%d vectors)", name, count)
-    return True
 
 
 async def build_ivfpq_indexes(search: Any) -> list[str]:
@@ -84,10 +85,8 @@ async def build_ivfpq_indexes(search: Any) -> list[str]:
             logger.debug("IVFPQ startup: skipping %s (code graph is not a search target)", name)
             continue
         try:
-            built = await _build_one(search, name)
+            await _build_one(search, name)
         except Exception as exc:
             logger.warning("IVFPQ startup: failed for collection '%s' (%s)", name, exc)
-            built = False
-        if not built:
             failed.append(name)
     return failed

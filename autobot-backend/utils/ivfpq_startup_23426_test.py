@@ -113,7 +113,7 @@ def test_a_failed_collection_is_returned_and_a_retry_rebuilds_only_it(search, mo
 
     async def fail_kb_once(self, open_pages, open_sample=None):
         if self.collection_name == "kb" and not healthy:
-            return None
+            raise OSError("chroma read timed out")
         return await original(self, open_pages, open_sample)
 
     monkeypatch.setattr(_FakeBuilder, "train_and_build_paged", fail_kb_once)
@@ -124,6 +124,27 @@ def test_a_failed_collection_is_returned_and_a_retry_rebuilds_only_it(search, mo
     assert asyncio.run(ivfpq_startup.build_ivfpq_indexes(hybrid)) == []
     assert len(cols["other"].calls) == other_reads, "the verified collection is loaded, not rebuilt"
     assert set(hybrid._ivfpq_indexes) == {"kb", "other"}
+
+
+def test_nothing_to_build_is_skipped_not_failed_so_no_retry_rereads_it(search, monkeypatch):
+    hybrid, cols, _ = search
+
+    async def empty_sample(self, open_pages, open_sample=None):
+        return None
+
+    monkeypatch.setattr(_FakeBuilder, "train_and_build_paged", empty_sample)
+    assert asyncio.run(ivfpq_startup.build_ivfpq_indexes(hybrid)) == []
+    assert hybrid._ivfpq_indexes == {}
+
+
+def test_contrast_a_build_error_is_failed_so_the_retry_covers_it(search, monkeypatch):
+    hybrid, _, _ = search
+
+    async def broken(self, open_pages, open_sample=None):
+        raise ValueError("dimension mismatch")
+
+    monkeypatch.setattr(_FakeBuilder, "train_and_build_paged", broken)
+    assert asyncio.run(ivfpq_startup.build_ivfpq_indexes(hybrid)) == ["kb"]
 
 
 def test_a_build_that_raises_is_reported_failed_not_swallowed(search, monkeypatch):
