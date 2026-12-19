@@ -108,6 +108,16 @@ async def test_a_different_slack_user_than_the_registered_sender_drops_the_targe
 
 
 @pytest.mark.asyncio
+async def test_the_same_sender_confirmed_at_a_newer_secret_version_drops_the_obsolete_target(redis):
+    """A rotation between the binding check and the confirmation must not let the v1 registration hold."""
+    await _register()
+    rotated = SlackIdentity(team_id="T", user_id="U1", secret_version="v2")
+    with _binding(True), _confirm(rotated):
+        assert await RemoteApprovalRouting().target_for(SID) is None
+    assert redis.hashes == REVOKED
+
+
+@pytest.mark.asyncio
 async def test_a_slack_outage_refuses_this_call_but_keeps_the_target(redis):
     await _register()
     with _binding(True), _confirm(SlackUnavailable("HTTP 503")):

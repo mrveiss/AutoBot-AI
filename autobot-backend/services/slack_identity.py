@@ -25,7 +25,7 @@ from typing import Any, Optional
 import aiohttp
 
 from autobot_shared.auth import BearerAuth
-from autobot_shared.env_utils import env_float, env_int
+from autobot_shared.env_utils import env_float_clamped, env_int
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
@@ -38,7 +38,16 @@ logger = get_logger(__name__)
 
 _CACHE_KEY_PREFIX = "slack:identity:"
 #: How long one ``auth.test`` call may take before it counts as Slack being unreachable.
-_AUTH_TEST_TIMEOUT_SECONDS = env_float("AUTOBOT_SLACK_AUTH_TEST_TIMEOUT_SECONDS", 15.0)
+_AUTH_TEST_TIMEOUT_ENV = "AUTOBOT_SLACK_AUTH_TEST_TIMEOUT_SECONDS"
+_AUTH_TEST_TIMEOUT_DEFAULT = 15.0
+
+
+def auth_test_timeout_seconds() -> float:
+    """The ``auth.test`` deadline; 0, a negative, NaN or infinity fall back to the default, never "no deadline"."""
+    return env_float_clamped(_AUTH_TEST_TIMEOUT_ENV, _AUTH_TEST_TIMEOUT_DEFAULT, positive_finite=True)
+
+
+_AUTH_TEST_TIMEOUT_SECONDS = auth_test_timeout_seconds()
 #: A Slack user token. A bot token (``xoxb-``) or any other credential is not a person's identity.
 _USER_TOKEN_PREFIX = "xoxp-"  # nosec B105  # the Slack token-kind marker, not a credential
 
@@ -218,6 +227,9 @@ async def _resolve(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
     verified = await _auth_test(token)
     if verified is None:
         return None
+    if await secret_version(owner_id, secret_id) != version:
+        # Never bind a token read at one version to another: the retry verifies the rotated secret from scratch.
+        raise SlackUnavailable("the secret changed while it was being verified")
     identity = SlackIdentity(verified.team_id, verified.user_id, version)
     await _remember(owner_id, secret_id, identity)
     return identity

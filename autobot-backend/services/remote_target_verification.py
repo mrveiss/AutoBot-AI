@@ -45,7 +45,11 @@ async def _slack_sender_holds(target: "RemoteTarget") -> bool:
     from services.slack_identity import confirm_slack_identity
 
     identity = await confirm_slack_identity(target.bound_owner_id, target.bound_secret_id)
-    return identity is not None and target.allowed_senders == (identity.user_id,)
+    return (
+        identity is not None
+        and target.allowed_senders == (identity.user_id,)
+        and identity.secret_version == target.bound_version
+    )
 
 
 async def target_verdict(target: "RemoteTarget") -> TargetVerdict:

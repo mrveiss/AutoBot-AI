@@ -298,12 +298,40 @@ async def test_contrast_a_missing_or_foreign_secret_is_still_a_definite_refusal(
         assert await module.confirm_slack_identity("owner", "sec") is None
 
 
-def test_the_auth_test_timeout_is_env_backed_and_registered():
+def test_the_auth_test_timeout_is_registered():
     import autobot_shared.env_registry  # noqa: F401 - importing it registers every sibling
     from autobot_shared.env_registry_core import REGISTRY
 
-    assert module._AUTH_TEST_TIMEOUT_SECONDS == 15.0
     assert "AUTOBOT_SLACK_AUTH_TEST_TIMEOUT_SECONDS" in REGISTRY
+
+
+def test_the_auth_test_timeout_defaults_and_is_overridden_from_the_environment(monkeypatch):
+    name = "AUTOBOT_SLACK_AUTH_TEST_TIMEOUT_SECONDS"
+    monkeypatch.delenv(name, raising=False)
+    assert module.auth_test_timeout_seconds() == 15.0
+    monkeypatch.setenv(name, "20")
+    assert module.auth_test_timeout_seconds() == 20.0
+
+
+@pytest.mark.parametrize("raw", ["0", "-1", "nan", "inf", "junk"])
+def test_a_timeout_that_would_disable_the_deadline_falls_back_to_the_default(monkeypatch, raw):
+    monkeypatch.setenv("AUTOBOT_SLACK_AUTH_TEST_TIMEOUT_SECONDS", raw)
+    assert module.auth_test_timeout_seconds() == 15.0
+
+
+@pytest.mark.asyncio
+async def test_a_rotation_during_verification_is_unavailable_and_binds_nothing(redis):
+    http, _ = _http(GOOD)
+    store, _ = _store()
+    versions = AsyncMock(side_effect=["v1", "v2"])
+    with (
+        store,
+        patch.object(module, "secret_version", versions),
+        patch.object(module, "get_http_client", return_value=http),
+        pytest.raises(module.SlackUnavailable),
+    ):
+        await module.confirm_slack_identity("owner", "sec")
+    assert redis.data == {}
 
 
 @pytest.mark.asyncio
