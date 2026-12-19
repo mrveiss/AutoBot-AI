@@ -25,9 +25,46 @@ BOUND = RemoteTarget("slack", "C1", ("U1",), bound_secret_id="sec", bound_owner_
 SAME = SlackIdentity(team_id="T", user_id="U1", secret_version="v1")
 
 
+class _Pipe:
+    """A MULTI/EXEC stand-in: queued commands apply together on execute()."""
+
+    def __init__(self, redis):
+        self._redis = redis
+        self._ops = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+    def delete(self, key):
+        self._ops.append(lambda: self._redis.hashes.pop(key, None))
+        return self
+
+    def hset(self, key, mapping):
+        self._ops.append(lambda: self._redis.hashes.__setitem__(key, {k: v.encode() for k, v in mapping.items()}))
+        return self
+
+    def expire(self, key, ttl):
+        self._ops.append(lambda: self._redis.ttls.__setitem__(key, ttl))
+        return self
+
+    async def execute(self):
+        for op in self._ops:
+            op()
+        self._redis.transactions += 1
+        return [True] * len(self._ops)
+
+
 class FakeRedis:
     def __init__(self):
         self.hashes = {}
+        self.ttls = {}
+        self.transactions = 0
+
+    def pipeline(self, transaction=True):
+        return _Pipe(self)
 
     async def hset(self, key, mapping):
         self.hashes[key] = {k: v.encode() for k, v in mapping.items()}
@@ -281,3 +318,39 @@ async def test_a_non_empty_incomplete_hash_is_unknown_not_absent(redis, fields):
 async def test_a_raising_redis_getter_is_unknown():
     with patch.object(routing_module, "get_async_redis_client", AsyncMock(side_effect=ConnectionError("down"))):
         assert (await RemoteApprovalRouting().target_state(SID)).verdict is Verdict.UNKNOWN
+
+
+@pytest.mark.asyncio
+async def test_a_registration_is_one_transaction_that_leaves_a_ttl(redis):
+    await _register()
+    assert redis.transactions == 1
+    assert redis.ttls[KEY] == routing_module.REMOTE_FLAG_TTL_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_a_registration_over_a_tombstone_is_one_swap_never_an_empty_hash(redis):
+    redis.hashes[KEY] = {"revoked": b"backing_lost"}
+    await _register()
+    assert redis.transactions == 1
+    assert "revoked" not in redis.hashes[KEY]
+    assert redis.hashes[KEY]["bound_secret_id"] == b"sec"
+
+
+@pytest.mark.asyncio
+async def test_the_real_registration_leaves_a_ttl_and_replaces_a_tombstone_in_place():
+    fakeredis_async = pytest.importorskip("fakeredis.aioredis")
+    real = fakeredis_async.FakeRedis(decode_responses=True)
+    await real.hset(KEY, mapping={"revoked": "backing_lost"})
+    with patch.object(routing_module, "get_async_redis_client", AsyncMock(return_value=real)):
+        assert await RemoteApprovalRouting().set_remote(SID, BOUND)
+    assert await real.hexists(KEY, "revoked") == 0
+    assert await real.hget(KEY, "allowed_senders") == "U1"
+    assert 0 < await real.ttl(KEY) <= routing_module.REMOTE_FLAG_TTL_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_clearing_is_a_plain_delete_not_a_transaction(redis):
+    await _register()
+    assert await RemoteApprovalRouting().set_remote(SID, None)
+    assert redis.hashes == {}
+    assert redis.transactions == 1  # the registration only

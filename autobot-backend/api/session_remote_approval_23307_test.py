@@ -29,9 +29,46 @@ OWNER = "owner-1"
 VERIFIED = SlackIdentity(team_id="T1", user_id="U_OWNER", secret_version="v1")
 
 
+class _Pipe:
+    """A MULTI/EXEC stand-in: queued commands apply together on execute()."""
+
+    def __init__(self, redis):
+        self._redis = redis
+        self._ops = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+    def delete(self, key):
+        self._ops.append(lambda: self._redis.hashes.pop(key, None))
+        return self
+
+    def hset(self, key, mapping):
+        self._ops.append(lambda: self._redis.hashes.__setitem__(key, {k: v.encode() for k, v in mapping.items()}))
+        return self
+
+    def expire(self, key, ttl):
+        self._ops.append(lambda: self._redis.ttls.__setitem__(key, ttl))
+        return self
+
+    async def execute(self):
+        for op in self._ops:
+            op()
+        self._redis.transactions += 1
+        return [True] * len(self._ops)
+
+
 class FakeRedis:
     def __init__(self):
         self.hashes = {}
+        self.ttls = {}
+        self.transactions = 0
+
+    def pipeline(self, transaction=True):
+        return _Pipe(self)
 
     async def hset(self, key, mapping):
         self.hashes[key] = {k: v.encode() for k, v in mapping.items()}

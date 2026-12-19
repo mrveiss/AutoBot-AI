@@ -121,19 +121,14 @@ class RemoteApprovalRouting:
             if target is None:
                 await redis.delete(key)
                 return True
-            await redis.delete(key)  # a revoked tombstone must not survive a fresh registration
-            await redis.hset(
-                key,
-                mapping={
-                    "platform": target.platform,
-                    "channel_id": target.channel_id,
-                    "allowed_senders": ",".join(sid for sid in target.allowed_senders if sid),
-                    "bound_secret_id": target.bound_secret_id,
-                    "bound_owner_id": target.bound_owner_id,
-                    "bound_version": target.bound_version,
-                },
-            )
-            await redis.expire(key, REMOTE_FLAG_TTL_SECONDS)
+            # One MULTI/EXEC: a reader never sees the key between the delete and the write (it would read as
+            # "nothing registered"), a tombstone never survives a fresh registration, and the key never exists
+            # without its expiry.
+            async with redis.pipeline(transaction=True) as pipe:
+                pipe.delete(key)
+                pipe.hset(key, mapping=_registration_mapping(target))
+                pipe.expire(key, REMOTE_FLAG_TTL_SECONDS)
+                await pipe.execute()
             return True
         except Exception as exc:  # noqa: BLE001 - a routing change is not worth crashing a turn
             logger.error("Failed to set remote routing for %s: %s", session_id, exc)
@@ -187,6 +182,18 @@ async def _revoke_if_unchanged(redis, session_id: str, target: RemoteTarget) -> 
         )
     except Exception as exc:  # noqa: BLE001 - the call is already refused; a later use revokes it again
         logger.error("Could not revoke remote routing for %s: %s", session_id, type(exc).__name__)
+
+
+def _registration_mapping(target: RemoteTarget) -> dict:
+    """The hash fields one registration writes."""
+    return {
+        "platform": target.platform,
+        "channel_id": target.channel_id,
+        "allowed_senders": ",".join(sid for sid in target.allowed_senders if sid),
+        "bound_secret_id": target.bound_secret_id,
+        "bound_owner_id": target.bound_owner_id,
+        "bound_version": target.bound_version,
+    }
 
 
 def _classify_hash(data: dict) -> tuple[Optional[RemoteTarget], Verdict]:
