@@ -225,10 +225,10 @@ jobs:
         env:
           KIT_SHUFFLE_SEEDS: "22026 7 104729"
         run: |
-          bash ../../scripts/ci/kit_vitest_pass.sh ordered
+          bash ../../scripts/ci/kit_vitest_pass.sh ordered npm test --
           read -ra seeds <<< "$KIT_SHUFFLE_SEEDS"
           for seed in "${seeds[@]}"; do
-            bash ../../scripts/ci/kit_vitest_pass.sh "$seed"
+            bash ../../scripts/ci/kit_vitest_pass.sh "$seed" npm test --
           done
 
       - name: Upload coverage reports to Codecov

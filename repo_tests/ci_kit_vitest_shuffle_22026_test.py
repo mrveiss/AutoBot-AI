@@ -27,10 +27,10 @@ def test_the_kit_step_runs_an_ordered_pass_then_every_fixed_seed():
     assert len(seeds) == _SEED_COUNT and len(set(seeds)) == _SEED_COUNT, seeds
     assert all(seed.isdigit() for seed in seeds), "a seed is a fixed number, never a per-run random value"
     run = step["run"]
-    assert "kit_vitest_pass.sh ordered" in run
+    assert "kit_vitest_pass.sh ordered npm test --" in run, "each pass runs the package's own test script"
     assert run.index("kit_vitest_pass.sh ordered") < run.index("for seed in"), "the ordered pass runs first"
     assert 'read -ra seeds <<< "$KIT_SHUFFLE_SEEDS"' in step["run"]
-    assert 'for seed in "${seeds[@]}"' in step["run"] and 'kit_vitest_pass.sh "$seed"' in step["run"]
+    assert 'for seed in "${seeds[@]}"' in step["run"] and 'kit_vitest_pass.sh "$seed" npm test --' in step["run"]
 
 
 def test_the_kit_step_blocks_on_a_failing_pass():

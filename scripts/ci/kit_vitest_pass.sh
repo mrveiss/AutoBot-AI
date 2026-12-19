@@ -3,14 +3,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # One pass of the shared UI kit vitest suite (#22026), run from libs/autobot-ui.
 #
-#   kit_vitest_pass.sh ordered   the suite in its normal file order
-#   kit_vitest_pass.sh <seed>    the suite shuffled with that fixed seed (replay: same seed, same order)
+#   kit_vitest_pass.sh ordered <runner...>   the suite in its normal file order
+#   kit_vitest_pass.sh <seed>  <runner...>   the suite shuffled with that fixed seed (replay: same seed, same order)
+#
+# <runner...> is the package's own test script, `npm test --`, named in the workflow so the step visibly
+# runs it (#15667 gates every package's test script on a workflow invocation); this script appends the
+# order and reporter arguments.
 #
 # Each pass writes per-test durations to test-results/kit-<label>.json and prints the slowest tests,
 # so a test running near the per-test timeout is visible as such. A failing pass fails the step.
 set -euo pipefail
 
-label="${1:?usage: kit_vitest_pass.sh ordered|<seed>}"
+label="${1:?usage: kit_vitest_pass.sh ordered|<seed> <runner...>}"
+shift
+[ "$#" -gt 0 ] || { echo "::error::kit_vitest_pass.sh: no runner given (expected: npm test --)"; exit 2; }
 slowest="${KIT_SLOWEST_SHOWN:-10}"
 out="test-results/kit-${label}.json"
 mkdir -p test-results
@@ -23,7 +29,7 @@ fi
 echo "::group::kit vitest pass: ${label}"
 echo "kit vitest pass ${label}${order_args:+ (shuffle seed ${label})}"
 status=0
-npx vitest run ${order_args[@]+"${order_args[@]}"} --reporter=default --reporter=json --outputFile.json="$out" || status=$?
+"$@" ${order_args[@]+"${order_args[@]}"} --reporter=default --reporter=json --outputFile.json="$out" || status=$?
 echo "::endgroup::"
 
 if [ -s "$out" ]; then
