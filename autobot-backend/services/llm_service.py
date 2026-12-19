@@ -42,6 +42,7 @@ from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import ModelConfig
 from autobot_shared.tracing import get_tracer
 from llm_shared import ProviderRegistry, get_provider_registry
 from llm_shared.cache import CachedResponse, get_llm_cache
@@ -78,10 +79,9 @@ _llm_tracer = get_tracer("autobot.llm")
 
 logger = get_logger(__name__)
 
-# Default parameters per task type.  These are applied when the caller does
-# not supply explicit temperature / max_tokens values.
+# Per-task defaults for what the caller leaves unset (see _apply_task_defaults).
 _TASK_TYPE_DEFAULTS: Dict[str, Dict[str, Any]] = {
-    LLMType.CHAT.value: {"temperature": 0.7, "max_tokens": 2048},
+    LLMType.CHAT.value: {"temperature": ModelConfig.DEFAULT_TEMPERATURE, "max_tokens": 2048},  # #23428
     LLMType.RAG.value: {"temperature": 0.2, "max_tokens": 1024},
     LLMType.EXTRACTION.value: {"temperature": 0.1, "max_tokens": 1024},
     LLMType.CLASSIFICATION.value: {"temperature": 0.1, "max_tokens": 256},

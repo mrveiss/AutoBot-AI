@@ -641,7 +641,7 @@ class LLMDefaults:
     VERY_LONG_MAX_TOKENS = 4000
     KNOWLEDGE_MAX_TOKENS = 2048
     DEFAULT_TEMPERATURE = ModelConfig.DEFAULT_TEMPERATURE  # one value, two names (#19730)
-    DEFAULT_TOP_P = 0.9
+    DEFAULT_TOP_P = ModelConfig.DEFAULT_TOP_P  # one value, two names (#23428)
     DEFAULT_CONCURRENT_WORKERS = 3
 
 
