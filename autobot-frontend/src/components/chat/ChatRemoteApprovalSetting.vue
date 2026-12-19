@@ -1,7 +1,7 @@
 <template>
-  <div class="remote-approval" data-testid="remote-approval">
-    <label class="remote-label">{{ $t('chat.settings.remoteApproval.label') }}</label>
-    <p class="remote-description">{{ $t('chat.settings.remoteApproval.description') }}</p>
+  <div data-testid="remote-approval">
+    <label class="block font-medium text-autobot-text-primary mb-2">{{ $t('chat.settings.remoteApproval.label') }}</label>
+    <p class="text-sm text-autobot-text-secondary mb-3">{{ $t('chat.settings.remoteApproval.description') }}</p>
 
     <p v-if="state.registered" data-testid="remote-approval-status">
       {{ $t('chat.settings.remoteApproval.registered', { channel: state.channel_id }) }}
@@ -14,16 +14,16 @@
     </p>
     <p v-else data-testid="remote-approval-status">{{ $t('chat.settings.remoteApproval.none') }}</p>
 
-    <div class="remote-form">
-      <select v-model="secretId" class="remote-field" data-testid="remote-approval-secret"
+    <div class="flex flex-col gap-2 mt-2">
+      <select v-model="secretId" class="w-full px-3 py-2 border border-autobot-border rounded-md text-sm bg-autobot-bg-secondary text-autobot-text-primary" data-testid="remote-approval-secret"
         :aria-label="$t('chat.settings.remoteApproval.accountLabel')">
         <option value="" disabled>{{ $t('chat.settings.remoteApproval.accountPlaceholder') }}</option>
         <option v-for="s in secrets" :key="s.id" :value="s.id">{{ labelOf(s) }}</option>
       </select>
-      <input v-model.trim="channelId" type="text" class="remote-field" data-testid="remote-approval-channel"
+      <input v-model.trim="channelId" type="text" class="w-full px-3 py-2 border border-autobot-border rounded-md text-sm bg-autobot-bg-secondary text-autobot-text-primary" data-testid="remote-approval-channel"
         :aria-label="$t('chat.settings.remoteApproval.channelLabel')"
         :placeholder="$t('chat.settings.remoteApproval.channelPlaceholder')" />
-      <div class="remote-actions">
+      <div class="flex gap-2">
         <BaseButton size="sm" :disabled="!canSave || busy" data-testid="remote-approval-save" @click="save">
           {{ $t('chat.settings.remoteApproval.save') }}
         </BaseButton>
@@ -33,13 +33,13 @@
         </BaseButton>
       </div>
     </div>
-    <p v-if="accountsErrorKey" role="alert" class="remote-error" data-testid="remote-approval-accounts-error">
+    <p v-if="accountsErrorKey" role="alert" class="text-sm text-autobot-error mt-2" data-testid="remote-approval-accounts-error">
       {{ $t(accountsErrorKey) }}
       <button type="button" class="underline" data-testid="remote-approval-accounts-retry" @click="loadSecrets">
         {{ $t('chat.settings.remoteApproval.retry') }}
       </button>
     </p>
-    <p v-if="errorKey" role="alert" class="remote-error" data-testid="remote-approval-error">{{ $t(errorKey) }}</p>
+    <p v-if="errorKey" role="alert" class="text-sm text-autobot-error mt-2" data-testid="remote-approval-error">{{ $t(errorKey) }}</p>
   </div>
 </template>
 
@@ -152,16 +152,3 @@ watch(() => props.sessionId, () => {
   void loadState()
 })
 </script>
-
-<style scoped>
-.remote-label { display: block; font-weight: 500; color: var(--text-primary); margin-bottom: 0.5rem; }
-.remote-description { font-size: var(--text-sm); color: var(--text-secondary); margin-bottom: 0.75rem; }
-.remote-form { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.5rem; }
-.remote-field {
-  width: 100%; padding: 0.5rem 0.75rem; border: 1px solid var(--border-color);
-  border-radius: var(--radius-md); background: var(--bg-secondary); color: var(--text-primary);
-  font-size: var(--text-sm);
-}
-.remote-actions { display: flex; gap: 0.5rem; }
-.remote-error { font-size: var(--text-sm); color: var(--color-error, #dc2626); margin-top: 0.5rem; }
-</style>
