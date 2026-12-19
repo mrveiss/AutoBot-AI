@@ -42962,6 +42962,16 @@ export interface components {
              * Format: binary
              */
             reference_audio: string;
+            /**
+             * Consent Self
+             * @default false
+             */
+            consent_self: boolean;
+            /**
+             * Consent Speaker
+             * @default
+             */
+            consent_speaker: string;
         } & {
             [key: string]: unknown;
         };
@@ -42974,6 +42984,16 @@ export interface components {
              * Format: binary
              */
             audio: string;
+            /**
+             * Consent Self
+             * @default false
+             */
+            consent_self: boolean;
+            /**
+             * Consent Speaker
+             * @default
+             */
+            consent_speaker: string;
         } & {
             [key: string]: unknown;
         };
@@ -95892,6 +95912,12 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -95943,6 +95969,12 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VoiceCreateResponse"];
                 };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             422: {
                 headers: {

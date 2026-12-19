@@ -1277,11 +1277,19 @@
       "path": "a file path"
     },
     "errors": {
-      "inUse": "This voice is being used by a synthesis right now. Try deleting it again in a moment."
+      "inUse": "This voice is being used by a synthesis right now. Try deleting it again in a moment.",
+      "consentRequired": "Cloning a voice needs the speaker's consent. Confirm it is your own voice, or name the speaker who agreed."
     },
     "micProcessing": {
       "label": "Clean up microphone audio",
       "hint": "Echo cancellation, noise suppression and automatic gain, so the assistant's own voice from your speakers is not heard as you. Turn off for a headset or studio microphone."
+    },
+    "consent": {
+      "title": "Speaker consent",
+      "self": "This is my own voice",
+      "speakerLabel": "Name of the speaker who agreed to be cloned",
+      "hint": "A voice is cloned only with the speaker's consent. Your attestation is stored with the voice.",
+      "notRecorded": "Consent not recorded"
     }
   },
   "analytics": {
