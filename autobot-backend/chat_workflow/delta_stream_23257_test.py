@@ -12,6 +12,7 @@ AC3: the contract is negotiated, and the default (cumulative) frames are unchang
 import json
 import random
 from types import MappingProxyType, SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -219,7 +220,8 @@ async def test_sse_without_opt_in_is_cumulative_and_has_no_final_frame():
 
 
 async def test_legacy_chat_stream_sends_the_shared_sse_headers():
-    response = await chat_api.stream_chat_response(None, None, None, "req")
+    with patch("api.chat._prepare_turn", new=AsyncMock(return_value=None)):  # the turn is prepared before the stream
+        response = await chat_api.stream_chat_response(None, None, None, "req")
     assert response.headers["x-accel-buffering"] == "no"
     assert all(response.headers[k.lower()] == v for k, v in SSE_HEADERS.items())
 
