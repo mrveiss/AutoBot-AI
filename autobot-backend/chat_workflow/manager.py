@@ -19,16 +19,14 @@ from contextlib import aclosing
 from contextvars import ContextVar
 from typing import Any, Dict, FrozenSet, List
 
-import redis.asyncio as async_redis
-
 import chat_workflow.limits as limits
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY
 from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import error_boundary, get_error_boundary_manager
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client as get_redis_manager
 from browser_tool_prompt import render_tool_name_reminder_lines
+from chat_history.conversation_tombstone import get_chat_async_redis
 from chat_workflow.generation_timing import log_generation_timing
 from chat_workflow.invalid_call_abort import abort_message, should_abort
 from chat_workflow.persisted_metadata import persisted_metadata
@@ -304,11 +302,12 @@ class ChatWorkflowManager(
     async def _init_redis_client(self) -> None:
         """Initialize Redis client for conversation history."""
         try:
-            client = get_redis_manager(async_client=True, database="main")
-            if isinstance(client, async_redis.Redis):  # an async client is connected by awaiting it
-                client = await client
-            self.redis_client = client
-            logger.info("✅ Redis client initialized for conversation history")
+            # #23287: awaited accessor; the sync one returns a coroutine
+            self.redis_client = await get_chat_async_redis()
+            if self.redis_client is None:
+                logger.warning("Redis unavailable at init: conversation cache off until it is re-acquired on use")
+            else:
+                logger.info("✅ Redis client initialized for conversation history")
         except Exception as redis_error:
             logger.warning(
                 "⚠️ Redis initialization failed: %s - continuing without persistence",
@@ -3081,6 +3080,7 @@ before summarizing.
         turn_id: str = "",
         history: List[Dict[str, Any]] | None = None,
         user_message: str = "",
+        raise_on_failure: bool = False,
     ) -> WorkflowMessage | None:
         """Persist WorkflowMessages to chat history in a single batch.
 
@@ -3131,11 +3131,9 @@ before summarizing.
             return proof_message(target) if target else None  # the live answer's sources, as stored (#21976)
 
         except Exception as persist_error:
-            logger.error(
-                "Failed to persist WorkflowMessages to chat history: %s",
-                persist_error,
-                exc_info=True,
-            )
+            logger.error("Failed to persist WorkflowMessages to chat history: %s", persist_error, exc_info=True)
+            if raise_on_failure:
+                raise
         return None
 
     async def _persist_user_message(self, session_id: str, message: str) -> None:
@@ -3378,17 +3376,17 @@ before summarizing.
             else:
                 yield item
 
-        # Issue #716/#11867: strip any internal continuation prompt the LLM echoed
-        # back before the response is persisted / shown to the user — per-iteration
-        # (Issue #13295: _persist_workflow_messages now needs each iteration's
-        # prose separately to interleave with its tool output), which is at least
-        # as precise as the prior joined-then-filtered pass since each pattern is
-        # matched within one iteration's own text.
+        # Issue #716/#11867: strip any internal continuation prompt the LLM echoed back before the response is
+        # persisted / shown — per-iteration (#13295: _persist_workflow_messages interleaves each iteration's prose
+        # with its tool output), as precise as the old joined pass since each pattern matches within one iteration.
         filtered_responses = [self._filter_internal_prompts(r) for r in all_llm_responses]
         combined_response = "\n\n".join(filtered_responses)
-        await self._persist_conversation(session_id, session, message, combined_response, model=ctx.selected_model)
-        proof = await self._persist_workflow_messages(
+        proof = await self._persist_turn(
             session_id,
+            session,
+            message,
+            combined_response,
+            ctx.selected_model,
             workflow_messages,
             filtered_responses,
             selected_model=ctx.selected_model,
