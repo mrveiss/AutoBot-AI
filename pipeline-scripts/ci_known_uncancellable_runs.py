@@ -78,7 +78,14 @@ def known_uncancellable_report(
     lines = [
         f"  known uncancellable, reported (#{known[r['id']]}): {superseded_run_line(r, now, run_url)}" for r in seen
     ]
+    faults, fault_lines = _stale_entries(api, known)
+    return failing, lines + fault_lines, faults
+
+
+def _stale_entries(api: Any, known: Mapping[int, int]) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Every listed entry is verified against GitHub: a stale or unverifiable one is a fault."""
     faults: List[Dict[str, Any]] = []
+    lines: List[str] = []
     for run_id, issue in sorted(known.items()):
         reason = _stale_reason(api, run_id)
         if reason:
@@ -89,7 +96,7 @@ def known_uncancellable_report(
             )
     if known and not faults:
         lines.append(f"Known-uncancellable list: {len(known)} entr(ies) checked, all still queued/pending.")
-    return failing, lines, faults
+    return faults, lines
 
 
 def supersession_verdict(
