@@ -16,7 +16,7 @@ from __future__ import annotations
 import unicodedata
 from datetime import datetime, timezone
 
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 
 from api.voice_bundle_helpers import voice_bundle_user_id
 
@@ -52,3 +52,18 @@ def voice_consent(current_user: dict, consent_self: bool, consent_speaker: str) 
         "attested_by": voice_bundle_user_id(current_user),
         "attested_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+async def attested_reference(upload: UploadFile, user: dict, consent_self: bool, speaker: str) -> tuple[bytes, dict]:
+    """A clone's reference as WAV (#18477) and its consent record (#23316), in the order the checks must run.
+
+    The size and type gate comes first, so an oversized or mistyped upload is a 413/415 before any work; then the
+    consent (400); only then the conversion, so an unattested clone is never decoded.
+    """
+    # Function-local: the media package import chain is not inert (see api/voice.py _whisper_sync).
+    from media.audio.reference_wav import to_reference_wav  # noqa: PLC0415
+    from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
+
+    raw = await read_capped_audio(upload)
+    consent = voice_consent(user, consent_self, speaker)
+    return await to_reference_wav(raw, upload.filename), consent

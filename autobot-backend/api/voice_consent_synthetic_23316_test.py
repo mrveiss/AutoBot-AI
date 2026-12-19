@@ -23,6 +23,7 @@ import pytest
 from fastapi import HTTPException, UploadFile
 
 from api.voice_consent import VOICE_CONSENT_REQUIRED_CODE
+from autobot_shared.testfile_names import is_test_filename
 from services.synthetic_audio import SYNTHETIC_AUDIO_HEADER, SYNTHETIC_AUDIO_VALUE
 from testkit.tts_worker_template import load_tts_worker_template
 
@@ -72,11 +73,17 @@ async def test_creating_a_clone_without_an_attestation_is_refused_with_400(speak
     from api.voice import voice_create_api
 
     tts = types.SimpleNamespace(create_voice=AsyncMock())
-    with patch("api.voice.resolve_tts_provider", return_value=tts), pytest.raises(HTTPException) as caught:
+    decode = AsyncMock()
+    with (
+        patch("api.voice.resolve_tts_provider", return_value=tts),
+        patch("media.audio.reference_wav.to_reference_wav", decode),
+        pytest.raises(HTTPException) as caught,
+    ):
         await voice_create_api(
             name="n", audio=_upload(), current_user=_USER, consent_self=False, consent_speaker=speaker
         )
     assert caught.value.status_code == 400 and caught.value.detail["code"] == VOICE_CONSENT_REQUIRED_CODE
+    decode.assert_not_called()  # the consent is checked before the reference is decoded
     tts.create_voice.assert_not_called()
 
 
@@ -162,7 +169,7 @@ def test_the_worker_stores_the_record_it_is_sent_and_refuses_a_malformed_one(tmp
 def _synthesis_sites() -> set[tuple[str, str]]:
     sites = set()
     for path in sorted(_API.glob("*.py")):
-        if path.name.endswith("_test.py"):
+        if is_test_filename(path.name):
             continue
         for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(

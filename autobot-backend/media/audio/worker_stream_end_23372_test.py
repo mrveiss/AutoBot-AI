@@ -55,10 +55,6 @@ def _worker(render) -> dict:
     )
 
 
-#: The worker's own voice-lookup failure, so the test raises what ``_get_voice_state`` raises.
-VoiceNotFound = _worker(_render([]))["VoiceNotFound"]
-
-
 async def _wire(render, terminal: bool = True) -> bytes:
     return b"".join([frame async for frame in _worker(render)["_framed_stream"]("hi", "alba", terminal)])
 
@@ -79,13 +75,23 @@ async def test_a_complete_stream_ends_with_the_end_frame_and_reads_back_whole():
 @pytest.mark.parametrize(
     ("error", "code"),
     [
-        (VoiceNotFound("Voice profile not found: x"), "voice.not_found"),
-        (RuntimeError("model"), "synthesis.failed"),
-        (ValueError("math domain error"), "synthesis.failed"),  # a ValueError that is not the lookup is not a 404
+        # The worker's own class, from the namespace that runs the stream: a second load defines a second class.
+        (lambda ns: ns["VoiceNotFound"]("Voice profile not found: x"), "voice.not_found"),
+        (lambda ns: RuntimeError("model"), "synthesis.failed"),
+        (lambda ns: ValueError("math domain error"), "synthesis.failed"),  # not the lookup, so not a 404
     ],
+    ids=["voice-not-found", "runtime-error", "other-value-error"],
 )
 async def test_a_render_that_fails_raises_on_the_backend_with_the_workers_code(before, error, code):
-    data = await _wire(_render(before, error))
+    ns: dict = {}
+
+    async def render(_text, _voice_id):
+        for chunk in before:
+            yield chunk
+        raise error(ns)
+
+    ns.update(_worker(render))
+    data = b"".join([frame async for frame in ns["_framed_stream"]("hi", "alba", True)])
     received: list[bytes] = []
     with pytest.raises(TTSStreamFailed) as caught:
         async for chunk in read_stream_frames(_Bytes(data), True):

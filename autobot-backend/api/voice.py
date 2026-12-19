@@ -24,7 +24,7 @@ from api.schemas_code import (
     VoiceTranscribeResponse,
 )
 from api.voice_bundle_helpers import voice_bundle_user_id
-from api.voice_consent import voice_consent
+from api.voice_consent import attested_reference
 from auth_middleware import check_admin_permission, get_current_user
 from auth_service_opt_in import service_opt_in
 from autobot_shared.auth.permissions import is_admin_role, role_value
@@ -331,15 +331,6 @@ def _reference_rejected(exc: TTSReferenceAudioRejected) -> HTTPException:
     )
 
 
-async def _reference_wav(upload: UploadFile) -> bytes:
-    """A clone's reference audio, size-capped and as WAV: the worker reads only WAV (#18477)."""
-    # Function-local: the media package import chain is not inert (see _whisper_sync).
-    from media.audio.reference_wav import to_reference_wav  # noqa: PLC0415
-    from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
-
-    return await to_reference_wav(await read_capped_audio(upload), upload.filename)
-
-
 @router.post(  # Returns audio/wav Response — no Pydantic schema
     "/clone-voice",
     response_model=None,
@@ -367,8 +358,7 @@ async def voice_clone_api(
             status_code=403,
             content={"message": "Permission denied to clone voice."},
         )
-    consent = voice_consent(current_user, consent_self, consent_speaker)
-    ref_bytes = await _reference_wav(reference_audio)  # garbage is a 4xx here, never a 500 (#18477)
+    ref_bytes, consent = await attested_reference(reference_audio, current_user, consent_self, consent_speaker)
     try:
         wav_bytes = await resolve_tts_provider().clone_voice(text, ref_bytes)
     except TTSReferenceAudioRejected as exc:
@@ -418,8 +408,7 @@ async def voice_create_api(
     consent_speaker: str = Form(""),
 ):
     """Create a voice profile from reference audio; the speaker's consent is attested and stored with it (#23316)."""
-    consent = voice_consent(current_user, consent_self, consent_speaker)
-    audio_bytes = await _reference_wav(audio)
+    audio_bytes, consent = await attested_reference(audio, current_user, consent_self, consent_speaker)
     try:
         return await resolve_tts_provider().create_voice(name, audio_bytes, "ref.wav", consent=consent)
     except TTSReferenceAudioRejected as exc:
