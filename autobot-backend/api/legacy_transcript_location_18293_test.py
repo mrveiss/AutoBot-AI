@@ -103,7 +103,12 @@ async def test_session_delete_clears_the_llm_context_cache_too() -> None:
 
     await mixin._clear_session_redis_cache(SESSION)
 
-    mixin.redis_client.delete.assert_called_once_with(f"chat:session:{SESSION}", f"chat:conversation:{SESSION}")
+    keys = mixin.redis_client.delete.call_args.args
+    assert keys[:2] == (
+        f"chat:session:{SESSION}",
+        f"chat:conversation:{SESSION}",
+    )  # the token counters ride along (#23333)
+    mixin.redis_client.delete.assert_called_once()
 
 
 @pytest.mark.asyncio

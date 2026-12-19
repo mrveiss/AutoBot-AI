@@ -13,6 +13,18 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
       <VoiceBundleInfo />
     </div>
 
+    <!-- Microphone processing: echo cancellation, noise suppression, gain control (#23312) -->
+    <label class="voice-item">
+      <input
+        type="checkbox"
+        :checked="micAudioProcessing"
+        :aria-describedby="micHintId"
+        @change="onMicProcessingChange"
+      />
+      <span class="voice-name">{{ $t('voice.micProcessing.label') }}</span>
+    </label>
+    <p :id="micHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary">{{ $t('voice.micProcessing.hint') }}</p>
+
     <div class="voice-list" v-if="!loading">
       <!-- Default (no profile) -->
       <label
@@ -146,11 +158,12 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
 import VoiceBundleInfo from '@/views/voice/VoiceBundleInfo.vue'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { createLogger } from '@/utils/debugUtils'
+import { micAudioProcessing, openMicStream, setMicAudioProcessing } from '@/composables/micCapture'
 
 const logger = createLogger('VoiceSettingsPanel')
 const { t } = useI18n()
@@ -211,7 +224,7 @@ async function toggleRecording() {
   }
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const stream = await openMicStream()
     recordedChunks = []
     mediaRecorder = new MediaRecorder(stream)
     mediaRecorder.ondataavailable = (e) => {
@@ -240,6 +253,12 @@ async function handleCreate() {
   )
   creating.value = false
   if (ok) closeDialog()
+}
+
+const micHintId = `mic-processing-hint-${useId()}`
+
+function onMicProcessingChange(event: Event) {
+  setMicAudioProcessing((event.target as HTMLInputElement).checked)
 }
 
 function closeDialog() {

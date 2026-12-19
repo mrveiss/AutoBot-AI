@@ -1015,11 +1015,13 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
         # all_llm_responses: one edited string cannot be split back into per-iteration entries.
         combined_response = await _emit_before_response_send_safe(combined_response, session_id)
         model = (state.get("llm_params") or {}).get("selected_model")  # the rolling-summary refresh folds with it
-        await manager._persist_conversation(session_id, session, state["user_message"], combined_response, model)
-
         wf_messages = _build_workflow_messages_from_state(state)
-        proof = await manager._persist_workflow_messages(
+        proof = await manager._persist_turn(
             session_id,
+            session,
+            state["user_message"],
+            combined_response,
+            model,
             wf_messages,
             all_llm_responses,
             selected_model=(state.get("llm_params") or {}).get("selected_model", ""),
@@ -1030,11 +1032,7 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
             user_message=state.get("user_message", ""),
         )
 
-        logger.info(
-            "Persisted conversation for session=%s, messages=%d",
-            session_id,
-            len(wf_messages),
-        )
+        logger.info("Persisted conversation for session=%s, messages=%d", session_id, len(wf_messages))
 
         # Issue #4263: notify extensions after the response is sent
         await _emit_after_response_send_safe(combined_response, session_id)
