@@ -44,7 +44,6 @@ _SKIP_PARTS = {"node_modules", "tests", "__pycache__", ".venv", "venv"}
 _ALLOWED = {"autobot-backend/llm_shared/mock_providers.py": 2}  # the import and the one call
 _CHAT_URL_HELPER = "ollama_chat_url"
 _PATH_HELPER = "ollama_api_url"
-#: Measured at #23416: 4000+ production modules are scanned; a floor this far under it only catches a broken scan.
 
 
 def _is_scanned(rel: str) -> bool:
@@ -93,7 +92,9 @@ REACH = declare(
     discover=_population,
     what="non-test Python modules that could build an Ollama chat request",
     roots=_ROOTS,
-    growth=50,
+    # New in #23416, so no base to compute from: pinned mid-window against 6758 measured modules (#19676).
+    floor=6608,
+    growth=300,
 )
 
 
