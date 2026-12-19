@@ -358,9 +358,10 @@ class SessionLockMixin:
     async def _delete_tombstoned(
         self, lease: Any, session_id: str, chats_directory: str, chat_file: str
     ) -> tuple[bool, bool]:
-        """Tombstone, remove, then drop the cache: ``(deleted, cache_clean)``; a delete that did not happen un-marks.
+        """Tombstone, remove, then drop the cache: ``(deleted, cache_clean)``; an aborted delete un-marks.
 
         ``cache_clean`` is False when the tombstone could not be written or the cache could not be cleared.
+        A delete that finds no file keeps the marker: it may be the repeat of one that already succeeded.
         """
         marked = await mark_deleted(self.redis_client, session_id)  # BEFORE any cache drop: no writer may republish
         try:
@@ -368,10 +369,8 @@ class SessionLockMixin:
         except BaseException:  # aborted: the chat stays live, so it must not stay tombstoned
             await clear_deleted(self.redis_client, session_id)
             raise
-        if not deleted:
-            await clear_deleted(self.redis_client, session_id)
-            return False, True
-        return True, marked and await self._clear_session_redis_cache(session_id)
+        cache_ok = await self._clear_session_redis_cache(session_id)
+        return deleted, marked and cache_ok
 
     async def delete_session(self, session_id: str) -> bool:
         """Delete a chat session and its companion files under the session lease, fenced like a save.

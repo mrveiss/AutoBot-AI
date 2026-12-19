@@ -33,7 +33,12 @@ from chat_history.conversation_tombstone import (
 from chat_history.file_io import existing_chat_path, run_in_chat_io_executor
 from chat_history.graph_owner import create_entity_on_missing, session_owner_scope
 from chat_history.owner_keys import owner_from_metadata
-from chat_history.session_lease import CHAT_LEASE_BEST_EFFORT_WAIT_S, ChatFileUnreadable, SessionLeaseTimeout
+from chat_history.session_lease import (
+    CHAT_LEASE_BEST_EFFORT_WAIT_S,
+    ChatFileUnreadable,
+    SessionLeaseTimeout,
+    session_lease,
+)
 from chat_history.session_locked import SessionLockMixin
 from chat_history.session_merge import combine_messages
 from constants.redis_constants import REDIS_KEY
@@ -236,18 +241,21 @@ class SessionMixin(SessionLockMixin):
         """
         await self._init_memory_graph()
 
+        revive = bool(session_id)  # an explicit id may be a deleted one
         if not session_id:
             session_id = f"chat-{int(time.time() * 1000)}-{str(uuid.uuid4())[:8]}"
         else:
             self._sanitize_session_id(session_id)
-            await clear_deleted(self.redis_client, session_id)  # an explicit create of a deleted id revives it
 
         current_time = time.strftime("%Y-%m-%d %H:%M:%S")
         session_title = title or session_name or f"Chat {session_id[:13]}"
 
         session_data = self._build_session_data(session_id, session_title, current_time, metadata)
 
-        await self.save_session(session_id=session_id, messages=[], name=session_title, metadata=metadata)
+        async with session_lease(session_id, "create_session"):  # serialised with delete_session on this id
+            await self.save_session(session_id=session_id, messages=[], name=session_title, metadata=metadata)
+            if revive:  # only once the file is written; a failed create leaves the tombstone in place
+                await clear_deleted(self.redis_client, session_id)
         await self._create_memory_graph_entity(session_id, session_title, current_time, metadata)
 
         logger.info("Created new chat session: %s", session_id)
