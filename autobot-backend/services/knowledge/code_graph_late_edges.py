@@ -35,12 +35,13 @@ async def re_resolve_late_edges(
     source_id: str,
     write_metadata: Callable[..., Awaitable[None]],
     aggregate: Any,
-) -> None:
+) -> list[str]:
     """Rewrite the edges whose call now resolves and move them from unresolved to resolved in *aggregate*.
 
-    *write_metadata* is the indexer's fenced edge-metadata rewrite. A lost lease is raised;
-    any other write failure is logged and the file's edges stay as first written.
+    *write_metadata* is the indexer's fenced edge-metadata rewrite. A lost lease is raised; any other write
+    failure is logged, the file's edges stay as first written, and its rel_path is returned so it can be retried.
     """
+    failed: list[str] = []
     for rel_path, pending in pending_by_file.items():
         if not (changed := _changed_resolutions(pending, known_ids)):
             continue
@@ -52,7 +53,9 @@ async def re_resolve_late_edges(
             raise
         except Exception as exc:
             logger.warning("%s: late call resolution failed, edges stay as first written: %s", rel_path, exc)
+            failed.append(rel_path)
             continue
         fixed = sum(1 for _caller_id, _edge, new in changed if new.resolved)
         aggregate.resolved_edges += fixed
         aggregate.unresolved_edges -= fixed
+    return failed

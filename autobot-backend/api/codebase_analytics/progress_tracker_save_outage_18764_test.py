@@ -106,3 +106,38 @@ async def test_a_cancelled_task_leaves_nothing_behind(outage, monkeypatch) -> No
 
     assert response.status_code == 200
     assert pt._failing_saves == set()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_client_is_an_outage_warned_once_then_recovered(outage, caplog) -> None:
+    """The connection manager answers an outage with ``None``: it takes the same path as a refused connection."""
+
+    async def _none(**_kwargs):
+        return None
+
+    with caplog.at_level(logging.INFO, logger="test.progress_tracker.18764"):
+        pt.get_async_redis_client = _none
+        await _save(3)
+        assert pt._failing_saves == {TASK}
+        outage.up = True
+        pt.get_async_redis_client = lambda **_kw: _client_up(outage)
+        await _save(1)
+
+    warnings = _messages(caplog, logging.WARNING)
+    assert len(warnings) == 1 and "Redis client unavailable" in warnings[0]
+    assert _messages(caplog, logging.INFO) == [f"[Task {TASK}] Redis task state save recovered"]
+    assert pt._failing_saves == set()
+
+
+async def _client_up(switch):
+    return switch.client
+
+
+@pytest.mark.asyncio
+async def test_a_failing_final_save_leaves_no_outage_record(outage) -> None:
+    """A terminal task is never saved again, so its failed final save must not leave it in ``_failing_saves``."""
+    tasks = {TASK: {"status": "completed"}}
+
+    await pt._save_task_to_redis(TASK, tasks)
+
+    assert pt._failing_saves == set()

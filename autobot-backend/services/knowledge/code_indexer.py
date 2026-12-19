@@ -556,7 +556,7 @@ class CodeIndexer:
             [_node_metadata(n, rel_path, self._source_id) for n in nodes],
         )
 
-    def _edge_refresh_batch(self, edges: list[dict], rel_path: str) -> tuple[list, list, list]:
+    def _edge_refresh_batch(self, resolved_by_source: dict, rel_path: str) -> tuple[list, list, list]:
         """Full edge records, with call resolution recomputed (#13509 review).
 
         ``target_id``/``resolved``/``origin``/``candidate_count`` come from
@@ -570,7 +570,7 @@ class CodeIndexer:
         ids: list[str] = []
         documents: list[str] = []
         metadatas: list[dict] = []
-        for caller_id, calls in self._resolve_edges(edges).items():
+        for caller_id, calls in resolved_by_source.items():
             for edge, resolved in calls:
                 ids.append(f"edge::{caller_id}::{edge['target_name']}")
                 documents.append(f"CALLS {edge['target_name']}")
@@ -592,7 +592,8 @@ class CodeIndexer:
             return True
 
         n_ids, n_docs, n_meta = self._node_refresh_batch(nodes, rel_path)
-        e_ids, e_docs, e_meta = self._edge_refresh_batch(edges, rel_path)
+        resolved_by_source = self._resolve_edges(edges)
+        e_ids, e_docs, e_meta = self._edge_refresh_batch(resolved_by_source, rel_path)
         ids = n_ids + e_ids
 
         if not await self._all_records_exist(ids):
@@ -604,9 +605,20 @@ class CodeIndexer:
             return False
 
         await self._apply_refresh(rel_path, extracted, result, ids, n_docs + e_docs, n_meta + e_meta, len(nodes))
-        result.nodes += len(nodes)
-        result.edges += len(e_ids)
+        self._record_refresh(rel_path, resolved_by_source, result, len(nodes))
         return True
+
+    def _record_refresh(self, rel_path: str, resolved_by_source: dict, result: CodeIndexResult, nodes: int) -> None:
+        """Count a refreshed file and, as a full index does, queue its unresolved calls for the late pass (#22985)."""
+        result.nodes += nodes
+        unresolved = self._count_resolutions(resolved_by_source, result)
+        if unresolved and not result.failed:  # a failed refresh is re-indexed in full next run
+            self._queue_late_edges(rel_path, unresolved)
+
+    def _queue_late_edges(self, rel_path: str, calls: list) -> None:
+        """Hold *rel_path*'s unresolved calls for the late pass; no-op outside a directory run."""
+        if self._late_edges is not None:
+            self._late_edges[rel_path] = calls
 
     async def _apply_refresh(
         self,
@@ -901,10 +913,10 @@ class CodeIndexer:
         unresolved = self._count_resolutions(resolved_by_source, result)
         if not await self._upsert_edges(resolved_by_source, rel_path, node_embeddings):
             result.errors.append(f"{rel_path}: failed to upsert call edges")
-        elif unresolved and self._late_edges is not None:
+        elif unresolved:
             # #22985: a later file may define the target. Only edges that were written can be updated: a caller whose
             # node upsert failed has no edge record (_build_edge_batch skips it) and the update would drop its ids.
-            self._late_edges[rel_path] = [call for call in unresolved if call[0] in node_embeddings]
+            self._queue_late_edges(rel_path, [call for call in unresolved if call[0] in node_embeddings])
 
     @staticmethod
     def _count_resolutions(resolved_by_source: dict, result: CodeIndexResult) -> list:
@@ -932,9 +944,11 @@ class CodeIndexer:
     async def _re_resolve_late_edges(self, aggregate: CodeIndexResult) -> None:
         """#22985: resolve the calls a later file defined, now that every node of the run is known."""
         if self._late_edges:
-            await re_resolve_late_edges(
+            failed = await re_resolve_late_edges(
                 self._late_edges, self._known_ids, self._source_id, self._write_edge_metadata, aggregate
             )
+            for rel_path in failed:
+                self._forget_file(rel_path)  # its edges stay unresolved: drop the cached hash so the next run retries
 
     async def _write_edge_metadata(self, **kwargs: Any) -> None:
         """Rewrite late-resolved edges' metadata; the collection is reached only when an edge changed (#22985)."""

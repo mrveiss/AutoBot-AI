@@ -173,3 +173,63 @@ async def test_a_caller_whose_edges_were_never_written_is_not_counted_as_resolve
     assert not [m for m in collection.records.values() if m.get("record_type") == "edge"]
     assert collection.update_calls == []
     assert (result.resolved_edges, result.unresolved_edges) == (0, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_file_whose_late_update_failed_is_forgotten_so_the_next_run_retries_it(tmp_path, monkeypatch) -> None:
+    """The caller's cached hash would hide it forever: the failed late pass drops it and the run does not fail."""
+    collection = _Collection()
+    collection.update_error = RuntimeError("chroma down")
+    await asyncio.to_thread(_write, tmp_path, FORWARD_CALL)
+    indexer = _indexer(collection, tmp_path)
+
+    await indexer.index_directory(str(tmp_path))
+
+    assert indexer._hash_cache.get(indexer._cache_key("a_caller.py")) is None
+    assert indexer._hash_cache.get(indexer._cache_key("z_helpers.py")) is not None
+    collection.update_error = None
+    result = await _indexer(collection, tmp_path).index_directory(str(tmp_path))
+    assert collection.edge_to("helper")["resolved"] is True
+    assert (result.resolved_edges, result.unresolved_edges) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_re_resolve_reports_the_files_whose_update_failed(monkeypatch) -> None:
+    """The helper returns the failed rel_paths, and only those."""
+    from types import SimpleNamespace
+
+    from autobot_shared.code_graph import resolve_call
+
+    edge = {"target_name": "helper", "module_path": "m", "current_class": None}
+    first = resolve_call("helper", "m", None, set())
+    pending = {"bad.py": [("c1", edge, first)], "good.py": [("c2", edge, first)]}
+
+    async def write(ids, metadatas):
+        if "c1" in ids[0]:
+            raise RuntimeError("down")
+
+    aggregate = SimpleNamespace(resolved_edges=0, unresolved_edges=2)
+    failed = await late_edges.re_resolve_late_edges(pending, {"m.helper"}, SOURCE, write, aggregate)
+
+    assert failed == ["bad.py"]
+
+
+@pytest.mark.asyncio
+async def test_a_refreshed_caller_queues_its_unresolved_calls_for_the_late_pass(tmp_path) -> None:
+    """The refresh path writes the edges with their first resolution; a full index would also queue them (#22985)."""
+    from services.knowledge.code_indexer import CodeIndexResult
+
+    collection = _Collection()
+    await _index(tmp_path, FORWARD_CALL, collection)
+    indexer = _indexer(collection, tmp_path)
+    indexer._known_ids = {f"{SOURCE}:a_caller.run"}  # the target's file is not visited yet
+    indexer._late_edges = {}
+    result = CodeIndexResult()
+    extracted = await indexer._extract_file(str(tmp_path / "a_caller.py"), "a_caller.py", ".py", True, result)
+
+    assert await indexer._refresh_line_ranges("a_caller.py", extracted, result)
+
+    assert [(caller, edge["target_name"]) for caller, edge, _ in indexer._late_edges["a_caller.py"]] == [
+        (f"{SOURCE}:a_caller.run", "helper")
+    ]
+    assert (result.edges, result.resolved_edges, result.unresolved_edges) == (1, 0, 1)

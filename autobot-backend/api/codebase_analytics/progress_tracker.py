@@ -28,7 +28,7 @@ from api.codebase_analytics.index_queue_reservation import (  # noqa: F401 (scan
 from api.codebase_analytics.index_queue_reservation import (
     requeue_lapsed,
 )
-from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, RunKilled
+from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, TERMINAL_STATUSES, RunKilled
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once, reset_log_once
@@ -155,27 +155,35 @@ def _note_save_recovered(task_id: str) -> None:
 
 async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
     """Persist task state to Redis so all uvicorn workers can read it (#1179)."""
+    state = indexing_tasks.get(task_id)
     try:
         redis = await get_async_redis_client(database="analytics")
-        if redis:
-            state = indexing_tasks.get(task_id)
-            if state:
-                # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
-                stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
-                await redis.set(f"{_TASK_REDIS_PREFIX}{task_id}", json.dumps(stamped, default=str), ex=_TASK_REDIS_TTL)
-                _note_save_recovered(task_id)
+        if redis is None:  # an outage the connection manager reports as no client: same path as a refused connection
+            raise ConnectionError("Redis client unavailable")
+        if state:
+            # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
+            stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
+            await redis.set(f"{_TASK_REDIS_PREFIX}{task_id}", json.dumps(stamped, default=str), ex=_TASK_REDIS_TTL)
+            _note_save_recovered(task_id)
     except Exception as e:
-        # #18764: a lost write leaves /index/status at 0/0 while the run proceeds, so it shows at the default
-        # level, once per task per outage (every progress update would otherwise repeat it).
-        _failing_saves.add(task_id)
-        log_once(
-            logger,
-            logging.WARNING,
-            _SAVE_FAILED_KEY + task_id,
-            "[Task %s] Redis task state save failed: %s",
-            task_id,
-            e,
-        )
+        _record_save_failure(task_id, e, state)
+
+
+def _record_save_failure(task_id: str, error: Exception, state: Dict | None) -> None:
+    """Warn once per task per outage (#18764); a terminal task's final save ends its outage record either way."""
+    _failing_saves.add(task_id)
+    # #18764: a lost write leaves /index/status at 0/0 while the run proceeds, so it shows at the default
+    # level, once per task per outage (every progress update would otherwise repeat it).
+    log_once(
+        logger,
+        logging.WARNING,
+        _SAVE_FAILED_KEY + task_id,
+        "[Task %s] Redis task state save failed: %s",
+        task_id,
+        error,
+    )
+    if (state or {}).get("status") in TERMINAL_STATUSES:
+        _forget_save_failure(task_id)  # nothing will save again, so nothing would ever clear it
 
 
 async def load_task_from_redis(task_id: str) -> Dict | None:
@@ -473,7 +481,6 @@ def _mark_task_completed(
     task_id: str, analysis_results: Dict, hardcodes_stored: int, storage_type: str, indexing_tasks: Dict
 ) -> None:
     """Mark the task completed with results (#398); #6669: drop the Code Quality Dashboard's cached scan output."""
-    _forget_save_failure(task_id)
     task = indexing_tasks[task_id]
     task["status"] = "completed"
     total_files = analysis_results["stats"]["total_files"]
@@ -503,7 +510,6 @@ def _mark_task_failed(task_id: str, error: Exception, indexing_tasks: Dict) -> N
     """
     # #21003: a killed worker is "killed", not a generic failure.
     killed = isinstance(error, RunKilled)
-    _forget_save_failure(task_id)
     indexing_tasks[task_id]["status"] = STATUS_KILLED if killed else STATUS_FAILED
     # #21416 (CWE-209): the record is served to clients by /index/status and /index/current,
     # so it carries the failure class only; the full text goes to the log.
