@@ -27,8 +27,6 @@ Supported languages: Python, JavaScript/TypeScript.
 import asyncio
 import hashlib
 import json
-import re
-import subprocess  # nosec B404  # read-only git queries for graph provenance (#13508)
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -37,14 +35,14 @@ from typing import Any
 
 from api.source_scope import require_source_id
 from autobot_shared.code_graph import ResolvedCall, compute_node_id, resolve_call
-from autobot_shared.env_utils import env_int
-from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_call_sites import add_call_site
 from services.knowledge.code_graph_late_edges import re_resolve_late_edges
 from services.knowledge.code_graph_provenance import (  # noqa: F401  (re-exported: existing importers use this module)
     _PROVENANCE_RECORD_TYPE,
     GraphProvenance,
+    _git_head_commit,
+    graph_commits_behind,
     load_graph_provenance,
     provenance_id,
 )
@@ -119,9 +117,6 @@ _CACHE_VERSION_KEY = "::extractor_version"
 # so the existing EXTRACTOR_VERSION gate discards them too rather than needing a
 # second versioning mechanism. The prefix cannot collide with a relative path.
 _SIGNATURE_KEY_PREFIX = "::sig::"
-
-# Bound on the read-only git calls provenance makes; never hard-coded inline.
-_GIT_TIMEOUT_SECONDS = env_int("AUTOBOT_CODE_INDEX_GIT_TIMEOUT_SECONDS", 10)
 
 
 def _count_by_extension(paths: "list[Path]") -> dict[str, int]:
@@ -1033,71 +1028,3 @@ class CodeIndexer:
             self._cache_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         except OSError as e:
             logger.warning("Could not save code index cache: %s", e)
-
-
-def _git(root_dir: str, *args: str) -> str:
-    """Run a read-only git command in *root_dir*; empty string on any failure.
-
-    #13508: provenance must degrade to "unknown" rather than raise. A checkout
-    without git, a detached worktree, or a missing binary all mean the same thing
-    to a consumer — the commit could not be determined — and none of them should
-    fail an index run that otherwise succeeded.
-    """
-    try:
-        # #16218: the canonical call -- strict env scrub (no GIT_* reaches the child) and a bounded timeout.
-        completed = run_git(["-C", root_dir, *args], timeout=_GIT_TIMEOUT_SECONDS)
-    except (OSError, subprocess.SubprocessError) as exc:
-        logger.debug("code_indexer: git %s failed in %s: %s", args, root_dir, exc)
-        return ""
-    return completed.stdout.strip() if completed.returncode == 0 else ""
-
-
-def _git_head_commit(root_dir: str) -> str:
-    """Full SHA of *root_dir*'s HEAD, or "" when it cannot be determined."""
-    return _git(root_dir, "rev-parse", "HEAD")
-
-
-_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
-
-
-def _provenance_comparable(provenance: "GraphProvenance", root_dir: str) -> bool:
-    """False when the record cannot answer staleness for *root_dir*: another extractor, tree or unsafe commit id."""
-    if not provenance.is_current_extractor:
-        logger.info(
-            "code_indexer: graph was built by extractor version %s, running %s — staleness unanswerable (#13508)",
-            provenance.extractor_version,
-            EXTRACTOR_VERSION,
-        )
-        return False
-    if provenance.root_dir and provenance.root_dir != str(Path(root_dir).resolve()):
-        return False
-    # Validated before reaching a subprocess: this value came back out of the
-    # store, and a commit id is the one untrusted string in this path.
-    return bool(_SHA_RE.match(provenance.indexed_at_commit))
-
-
-async def graph_commits_behind(collection: Any, root_dir: str, source_id: str) -> "int | None":
-    """How many commits *root_dir*'s HEAD is ahead of *source_id*'s indexed commit.
-
-    ``None`` means unanswerable, and it is deliberately returned in more cases
-    than "no record":
-
-    - the graph was built by a **different extractor version**, so a commit
-      distance of 0 would read as "current" for a graph this build cannot trust;
-    - the record describes a **different tree** than the one being asked about;
-    - the recorded commit is **not in this history** — after a rebase or a
-      force-push it is gone, and ``0`` would be the worst possible answer, since
-      it reads as current for a graph built on a commit that no longer exists.
-
-    ``0`` therefore means current, and only that. Answered without re-walking the
-    repo: one ``rev-list --count``.
-    """
-    provenance = await load_graph_provenance(collection, source_id)
-    if provenance is None or not provenance.indexed_at_commit:
-        return None
-    if not _provenance_comparable(provenance, root_dir):
-        return None
-    counted = await asyncio.to_thread(_git, root_dir, "rev-list", "--count", f"{provenance.indexed_at_commit}..HEAD")
-    if not counted.isdigit():
-        return None
-    return int(counted)
