@@ -23,7 +23,7 @@ import os
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as ssot_config
-from autobot_shared.ssot_ssh import effective_ssh_port
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from models.database import Node
 from services.orchestrator_ssh import spawn_ssh
 from services.ssh_utils import InvalidSshDestination, build_ssh_base_cmd, ssh_options
@@ -52,7 +52,7 @@ def key_only_ssh_command(node: Node) -> list:
     options: the key probe and the stale-file cleanup (#22033) both run through it.
     """
     cmd = build_ssh_base_cmd(
-        node.ip_address, node.ssh_user or "autobot", effective_ssh_port(node.ssh_port), ssot_config.path.ssh_key
+        node.ip_address, effective_ssh_user(node.ssh_user), effective_ssh_port(node.ssh_port), ssot_config.path.ssh_key
     )
     if "-i" not in cmd:
         raise SlmKeyUnusable("the SLM's SSH key is missing or unreadable")
