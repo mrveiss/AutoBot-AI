@@ -162,7 +162,9 @@ watch([entityType, entityId], () => {
                 <span class="revision-by">{{ rev.created_by }}</span>
                 <time class="revision-time" :datetime="rev.created_at">{{ formatTime(rev.created_at) }}</time>
               </div>
-              <div v-if="rev.changed_keys.length" class="changed-keys">{{ $t('agents.configHistoryTab.changedValue0', { value0: rev.changed_keys.join(', ') }) }}</div>
+              <div v-if="rev.changed_keys.length" class="changed-keys">
+                {{ $t('agents.configHistoryTab.changedValue0', { value0: rev.changed_keys.join(', ') }) }}
+              </div>
             </button>
           </template>
         </BaseTimeline>

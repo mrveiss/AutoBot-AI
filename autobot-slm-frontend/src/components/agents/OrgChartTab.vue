@@ -59,12 +59,21 @@ function collectIds(nodes: AgentOrgNode[]): Set<string> {
   return ids
 }
 
+// Every agent starts expanded; a refetch opens only agents it has not seen, so a collapsed branch stays collapsed.
+const knownIds = new Set<string>()
+function openNewNodes(ids: Set<string>): void {
+  const next = new Set(expandedIds.value)
+  for (const id of ids) if (!knownIds.has(id)) next.add(id)
+  ids.forEach((id) => knownIds.add(id))
+  expandedIds.value = next
+}
+
 async function fetchTree() {
   loading.value = true
   error.value = null
   try {
     tree.value = await api.getAgentOrgTree()
-    expandedIds.value = collectIds(tree.value)
+    openNewNodes(collectIds(tree.value))
   } catch (err) {
     error.value = autobotApiErrorMessage(err, t('agents.orgChartTab.loadFailed'))
   } finally {
