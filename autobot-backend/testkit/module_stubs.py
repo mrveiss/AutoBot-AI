@@ -225,6 +225,19 @@ class StubSet:
         self._bind_on_parent(name, module)
         return module
 
+    def install_module(self, name: str, module: types.ModuleType) -> types.ModuleType:
+        """Register an already-built *module* as *name*, recorded so :meth:`restore` takes it back out.
+
+        For a module that is not loaded from a file (a placeholder that raises on use); same rules as
+        :meth:`real_load`: a real, file-backed module is never displaced, and the parent gets the attribute.
+        """
+        self._refuse_if_real(name)
+        self._displaced.setdefault(name, sys.modules.get(name, _MISSING))
+        sys.modules[name] = module
+        self._owned[name] = module
+        self._bind_on_parent(name, module)
+        return module
+
     def evict(self, name: str, descendants: bool = True, only_stubs: bool = False) -> None:
         """Remove *name* (and by default everything under it) from ``sys.modules``.
 
