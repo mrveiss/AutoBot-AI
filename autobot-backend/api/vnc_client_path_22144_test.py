@@ -5,9 +5,12 @@
 """#22144 AC2: the noVNC client page path is one SSOT value, not a literal in the VNC proxy."""
 
 import asyncio
+import importlib
 import re
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from api import vnc_proxy
 from autobot_shared.ssot_config import PortConfig, config
@@ -70,9 +73,35 @@ def test_client_fetch_and_status_probe_use_the_configured_path(monkeypatch):
     assert len(probed) == 1 and probed[0].endswith("/custom_client.html")
 
 
-def test_the_proxy_route_is_built_from_the_configured_path():
-    paths = {getattr(route, "path", None) for route in vnc_proxy.router.routes}
-    assert f"/{{vnc_type}}{vnc_proxy.VNC_CLIENT_PATH}" in paths
+@pytest.fixture
+def reloaded_proxy(monkeypatch):
+    """vnc_proxy re-imported under an overridden SSOT path; the module is restored afterwards."""
+    monkeypatch.setattr(config.port, "vnc_client_path", "/vnc_lite.html")
+    try:
+        yield importlib.reload(vnc_proxy)
+    finally:
+        monkeypatch.undo()
+        importlib.reload(vnc_proxy)
+
+
+def test_the_proxy_route_is_built_from_the_overridden_path(reloaded_proxy):
+    paths = {getattr(route, "path", None) for route in reloaded_proxy.router.routes}
+    assert "/{vnc_type}/vnc_lite.html" in paths
+    assert "/{vnc_type}/vnc.html" not in paths
+
+
+def test_research_browser_strips_the_configured_page_name():
+    from api.research_browser import _vnc_base_url
+
+    assert _vnc_base_url("http://h:6080/vnc.html", "/vnc.html") == "http://h:6080/"
+    assert _vnc_base_url("http://h:6080/vnc_lite.html", "/vnc_lite.html") == "http://h:6080/"
+
+
+def test_service_urls_follow_the_configured_path(monkeypatch):
+    from autobot_shared.network_constants import ServiceURLs
+
+    monkeypatch.setattr(config.port, "vnc_client_path", "/vnc_lite.html")
+    assert ServiceURLs.VNC_DESKTOP.endswith("/vnc_lite.html") and ServiceURLs.VNC_LOCAL.endswith("/vnc_lite.html")
 
 
 def test_vnc_proxy_has_no_vnc_html_literal():

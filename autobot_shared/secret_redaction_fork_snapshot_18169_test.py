@@ -32,7 +32,7 @@ _AUDIT_KEYS = frozenset(
 )
 _LONG_VALUE = "x" * 30  # the template rule only looked at values longer than 20 characters
 
-# Names each retired rule masked .
+# Names each retired rule masked.
 _BEFORE_TEMPLATE = [*_TEMPLATE_KEYWORDS, "db.Password"]
 _BEFORE_CONFIG = [
     "password", "db_password", "passwd", "pwd", "secret", "client_secret", "api_key", "openai_api_key",
