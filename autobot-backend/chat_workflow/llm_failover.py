@@ -112,6 +112,7 @@ def _build_request(call: IterationCall) -> LLMRequest:
         temperature=options["temperature"],
         top_p=options["top_p"],
         max_tokens=options.get("num_predict"),  # the reply cap the budget reserved: also sizes the hop check (#21864)
+        max_tokens_explicit=options.get("num_predict") is not None,  # a real cap: the hop sends it on (#23416)
         metadata={"conversation_id": ctx.session_id},
     )
 

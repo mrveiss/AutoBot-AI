@@ -232,6 +232,7 @@ def _build_llm_request(body: ChatCompletionRequest, resolved_model: str | None =
         model_name=effective_model,
         temperature=body.temperature,
         max_tokens=body.max_tokens,
+        max_tokens_explicit=body.max_tokens is not None,  # the client's cap reaches Ollama as num_predict (#23416)
         top_p=body.top_p,
         frequency_penalty=body.frequency_penalty,
         presence_penalty=body.presence_penalty,

@@ -292,6 +292,7 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
     ".github/workflows/*.yml": (
         {
             "repo_tests/_pr_dispatch.py",
+            "repo_tests/bot_commit_installs_pre_commit_23424_test.py",
             "repo_tests/ci_download_caches_22924_test.py",
             "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py",
             "repo_tests/ci_sidepiece_every_job_22975_test.py",
@@ -308,7 +309,8 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         "actionlint.yml fires on every workflow change, "
         "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one "
         "(#20825; #22743 adds the durations-cache guard; #22924 the download-cache guard; "
-        "#22943/#22944 the venv guards; #22975 the sidepiece-trust guards; #23391 the smoke wget-bounds guard)",
+        "#22943/#22944 the venv guards; #22975 the sidepiece-trust guards; #23391 the smoke wget-bounds guard; "
+        "#23424 the bot-commit pre-commit guard)",
     ),
     # #22924/#22948, #22943/#22944: the download-cache and shared-venv guards read every composite action's
     # `action.yml`, as the version-drift guard already did; actionlint.yml fires on `.github/actions/**` and runs

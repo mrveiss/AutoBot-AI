@@ -68,6 +68,11 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Guard modules under repo_tests are a subset of tracked .py; the guard share of the tree drifts.",
     ),
+    "ollama-single-payload-builder-23416-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test modules outside the builder and URL home are a subset of tracked Python under five roots.",
+    ),
     "one-internal-api-key-reader-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",

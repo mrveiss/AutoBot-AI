@@ -147,7 +147,16 @@ async def _stored_metadata_via(entry, usage: dict) -> dict:
     manager = AsyncMock(get_session=AsyncMock(return_value={}))  # #20922: process_chat_message reads its thinking prefs
     llm = AsyncMock()
     llm.chat = AsyncMock(return_value=_llm_reply(usage))
-    del llm.stream_response  # LLMService has none: /chat/stream falls back to process_chat_message
+
+    def _stream(messages, **kwargs):  # LLMService.stream yields text only; the sink carries model and usage (#23416)
+        async def _chunks():
+            yield "the "
+            yield "answer"
+            kwargs["usage_sink"].update({"model": "llama-test", **(usage or {})})
+
+        return _chunks()
+
+    llm.stream = _stream
     message = ChatMessage(content="hi", session_id="s1")
     stored = []
 
