@@ -24,6 +24,8 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 
+from tools.lint._parse_cache import parse
+
 _KEYS = {"temperature", "top_p"}
 _ATTRS = {"DEFAULT_TEMPERATURE", "DEFAULT_TOP_P"}
 # (file, enclosing def or class; TASK_TYPE_DEFAULTS means its CHAT entry only)
@@ -69,7 +71,7 @@ def _site(tree: ast.AST, name: str) -> ast.AST | None:
 
 
 def literals_in(source: str, name: str) -> list[str]:
-    node = _site(ast.parse(source), name)
+    node = _site(parse(source), name)  # memoised and read-only (#20814)
     assert node is not None, f"site {name} not found: the guard would pass vacuously"
     return _dict_literals(node)
 

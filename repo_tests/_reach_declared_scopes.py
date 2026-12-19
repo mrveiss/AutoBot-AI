@@ -208,6 +208,13 @@ DECLARED_SCOPES = {
         "autobot_shared",
         "autobot-infrastructure",
     ),
+    "ollama-single-payload-builder-23416-scan": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+    ),
     "ollama-host-reads-ssot-host-21859": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "no-literal-secret-default": ("autobot-slm-backend", "autobot-backend", "autobot_shared"),
     "hardcoded-ui-literal-scan": ("autobot-frontend/src/", "autobot-slm-frontend/src/"),

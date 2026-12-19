@@ -31,6 +31,7 @@ from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
+from repo_tests._reach import declare
 
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint._parse_cache import parse
@@ -44,7 +45,6 @@ _ALLOWED = {"autobot-backend/llm_shared/mock_providers.py": 2}  # the import and
 _CHAT_URL_HELPER = "ollama_chat_url"
 _PATH_HELPER = "ollama_api_url"
 #: Measured at #23416: 4000+ production modules are scanned; a floor this far under it only catches a broken scan.
-_MIN_SCANNED = 1000
 
 
 def _is_scanned(rel: str) -> bool:
@@ -84,6 +84,19 @@ def _paths(root: Path) -> list[str]:
         return []
 
 
+def _population(root: Path) -> list[str]:
+    return [rel for rel in _paths(root) if _is_scanned(rel)]
+
+
+REACH = declare(
+    "ollama-single-payload-builder-23416-scan",
+    discover=_population,
+    what="non-test Python modules that could build an Ollama chat request",
+    roots=_ROOTS,
+    growth=50,
+)
+
+
 def test_the_detector_sees_a_second_builder_reaching_the_chat_url():
     second_builder = (
         "from autobot_shared.ollama_urls import ollama_chat_url\n"
@@ -113,11 +126,11 @@ def test_the_detector_ignores_other_urls_prose_and_a_payload_with_no_url(source)
 
 def test_the_builder_module_is_the_only_one_reaching_the_chat_url():
     root = repo_root()
-    population = _paths(root)
+    population = REACH.examined(root)
     builder_text = (root / _BUILDER).read_text(encoding="utf-8")
     assert chat_url_sites(builder_text), "the detector no longer sees the builder module: it is blind, not clean"
     sites_by_file, unparsed, scanned = {}, [], 0
-    for rel in filter(_is_scanned, population):
+    for rel in population:
         try:
             sites = chat_url_sites((root / rel).read_text(encoding="utf-8", errors="replace"))
         except SyntaxError as exc:
@@ -127,7 +140,7 @@ def test_the_builder_module_is_the_only_one_reaching_the_chat_url():
         if sites:
             sites_by_file[rel] = sites
     assert not unparsed, "production modules the guard could not parse: " + "; ".join(unparsed)
-    assert scanned >= _MIN_SCANNED, f"only {scanned} modules scanned (floor {_MIN_SCANNED}): the scan is broken"
+    REACH.completed(scanned, root)
     unlisted = {rel: lines for rel, lines in sites_by_file.items() if len(lines) != _ALLOWED.get(rel, 0)}
     stale = [rel for rel in _ALLOWED if rel not in sites_by_file]
     assert not unlisted, f"build Ollama chat requests with {_BUILDER} (build_request_data), not here: {unlisted}"

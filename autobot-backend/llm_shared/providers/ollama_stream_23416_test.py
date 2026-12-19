@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import json
 from unittest.mock import MagicMock
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -145,6 +146,12 @@ def test_a_request_with_its_own_num_ctx_keeps_it_over_the_chat_floor():
 _ENV_HOST = "http://from-env.test"
 
 
+def _origin(url: str) -> tuple[str, str]:
+    """Scheme and host of a URL, compared exactly (a prefix match would accept a look-alike host)."""
+    parts = urlsplit(url)
+    return parts.scheme, parts.netloc
+
+
 async def _hosts_used(executor: OllamaRequestExecutor, wire: _Wire) -> tuple[str, str]:
     """The URL the blocking path builds and the URL the stream path opens, for one executor."""
     blocking_url = executor._prepare_chat_request(_request())[0]
@@ -161,7 +168,7 @@ async def test_a_configured_base_url_is_honoured_on_blocking_and_stream(monkeypa
 
     blocking_url, stream_url = await _hosts_used(executor, wire)
 
-    assert blocking_url.startswith("http://ollama.test") and stream_url.startswith("http://ollama.test")
+    assert _origin(blocking_url) == _origin(stream_url) == ("http", "ollama.test")
 
 
 @pytest.mark.asyncio
@@ -174,7 +181,7 @@ async def test_with_no_configured_base_url_both_paths_use_the_env_host(monkeypat
 
     blocking_url, stream_url = await _hosts_used(executor, wire)
 
-    assert blocking_url.startswith(_ENV_HOST) and stream_url.startswith(_ENV_HOST)
+    assert _origin(blocking_url) == _origin(stream_url) == _origin(_ENV_HOST)
 
 
 def _capped(explicit: bool) -> LLMRequest:

@@ -372,6 +372,13 @@ REACH_ROOTS = {
         "autobot-slm-backend",
         "autobot_shared",
     ),
+    "repo_tests/ollama_single_payload_builder_23416_test.py": (
+        "autobot-backend",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot_shared",
+    ),
     "repo_tests/ollama_urls_single_builder_21856_test.py": (
         "autobot-backend",
         "autobot-infrastructure",
