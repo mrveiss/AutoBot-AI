@@ -12,11 +12,16 @@ import os
 import uuid
 from pathlib import Path
 
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import SecurityConstants
 
 logger = get_logger(__name__)
+
+# The transcriber's store under the SSOT base_dir, and its database file in it (#23454).
+TRANSCRIBER_DATA_SUBDIR = "data/transcriber"
+TRANSCRIBER_DB_NAME = "transcriber.db"
 
 # Allowed audio file extensions — canonical set, shared with the route guard
 # and the ffmpeg processing guard so the three cannot drift (#13512).
@@ -31,8 +36,25 @@ class UploadSecurityError(Exception):
 
 
 def transcriber_data_dir() -> Path:
-    """The transcriber's data directory, absolute: ``create_recording`` rejects relative paths (#12310)."""
-    return Path(os.getenv("TRANSCRIBER_DATA_DIR", "data/transcriber")).resolve()
+    """The transcriber's data directory, absolute: ``create_recording`` rejects relative paths (#12310).
+
+    ``TRANSCRIBER_DATA_DIR``, else ``data/transcriber``, either resolved against the SSOT ``base_dir`` and
+    never the process's working directory: the backend and Celery must land on one directory (#23454).
+    """
+    return config.path.resolve(os.getenv("TRANSCRIBER_DATA_DIR") or TRANSCRIBER_DATA_SUBDIR).resolve()
+
+
+def transcriber_db_path() -> Path:
+    """The transcriber's SQLite file: the one path the backend and the Celery pipeline both open (#23454).
+
+    ``AUTOBOT_TRANSCRIBER_DB_PATH`` (SSOT ``base_dir``-relative unless absolute), else ``transcriber.db``
+    in :func:`transcriber_data_dir`. Its directory is created here, so whichever process opens the file
+    first (the backend at startup, or Celery) never fails on a missing parent.
+    """
+    configured = (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
+    path = config.path.resolve(configured).resolve() if configured else transcriber_data_dir() / TRANSCRIBER_DB_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def _configured_upload_dir() -> str:
@@ -48,8 +70,9 @@ def get_upload_base_dir() -> Path:
     Raises:
         RuntimeError: If upload directory cannot be created
     """
-    configured = _configured_upload_dir()
-    upload_path = Path(configured).resolve() if configured else transcriber_data_dir() / "uploads"
+    configured = (_configured_upload_dir() or "").strip()
+    # base_dir-relative like every SSOT path, never the working directory (#23454)
+    upload_path = config.path.resolve(configured).resolve() if configured else transcriber_data_dir() / "uploads"
 
     # Create directory if it doesn't exist
     try:
