@@ -44,7 +44,7 @@ async function mountSetting() {
 beforeEach(() => call.mockReset())
 
 describe('ChatRemoteApprovalSetting', () => {
-  it('reads the current target for the session and lists the caller's own accounts from the owner-scoped route', async () => {
+  it('reads the current target for the session and lists the caller-owned accounts from the owner-scoped route', async () => {
     answer({ registered: true, channel_id: 'C1' })
     const wrapper = await mountSetting()
     expect(call).toHaveBeenCalledWith('get', ROUTE, { path: { session_id: SID } })

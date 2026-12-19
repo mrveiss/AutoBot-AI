@@ -113,6 +113,7 @@ async def list_remote_approval_accounts(request: Request, user: Dict = Depends(g
     Open to any authenticated user but scoped to the caller: the owner identity is resolved by ``_owner_id`` exactly
     as the registration route resolves it, so an unauthenticated, synthetic dev or unidentifiable caller is refused.
     """
+    # No session is evaluated here, so there is no ownership reason to check: only the identity half applies.
     owner_id = _owner_id({"user_data": user})
     accounts = await asyncio.to_thread(_own_secret_choices, owner_id)
     return DataResponse(data=RemoteApprovalAccounts(accounts=accounts), message="OK")
