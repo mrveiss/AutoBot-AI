@@ -69,12 +69,18 @@ describe('deleteVoice refused while a synthesis holds the voice', () => {
     }
   })
 
-  it('a later failure replaces the in-use message instead of hiding behind it', async () => {
+  it('a failure landing after the in-use refusal replaces it instead of hiding behind it', async () => {
+    // Overlapping: the first delete is still in flight when the second is refused, and fails after it.
+    // Each delete clears the errors only when it starts, so only the failure writer can drop the stale key.
     const { mod, p } = await profiles()
+    let failFirst!: (e: unknown) => void
+    del.mockImplementationOnce(() => new Promise((_resolve, reject) => { failFirst = reject }))
     del.mockRejectedValueOnce(new HttpError(409, 'Conflict', { detail: { code: mod.VOICE_IN_USE_CODE } }))
-    await p.deleteVoice('custom-1')
-    del.mockRejectedValueOnce(new HttpError(500, 'boom'))
-    await p.deleteVoice('custom-1')
+    const first = p.deleteVoice('custom-1')
+    await p.deleteVoice('custom-2')
+    expect(p.errorKey.value).toBe('voice.errors.inUse')
+    failFirst(new HttpError(500, 'boom'))
+    await first
     expect(p.errorKey.value).toBeNull()
     expect(p.error.value).toContain('HTTP 500')
   })
