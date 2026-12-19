@@ -17,7 +17,7 @@ import os
 import threading
 import uuid
 import wave
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -82,6 +82,13 @@ _model = None
 _model_loaded = False
 _model_error: Optional[str] = None
 _voice_cache: dict = {}  # voice_id -> voice_state
+#: voice_id -> number of renders holding it (#23315). A render takes its voice before resolving it and releases it
+#: exactly once however it ends (done, failed, cancelled); a delete of a held voice is refused. One lock guards
+#: both sides, so no render can take a voice between a delete's check and the delete. It also serialises every
+#: metadata.json read-modify-write (create, delete), so neither loses the other's change.
+_voice_leases: dict = {}
+_lease_lock = threading.Lock()
+VOICE_IN_USE_CODE = "voice.in_use"
 
 # Degraded-engine tracking (#11718): an invalid/missing HF token makes the
 # worker silently fall back to the ungated base model while /health still
@@ -323,10 +330,34 @@ def _to_wav_bytes(audio_tensor, sample_rate: int, fixed_scale: Optional[float] =
     return buf.read()
 
 
+@contextmanager
+def _voice_lease(voice_id: str):
+    """Hold *voice_id* for one render; released exactly once, whether the render completes, fails or is cancelled."""
+    with _lease_lock:
+        _voice_leases[voice_id] = _voice_leases.get(voice_id, 0) + 1
+    try:
+        yield
+    finally:
+        with _lease_lock:
+            held = _voice_leases[voice_id] - 1
+            if held:
+                _voice_leases[voice_id] = held
+            else:
+                del _voice_leases[voice_id]
+
+
+def _resolve_leased(voice_id: str):
+    """Resolve (and cache) *voice_id* while holding it, so no delete can land between the load and the cache
+    write and leave a deleted voice's state cached (#23315)."""
+    with _voice_lease(voice_id):
+        return _get_voice_state(voice_id)
+
+
 def _run_synthesis(text: str, voice_id: str) -> bytes:
-    """Synchronous TTS synthesis with voice profile."""
-    voice_state = _get_voice_state(voice_id)
-    audio = _model.generate_audio(voice_state, text)
+    """Synchronous TTS synthesis with voice profile; the voice is leased for the render (#23315)."""
+    with _voice_lease(voice_id):
+        voice_state = _get_voice_state(voice_id)
+        audio = _model.generate_audio(voice_state, text)
     return _to_wav_bytes(audio, _model.sample_rate)
 
 
@@ -349,26 +380,28 @@ def _run_synthesis_stream(text: str, voice_id: str, cancel_flag: "threading.Even
     away) instead of running to the end of the abandoned utterance while
     holding the model lock (#12501).
     """
-    voice_state = _get_voice_state(voice_id)
-    sample_rate = _model.sample_rate
-    target_samples = int(sample_rate * _STREAM_CHUNK_MS / 1000)
+    with _voice_lease(voice_id):  # released when the generator ends, fails or is closed (#23315)
+        voice_state = _get_voice_state(voice_id)
+        frames = _model.generate_audio_stream(voice_state, text)
+        yield from _batched_wav_chunks(frames, _model.sample_rate, cancel_flag)
 
+
+def _batched_wav_chunks(frames, sample_rate: int, cancel_flag: "threading.Event | None"):
+    """Group decoded *frames* into ~``_STREAM_CHUNK_MS`` mini-WAVs, flushing the final partial batch (#12501)."""
+    target_samples = int(sample_rate * _STREAM_CHUNK_MS / 1000)
     buffered: list = []
     buffered_samples = 0
-    for frame in _model.generate_audio_stream(voice_state, text):
+    for frame in frames:
         if cancel_flag is not None and cancel_flag.is_set():
             break
         buffered.append(frame)
         buffered_samples += frame.shape[0]
         if buffered_samples >= target_samples:
-            batch = torch.cat(buffered, dim=0)
-            yield _to_wav_bytes(batch, sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
+            yield _to_wav_bytes(torch.cat(buffered, dim=0), sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
             buffered = []
             buffered_samples = 0
-
     if buffered:
-        batch = torch.cat(buffered, dim=0)
-        yield _to_wav_bytes(batch, sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
+        yield _to_wav_bytes(torch.cat(buffered, dim=0), sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
 
 
 # Sentinel signalling generator completion across the thread -> loop hop
@@ -476,13 +509,14 @@ def _run_create_voice(name: str, audio_path: str) -> str:
     sf_path = VOICES_DIR / f"{vid}.safetensors"
     export_model_state(voice_state, str(sf_path))
 
-    meta = _load_metadata()
-    meta["voices"][vid] = {
-        "name": name,
-        "created": datetime.now(timezone.utc).isoformat(),
-        "file": f"{vid}.safetensors",
-    }
-    _save_metadata(meta)
+    with _lease_lock:  # the one lock over metadata.json read-modify-writes, so a concurrent delete loses nothing
+        meta = _load_metadata()
+        meta["voices"][vid] = {
+            "name": name,
+            "created": datetime.now(timezone.utc).isoformat(),
+            "file": f"{vid}.safetensors",
+        }
+        _save_metadata(meta)
     _voice_cache[vid] = voice_state
     logger.info("Voice profile created: %s (%s)", name, vid)
     return vid
@@ -576,7 +610,9 @@ async def synthesize_stream(
     try:
         # Resolve (and warm the cache for) the voice before the response
         # starts streaming, so a bad voice_id fails fast with a real 404.
-        await loop.run_in_executor(None, _get_voice_state, voice_id)
+        # Leased, so a delete cannot interleave with the cache write (#23315). A delete after this returns and
+        # before the stream's own lease is taken still ends the stream early, as an unknown voice did before.
+        await loop.run_in_executor(None, _resolve_leased, voice_id)
     except ValueError as e:
         raise HTTPException(404, detail=str(e)) from e
 
@@ -693,15 +729,19 @@ async def delete_voice(voice_id: str) -> JSONResponse:
     """Delete a custom voice profile."""
     if voice_id in BUILTIN_VOICES:
         raise HTTPException(400, detail="Cannot delete built-in voice")
-    meta = _load_metadata()
-    if voice_id not in meta.get("voices", {}):  # codeql[py/path-injection]
-        raise HTTPException(404, detail=f"Voice not found: {voice_id}")  # codeql[py/path-injection]
-    sf_path = VOICES_DIR / f"{voice_id}.safetensors"
-    if sf_path.exists():
-        sf_path.unlink()
-    del meta["voices"][voice_id]
-    _save_metadata(meta)
-    _voice_cache.pop(voice_id, None)
+    with _lease_lock:  # no render can take the voice between these checks and the delete (#23315)
+        meta = _load_metadata()
+        if voice_id not in meta.get("voices", {}):  # codeql[py/path-injection]
+            raise HTTPException(404, detail=f"Voice not found: {voice_id}")  # codeql[py/path-injection]
+        if voice_id in _voice_leases:
+            logger.info("Delete of voice %s refused: held by %d render(s)", voice_id, _voice_leases[voice_id])
+            raise HTTPException(409, detail={"code": VOICE_IN_USE_CODE, "message": "Voice is in use by a synthesis"})
+        sf_path = VOICES_DIR / f"{voice_id}.safetensors"
+        if sf_path.exists():
+            sf_path.unlink()
+        del meta["voices"][voice_id]
+        _save_metadata(meta)
+        _voice_cache.pop(voice_id, None)
     return JSONResponse({"deleted": voice_id})
 
 
