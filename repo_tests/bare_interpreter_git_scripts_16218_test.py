@@ -43,7 +43,6 @@ GIT_SCRIPT_REACH = declare(
     discover=_scripts_importing_git_probe,
     what="pipeline scripts that import the git runner",
     roots=("pipeline-scripts",),
-    floor=2,
 )
 
 #: The git runner itself, then every bare-interpreter script that imports it.

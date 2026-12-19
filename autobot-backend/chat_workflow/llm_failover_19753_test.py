@@ -142,6 +142,23 @@ async def test_the_backup_gets_the_same_prompt_the_primary_got():
 
 
 @pytest.mark.asyncio
+async def test_the_backup_keeps_the_reply_cap_the_budget_reserved():
+    """#23416: the hop's max_tokens is the budget's num_predict, a real cap, so it is marked explicit and sent on."""
+    registry, seen = _registry(), []
+    provider = registry.get_provider_for_request.return_value
+    inner = provider.chat_completion
+
+    async def spy(request):
+        seen.append((request.max_tokens, request.max_tokens_explicit))
+        return await inner(request)
+
+    provider.chat_completion = spy
+    with _world(registry):
+        await _run(FakeHttpClient(FakeReply(503)), _ctx())
+    assert len(seen) == 1 and seen[0][0] is not None and seen[0][1] is True
+
+
+@pytest.mark.asyncio
 async def test_a_connection_failure_before_any_output_fails_over():
     http, registry = FakeHttpClient(error=aiohttp.ClientConnectionError("refused")), _registry()
     with _world(registry) as world:

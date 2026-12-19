@@ -188,8 +188,12 @@ async def test_ollama_stream_uses_prompt_payload_when_template_set():
 
 @pytest.mark.asyncio
 async def test_ollama_stream_uses_messages_payload_without_template():
-    """Without chat_template, stream_completion must keep the messages payload."""
+    """Without chat_template, stream_completion sends the executor's one chat payload (#23416)."""
+    import contextlib
+    import json as _json
+
     from llm_shared.models import LLMRequest
+    from llm_shared.providers.ollama import OllamaRequestExecutor
     from llm_shared.providers.ollama_provider import OllamaProvider
 
     provider = OllamaProvider(
@@ -203,13 +207,12 @@ async def test_ollama_stream_uses_messages_payload_without_template():
 
     captured_payload = {}
 
-    async def fake_post(url, headers, json, timeout):
+    def fake_post(url, headers, json, timeout):
         captured_payload.update(json)
 
         async def fake_content():
-            import json as _json
-
-            yield _json.dumps({"message": {"content": "Hey"}, "done": True}).encode("utf-8")
+            yield _json.dumps({"message": {"content": "Hey"}, "done": False}).encode("utf-8")
+            yield _json.dumps({"message": {"content": ""}, "done": True}).encode("utf-8")
 
         ctx = MagicMock()
         ctx.__aenter__ = AsyncMock(return_value=ctx)
@@ -218,14 +221,12 @@ async def test_ollama_stream_uses_messages_payload_without_template():
         ctx.content = fake_content()
         return ctx
 
-    with patch("llm_shared.providers.ollama_provider.get_http_client") as mock_client:
-        client = MagicMock()
-        client.post = fake_post
-        mock_client.return_value = client
+    @contextlib.asynccontextmanager
+    async def fake_session(_self):
+        yield MagicMock(post=fake_post)
 
-        chunks = []
-        async for chunk in provider.stream_completion(request):
-            chunks.append(chunk)
+    with patch.object(OllamaRequestExecutor, "_get_session", fake_session):
+        chunks = [chunk async for chunk in provider.stream_completion(request)]
 
     assert "messages" in captured_payload
     assert "prompt" not in captured_payload

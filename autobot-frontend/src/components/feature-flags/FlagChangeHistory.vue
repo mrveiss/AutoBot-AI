@@ -22,60 +22,42 @@
     </div>
 
     <!-- History Timeline -->
-    <div v-else class="history-timeline">
-      <div
-        v-for="(entry, index) in history"
-        :key="index"
-        class="timeline-entry"
-        :class="entry.mode"
-      >
-        <div class="timeline-marker">
-          <div class="marker-dot" :class="entry.mode">
-            <Icon :name="getModeIcon(entry.mode)" />
-          </div>
-          <div class="marker-line" v-if="index < history.length - 1"></div>
+    <BaseTimeline
+      v-else
+      :items="entries"
+      :label="$t('featureFlags.changeHistory.title')"
+      :format-time="formatTimestamp"
+      :style="{ '--aui-timeline-marker': '2.5rem' }"
+    >
+      <template #marker="{ item }">
+        <Icon :name="getModeIcon(item.mode)" />
+      </template>
+      <template #title="{ item }">
+        <BaseBadge :variant="MODE_VARIANT[item.mode] ?? 'neutral'" size="sm" :label="getModeLabel(item.mode)" />
+      </template>
+      <template #body="{ item }">
+        <p class="m-0 mb-2 text-sm">{{ getActionText(item.mode) }}</p>
+        <div class="flex gap-5 text-xs text-tertiary">
+          <span class="flex items-center gap-1">
+            <Icon name="user" />
+            {{ item.changed_by || t('featureFlags.changeHistory.system') }}
+          </span>
+          <span>{{ formatRelativeTime(item.timestamp) }}</span>
         </div>
-
-        <div class="timeline-content">
-          <div class="entry-header">
-            <span class="mode-badge" :class="entry.mode">
-              {{ getModeLabel(entry.mode) }}
-            </span>
-            <span class="timestamp">{{ formatTimestamp(entry.timestamp) }}</span>
-          </div>
-
-          <div class="entry-details">
-            <p class="action-text">{{ getActionText(entry.mode) }}</p>
-            <div class="meta-info">
-              <span class="changed-by">
-                <Icon name="user" />
-                {{ entry.changed_by || t('featureFlags.changeHistory.system') }}
-              </span>
-              <span class="relative-time">
-                {{ formatRelativeTime(entry.timestamp) }}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+      </template>
+    </BaseTimeline>
 
     <!-- Legend -->
     <div class="legend" v-if="history.length">
       <span class="legend-title">{{ t('featureFlags.changeHistory.modeLegend') }}</span>
       <div class="legend-items">
-        <div class="legend-item">
-          <span class="legend-dot disabled"></span>
-          <span>{{ t('featureFlags.changeHistory.modeDisabled') }}</span>
-        </div>
-        <div class="legend-item">
-          <span class="legend-dot log_only"></span>
-          <span>{{ t('featureFlags.changeHistory.modeLogOnly') }}</span>
-        </div>
-        <div class="legend-item">
-          <span class="legend-dot enforced"></span>
-          <span>{{ t('featureFlags.changeHistory.modeEnforced') }}</span>
-        </div>
+        <BaseBadge
+          v-for="mode in MODES"
+          :key="mode"
+          :variant="MODE_VARIANT[mode]"
+          size="xs"
+          :label="getModeLabel(mode)"
+        />
       </div>
     </div>
   </div>
@@ -88,7 +70,9 @@ import { useI18n } from 'vue-i18n';
 import type { EnforcementMode } from '@/utils/FeatureFlagsApiClient';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
 import { createDateFormatter } from '@/utils/formatHelpers'
-import { createRecencyFormatter } from '@autobot/ui'
+import { BaseBadge, BaseTimeline, createRecencyFormatter } from '@autobot/ui'
+import type { TimelineStatus } from '@autobot/ui'
+import { computed } from 'vue'
 
 const { t, locale } = useI18n();
 
@@ -98,10 +82,26 @@ interface HistoryEntry {
   changed_by: string;
 }
 
-defineProps<{
+const props = defineProps<{
   history: HistoryEntry[];
   loading: boolean;
 }>();
+
+const MODES: EnforcementMode[] = ['disabled', 'log_only', 'enforced'];
+const MODE_VARIANT: Record<EnforcementMode, 'neutral' | 'warning' | 'success'> = {
+  disabled: 'neutral',
+  log_only: 'warning',
+  enforced: 'success',
+};
+const MODE_STATUS: Record<EnforcementMode, TimelineStatus> = {
+  disabled: 'neutral',
+  log_only: 'warning',
+  enforced: 'success',
+};
+
+const entries = computed(() =>
+  props.history.map((entry, index) => ({ ...entry, id: String(index), status: MODE_STATUS[entry.mode] })),
+);
 
 // Methods
 const getModeLabel = (mode: EnforcementMode) => {
@@ -211,132 +211,6 @@ const formatRelativeTime = createRecencyFormatter({
   color: var(--text-secondary);
 }
 
-/* Timeline */
-.history-timeline {
-  display: flex;
-  flex-direction: column;
-}
-
-.timeline-entry {
-  display: flex;
-  gap: var(--spacing-5);
-}
-
-.timeline-marker {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.marker-dot {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--text-base);
-  flex-shrink: 0;
-}
-
-.marker-dot.disabled {
-  background: var(--bg-tertiary);
-  color: var(--text-muted);
-}
-
-.marker-dot.log_only {
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
-}
-
-.marker-dot.enforced {
-  background: var(--color-success-bg);
-  color: var(--color-success);
-}
-
-.marker-line {
-  width: 2px;
-  flex: 1;
-  background: var(--border-default);
-  margin: var(--spacing-2) var(--spacing-0);
-}
-
-.timeline-content {
-  flex: 1;
-  padding-bottom: var(--spacing-8);
-}
-
-.timeline-entry:last-child .timeline-content {
-  padding-bottom: var(--spacing-0);
-}
-
-.entry-header {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-3);
-  margin-bottom: var(--spacing-2);
-}
-
-.mode-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--spacing-1) var(--spacing-2-5);
-  border-radius: var(--radius-default);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-
-.mode-badge.disabled {
-  background: var(--bg-tertiary);
-  color: var(--text-muted);
-}
-
-.mode-badge.log_only {
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
-}
-
-.mode-badge.enforced {
-  background: var(--color-success-bg);
-  color: var(--color-success);
-}
-
-.timestamp {
-  font-size: var(--text-sm);
-  color: var(--text-tertiary);
-}
-
-.entry-details {
-  padding: var(--spacing-3-5);
-  background: var(--bg-primary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xl);
-}
-
-.action-text {
-  margin: var(--spacing-0) var(--spacing-0) var(--spacing-2-5);
-  font-size: var(--text-sm);
-  color: var(--text-primary);
-}
-
-.meta-info {
-  display: flex;
-  gap: var(--spacing-5);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-
-.changed-by {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-}
-
-.relative-time {
-  color: var(--text-muted);
-}
-
 /* Legend */
 .legend {
   margin-top: var(--spacing-6);
@@ -357,42 +231,8 @@ const formatRelativeTime = createRecencyFormatter({
   gap: var(--spacing-4);
 }
 
-.legend-item {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
-.legend-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-}
-
-.legend-dot.disabled {
-  background: var(--text-muted);
-}
-
-.legend-dot.log_only {
-  background: var(--color-warning);
-}
-
-.legend-dot.enforced {
-  background: var(--color-success);
-}
-
 /* Responsive */
 @media (max-width: 600px) {
-  .timeline-marker {
-    display: none;
-  }
-
-  .timeline-entry {
-    gap: var(--spacing-0);
-  }
-
   .legend {
     flex-direction: column;
     align-items: flex-start;
