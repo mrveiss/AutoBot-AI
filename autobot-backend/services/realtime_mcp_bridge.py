@@ -32,6 +32,7 @@ from typing import Any
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from chat_workflow.tool_call_loop import framed_tool_output
 from services.ai_line_enforcement import Outcome, enforce_line
 from services.mcp_aggregation import discover_and_resolve, server_id_from_uri
 
@@ -349,7 +350,8 @@ class RealtimeMCPBridge:
         start = time.monotonic()
         try:
             raw_result = await self._call_via_transport(entry, arguments)
-            content = self._format_result(raw_result)
+            # #22284: the result may hold web, mail or document text; the model gets it framed as data.
+            content = framed_tool_output(self._format_result(raw_result))
             latency_s = time.monotonic() - start
             await _audit_log(
                 "voice.realtime.tool_call",
@@ -379,7 +381,7 @@ class RealtimeMCPBridge:
                 details={**audit_details, "error": str(exc)},
             )
             await self._emit_telemetry(session_id, name, latency_s, "error")
-            return RealtimeToolResult(content=str(exc), is_error=True)
+            return RealtimeToolResult(content=framed_tool_output(str(exc)), is_error=True)
 
     @staticmethod
     async def _emit_telemetry(session_id: str | None, tool: str, latency_s: float, outcome: str) -> None:
