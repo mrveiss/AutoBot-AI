@@ -77416,8 +77416,8 @@ export interface components {
          * @enum {string}
          */
         ThinkingStage: "Problem Definition" | "Research" | "Analysis" | "Synthesis" | "Conclusion";
-        /** ThreatIntelStatusResponse */
-        ThreatIntelStatusResponse: {
+        /** ThreatIntelStatusWithKeyUrls */
+        ThreatIntelStatusWithKeyUrls: {
             /** Any Service Configured */
             any_service_configured: boolean;
             /** Virustotal */
@@ -77431,6 +77431,10 @@ export interface components {
             /** Cache Stats */
             cache_stats: {
                 [key: string]: unknown;
+            };
+            /** Key Urls */
+            key_urls?: {
+                [key: string]: string;
             };
         } & {
             [key: string]: unknown;
@@ -129672,7 +129676,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ThreatIntelStatusResponse"];
+                    "application/json": components["schemas"]["ThreatIntelStatusWithKeyUrls"];
                 };
             };
         };
