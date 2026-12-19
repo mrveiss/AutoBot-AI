@@ -395,10 +395,4 @@ REACH_ROOTS = {
         "autobot-slm-frontend/src",
         "libs/autobot-ui",
     ),
-    "repo_tests/one_bm25_formula_18183_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
-    "repo_tests/one_brand_mark_and_announcer_18240_test.py": (
-        "autobot-frontend/src",
-        "autobot-slm-frontend/src",
-        "libs/autobot-ui",
-    ),
 }
