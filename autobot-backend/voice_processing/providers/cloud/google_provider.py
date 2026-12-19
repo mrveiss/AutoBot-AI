@@ -5,7 +5,7 @@
 """
 Google Cloud STT v2 adapter (Issue #10147).
 
-Env var: GOOGLE_APPLICATION_CREDENTIALS (path to service-account JSON)
+Vault credential: GOOGLE_APPLICATION_CREDENTIALS (the service-account JSON itself, no key file on disk)
 API:     google-cloud-speech v2 (SpeechClient) with DiarizationConfig
 Privacy: Audio is sent to Google's Cloud — opt-in only.
 
@@ -13,7 +13,7 @@ Import guard: if google-cloud-speech is absent, is_configured returns False
 and the class is never registered.  Pattern mirrors diarization_service.py.
 """
 
-import os
+import json
 from typing import List, Optional
 
 from autobot_shared.logging_manager import get_logger
@@ -36,22 +36,23 @@ except ImportError:
 class GoogleSpeechProvider(CloudSpeechProvider):
     """Google Cloud Speech-to-Text v2 with speaker diarization."""
 
-    # Google uses a credentials file, not a simple API key.
-    # We treat the credentials path as the "key" for is_configured.
+    # Google uses a service-account JSON, not a simple API key: the vault holds the JSON text and
+    # ``_api_key`` (from the base class) is that text.
     _api_key_env = "GOOGLE_APPLICATION_CREDENTIALS"
-
-    def __init__(self) -> None:
-        # Call super to log warning if env var unset
-        super().__init__()
-        # Override: the value is a file path, not a bearer token
-        self._credentials_path: Optional[str] = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
 
     @property
     def is_configured(self) -> bool:
-        """True only when the google lib is present AND credentials file exists."""
-        if not _google_available:
-            return False
-        return bool(self._credentials_path and os.path.isfile(self._credentials_path))
+        """True only when the google lib is present AND the vault holds the service-account JSON."""
+        return _google_available and bool(self._api_key)
+
+    def _build_client(self):
+        """A SpeechClient built from the vaulted service-account JSON (no key file on disk)."""
+        from google.oauth2 import service_account  # type: ignore[import]
+
+        info = json.loads(self._api_key or "")
+        return _google_speech.SpeechClient(  # type: ignore[union-attr]
+            credentials=service_account.Credentials.from_service_account_info(info)
+        )
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Transcribe audio via Google Cloud STT v2 in a thread pool."""
@@ -67,7 +68,7 @@ class GoogleSpeechProvider(CloudSpeechProvider):
         with open(audio_path, "rb") as fh:
             audio_bytes = fh.read()
 
-        client = _google_speech.SpeechClient()  # type: ignore[union-attr]
+        client = self._build_client()
         audio = _google_speech.RecognitionAudio(content=audio_bytes)  # type: ignore[union-attr]
         diarization_config = _google_speech.SpeakerDiarizationConfig(  # type: ignore[union-attr]
             enable_speaker_diarization=True,

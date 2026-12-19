@@ -97,6 +97,11 @@ LLM_OAUTH_CLIENT_SECRET_NAMES: frozenset[str] = frozenset(
 )
 #: Realtime voice seam provider credentials (#23169). Vault only -- there is no env fallback for these.
 REALTIME_VOICE_KEY_NAMES: frozenset[str] = frozenset({"GEMINI_API_KEY", "ELEVENLABS_API_KEY", "ULTRAVOX_API_KEY"})
+#: Cloud speech-to-text credentials (#23409). ``GOOGLE_APPLICATION_CREDENTIALS`` keeps its name but the vault holds
+#: the service-account JSON itself, not a key-file path. Vault only: env is a migration source via the env-keys import.
+SPEECH_PROVIDER_KEY_NAMES: frozenset[str] = frozenset(
+    {"DEEPGRAM_API_KEY", "ASSEMBLYAI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"}
+)
 #: The full set of names eligible for capture-time mirroring and startup
 #: hydration -- provider-agnostic per #15267's suggestion, since this module
 #: is no longer LLM-only once search joins it.
@@ -108,6 +113,7 @@ VAULT_RESOLVED_CREDENTIAL_NAMES: frozenset[str] = (
     | VIDEO_PROVIDER_KEY_NAMES
     | LLM_OAUTH_CLIENT_SECRET_NAMES
     | REALTIME_VOICE_KEY_NAMES
+    | SPEECH_PROVIDER_KEY_NAMES
 )
 
 #: Which module resolves each name -- the ``secret_dependencies`` edge
@@ -121,6 +127,7 @@ _CREDENTIAL_CONSUMERS: dict[str, str] = {
     **{name: "llm_shared.llm_oauth_registry" for name in LLM_OAUTH_CLIENT_SECRET_NAMES},
     **{name: "voice_processing.providers.lv.tilde_provider" for name in ("TILDE_API_KEY",)},
     **{name: "voice_processing.realtime.seam" for name in REALTIME_VOICE_KEY_NAMES},
+    **{name: "voice_processing.providers.cloud.base" for name in SPEECH_PROVIDER_KEY_NAMES},
     "SLACK_BOT_TOKEN": "integrations.capability_registry",  # pragma: allowlist secret  # nosec B105
     "DISCORD_BOT_TOKEN": "integrations.capability_registry",  # pragma: allowlist secret  # nosec B105
     "GOOGLE_API_KEY": "services.provider_health.providers",  # pragma: allowlist secret  # nosec B105

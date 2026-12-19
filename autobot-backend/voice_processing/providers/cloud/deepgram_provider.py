@@ -5,7 +5,7 @@
 """
 Deepgram cloud ASR adapter (Issue #10147).
 
-Env var: DEEPGRAM_API_KEY
+Vault credential: DEEPGRAM_API_KEY
 API:     Deepgram Listen REST API with diarize=true
 Privacy: Audio is sent off-box — opt-in only (key must be set explicitly).
 """

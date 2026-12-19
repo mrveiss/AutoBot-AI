@@ -6,7 +6,7 @@
 Cloud Speech Provider base class (Issue #10147).
 
 All cloud ASR adapters extend CloudSpeechProvider which:
-- Reads an API key from an env var (fail-soft when absent)
+- Resolves its API key from the secrets vault on every use (fail-soft when absent)
 - Sets diarizes=True so the orchestrator can skip local Pyannote
 - Exposes _DEFAULT_TIMEOUT, the long (600s) per-request timeout subclasses
   pass to autobot_shared.http_client.get_http_client().tracked_request()
@@ -34,7 +34,7 @@ class CloudSpeechProvider(SpeechProvider):
     opt-in — a provider is only registered when its API key is present.
     """
 
-    #: env var name that holds the API key for this provider
+    #: vault credential name (in ``VAULT_RESOLVED_CREDENTIAL_NAMES``) that holds the API key for this provider
     _api_key_env: str = ""
 
     #: audio is sent to a third-party API
@@ -43,18 +43,26 @@ class CloudSpeechProvider(SpeechProvider):
     #: cloud providers always return speaker labels
     diarizes: bool = True
 
-    def __init__(self) -> None:
-        self._api_key: Optional[str] = os.environ.get(self._api_key_env) if self._api_key_env else None
-        if not self._api_key:
-            logger.debug(
-                "%s: %s not set — provider unconfigured. " "Set the env var to enable this cloud ASR provider.",
-                self.__class__.__name__,
-                self._api_key_env,
-            )
+    @property
+    def _api_key(self) -> Optional[str]:
+        """The vault's current key for ``_api_key_env``, resolved on every read so a rotation needs no restart.
+
+        Env is never read here (#23409): it reaches the vault only through the human-approved env-keys import.
+        An unreadable vault key is refused (``None``), never served from the environment.
+        """
+        if not self._api_key_env:
+            return None
+        from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
+
+        try:
+            return resolve_provider_key(self._api_key_env, "") or None
+        except VaultKeyUnavailableError as exc:
+            logger.error("%s: vault key %s unavailable: %s", self.__class__.__name__, self._api_key_env, exc)
+            return None
 
     @property
     def is_configured(self) -> bool:
-        """True when the API key is present in the environment."""
+        """True when the vault holds the API key."""
         return bool(self._api_key)
 
     def is_available(self) -> bool:

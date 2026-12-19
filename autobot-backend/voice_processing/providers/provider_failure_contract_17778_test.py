@@ -54,14 +54,14 @@ def _transport_error():
 
 
 @pytest.fixture
-def deepgram(monkeypatch):
-    monkeypatch.setenv("DEEPGRAM_API_KEY", "k")
+def deepgram(speech_vault):
+    speech_vault("DEEPGRAM_API_KEY", "k")
     return DeepgramProvider()
 
 
 @pytest.fixture
-def assemblyai(monkeypatch):
-    monkeypatch.setenv("ASSEMBLYAI_API_KEY", "k")
+def assemblyai(speech_vault):
+    speech_vault("ASSEMBLYAI_API_KEY", "k")
     return AssemblyAIProvider()
 
 
@@ -128,11 +128,11 @@ async def test_assemblyai_poll_http_error_raises_at_once_instead_of_looping(asse
 
 
 @pytest.fixture
-def google(audio, monkeypatch):
+def google(monkeypatch, speech_vault):
     import voice_processing.providers.cloud.google_provider as gmod
 
     monkeypatch.setattr(gmod, "_google_available", True)
-    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", audio)
+    speech_vault("GOOGLE_APPLICATION_CREDENTIALS", '{"type": "service_account"}')  # pragma: allowlist secret
     return GoogleSpeechProvider()
 
 
@@ -410,11 +410,11 @@ async def test_english_cloud_failure_then_whisper_missing_never_reaches_generic(
 
 
 @pytest.mark.asyncio
-async def test_latvian_cloud_failure_then_late_missing_never_reaches_tilde(tilde, audio, monkeypatch):
+async def test_latvian_cloud_failure_then_late_missing_never_reaches_tilde(tilde, audio, monkeypatch, speech_vault):
     import voice_processing.providers.cloud.google_provider as gmod
 
     monkeypatch.setattr(gmod, "_google_available", True)
-    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", audio)
+    speech_vault("GOOGLE_APPLICATION_CREDENTIALS", '{"type": "service_account"}')  # pragma: allowlist secret
     google = GoogleSpeechProvider()
     registry = SpeechProviderRegistry()
     registry.register("lv", google, priority=20)
@@ -432,12 +432,12 @@ async def test_latvian_cloud_failure_then_late_missing_never_reaches_tilde(tilde
 
 
 @pytest.mark.asyncio
-async def test_the_opt_in_lifts_the_one_external_limit(tilde, audio, monkeypatch):
+async def test_the_opt_in_lifts_the_one_external_limit(tilde, audio, monkeypatch, speech_vault):
     import voice_processing.providers.cloud.google_provider as gmod
 
     monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", "true")
     monkeypatch.setattr(gmod, "_google_available", True)
-    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", audio)
+    speech_vault("GOOGLE_APPLICATION_CREDENTIALS", '{"type": "service_account"}')  # pragma: allowlist secret
     google = GoogleSpeechProvider()
     registry = SpeechProviderRegistry()
     registry.register("lv", google, priority=20)

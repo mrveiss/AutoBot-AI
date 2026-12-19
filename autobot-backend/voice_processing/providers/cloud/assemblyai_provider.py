@@ -5,7 +5,7 @@
 """
 AssemblyAI cloud ASR adapter (Issue #10147).
 
-Env var: ASSEMBLYAI_API_KEY
+Vault credential: ASSEMBLYAI_API_KEY
 API:     AssemblyAI v2 upload → submit (speaker_labels=true) → poll
 Privacy: Audio is sent off-box — opt-in only (key must be set explicitly).
 """

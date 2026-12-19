@@ -8,7 +8,7 @@ Unit tests for cloud ASR provider adapters (Issue #10147).
 All HTTP calls are mocked — no live API required.
 """
 
-import os
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -17,6 +17,8 @@ from voice_processing.providers import ProviderFailed, ProviderUnavailable
 from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.providers.cloud.google_provider import GoogleSpeechProvider
+
+_SA_JSON = '{"type": "service_account", "project_id": "p"}'  # pragma: allowlist secret
 
 # ── fixtures ──────────────────────────────────────────────────────────────────
 
@@ -33,21 +35,19 @@ def audio_file(tmp_path):
 
 
 def test_base_is_configured_false_when_no_key():
-    with patch.dict(os.environ, {}, clear=False):
-        os.environ.pop("DEEPGRAM_API_KEY", None)
-        p = DeepgramProvider()
+    p = DeepgramProvider()
     assert not p.is_configured
 
 
-def test_base_is_configured_true_when_key_set():
-    with patch.dict(os.environ, {"DEEPGRAM_API_KEY": "test-key"}):
-        p = DeepgramProvider()
+def test_base_is_configured_true_when_key_set(speech_vault):
+    speech_vault("DEEPGRAM_API_KEY", "test-key")
+    p = DeepgramProvider()
     assert p.is_configured
 
 
-def test_cloud_provider_diarizes_flag():
-    with patch.dict(os.environ, {"DEEPGRAM_API_KEY": "k"}):
-        p = DeepgramProvider()
+def test_cloud_provider_diarizes_flag(speech_vault):
+    speech_vault("DEEPGRAM_API_KEY", "k")
+    p = DeepgramProvider()
     assert p.diarizes is True
 
 
@@ -73,7 +73,7 @@ DEEPGRAM_RESPONSE = {
 
 
 @pytest.mark.asyncio
-async def test_deepgram_transcribe_request_shape(audio_file):
+async def test_deepgram_transcribe_request_shape(audio_file, speech_vault):
     """Verify Deepgram sends correct params and auth header."""
     from autobot_shared.http_client import get_http_client
 
@@ -83,8 +83,8 @@ async def test_deepgram_transcribe_request_shape(audio_file):
     mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
     mock_resp.__aexit__ = AsyncMock(return_value=False)
 
-    with patch.dict(os.environ, {"DEEPGRAM_API_KEY": "dg-key-123"}):
-        provider = DeepgramProvider()
+    speech_vault("DEEPGRAM_API_KEY", "dg-key-123")
+    provider = DeepgramProvider()
 
     manager = get_http_client()
     with patch.object(manager, "tracked_request", return_value=mock_resp) as mock_tracked_request:
@@ -104,7 +104,7 @@ async def test_deepgram_transcribe_request_shape(audio_file):
 
 
 @pytest.mark.asyncio
-async def test_deepgram_raises_on_api_error(audio_file):
+async def test_deepgram_raises_on_api_error(audio_file, speech_vault):
     from autobot_shared.http_client import get_http_client
 
     mock_resp = AsyncMock()
@@ -113,8 +113,8 @@ async def test_deepgram_raises_on_api_error(audio_file):
     mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
     mock_resp.__aexit__ = AsyncMock(return_value=False)
 
-    with patch.dict(os.environ, {"DEEPGRAM_API_KEY": "bad-key"}):
-        provider = DeepgramProvider()
+    speech_vault("DEEPGRAM_API_KEY", "bad-key")
+    provider = DeepgramProvider()
 
     manager = get_http_client()
     with patch.object(manager, "tracked_request", return_value=mock_resp):
@@ -124,9 +124,7 @@ async def test_deepgram_raises_on_api_error(audio_file):
 
 @pytest.mark.asyncio
 async def test_deepgram_no_key_is_unavailable(audio_file):
-    with patch.dict(os.environ, {}, clear=False):
-        os.environ.pop("DEEPGRAM_API_KEY", None)
-        provider = DeepgramProvider()
+    provider = DeepgramProvider()
     assert provider.is_available() is False
     with pytest.raises(ProviderUnavailable):
         await provider.transcribe(audio_file, "en")
@@ -145,7 +143,7 @@ ASSEMBLYAI_COMPLETED = {
 
 
 @pytest.mark.asyncio
-async def test_assemblyai_transcribe_request_shape(audio_file):
+async def test_assemblyai_transcribe_request_shape(audio_file, speech_vault):
     """Verify upload→submit→poll flow and speaker label mapping."""
     from autobot_shared.http_client import get_http_client
 
@@ -167,8 +165,8 @@ async def test_assemblyai_transcribe_request_shape(audio_file):
     poll_resp.__aenter__ = AsyncMock(return_value=poll_resp)
     poll_resp.__aexit__ = AsyncMock(return_value=False)
 
-    with patch.dict(os.environ, {"ASSEMBLYAI_API_KEY": "aai-key"}):
-        provider = AssemblyAIProvider()
+    speech_vault("ASSEMBLYAI_API_KEY", "aai-key")
+    provider = AssemblyAIProvider()
 
     manager = get_http_client()
     with patch.object(manager, "tracked_request", side_effect=[upload_resp, submit_resp, poll_resp]):
@@ -185,9 +183,7 @@ async def test_assemblyai_transcribe_request_shape(audio_file):
 
 @pytest.mark.asyncio
 async def test_assemblyai_no_key_is_unavailable(audio_file):
-    with patch.dict(os.environ, {}, clear=False):
-        os.environ.pop("ASSEMBLYAI_API_KEY", None)
-        provider = AssemblyAIProvider()
+    provider = AssemblyAIProvider()
     with pytest.raises(ProviderUnavailable):
         await provider.transcribe(audio_file, "en")
 
@@ -196,15 +192,15 @@ async def test_assemblyai_no_key_is_unavailable(audio_file):
 
 
 @pytest.mark.asyncio
-async def test_google_not_configured_when_lib_absent(audio_file):
+async def test_google_not_configured_when_lib_absent(audio_file, speech_vault):
     """When google-cloud-speech is not installed, is_configured=False."""
     import voice_processing.providers.cloud.google_provider as gmod
 
     original = gmod._google_available
     try:
         gmod._google_available = False
-        with patch.dict(os.environ, {"GOOGLE_APPLICATION_CREDENTIALS": audio_file}):
-            provider = GoogleSpeechProvider()
+        speech_vault("GOOGLE_APPLICATION_CREDENTIALS", _SA_JSON)
+        provider = GoogleSpeechProvider()
         assert not provider.is_configured
         with pytest.raises(ProviderUnavailable):
             await provider.transcribe(audio_file, "en")
@@ -214,17 +210,13 @@ async def test_google_not_configured_when_lib_absent(audio_file):
 
 @pytest.mark.asyncio
 async def test_google_not_configured_when_no_credentials():
-    with patch.dict(os.environ, {}, clear=False):
-        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
-        provider = GoogleSpeechProvider()
+    provider = GoogleSpeechProvider()
     assert not provider.is_configured
 
 
 @pytest.mark.asyncio
-async def test_google_transcribe_uses_diarization_config(audio_file, tmp_path):
-    """When lib + credentials present, verify diarization config is passed."""
-    creds_file = tmp_path / "creds.json"
-    creds_file.write_text("{}", encoding="utf-8")  # noqa: async_blocking_io
+async def test_google_transcribe_uses_diarization_config(audio_file, speech_vault):
+    """When lib + vaulted credentials present, verify diarization config is passed."""
 
     mock_word = MagicMock()
     mock_word.word = "Hello"
@@ -250,11 +242,15 @@ async def test_google_transcribe_uses_diarization_config(audio_file, tmp_path):
     original = gmod._google_available
     try:
         gmod._google_available = True
-        with patch.dict(os.environ, {"GOOGLE_APPLICATION_CREDENTIALS": str(creds_file)}):
-            provider = GoogleSpeechProvider()
+        speech_vault("GOOGLE_APPLICATION_CREDENTIALS", _SA_JSON)
+        provider = GoogleSpeechProvider()
 
-        with patch("voice_processing.providers.cloud.google_provider._google_speech") as mock_speech:
+        with (
+            patch("google.oauth2.service_account.Credentials.from_service_account_info") as from_info,
+            patch("voice_processing.providers.cloud.google_provider._google_speech") as mock_speech,
+        ):
             mock_speech.SpeechClient.return_value = mock_client
+            from_info.return_value = "creds"
             mock_speech.RecognitionAudio = MagicMock(return_value=MagicMock())
             mock_speech.SpeakerDiarizationConfig = MagicMock(return_value=MagicMock())
             mock_speech.RecognitionConfig = MagicMock(return_value=MagicMock())
@@ -267,6 +263,9 @@ async def test_google_transcribe_uses_diarization_config(audio_file, tmp_path):
         assert segments[0].text == "Hello"
         # Verify diarization config was constructed
         mock_speech.SpeakerDiarizationConfig.assert_called_once()
+        # the client is built from the vaulted JSON, no key file
+        from_info.assert_called_once_with(json.loads(_SA_JSON))
+        mock_speech.SpeechClient.assert_called_once_with(credentials="creds")
     finally:
         gmod._google_available = original
 
@@ -274,17 +273,60 @@ async def test_google_transcribe_uses_diarization_config(audio_file, tmp_path):
 # ── Provider metadata ─────────────────────────────────────────────────────────
 
 
-def test_provider_names():
-    with patch.dict(os.environ, {"DEEPGRAM_API_KEY": "k"}):
-        assert DeepgramProvider().provider_name == "Deepgram"
-    with patch.dict(os.environ, {"ASSEMBLYAI_API_KEY": "k"}):
-        assert AssemblyAIProvider().provider_name == "AssemblyAI"
+def test_provider_names(speech_vault):
+    speech_vault("DEEPGRAM_API_KEY", "k")
+    assert DeepgramProvider().provider_name == "Deepgram"
+    speech_vault("ASSEMBLYAI_API_KEY", "k")
+    assert AssemblyAIProvider().provider_name == "AssemblyAI"
     assert GoogleSpeechProvider().provider_name == "Google Cloud STT"
 
 
-def test_supported_languages_non_empty():
-    with patch.dict(os.environ, {"DEEPGRAM_API_KEY": "k"}):
-        assert len(DeepgramProvider().supported_languages) > 0
-    with patch.dict(os.environ, {"ASSEMBLYAI_API_KEY": "k"}):
-        assert len(AssemblyAIProvider().supported_languages) > 0
+def test_supported_languages_non_empty(speech_vault):
+    speech_vault("DEEPGRAM_API_KEY", "k")
+    assert len(DeepgramProvider().supported_languages) > 0
+    speech_vault("ASSEMBLYAI_API_KEY", "k")
+    assert len(AssemblyAIProvider().supported_languages) > 0
     assert len(GoogleSpeechProvider().supported_languages) > 0
+
+
+# ── rotation takes effect without a restart (#23409) ─────────────────────────
+
+
+@pytest.mark.parametrize(
+    "provider_cls, name",
+    [
+        (DeepgramProvider, "DEEPGRAM_API_KEY"),
+        (AssemblyAIProvider, "ASSEMBLYAI_API_KEY"),
+        (GoogleSpeechProvider, "GOOGLE_APPLICATION_CREDENTIALS"),
+    ],
+)
+def test_a_vault_rotation_reaches_the_provider_without_a_restart(provider_cls, name, speech_vault):
+    provider = provider_cls()  # built once: the key is resolved per read, not at construction
+    assert provider._api_key is None
+    speech_vault(name, "old-value")
+    assert provider._api_key == "old-value"  # pragma: allowlist secret
+    speech_vault(name, "rotated-value")
+    assert provider._api_key == "rotated-value"  # pragma: allowlist secret
+
+
+@pytest.mark.parametrize("name", ["DEEPGRAM_API_KEY", "ASSEMBLYAI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"])
+def test_the_speech_names_are_vault_resolved_and_ignore_the_environment(name, monkeypatch):
+    from services.provider_key_names import _CREDENTIAL_CONSUMERS, VAULT_RESOLVED_CREDENTIAL_NAMES
+
+    monkeypatch.setenv(name, "from-env")
+    assert name in VAULT_RESOLVED_CREDENTIAL_NAMES and name in _CREDENTIAL_CONSUMERS
+    for cls in (DeepgramProvider, AssemblyAIProvider, GoogleSpeechProvider):
+        assert cls()._api_key is None  # env never serves a speech credential
+
+
+def test_google_builds_its_client_from_the_vault_json_not_a_key_file(speech_vault):
+    import voice_processing.providers.cloud.google_provider as gmod
+
+    speech_vault("GOOGLE_APPLICATION_CREDENTIALS", _SA_JSON)
+    with (
+        patch.object(gmod, "_google_speech") as speech,
+        patch("google.oauth2.service_account.Credentials.from_service_account_info", return_value="creds") as from_info,
+    ):
+        GoogleSpeechProvider()._build_client()
+    from_info.assert_called_once_with(json.loads(_SA_JSON))
+    speech.SpeechClient.assert_called_once_with(credentials="creds")
