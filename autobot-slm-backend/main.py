@@ -74,7 +74,7 @@ from api.voice_proxy import router as voice_proxy_router
 from autobot_shared.fastapi_validation_handlers import register_validation_error_handlers
 from autobot_shared.integrity_manifest import verify_integrity_at_startup
 from autobot_shared.logging_manager import setup_logging
-from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, effective_ssh_user
 from autobot_shared.stream_logging import (
     build_stderr_handler,
     build_stdout_handler,
@@ -403,7 +403,7 @@ async def _ensure_local_node() -> None:
             ansible_name=_SLM_NODE_ID,
             hostname=hostname,
             ip_address=local_ip,
-            ssh_user="autobot",
+            ssh_user=effective_ssh_user(),
             ssh_port=DEFAULT_SSH_PORT,
             auth_method="key",
             status=NodeStatus.ONLINE.value,
