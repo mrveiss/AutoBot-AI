@@ -48,12 +48,16 @@ REMOTE_FLAG_TTL_SECONDS = env_int("AUTOBOT_REMOTE_APPROVAL_FLAG_TTL_SECONDS", 60
 #: that were checked. One script, so a registration made between the check and the swap is not touched. The
 #: tombstone keeps the hash's remaining life (or ARGV[5] seconds if it had none) and has no target, so a session
 #: whose backing was lost stays "revoked" (no remote answerer, no fall-back to a wider list) until its owner
-#: registers again or clears it, or the tombstone expires.
+#: registers again or clears it. When the tombstone expires the session reads as never registered, exactly as an
+#: unrevoked registration does at the end of its life, so the configured approver list applies again from then.
+#: A missing key is never tombstoned, whatever the arguments.
 _REVOKE_IF_UNCHANGED_LUA = """
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
 local v = redis.call('HMGET', KEYS[1], 'bound_secret_id', 'bound_version', 'allowed_senders')
 if (v[1] or '') == ARGV[1] and (v[2] or '') == ARGV[2] and (v[3] or '') == ARGV[3] then
   local ttl = redis.call('PTTL', KEYS[1])
   redis.call('DEL', KEYS[1])
+  if ttl == 0 then return 1 end
   redis.call('HSET', KEYS[1], 'revoked', ARGV[4])
   if ttl > 0 then
     redis.call('PEXPIRE', KEYS[1], ttl)

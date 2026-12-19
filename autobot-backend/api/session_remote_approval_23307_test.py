@@ -21,74 +21,13 @@ from services import remote_approval_routing as routing_module
 from services.remote_approval import DeliveredApproval, reply_is_authorised
 from services.remote_approval_routing import RemoteApprovalRouting, deliver_approval
 from services.slack_identity import SlackIdentity
+from testkit.fake_remote_routing_redis import FakeRedis
 
 SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
 GW = "any.destination:hint-1"
 URL = f"/api/chat/sessions/{SID}/remote-approval"
 OWNER = "owner-1"
 VERIFIED = SlackIdentity(team_id="T1", user_id="U_OWNER", secret_version="v1")
-
-
-class _Pipe:
-    """A MULTI/EXEC stand-in: queued commands apply together on execute()."""
-
-    def __init__(self, redis):
-        self._redis = redis
-        self._ops = []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_exc):
-        return False
-
-    def delete(self, key):
-        self._ops.append(lambda: self._redis.hashes.pop(key, None))
-        return self
-
-    def hset(self, key, mapping):
-        self._ops.append(lambda: self._redis.hashes.__setitem__(key, {k: v.encode() for k, v in mapping.items()}))
-        return self
-
-    def expire(self, key, ttl):
-        self._ops.append(lambda: self._redis.ttls.__setitem__(key, ttl))
-        return self
-
-    async def execute(self):
-        for op in self._ops:
-            op()
-        self._redis.transactions += 1
-        return [True] * len(self._ops)
-
-
-class FakeRedis:
-    def __init__(self):
-        self.hashes = {}
-        self.ttls = {}
-        self.transactions = 0
-
-    def pipeline(self, transaction=True):
-        return _Pipe(self)
-
-    async def hset(self, key, mapping):
-        self.hashes[key] = {k: v.encode() for k, v in mapping.items()}
-
-    async def expire(self, key, ttl):
-        return True
-
-    async def delete(self, key):
-        self.hashes.pop(key, None)
-
-    async def hgetall(self, key):
-        return {k.encode(): v for k, v in self.hashes.get(key, {}).items()}
-
-    async def eval(self, script, numkeys, key, secret_id, version, senders, reason, ttl):
-        stored = self.hashes.get(key, {})
-        current = tuple(stored.get(f, b"").decode() for f in ("bound_secret_id", "bound_version", "allowed_senders"))
-        if current != (secret_id, version, senders):
-            return 0
-        self.hashes[key] = {"revoked": reason.encode()}
-        return 1
 
 
 def _ownership(reason="owner_match"):

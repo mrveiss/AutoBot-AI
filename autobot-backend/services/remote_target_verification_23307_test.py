@@ -17,74 +17,13 @@ from services import remote_approval_routing as routing_module
 from services.remote_approval_routing import RemoteApprovalRouting, RemoteTarget
 from services.remote_target_verification import Verdict
 from services.slack_identity import SlackIdentity, SlackUnavailable
+from testkit.fake_remote_routing_redis import FakeRedis
 
 SID = "s-1"
 KEY = f"approval:remote:{SID}"
 REVOKED = {KEY: {"revoked": b"backing_lost"}}
 BOUND = RemoteTarget("slack", "C1", ("U1",), bound_secret_id="sec", bound_owner_id="own", bound_version="v1")
 SAME = SlackIdentity(team_id="T", user_id="U1", secret_version="v1")
-
-
-class _Pipe:
-    """A MULTI/EXEC stand-in: queued commands apply together on execute()."""
-
-    def __init__(self, redis):
-        self._redis = redis
-        self._ops = []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_exc):
-        return False
-
-    def delete(self, key):
-        self._ops.append(lambda: self._redis.hashes.pop(key, None))
-        return self
-
-    def hset(self, key, mapping):
-        self._ops.append(lambda: self._redis.hashes.__setitem__(key, {k: v.encode() for k, v in mapping.items()}))
-        return self
-
-    def expire(self, key, ttl):
-        self._ops.append(lambda: self._redis.ttls.__setitem__(key, ttl))
-        return self
-
-    async def execute(self):
-        for op in self._ops:
-            op()
-        self._redis.transactions += 1
-        return [True] * len(self._ops)
-
-
-class FakeRedis:
-    def __init__(self):
-        self.hashes = {}
-        self.ttls = {}
-        self.transactions = 0
-
-    def pipeline(self, transaction=True):
-        return _Pipe(self)
-
-    async def hset(self, key, mapping):
-        self.hashes[key] = {k: v.encode() for k, v in mapping.items()}
-
-    async def expire(self, key, ttl):
-        return True
-
-    async def delete(self, key):
-        self.hashes.pop(key, None)
-
-    async def hgetall(self, key):
-        return {k.encode(): v for k, v in self.hashes.get(key, {}).items()}
-
-    async def eval(self, script, numkeys, key, secret_id, version, senders, reason, ttl):
-        stored = self.hashes.get(key, {})
-        current = tuple(stored.get(f, b"").decode() for f in ("bound_secret_id", "bound_version", "allowed_senders"))
-        if current != (secret_id, version, senders):
-            return 0
-        self.hashes[key] = {"revoked": reason.encode()}
-        return 1
 
 
 @pytest.fixture
@@ -256,6 +195,12 @@ async def test_the_real_script_spares_a_re_registered_hash(real_redis):
 @pytest.mark.asyncio
 async def test_the_real_script_on_a_missing_key_returns_zero_and_creates_no_tombstone(real_redis):
     assert await real_redis.eval(routing_module._REVOKE_IF_UNCHANGED_LUA, 1, KEY, *_LUA_ARGS) == 0
+    assert await real_redis.exists(KEY) == 0
+
+
+@pytest.mark.asyncio
+async def test_the_real_script_never_tombstones_a_missing_key_even_under_all_empty_args(real_redis):
+    assert await real_redis.eval(routing_module._REVOKE_IF_UNCHANGED_LUA, 1, KEY, "", "", "", "backing_lost", 60) == 0
     assert await real_redis.exists(KEY) == 0
 
 
