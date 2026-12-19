@@ -73,9 +73,12 @@ jobs:
 
       - uses: ./.github/actions/setup-python-suite
 
-      # #23424: a self-hosted workspace keeps .git/hooks between jobs; the hook needs `pre-commit` on PATH.
+      # #23424: the repo hook a self-hosted workspace keeps in .git/hooks needs `pre-commit` on PATH. It goes into
+      # the overlay, never the shared suite venv (#22943).
+      - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+        run: bash scripts/ci/overlay_venv.sh
       - name: Install pre-commit for the repo's git hooks
-        run: bash scripts/ci/install_pre_commit.sh
+        run: python -m pip install --quiet pre-commit
 
       - name: Re-pin every stale floor
         id: repin
