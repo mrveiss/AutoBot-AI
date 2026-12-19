@@ -172,17 +172,6 @@ async def init_database() -> None:
     )
 
 
-@asynccontextmanager
-async def isolated_session_factory() -> AsyncGenerator[async_sessionmaker[AsyncSession], None]:
-    """A session factory on a private, unpooled engine, disposed on exit (#18094).
-
-    For one-shot work on a short-lived event loop outside the app's own loop -- e.g.
-    provider-key hydration from a Celery worker init or a CLI.
-    """
-    async with shared_db.isolated_session_factory(get_deployment_config().postgres_url) as factory:
-        yield factory
-
-
 def reset_after_fork() -> None:
     """Drop the engine and session factory inherited from a parent process (#20887).
 
