@@ -53,6 +53,14 @@ describe("sessions.list paging parameters (#23227)", () => {
     expect(query.get("team_id")).toBe("t1");
   });
 
+  test("list(undefined, undefined, 2) sends page=2 and no per_page key", async () => {
+    const bot = new AutoBot({ baseUrl: "http://localhost:8000" });
+    await bot.sessions.list(undefined, undefined, 2);
+    const query = sentQuery();
+    expect(query.get("page")).toBe("2");
+    expect(query.has("per_page")).toBe(false);
+  });
+
   test("list() sends neither paging key", async () => {
     const bot = new AutoBot({ baseUrl: "http://localhost:8000" });
     await bot.sessions.list();
