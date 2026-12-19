@@ -160,6 +160,7 @@ async def test_a_lost_lease_during_the_late_pass_is_raised_not_swallowed(tmp_pat
         await indexer.index_directory(str(tmp_path))
 
     assert indexer._late_edges is None
+    assert indexer._hash_cache.get(indexer._cache_key("a_caller.py")) is None, "the interrupted caller stays cached"
 
 
 @pytest.mark.asyncio
@@ -200,7 +201,7 @@ async def test_re_resolve_reports_the_files_whose_update_failed(monkeypatch) -> 
 
     from autobot_shared.code_graph import resolve_call
 
-    edge = {"target_name": "helper", "module_path": "m", "current_class": None}
+    edge = {"kind": "calls", "target_name": "helper", "module_path": "m", "current_class": None}
     first = resolve_call("helper", "m", None, set())
     pending = {"bad.py": [("c1", edge, first)], "good.py": [("c2", edge, first)]}
 

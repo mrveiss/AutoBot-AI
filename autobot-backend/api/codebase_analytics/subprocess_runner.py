@@ -27,7 +27,7 @@ from .indexing_executor import (
     _SUBPROCESS_PROGRESS_TIMEOUT,
     _SUBPROCESS_WATCHDOG_INTERVAL,
 )
-from .progress_tracker import load_task_from_redis
+from .progress_tracker import _forget_save_failure, load_task_from_redis
 from .run_status import (
     STATUS_CANCELLED,
     STATUS_FAILED,
@@ -250,11 +250,19 @@ async def _run_indexing_subprocess(
     create_initial_state_fn() returns the initial task state, save_task_fn(task_id) persists it to Redis (async),
     mark_task_failed_fn(task_id, error) marks it failed.
     """
-    async with tasks_lock:
-        # #20491: known from the first save, so no reader takes it for another source's job.
-        indexing_tasks[task_id] = {**create_initial_state_fn(), "source_id": source_id}
-        await save_task_fn(task_id)
+    try:
+        async with tasks_lock:
+            # #20491: known from the first save, so no reader takes it for another source's job.
+            indexing_tasks[task_id] = {**create_initial_state_fn(), "source_id": source_id}
+            await save_task_fn(task_id)
+        await _supervise_subprocess(task_id, root_path, mark_task_failed_fn, save_task_fn, source_id)
+    finally:
+        # #18764: the worker's saves clear the worker's set; this process's record ends with its supervision.
+        _forget_save_failure(task_id)
 
+
+async def _supervise_subprocess(task_id: str, root_path: str, mark_task_failed_fn, save_task_fn, source_id) -> None:
+    """Wait for the indexing subprocess; record a crash as failed, a clean exit as terminal."""
     returncode, kill_reason = await _launch_and_wait(task_id, root_path, source_id)
     if returncode != 0:
         await _handle_subprocess_crash(

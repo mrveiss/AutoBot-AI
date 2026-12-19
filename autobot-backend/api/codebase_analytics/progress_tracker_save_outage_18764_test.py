@@ -141,3 +141,20 @@ async def test_a_failing_final_save_leaves_no_outage_record(outage) -> None:
     await pt._save_task_to_redis(TASK, tasks)
 
     assert pt._failing_saves == set()
+
+
+@pytest.mark.asyncio
+async def test_the_supervisor_drops_its_own_outage_record_when_supervision_ends(monkeypatch) -> None:
+    """Its initial save failed in this process; the worker's later saves clear only the worker's set."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from api.codebase_analytics import subprocess_runner as sr
+
+    async def _failed_save(task_id):
+        pt._failing_saves.add(task_id)
+
+    monkeypatch.setattr(sr, "_launch_and_wait", AsyncMock(return_value=(0, None)))
+    monkeypatch.setattr(sr, "_record_terminal_if_done", AsyncMock())
+    await sr._run_indexing_subprocess("t-sup", "/repo", {}, asyncio.Lock(), dict, _failed_save, MagicMock())
+    assert "t-sup" not in pt._failing_saves

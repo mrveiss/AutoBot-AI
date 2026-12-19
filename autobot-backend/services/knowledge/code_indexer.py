@@ -938,8 +938,16 @@ class CodeIndexer:
             for path in paths:
                 self._accumulate(aggregate, await self.index_file(str(path), root_dir=root_dir, force=force))
             await self._re_resolve_late_edges(aggregate)
+        except BaseException:
+            self._forget_pending_late_files()  # cancellation and WriteFenced still propagate
+            raise
         finally:
             self._late_edges = None
+
+    def _forget_pending_late_files(self) -> None:
+        """An interrupted run never re-resolved its late edges: drop those callers' hashes so the next run does."""
+        for rel_path in self._late_edges or {}:
+            self._forget_file(rel_path)
 
     async def _re_resolve_late_edges(self, aggregate: CodeIndexResult) -> None:
         """#22985: resolve the calls a later file defined, now that every node of the run is known."""
