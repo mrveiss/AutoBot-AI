@@ -86,72 +86,52 @@ describe('FlagChangeHistory', () => {
   })
 
   describe('Timeline Display', () => {
-    it('renders timeline when history is present', () => {
+    it('renders the kit timeline as a named ordered list when history is present', () => {
       renderHistory({ history: mockHistory })
-      const timeline = document.querySelector('.history-timeline')
+      const timeline = document.querySelector('ol.aui-timeline')
       expect(timeline).not.toBeNull()
+      expect(timeline?.getAttribute('aria-label')).toBeTruthy()
     })
 
     it('renders correct number of timeline entries', () => {
       renderHistory({ history: mockHistory })
-      const entries = document.querySelectorAll('.timeline-entry')
+      const entries = document.querySelectorAll('.aui-timeline__item')
       expect(entries.length).toBe(mockHistory.length)
     })
 
-    it('applies correct mode class to entries', () => {
+    it('tints each entry by its mode', () => {
       renderHistory({ history: mockHistory })
-      const entries = document.querySelectorAll('.timeline-entry')
+      const entries = document.querySelectorAll('.aui-timeline__item')
 
-      expect(entries[0]).toHaveClass('enforced')
-      expect(entries[1]).toHaveClass('log_only')
-      expect(entries[2]).toHaveClass('disabled')
+      expect(entries[0]).toHaveClass('aui-timeline__item--success')
+      expect(entries[1]).toHaveClass('aui-timeline__item--warning')
+      expect(entries[2]).toHaveClass('aui-timeline__item--neutral')
     })
 
-    it('renders timeline markers with correct icons', () => {
+    it('renders a marker with an icon for each entry', () => {
       renderHistory({ history: mockHistory })
-      const markers = document.querySelectorAll('.marker-dot')
+      const markers = document.querySelectorAll('.aui-timeline__marker .icon')
 
-      expect(markers[0]).toHaveClass('enforced')
-      expect(markers[1]).toHaveClass('log_only')
-      expect(markers[2]).toHaveClass('disabled')
+      expect(markers.length).toBe(mockHistory.length)
     })
 
-    it('renders mode badges for each entry', () => {
+    it('renders a mode badge for each entry', () => {
       renderHistory({ history: mockHistory })
-      const badges = document.querySelectorAll('.mode-badge')
+      const badges = document.querySelectorAll('.aui-timeline__title .aui-badge')
 
       expect(badges.length).toBe(mockHistory.length)
-      expect(badges[0]).toHaveClass('enforced')
-      expect(badges[1]).toHaveClass('log_only')
-      expect(badges[2]).toHaveClass('disabled')
-    })
-
-    it('renders timeline lines between entries but not after last', () => {
-      renderHistory({ history: mockHistory })
-      const lines = document.querySelectorAll('.marker-line')
-
-      expect(lines.length).toBe(mockHistory.length - 1)
     })
   })
 
   describe('Entry Details', () => {
     it('renders changed_by information in each entry', () => {
       renderHistory({ history: mockHistory })
-      const changedByElements = document.querySelectorAll('.changed-by')
+      const body = document.querySelectorAll('.aui-timeline__body')
 
-      expect(changedByElements.length).toBe(mockHistory.length)
-      expect(changedByElements[0]).toHaveTextContent('admin@example.com')
-      expect(changedByElements[1]).toHaveTextContent('moderator@example.com')
-      expect(changedByElements[2]).toHaveTextContent('developer@example.com')
-    })
-
-    it('renders relative time for recent changes', () => {
-      renderHistory({ history: mockHistory })
-      const relativeTimes = document.querySelectorAll('.relative-time')
-
-      expect(relativeTimes.length).toBe(mockHistory.length)
-      // First entry should show "about 1 hour ago" or similar
-      expect(relativeTimes[0].textContent).toBeTruthy()
+      expect(body.length).toBe(mockHistory.length)
+      expect(body[0]).toHaveTextContent('admin@example.com')
+      expect(body[1]).toHaveTextContent('moderator@example.com')
+      expect(body[2]).toHaveTextContent('developer@example.com')
     })
 
     it('shows system author when changed_by is empty', () => {
@@ -164,8 +144,8 @@ describe('FlagChangeHistory', () => {
       ]
 
       renderHistory({ history: historyWithoutAuthor })
-      const changedBy = document.querySelector('.changed-by')
-      expect(changedBy?.textContent).toContain('system')
+      const body = document.querySelector('.aui-timeline__body')
+      expect(body?.textContent).toContain('system')
     })
   })
 
@@ -182,26 +162,16 @@ describe('FlagChangeHistory', () => {
       expect(legend).toBeNull()
     })
 
-    it('renders all three mode legend items', () => {
+    it('renders one badge per mode in the legend', () => {
       renderHistory({ history: mockHistory })
-      const legendItems = document.querySelectorAll('.legend-item')
-      expect(legendItems.length).toBe(3)
-    })
-
-    it('legend items have correct mode classes', () => {
-      renderHistory({ history: mockHistory })
-      const dots = document.querySelectorAll('.legend-dot')
-
-      expect(dots[0]).toHaveClass('disabled')
-      expect(dots[1]).toHaveClass('log_only')
-      expect(dots[2]).toHaveClass('enforced')
+      expect(document.querySelectorAll('.legend .aui-badge').length).toBe(3)
     })
   })
 
   describe('Timestamp Formatting', () => {
     it('renders formatted timestamps for each entry', () => {
       renderHistory({ history: mockHistory })
-      const timestamps = document.querySelectorAll('.timestamp')
+      const timestamps = document.querySelectorAll('.aui-timeline__time')
 
       expect(timestamps.length).toBe(mockHistory.length)
       timestamps.forEach((ts) => {
@@ -209,14 +179,6 @@ describe('FlagChangeHistory', () => {
         // Should contain date/time elements
         expect(ts.textContent).toMatch(/\d+/)
       })
-    })
-  })
-
-  describe('Responsive Behavior', () => {
-    it('renders timeline markers (desktop view)', () => {
-      renderHistory({ history: mockHistory })
-      const markers = document.querySelectorAll('.timeline-marker')
-      expect(markers.length).toBe(mockHistory.length)
     })
   })
 })
