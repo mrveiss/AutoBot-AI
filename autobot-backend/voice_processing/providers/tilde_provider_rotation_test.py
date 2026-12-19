@@ -84,10 +84,7 @@ async def test_the_chain_checks_availability_off_the_event_loop(audio) -> None:
     assert status != "unavailable"  # the key resolved, so the chain went on to transcribe
 
 
-def test_the_environment_never_serves_the_tilde_key(monkeypatch) -> None:
+def test_the_environment_never_serves_the_tilde_key(empty_reachable_provider_key_vault, monkeypatch) -> None:
     """Env is only a migration source via the env-keys import (#23409): the provider never reads it."""
-    import services.provider_key_vault as vault_mod
-
-    monkeypatch.setattr(vault_mod, "_vault_state", vault_mod.VAULT_REACHABLE)
     monkeypatch.setenv("TILDE_API_KEY", "from-env")
     assert _provider().api_key is None

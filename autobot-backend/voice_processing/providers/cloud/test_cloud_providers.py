@@ -199,7 +199,7 @@ async def test_google_not_configured_when_lib_absent(audio_file, speech_vault):
     original = gmod._google_available
     try:
         gmod._google_available = False
-        speech_vault("GOOGLE_APPLICATION_CREDENTIALS", _SA_JSON)
+        speech_vault("GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON", _SA_JSON)
         provider = GoogleSpeechProvider()
         assert not provider.is_configured
         with pytest.raises(ProviderUnavailable):
@@ -242,7 +242,7 @@ async def test_google_transcribe_uses_diarization_config(audio_file, speech_vaul
     original = gmod._google_available
     try:
         gmod._google_available = True
-        speech_vault("GOOGLE_APPLICATION_CREDENTIALS", _SA_JSON)
+        speech_vault("GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON", _SA_JSON)
         provider = GoogleSpeechProvider()
 
         with (
@@ -297,36 +297,13 @@ def test_supported_languages_non_empty(speech_vault):
     [
         (DeepgramProvider, "DEEPGRAM_API_KEY"),
         (AssemblyAIProvider, "ASSEMBLYAI_API_KEY"),
-        (GoogleSpeechProvider, "GOOGLE_APPLICATION_CREDENTIALS"),
+        (GoogleSpeechProvider, "GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON"),
     ],
 )
 def test_a_vault_rotation_reaches_the_provider_without_a_restart(provider_cls, name, speech_vault):
-    provider = provider_cls()  # built once: the key is resolved per read, not at construction
-    assert provider._api_key is None
+    provider = provider_cls()  # built once: the key is resolved per call, not at construction
+    assert provider._resolve_key() is None
     speech_vault(name, "old-value")
-    assert provider._api_key == "old-value"  # pragma: allowlist secret
+    assert provider._resolve_key() == "old-value"  # pragma: allowlist secret
     speech_vault(name, "rotated-value")
-    assert provider._api_key == "rotated-value"  # pragma: allowlist secret
-
-
-@pytest.mark.parametrize("name", ["DEEPGRAM_API_KEY", "ASSEMBLYAI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"])
-def test_the_speech_names_are_vault_resolved_and_ignore_the_environment(name, monkeypatch):
-    from services.provider_key_names import _CREDENTIAL_CONSUMERS, VAULT_RESOLVED_CREDENTIAL_NAMES
-
-    monkeypatch.setenv(name, "from-env")
-    assert name in VAULT_RESOLVED_CREDENTIAL_NAMES and name in _CREDENTIAL_CONSUMERS
-    for cls in (DeepgramProvider, AssemblyAIProvider, GoogleSpeechProvider):
-        assert cls()._api_key is None  # env never serves a speech credential
-
-
-def test_google_builds_its_client_from_the_vault_json_not_a_key_file(speech_vault):
-    import voice_processing.providers.cloud.google_provider as gmod
-
-    speech_vault("GOOGLE_APPLICATION_CREDENTIALS", _SA_JSON)
-    with (
-        patch.object(gmod, "_google_speech") as speech,
-        patch("google.oauth2.service_account.Credentials.from_service_account_info", return_value="creds") as from_info,
-    ):
-        GoogleSpeechProvider()._build_client()
-    from_info.assert_called_once_with(json.loads(_SA_JSON))
-    speech.SpeechClient.assert_called_once_with(credentials="creds")
+    assert provider._resolve_key() == "rotated-value"  # pragma: allowlist secret

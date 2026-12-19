@@ -13,6 +13,8 @@ All cloud ASR adapters extend CloudSpeechProvider which:
   for audio upload/poll calls (#12979) — no private per-provider session.
 """
 
+import asyncio
+import logging
 import os
 from abc import abstractmethod
 from typing import List, Optional
@@ -20,6 +22,7 @@ from typing import List, Optional
 import aiohttp
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from voice_processing.providers import ProviderFailed, ProviderUnavailable, SpeechProvider, TranscriptSegment
 
 logger = get_logger(__name__)
@@ -43,12 +46,12 @@ class CloudSpeechProvider(SpeechProvider):
     #: cloud providers always return speaker labels
     diarizes: bool = True
 
-    @property
-    def _api_key(self) -> Optional[str]:
-        """The vault's current key for ``_api_key_env``, resolved on every read so a rotation needs no restart.
+    def _resolve_key(self) -> Optional[str]:
+        """The vault's current key for ``_api_key_env``, read once per call so a rotation needs no restart.
 
-        Env is never read here (#23409): it reaches the vault only through the human-approved env-keys import.
-        An unreadable vault key is refused (``None``), never served from the environment.
+        Synchronous and possibly blocking (the first read in an unhydrated process hydrates from the vault):
+        async callers run it with ``asyncio.to_thread``. Env is never read (#23409). An unreadable vault key is
+        refused (``None``), never served from the environment, and logged once per name, not on every poll.
         """
         if not self._api_key_env:
             return None
@@ -57,24 +60,38 @@ class CloudSpeechProvider(SpeechProvider):
         try:
             return resolve_provider_key(self._api_key_env, "") or None
         except VaultKeyUnavailableError as exc:
-            logger.error("%s: vault key %s unavailable: %s", self.__class__.__name__, self._api_key_env, exc)
+            log_once(
+                logger,
+                logging.ERROR,
+                f"unavailable:{self._api_key_env}",
+                "%s: vault key %s unavailable: %s",
+                self.__class__.__name__,
+                self._api_key_env,
+                exc,
+            )
             return None
+
+    def _usable(self, key: Optional[str]) -> bool:
+        """Whether *key* (from :meth:`_resolve_key`) lets this provider run; subclasses may validate its shape."""
+        return bool(key)
 
     @property
     def is_configured(self) -> bool:
-        """True when the vault holds the API key."""
-        return bool(self._api_key)
+        """True when the vault holds a usable key. Blocking: call it off the event loop."""
+        return self._usable(self._resolve_key())
 
     def is_available(self) -> bool:
         """A cloud provider can run only when configured (key or credentials present)."""
         return self.is_configured
 
-    def _require_ready(self, audio_path: str) -> None:
-        """Raise the typed failure for a missing key or audio file (never ``[]``)."""
-        if not self.is_configured:
+    async def _ready_key(self, audio_path: str) -> str:
+        """The key for this call, resolved once off the event loop, or the typed failure (never ``[]``)."""
+        key = await asyncio.to_thread(self._resolve_key)
+        if not self._usable(key) or key is None:
             raise ProviderUnavailable(f"{self.provider_name}: not configured")
         if not os.path.exists(audio_path):
             raise ProviderFailed(f"{self.provider_name}: audio file not found")
+        return key
 
     @abstractmethod
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
@@ -92,6 +109,7 @@ class CloudSpeechProvider(SpeechProvider):
 
     # ── shared helpers ────────────────────────────────────────────────────────
 
-    def _auth_header(self) -> str:
-        """Return 'Bearer <key>' auth header value."""
-        return f"Bearer {self._api_key}"
+    @staticmethod
+    def _auth_header(key: str) -> str:
+        """Return the 'Bearer <key>' auth header value for the key read once for this call."""
+        return f"Bearer {key}"

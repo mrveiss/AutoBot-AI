@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Speech-provider tests run against an in-memory vault, never the environment or a real vault (#23409)."""
+"""Speech-provider tests store keys in the shared empty vault state, never the environment (#23409).
+
+The vault internals are patched in one place, ``testkit.provider_key_vault_state`` (an autouse fixture in the
+backend ``conftest.py``); this fixture only adds the ``store`` helper on top of it.
+"""
 
 from __future__ import annotations
 
@@ -11,17 +15,12 @@ from collections.abc import Callable
 import pytest
 
 
-@pytest.fixture(autouse=True)
-def speech_vault(monkeypatch) -> Callable[[str, str], None]:
-    """An empty, reachable vault; the returned ``store(name, value)`` stores or rotates a key in it."""
+@pytest.fixture
+def speech_vault(empty_reachable_provider_key_vault) -> Callable[[str, str], None]:
+    """``store(name, value)`` stores or rotates a key in the empty, reachable vault."""
     import services.provider_key_vault as vault_mod
 
-    keys: dict[str, str] = {}
-    monkeypatch.setattr(vault_mod, "_hydrated_keys", keys)
-    monkeypatch.setattr(vault_mod, "_vault_state", vault_mod.VAULT_REACHABLE)
-    monkeypatch.setattr(vault_mod, "_unreadable_keys", set())
-
     def store(name: str, value: str) -> None:
-        keys[name] = value
+        vault_mod._hydrated_keys[name] = value
 
     return store

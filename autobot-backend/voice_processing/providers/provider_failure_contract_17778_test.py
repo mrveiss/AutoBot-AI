@@ -132,7 +132,7 @@ def google(monkeypatch, speech_vault):
     import voice_processing.providers.cloud.google_provider as gmod
 
     monkeypatch.setattr(gmod, "_google_available", True)
-    speech_vault("GOOGLE_APPLICATION_CREDENTIALS", '{"type": "service_account"}')  # pragma: allowlist secret
+    speech_vault("GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON", '{"type": "service_account"}')  # pragma: allowlist secret
     return GoogleSpeechProvider()
 
 
@@ -414,7 +414,7 @@ async def test_latvian_cloud_failure_then_late_missing_never_reaches_tilde(tilde
     import voice_processing.providers.cloud.google_provider as gmod
 
     monkeypatch.setattr(gmod, "_google_available", True)
-    speech_vault("GOOGLE_APPLICATION_CREDENTIALS", '{"type": "service_account"}')  # pragma: allowlist secret
+    speech_vault("GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON", '{"type": "service_account"}')  # pragma: allowlist secret
     google = GoogleSpeechProvider()
     registry = SpeechProviderRegistry()
     registry.register("lv", google, priority=20)
@@ -437,7 +437,7 @@ async def test_the_opt_in_lifts_the_one_external_limit(tilde, audio, monkeypatch
 
     monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", "true")
     monkeypatch.setattr(gmod, "_google_available", True)
-    speech_vault("GOOGLE_APPLICATION_CREDENTIALS", '{"type": "service_account"}')  # pragma: allowlist secret
+    speech_vault("GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON", '{"type": "service_account"}')  # pragma: allowlist secret
     google = GoogleSpeechProvider()
     registry = SpeechProviderRegistry()
     registry.register("lv", google, priority=20)

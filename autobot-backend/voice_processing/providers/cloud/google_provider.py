@@ -5,7 +5,8 @@
 """
 Google Cloud STT v2 adapter (Issue #10147).
 
-Vault credential: GOOGLE_APPLICATION_CREDENTIALS (the service-account JSON itself, no key file on disk)
+Vault credential: GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON (the service-account JSON itself, no key file on disk;
+         distinct from the SDK's GOOGLE_APPLICATION_CREDENTIALS key-file path, which this module never reads)
 API:     google-cloud-speech v2 (SpeechClient) with DiarizationConfig
 Privacy: Audio is sent to Google's Cloud — opt-in only.
 
@@ -14,10 +15,12 @@ and the class is never registered.  Pattern mirrors diarization_service.py.
 """
 
 import json
+import logging
 from typing import List, Optional
 
 from autobot_shared.logging_manager import get_logger
-from voice_processing.providers import TranscriptSegment, failures_as_provider_failed
+from autobot_shared.logging_once import log_once
+from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
 from voice_processing.providers.cloud.base import CloudSpeechProvider
 
 logger = get_logger(__name__)
@@ -33,42 +36,66 @@ except ImportError:
     logger.warning("google-cloud-speech not installed — GoogleSpeechProvider will not be available.")
 
 
+def _service_account_info(key: Optional[str]) -> Optional[dict]:
+    """The parsed service-account JSON object in *key*, or None when it is not one (a path, bad JSON, wrong type)."""
+    try:
+        info = json.loads(key or "")
+    except ValueError:
+        return None
+    return info if isinstance(info, dict) and info.get("type") == "service_account" else None
+
+
 class GoogleSpeechProvider(CloudSpeechProvider):
     """Google Cloud Speech-to-Text v2 with speaker diarization."""
 
-    # Google uses a service-account JSON, not a simple API key: the vault holds the JSON text and
-    # ``_api_key`` (from the base class) is that text.
-    _api_key_env = "GOOGLE_APPLICATION_CREDENTIALS"
+    # Google uses a service-account JSON, not a simple API key: the vault holds the JSON text.
+    _api_key_env = "GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON"  # pragma: allowlist secret  # nosec B105
 
-    @property
-    def is_configured(self) -> bool:
-        """True only when the google lib is present AND the vault holds the service-account JSON."""
-        return _google_available and bool(self._api_key)
+    def _usable(self, key: Optional[str]) -> bool:
+        """True only when the google lib is present AND *key* is a service-account JSON object (never logs it)."""
+        if not _google_available or not key:
+            return False
+        if _service_account_info(key) is None:
+            log_once(
+                logger,
+                logging.ERROR,
+                f"invalid:{self._api_key_env}",
+                "GoogleSpeechProvider: vault value %s is not a service-account JSON object; provider unconfigured",
+                self._api_key_env,
+            )
+            return False
+        return True
 
-    def _build_client(self):
-        """A SpeechClient built from the vaulted service-account JSON (no key file on disk)."""
+    @staticmethod
+    def _build_client(key: str):
+        """A SpeechClient built from the vaulted service-account JSON *key* (no key file on disk)."""
         from google.oauth2 import service_account  # type: ignore[import]
 
-        info = json.loads(self._api_key or "")
-        return _google_speech.SpeechClient(  # type: ignore[union-attr]
-            credentials=service_account.Credentials.from_service_account_info(info)
-        )
+        try:
+            creds = service_account.Credentials.from_service_account_info(_service_account_info(key))
+        except Exception as exc:  # the message may quote credential fields: report the type only
+            raise ProviderFailed(
+                f"Google Cloud STT: service-account credential rejected ({type(exc).__name__})"
+            ) from exc
+        return _google_speech.SpeechClient(credentials=creds)  # type: ignore[union-attr]
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Transcribe audio via Google Cloud STT v2 in a thread pool."""
-        self._require_ready(audio_path)
+        key = await self._ready_key(audio_path)
         with failures_as_provider_failed(self.provider_name):
             import asyncio
 
-            return await asyncio.get_event_loop().run_in_executor(None, self._sync_transcribe, audio_path, language)
+            return await asyncio.get_event_loop().run_in_executor(
+                None, self._sync_transcribe, audio_path, language, key
+            )
 
-    def _sync_transcribe(self, audio_path: str, language: Optional[str]) -> List[TranscriptSegment]:
+    def _sync_transcribe(self, audio_path: str, language: Optional[str], key: str) -> List[TranscriptSegment]:
         """Blocking Google STT call (run in thread pool)."""
         lang = language or "en-US"
         with open(audio_path, "rb") as fh:
             audio_bytes = fh.read()
 
-        client = self._build_client()
+        client = self._build_client(key)
         audio = _google_speech.RecognitionAudio(content=audio_bytes)  # type: ignore[union-attr]
         diarization_config = _google_speech.SpeakerDiarizationConfig(  # type: ignore[union-attr]
             enable_speaker_diarization=True,
