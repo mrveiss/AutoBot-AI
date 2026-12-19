@@ -1270,6 +1270,9 @@
     "speech": {
       "url": "a link",
       "path": "a file path"
+    },
+    "errors": {
+      "inUse": "This voice is being used by a synthesis right now. Try deleting it again in a moment."
     }
   },
   "analytics": {

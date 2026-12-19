@@ -783,6 +783,9 @@
     "speech": {
       "url": "saite",
       "path": "faila ceļš"
+    },
+    "errors": {
+      "inUse": "Šī balss pašlaik tiek izmantota runas sintēzei. Mēģiniet to dzēst vēlreiz pēc brīža."
     }
   },
   "analytics": {
