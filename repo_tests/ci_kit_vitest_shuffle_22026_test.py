@@ -26,7 +26,9 @@ def test_the_kit_step_runs_an_ordered_pass_then_every_fixed_seed():
     seeds = step["env"]["KIT_SHUFFLE_SEEDS"].split()
     assert len(seeds) == _SEED_COUNT and len(set(seeds)) == _SEED_COUNT, seeds
     assert all(seed.isdigit() for seed in seeds), "a seed is a fixed number, never a per-run random value"
-    assert "kit_vitest_pass.sh ordered" in step["run"]
+    run = step["run"]
+    assert "kit_vitest_pass.sh ordered" in run
+    assert run.index("kit_vitest_pass.sh ordered") < run.index("for seed in"), "the ordered pass runs first"
     assert 'read -ra seeds <<< "$KIT_SHUFFLE_SEEDS"' in step["run"]
     assert 'for seed in "${seeds[@]}"' in step["run"] and 'kit_vitest_pass.sh "$seed"' in step["run"]
 
@@ -36,7 +38,9 @@ def test_the_kit_step_blocks_on_a_failing_pass():
     assert not step.get("continue-on-error"), "a failing order is a defect to fix, never a soft signal"
     script = _SCRIPT.read_text(encoding="utf-8")
     assert "set -euo pipefail" in script
-    assert 'exit "$status"' in script, "the pass exits with vitest's status after printing durations"
+    assert "|| status=$?" in script, "vitest's own exit status is kept"
+    assert script.rstrip().endswith('exit "$status"'), "the pass exits with vitest's status after printing durations"
+    assert "|| true" not in script and "|| true" not in step["run"], "no pass may swallow a failure"
 
 
 def test_each_pass_prints_its_seed_and_records_per_test_durations():

@@ -23,7 +23,7 @@ fi
 echo "::group::kit vitest pass: ${label}"
 echo "kit vitest pass ${label}${order_args:+ (shuffle seed ${label})}"
 status=0
-npx vitest run "${order_args[@]}" --reporter=default --reporter=json --outputFile.json="$out" || status=$?
+npx vitest run ${order_args[@]+"${order_args[@]}"} --reporter=default --reporter=json --outputFile.json="$out" || status=$?
 echo "::endgroup::"
 
 if [ -s "$out" ]; then
@@ -34,7 +34,7 @@ if [ -s "$out" ]; then
     rows.sort((x, y) => y[0] - x[0]).slice(0, Number(process.argv[2])).forEach(([ms, name]) => {
       console.log(`${String(Math.round(ms)).padStart(7)} ms  ${name}`);
     });
-  ' "$out" "$slowest"
+  ' "$out" "$slowest" || echo "::warning::duration summary unavailable for pass ${label}"
 fi
 
 if [ "$status" -ne 0 ]; then
