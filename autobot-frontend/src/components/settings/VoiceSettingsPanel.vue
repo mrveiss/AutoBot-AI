@@ -23,7 +23,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
       />
       <span class="voice-name">{{ $t('voice.micProcessing.label') }}</span>
     </label>
-    <p :id="micHintId" class="m-0 px-3 pb-2 text-sm text-secondary">{{ $t('voice.micProcessing.hint') }}</p>
+    <p :id="micHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary">{{ $t('voice.micProcessing.hint') }}</p>
 
     <div class="voice-list" v-if="!loading">
       <!-- Default (no profile) -->
