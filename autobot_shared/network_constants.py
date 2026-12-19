@@ -316,7 +316,7 @@ def _vnc_page_url(host: str) -> str:
     return f"http://{host}:{NetworkConstants.VNC_PORT}{config.port.vnc_client_path}"
 
 
-_LAZY_SERVICE_URLS: dict = {
+_LAZY_SERVICE_URLS: dict = {  # #12773: each URL is built on access, never at import, so SSOT changes reach a process
     "BACKEND_API": lambda: f"http://{NetworkConstants.MAIN_MACHINE_IP}:{NetworkConstants.BACKEND_PORT}",
     "BACKEND_LOCAL": lambda: f"http://{NetworkConstants.LOCALHOST_NAME}:{NetworkConstants.BACKEND_PORT}",
     "FRONTEND_VM": _profile.served_frontend_url,
