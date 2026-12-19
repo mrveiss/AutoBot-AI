@@ -45,3 +45,31 @@ register_env_var(
         range=(1.0, 86400.0),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE",
+        type=float,
+        default=0.5,
+        description=(
+            "Lowest probability at which the language Whisper hears in an upload's first 30 s is used to route "
+            "it. Below it, a language token in the filename decides; with none, Whisper transcribes with no "
+            "language hint and detects the language itself (voice_processing/language_detection.py, #22302)."
+        ),
+        component="voice",
+        range=(0.0, 1.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_DEFAULT_LANGUAGE",
+        type=str,
+        default="en",
+        description=(
+            "Language an upload is transcribed in when its audio cannot be heard for language identification "
+            "(Whisper not loadable, unreadable audio) and its filename names none (#22302)."
+        ),
+        component="voice",
+    )
+)

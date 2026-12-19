@@ -21,6 +21,10 @@ from autobot_shared.pinned_model_registry import ModelIntegrityError
 
 logger = get_logger(__name__)
 
+#: The routing key for audio whose language identification stayed below its confidence threshold (#22302):
+#: providers registered under it take no language hint and let the model detect the language itself.
+AUTO_LANGUAGE = "auto"
+
 
 @dataclass
 class TranscriptSegment:
@@ -165,10 +169,16 @@ class ProviderTranscription:
 class SpeechProviderRegistry:
     """Registry for language-keyed speech providers."""
 
+    #: Set by ``registry_init.initialize_providers`` once it has filled this registry (#22302), so its two
+    #: callers (the import-time call and the startup lifespan) never register every provider twice. Declared
+    #: on the class too, so an autospec'd registry carries it.
+    defaults_registered: bool = False
+
     def __init__(self):
         """Initialize empty provider registry."""
         self._providers: Dict[str, List[SpeechProvider]] = {}
         self._primary_external: Dict[str, SpeechProvider] = {}
+        self.defaults_registered = False
 
     def declare_primary_external(self, language: str, provider: SpeechProvider) -> None:
         """Declare *provider* the primary external provider of *language* (owner decision, #17778).
