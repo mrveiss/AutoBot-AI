@@ -8,17 +8,20 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-#: The shape of a channel id (a destination hint, never an authorisation input) and of a stored secret id.
+#: The shape of a stored secret id (and of a channel id on the non-Slack targets the response may still echo).
 _ID_PATTERN = r"^[A-Za-z0-9_.:-]{1,128}$"
 #: What the response states about who may answer, so a client never presents ``channel_id`` as the audience.
-ANSWER_AUTHORITY = "verified Slack identity of the session owner; channel_id is a destination hint only"
+ANSWER_AUTHORITY = "verified Slack identity of the session owner"
 
 
 class RemoteApprovalRegister(BaseModel):
-    """Body of ``PUT /chat/sessions/{session_id}/remote-approval``; there is deliberately no sender field."""
+    """Body of ``PUT /chat/sessions/{session_id}/remote-approval``; there is deliberately no sender or channel field.
+
+    A Slack target carries no channel: approvals go to the server's Slack approvals channel. A ``channel_id`` an older
+    client still sends is ignored (pydantic drops unknown fields), never stored.
+    """
 
     secret_id: str = Field(pattern=_ID_PATTERN)
-    channel_id: str = Field(pattern=_ID_PATTERN)
 
 
 class RemoteApprovalData(BaseModel):

@@ -70254,8 +70254,6 @@ export interface components {
         RemoteApprovalRegister: {
             /** Secret Id */
             secret_id: string;
-            /** Channel Id */
-            channel_id: string;
         } & {
             [key: string]: unknown;
         };

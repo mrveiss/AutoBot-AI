@@ -75,7 +75,7 @@ def _data(
         session_id=session_id,
         registered=True,
         platform=target.platform,
-        channel_id=target.channel_id,
+        channel_id=None if target.platform == _PLATFORM else target.channel_id,  # a Slack target has no channel
         answer_authority=ANSWER_AUTHORITY,
     )
 
@@ -84,7 +84,6 @@ def _verified_target(body: RemoteApprovalRegister, owner_id: str, identity: Slac
     """The target bound to the secret and the verified identity; the request names no sender."""
     return RemoteTarget(
         platform=_PLATFORM,
-        channel_id=body.channel_id,
         allowed_senders=(identity.user_id,),
         bound_secret_id=body.secret_id,
         bound_owner_id=owner_id,
@@ -136,10 +135,9 @@ async def register_remote_approval(
 ):
     """Register where this session's approvals are asked remotely.
 
-    ``channel_id`` is a destination hint, validated for shape only: nothing here proves the question is delivered
-    only to the owner. The answer authority is separate and comes only from the verified Slack identity of the
-    owner's own stored user token; a request can never name who may answer. The target is bound to that secret and
-    stops holding when the secret is deleted or rotated.
+    The body names no channel and no sender: approvals go to the server's Slack approvals channel, and the answer
+    authority comes only from the verified Slack identity of the owner's own stored user token. The target is bound
+    to that secret and stops holding when the secret is deleted or rotated.
     """
     owner_id = _owner_id(ownership)
     try:

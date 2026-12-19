@@ -19,7 +19,6 @@ import api.chat_session_sharing as sharing
 import api.session_remote_approval as route
 from services import remote_approval_routing as routing_module
 from services import slack_identity as identity_module
-from services.remote_approval import DeliveredApproval, reply_is_authorised
 from services.remote_approval_routing import RemoteApprovalRouting, deliver_approval
 from services.slack_identity import SlackIdentity, SlackUnavailable
 from testkit.fake_remote_routing_redis import FakeRedis
@@ -57,13 +56,13 @@ def client(redis):
 
 
 def _body(**extra):
-    return {"secret_id": "sec-1", "channel_id": GW, **extra}
+    return {"secret_id": "sec-1", **extra}
 
 
 def test_owner_registers_reads_and_clears(client):
     assert client.put(URL, json=_body()).status_code == 200
     got = client.get(URL).json()["data"]
-    assert (got["registered"], got["platform"], got["channel_id"]) == (True, "slack", GW)
+    assert (got["registered"], got["platform"], got["channel_id"]) == (True, "slack", None)
     assert client.delete(URL).status_code == 200
     assert client.get(URL).json()["data"]["registered"] is False
 
@@ -97,10 +96,12 @@ def test_no_verified_identity_is_409_and_registers_nothing(client, redis):
     assert redis.hashes == {}
 
 
-def test_channel_id_is_a_shape_validated_hint_not_checked_against_any_session(client):
+def test_a_channel_id_an_older_client_still_sends_is_ignored_and_never_stored_or_echoed(client, redis):
     response = client.put(URL, json=_body(channel_id="C0123456789"))
     assert response.status_code == 200
-    assert "destination hint only" in response.json()["data"]["answer_authority"]
+    assert response.json()["data"]["channel_id"] is None
+    stored = [v for h in redis.hashes.values() for v in h.values() if isinstance(v, bytes)]
+    assert not any(b"0123456789" in v for v in stored)
 
 
 @pytest.mark.parametrize("reason", ["auth_disabled", "enforcement_disabled"])
@@ -127,21 +128,17 @@ def test_store_down_is_503(client):
         assert client.put(URL, json=_body()).status_code == 503
 
 
-@pytest.mark.parametrize("channel_id", ["", "has space", "x" * 129, "a/b"])
-def test_malformed_channel_id_is_rejected(client, channel_id):
-    assert client.put(URL, json=_body(channel_id=channel_id)).status_code == 422
-
-
 @pytest.mark.asyncio
-async def test_registered_approval_is_mirrored_and_only_the_verified_sender_may_answer(client):
+async def test_a_registered_slack_target_is_not_mirrored_through_the_gateway_and_only_the_verified_sender_answers(
+    client,
+):
     client.put(URL, json=_body())
     store = MagicMock(record_delivery=AsyncMock(return_value=True), forget=AsyncMock())
     send = AsyncMock(return_value=True)
-    assert await deliver_approval(session_id=SID, approval_id="ap-1", body="ok?", send=send, store=store)
-    assert send.await_args.kwargs["channel_id"] == GW
-    delivery: DeliveredApproval = store.record_delivery.await_args.args[0]
-    assert reply_is_authorised(delivery, "slack", GW, "U_OWNER") is True
-    assert reply_is_authorised(delivery, "slack", GW, "U_ATTACKER") is False
+    assert await deliver_approval(session_id=SID, approval_id="ap-1", body="ok?", send=send, store=store) is False
+    send.assert_not_awaited()
+    store.record_delivery.assert_not_awaited()
+    assert await slack_hook.resolve_slack_approvers(SID) == ("U_OWNER",)
 
 
 @pytest.mark.asyncio

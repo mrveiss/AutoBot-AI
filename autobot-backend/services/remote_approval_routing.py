@@ -83,12 +83,17 @@ class ApprovalSender(Protocol):
     async def __call__(self, *, platform: str, channel_id: str, body: str) -> bool: ...
 
 
+_SLACK_PLATFORM = "slack"
+
+
 @dataclass(frozen=True)
 class RemoteTarget:
     """Where a given session's approvals should be asked, and who may answer."""
 
     platform: str
-    channel_id: str
+    #: A Gateway session id for a Gateway-delivered platform; empty for Slack, whose delivery is ``slack_hook``'s own
+    #: approvals channel (#23307). A stored Slack target that still carries one is read as-is and the value is ignored.
+    channel_id: str = ""
     #: Sender ids allowed to decide this session's approvals (#14068). Empty is
     #: a target nobody may answer from — see ``DeliveredApproval``.
     allowed_senders: tuple[str, ...] = ()
@@ -219,7 +224,10 @@ def _classify_hash(data: dict) -> tuple[Optional[RemoteTarget], TargetVerdict]:
 def _target_from_hash(data: dict) -> Optional[RemoteTarget]:
     platform = _decoded(data, "platform")
     channel_id = _decoded(data, "channel_id")
-    if not platform or not channel_id:
+    if not platform:
+        return None
+    if not channel_id and not (platform == _SLACK_PLATFORM and _decoded(data, "bound_secret_id")):
+        # Only a Slack target bound to a verified secret may carry no channel: its delivery does not use one.
         return None
     return RemoteTarget(
         platform=platform,
@@ -255,6 +263,11 @@ async def deliver_approval(
     """
     target = await (routing or RemoteApprovalRouting()).target_for(session_id)
     if target is None:
+        return False
+    if target.platform == _SLACK_PLATFORM:
+        # Slack approvals are posted by ``agent_loop.slack_hook`` to its own approvals channel; the Gateway has no
+        # Slack channel to session lookup. No send, no correlation: the in-app gate decides here (#23307).
+        logger.debug("Gateway mirror skipped for %s: Slack delivery belongs to the Slack hook", session_id)
         return False
 
     delivery_store = store or RemoteApprovalStore()
