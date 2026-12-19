@@ -17,9 +17,21 @@ what the persistence hook actually recorded.  Mutating the fan-out back to a
 single callback must fail them.
 """
 
+import asyncio
+
 import pytest
 
 from event_manager import EventManager
+
+
+async def _until(predicate, timeout=2.0):
+    """Wait for the per-client writer tasks (#23255) to deliver or drop."""
+
+    async def poll():
+        while not predicate():
+            await asyncio.sleep(0.005)
+
+    await asyncio.wait_for(poll(), timeout)
 
 
 def _collector():
@@ -43,6 +55,7 @@ async def test_two_clients_both_receive_every_event():
     manager.register_websocket_broadcast(b_cb)
 
     await manager.publish("task_update", {"task_id": "t1"})
+    await manager.drain()
 
     assert len(a_received) == 1, "first client stopped receiving when the second connected"
     assert len(b_received) == 1
@@ -62,6 +75,7 @@ async def test_one_client_disconnecting_does_not_silence_the_others():
 
     manager.unregister_websocket_broadcast(b_cb)
     await manager.publish("task_update", {"task_id": "t2"})
+    await manager.drain()
 
     assert len(a_received) == 1, "surviving client went silent when another disconnected"
     assert len(b_received) == 0, "unregistered client still received events"
@@ -118,11 +132,13 @@ async def test_failing_client_is_dropped_without_blocking_the_others():
     manager.register_websocket_broadcast(good_cb)
 
     await manager.publish("progress", {"pct": 10})
+    await _until(lambda: manager.websocket_broadcast_count == 1)
 
     assert len(good_received) == 1, "healthy client lost delivery because a peer failed"
     assert manager.websocket_broadcast_count == 1, "failed callback was not unregistered"
 
     await manager.publish("progress", {"pct": 20})
+    await manager.drain()
     assert len(good_received) == 2
 
 
@@ -139,6 +155,7 @@ async def test_persistence_failure_does_not_stop_delivery():
     manager.register_websocket_broadcast(cb)
 
     await manager.publish("progress", {"pct": 50})
+    await manager.drain()
 
     assert len(received) == 1, "delivery was lost because persistence failed"
 
@@ -165,5 +182,63 @@ async def test_failing_broadcast_callback_increments_dropped_counter():
     manager = EventManager()
     manager.register_websocket_broadcast(dead_socket)
     await manager.publish("progress", {"pct": 1})
+    await _until(lambda: manager.websocket_broadcast_count == 0)
 
     assert registry.get_sample_value("autobot_websocket_messages_dropped_total", labels) == before + 1
+
+
+@pytest.mark.asyncio
+async def test_never_returning_callback_does_not_block_publish_or_other_clients_23255():
+    """A callback that never returns cannot stall publish or a second client (#23255)."""
+    manager = EventManager()
+    good_received, good_cb = _collector()
+
+    async def stalled(event):
+        await asyncio.Event().wait()
+
+    manager.register_websocket_broadcast(stalled)
+    manager.register_websocket_broadcast(good_cb)
+
+    await asyncio.wait_for(manager.publish("progress", {"pct": 1}), 0.5)
+    await _until(lambda: len(good_received) == 1)
+    await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_unregister_inside_a_loop_awaits_the_cancelled_writer_23255():
+    """Unregistering closes the sender through a tracked task, so the writer is awaited, not orphaned."""
+    manager = EventManager()
+
+    async def stalled(event):
+        await asyncio.Event().wait()
+
+    manager.register_websocket_broadcast(stalled)
+    await manager.publish("progress", {"pct": 1})
+    sender = manager._senders[stalled]
+    writer = sender._task
+
+    manager.unregister_websocket_broadcast(stalled)
+
+    await _until(writer.done)
+    assert sender.closed
+    assert stalled not in manager._senders
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_callback_has_its_connection_closed_with_a_retryable_code_23255():
+    closed: list = []
+
+    async def close(code):
+        closed.append(code)
+
+    async def exploding_cb(event):
+        raise RuntimeError("websocket connection closed")
+
+    manager = EventManager()
+    manager.register_websocket_broadcast(exploding_cb, close)
+
+    await manager.publish("progress", {"pct": 10})
+    await _until(lambda: closed)
+
+    assert closed == [1013], "a dropped client must be closed with a code that makes it reconnect"
+    assert manager.websocket_broadcast_count == 0

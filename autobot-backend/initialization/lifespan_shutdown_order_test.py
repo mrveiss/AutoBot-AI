@@ -29,6 +29,8 @@ _ORDER = [
     "stop_doc_sync_queue_worker",
     "shutdown_slm_client",
     "stop_gateway",
+    # After the gateway (a producer of client-bound events) is stopped; each shutdown() drains queued events first.
+    "stop_event_client_senders",
     "drain_llc_monitors_and_mesh_scheduler",
     "stop_llc_services",
     "stop_periodic_schedulers",

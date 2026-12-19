@@ -135,7 +135,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/validation_dashboard.py": 662,
     "autobot-backend/api/vnc_manager.py": 1506,
     "autobot-backend/api/vnc_mcp.py": 759,
-    "autobot-backend/api/websockets.py": 1120,  # #16457: accepts routed through websocket_subprotocol.accept_websocket
+    "autobot-backend/api/websockets.py": 1117,  # #16457: accepts routed through websocket_subprotocol.accept_websocket
     "autobot-backend/api/workflow.py": 912,
     "autobot-backend/auth_middleware.py": 1044,  # #16457: bearer parsing moved to websocket_subprotocol.py; #19061
     "autobot-backend/autobot_memory_graph/property_graph.py": 629,
@@ -191,7 +191,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/conversation_file_manager_init_test.py": 729,
     "autobot-backend/desktop_streaming_manager.py": 1408,
     "autobot-backend/enterprise_feature_manager.py": 955,
-    "autobot-backend/events/stream_manager.py": 654,
+    "autobot-backend/events/stream_manager.py": 618,
     "autobot-backend/events/types.py": 885,
     "autobot-backend/hardware_acceleration.py": 609,
     "autobot-backend/initialization/lifespan.py": 2296,
@@ -203,7 +203,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/integrations/whatsapp_integration.py": 745,
     "autobot-backend/intelligence/goal_processor.py": 609,
     "autobot-backend/intelligence/intelligent_agent.py": 848,
-    "autobot-backend/intelligence/streaming_executor.py": 638,
+    "autobot-backend/intelligence/streaming_executor.py": 626,
     "autobot-backend/intent_classification_test.py": 622,
     "autobot-backend/judges/multi_agent_arbitrator.py": 611,
     "autobot-backend/judges/security_risk_judge.py": 842,
@@ -455,7 +455,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/tests/test_cleanup_never_destroys_data_14856.py": 981,
     "autobot-slm-backend/user_management/services/sso_service.py": 773,
     "autobot_shared/circuit_breaker.py": 687,
-    "autobot_shared/env_registry.py": 959,  # #22030: backend header folded (was 1049; #20910: 1061)
+    "autobot_shared/env_registry.py": 913,  # #23255: events specs moved out (was 959; #22030: 1049)
     "autobot_shared/monitoring/prometheus_metrics.py": 949,
     "autobot_shared/npu/integration.py": 929,
     "autobot_shared/plugin_sdk/loader.py": 675,
