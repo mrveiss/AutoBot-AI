@@ -25,47 +25,59 @@ from repo_tests._paths import repo_root
 
 yaml = pytest.importorskip("yaml", reason="PyYAML needed to parse the workflows")
 
-WORKFLOW_DIR = repo_root() / ".github" / "workflows"
+_WORKFLOW_GLOB = ".github/workflows/*.yml"
 _COMMIT = re.compile(r"(?<![\w-])git\s+commit\b")
-_OUT_OF_CHECKOUT = re.compile(r'cd\s+"?\$\{?RUNNER_TEMP')
-_PIP_PRE_COMMIT = re.compile(r"pip\s+install\b[^\n]*(?<![\w-])pre-commit(?![\w-])")
+_CD = re.compile(r"^cd\b")
+_INTO_RUNNER_TEMP = re.compile(r'^cd\s+"?\$\{?RUNNER_TEMP')
+_PIP_PRE_COMMIT = re.compile(r"pip\s+install\b.*(?<![\w-])pre-commit(?![\w-])")
+_SHELL_COMMENT = re.compile(r"(?:^|\s)#.*$")
+_COMMAND_SEPARATOR = re.compile(r"&&|\|\||;|\n")
 _SETUP_PYTHON_CI = "./.github/actions/setup-python-ci"
 
 
-def _installs_pre_commit(step: dict) -> bool:
-    """True for setup-python-ci with pre-commit in extra-packages, or a run step that pip-installs it."""
+def _commands(run: str) -> list:
+    """The commands of a run block in execution order, shell comments removed."""
+    lines = (_SHELL_COMMENT.sub("", line) for line in run.splitlines())
+    parts = (part.strip() for part in _COMMAND_SEPARATOR.split("\n".join(lines)))
+    return [part for part in parts if part]
+
+
+def _step_events(step: dict) -> list:
+    """("install" | "commit", ...) in order. A commit after ``cd`` into $RUNNER_TEMP is outside the checkout."""
     if step.get("uses") == _SETUP_PYTHON_CI:
-        return "pre-commit" in str((step.get("with") or {}).get("extra-packages", "")).split()
-    return bool(_PIP_PRE_COMMIT.search(step.get("run") or ""))
-
-
-def _commits_in_checkout(run: str) -> bool:
-    return bool(_COMMIT.search(run)) and not _OUT_OF_CHECKOUT.search(run)
+        packages = str((step.get("with") or {}).get("extra-packages", "")).split()
+        return ["install"] if "pre-commit" in packages else []
+    events, in_temp = [], False  # each step is a fresh shell, so it starts in the checkout
+    for command in _commands(step.get("run") or ""):
+        if _CD.search(command):
+            in_temp = bool(_INTO_RUNNER_TEMP.search(command))
+        elif _PIP_PRE_COMMIT.search(command):
+            events.append("install")
+        elif _COMMIT.search(command) and not in_temp:
+            events.append("commit")
+    return events
 
 
 def jobs_committing_without_pre_commit(workflow: dict) -> list:
-    """Job ids whose first in-checkout ``git commit`` step has no earlier pre-commit install."""
+    """Job ids with an in-checkout ``git commit`` before any pre-commit install."""
     bad = []
     for job_id, job in (workflow.get("jobs") or {}).items():
-        installed = False
-        for step in job.get("steps") or []:
-            run = step.get("run") or ""
-            installed = installed or _installs_pre_commit(step)
-            if not installed and _commits_in_checkout(run):
-                bad.append(job_id)
-                break
+        events = [event for step in job.get("steps") or [] for event in _step_events(step)]
+        first_install = events.index("install") if "install" in events else len(events)
+        if "commit" in events and events.index("commit") < first_install:
+            bad.append(job_id)
     return bad
 
 
 def test_every_committing_job_installs_pre_commit_first():
-    workflows = sorted(WORKFLOW_DIR.glob("*.yml"))
+    workflows = sorted(repo_root().glob(_WORKFLOW_GLOB))
     assert workflows, "no workflows found - the glob measured nothing"
     offenders = {}
     committing = 0
     for path in workflows:
         doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         steps = [s for j in (doc.get("jobs") or {}).values() for s in j.get("steps") or []]
-        committing += any(_commits_in_checkout(s.get("run") or "") for s in steps)
+        committing += any("commit" in _step_events(s) for s in steps)
         if bad := jobs_committing_without_pre_commit(doc):
             offenders[path.name] = bad
     assert committing >= 4, f"only {committing} committing workflows found - the matcher measured nothing"
@@ -89,3 +101,19 @@ def test_the_matcher_flags_a_bare_commit_and_passes_an_installed_one():
     assert jobs_committing_without_pre_commit(_job(other_extra, commit)) == ["bot"], "a lookalike package is not it"
     assert jobs_committing_without_pre_commit(_job(commit, composite)) == ["bot"], "an install after the commit"
     assert jobs_committing_without_pre_commit(wiki) == []
+
+
+def test_the_matcher_reads_each_run_block_in_command_order():
+    """Review #23425: a commented install, a commit before an install in one block, or a later ``cd`` all count."""
+    commented = _job({"run": "# python -m pip install pre-commit\ngit commit -m y"})
+    commit_then_install = _job({"run": "git commit -m y\npython -m pip install pre-commit"})
+    install_then_commit = _job({"run": "python -m pip install pre-commit && git commit -m y"})
+    cd_after_commit = _job({"run": 'git commit -m y\ncd "${RUNNER_TEMP}/wiki-repo"'})
+    cd_back = _job({"run": 'cd "${RUNNER_TEMP}/wiki-repo"\ncd "$GITHUB_WORKSPACE"\ngit commit -m y'})
+    temp_one_line = _job({"run": 'cd "$RUNNER_TEMP/w" && git commit -m y'})
+    assert jobs_committing_without_pre_commit(commented) == ["bot"], "a commented install is not an install"
+    assert jobs_committing_without_pre_commit(commit_then_install) == ["bot"], "the commit came first"
+    assert jobs_committing_without_pre_commit(install_then_commit) == []
+    assert jobs_committing_without_pre_commit(cd_after_commit) == ["bot"], "a later cd exempts nothing before it"
+    assert jobs_committing_without_pre_commit(cd_back) == ["bot"], "back in the checkout before the commit"
+    assert jobs_committing_without_pre_commit(temp_one_line) == []
