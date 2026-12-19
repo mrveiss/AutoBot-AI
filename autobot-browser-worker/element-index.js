@@ -160,12 +160,14 @@ function resolveElementByIndex(elements, index, binding) {
 }
 
 const DEFAULT_LIVE_CHECK_TIMEOUT_MS = 5000;
+// setTimeout's ceiling: a larger delay overflows and fires at once (TimeoutOverflowWarning).
+const MAX_TIMER_DELAY_MS = 2147483647;
 
-/** The action-time re-check timeout from the environment; non-numeric or non-positive yields the default. */
+/** The action-time re-check timeout from the env; non-numeric, non-positive or over the timer ceiling: the default. */
 function liveCheckTimeoutMs(env = process.env) {
   const raw = String(env.AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS || '').trim();
   const parsed = /^\d+$/.test(raw) ? Number(raw) : NaN;
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_LIVE_CHECK_TIMEOUT_MS;
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_TIMER_DELAY_MS ? parsed : DEFAULT_LIVE_CHECK_TIMEOUT_MS;
 }
 
 const REVERIFY_FAILED = (index) =>

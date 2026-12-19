@@ -262,7 +262,7 @@ test('liveBindingMismatch refuses an evaluate that never settles, within the inj
 
 test('liveCheckTimeoutMs uses a positive integer from the env and otherwise the default', () => {
   assert.equal(liveCheckTimeoutMs({ AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS: '750' }), 750);
-  for (const bad of [undefined, '', 'abc', '0', '-5', '5abc', '1e3']) {
+  for (const bad of [undefined, '', 'abc', '0', '-5', '5abc', '1e3', '2147483648']) {
     assert.equal(liveCheckTimeoutMs({ AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS: bad }), DEFAULT_LIVE_CHECK_TIMEOUT_MS);
   }
 });
