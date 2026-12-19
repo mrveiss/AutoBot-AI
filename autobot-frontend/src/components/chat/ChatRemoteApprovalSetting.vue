@@ -3,7 +3,13 @@
     <label class="block font-medium text-autobot-text-primary mb-2">{{ $t('chat.settings.remoteApproval.label') }}</label>
     <p class="text-sm text-autobot-text-secondary mb-3">{{ $t('chat.settings.remoteApproval.description') }}</p>
 
-    <p v-if="state.registered" data-testid="remote-approval-status">
+    <p v-if="!stateKnown && !loading" role="alert" data-testid="remote-approval-unknown">
+      {{ $t('chat.settings.remoteApproval.unknown') }}
+      <button type="button" class="underline" data-testid="remote-approval-retry" @click="loadState">
+        {{ $t('chat.settings.remoteApproval.retry') }}
+      </button>
+    </p>
+    <p v-else-if="state.registered" data-testid="remote-approval-status">
       {{ $t('chat.settings.remoteApproval.registered') }}
     </p>
     <p v-else-if="state.revoked" role="alert" data-testid="remote-approval-revoked">
@@ -12,7 +18,7 @@
     <p v-else-if="state.unverified" role="alert" data-testid="remote-approval-unverified">
       {{ $t('chat.settings.remoteApproval.unverified') }}
     </p>
-    <p v-else data-testid="remote-approval-status">{{ $t('chat.settings.remoteApproval.none') }}</p>
+    <p v-else-if="stateKnown" data-testid="remote-approval-status">{{ $t('chat.settings.remoteApproval.none') }}</p>
 
     <div class="flex flex-col gap-2 mt-2">
       <select v-model="secretId" class="w-full px-3 py-2 border border-autobot-border rounded-md text-sm bg-autobot-bg-secondary text-autobot-text-primary" data-testid="remote-approval-secret"
@@ -70,6 +76,8 @@ const busy = ref(false)
 // True until the session's target read settles: a mutation started earlier would supersede the only read,
 // and a refused one would then leave the empty placeholder state on screen.
 const loading = ref(true)
+// True only once a read or a change for this session succeeded: a failed read is "unknown", never "no target".
+const stateKnown = ref(false)
 const errorKey = ref('')
 const accountsErrorKey = ref('')
 const canSave = computed(() => !!secretId.value)
@@ -86,6 +94,7 @@ async function loadState(): Promise<void> {
     const res = await ApiClient.call('get', ROUTE, { path: { session_id: requested } })
     if (gen !== generation) return
     state.value = (res?.data ?? emptyRemoteApproval(requested)) as RemoteApprovalState
+    stateKnown.value = true
     errorKey.value = ''
   } catch (err) {
     if (gen !== generation) return
@@ -136,7 +145,9 @@ async function run(action: () => Promise<{ data?: unknown }>): Promise<void> {
   errorKey.value = ''
   try {
     const res = await action()
-    if (gen === generation) state.value = res.data as RemoteApprovalState
+    if (gen !== generation) return
+    state.value = res.data as RemoteApprovalState
+    stateKnown.value = true
   } catch (err) {
     if (gen !== generation) return
     logger.error('Remote approval change failed:', isHttpError(err) ? err.status : err)
@@ -154,6 +165,8 @@ watch(() => props.sessionId, () => {
   generation++
   busy.value = false
   state.value = emptyRemoteApproval(props.sessionId)
+  stateKnown.value = false
+  secretId.value = '' // an account is chosen per session: never carry the previous session's choice into Save
   errorKey.value = ''
   void loadState()
 })

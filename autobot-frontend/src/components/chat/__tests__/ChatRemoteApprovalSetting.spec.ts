@@ -194,4 +194,31 @@ describe('ChatRemoteApprovalSetting', () => {
     expect(wrapper.find('[data-testid="remote-approval-save"]').attributes('disabled')).toBeUndefined()
     expect(wrapper.find('[data-testid="remote-approval-clear"]').attributes('disabled')).toBeUndefined()
   })
+
+  it('shows a failed target read as unknown, never as "no target", and retries the read', async () => {
+    let failRead = true
+    call.mockImplementation(async (method: string, path: string) => {
+      if (path === '/api/chat/remote-approval/accounts') return { data: { accounts: [{ id: 'sec-1', name: 'S' }] } }
+      if (method === 'get' && failRead) throw new HttpError(503)
+      return data({ registered: true })
+    })
+    const wrapper = await mountSetting()
+    expect(wrapper.find('[data-testid="remote-approval-unknown"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="remote-approval-status"]').exists()).toBe(false)
+    failRead = false
+    await wrapper.find('[data-testid="remote-approval-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="remote-approval-unknown"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="remote-approval-clear"]').exists()).toBe(true)
+  })
+
+  it('clears the chosen account on a session change, so Save never registers it on the new session', async () => {
+    answer({})
+    const wrapper = await mountSetting()
+    await wrapper.find('[data-testid="remote-approval-secret"]').setValue('sec-1')
+    await wrapper.setProps({ sessionId: 'sess-2' })
+    await flushPromises()
+    expect((wrapper.find('[data-testid="remote-approval-secret"]').element as HTMLSelectElement).value).toBe('')
+    expect(wrapper.find('[data-testid="remote-approval-save"]').attributes('disabled')).toBeDefined()
+  })
 })

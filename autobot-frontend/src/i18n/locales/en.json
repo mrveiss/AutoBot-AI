@@ -176,6 +176,7 @@
         "slackAccountOptionUndated": "Slack account ({id})",
         "accountsLoadFailed": "Your Slack accounts could not be loaded.",
         "retry": "Retry",
+        "unknown": "This chat's Slack target could not be read, so whether one is set is unknown.",
         "errorGeneric": "The remote approval setting could not be changed."
       }
     },
