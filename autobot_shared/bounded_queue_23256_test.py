@@ -194,6 +194,20 @@ async def test_put_terminal_admits_into_a_full_queue_wakes_the_consumer_and_writ
     assert [await queue.get(), await queue.get()] == ["t1", None]
 
 
+def test_a_repeating_terminal_producer_warns_once_per_episode_past_the_small_allowance(caplog):
+    from autobot_shared.bounded_queue import TERMINAL_OVERBOUND_WARN_AFTER
+
+    queue = _queue(1)
+    queue.put_nowait("a")
+    with caplog.at_level("WARNING"):
+        for _ in range(TERMINAL_OVERBOUND_WARN_AFTER):
+            queue.put_terminal(None)
+        assert not caplog.records  # a producer inside the allowance stays silent
+        for _ in range(3):
+            queue.put_terminal(None)
+    assert len(caplog.records) == 1  # one warning for the episode, however many more arrive
+
+
 def test_contrast_put_overbound_into_a_full_queue_still_warns(caplog):
     queue = _queue(1)
     queue.put_nowait("a")

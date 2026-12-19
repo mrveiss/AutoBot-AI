@@ -155,6 +155,10 @@ async def _finish_failed(turn: _Turn, queue: BoundedEventQueue, exc: Exception, 
     queue.put_terminal({"type": "error", "content": TIMEOUT_MESSAGE if timed_out else ERROR_MESSAGE})
 
 
+#: ``metadata`` key marking an ``error`` item that ends the turn (admitted past the bound; any other error waits).
+FINAL_ERROR_KEY = "final"
+
+
 def _is_progress(data: Any) -> bool:
     """True for a whole progress message. A ``streaming`` chunk is LLM token data even when it is typed
     ``thought``/``planning`` (``manager.py`` types reasoning chunks that way), so it is content, never progress."""
@@ -165,13 +169,22 @@ def _is_progress(data: Any) -> bool:
 
 
 def _is_terminal_error(data: Any) -> bool:
-    """True for the legacy generator's ``error`` message that ends the turn (``manager.py`` yields it on failure)."""
-    return (data.get("type") if isinstance(data, dict) else getattr(data, "type", None)) == "error"
+    """True only for an ``error`` explicitly marked ``metadata["final"]``: the one that ends the turn.
+
+    ``type == "error"`` alone is NOT final: tool-dispatch and tool-handler failures (``tool_dispatch_guards.py``,
+    ``tool_handler.py``, ``tool_permission_gate.py``) stream ``type="error"`` items repeatedly inside one turn, so
+    they take the bounded ``put`` and wait for room. The marker is set by ``manager.py``'s processing-failure
+    message (``_create_processing_error_message``) (#23269).
+    """
+    get = data.get if isinstance(data, dict) else lambda key, default=None: getattr(data, key, default)
+    metadata = get("metadata", None)
+    final = isinstance(metadata, dict) and metadata.get(FINAL_ERROR_KEY, False)
+    return get("type", None) == "error" and final is True
 
 
 async def emit_turn_message_async(queue: BoundedEventQueue, data: Any) -> None:
     """Queue *data*: progress drops oldest, content blocks the producer (the legacy generator and the graph's
-    awaitable ``stream_callback`` both come through here), a terminal error is admitted past the bound so it is
+    awaitable ``stream_callback`` both come through here), a marked final error is admitted past the bound so it is
     never replaced by the timeout message (#23256)."""
     if _is_progress(data):
         queue.put_droppable(data)

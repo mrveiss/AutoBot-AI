@@ -75,13 +75,27 @@ def test_streaming_metadata_is_content():
 
 
 @pytest.mark.asyncio
-async def test_a_legacy_terminal_error_is_admitted_past_a_full_queue_without_blocking():
+async def test_a_final_error_is_admitted_past_a_full_queue_without_blocking():
+    queue = _queue(1)
+    await turn_control.emit_turn_message_async(queue, {"type": "response", "content": "a"})
+    final = {"type": "error", "content": "boom", "metadata": {"final": True}}
+
+    await asyncio.wait_for(turn_control.emit_turn_message_async(queue, final), 0.5)
+
+    assert [(await queue.get())["type"], (await queue.get())["type"]] == ["response", "error"]
+
+
+@pytest.mark.asyncio
+async def test_a_non_final_error_waits_for_room_like_content():
     queue = _queue(1)
     await turn_control.emit_turn_message_async(queue, {"type": "response", "content": "a"})
 
-    await asyncio.wait_for(turn_control.emit_turn_message_async(queue, {"type": "error", "content": "boom"}), 0.5)
-
-    assert [(await queue.get())["type"], (await queue.get())["type"]] == ["response", "error"]
+    blocked = asyncio.create_task(turn_control.emit_turn_message_async(queue, {"type": "error", "content": "tool"}))
+    await eventually(lambda: queue.waiting_putters, watch=blocked)  # a repeatable tool error is bounded
+    assert not blocked.done()
+    assert (await queue.get())["content"] == "a"
+    await asyncio.wait_for(blocked, 0.5)
+    assert queue.qsize() == 1
 
 
 class _RecordingQueue(BoundedEventQueue):
@@ -91,8 +105,10 @@ class _RecordingQueue(BoundedEventQueue):
     two per turn, so they are not part of the depth the bound promises.
     """
 
-    deepest = 0
-    _admitting_terminal = False
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.deepest = 0
+        self._admitting_terminal = False
 
     def put_terminal(self, item):
         self._admitting_terminal = True
@@ -104,7 +120,7 @@ class _RecordingQueue(BoundedEventQueue):
     def _append(self, droppable, item):
         super()._append(droppable, item)
         if not self._admitting_terminal:
-            type(self).deepest = max(type(self).deepest, self.qsize())
+            self.deepest = max(self.deepest, self.qsize())
 
 
 class _ChattyGraph:
@@ -123,8 +139,19 @@ class _ChattyGraph:
 def slow_turn(monkeypatch):
     monkeypatch.setattr(turn_cancel_bus, "get_async_redis_client", AsyncMock(return_value=FakeRedis()))
     monkeypatch.setattr(turn_control, "TURN_QUEUE_MAX", 3)
-    monkeypatch.setattr(turn_control, "BoundedEventQueue", _RecordingQueue)
-    _RecordingQueue.deepest = 0
+    built: list[_RecordingQueue] = []
+
+    def _build(*args, **kwargs):
+        built.append(_RecordingQueue(*args, **kwargs))
+        return built[-1]
+
+    monkeypatch.setattr(turn_control, "BoundedEventQueue", _build)
+    return built
+
+
+def _deepest(built):
+    """The deepest any turn queue built during the test got (each queue records its own)."""
+    return max((queue.deepest for queue in built), default=0)
 
 
 @pytest.mark.asyncio
@@ -135,7 +162,7 @@ async def test_graph_content_waits_for_room_so_a_slow_consumer_never_grows_the_q
         received.append(message.content)
         await asyncio.sleep(0)  # the consumer is slower than the producer, which never yields on its own
 
-    assert _RecordingQueue.deepest <= 3  # AC1: the bound holds for graph content
+    assert _deepest(slow_turn) <= 3  # AC1: the bound holds for graph content
     assert received == [str(n) for n in range(total)]  # AC2: nothing dropped, order kept
 
 
@@ -143,9 +170,9 @@ async def test_graph_content_waits_for_room_so_a_slow_consumer_never_grows_the_q
 async def test_a_graph_producer_parks_while_the_consumer_is_stalled_and_resumes_when_it_reads(slow_turn):
     stream = turn_control.stream_graph_turn(object(), _ChattyGraph(10), "s-23269-park", "resume")
     first = await stream.__anext__()  # the turn is started and the producer runs ahead until the queue is full
-    await eventually(lambda: _RecordingQueue.deepest >= 3)
+    await eventually(lambda: _deepest(slow_turn) >= 3)
     await asyncio.sleep(0)  # give a producer that would overrun the bound the chance to do it
-    assert _RecordingQueue.deepest == 3  # parked at the bound, not admitted past it
+    assert _deepest(slow_turn) == 3  # parked at the bound, not admitted past it
 
     rest = [m.content async for m in stream]
     assert [first.content, *rest] == [str(n) for n in range(10)]

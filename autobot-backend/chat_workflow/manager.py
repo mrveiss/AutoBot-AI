@@ -3529,7 +3529,7 @@ before summarizing.
         error_msg = WorkflowMessage(
             type="error",
             content=f"Error processing message: {str(error)}",
-            metadata={"error": True, "session_id": session_id},
+            metadata={"error": True, "session_id": session_id, "final": True},
         )
         workflow_messages.append(error_msg)
         return error_msg

@@ -45,6 +45,9 @@ logger = get_logger(__name__)
 #: Unique per queue instance for the life of the process (``id()`` is reused after GC).
 _QUEUE_SEQ = itertools.count()
 
+#: Terminal admissions past the bound per episode beyond which a producer is not "at most one or two": warn (#23269).
+TERMINAL_OVERBOUND_WARN_AFTER = 4
+
 
 class BoundedEventQueue:
     """FIFO queue whose bound has a per-item-class policy (see module docstring)."""
@@ -66,6 +69,8 @@ class BoundedEventQueue:
         self._putters: deque[asyncio.Future] = deque()
         self._overbound_key = f"overbound:{self._name}:{next(_QUEUE_SEQ)}"
         self._overbound_active = False
+        self._terminal_key = f"terminal-overbound:{self._name}:{next(_QUEUE_SEQ)}"
+        self._terminal_overbound = 0  # terminal items admitted past the bound since the queue was last below it
 
     @property
     def maxsize(self) -> int:
@@ -155,9 +160,16 @@ class BoundedEventQueue:
         if self._overbound_active and not self.full():
             self._overbound_active = False
             rearm_once(logger.name, self._overbound_key)
+        if self._terminal_overbound and not self.full():
+            self._terminal_overbound = 0
+            rearm_once(logger.name, self._terminal_key)
 
     def put_overbound(self, item: Any) -> None:
-        """Queue *item* even when full: content from a synchronous producer (a terminal item uses put_terminal)."""
+        """Queue *item* even when full: content from a synchronous producer (a terminal item uses put_terminal).
+
+        Stays by design for the event fan-out (``events/subscriber_fanout.py``), whose content can be produced
+        without awaiting; the chat turn queue never uses it: its content blocks at the bound (#23269).
+        """
         if self.full():
             self._overbound_active = True
             # One line per episode (log_once, re-armed above); flood_exempt because the episode gate
@@ -177,9 +189,27 @@ class BoundedEventQueue:
         """Queue a turn-ending item (end sentinel, final error or cancel notice) even when full, without a warning.
 
         A producer emits at most one or two of these in its lifetime, so admitting them past the bound cannot grow
-        the queue without limit; the over-bound warning is for producers that can (:meth:`put_overbound`) (#23269).
+        the queue without limit; the over-bound warning is for producers that can (:meth:`put_overbound`). The
+        promise is enforced: more than ``TERMINAL_OVERBOUND_WARN_AFTER`` admissions past the bound in one episode
+        log one warning, naming a producer that is not terminal-only (#23269).
         """
+        if self.full():
+            self._terminal_overbound += 1
+            if self._terminal_overbound > TERMINAL_OVERBOUND_WARN_AFTER:
+                self._warn_terminal_overbound()
         self._append(False, item)
+
+    def _warn_terminal_overbound(self) -> None:
+        log_once(
+            logger,
+            logging.WARNING,
+            self._terminal_key,
+            "%s admitted %d terminal items past its bound (max %d): a producer is repeating put_terminal",
+            self._name,
+            self._terminal_overbound,
+            self._maxsize,
+            extra={"flood_exempt": True},
+        )
 
     def _pop(self) -> Any:
         _, item = self._items.popleft()

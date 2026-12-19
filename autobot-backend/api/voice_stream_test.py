@@ -169,6 +169,23 @@ class TestSentenceQueueBound:
         await asyncio.wait_for(blocked, 0.5)
 
     @pytest.mark.asyncio
+    async def test_repeated_flushes_on_a_full_stalled_queue_never_grow_it_and_a_flush_after_the_drain_works(self):
+        from api.voice_stream import _queue_flush
+        from autobot_shared.bounded_queue import BoundedEventQueue
+
+        queue = BoundedEventQueue(2)
+        queue.put_nowait(("one", "v", "en"))
+        queue.put_nowait(("two", "v", "en"))  # full; the worker is stalled
+        for _ in range(50):
+            _queue_flush(queue)
+        assert queue.qsize() <= queue.maxsize + 1
+
+        queue.get_nowait()
+        queue.get_nowait()
+        _queue_flush(queue)
+        assert queue.get_nowait() is None  # a flush once there is room still queues its sentinel
+
+    @pytest.mark.asyncio
     async def test_speak_sentence_on_a_full_queue_returns_promptly_with_an_error_frame_and_barge_in_still_works(self):
         from api.voice_stream import _handle_ws_message
         from autobot_shared.bounded_queue import BoundedEventQueue
