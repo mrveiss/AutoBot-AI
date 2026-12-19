@@ -143,7 +143,7 @@ async def test_hydrate_loads_the_vault_even_when_env_var_is_set(session, monkeyp
     )
     await session.commit()
 
-    provider_key_vault._hydrated_keys.clear()  # prove hydration (not the capture-time refresh) loads it
+    provider_key_vault._hydrated_keys.clear()  # clear the cache so hydration is what loads it
     hydrated = await hydrate_provider_keys_from_vault(session, root_key=_ROOT)
     assert "GROQ_API_KEY" in hydrated
     assert resolve_provider_key("GROQ_API_KEY", "env-value") == "vault-value"

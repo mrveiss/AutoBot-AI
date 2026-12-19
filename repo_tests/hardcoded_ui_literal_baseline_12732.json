@@ -542,10 +542,6 @@
   "9d4ebd1c",
   "e7ffe78a"
  ],
- "autobot-frontend/src/components/security/ThreatIntelligenceDashboard.vue": [
-  "9ada260e",
-  "fb31e383"
- ],
  "autobot-frontend/src/components/settings/PushNotificationSettingsPanel.vue": [
   "17cb7791",
   "2990aa0f",

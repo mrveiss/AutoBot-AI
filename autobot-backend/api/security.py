@@ -12,7 +12,10 @@ Includes:
 - Domain security statistics
 """
 
+from typing import Dict
+
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import Field
 
 from api.schemas_system import (
     AuditLogData,
@@ -30,6 +33,7 @@ from api.user_management.human_decider import require_interactive_human
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from constants.threat_intel_constants import KEY_URLS
 from security.domain_security import get_domain_security_manager
 from security.threat_intelligence import ThreatLevel, get_threat_intelligence_service
 from security_layer import SecurityLayer
@@ -180,7 +184,13 @@ async def get_audit_log(request: Request, limit: int = 100):
 # ============================================================================
 
 
-@router.get("/threat-intel/status", response_model=ThreatIntelStatusResponse)
+class ThreatIntelStatusWithKeyUrls(ThreatIntelStatusResponse):
+    """Status plus each provider's key page, so the UI holds no URL literal (#23063)."""
+
+    key_urls: Dict[str, str] = Field(default_factory=dict)
+
+
+@router.get("/threat-intel/status", response_model=ThreatIntelStatusWithKeyUrls)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_threat_intel_status",
@@ -197,11 +207,12 @@ async def get_threat_intel_status(request: Request):
         threat_service = await get_threat_intelligence_service()
         status = await threat_service.get_service_status()
 
-        return ThreatIntelStatusResponse(
+        return ThreatIntelStatusWithKeyUrls(
             any_service_configured=threat_service.is_any_service_configured,
             virustotal=status.get("virustotal", {}),
             urlvoid=status.get("urlvoid", {}),
             cache_stats=status.get("cache", {}),
+            key_urls=dict(KEY_URLS),
         )
     except Exception as e:
         logger.error("Error getting threat intel status: %s", e)
