@@ -469,3 +469,16 @@ async def test_a_replayed_approved_request_is_refused(bridge_client):
 async def test_a_request_with_no_credential_is_still_refused_by_the_router(bridge_client):
     response = await bridge_client.post("/api/redis/mcp/redis_get", json={"arguments": ARGS})
     assert response.status_code == 401  # contrast: the bridge request is authenticated by the dispatcher's JWT
+
+
+def test_minting_without_a_user_warns_with_the_tool_name_only():
+    """#23347: an unbound grant is logged (tool name, never the arguments), and a bound one is silent."""
+    with (
+        patch.object(grant_module, "_key_is_configured", return_value=True),
+        patch.object(grant_module.logger, "warning") as warning,
+    ):
+        assert mint_grant("redis_get", {"key": "secret-value"}, user_id=None, session_id=SESSION)
+        assert mint_grant("redis_get", ARGS, user_id="a1", session_id=SESSION)
+    warning.assert_called_once()
+    logged = " ".join(str(part) for part in warning.call_args.args)
+    assert "redis_get" in logged and "secret-value" not in logged

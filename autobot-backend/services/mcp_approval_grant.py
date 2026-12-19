@@ -80,6 +80,8 @@ def mint_grant(
     """The grant for exactly this call, user and session; ``None`` (no grant) when it cannot be signed."""
     if not _key_is_configured():
         return None
+    if user_id is None:
+        logger.warning("MCP approval grant for %r is minted unbound to a user", tool_name)
     expires = int((time.time() if now is None else now) + GRANT_TTL_SECONDS)
     jti = secrets.token_hex(16)
     try:
