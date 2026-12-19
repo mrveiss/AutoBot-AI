@@ -33,6 +33,9 @@ def test_every_wget_is_bounded_by_the_env_backed_settings():
     for call in code:
         assert re.search(r'-T "?\$(\{?SMOKE_HTTP_TIMEOUT_S\}?|t|2)"?', call), call
         assert "--tries=" in call, call
+    # fe_ctype's inner sh reads the timeout and tries as $2 and $3, so they must follow its URL argument in that order
+    assert 'sh "$1" "$SMOKE_HTTP_TIMEOUT_S" "$SMOKE_HTTP_TRIES"' in text
+    assert 'wget -T "$2" --tries="$3"' in text
     assert 'SMOKE_HTTP_TIMEOUT_S="${SMOKE_HTTP_TIMEOUT_S:-20}"' in text
     assert 'SMOKE_HTTP_TRIES="${SMOKE_HTTP_TRIES:-1}"' in text
 
@@ -55,3 +58,10 @@ def test_the_health_wait_ends_at_its_deadline_inside_a_step_bound():
     step = _step("Wait for services to be healthy")
     assert step.get("timeout-minutes") == 20, "the wait fails by name before the 45-minute job cap cancels it"
     assert "deadline=$((SECONDS + 900))" in step["run"] and "[ $SECONDS -lt $deadline ]" in step["run"]
+
+
+def test_every_direct_wget_in_the_workflow_is_bounded_and_the_diagnosis_too():
+    run = "\n".join(s.get("run", "") for s in _steps())
+    direct = re.findall(r"fe wget [^\n]*", run)
+    assert direct and all('-T "$SMOKE_HTTP_TIMEOUT_S" --tries="$SMOKE_HTTP_TRIES"' in c for c in direct), direct
+    assert _step("Diagnose a failed or cancelled SLM login check").get("timeout-minutes") == 5
