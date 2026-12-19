@@ -196,3 +196,100 @@ describe('BaseTree keyboard (WAI-ARIA tree)', () => {
     expect(w.emitted('update:selected')).toBeUndefined()
   })
 })
+
+const tabbable = (w: ReturnType<typeof render>) =>
+  w
+    .findAll('[role="treeitem"]')
+    .filter((n) => n.attributes('tabindex') === '0')
+    .map((n) => n.attributes('data-tree-key'))
+
+describe('BaseTree focus and levels', () => {
+  const deep = [
+    { id: 'r', label: 'Root', children: [{ id: 'r1', label: 'One', children: [{ id: 'r11', label: 'Deep' }] }] },
+  ]
+
+  it('aria-level counts every nested level', () => {
+    const w = render({ items: deep, expanded: new Set(['r', 'r1']) })
+    expect(['r', 'r1', 'r11'].map((k) => row(w, k).attributes('aria-level'))).toEqual(['1', '2', '3'])
+  })
+
+  it('focus stays on an item that ArrowLeft collapses', async () => {
+    const w = render()
+    await press(w, 'ArrowLeft', 'a')
+    expect(focusedKey()).toBe('a')
+    expect(tabbable(w)).toEqual(['a'])
+  })
+
+  it('exactly one item is tabbable after ArrowDown, and it is the focused one', async () => {
+    const w = render()
+    await press(w, 'ArrowDown', 'a')
+    expect(tabbable(w)).toEqual(['a1'])
+  })
+
+  it('collapsing over the focused child moves the tab stop to the collapsed item (keyboard)', async () => {
+    const w = render({ items: deep, expanded: new Set(['r', 'r1']) })
+    row(w, 'r11').element.focus()
+    await w.vm.$nextTick()
+    expect(tabbable(w)).toEqual(['r11'])
+    await row(w, 'r').find('.aui-tree__chevron').trigger('click')
+    expect(tabbable(w)).toEqual(['r'])
+  })
+
+  it('a mouse chevron collapse of the parent of the focused item lands the tab stop on the parent', async () => {
+    const w = render()
+    row(w, 'a2').element.focus()
+    await w.vm.$nextTick()
+    await row(w, 'a').find('.aui-tree__chevron').trigger('click')
+    expect(tabbable(w)).toEqual(['a'])
+  })
+})
+
+describe('BaseTree disabled items', () => {
+  const list = [
+    { id: 'a', label: 'Alpha' },
+    { id: 'b', label: 'Beta', disabled: true },
+    { id: 'c', label: 'Gamma' },
+    { id: 'd', label: 'Delta', disabled: true },
+  ]
+
+  it('sets aria-disabled only on disabled items', () => {
+    const w = render({ items: list })
+    expect(row(w, 'b').attributes('aria-disabled')).toBe('true')
+    expect(row(w, 'a').attributes('aria-disabled')).toBeUndefined()
+  })
+
+  it('arrows skip disabled rows', async () => {
+    const w = render({ items: list })
+    await press(w, 'ArrowDown', 'a')
+    expect(focusedKey()).toBe('c')
+    await press(w, 'ArrowUp', 'c')
+    expect(focusedKey()).toBe('a')
+  })
+
+  it('Home and End land on the first and last enabled rows', async () => {
+    const w = render({ items: [{ id: 'x', label: 'X', disabled: true }, ...list.slice(2)] })
+    await press(w, 'End', 'c')
+    expect(focusedKey()).toBe('c')
+    await press(w, 'Home', 'c')
+    expect(focusedKey()).toBe('c')
+  })
+
+  it('click, Enter and Space do nothing on a disabled row', async () => {
+    const w = render({ items: list })
+    await row(w, 'b').find('.aui-tree__row').trigger('click')
+    await press(w, 'Enter', 'b')
+    await press(w, ' ', 'b')
+    expect(w.emitted('update:selected')).toBeUndefined()
+    expect(w.emitted('activate')).toBeUndefined()
+  })
+
+  it('a disabled first item is never the tab stop', () => {
+    expect(tabbable(render({ items: list.slice(1) }))).toEqual(['c'])
+  })
+
+  it('accepts a custom getDisabled accessor', async () => {
+    const w = render({ items: list.slice(0, 1), getDisabled: () => true })
+    await row(w, 'a').find('.aui-tree__row').trigger('click')
+    expect(w.emitted('activate')).toBeUndefined()
+  })
+})

@@ -29,6 +29,7 @@ export interface TreeContext<T> {
   getChildren: (item: T) => T[] | undefined
   isExpanded: (key: string) => boolean
   isSelected: (key: string) => boolean
+  isDisabled: (item: T) => boolean
   tabKey: string | null
   toggle: (key: string) => void
   choose: (item: T) => void
@@ -47,6 +48,7 @@ const kids = computed(() => props.ctx.getChildren(props.item) ?? [])
 const hasChildren = computed(() => kids.value.length > 0)
 const open = computed(() => hasChildren.value && props.ctx.isExpanded(key.value))
 const selected = computed(() => props.ctx.isSelected(key.value))
+const disabled = computed(() => props.ctx.isDisabled(props.item))
 
 const scope = computed<TreeNodeScope<T>>(() => ({
   item: props.item,
@@ -70,11 +72,12 @@ const rowIndent = computed(
     :aria-level="level"
     :aria-expanded="hasChildren ? open : undefined"
     :aria-selected="selected"
+    :aria-disabled="disabled || undefined"
     :tabindex="ctx.tabKey === key ? 0 : -1"
   >
     <div
       class="aui-tree__row"
-      :class="{ 'aui-tree__row--selected': selected }"
+      :class="{ 'aui-tree__row--selected': selected, 'aui-tree__row--disabled': disabled }"
       :style="{ paddingInlineStart: rowIndent }"
       @click="ctx.choose(item)"
     >
@@ -127,6 +130,11 @@ const rowIndent = computed(
 
 .aui-tree__row:hover {
   background: var(--aui-color-surface-raised);
+}
+
+.aui-tree__row--disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .aui-tree__row--selected {

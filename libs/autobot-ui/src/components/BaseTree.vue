@@ -8,8 +8,9 @@
   keys). Roles tree / treeitem / group with aria-level, aria-expanded and aria-selected, and a
   roving tabindex: one item is in the tab order, the arrows move within the tree.
 
-    props   : items, label (names the tree), getKey / getLabel / getChildren (accessors; default
-              to item.id / item.label / item.children)
+    props   : items, label (names the tree), getKey / getLabel / getChildren / getDisabled (accessors;
+              default to item.id / item.label / item.children / item.disabled). A disabled item
+              carries aria-disabled, is skipped by the arrows, Home and End, and cannot be chosen
     models  : v-model:expanded (Set of keys), v-model:selected (key or null)
     emits   : activate (an item was chosen by click, Enter or Space)
     slots   : node (whole row), label, icon, actions (all with { item, level, label, expanded,
@@ -32,6 +33,7 @@ interface VisibleRow {
   parent: string | null
   hasChildren: boolean
   open: boolean
+  disabled: boolean
 }
 
 const props = withDefaults(
@@ -41,11 +43,13 @@ const props = withDefaults(
     getKey?: (item: T) => string
     getLabel?: (item: T) => string
     getChildren?: (item: T) => T[] | undefined
+    getDisabled?: (item: T) => boolean
   }>(),
   {
     getKey: (item: unknown) => (item as { id: string }).id,
     getLabel: (item: unknown) => (item as { label: string }).label,
     getChildren: (item: unknown) => (item as { children?: unknown[] }).children,
+    getDisabled: (item: unknown) => !!(item as { disabled?: boolean }).disabled,
   },
 )
 
@@ -61,7 +65,8 @@ function collect(items: T[], parent: string | null, out: VisibleRow[]): VisibleR
     const key = props.getKey(item)
     const kids = props.getChildren(item) ?? []
     const open = kids.length > 0 && expanded.value.has(key)
-    out.push({ key, item, parent, hasChildren: kids.length > 0, open })
+    const disabled = props.getDisabled(item)
+    out.push({ key, item, parent, hasChildren: kids.length > 0, open, disabled })
     if (open) collect(kids, key, out)
   }
   return out
@@ -70,13 +75,21 @@ function collect(items: T[], parent: string | null, out: VisibleRow[]): VisibleR
 const visible = computed(() => collect(props.items, null, []))
 
 const tabKey = computed<string | null>(() => {
-  const keys = visible.value.map((row) => row.key)
+  const keys = visible.value.filter((row) => !row.disabled).map((row) => row.key)
   if (focusKey.value !== null && keys.includes(focusKey.value)) return focusKey.value
   if (selected.value !== null && keys.includes(selected.value)) return selected.value
   return keys[0] ?? null
 })
 
+function isDescendant(ancestor: string, key: string): boolean {
+  const parents = new Map(visible.value.map((row) => [row.key, row.parent]))
+  for (let p = parents.get(key) ?? null; p !== null; p = parents.get(p) ?? null) if (p === ancestor) return true
+  return false
+}
+
 function setOpen(key: string, open: boolean): void {
+  // Collapsing over the focused item would drop the tab stop: it moves to the item that closed.
+  if (!open && focusKey.value !== null && isDescendant(key, focusKey.value)) focusKey.value = key
   const next = new Set(expanded.value)
   if (open) next.add(key)
   else next.delete(key)
@@ -84,6 +97,7 @@ function setOpen(key: string, open: boolean): void {
 }
 
 function choose(item: T): void {
+  if (props.getDisabled(item)) return
   const key = props.getKey(item)
   focusKey.value = key
   selected.value = key
@@ -96,6 +110,7 @@ const ctx = computed<TreeContext<T>>(() => ({
   getChildren: props.getChildren,
   isExpanded: (key) => expanded.value.has(key),
   isSelected: (key) => selected.value === key,
+  isDisabled: props.getDisabled,
   tabKey: tabKey.value,
   toggle: (key) => setOpen(key, !expanded.value.has(key)),
   choose,
@@ -119,17 +134,24 @@ function horizontal(row: VisibleRow, index: number, forward: boolean): void {
   if (forward) {
     if (!row.hasChildren) return
     if (!row.open) setOpen(row.key, true)
-    else moveTo(visible.value[index + 1]?.key)
+    else if (!visible.value[index + 1]?.disabled) moveTo(visible.value[index + 1]?.key)
   } else if (row.open) setOpen(row.key, false)
   else if (row.parent !== null) moveTo(row.parent)
 }
 
-function navigate(key: string, row: VisibleRow, index: number): boolean {
+// The nearest enabled row from `from` in direction `step`; disabled rows are skipped, not stopped on.
+function enabledFrom(from: number, step: 1 | -1): string | undefined {
   const rows = visible.value
-  if (key === 'ArrowDown') moveTo(rows[index + 1]?.key)
-  else if (key === 'ArrowUp') moveTo(rows[index - 1]?.key)
-  else if (key === 'Home') moveTo(rows[0]?.key)
-  else if (key === 'End') moveTo(rows[rows.length - 1]?.key)
+  for (let i = from; i >= 0 && i < rows.length; i += step) if (!rows[i].disabled) return rows[i].key
+  return undefined
+}
+
+function navigate(key: string, row: VisibleRow, index: number): boolean {
+  const last = visible.value.length - 1
+  if (key === 'ArrowDown') moveTo(enabledFrom(index + 1, 1))
+  else if (key === 'ArrowUp') moveTo(enabledFrom(index - 1, -1))
+  else if (key === 'Home') moveTo(enabledFrom(0, 1))
+  else if (key === 'End') moveTo(enabledFrom(last, -1))
   else if (key === 'ArrowRight' || key === 'ArrowLeft') horizontal(row, index, key === 'ArrowRight')
   else if (key === 'Enter' || key === ' ') choose(row.item)
   else return false

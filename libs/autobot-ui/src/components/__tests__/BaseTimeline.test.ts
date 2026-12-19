@@ -93,6 +93,7 @@ describe('BaseTimeline details toggle', () => {
     const button = w.findAll('button.aui-timeline__toggle')[0]
     expect(button.attributes('aria-expanded')).toBe('false')
     expect(button.text()).toBe('Show')
+    expect(button.attributes('aria-controls')).toBeUndefined()
     expect(w.text()).not.toContain('More a')
   })
 

@@ -13,7 +13,8 @@
     models  : v-model:expanded (Set of item ids whose details are open)
     slots   : item (the whole entry body; { item, open, toggle }), marker, time, title, body,
               details (collapsible), group-header, empty, footer
-    status  : neutral | info | success | warning | danger (tints the marker)
+    status  : neutral | info | success | warning | danger (tints the marker). The tint is colour
+              alone: adopters must give each status a text equivalent (a title, badge or marker text)
     tokens  : --aui-timeline-marker (marker diameter, default 0.75rem)
 
   The kit ships no user-facing text: label, labels and every string come from the app.
@@ -103,7 +104,7 @@ const panelId = (item: T): string => `${uid}-${item.id}-details`
                 type="button"
                 class="aui-timeline__toggle"
                 :aria-expanded="isOpen(row.item)"
-                :aria-controls="panelId(row.item)"
+                :aria-controls="isOpen(row.item) ? panelId(row.item) : undefined"
                 @click="toggle(row.item)"
               >
                 {{ isOpen(row.item) ? labels.hideDetails : labels.showDetails }}
