@@ -344,8 +344,11 @@ describe('BaseTree disabled items', () => {
 
   it('a focusin on a disabled row does not become the keyboard origin', async () => {
     const w = render({ items: list })
-    row(w, 'b').element.focus()
+    row(w, 'c').element.focus()
     await w.vm.$nextTick()
-    expect(tabbable(w)).toEqual(['a'])
+    expect(tabbable(w)).toEqual(['c'])
+    row(w, 'b').element.focus() // disabled: the tab stop stays on c, never falling back to the first row
+    await w.vm.$nextTick()
+    expect(tabbable(w)).toEqual(['c'])
   })
 })
