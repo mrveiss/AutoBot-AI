@@ -31,6 +31,14 @@ _LITERAL = re.compile(
     rf"\b{_NAME}\b\s*(?:(?:or|\|\||\?\?)\s*22\b|(?::\s*[\w |\[\]]+)?=\s*22\b|:\s*22\b)"
     rf"|\.get\(\s*[\"']{_NAME}[\"']\s*,\s*22\s*\)"
 )
+# The SSH login-user fallback (#22391): ``ssh_user or "autobot"``, ``ssh_user = "autobot"``,
+# ``ssh_user: str = "autobot"``, ``ssh_user="autobot"``, ``.get("ssh_user", "autobot")``.
+_USER_NAME = r"(?:ssh_user|node_user|ansible_user)"
+_USER_LITERAL = re.compile(
+    rf"\b{_USER_NAME}\b[\"']?\s*(?:(?:or|\|\||\?\?)\s*[\"']autobot[\"']|(?::\s*[\w |\[\]]+)?=\s*[\"']autobot[\"']"
+    rf"|:\s*[\"']autobot[\"'])"
+    rf"|\.get\(\s*[\"']{_USER_NAME}[\"']\s*,\s*[\"']autobot[\"']\s*\)"
+)
 _SCAN = (
     "autobot-backend/*.py",
     "autobot-slm-backend/*.py",
@@ -83,7 +91,12 @@ def literal_lines(text: str, name: str = "x.py") -> list[str]:
     *name* picks the comment syntax (``tools.lint._comment_syntax``, #17941): ``#`` for Python, ``//`` and
     ``/* */`` for TypeScript and Vue.
     """
-    return [kept.text.strip() for kept in code_lines(text, name=name) if _LITERAL.search(kept.text)]
+    user = name.endswith(".py")  # the SSH-user check is Python-only; the SPA's user fallbacks are not in #22391
+    return [
+        kept.text.strip()
+        for kept in code_lines(text, name=name)
+        if _LITERAL.search(kept.text) or (user and _USER_LITERAL.search(kept.text))
+    ]
 
 
 def _offenders(root: Path) -> tuple[list[str], set[str]]:
@@ -112,6 +125,38 @@ def test_known_bad_control_is_rejected() -> None:
     assert all(literal_lines(line) for line in bad)
     assert not literal_lines("port = effective_ssh_port(node.ssh_port)")
     assert not literal_lines("ssh_port: DEFAULT_SSH_PORT,")
+
+
+def test_known_bad_control_rejects_the_ssh_user_literal() -> None:
+    """The SSH-user fallback spellings are refused; ``effective_ssh_user(...)`` is not."""
+    bad = [
+        'ssh_user = node.ssh_user or "autobot"',
+        "ssh_user=node.ssh_user or 'autobot',",
+        'ssh_user="autobot",',
+        '    ssh_user: str = "autobot",',
+        'self.node_user: str = "autobot"',
+        'meta.get("ssh_user", "autobot")',
+        "ssh_user: node.ssh_user || 'autobot',",
+        '"ansible_user": node.ssh_user or "autobot",',
+    ]
+    assert all(literal_lines(line) for line in bad if "||" not in line)
+    assert not literal_lines("ssh_user: node.ssh_user || 'autobot',", "x.ts")  # TypeScript user fallbacks are out of scope here
+    good = [
+        "ssh_user = effective_ssh_user(node.ssh_user)",
+        "ssh_user: str = DEFAULT_SSH_USER,",
+        'extra.get("original_ssh_user") or effective_ssh_user(node.ssh_user)',
+        'if node.ssh_user != "autobot":',
+    ]
+    assert not any(literal_lines(line) for line in good)
+
+
+def test_effective_ssh_user_prefers_the_node_then_the_configured_default() -> None:
+    """Contrast: a node's own user wins; unset or empty falls to the configured default (#22391)."""
+    from autobot_shared.ssot_ssh import effective_ssh_user  # noqa: PLC0415
+
+    default = effective_ssh_user()
+    assert effective_ssh_user(None) == effective_ssh_user("") == default
+    assert effective_ssh_user("deploy") == "deploy" != default
 
 
 def test_no_literal_ssh_port_default() -> None:

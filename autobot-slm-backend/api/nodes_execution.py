@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.network_utils import is_local_ip
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_ssh import effective_ssh_port
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.subprocess_reap import kill_reap_and_drain
 from models.database import EventSeverity, Node, NodeEvent, NodeEventType, NodeStatus
 from services.auth import require_permission
@@ -663,7 +663,7 @@ async def execute_on_node(
     if _is_local_ip(node.ip_address or ""):
         exit_code, stdout, stderr = await _run_command(tokens, body.timeout)
     else:
-        ssh_user, ssh_port = node.ssh_user or "autobot", effective_ssh_port(node.ssh_port)
+        ssh_user, ssh_port = effective_ssh_user(node.ssh_user), effective_ssh_port(node.ssh_port)
         exit_code, stdout, stderr = await _run_via_ssh(node.ip_address, ssh_user, ssh_port, tokens, body.timeout)
     duration_ms = int((time.monotonic() - t0) * 1000)
 
