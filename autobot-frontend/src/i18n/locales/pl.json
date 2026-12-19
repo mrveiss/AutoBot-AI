@@ -4479,6 +4479,7 @@
   "chat.modelPicker.title": "Wybierz model i dostawcę dla tej rozmowy",
   "chat.modelPicker.unavailable": "niedostępny",
   "chat.modelPicker.error": "Lista modeli jest niedostępna",
+  "chat.modelPicker.notApplied": "Wybrany model nie jest stosowany — nie udało się wczytać listy modeli; wiadomości używają modelu domyślnego.",
   "budgetPolicies": {
     "title": "Zasady budżetu",
     "subtitle": "Zarządzaj progami wydatków i regułami automatycznej pauzy dla agentów",
