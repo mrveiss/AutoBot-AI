@@ -180,7 +180,7 @@ def watermark_module(tmp_path, monkeypatch):
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)  # nosec B701
     source = env.from_string((_TEMPLATES / "tts-watermark.py.j2").read_text(encoding="utf-8"))
     module = types.ModuleType("tts_watermark_under_test")
-    exec(compile(source.render(), "tts-watermark.py", "exec"), module.__dict__)  # nosec B102 - our own template
+    exec(compile(source.render(), "tts-watermark.py", "exec"), module.__dict__)  # nosec B102  # our own template
     return types.SimpleNamespace(module=module, weights=weights, loaded=loaded, downloads=downloads)
 
 

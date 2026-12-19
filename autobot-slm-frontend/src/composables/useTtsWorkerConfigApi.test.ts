@@ -5,20 +5,17 @@
 
 /**
  * #23316 - the TTS worker config composable routes through the canonical
- * `slmApiClient`: endpoints relative to the API base, parsed JSON returned directly.
+ * `slmApiClient.call`, keyed by the generated contract path, and returns the
+ * parsed body directly.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const mockGet = vi.fn()
-const mockPut = vi.fn()
-const mockPost = vi.fn()
+const mockCall = vi.fn()
 
 vi.mock('@/utils/ApiClient', () => ({
   default: {
-    get: (...args: unknown[]) => mockGet(...args),
-    put: (...args: unknown[]) => mockPut(...args),
-    post: (...args: unknown[]) => mockPost(...args),
+    call: (...args: unknown[]) => mockCall(...args),
   },
 }))
 
@@ -26,34 +23,38 @@ import { useTtsWorkerConfigApi } from './useTtsWorkerConfigApi'
 
 describe('useTtsWorkerConfigApi', () => {
   beforeEach(() => {
-    mockGet.mockReset()
-    mockPut.mockReset()
-    mockPost.mockReset()
+    mockCall.mockReset()
   })
 
-  it('getConfig GETs /settings/admin/tts-worker and returns the parsed body', async () => {
+  it('getConfig GETs the tts-worker contract path and returns the parsed body', async () => {
     const body = { config: { watermark_enabled: true } }
-    mockGet.mockResolvedValue(body)
+    mockCall.mockResolvedValue(body)
 
     expect(await useTtsWorkerConfigApi().getConfig()).toEqual(body)
-    expect(mockGet).toHaveBeenCalledWith('/settings/admin/tts-worker')
+    expect(mockCall).toHaveBeenCalledWith('get', '/api/settings/admin/tts-worker')
   })
 
-  it('saveConfig PUTs the config to /settings/admin/tts-worker', async () => {
-    mockPut.mockResolvedValue({ config: { watermark_enabled: true }, message: 'saved' })
+  it('saveConfig PUTs the config as the body', async () => {
+    mockCall.mockResolvedValue({ config: { watermark_enabled: true }, message: 'saved' })
 
     await useTtsWorkerConfigApi().saveConfig({ watermark_enabled: true })
 
-    expect(mockPut).toHaveBeenCalledWith('/settings/admin/tts-worker', { watermark_enabled: true })
+    expect(mockCall).toHaveBeenCalledWith('put', '/api/settings/admin/tts-worker', {
+      body: { watermark_enabled: true },
+    })
   })
 
   it('applyToNodes POSTs to /apply, every node when none are named', async () => {
-    mockPost.mockResolvedValue({ success: true, message: 'ok', node_count: 1 })
+    mockCall.mockResolvedValue({ success: true, message: 'ok', node_count: 1 })
 
     await useTtsWorkerConfigApi().applyToNodes()
     await useTtsWorkerConfigApi().applyToNodes(['n1'])
 
-    expect(mockPost).toHaveBeenNthCalledWith(1, '/settings/admin/tts-worker/apply', { node_ids: null })
-    expect(mockPost).toHaveBeenNthCalledWith(2, '/settings/admin/tts-worker/apply', { node_ids: ['n1'] })
+    expect(mockCall).toHaveBeenNthCalledWith(1, 'post', '/api/settings/admin/tts-worker/apply', {
+      body: { node_ids: null },
+    })
+    expect(mockCall).toHaveBeenNthCalledWith(2, 'post', '/api/settings/admin/tts-worker/apply', {
+      body: { node_ids: ['n1'] },
+    })
   })
 })

@@ -15,7 +15,7 @@ import sys
 import types
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -26,30 +26,20 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from services import role_settings  # noqa: E402
 from services.database import get_db  # noqa: E402
+from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
 
 _BACKEND = Path(__file__).resolve().parents[2]
 _PATH = "/settings/admin/tts-worker"
 
 
-class _Db:
-    """One ``Setting`` row at most: every query is for the watermark key."""
+def _db(row=None) -> FakeAsyncSession:
+    """The shared fake session; every query is for the watermark key.
 
-    def __init__(self, row=None) -> None:
-        self.row = row
-        self.commits = 0
-        self.queries = 0
-
-    async def execute(self, _statement):
-        self.queries += 1
-        result = MagicMock()
-        result.scalar_one_or_none.return_value = self.row
-        return result
-
-    def add(self, row) -> None:
-        self.row = row
-
-    async def commit(self) -> None:
-        self.commits += 1
+    It answers with ``row`` (a stored setting) when given, else with the last row the route added,
+    so a second PUT finds the first one's row, as a real session would after the commit.
+    """
+    session = FakeAsyncSession(default_result=lambda _statement: [row] if row is not None else session.added[-1:])
+    return session
 
 
 @pytest.fixture()
@@ -68,7 +58,7 @@ def tts(monkeypatch):
     return module
 
 
-def _client(module, db: _Db) -> TestClient:
+def _client(module, db: FakeAsyncSession) -> TestClient:
     app = FastAPI()
     app.include_router(module.router)
 
@@ -80,20 +70,22 @@ def _client(module, db: _Db) -> TestClient:
 
 
 def test_an_unsaved_switch_reads_as_off(tts):
-    response = _client(tts, _Db()).get(_PATH)
+    response = _client(tts, _db()).get(_PATH)
     assert response.status_code == 200 and response.json()["config"] == {"watermark_enabled": False}
 
 
 def test_put_stores_true_or_false_under_the_one_key_and_commits(tts):
-    db = _Db()
+    db = _db()
     client = _client(tts, db)
 
     on = client.put(_PATH, json={"watermark_enabled": True})
     assert on.status_code == 200 and on.json()["config"] == {"watermark_enabled": True}
-    assert (db.row.key, db.row.value) == ("tts_watermark_enabled", "true") and db.commits == 1
+    (row,) = db.added
+    assert (row.key, row.value) == ("tts_watermark_enabled", "true") and db.commits == 1
 
     off = client.put(_PATH, json={"watermark_enabled": False})
-    assert off.json()["config"] == {"watermark_enabled": False} and db.row.value == "false"
+    assert off.json()["config"] == {"watermark_enabled": False} and row.value == "false"
+    assert db.added == [row], "the second PUT updates the stored row, never adds another"
     assert client.get(_PATH).json()["config"] == {"watermark_enabled": False}
 
 
@@ -101,7 +93,7 @@ def test_apply_pushes_the_stored_value_with_the_tts_playbook(tts, monkeypatch):
     executor = SimpleNamespace(execute_playbook=AsyncMock(return_value={"success": True, "output": "o"}))
     monkeypatch.setattr("services.playbook_executor.get_playbook_executor", lambda: executor)
     monkeypatch.setattr(role_settings, "_resolve_limit", AsyncMock(return_value=(["n1"], 1)))
-    db = _Db(SimpleNamespace(key="tts_watermark_enabled", value="true"))
+    db = _db(SimpleNamespace(key="tts_watermark_enabled", value="true"))
 
     response = _client(tts, db).post(f"{_PATH}/apply", json={"node_ids": ["n1"]})
 
@@ -120,7 +112,7 @@ async def test_the_provider_declares_its_var_and_emits_the_stored_switch_only_wh
     registered = role_settings._PROVIDERS["tts-worker"]
     assert registered.var_names == ("tts_watermark_enabled",)
 
-    saved = _Db(SimpleNamespace(key="tts_watermark_enabled", value="true"))
+    saved = _db(SimpleNamespace(key="tts_watermark_enabled", value="true"))
     assert await registered.provider(saved) == {"tts_watermark_enabled": "true"}
-    assert await registered.provider(_Db()) == {}, "unsaved: the role default (off) applies"
-    assert saved.queries == 1, "one query per read"
+    assert await registered.provider(_db()) == {}, "unsaved: the role default (off) applies"
+    assert len(saved.statements) == 1, "one query per read"
