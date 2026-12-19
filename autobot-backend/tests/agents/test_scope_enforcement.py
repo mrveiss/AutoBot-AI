@@ -126,7 +126,7 @@ async def test_a_release_failure_does_not_replace_the_runs_outcome(redis, monkey
     async def _failing_release(scope, **kwargs):
         raise RuntimeError("redis went away")
 
-    monkeypatch.setattr("autobot_shared.coordination.work_claims.release_scope", _failing_release)
+    monkeypatch.setattr("autobot_shared.coordination.work_claims.release_hold", _failing_release)
 
     async with hold_scopes(["path:a/b.py"], agent_id="agent-1", task_id="t1", intent="write") as held:
         assert held.granted
@@ -210,13 +210,13 @@ async def test_a_conflict_on_a_sorted_later_scope_releases_everything_taken_in_r
 
     await try_acquire("path:c", agent_id="other", task_id="t9", mode=ClaimMode.EXCLUSIVE, intent="incumbent")
     released: list[str] = []
-    real = wc.release_scope
+    real = wc.release_hold
 
     async def _recording(scope, **kwargs):
         released.append(scope)
         return await real(scope, **kwargs)
 
-    monkeypatch.setattr(wc, "release_scope", _recording)
+    monkeypatch.setattr(wc, "release_hold", _recording)
     async with hold_scopes(["path:c", "path:b", "path:a"], agent_id="agent-1", task_id="t1", intent="w") as held:
         assert not held.granted
     assert released == ["path:b", "path:a"], "taken in sorted order, given back in reverse"
