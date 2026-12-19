@@ -347,6 +347,28 @@ async def test_a_malformed_header_pair_still_releases_the_active_slot():
         assert client._active_requests == baseline
 
 
+@pytest.mark.asyncio
+async def test_a_request_cancelled_by_a_deadline_leaves_the_active_counter_unchanged():
+    """A cancellation is a BaseException: the slot taken for the request must still be released (#23307)."""
+    client = HTTPClientManager()
+    never = asyncio.Event()  # never set: the request is pending until the deadline cancels it
+
+    async def pending_request(*_args, **_kwargs):
+        await never.wait()
+
+    fake_session = AsyncMock()
+    fake_session.request = pending_request
+    with (
+        patch.object(client, "get_session", AsyncMock(return_value=fake_session)),
+        patch.object(client, "_adjust_pool_size", AsyncMock(return_value=None)),
+    ):
+        baseline = client._active_requests
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.01):
+                await client.request("GET", "http://svc/x", suppress_error_log=True)
+        assert client._active_requests == baseline
+
+
 def test_trace_headers_keep_repeated_values_and_do_not_mutate_the_caller():
     from autobot_shared.http_client_manager import _with_trace_headers
 

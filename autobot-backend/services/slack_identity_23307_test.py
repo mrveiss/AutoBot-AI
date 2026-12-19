@@ -370,3 +370,29 @@ async def test_a_guard_that_stalls_before_the_request_still_ends_at_the_deadline
             # The outer bound makes a missing deadline fail here instead of hanging the job.
             # confirm_slack_identity, not verified_slack_identity: the latter turns SlackUnavailable into None.
             await asyncio.wait_for(module.confirm_slack_identity("owner", "sec"), _REGRESSION_BOUND_SECONDS)
+
+
+@pytest.mark.asyncio
+async def test_an_auth_test_cancelled_by_its_deadline_leaves_the_http_active_counter_unchanged():
+    """Through the real ``_auth_test`` deadline and the real manager: the slot taken for the request is released."""
+    from autobot_shared.http_client import HTTPClientManager
+
+    client = HTTPClientManager()
+    never = asyncio.Event()  # never set: the request is pending until the deadline cancels it
+
+    async def pending_request(*_args, **_kwargs):
+        await never.wait()
+
+    fake_session = AsyncMock()
+    fake_session.request = pending_request
+    with (
+        patch.object(client, "get_session", AsyncMock(return_value=fake_session)),
+        patch.object(client, "_adjust_pool_size", AsyncMock(return_value=None)),
+        patch("autobot_shared.http_client_manager.apply_egress_guard", AsyncMock(return_value=None)),
+        patch.object(module, "get_http_client", return_value=client),
+        patch.object(module, "_AUTH_TEST_TIMEOUT_SECONDS", 0.01),
+    ):
+        baseline = client._active_requests
+        with pytest.raises(module.SlackUnavailable):
+            await module._auth_test("xoxp-1")
+        assert client._active_requests == baseline

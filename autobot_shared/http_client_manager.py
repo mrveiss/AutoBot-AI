@@ -341,6 +341,12 @@ class HTTPClientManager:
             else:
                 logger.error("HTTP request failed: %s", e)
             raise
+        except BaseException:
+            # A cancellation (an ``asyncio.timeout`` deadline, a cancelled task) is not an ``Exception``: without
+            # this the slot taken by ``increment_active`` above would never be released (#23307).
+            async with self._counter_lock:
+                self._active_requests = max(0, self._active_requests - 1)
+            raise
 
     async def increment_active(self) -> None:
         """
