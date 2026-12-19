@@ -244,7 +244,7 @@ async def check_url_reputation(request: Request, url_request: URLCheckRequest):
                 sources_checked=0,
                 cached=False,
                 message="No threat intelligence services configured. "
-                "Set VIRUSTOTAL_API_KEY or URLVOID_API_KEY environment variables.",
+                "Save a VirusTotal or APIVoid key on the Secrets page.",
             )
 
         result = await threat_service.check_url_reputation(url_request.url)
