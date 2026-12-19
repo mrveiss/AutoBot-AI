@@ -91,7 +91,7 @@ class BoundedEventQueue:
         return not self._items
 
     def ends_with(self, item: Any) -> bool:
-        """True when the newest queued item IS *item* (identity; a sentinel check that cannot be fooled by equality)."""
+        """True when the newest queued item IS *item*: an identity check, meant for singleton sentinels such as None."""
         return bool(self._items) and self._items[-1][1] is item
 
     def full(self) -> bool:

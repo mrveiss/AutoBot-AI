@@ -160,8 +160,10 @@ async def _finish_failed(turn: _Turn, queue: BoundedEventQueue, exc: Exception, 
 #: the turn). A tool failure or any error the turn continues past does NOT qualify. Setters, so a future turn-ending
 #: error knows to set it: :func:`final_error_message` (graph ``initialize_session`` failure and LLM plan-only failure,
 #: ``session_init_guard.missing_turn_state``), ``manager._create_processing_error_message`` and
-#: ``manager._create_llm_error_message``. ``manager._create_llm_service_error`` is NOT one: the turn goes on to persist
-#: and may stream the proof after it.
+#: ``manager._create_llm_error_message`` (last only because ``manager``'s tuple branch returns on a set ``error`` before
+#: persisting; keep that early return or this marker becomes wrong). ``manager._create_llm_service_error`` is NOT one:
+#: the turn goes on to persist and may stream the proof after it. The key is also stored with the message in history,
+#: where nothing reads it.
 FINAL_ERROR_KEY = "final"
 
 
