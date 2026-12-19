@@ -222,7 +222,7 @@ def test_the_private_engine_path_classifies_a_db_failure_as_an_outage_and_backs_
         attempts.append(1)
         raise ConnectionRefusedError("db down")
 
-    monkeypatch.setattr("user_management.database.get_deployment_config", _no_db)
+    monkeypatch.setattr("user_management.config.get_deployment_config", _no_db)  # read there at call time (#22559)
     assert _REAL_HYDRATE() == []
     assert pkv._vault_state == pkv.VAULT_UNREACHABLE
     assert _REAL_HYDRATE() == []  # inside the backoff window: no second attempt
@@ -273,7 +273,7 @@ def test_a_hydration_that_hangs_fails_closed_after_the_timeout(monkeypatch, capl
 @pytest.mark.asyncio
 async def test_hydrate_this_process_is_safe_inside_a_running_loop(monkeypatch) -> None:
     monkeypatch.setattr(pkv, "_vault_state", pkv.VAULT_NOT_HYDRATED)
-    monkeypatch.setattr("user_management.database.get_deployment_config", _db_down)
+    monkeypatch.setattr("user_management.config.get_deployment_config", _db_down)  # read there at call time (#22559)
     assert _REAL_HYDRATE() == []
     assert pkv._vault_state == pkv.VAULT_UNREACHABLE
 

@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "autobot-backend"))
 
 @pytest.fixture
 def pooled_engine(tmp_path, monkeypatch):
-    """A pooled engine installed as the process-wide ``database._async_engine``."""
+    """A pooled engine installed as the process-wide engine held by ``database._holder``."""
     from user_management import database
 
     engine = create_async_engine(
@@ -45,8 +45,8 @@ def pooled_engine(tmp_path, monkeypatch):
         if record.info["loop"].is_closed():
             raise RuntimeError("Event loop is closed")
 
-    monkeypatch.setattr(database, "_async_engine", engine)
-    monkeypatch.setattr(database, "_async_session_factory", None)
+    monkeypatch.setattr(database._holder, "_engine", engine)
+    monkeypatch.setattr(database._holder, "_maker", None)
     yield engine
     worker_loop.stop_worker_loop()
 
@@ -140,10 +140,10 @@ def test_reset_after_fork_drops_engine_without_touching_connections(monkeypatch)
     class FakeEngine:
         sync_engine = FakeSync()
 
-    monkeypatch.setattr(database, "_async_engine", FakeEngine())
-    monkeypatch.setattr(database, "_async_session_factory", object())
+    monkeypatch.setattr(database._holder, "_engine", FakeEngine())
+    monkeypatch.setattr(database._holder, "_maker", object())
     database.reset_after_fork()
-    assert database._async_engine is None and database._async_session_factory is None
+    assert database._holder._engine is None and database._holder._maker is None
     assert FakeSync.calls == [False]
 
 
