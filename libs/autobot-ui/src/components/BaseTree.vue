@@ -25,7 +25,7 @@
 <script setup lang="ts" generic="T">
 import { computed, nextTick, ref } from 'vue'
 import BaseTreeItem from './BaseTreeItem.vue'
-import type { TreeContext } from './BaseTreeItem.vue'
+import type { TreeContext, TreeNodeScope } from './BaseTreeItem.vue'
 
 interface VisibleRow {
   key: string
@@ -56,6 +56,15 @@ const props = withDefaults(
 const expanded = defineModel<Set<string>>('expanded', { default: () => new Set<string>() })
 const selected = defineModel<string | null>('selected', { default: null })
 const emit = defineEmits<{ activate: [item: T] }>()
+
+// Declared so consumers get a typed node scope; forwarded to BaseTreeItem one named slot at a time.
+defineSlots<{
+  node?: (scope: TreeNodeScope<T>) => unknown
+  icon?: (scope: TreeNodeScope<T>) => unknown
+  label?: (scope: TreeNodeScope<T>) => unknown
+  actions?: (scope: TreeNodeScope<T>) => unknown
+  empty?: () => unknown
+}>()
 
 const root = ref<HTMLElement | null>(null)
 const focusKey = ref<string | null>(null)
@@ -186,9 +195,10 @@ function onKeydown(event: KeyboardEvent): void {
     @focusin="onFocusin"
   >
     <BaseTreeItem v-for="item in items" :key="getKey(item)" :item="item" :level="1" :ctx="ctx">
-      <template v-for="(_, name) in $slots" #[name]="slotScope">
-        <slot :name="name" v-bind="slotScope ?? {}" />
-      </template>
+      <template v-if="$slots.node" #node="s"><slot name="node" v-bind="s" /></template>
+      <template v-if="$slots.icon" #icon="s"><slot name="icon" v-bind="s" /></template>
+      <template v-if="$slots.label" #label="s"><slot name="label" v-bind="s" /></template>
+      <template v-if="$slots.actions" #actions="s"><slot name="actions" v-bind="s" /></template>
     </BaseTreeItem>
   </ul>
   <div v-else class="aui-tree__empty"><slot name="empty" /></div>

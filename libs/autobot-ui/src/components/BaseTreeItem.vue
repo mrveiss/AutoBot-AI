@@ -113,9 +113,10 @@ const rowIndent = computed(
     </div>
     <ul v-if="open" class="aui-tree__group" role="group">
       <BaseTreeItem v-for="child in kids" :key="ctx.getKey(child)" :item="child" :level="level + 1" :ctx="ctx">
-        <template v-for="(_, name) in $slots" #[name]="slotScope">
-          <slot :name="name" v-bind="slotScope ?? {}" />
-        </template>
+        <template v-if="$slots.node" #node="s"><slot name="node" v-bind="s" /></template>
+        <template v-if="$slots.icon" #icon="s"><slot name="icon" v-bind="s" /></template>
+        <template v-if="$slots.label" #label="s"><slot name="label" v-bind="s" /></template>
+        <template v-if="$slots.actions" #actions="s"><slot name="actions" v-bind="s" /></template>
       </BaseTreeItem>
     </ul>
   </li>
