@@ -92,7 +92,9 @@ const panelId = (item: T): string => `${uid}-${item.id}-details`
             <div class="aui-timeline__head">
               <span class="aui-timeline__title"><slot name="title" :item="row.item" /></span>
               <slot name="time" :item="row.item">
-                <time class="aui-timeline__time" :datetime="isoOf(row.item.timestamp)">{{ formatTime(row.item.timestamp) }}</time>
+                <time class="aui-timeline__time" :datetime="isoOf(row.item.timestamp)">
+                  {{ formatTime(row.item.timestamp) }}
+                </time>
               </slot>
             </div>
             <div v-if="$slots.body" class="aui-timeline__body"><slot name="body" :item="row.item" /></div>

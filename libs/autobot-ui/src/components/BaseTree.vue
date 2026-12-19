@@ -146,7 +146,15 @@ function onKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <ul v-if="items.length" ref="root" class="aui-tree" role="tree" :aria-label="label" @keydown="onKeydown" @focusin="onFocusin">
+  <ul
+    v-if="items.length"
+    ref="root"
+    class="aui-tree"
+    role="tree"
+    :aria-label="label"
+    @keydown="onKeydown"
+    @focusin="onFocusin"
+  >
     <BaseTreeItem v-for="item in items" :key="getKey(item)" :item="item" :level="1" :ctx="ctx">
       <template v-for="(_, name) in $slots" #[name]="slotScope">
         <slot :name="name" v-bind="slotScope ?? {}" />

@@ -61,7 +61,10 @@ describe('BaseTimeline structure', () => {
   it('the item slot replaces the entry body and receives open and toggle', async () => {
     const w = render(
       { labels },
-      { item: '<template #item="{ item, open, toggle }"><button class="pick" @click="toggle">{{ item.id }}{{ open }}</button></template>' },
+      {
+        item: `<template #item="{ item, open, toggle }">
+          <button class="pick" @click="toggle">{{ item.id }}{{ open }}</button></template>`,
+      },
     )
     await w.findAll('.pick')[0].trigger('click')
     expect(w.emitted('update:expanded')![0][0]).toEqual(new Set(['a']))

@@ -39,6 +39,8 @@ export const Empty: Story = {
   render: () => ({
     components: { BaseTimeline },
     setup: () => ({ formatTime }),
-    template: `<BaseTimeline :items="[]" :format-time="formatTime" label="Release events"><template #empty>No events</template></BaseTimeline>`,
+    template: `<BaseTimeline :items="[]" :format-time="formatTime" label="Release events">
+      <template #empty>No events</template>
+    </BaseTimeline>`,
   }),
 }

@@ -59,7 +59,10 @@ describe('BaseTree structure and ARIA', () => {
 
   it('roving tabindex: exactly one item is tabbable (selected, else first)', () => {
     const tabbable = (w: ReturnType<typeof render>) =>
-      w.findAll('[role="treeitem"]').filter((n) => n.attributes('tabindex') === '0').map((n) => n.attributes('data-tree-key'))
+      w
+        .findAll('[role="treeitem"]')
+        .filter((n) => n.attributes('tabindex') === '0')
+        .map((n) => n.attributes('data-tree-key'))
     expect(tabbable(render())).toEqual(['a'])
     expect(tabbable(render({ selected: 'b' }))).toEqual(['b'])
   })

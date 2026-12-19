@@ -27,7 +27,8 @@ const items = [
 const render = (args: Record<string, unknown>) => ({
   components: { BaseTree },
   setup: () => ({ args, items, expanded: ref(new Set(['src'])), selected: ref<string | null>(null) }),
-  template: `<BaseTree v-model:expanded="expanded" v-model:selected="selected" v-bind="args" :items="items" label="Project files" />`,
+  template: `<BaseTree v-model:expanded="expanded" v-model:selected="selected" v-bind="args"
+    :items="items" label="Project files" />`,
 })
 
 export const Default: Story = { render }
