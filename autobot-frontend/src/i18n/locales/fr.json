@@ -5674,5 +5674,10 @@
     "spoken": "Prononcé :",
     "speakToInteractWith": "Parlez et écoutez la lecture à voix haute",
     "voiceId": "ID de voix"
+  },
+  "sandboxFileTree": {
+    "label": "Arborescence des fichiers du bac à sable",
+    "empty": "Le bac à sable est vide",
+    "loading": "Chargement…"
   }
 }

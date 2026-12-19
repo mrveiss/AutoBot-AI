@@ -5005,5 +5005,10 @@
     "spoken": "Izrunāts:",
     "speakToInteractWith": "Runājiet un klausieties priekšlasījumu",
     "voiceId": "Balss ID"
+  },
+  "sandboxFileTree": {
+    "label": "Smilškastes failu koks",
+    "empty": "Smilškaste ir tukša",
+    "loading": "Notiek ielāde…"
   }
 }

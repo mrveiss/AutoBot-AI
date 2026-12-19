@@ -6184,5 +6184,10 @@
     "spoken": "Pronunciado:",
     "speakToInteractWith": "Habla y escúchalo leído en voz alta",
     "voiceId": "ID de voz"
+  },
+  "sandboxFileTree": {
+    "label": "Árbol de archivos del sandbox",
+    "empty": "El sandbox está vacío",
+    "loading": "Cargando…"
   }
 }

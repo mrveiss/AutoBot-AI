@@ -11642,5 +11642,10 @@
     "spoken": "Spoken:",
     "speakToInteractWith": "Speak, and hear it read back",
     "voiceId": "Voice ID"
+  },
+  "sandboxFileTree": {
+    "label": "Sandbox file tree",
+    "empty": "Sandbox is empty",
+    "loading": "Loading…"
   }
 }
