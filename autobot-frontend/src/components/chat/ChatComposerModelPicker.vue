@@ -26,8 +26,8 @@
       </option>
     </select>
     <span v-if="error" :id="errorId" class="sr-only" role="status">{{ $t('chat.modelPicker.error') }}</span>
-    <!-- Visible cue (#23175): the sr-only status announces the failure; this text is not a live region and is
-         linked via aria-describedby, so assistive tech reads it once, on the select, without a duplicate announcement. -->
+    <!-- Visible cue (#23175): not a live region. When shown it is the select's only description, replacing the
+         list-failed notice it already implies, so the select is never described by two overlapping sentences. -->
     <span
       v-if="notApplied"
       :id="notAppliedId"
@@ -49,7 +49,10 @@ const props = defineProps<{
   /** Failed model-list fetch (#22896): any truthy value shows the localized notice, never the raw text. */
   error?: string | null
 }>()
-/** `retry`: the picker was focused while the model list is failed, so the parent refetches (#23175). */
+/**
+ * `retry`: the picker was focused while the model list is failed, so the parent refetches (#23175). The parent's
+ * fetch joins one already in flight and keeps the error until it settles, so repeated focus neither floods nor flaps.
+ */
 const emit = defineEmits<{ 'update:modelValue': [value: string]; retry: [] }>()
 
 const { t } = useI18n()
@@ -60,7 +63,7 @@ const notAppliedId = useId()
 const notApplied = computed(() => Boolean(props.error && props.modelValue))
 const describedBy = computed(() => {
   if (!props.error) return undefined
-  return notApplied.value ? `${errorId} ${notAppliedId}` : errorId
+  return notApplied.value ? notAppliedId : errorId
 })
 
 function onFocus(): void {

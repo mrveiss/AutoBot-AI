@@ -54,7 +54,7 @@ describe('ChatComposerModelPicker', () => {
       expect(el.attributes('role')).toBeUndefined()
       expect(el.attributes('aria-hidden')).toBeUndefined()
       expect(w.get('[role="status"]').classes()).toContain('sr-only')
-      expect(w.get('select').attributes('aria-describedby')).toContain(el.attributes('id'))
+      expect(w.get('select').attributes('aria-describedby')).toBe(el.attributes('id'))
     })
 
     it('hides the cue with error and Auto (no choice)', () => {

@@ -56,32 +56,35 @@ export function useAvailableModels() {
 
   const hasErrors = computed(() => providersErrored.value.length > 0)
 
-  async function fetchModels(): Promise<void> {
-    error.value = null
-    return wrap(async () => {
-      try {
-        const data = await ApiClient.get<AvailableModelsResult>(
-          `${getApiBase()}/models/available`,
-        )
-        models.value = data.models ?? []
-        providersQueried.value = data.providers_queried ?? []
-        providersErrored.value = data.providers_errored ?? []
-        logger.debug(
-          'Fetched %d models from providers: %s',
-          models.value.length,
-          data.providers_queried?.join(', '),
-        )
-        if (data.providers_errored?.length) {
-          logger.warn('Providers with errors: %s', data.providers_errored.join(', '))
-        }
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err)
-        error.value = msg
-        logger.error('Failed to fetch available models: %s', msg)
-      } finally {
-        hasFetched.value = true
-      }
+  /** The fetch in flight, shared by concurrent callers so a retry never races an older response (#23175). */
+  let inFlight: Promise<void> | null = null
+
+  /** Fetch the list; a call while one is in flight joins it. `error` holds until a fetch settles (#23175). */
+  function fetchModels(): Promise<void> {
+    inFlight ??= wrap(loadModels).finally(() => {
+      inFlight = null
     })
+    return inFlight
+  }
+
+  async function loadModels(): Promise<void> {
+    try {
+      const data = await ApiClient.get<AvailableModelsResult>(`${getApiBase()}/models/available`)
+      models.value = data.models ?? []
+      providersQueried.value = data.providers_queried ?? []
+      providersErrored.value = data.providers_errored ?? []
+      error.value = null
+      logger.debug('Fetched %d models from providers: %s', models.value.length, data.providers_queried?.join(', '))
+      if (data.providers_errored?.length) {
+        logger.warn('Providers with errors: %s', data.providers_errored.join(', '))
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      error.value = msg
+      logger.error('Failed to fetch available models: %s', msg)
+    } finally {
+      hasFetched.value = true
+    }
   }
 
   return {
