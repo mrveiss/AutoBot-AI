@@ -161,7 +161,7 @@ async def _cache_client() -> Any:
     try:
         return await get_async_redis_client()
     except Exception as exc:  # noqa: BLE001 - verification proceeds uncached
-        logger.error("Slack identity cache unavailable: %s", type(exc).__name__)
+        logger.warning("Slack identity cache unavailable: %s", type(exc).__name__)
         return None
 
 
@@ -177,7 +177,7 @@ async def _cached(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
         logger.warning("Ignoring an unreadable cached Slack identity: %s", type(exc).__name__)
         return None
     except Exception as exc:  # noqa: BLE001 - a cache miss is safe, it only costs one auth.test
-        logger.error("Slack identity cache read failed: %s", exc)
+        logger.warning("Slack identity cache read failed: %s", type(exc).__name__)
         return None
     if identity is None or identity.secret_version != await secret_version(owner_id, secret_id):
         return None
@@ -194,7 +194,7 @@ async def _remember(owner_id: str, secret_id: str, identity: SlackIdentity) -> N
         )
         await redis.set(_cache_key(owner_id, secret_id), payload, ex=SLACK_IDENTITY_TTL_SECONDS)
     except Exception as exc:  # noqa: BLE001 - not caching is safe, the next call verifies again
-        logger.error("Slack identity cache write failed: %s", exc)
+        logger.warning("Slack identity cache write failed: %s", type(exc).__name__)
 
 
 async def _resolve(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
