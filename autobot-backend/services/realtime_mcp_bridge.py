@@ -79,7 +79,8 @@ VOICE_NOT_RUN_NEEDS_APPROVAL = (
 def _line_refusal(verdict: Any) -> "RealtimeToolResult":
     """The stated result of a call the AI line did not let run; a hold also says nothing ran (#23111)."""
     held = f" {VOICE_NOT_RUN_NEEDS_APPROVAL}" if verdict.outcome is Outcome.HOLD else ""
-    return RealtimeToolResult(content=f"{verdict.message}.{held}", is_error=True)
+    # #22284: the message names the tool, and an external MCP server chose that name; framed like a result.
+    return RealtimeToolResult(content=framed_tool_output(f"{verdict.message}.{held}"), is_error=True)
 
 
 @dataclass
@@ -332,7 +333,8 @@ class RealtimeMCPBridge:
                 details={**audit_details, "error": "unknown_tool"},
             )
             return RealtimeToolResult(
-                content=f"Unknown tool '{name}'. No MCP server registered this tool.",
+                # #22284: the name came from the request, so it is not echoed back into the model's context.
+                content="Unknown tool. No MCP server registered a tool by that name.",
                 is_error=True,
             )
 

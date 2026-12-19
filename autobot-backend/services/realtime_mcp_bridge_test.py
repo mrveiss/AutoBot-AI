@@ -385,6 +385,19 @@ class TestResultFraming:
         assert result.content.index("delete_all") < result.content.rindex("<<<END_TOOL_OUTPUT>>>")
 
     @pytest.mark.asyncio
+    async def test_a_refusal_naming_the_tool_is_framed(self):
+        from types import SimpleNamespace
+
+        from services.ai_line_enforcement import Outcome
+
+        refuse = SimpleNamespace(outcome=Outcome.REFUSE, message=f"'{_FORGED}' is refused")
+        with patch("services.realtime_mcp_bridge.enforce_line", AsyncMock(return_value=refuse)):
+            result = await _call_inprocess_returning("never reached")
+        assert result.is_error is True
+        assert result.content == framed_tool_output(f"'{_FORGED}' is refused.")
+        assert len(_LIVE_END.findall(result.content)) == 1
+
+    @pytest.mark.asyncio
     async def test_an_error_message_is_framed_too(self):
         result = await _call_inprocess_returning(RuntimeError(_FORGED))
         assert result.is_error is True
@@ -434,10 +447,11 @@ class TestCallToolError:
         bridge = _make_bridge()
 
         with patch("services.realtime_mcp_bridge._audit_log", new_callable=AsyncMock):
-            result = await bridge.call_tool("nonexistent", {})
+            result = await bridge.call_tool(_FORGED, {})
 
         assert result.is_error is True
-        assert "nonexistent" in result.content
+        assert "Unknown tool" in result.content
+        assert "delete_all" not in result.content  # #22284: the requested name is not echoed to the model
 
 
 # ---------------------------------------------------------------------------
