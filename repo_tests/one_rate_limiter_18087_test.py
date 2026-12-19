@@ -103,6 +103,14 @@ DISTINCT_CONCEPTS: dict[str, str] = {
         "nothing is admitted or refused per unit time, no caller is throttled or delayed, and the trim only "
         "evicts the oldest history entries after a save. Retention, not a request-rate window."
     ),
+    "autobot-backend/protocols/agent_channels.py": (
+        "Agent channel registry and inbox: REGISTERED_KEY is a ZSET of agent ids scored by last refresh, "
+        "pruned by ZREMRANGEBYSCORE after REGISTRATION_TTL_SECONDS (refresh()) -- a liveness registry. "
+        "_PUSH_SCRIPT ZADDs a message by priority rank and ZPOPMAXes past a size cap so the lowest-priority "
+        "message is shed, and start() ZCARDs the inbox only to log how many messages a stale-id takeover "
+        "inherits. Nothing is admitted or refused per unit time: membership TTL plus a capped priority "
+        "queue, not a request-rate window."
+    ),
 }
 
 
