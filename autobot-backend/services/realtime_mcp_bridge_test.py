@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from chat_workflow.tool_call_loop import framed_tool_output
+from autobot_shared.prompt_rules import framed_tool_output
 from services.realtime_mcp_bridge import (
     RealtimeMCPBridge,
     _server_id_from_uri,

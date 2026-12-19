@@ -31,8 +31,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.prompt_rules import framed_tool_output
 from autobot_shared.ssot_config import config
-from chat_workflow.tool_call_loop import framed_tool_output
 from services.ai_line_enforcement import Outcome, enforce_line
 from services.mcp_aggregation import discover_and_resolve, server_id_from_uri
 
