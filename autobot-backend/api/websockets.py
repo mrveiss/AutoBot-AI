@@ -24,6 +24,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from chat_history.message_schema import ATTACHMENT_NOTICE_TYPE
 from events.bus import get_event_bus
+from events.client_sender import log_broadcast_send_failure
 from security.session_company import connection_company, session_in_company
 from type_defs.common import BROADCAST_EVENT_TYPES, SKIP_WEBSOCKET_PERSISTENCE_TYPES
 
@@ -588,13 +589,9 @@ async def _create_broadcast_event_handler(websocket: WebSocket, chat_history_man
             if not await _event_is_for_user(event_data, current_user_id, owner_cache, company):
                 return
             await websocket.send_json(event_data)
-        except RuntimeError as e:
-            if "websocket" in str(e).lower() or "connection" in str(e).lower():
-                logger.info("WebSocket connection lost during broadcast: %s", e)
-            else:
-                logger.error("Runtime error in WebSocket broadcast: %s", e)
         except Exception as e:
-            logger.error("Unexpected error in WebSocket broadcast: %s", e)
+            log_broadcast_send_failure(e)
+            raise  # #23255: the ClientSender must see the failure to drop and close this client
 
     return broadcast_event
 
@@ -748,7 +745,7 @@ def _get_chat_history_manager(websocket: WebSocket):
         return None
 
 
-def _register_event_manager_broadcast(broadcast_event: Callable) -> None:
+def _register_event_manager_broadcast(broadcast_event: Callable, websocket: WebSocket) -> None:
     """
     Register this connection's broadcast callback with the event manager.
 
@@ -757,7 +754,7 @@ def _register_event_manager_broadcast(broadcast_event: Callable) -> None:
     displaces the first.
     """
     try:
-        get_event_bus().register_ws_broadcast(broadcast_event)
+        get_event_bus().register_ws_broadcast(broadcast_event, websocket.close)
         logger.info("Registered WebSocket broadcast with event manager")
     except Exception as e:
         logger.warning("Failed to register WebSocket broadcast, continuing: %s", e)
@@ -834,7 +831,7 @@ async def websocket_endpoint(websocket: WebSocket):
     broadcast_event = await _create_broadcast_event_handler(websocket, chat_history_manager, current_user_id, company)
 
     # Issue #665: Use helper for event manager registration
-    _register_event_manager_broadcast(broadcast_event)
+    _register_event_manager_broadcast(broadcast_event, websocket)
 
     try:
         await _websocket_message_receive_loop(websocket, current_user_id, user)

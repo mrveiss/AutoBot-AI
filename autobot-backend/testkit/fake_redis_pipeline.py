@@ -73,6 +73,8 @@ COMMANDS = frozenset(
         "zadd",
         "zcard",
         "zrem",
+        "zremrangebyrank",
+        "zremrangebyscore",
     }
 )
 

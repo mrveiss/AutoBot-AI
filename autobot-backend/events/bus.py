@@ -113,9 +113,11 @@ class EventBus:
         """Unsubscribe a listener from EventManager events."""
         get_event_manager().unsubscribe(event_type, listener)
 
-    def register_ws_broadcast(self, callback: Callable[[Dict[str, Any]], Awaitable[None]]) -> None:
-        """Register one connection's EventManager WebSocket broadcast callback (#14814)."""
-        get_event_manager().register_websocket_broadcast(callback)
+    def register_ws_broadcast(
+        self, callback: Callable[[Dict[str, Any]], Awaitable[None]], close: Callable[..., Awaitable[None]] | None = None
+    ) -> None:
+        """Register one connection's broadcast callback (#14814); *close* runs when it is dropped (#23255)."""
+        get_event_manager().register_websocket_broadcast(callback, close)
 
     def unregister_ws_broadcast(self, callback: Callable[[Dict[str, Any]], Awaitable[None]]) -> None:
         """Unregister one connection's broadcast callback, leaving others intact (#14814)."""
