@@ -228,3 +228,132 @@ async def test_a_redis_error_on_one_site_is_that_sites_failure_and_the_rest_are_
     body = _outcome(session)
     assert "did NOT run" in body and victim.name in body and "1 re-sealed" in body  # the healthy site counted
     assert len(_written_blobs(session)) == 2  # the PM configs re-sealed before it were not lost
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing", ["select", "update"])
+async def test_a_database_error_on_the_pm_site_is_its_failure_and_the_redis_sites_reseal(rotation, failing):
+    """#22994: the PM-config site raises, yet every Redis site is re-sealed and the outcome is recorded."""
+    rows = [types.SimpleNamespace(id=oid, external_pm_config=blob) for oid, blob in rotation.orgs.items()]
+    boom = ConnectionError("database went away")
+    results = [boom] if failing == "select" else [FakeResult(rows), FakeResult(rowcount=1), boom]
+    session = FakeAsyncSession(results=results)
+
+    await action.execute_field_reseal(_approval(), session)
+
+    for site in redis_sites():
+        assert (
+            open_tagged(rotation.redis.data[site.location], context=storage_context("redis", site.location)) == _VALUE
+        )
+    body = _outcome(session)
+    assert "did NOT run" in body
+    assert f"{action.PM_SITE}: 0 re-sealed, 0 unchanged, FAILED {action.PM_SITE} (database error)" in body
+    assert session.rollbacks == 1  # the savepoint undid the PM site's partial writes, nothing else
+
+
+@pytest.mark.asyncio
+async def test_a_lost_connection_on_the_pm_site_resets_the_transaction_before_the_outcome_is_recorded(rotation):
+    """A savepoint rollback cannot repair an invalidated connection: the outer transaction is rolled back and the
+    approval reloaded, so the outcome commit does not hit ``PendingRollbackError``."""
+    from sqlalchemy.exc import DBAPIError
+
+    lost = DBAPIError("SELECT 1", {}, ConnectionError("gone"), connection_invalidated=True)
+    session = FakeAsyncSession(results=[lost])
+    approval = session._loaded(_approval())  # a refresh needs an instance the session has loaded
+
+    await action.execute_field_reseal(approval, session)
+
+    assert session.rollbacks == 2  # the savepoint, then the outer transaction
+    assert session.refreshed == [approval]
+    assert "did NOT run" in _outcome(session)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_transaction_reset_is_named_and_the_redis_sites_still_reseal(rotation):
+    """The database is still down when the reset reloads the approval: no swallowing, and Redis is not skipped."""
+    from sqlalchemy.exc import DBAPIError
+
+    attempts = []
+
+    def _down(_instance):  # the first reload fails; by the time the outcome is recorded the database is back
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ConnectionError("still down")
+
+    lost = DBAPIError("SELECT 1", {}, ConnectionError("gone"), connection_invalidated=True)
+    session = FakeAsyncSession(results=[lost], on_refresh=_down)
+    approval = session._loaded(_approval())
+
+    await action.execute_field_reseal(approval, session)
+
+    for site in redis_sites():
+        assert (
+            open_tagged(rotation.redis.data[site.location], context=storage_context("redis", site.location)) == _VALUE
+        )
+    body = _outcome(session)
+    assert "did NOT run" in body and f"{action.PM_SITE} (transaction reset failed)" in body
+    assert session.rollbacks == 3  # savepoint, outer reset, and the failed reload's own transaction
+    assert session.refreshed == [approval, approval]  # the reload is retried once the outcome is recorded
+
+
+@pytest.mark.asyncio
+async def test_a_failed_outcome_record_still_reloads_the_approval_and_raises_its_own_error(rotation, monkeypatch):
+    """Reset and record both fail: the record's error reaches the dispatcher, after one more reload attempt."""
+    from sqlalchemy.exc import DBAPIError
+
+    attempts = []
+
+    def _down(_instance):  # the reset's reload fails; the retry after the failed record succeeds
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ConnectionError("still down")
+
+    async def _record_fails(*_args, **_kwargs):
+        raise ConnectionError("record could not commit")
+
+    monkeypatch.setattr(action, "_record", _record_fails)
+    lost = DBAPIError("SELECT 1", {}, ConnectionError("gone"), connection_invalidated=True)
+    session = FakeAsyncSession(results=[lost], on_refresh=_down)
+    approval = session._loaded(_approval())
+
+    with pytest.raises(ConnectionError, match="record could not commit"):
+        await action.execute_field_reseal(approval, session)
+    assert session.rollbacks == 4  # savepoint, outer reset, failed reload's transaction, the failed record's
+    assert session.refreshed == [approval, approval]  # the dispatcher's error path can read the approval
+
+
+@pytest.mark.asyncio
+async def test_the_outcome_is_recorded_even_when_the_approval_stays_expired_after_a_failed_reload(rotation):
+    """After the outer rollback the ORM approval is expired; when the reload fails, reading it would raise
+    (``MissingGreenlet`` on a real session), so the record must come from values captured before the reset."""
+    from sqlalchemy.exc import DBAPIError
+
+    approval_id = uuid.uuid4()
+
+    class _ExpiringApproval:
+        def __init__(self, session):
+            self._session = session
+
+        def _live(self, value):
+            if self._session.rollbacks >= 2:  # the savepoint, then the outer rollback: expired
+                raise RuntimeError("attribute access on an expired instance")
+            return value
+
+        id = property(lambda self: self._live(approval_id))
+        decided_by_user = property(lambda self: self._live("alice"))
+
+    attempts = []
+
+    def _down(_instance):  # the first reload fails; by the time the outcome is recorded the database is back
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ConnectionError("still down")
+
+    lost = DBAPIError("SELECT 1", {}, ConnectionError("gone"), connection_invalidated=True)
+    session = FakeAsyncSession(results=[lost], on_refresh=_down)
+
+    approval = session._loaded(_ExpiringApproval(session))
+    await action.execute_field_reseal(approval, session)
+
+    comment = next(o for o in session.added if isinstance(o, ApprovalComment))
+    assert comment.approval_id == approval_id and "transaction reset failed" in comment.body
