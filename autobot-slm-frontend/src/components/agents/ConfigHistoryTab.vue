@@ -160,7 +160,7 @@ watch([entityType, entityId], () => {
               <div class="revision-meta">
                 <span :class="['source-badge', sourceBadgeClass(rev.source)]">{{ rev.source }}</span>
                 <span class="revision-by">{{ rev.created_by }}</span>
-                <time class="revision-time" :datetime="rev.created_at">{{ formatTime(rev.created_at) }}</time>
+                <time class="revision-time" :datetime="rev.created_at ?? undefined">{{ formatTime(rev.created_at) }}</time>
               </div>
               <div v-if="rev.changed_keys.length" class="changed-keys">
                 {{ $t('agents.configHistoryTab.changedValue0', { value0: rev.changed_keys.join(', ') }) }}

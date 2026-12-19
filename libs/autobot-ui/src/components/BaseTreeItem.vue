@@ -44,6 +44,14 @@ defineOptions({ name: 'BaseTreeItem' })
 
 const props = defineProps<{ item: T; level: number; ctx: TreeContext<T> }>()
 
+// Declared, not inferred: the template renders BaseTreeItem itself, so inferring its slots is circular (TS7022).
+defineSlots<{
+  node?: (scope: TreeNodeScope<T>) => unknown
+  icon?: (scope: TreeNodeScope<T>) => unknown
+  label?: (scope: TreeNodeScope<T>) => unknown
+  actions?: (scope: TreeNodeScope<T>) => unknown
+}>()
+
 const key = computed(() => props.ctx.getKey(props.item))
 const kids = computed(() => props.ctx.getChildren(props.item) ?? [])
 const hasChildren = computed(() => kids.value.length > 0)

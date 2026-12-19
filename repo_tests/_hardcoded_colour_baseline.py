@@ -137,7 +137,6 @@ IMPORTANT_DECLARATIONS: dict[str, int] = {
     "views/AdminUsersView.vue": 1,
     # The control plane (#17567). Prefixed so its paths cannot collide with the
     # user frontend's. Keyed like the rest; no per-file reason is claimed.
-    "slm:components/agents/OrgChartTab.vue": 1,
     "slm:components/monitoring/GrafanaDashboard.vue": 1,
     "slm:views/AgentsView.vue": 2,
 }
