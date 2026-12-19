@@ -140,7 +140,9 @@ def test_known_bad_control_rejects_the_ssh_user_literal() -> None:
         '"ansible_user": node.ssh_user or "autobot",',
     ]
     assert all(literal_lines(line) for line in bad if "||" not in line)
-    assert not literal_lines("ssh_user: node.ssh_user || 'autobot',", "x.ts")  # TypeScript user fallbacks are out of scope here
+    assert not literal_lines(
+        "ssh_user: node.ssh_user || 'autobot',", "x.ts"
+    )  # TypeScript user fallbacks are out of scope here
     good = [
         "ssh_user = effective_ssh_user(node.ssh_user)",
         "ssh_user: str = DEFAULT_SSH_USER,",
