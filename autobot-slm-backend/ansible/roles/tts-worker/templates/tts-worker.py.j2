@@ -298,9 +298,14 @@ def _load_metadata() -> dict:
 
 
 def _save_metadata(meta: dict) -> None:
-    """Save voice profiles metadata."""
+    """Save voice profiles metadata atomically: a reader sees the old file or the new one, never a truncated one.
+
+    Callers hold ``_lease_lock``, so the one temp path is never written by two savers at once (#23315).
+    """
     path = _get_metadata_path()
-    path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    staged = path.with_name(path.name + ".tmp")
+    staged.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    os.replace(staged, path)
 
 
 def _to_wav_bytes(audio_tensor, sample_rate: int, fixed_scale: Optional[float] = None) -> bytes:

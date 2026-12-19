@@ -190,6 +190,12 @@ def test_an_unknown_or_builtin_voice_delete_keeps_its_status(worker, voice_id, s
     assert (worker.dir / f"{_VOICE}.safetensors").exists()
 
 
+def test_a_metadata_save_replaces_the_file_whole(worker):
+    """A concurrent ``GET /voices`` reads the old or the new metadata, never a truncated file (#23315)."""
+    _delete(worker)
+    assert sorted(p.name for p in worker.dir.iterdir()) == ["metadata.json"]  # the staged temp file is gone
+
+
 def _client_answering(status: int, body=None):
     from services.tts_client import TTSClient
 
