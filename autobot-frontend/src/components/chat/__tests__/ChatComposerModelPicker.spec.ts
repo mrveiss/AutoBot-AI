@@ -41,4 +41,46 @@ describe('ChatComposerModelPicker', () => {
     expect(w.find('[role="status"]').exists()).toBe(false)
     expect(w.get('select').attributes('aria-describedby')).toBeUndefined()
   })
+
+  describe('visible not-applied indicator (#23175)', () => {
+    const mountWith = (props: Record<string, unknown>) =>
+      mount(ChatComposerModelPicker, { props: { models: [], ...props } as never, global: { plugins: [i18n] } })
+    const cue = en['chat.modelPicker.notApplied']
+
+    it('shows a visible localized cue with error and a chosen model', () => {
+      const w = mountWith({ modelValue: 'llama3.2:3b', error: 'Network Error' })
+      const el = w.get('.text-xs')
+      expect(el.text()).toBe(cue)
+      expect(el.attributes('role')).toBeUndefined()
+      expect(el.attributes('aria-hidden')).toBeUndefined()
+      expect(w.get('[role="status"]').classes()).toContain('sr-only')
+      expect(w.get('select').attributes('aria-describedby')).toContain(el.attributes('id'))
+    })
+
+    it('hides the cue with error and Auto (no choice)', () => {
+      const w = mountWith({ modelValue: '', error: 'Network Error' })
+      expect(w.text()).not.toContain(cue)
+    })
+
+    it('hides the cue with no error', () => {
+      const w = mountWith({ modelValue: 'llama3.2:3b', error: null })
+      expect(w.text()).not.toContain(cue)
+    })
+
+    it('clears the cue once the error clears', async () => {
+      const w = mountWith({ modelValue: 'llama3.2:3b', error: 'Network Error' })
+      expect(w.text()).toContain(cue)
+      await w.setProps({ error: null })
+      expect(w.text()).not.toContain(cue)
+    })
+
+    it('emits retry on focus only while the list is failed', async () => {
+      const failed = mountWith({ modelValue: 'x', error: 'Network Error' })
+      await failed.get('select').trigger('focus')
+      expect(failed.emitted('retry')).toHaveLength(1)
+      const ok = mountWith({ modelValue: 'x', error: null })
+      await ok.get('select').trigger('focus')
+      expect(ok.emitted('retry')).toBeUndefined()
+    })
+  })
 })

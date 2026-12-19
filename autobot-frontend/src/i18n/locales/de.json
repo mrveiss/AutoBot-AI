@@ -5669,6 +5669,7 @@
   "chat.modelPicker.title": "Modell und Anbieter für diese Unterhaltung wählen",
   "chat.modelPicker.unavailable": "nicht verfügbar",
   "chat.modelPicker.error": "Modellliste nicht verfügbar",
+  "chat.modelPicker.notApplied": "Ihre Modellauswahl wird nicht angewendet – die Modellliste konnte nicht geladen werden; Nachrichten nutzen das Standardmodell.",
   "budgetPolicies": {
     "title": "Budgetrichtlinien",
     "subtitle": "Ausgabengrenzen und Auto-Pause-Regeln für Agenten verwalten",

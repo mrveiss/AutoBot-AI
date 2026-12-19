@@ -2532,6 +2532,7 @@
   "chat.modelPicker.title": "اختر النموذج والمزوّد لهذه المحادثة",
   "chat.modelPicker.unavailable": "غير متاح",
   "chat.modelPicker.error": "قائمة النماذج غير متاحة",
+  "chat.modelPicker.notApplied": "لم يُطبَّق اختيارك للنموذج — تعذّر تحميل قائمة النماذج؛ ستستخدم الرسائل النموذج الافتراضي.",
   "advancedControl": {
     "title": "التحكم المتقدم",
     "subtitle": "الموافقة على طلبات الاستحواذ وإدارة جلسات التحكم البشري النشطة",

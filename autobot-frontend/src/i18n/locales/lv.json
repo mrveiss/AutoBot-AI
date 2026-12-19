@@ -4481,6 +4481,7 @@
   "chat.modelPicker.title": "Izvēlieties modeli un pakalpojumu sniedzēju šai sarunai",
   "chat.modelPicker.unavailable": "nav pieejams",
   "chat.modelPicker.error": "Modeļu saraksts nav pieejams",
+  "chat.modelPicker.notApplied": "Jūsu modeļa izvēle netiek piemērota — modeļu sarakstu neizdevās ielādēt; ziņojumi izmanto noklusējuma modeli.",
   "budgetPolicies": {
     "title": "Budžeta politikas",
     "subtitle": "Pārvaldiet tēriņu sliekšņus un automātiskās pauzes noteikumus aģentiem",
