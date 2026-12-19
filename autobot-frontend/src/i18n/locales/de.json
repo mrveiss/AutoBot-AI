@@ -559,7 +559,9 @@
       "hintResponding": "AutoBot antwortet...",
       "hintRespondingShort": "Antworten...",
       "hintAutoStart": "Das Zuhören beginnt automatisch",
-      "hintTapToSpeak": "Tippen Sie, um zu sprechen"
+      "hintTapToSpeak": "Tippen Sie, um zu sprechen",
+      "micRequired": "Für den Modus {mode} ist Mikrofonzugriff erforderlich.",
+      "micUnavailable": "Mikrofonzugriff für den Modus {mode} nicht verfügbar. Ihr Browser verlangt ein vertrauenswürdiges HTTPS-Zertifikat. Lösung: Installieren Sie das AutoBot-CA-Zertifikat als vertrauenswürdige Stammzertifizierungsstelle, oder öffnen Sie in Chrome/Edge chrome://flags/#unsafely-treat-insecure-origin-as-secure und fügen Sie {origin} hinzu."
     },
     "typing": {
       "aiAssistant": "KI-Assistent",

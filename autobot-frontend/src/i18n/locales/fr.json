@@ -557,7 +557,9 @@
       "hintResponding": "AutoBot répond...",
       "hintRespondingShort": "Répondre...",
       "hintAutoStart": "L'écoute démarrera automatiquement",
-      "hintTapToSpeak": "Appuyez pour parler"
+      "hintTapToSpeak": "Appuyez pour parler",
+      "micRequired": "L'accès au micro est requis pour le mode {mode}.",
+      "micUnavailable": "Accès au micro indisponible pour le mode {mode}. Votre navigateur exige un certificat HTTPS de confiance. Solution : installez le certificat de l'AC AutoBot comme racine de confiance, ou dans Chrome/Edge ouvrez chrome://flags/#unsafely-treat-insecure-origin-as-secure et ajoutez {origin}."
     },
     "typing": {
       "aiAssistant": "Assistant IA",

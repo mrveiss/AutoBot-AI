@@ -567,7 +567,10 @@
       "hintResponding": "O AutoBot está respondendo...",
       "hintRespondingShort": "Respondendo...",
       "hintAutoStart": "A escuta começará automaticamente",
-      "hintTapToSpeak": "Toque para falar"
+      "hintTapToSpeak": "Toque para falar",
+      "fullDuplex": "Duplex completo",
+      "micRequired": "O acesso ao microfone é necessário para o modo {mode}.",
+      "micUnavailable": "O acesso ao microfone não está disponível para o modo {mode}. Seu navegador exige um certificado HTTPS confiável. Solução: instale o certificado da CA do AutoBot como raiz confiável ou, no Chrome/Edge, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure e adicione {origin}."
     },
     "typing": {
       "aiAssistant": "Assistente de IA",

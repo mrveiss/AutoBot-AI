@@ -248,7 +248,12 @@
       "disconnected": "منقطع",
       "you": "أنت",
       "autobot": "أوتوبوت",
-      "hintProcessing": "جارٍ المعالجة..."
+      "hintProcessing": "جارٍ المعالجة...",
+      "walkieTalkie": "اللاسلكي (اضغط للتحدث)",
+      "handsFree": "بدون استخدام اليدين",
+      "fullDuplex": "ثنائي الاتجاه الكامل",
+      "micRequired": "يلزم الوصول إلى الميكروفون لوضع {mode}.",
+      "micUnavailable": "الوصول إلى الميكروفون غير متاح لوضع {mode}. يتطلب متصفحك شهادة HTTPS موثوقة. الحل: ثبّت شهادة AutoBot CA كجذر موثوق، أو في Chrome/Edge افتح chrome://flags/#unsafely-treat-insecure-origin-as-secure وأضف {origin}."
     },
     "typing": {
       "aiAssistant": "المساعد الذكي",

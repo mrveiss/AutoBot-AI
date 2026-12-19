@@ -98,7 +98,8 @@ import {
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
 import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
-import { _sanitizeForSpeech } from '../useVoiceConversation'
+import { _sanitizeForSpeech, _getMicContextError } from '../useVoiceConversation'
+import i18n from '@/i18n'
 
 // Same singleton instances the module-scope watch() calls in
 // useVoiceConversation.ts observe.
@@ -246,5 +247,35 @@ describe('_sanitizeForSpeech removes markup by parsing, not matching (#18065)', 
   it('CONTROL: leaves text with no markup alone', () => {
     // Without this, a sanitiser that returned '' would satisfy every assertion above.
     expect(spoken('plain spoken words')).toContain('plain spoken words')
+  })
+})
+
+// #23383: the mic-access error is shown in the user's language, mode name included.
+describe('_getMicContextError — translated per locale (#23383)', () => {
+  type Voice = { micUnavailable: string; walkieTalkie: string; handsFree: string; fullDuplex: string }
+  const bundles = import.meta.glob<{ chat: { voice: Voice } }>('../../i18n/locales/*.json', {
+    eager: true,
+    import: 'default',
+  })
+  const modes = ['fullDuplex', 'walkieTalkie', 'handsFree'] as const
+  const setLocale = (lc: string) => ((i18n.global.locale as unknown as { value: string }).value = lc)
+
+  it('gives each locale its own message and mode name when the context is not secure', () => {
+    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true })
+    const locales = Object.keys(bundles)
+    expect(locales).toHaveLength(11)
+    for (const path of locales) {
+      const lc = path.replace(/^.*\/(\w+)\.json$/, '$1')
+      const voice = bundles[path].chat.voice
+      i18n.global.setLocaleMessage(lc, bundles[path] as never)
+      setLocale(lc)
+      for (const mode of modes) {
+        const expected = voice.micUnavailable
+          .replace('{mode}', voice[mode])
+          .replace('{origin}', window.location.origin)
+        expect(_getMicContextError(mode), `${lc}/${mode}`).toBe(expected)
+      }
+    }
+    setLocale('en')
   })
 })

@@ -34,6 +34,13 @@ function readStored(): boolean {
   }
 }
 
+// Another tab flipping the switch applies here too, from the next capture on.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY) micAudioProcessing.value = readStored()
+  })
+}
+
 /** Persist the switch; it applies to the next capture. */
 export function setMicAudioProcessing(on: boolean): void {
   micAudioProcessing.value = on

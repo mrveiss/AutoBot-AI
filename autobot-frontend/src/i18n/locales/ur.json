@@ -716,7 +716,12 @@
       }
     },
     "voice": {
-      "title": "Voice Chat"
+      "title": "Voice Chat",
+      "walkieTalkie": "واکی ٹاکی",
+      "handsFree": "ہینڈز فری",
+      "fullDuplex": "مکمل ڈوپلیکس",
+      "micRequired": "{mode} موڈ کے لیے مائیک تک رسائی درکار ہے۔",
+      "micUnavailable": "{mode} موڈ کے لیے مائیک تک رسائی دستیاب نہیں۔ آپ کے براؤزر کو ایک قابلِ اعتماد HTTPS سرٹیفکیٹ درکار ہے۔ حل: AutoBot CA سرٹیفکیٹ کو قابلِ اعتماد روٹ کے طور پر انسٹال کریں، یا Chrome/Edge میں chrome://flags/#unsafely-treat-insecure-origin-as-secure کھولیں اور {origin} شامل کریں۔"
     },
     "filePanel": {
       "aiGenerated": "AI Generated",

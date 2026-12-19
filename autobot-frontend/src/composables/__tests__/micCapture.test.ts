@@ -65,6 +65,15 @@ describe('openMicStream', () => {
     })
   })
 
+  it('a switch flipped in another tab applies to the next capture here', async () => {
+    const { openMicStream, micAudioProcessing } = await freshCapture()
+    localStorage.setItem('autobot-mic-audio-processing', 'off') // the other tab's write
+    window.dispatchEvent(new StorageEvent('storage', { key: 'autobot-mic-audio-processing', newValue: 'off' }))
+    expect(micAudioProcessing.value).toBe(false)
+    await openMicStream()
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: OFF })
+  })
+
   it('a stream without readable track settings is still returned, unlogged', async () => {
     const bare = { getTracks: () => [] }
     getUserMedia.mockResolvedValue(bare)
@@ -80,12 +89,24 @@ describe('no capture bypasses the helper', () => {
     { query: '?raw', import: 'default', eager: true },
   ) as Record<string, string>
 
-  it('audio getUserMedia is called only in micCapture.ts', () => {
+  // Any call form counts (a constraints variable, nested braces, `?.(`): only a
+  // literal video-only request, which opens no microphone, is let through.
+  const VIDEO_ONLY = 'getUserMedia({ video: true })'
+  const ANY_CALL = /getUserMedia(\?\.)?\(/ // no space before `(`: a prose mention `getUserMedia (#1059)` is not a call
+
+  it('getUserMedia is called only in micCapture.ts, apart from video-only requests', () => {
     expect(Object.keys(sources).length).toBeGreaterThan(100) // the glob reached the source tree
     const offenders = Object.entries(sources)
       .filter(([path]) => !path.endsWith('/composables/micCapture.ts'))
-      .filter(([, text]) => /getUserMedia\(\s*\{[^}]*\baudio\b/.test(text))
+      .filter(([, text]) => ANY_CALL.test(text.split(VIDEO_ONLY).join('')))
       .map(([path]) => path)
     expect(offenders).toEqual([])
+  })
+
+  it('CONTROL: the matcher catches the forms a narrower pattern missed', () => {
+    for (const call of ['md.getUserMedia(c)', 'md.getUserMedia?.({ audio: true })', 'md.getUserMedia({ video: { width: 1 }, audio: true })']) {
+      expect(ANY_CALL.test(call.split(VIDEO_ONLY).join('')), call).toBe(true)
+    }
+    expect(ANY_CALL.test('cannot provide getUserMedia (#1059)')).toBe(false)
   })
 })
