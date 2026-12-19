@@ -308,11 +308,16 @@ async def test_abandoning_a_command_stream_cancels_and_awaits_its_producer():
     from intelligence.streaming_executor import StreamingCommandExecutor
 
     producer_stopped = []
+    queue_filled = asyncio.Event()
 
     async def endless(*_args, **_kwargs):
+        sent = 0
         try:
             while True:
+                if sent == 2:  # the 1st chunk was read, the 2nd fills the one slot, the 3rd parks at put
+                    queue_filled.set()
                 yield "chunk"
+                sent += 1
         finally:
             producer_stopped.append(True)
 
@@ -325,7 +330,7 @@ async def test_abandoning_a_command_stream_cancels_and_awaits_its_producer():
     ):
         stream = executor._execute_and_stream_output(process, "p", "cmd", "goal", 30, False, 0.0)
         await stream.__anext__()
-        await asyncio.sleep(0.05)  # the producer is now parked at the bound
+        await asyncio.wait_for(queue_filled.wait(), timeout=5)  # the producer is now pushing against the bound
         await stream.aclose()
 
     assert producer_stopped == [True]  # cancelled and awaited before aclose returned
