@@ -32,7 +32,9 @@ is a call and keeps counting.
 KNOWN GAPS: a constant printed in prose in one module and imported by another that sends requests is
 read in each file alone (the importer's use is not followed); a prose literal that also carries a real
 URL base stays a call; a ``#`` comment is not blanked and still counts as a caller (reading comments
-would surface routes this gate has never measured without them).
+would surface routes this gate has never measured without them); a three-word-or-longer literal bound to a
+variable and only later handed to a client (a raw request line such as ``"GET /api/x HTTP/1.1"``) reads as a
+message and is blanked, because ``"POST /api/x first"`` hints have the same shape and only the later use differs.
 """
 
 from __future__ import annotations

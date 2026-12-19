@@ -302,6 +302,7 @@ route:autobot-backend/api/codebase_analytics/endpoints/duplicates.py:GET /duplic
 route:autobot-backend/api/codebase_analytics/endpoints/duplicates.py:POST /duplicates/analyze	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/import_tree.py:GET /analytics/import-tree/status/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/import_tree.py:POST /analytics/import-tree/analyze	#10603
+route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/status/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:DELETE /patterns/task/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:GET /patterns/cached-patterns	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:GET /patterns/result/{task_id}	#10603
@@ -341,7 +342,6 @@ route:autobot-backend/api/embeddings.py:POST /providers/{provider_name}/refresh-
 route:autobot-backend/api/enterprise_features.py:POST /deployment/zero-downtime	#10603
 route:autobot-backend/api/enterprise_features.py:POST /features/bulk-enable	#10603
 route:autobot-backend/api/enterprise_features.py:POST /performance/optimize	#10603
-route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/status/{task_id}	#10603
 route:autobot-backend/api/envelope_secrets.py:DELETE /{secret_id}/dependencies/{dependent_kind}/{dependent_id}	#10603
 route:autobot-backend/api/envelope_secrets.py:GET /{secret_id}/access	#10603
 route:autobot-backend/api/envelope_secrets.py:GET /{secret_id}/dependencies	#10603
