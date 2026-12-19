@@ -241,6 +241,12 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Backend Python with tests excluded, against all tracked Python.",
     ),
+    "no-literal-chat-num-ctx": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test Python under five named component roots, a subset of all tracked Python (#23217); the test share "
+        "grows at its own rate, so a share of all tracked Python would sink with nothing wrong.",
+    ),
     "npm-audit-workspace-coverage": (ABSOLUTE, "FIXED_INVENTORY", "Workspaces, not files; a named, single-digit set."),
     "one-claim-registry": (ABSOLUTE, "SUBSET_DRIFTS", "Python under five named trees, against all tracked Python."),
     "post-sync-branch-functions": (ABSOLUTE, "NOT_PATHS", "Functions inside one module, not files."),
