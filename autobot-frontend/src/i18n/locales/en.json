@@ -10947,6 +10947,7 @@
   "chat.modelPicker.title": "Choose the model and provider for this conversation",
   "chat.modelPicker.unavailable": "unavailable",
   "chat.modelPicker.error": "Model list unavailable",
+  "chat.modelPicker.notApplied": "Your model choice isn't applied — the model list couldn't be loaded; messages use the default model.",
   "budgetPolicies": {
     "title": "Budget Policies",
     "subtitle": "Manage spend thresholds and auto-pause rules for agents",
