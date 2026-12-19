@@ -457,6 +457,32 @@ def test_a_failing_commit_after_a_dropped_provider_deletes_no_backend_copy(clien
     assert client_for.pending.drained == []  # the post-commit step never ran
 
 
+def test_a_failing_commit_after_a_dropped_provider_leaves_the_kept_providers_key_readable(client_for, slm, monkeypatch):
+    """#23200 AC2: the kept provider holds a stored key and a backend copy; a failed commit loses neither."""
+    from user_management.services.llm_secrets import retrieve_provider_api_key
+
+    _seed(slm, _REF_NAME, _GONE_REF)
+    backend = AsyncMock(return_value=True)
+    monkeypatch.setattr(client_for.vault_client, "delete_backend_copy", backend, raising=False)
+    stored = [
+        {"name": "openai", "enabled": True, "api_key_ref": _REF_NAME, "api_key_vault_id": str(uuid.uuid4())},
+        {"name": "gone", "api_key_ref": _GONE_REF, "api_key_vault_id": str(uuid.uuid4())},
+    ]
+    db = _Db({"llm_providers": json.dumps(stored)})
+    monkeypatch.setattr(db, "commit", AsyncMock(side_effect=RuntimeError("commit failed")))
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        _put_providers(client_for(db), [{"name": "openai", "enabled": True}])
+
+    kept = db.stored()["openai"]
+    assert kept["api_key_ref"] == _REF_NAME and kept["api_key_vault_id"] == stored[0]["api_key_vault_id"]
+    assert _REF_NAME in slm.names(), "the kept provider's vault entry survived the failed save"
+    resolved = asyncio.run(retrieve_provider_api_key("openai", kept))
+    assert resolved == f"sk-{_REF_NAME}"  # pragma: allowlist secret -- the value _seed stored
+    backend.assert_not_called()  # no external copy, the kept provider's included, was deleted
+    assert client_for.pending.drained == []
+
+
 def test_a_rename_that_leaves_the_new_name_keyless_is_refused_and_nothing_is_deleted(client_for, slm):
     """The request has no stable id or previous name, so remove+add cannot be told from a rename: 409."""
     _seed(slm, _REF_NAME, _GONE_REF)
