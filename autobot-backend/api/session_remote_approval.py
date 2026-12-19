@@ -29,7 +29,7 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
-from services.remote_approval_routing import RemoteApprovalRouting, RemoteTarget
+from services.remote_approval_routing import SLACK_PLATFORM, RemoteApprovalRouting, RemoteTarget
 from services.remote_target_verification import TargetVerdict
 from services.secret_binding import is_slack_user_token_name
 from services.secrets_service import get_secrets_service
@@ -39,7 +39,7 @@ logger = get_logger(__name__)
 
 router = APIRouter(tags=["chat-sessions"])
 
-_PLATFORM = "slack"
+_PLATFORM = SLACK_PLATFORM  # one home for the value: services.remote_approval_routing
 #: The one wording for every refusal to verify (no such secret, not yours, bot, revoked, rotating token): it names
 #: the accepted token kind and nothing about whether a secret exists for anyone else.
 _UNVERIFIED_DETAIL = "Only a Slack user token (xoxp-) from your own secrets is accepted"

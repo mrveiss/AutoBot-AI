@@ -83,7 +83,7 @@ class ApprovalSender(Protocol):
     async def __call__(self, *, platform: str, channel_id: str, body: str) -> bool: ...
 
 
-_SLACK_PLATFORM = "slack"
+SLACK_PLATFORM = "slack"
 
 
 @dataclass(frozen=True)
@@ -221,12 +221,17 @@ def _classify_hash(data: dict) -> tuple[Optional[RemoteTarget], TargetVerdict]:
     return target, TargetVerdict.HOLDS
 
 
+def _is_fully_bound(data: dict) -> bool:
+    """A binding names its secret, the secret's owner and the verified version; any one missing is a partial record."""
+    return all(_decoded(data, field) for field in ("bound_secret_id", "bound_owner_id", "bound_version"))
+
+
 def _target_from_hash(data: dict) -> Optional[RemoteTarget]:
     platform = _decoded(data, "platform")
     channel_id = _decoded(data, "channel_id")
     if not platform:
         return None
-    if not channel_id and not (platform == _SLACK_PLATFORM and _decoded(data, "bound_secret_id")):
+    if not channel_id and not (platform == SLACK_PLATFORM and _is_fully_bound(data)):
         # Only a Slack target bound to a verified secret may carry no channel: its delivery does not use one.
         return None
     return RemoteTarget(
@@ -264,7 +269,7 @@ async def deliver_approval(
     target = await (routing or RemoteApprovalRouting()).target_for(session_id)
     if target is None:
         return False
-    if target.platform == _SLACK_PLATFORM:
+    if target.platform == SLACK_PLATFORM:
         # Slack approvals are posted by ``agent_loop.slack_hook`` to its own approvals channel; the Gateway has no
         # Slack channel to session lookup. No send, no correlation: the in-app gate decides here (#23307).
         logger.debug("Gateway mirror skipped for %s: Slack delivery belongs to the Slack hook", session_id)
