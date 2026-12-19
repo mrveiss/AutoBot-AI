@@ -2,8 +2,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!--
   Slack user token (#23307): the Slack account whose person may answer a chat's approvals in Slack. It is stored
-  through the connector-bridged branch of POST /api/secrets/ (a per-secret "slack:<uuid>" connector id, from the uuid package: crypto.randomUUID() is absent outside secure contexts and a bearer
-  credential), so it lands in the store the chat settings account picker and the server-side verification read.
+  through the connector-bridged branch of POST /api/secrets/: a per-secret "slack:<uuid>" connector id and a bearer
+  credential. The id comes from the shared v4 generator (utils/ChatIdGenerator), which falls back to getRandomValues
+  where crypto.randomUUID() is absent (outside secure contexts). So it lands in the store the chat settings account
+  picker and the server-side verification read.
   The route is admin-only, so the form is shown to admins; everyone else gets a note.
 -->
 <template>
@@ -34,7 +36,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { v4 as uuidv4 } from 'uuid'
+import { generateChatId as generateUuidV4 } from '@/utils/ChatIdGenerator'
 import { BaseAlert, BaseButton, BaseCard, BaseInput, isHttpError } from '@autobot/ui'
 import { useUserStore } from '@/stores/useUserStore'
 import { secretsApiClient } from '@/utils/SecretsApiClient'
@@ -67,7 +69,7 @@ async function save(): Promise<void> {
       name: SECRET_NAME,
       type: 'token',
       scope: 'general',
-      connector_id: `${CONNECTOR_ID_PREFIX}${uuidv4()}`,
+      connector_id: `${CONNECTOR_ID_PREFIX}${generateUuidV4()}`,
       auth_type: 'BearerAuth',
       credentials: { token: token.value },
     } as unknown as Parameters<typeof secretsApiClient.createSecret>[0])
