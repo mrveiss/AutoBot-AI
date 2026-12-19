@@ -1,0 +1,55 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * #23307: the Slack user token entry creates through the connector-bridged branch of POST /api/secrets/
+ * (connector_id "slack", bearer credential), so the chat settings account picker can offer it.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
+import SlackUserTokenForm from '../SlackUserTokenForm.vue'
+
+const createSecret = vi.fn()
+vi.mock('@/utils/SecretsApiClient', () => ({
+  secretsApiClient: { createSecret: (...args: unknown[]) => createSecret(...args) }
+}))
+
+const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
+const TOKEN = 'xoxp-1-2-3'
+
+function mountForm() {
+  return mount(SlackUserTokenForm, { global: { plugins: [i18n] } })
+}
+
+beforeEach(() => createSecret.mockReset().mockResolvedValue({}))
+
+describe('SlackUserTokenForm', () => {
+  it('sends the token as a bearer credential of the slack connector and announces the change', async () => {
+    const wrapper = mountForm()
+    await wrapper.find('[data-testid="slack-token-input"]').setValue(TOKEN)
+    await wrapper.find('[data-testid="slack-token-save"]').trigger('click')
+    await flushPromises()
+    const body = createSecret.mock.calls[0][0]
+    expect(body).toMatchObject({ connector_id: 'slack', auth_type: 'BearerAuth', credentials: { token: TOKEN } })
+    expect(wrapper.emitted('changed')).toHaveLength(1)
+  })
+
+  it('refuses a token that is not a Slack user token and never calls the API', async () => {
+    const wrapper = mountForm()
+    await wrapper.find('[data-testid="slack-token-input"]').setValue('xoxb-bot-token')
+    expect(wrapper.find('[data-testid="slack-token-save"]').attributes('disabled')).toBeDefined()
+    expect(createSecret).not.toHaveBeenCalled()
+  })
+
+  it('shows a failure and keeps the entry for another try', async () => {
+    createSecret.mockRejectedValueOnce(new Error('boom'))
+    const wrapper = mountForm()
+    await wrapper.find('[data-testid="slack-token-input"]').setValue(TOKEN)
+    await wrapper.find('[data-testid="slack-token-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain(en.security.secretsManager.slackUserToken.failed)
+    expect(wrapper.emitted('changed')).toBeUndefined()
+  })
+})

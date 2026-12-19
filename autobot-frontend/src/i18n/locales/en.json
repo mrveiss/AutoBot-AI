@@ -7503,6 +7503,14 @@
       "dependentsTitle": "Secret is in use",
       "dependentsMessage": "\"{name}\" is still used by: {dependents}. Delete it anyway? These will stop receiving it.",
       "writeFailed": "The change could not be confirmed. It may have been refused, or applied with the response lost. Check the list before retrying.",
+      "slackUserToken": {
+        "title": "Slack user token",
+        "description": "Your own Slack user token (xoxp-). It lets the Slack account behind it answer this app's approval questions in Slack; choose it under chat settings, Remote approvals. It is stored encrypted and never shown again.",
+        "placeholder": "xoxp-...",
+        "save": "Save token",
+        "saved": "Slack user token saved.",
+        "failed": "The Slack user token could not be saved."
+      },
       "systemVault": {
         "title": "System vault",
         "unavailable": "The system vault is unavailable, so its secrets cannot be shown.",

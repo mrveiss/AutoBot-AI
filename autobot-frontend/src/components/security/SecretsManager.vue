@@ -118,7 +118,7 @@
 
       <BaseAlert v-if="loadFailed" variant="error" :message="t('security.secretsManager.loadFailed')" data-testid="secrets-load-failed" />
       <BaseAlert v-if="writeFailed && !showCreateModal && !showEditModal" variant="error" :message="t('security.secretsManager.writeFailed')" data-testid="secrets-write-failed" />
-      <SystemVaultSecrets :vault="systemVault" @changed="loadSecrets" />
+      <SystemVaultSecrets :vault="systemVault" @changed="loadSecrets" /><SlackUserTokenForm @changed="loadSecrets" />
       <!-- Stats Bar -->
       <div class="stats-bar" v-if="stats">
         <div class="stat-item">
@@ -771,7 +771,7 @@ import { useSecretWrites } from '@/composables/security/useSecretWrites';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
 import ShareSecretDialog from '@/components/secrets/ShareSecretDialog.vue';
-import SystemVaultSecrets, { type SystemVaultListing } from '@/components/secrets/SystemVaultSecrets.vue';
+import SystemVaultSecrets, { type SystemVaultListing } from '@/components/secrets/SystemVaultSecrets.vue'; import SlackUserTokenForm from '@/components/secrets/SlackUserTokenForm.vue';
 import { BaseAlert, BaseModal, createRecencyFormatter, DEFAULT_SSH_PORT } from '@autobot/ui'
 import { getCssVar } from '@/composables/useCssVars'
 
