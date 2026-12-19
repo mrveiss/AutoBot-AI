@@ -279,7 +279,7 @@ class NPUSemanticSearch:
             vcfg = VectorSearchConfig(
                 embedding_dim=384,  # sentence-transformers default
                 use_gpu=True,
-                index_path=str(config.path.data_path / "faiss_index"),
+                index_path="data/faiss_index",
             )
 
             self.hybrid_search = await get_hybrid_vector_search(chromadb_client=self.chroma_client, config=vcfg)
