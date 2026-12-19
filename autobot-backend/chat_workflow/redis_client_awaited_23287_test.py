@@ -89,17 +89,29 @@ async def test_the_real_accessor_yields_a_client_with_get():
     redis = _fake_redis()
     connection_manager = MagicMock()
     connection_manager.get_async_client = AsyncMock(return_value=redis)
+
+    async def accessor(database="main", decode_responses=None):
+        """The real get_async_redis_client body, bound to this module's name for it (a stub may own the real one)."""
+        return await connection_manager.get_async_client(database, decode_responses)
+
     manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
-    with patch("autobot_shared.redis_client._get_connection_manager", return_value=connection_manager):
+    with patch("chat_history.conversation_tombstone.get_async_redis_client", accessor):
         await manager._init_redis_client()
     await redis.set("k", "v")
     assert await manager.redis_client.get("k") == "v"
 
 
+class _NoGet:
+    """A client that answers the tombstone check (no tombstone) but has no ``.get``."""
+
+    async def exists(self, *_args):
+        return 0
+
+
 @pytest.mark.asyncio
 async def test_a_get_failure_is_logged_with_its_error_on_load(caplog):
     handler = ConversationHandlerMixin.__new__(ConversationHandlerMixin)
-    handler.redis_client = object()  # no .get
+    handler.redis_client = _NoGet()
     handler._project_from_chat_sessions = AsyncMock(return_value=None)
     with caplog.at_level(logging.WARNING):
         assert await handler._load_conversation_history("s1") == []

@@ -29,10 +29,11 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from unittest.mock import AsyncMock, MagicMock
 
+from autobot_shared.paths import project_root
 from testkit.module_stubs import ImportSnapshot, StubSet, install_error_boundaries_stub
 
-_BACKEND_ROOT = Path(__file__).resolve().parents[1]
-_REPO_ROOT = _BACKEND_ROOT.parent
+_REPO_ROOT = project_root().resolve()
+_BACKEND_ROOT = _REPO_ROOT / "autobot-backend"
 _STUB_ROOTS = ("api", "utils", "auth_middleware", "autobot_shared", "constants")
 
 

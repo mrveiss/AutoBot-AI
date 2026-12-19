@@ -33,7 +33,7 @@ from chat_history.conversation_tombstone import (
     REDIS_REACQUIRE_INTERVAL_S,
     get_chat_async_redis,
     is_deleted,
-    set_unless_deleted,
+    run_unless_deleted,
 )
 from chat_history.rolling_summary import schedule_refresh
 
@@ -44,6 +44,15 @@ logger = get_logger(__name__)
 #: This module writes the chat:conversation:* LLM-context cache, a projection
 #: of chat_sessions; the lookup fails loudly if that declaration ever goes away.
 SYSTEM_OF_RECORD = system_of_record("chat_sessions")
+
+
+async def _write_history_cache(redis, session_id: str, key: str, value: str, ttl: int) -> bool:
+    """SET the ``chat:conversation:*`` cache entry unless the session is tombstoned; True when written (#23333).
+
+    The write itself is spelled here, on the redis transaction, so this module stays the one declared
+    writer of the cache (#18293); the tombstone module owns only the WATCH/EXISTS/MULTI/EXEC skeleton.
+    """
+    return await run_unless_deleted(redis, session_id, lambda redis_pipe: redis_pipe.set(key, value, ex=ttl))
 
 
 class ConversationHandlerMixin:
@@ -160,7 +169,7 @@ class ConversationHandlerMixin:
             return
         try:
             written = await asyncio.wait_for(  # the one write point: refused while the delete tombstone exists (#23333)
-                set_unless_deleted(
+                _write_history_cache(
                     client,
                     session_id,
                     self._get_conversation_key(session_id),

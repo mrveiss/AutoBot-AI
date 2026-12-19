@@ -35,7 +35,7 @@ def _plain_cache_write(monkeypatch):
     async def not_deleted(*_args):
         return False
 
-    monkeypatch.setattr("chat_workflow.conversation.set_unless_deleted", plain)
+    monkeypatch.setattr("chat_workflow.conversation._write_history_cache", plain)
     monkeypatch.setattr("chat_workflow.conversation.is_deleted", not_deleted)
 
 
