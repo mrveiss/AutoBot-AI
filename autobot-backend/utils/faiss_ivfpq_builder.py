@@ -188,24 +188,20 @@ class FAISSIVFPQBuilder:
         sample covers the whole collection) only until ``IVFPQ_TRAIN_SAMPLE`` vectors are held, the second pass
         adds every page. Never holds the whole collection's vectors.
 
-        Returns None only when there is nothing to build (faiss missing, empty sample); a failed build is logged
-        and re-raised, so the caller can retry it rather than treat it as done.
+        Returns None only when there is nothing to build (faiss missing, empty sample); a failed build raises
+        to the caller, which logs it and retries it rather than treating it as done.
         """
         if not _FAISS_AVAILABLE:
             logger.warning("faiss not available — skipping IVFPQ build")
             return None
-        try:
-            index = await self._train_from_sample(open_sample or open_pages)
-            if index is None:
-                return None
-            ids = await self._add_pages(index, open_pages)
-            await asyncio.to_thread(self._persist_ids_sync, ids)
-            await asyncio.to_thread(self._persist_sync, index, self._index_path())
-            logger.info("FAISSIVFPQBuilder: built %d vectors, persisted to %s", len(ids), self._index_path())
-            return index
-        except Exception as exc:
-            logger.warning("FAISSIVFPQBuilder: paged build failed (%s) — no index", exc)
-            raise
+        index = await self._train_from_sample(open_sample or open_pages)
+        if index is None:
+            return None
+        ids = await self._add_pages(index, open_pages)
+        await asyncio.to_thread(self._persist_ids_sync, ids)
+        await asyncio.to_thread(self._persist_sync, index, self._index_path())
+        logger.info("FAISSIVFPQBuilder: built %d vectors, persisted to %s", len(ids), self._index_path())
+        return index
 
     async def _train_from_sample(self, open_pages: Callable[[], AsyncIterator[Mapping[str, Any]]]) -> Optional[Any]:
         """Read pages until the training sample is full, then train a fresh index on it."""
