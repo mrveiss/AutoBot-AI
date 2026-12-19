@@ -17,6 +17,16 @@ from typing import Dict, List, Tuple
 
 from api.codebase_analytics.index_dedup import entry_key, running_task_for, unique_entries
 from api.codebase_analytics.index_fence import ensure_lease
+from api.codebase_analytics.index_queue_reservation import QUEUE_REDIS_KEY as _QUEUE_REDIS_KEY
+from api.codebase_analytics.index_queue_reservation import (
+    outstanding_reservations,
+)
+from api.codebase_analytics.index_queue_reservation import (  # noqa: F401 (scanner re-exports it)
+    pop_queue_entry_redis as _pop_queue_entry_redis,
+)
+from api.codebase_analytics.index_queue_reservation import (
+    requeue_lapsed,
+)
 from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, RunKilled
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.logging_manager import get_logger
@@ -36,8 +46,8 @@ _FILE_HASH_CHUNK_SIZE = 65536
 _TASK_REDIS_PREFIX = "indexing_task:"
 _TASK_REDIS_TTL = TTL_24_HOURS
 
-# Redis key for persistent index queue (#1717: survive restarts)
-_QUEUE_REDIS_KEY = "codebase:index_queue"
+# The Redis key of the persistent index queue (#1717) is _QUEUE_REDIS_KEY, defined with the reserved set
+# it feeds in index_queue_reservation.py (#23264).
 
 # Note: The in-memory _index_queue lives in scanner.py (the orchestrator),
 # which is the single source of truth for runtime queue state.
@@ -239,21 +249,6 @@ return removed
 """
 
 
-async def _pop_queue_entry_redis(entry: Dict) -> bool | None:
-    """Claim an entry out of the Redis queue, by value, never another worker's head (#1717).
-
-    The LREM is the claim: True = it removed the entry, so this worker alone may start it; False = the entry
-    is already gone (another worker consumed it); None = Redis could not be asked (the entry is local only).
-    """
-    try:
-        redis = await get_async_redis_client(database="analytics")
-        if redis:
-            return bool(await redis.lrem(_QUEUE_REDIS_KEY, 1, json.dumps(entry, default=str)))
-    except Exception as e:
-        logger.debug("Redis queue pop failed (non-fatal): %s", e)
-    return None
-
-
 async def _queue_entry_in_redis(entry: Dict) -> bool | None:
     """Whether the shared queue still holds this entry, by value: None = Redis could not be asked."""
     try:
@@ -321,6 +316,11 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
 
     Returns the number of recovered entries.
     """
+    await requeue_lapsed()
+    if await outstanding_reservations():  # a worker may have died holding the last one: nothing else would look
+        from .endpoints.indexing import arm_drain_retry  # noqa: PLC0415 (indexing imports this module)
+
+        arm_drain_retry()
     raw = await _load_queue_from_redis()
     if not raw:
         return 0

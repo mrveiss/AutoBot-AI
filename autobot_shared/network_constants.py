@@ -221,6 +221,7 @@ class NetworkConstants(metaclass=_LazyConfigMeta):
 
     # === External service URLs (static) ===
     GOOGLE_SEARCH_BASE_URL: str = "https://www.google.com/search"
+    APIVOID_DOMAIN_REPUTATION_URL: str = "https://api.apivoid.com/v2/domain-reputation"  # URLVoid moved here (#23063)
 
     # === Docker user/group IDs (static) ===
     DEFAULT_UID: str = "1000"

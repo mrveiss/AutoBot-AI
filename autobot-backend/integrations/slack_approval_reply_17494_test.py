@@ -25,7 +25,9 @@ def slack_integration():
 
 
 async def _reply(slack_integration, text):
-    slack_integration._load_approval_thread = AsyncMock(return_value={"channel": "C67890", "thread_ts": "1234567890.0"})
+    slack_integration._load_approval_thread = AsyncMock(
+        return_value={"channel": "C67890", "thread_ts": "1234567890.0", "allowed_senders": ["U1"]}
+    )
     slack_integration._make_slack_request = AsyncMock(
         return_value={"ok": True, "messages": [{"text": "Approval Required"}, {"text": text, "user": "U1"}]}
     )

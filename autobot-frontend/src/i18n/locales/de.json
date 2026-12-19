@@ -766,6 +766,9 @@
     "speech": {
       "url": "ein Link",
       "path": "ein Dateipfad"
+    },
+    "errors": {
+      "inUse": "Diese Stimme wird gerade für eine Sprachausgabe verwendet. Versuchen Sie das Löschen gleich noch einmal."
     }
   },
   "analytics": {

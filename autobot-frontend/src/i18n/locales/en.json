@@ -1253,6 +1253,9 @@
     "speech": {
       "url": "a link",
       "path": "a file path"
+    },
+    "errors": {
+      "inUse": "This voice is being used by a synthesis right now. Try deleting it again in a moment."
     }
   },
   "analytics": {
@@ -7698,7 +7701,7 @@
       "loading": "Loading...",
       "refresh": "Refresh",
       "virusTotal": "VirusTotal",
-      "urlVoid": "URLVoid",
+      "urlVoid": "APIVoid",
       "cache": "Cache",
       "overallStatus": "Overall Status",
       "configured": "Configured",
@@ -7748,8 +7751,8 @@
       "remaining": "Remaining:",
       "reqPerMin": "{count} req/min",
       "requestsCount": "{count} requests",
-      "urlVoidIntegration": "URLVoid Integration",
-      "urlVoidDesc": "URLVoid checks domains against 30+ blocklist engines and provides domain age, registration info, and reputation data.",
+      "urlVoidIntegration": "APIVoid Integration",
+      "urlVoidDesc": "APIVoid (formerly URLVoid) checks domains against 30+ blocklist engines and provides domain age, registration info, and reputation data.",
       "cacheSettings": "Cache Settings",
       "cacheActive": "Active",
       "cacheDesc": "URL reputation results are cached to reduce API calls and improve response times. Cached results are marked with a badge in the dashboard.",
