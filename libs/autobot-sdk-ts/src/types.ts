@@ -64,10 +64,17 @@ export interface Session {
 export interface SessionList {
   sessions: Session[];
   count?: number | null;
+  /** #21997: `sessions` are the active company's chats; the untagged ones are listed apart. */
+  unassigned?: Session[];
+  unassigned_count?: number | null;
+  company_id?: string | null;
   scope?: string | null;
   org_id?: string | null;
   team_id?: string | null;
   intentional_empty?: boolean | null;
+  /** #22100: echoed only when the caller asked for a page. */
+  page?: number | null;
+  per_page?: number | null;
 }
 
 /** `data` payload of `GET /chat/sessions/{id}`. */

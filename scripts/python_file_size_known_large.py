@@ -135,7 +135,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/validation_dashboard.py": 662,
     "autobot-backend/api/vnc_manager.py": 1506,
     "autobot-backend/api/vnc_mcp.py": 759,
-    "autobot-backend/api/websockets.py": 1120,  # #16457: accepts routed through websocket_subprotocol.accept_websocket
+    "autobot-backend/api/websockets.py": 1117,  # #16457: accepts routed through websocket_subprotocol.accept_websocket
     "autobot-backend/api/workflow.py": 912,
     "autobot-backend/auth_middleware.py": 1044,  # #16457: bearer parsing moved to websocket_subprotocol.py; #19061
     "autobot-backend/autobot_memory_graph/property_graph.py": 629,
@@ -191,7 +191,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/conversation_file_manager_init_test.py": 729,
     "autobot-backend/desktop_streaming_manager.py": 1408,
     "autobot-backend/enterprise_feature_manager.py": 955,
-    "autobot-backend/events/stream_manager.py": 654,
+    "autobot-backend/events/stream_manager.py": 618,
     "autobot-backend/events/types.py": 885,
     "autobot-backend/hardware_acceleration.py": 609,
     "autobot-backend/initialization/lifespan.py": 2296,
@@ -199,11 +199,11 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/integrations/cloud_integration.py": 616,
     "autobot-backend/integrations/communication_integration.py": 605,
     "autobot-backend/integrations/project_management_integration.py": 743,
-    "autobot-backend/integrations/slack_integration.py": 739,
+    "autobot-backend/integrations/slack_integration.py": 664,
     "autobot-backend/integrations/whatsapp_integration.py": 745,
     "autobot-backend/intelligence/goal_processor.py": 609,
     "autobot-backend/intelligence/intelligent_agent.py": 848,
-    "autobot-backend/intelligence/streaming_executor.py": 638,
+    "autobot-backend/intelligence/streaming_executor.py": 626,
     "autobot-backend/intent_classification_test.py": 622,
     "autobot-backend/judges/multi_agent_arbitrator.py": 611,
     "autobot-backend/judges/security_risk_judge.py": 842,
@@ -281,7 +281,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/prompt_manager.py": 1462,
     "autobot-backend/protocols/agent_communication.py": 646,
     "autobot-backend/research_browser_manager.py": 704,
-    "autobot-backend/secure_command_executor.py": 1051,
+    "autobot-backend/secure_command_executor.py": 947,
     "autobot-backend/secure_sandbox_executor.py": 1017,
     "autobot-backend/security/command_patterns.py": 607,
     "autobot-backend/security/domain_security.py": 713,
@@ -455,7 +455,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/tests/test_cleanup_never_destroys_data_14856.py": 981,
     "autobot-slm-backend/user_management/services/sso_service.py": 773,
     "autobot_shared/circuit_breaker.py": 687,
-    "autobot_shared/env_registry.py": 959,  # #22030: backend header folded (was 1049; #20910: 1061)
+    "autobot_shared/env_registry.py": 913,  # #23255: events specs moved out (was 959; #22030: 1049)
     "autobot_shared/monitoring/prometheus_metrics.py": 949,
     "autobot_shared/npu/integration.py": 929,
     "autobot_shared/plugin_sdk/loader.py": 675,
@@ -465,7 +465,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/redis_client.py": 674,
     "autobot_shared/redis_management/connection_manager.py": 1288,
     "autobot_shared/security/ssrf_guard_test.py": 633,
-    "autobot_shared/ssot_config.py": 3165,  # splits: #19319, #15501, #19934, #18057
+    "autobot_shared/ssot_config.py": 3162,  # splits: #19319, #15501, #19934, #18057
     "autobot_shared/ssot_config_test.py": 747,
     "autobot_shared/ssot_constants.py": 859,
     "autobot_shared/user_management/team_service.py": 659,

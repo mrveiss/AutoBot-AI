@@ -6,12 +6,11 @@
  * Session resource operations.
  *
  * `list()` used to send `limit`/`offset`. `GET /chat/sessions` accepts
- * neither -- it declares `scope` and `team_id` and returns the caller's
- * whole list -- so FastAPI dropped both and the caller's paging silently
- * did not apply (#15528, mirroring #15119's already-fixed Python shape).
- * The two parameters the route does take are offered instead. `get()`
- * gains the route's real `page`/`per_page`, which the SDK could not reach
- * at all.
+ * neither, so FastAPI dropped both and the caller's paging silently did
+ * not apply (#15528, mirroring #15119's already-fixed Python shape).
+ * `list()` offers the parameters the route does take: `scope`, `team_id`
+ * and the opt-in `page`/`per_page` (#22100), absent which the whole list
+ * comes back. `get()` carries the message route's `page`/`per_page`.
  */
 import type { AutoBotHttpClient } from "../client.js";
 import type {
@@ -30,11 +29,13 @@ export class SessionsResource {
    * Chat sessions visible to the caller.
    *
    * `scope` is `"user"` (the route's default), `"org"`, `"team"` or
-   * `"shared"`; `teamId` is required when `scope="team"`. The route is not
-   * paginated, which is why there is no `limit`/`offset` here (#15528).
+   * `"shared"`; `teamId` is required when `scope="team"`. Paging is opt-in
+   * (#22100): with neither `page` nor `perPage` the whole list comes back;
+   * with either, `sessions` is one page and the response echoes
+   * `page`/`per_page`. There is no `limit`/`offset` (#15528).
    */
-  list(scope?: string, teamId?: string): Promise<DataResponse<SessionList>> {
-    return this.client.get("/chat/sessions", { scope, team_id: teamId });
+  list(scope?: string, teamId?: string, page?: number, perPage?: number): Promise<DataResponse<SessionList>> {
+    return this.client.get("/chat/sessions", { scope, team_id: teamId, page, per_page: perPage });
   }
 
   /**

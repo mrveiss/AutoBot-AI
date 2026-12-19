@@ -69,6 +69,7 @@ from ..index_dedup import (
     source_key,
     start_keepalive,
 )
+from ..index_queue_reservation import ack_queue_entry_redis, outstanding_reservations, requeue_lapsed
 from ..index_target import (
     _already_running_body,
     _idle_job_body,
@@ -133,12 +134,13 @@ async def _settle_contended(key: str) -> dict:
     }
 
 
-async def _store_entry(entry: dict) -> None:
-    """Queue an entry in this process and in Redis (#1717, restart survival); mark one Redis could not take."""
+async def _store_entry(entry: dict) -> bool:
+    """Queue an entry in this process and in Redis (#1717); True = durable, False = marked local only (#23264)."""
     entry.pop(_LOCAL_ONLY, None)
     _index_queue.append(entry)
-    if not await _persist_queue_entry(entry):
+    if not (durable := await _persist_queue_entry(entry)):
         entry[_LOCAL_ONLY] = True
+    return durable
 
 
 async def _enqueue(source_id: str | None, root_path: str, requested_by: str) -> dict:
@@ -262,25 +264,29 @@ async def _start_queued_entry(job: dict) -> bool:
     if holder := await claim_run(key, task_id):
         if holder == CONTENDED:  # the winner has not named its task: not a live holder, keep the entry for a retry
             logger.info("Queued job for %s kept: its claim is contended", path)
-            await _store_entry(job)  # back behind the others, here and in Redis
+            if await _store_entry(job):  # acknowledged only once durably re-queued, else the reservation lapses
+                await ack_queue_entry_redis(job)
         else:
             logger.info("Dropped queued job for %s: already running as %s", path, holder)
+            await ack_queue_entry_redis(job)  # a deliberate drop
         return False
     await _purge_queued_duplicates(key, entry_key(job))
     try:
         await _launch_job(task_id, key, path, source_id)
     except Exception as exc:
         logger.warning("Launching the queued index job for %s failed, entry re-queued: %s", key, exc)
-        await _store_entry(job)  # back behind the others, here and in Redis
+        if await _store_entry(job):  # as above: a local-only copy leaves the reservation to lapse and recover
+            await ack_queue_entry_redis(job)
         return False
+    await ack_queue_entry_redis(job)  # launched: the reservation has done its work (#23264)
     logger.info("Auto-started queued job %s for %s", task_id, path)
     return True
 
 
 async def _claimed(job: dict) -> bool:
-    """Whether this worker may start the entry: it won the shared claim, or Redis never held it (#22435).
+    """Whether this worker may start the entry: it reserved it, or Redis never held it (#22435, #23264).
 
-    Two workers can hold the same Redis entry, so only the one whose LREM removed it starts it; the other's
+    Two workers can hold the same Redis entry, so only the one whose reservation moved it starts it; the other's
     copy is stale (the entry started and finished elsewhere) and is dropped, not launched.
     """
     if job.get(_LOCAL_ONLY):
@@ -314,23 +320,25 @@ async def _drain_once() -> bool:
 
 
 async def _drain_pass() -> bool:
-    """One drain under the lock. True = entries still wait (here or in Redis) and nothing runs."""
+    """One drain under the lock. True = entries wait (here, in Redis, or reserved: #23264) and nothing runs."""
     async with _tasks_lock:
+        await requeue_lapsed()  # what a drain that died after reserving left (#23264)
         running = await _drain_once()
-        return not running and bool(_index_queue or await _load_queue_from_redis())
+        return not running and bool(_index_queue or await _load_queue_from_redis() or await outstanding_reservations())
 
 
 async def _start_next_queued_job() -> None:
-    """Dequeue and start the next pending indexing job (#1133, #1717).
+    """Dequeue and start the next queued job (#1133, #1717); entries left waiting start ONE never-ending RetryChain.
 
-    An entry whose source already runs is dropped, and so is any later entry of the source that
-    starts (#22435). One that fails to launch or is contended goes to the back of the queue. A pass
-    that leaves entries queued with nothing running starts ONE ``RetryChain``: it never gives up.
+    A source that already runs is dropped with its later entries (#22435); a failed or contended one is re-queued.
     """
     if await _drain_pass():
-        _drain_chain.start(
-            _drain_pass, KEEPALIVE_INTERVAL_S, INDEX_CLAIM_TTL_S
-        )  # the delay doubles up to the claim TTL
+        arm_drain_retry()
+
+
+def arm_drain_retry() -> None:
+    """Start the one drain retry chain (a no-op while one is live); its delay doubles up to the claim TTL."""
+    _drain_chain.start(_drain_pass, KEEPALIVE_INTERVAL_S, INDEX_CLAIM_TTL_S)
 
 
 async def _finish_job(task_id: str, key: str) -> None:

@@ -25,6 +25,8 @@ from autobot_shared.status_enums import CommandRisk
 from command_run_policy import CommandRunPolicy
 from constants.network_constants import NetworkConstants
 from secure_command_results import CommandResultBuilders
+from security.argument_risk import DANGEROUS_ENV_VARS as _DANGEROUS_ENV_VARS
+from security.argument_risk import argument_aware_risk as _check_argument_aware_risk
 from security.command_patterns import (
     FORBIDDEN_COMMANDS,
     HIGH_RISK_COMMANDS,
@@ -35,8 +37,7 @@ from security.command_patterns import (
     check_dangerous_patterns,
 )
 from security.command_segments import command_segments, unparsed_segment_reasons
-from security.container_cli_check import container_cli_findings
-from security.docker_exec_check import split_or_fallback
+from security.container_cli_check import piped_shell_findings
 from services.tool_output_filter import get_tool_output_filter
 from utils.command_utils import execute_shell_command
 
@@ -57,118 +58,13 @@ _SQ, _DQ = f"'[^'{WS_CHARS}]*{WS}[^']*'", f'"[^"{WS_CHARS}]*{WS}[^"]*"'
 _ENV_VAR_PREFIX_RE = re.compile(
     rf"^{WS}*(?:[A-Za-z_][A-Za-z0-9_]*=(?:{_SQ}|{_DQ}|(?!{_SQ}{WS})(?!{_DQ}{WS}){NOT_WS}*){WS}+)+"
 )
-_DANGEROUS_ENV_VARS = frozenset(
-    {
-        # Linker / loader hijack
-        "LD_PRELOAD",
-        "LD_LIBRARY_PATH",
-        "LD_AUDIT",
-        "DYLD_INSERT_LIBRARIES",
-        "DYLD_LIBRARY_PATH",
-        # Path / executable resolution
-        "PATH",
-        # Shell parsing / startup
-        "IFS",
-        "BASH_ENV",
-        "ENV",
-        "PROMPT_COMMAND",
-        # #7406: SHELL controls which interpreter `sudo -E` (and other env-
-        # preserving wrappers) invoke — `SHELL=/bin/sh; sudo -E sh` is a
-        # real escalation chain.
-        "SHELL",
-        # Interpreter library paths
-        "PYTHONPATH",
-        "PERL5LIB",
-        "RUBYLIB",
-        "NODE_PATH",
-        "GEM_PATH",
-        # Process tracing
-        "LD_DEBUG",
-    }
-)
 
-
-# #7384: argument-aware risk for tools whose base command is allowlisted
-# but whose flags / arguments elevate them to attack vectors.
-# Same family as #7375 (env-var prefix) — the base command (`docker`,
-# `find`, `dig`) lookup says SAFE/MODERATE, but specific argument shapes
-# turn them into container-escape, SUID-recon, or DNS-tunneling vectors.
-# `find` argument shapes that signal SUID / setgid recon — used to locate
-# privilege-escalation primitives. The wrapped `find` itself is benign
-# (allowlisted MODERATE); these argument shapes elevate to HIGH.
-_FIND_SUID_RECON_PATTERNS = (
-    "-perm -4000",  # setuid bit (-4000)
-    "-perm -2000",  # setgid bit (-2000)
-    "-perm -u+s",  # setuid (symbolic)
-    "-perm -g+s",  # setgid (symbolic)
-    "-perm /4000",
-    "-perm /2000",
-)
-# DNS-recon / DNS-tunneling vectors. Real attacker techniques for
-# infiltration channels and external host enumeration. Worth at least
-# MODERATE so they're audit-logged.
-_DNS_RECON_COMMANDS = frozenset({"dig", "nslookup", "host", "whois", "drill"})
 
 # #7406: chained-command detection picks the strictest risk across sub-commands.
 # #13845: the ordering now comes from ``CommandRisk.rank``, derived from the
 # enum's own declaration order. The string table this replaces listed five
 # members by hand and so silently rated ``DANGEROUS`` as unknown once the two
 # risk enums were unioned.
-
-
-def _check_argument_aware_risk(command: str) -> Tuple["CommandRisk", List[str]] | None:
-    """#7384: detect attack vectors that base-command lookup misses.
-
-    Returns ``(risk, reasons)`` for argument-shape-elevated commands,
-    or ``None`` if no argument-aware rule fires. The caller short-circuits
-    risk assessment so the more-specific reason wins over the generic
-    base-command classification.
-    """
-    # Tokenise once; we use string membership for flag checks but a
-    # token list for first-token (DNS) detection.
-    tokens = split_or_fallback(command)  # malformed quoting still gets the risk checks
-    if not tokens:
-        return None
-
-    # 1. Docker escape flags — `docker run --privileged …` etc.
-    # #22871: also nerdctl, ctr/crictl/kubectl exec, wrappers, sh -c and xargs.
-    container_findings = container_cli_findings(command)
-    if container_findings:
-        return (CommandRisk.FORBIDDEN, container_findings)
-
-    # 2. `find` SUID / setgid recon.
-    if tokens[0] == "find":
-        for pattern in _FIND_SUID_RECON_PATTERNS:
-            if pattern in command:
-                return (CommandRisk.HIGH, [f"SUID/setgid recon: {pattern}"])
-
-    # 3. DNS recon — first token (no env-var prefix has reached here, so
-    # tokens[0] is the actual base command).
-    if tokens[0] in _DNS_RECON_COMMANDS:
-        return (
-            CommandRisk.MODERATE,
-            [f"DNS-recon command: {tokens[0]} (audit-logged)"],
-        )
-
-    # 4. #7406: `export VAR=value` shell-builtin form. Sibling of the
-    # prefix-form #7375 check — same dangerous-var list, different syntax.
-    # `export PATH=/x; ls` persists the var in the current shell so every
-    # subsequent command runs with the attacker-controlled PATH.
-    if tokens[0] == "export":
-        for token in tokens[1:]:
-            if "=" not in token:
-                continue
-            # Strip trailing shell separators (`;`, `&`, `&&`, etc.) that
-            # shlex.split keeps glued to the value (e.g. `SHELL=/bin/sh;`).
-            value_part = token.split("=", 1)[1].rstrip(";&|")
-            var = token.split("=", 1)[0]
-            if var in _DANGEROUS_ENV_VARS:
-                return (
-                    CommandRisk.FORBIDDEN,
-                    [f"export of dangerous env-var: {var}={value_part!r}"],
-                )
-
-    return None
 
 
 def _check_dangerous_env_var_prefix(command: str) -> List[str] | None:
@@ -613,10 +509,10 @@ class SecureCommandExecutor(CommandResultBuilders):
     def _assess_chained_risk(self, command: str, segments: List[str]) -> tuple[CommandRisk, List[str]]:
         """The strictest risk across ``segments`` (#7406, #19462).
 
-        Whole-line patterns run first: some (a fork bomb) span the separators
-        the split removes.
+        Whole-line patterns run first: some (a fork bomb) span the separators the split removes.
         """
         dangerous = self._check_dangerous_patterns(command) + unparsed_segment_reasons(segments)
+        dangerous += piped_shell_findings(command)  # a shell fed by a pipe: the segments alone cannot show it (#22929)
         if dangerous:
             return CommandRisk.FORBIDDEN, [f"Dangerous pattern: {p}" for p in dangerous]
         assessed = [(segment, *self.assess_command_risk(segment)) for segment in segments]
@@ -654,16 +550,12 @@ class SecureCommandExecutor(CommandResultBuilders):
         if len(segments) > 1 or (segments and segments[0] != command):
             return self._assess_chained_risk(command, segments)
 
-        # #7384: argument-aware risk for tools whose base command is
-        # allowlisted but whose flags / arguments elevate them to attack
-        # vectors — `docker run --privileged`, `find -perm -4000`, `dig`.
-        # Same family as the env-var check above; runs before base-command
-        # lookup so the more-specific reason wins.
-        arg_aware = _check_argument_aware_risk(command)
-        if arg_aware is not None:
-            return arg_aware
-
+        # #7384: argument-aware risk (`docker run --privileged`, `find -perm -4000`, `dig`) beats the base-command
+        # lookup so the more-specific reason wins; a configured forbidden command is never rated down to HIGH/SAFE.
         base_command = self._extract_command_name(command)
+        arg_aware = _check_argument_aware_risk(command)
+        if arg_aware and (arg_aware[0] is CommandRisk.FORBIDDEN or base_command not in self.policy.forbidden_commands):
+            return arg_aware
 
         if not base_command:
             return CommandRisk.FORBIDDEN, ["Empty or malformed command"]

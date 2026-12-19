@@ -22,14 +22,15 @@ addressed copy to each id in ``recipients()``.
 
 - **Direct:** in-process. A process-wide directory maps an agent id to its inbound
   queue.
-- **Redis:** each owner reads its own inbox list. A sorted set holds each listening id
+- **Redis:** each owner reads its own inbox, a sorted set ordered by ``(-priority,
+  arrival)`` (#23266). A second sorted set holds each listening id
   with the time it last refreshed, and a hash names the channel instance that owns it.
   The protocol's heartbeat refreshes the registration, but only while the channel's
   listener is running. So an agent that died, or whose listener died, stops being a
   destination after ``REGISTRATION_TTL_SECONDS``. Times are the **Redis server's**
   (``TIME``), so clock skew between hosts cannot make a live agent look stale. An
-  inbox is capped at ``INBOX_MAX_LENGTH`` (oldest dropped, logged) and expires
-  ``INBOX_TTL_SECONDS`` after its last write, so no list grows without bound.
+  inbox is capped at ``INBOX_MAX_LENGTH`` (the lowest-priority, newest dropped, logged)
+  and expires ``INBOX_TTL_SECONDS`` after its last write, so no inbox grows without bound.
   Claiming an id is one atomic script: it checks for a live holder and writes the
   claim and a fresh registration together, so two channels racing for one id cannot
   both win. A channel that finds its claim taken stops reading the inbox, so two
@@ -46,14 +47,22 @@ Until #16962 authenticates the envelope, anything with write access to Redis can
 to any inbox. The caps above bound what such a writer can cost a recipient; they do
 not authenticate it.
 
-**Priority (#23261).** ``MessageHeader.priority`` is honoured wherever this process
-holds a message that is waiting to be taken: the direct inbox, the Redis channel's
-local delivery queue, and the protocol's handler backlog are all
-:class:`PriorityInbox` / :class:`PriorityBacklog`, ordered by ``(-priority, arrival)``
-so a higher priority is taken first and equal priorities stay FIFO. What a Redis
-*list* cannot do is reorder what has not been popped: the inbox list is ``RPUSH`` /
-``BLPOP`` FIFO, so priority orders only the messages this process has already read
-from it, not those still waiting in Redis.
+**Priority (#23261, #23266).** ``MessageHeader.priority`` is honoured wherever a message
+waits to be taken: the direct inbox, the Redis channel's local delivery queue, the
+protocol's handler backlog (all :class:`PriorityInbox` / :class:`PriorityBacklog`), and
+the Redis inbox itself. That inbox is a sorted set scored ``-priority * 2**40 + sequence``
+(the sequence is a per-inbox ``INCR``), popped with ``BZPOPMIN``, so a higher priority is
+taken first even while it waits behind lower ones in Redis, and equal priorities stay
+FIFO. The write (add, cap, expire) is one Lua script, so the sequence and the cap cannot
+interleave with another sender. Over the cap the *lowest*-priority, newest entries go
+first, so a flood of low-priority traffic cannot evict an urgent message.
+
+**Rolling update.** Before #23266 an inbox was a list at ``inbox_key``, written with
+``RPUSH`` and read with ``BLPOP``. The sorted set lives at a different key
+(``queue_key``), so the two forms never collide. A reader drains any list left at
+``inbox_key`` before it blocks on the sorted set: a message an older sender wrote is
+delivered, not dropped. (An older *reader* only reads the list, so a mixed fleet must
+update readers before senders to the same recipient; a sender cannot tell.)
 """
 
 from __future__ import annotations
@@ -78,8 +87,15 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-#: Prefix of each agent's Redis inbox list.
+#: Prefix of each agent's legacy (pre-#23266) Redis inbox list; read and drained, no longer written.
 INBOX_KEY_PREFIX = "autobot:agent_comm:inbox:"
+#: Prefix of each agent's Redis inbox sorted set, ordered by (-priority, arrival).
+QUEUE_KEY_PREFIX = "autobot:agent_comm:pq:"
+#: Prefix of the per-inbox arrival counter that breaks ties between equal priorities.
+QUEUE_SEQ_PREFIX = "autobot:agent_comm:pqseq:"
+#: Score width reserved for the arrival sequence; a priority rank is multiplied by it. Python
+#: and Lua doubles are exact to 2**53, and 5 ranks * 2**40 stays far below that.
+QUEUE_SEQ_SPAN = 2**40
 #: Redis sorted set: agent id -> Redis server time of its channel's last refresh.
 REGISTERED_KEY = "autobot:agent_comm:registered"
 #: Redis hash: agent id -> the channel instance that owns its registration.
@@ -111,13 +127,34 @@ return 1 + took_over
 """
 
 
+#: Add a message to a priority inbox, cap it and re-arm it, atomically.
+#: KEYS: inbox zset, arrival counter. ARGV: payload, rank, cap, ttl, seq span.
+#: Returns the inbox's size before the cap. Over the cap, the highest scores (lowest priority,
+#: newest) are popped, so an urgent message is never the one shed.
+_PUSH_SCRIPT = """
+local seq = redis.call('INCR', KEYS[2])
+local score = tonumber(ARGV[2]) * tonumber(ARGV[5]) + (seq % tonumber(ARGV[5]))
+redis.call('ZADD', KEYS[1], score, seq .. '|' .. ARGV[1])
+local size = redis.call('ZCARD', KEYS[1])
+if size > tonumber(ARGV[3]) then redis.call('ZPOPMAX', KEYS[1], size - tonumber(ARGV[3])) end
+redis.call('EXPIRE', KEYS[1], ARGV[4])
+redis.call('EXPIRE', KEYS[2], ARGV[4])
+return size
+"""
+
+
 class ChannelOwnerCollisionError(RuntimeError):
     """A second channel claimed an agent id that a live channel already owns."""
 
 
 def inbox_key(agent_id: str) -> str:
-    """The Redis list *agent_id*'s channel reads."""
+    """The legacy Redis list *agent_id*'s channel still drains (written before #23266)."""
     return f"{INBOX_KEY_PREFIX}{agent_id}"
+
+
+def queue_key(agent_id: str) -> str:
+    """The Redis sorted set holding *agent_id*'s inbox, ordered by ``(-priority, arrival)``."""
+    return f"{QUEUE_KEY_PREFIX}{agent_id}"
 
 
 @functools.cache
@@ -273,6 +310,11 @@ class RedisCommunicationChannel(CommunicationChannel):
         """The inbox this channel reads: its owner's, once bound."""
         return inbox_key(self.owner or self.channel_id)
 
+    @property
+    def queue_name(self) -> str:
+        """The priority inbox this channel reads: its owner's, once bound."""
+        return queue_key(self.owner or self.channel_id)
+
     async def _redis(self, command: str, *args):
         return await asyncio.to_thread(getattr(self.redis_client, command), *args)
 
@@ -300,7 +342,7 @@ class RedisCommunicationChannel(CommunicationChannel):
                 logger.warning("Refused a second Redis channel for live agent %r", self.owner)
                 raise ChannelOwnerCollisionError(f"agent {self.owner!r} already has a live Redis channel")
             if claimed == 2:
-                waiting = await self._redis("llen", self.channel_key)
+                waiting = await self._redis("llen", self.channel_key) + await self._redis("zcard", self.queue_name)
                 logger.warning("Took over stale agent id %r; %d messages were waiting for it", self.owner, waiting)
         self.is_active = True
         self.listener_task = asyncio.create_task(self._listen_for_messages())
@@ -313,17 +355,28 @@ class RedisCommunicationChannel(CommunicationChannel):
 
         while self.is_active:
             try:
-                # Use Redis BLPOP for blocking message retrieval (sync call in thread)
-                result = await asyncio.to_thread(self.redis_client.blpop, self.channel_key, 1)
-                if result:
-                    _, message_json = result
-                    message = StandardMessage.from_json(_text(message_json) or "")
-                    await self.message_queue.put(message)
+                payload = await asyncio.to_thread(self._pop_payload)
+                if payload is not None:
+                    await self.message_queue.put(StandardMessage.from_json(payload))
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logger.error("Error listening for messages: %s", e)
                 await asyncio.sleep(TimingConstants.STANDARD_DELAY)
+
+    def _pop_payload(self) -> str | None:
+        """The next message's JSON: a legacy-list leftover first, else the best of the sorted set.
+
+        Blocks up to a second on the sorted set (``BZPOPMIN``), so the listener can notice it was
+        closed. The ``seq|`` prefix that keeps identical payloads distinct members is stripped.
+        """
+        legacy = self.redis_client.lpop(self.channel_key)
+        if legacy is not None:
+            return _text(legacy)
+        popped = self.redis_client.bzpopmin(self.queue_name, 1)
+        if not popped:
+            return None
+        return (_text(popped[1]) or "").partition("|")[2]
 
     async def refresh(self) -> None:
         """Renew the owner's registration, and prune every registration past its TTL.
@@ -360,23 +413,23 @@ class RedisCommunicationChannel(CommunicationChannel):
             if not await self._listening(recipient):
                 logger.debug("Redis channel %s cannot reach recipient %r", self.channel_id, recipient)
                 return False
-            length = await asyncio.to_thread(self._push, inbox_key(recipient), message.to_json())
+            length = await asyncio.to_thread(self._push, recipient, message)
             if length > INBOX_MAX_LENGTH:
                 dropped = length - INBOX_MAX_LENGTH
-                logger.warning("Inbox of %r over %d: dropped the %d oldest", recipient, INBOX_MAX_LENGTH, dropped)
+                logger.warning(
+                    "Inbox of %r over %d: dropped the %d lowest-priority", recipient, INBOX_MAX_LENGTH, dropped
+                )
             logger.debug("Message sent to %s: %s", recipient, message.header.message_id)
             return True
         except Exception as e:
             logger.error("Failed to send Redis message: %s", e)
             return False
 
-    def _push(self, key: str, payload: str) -> int:
-        """Append, cap and re-arm the inbox in one round trip; the list's length before the cap."""
-        pipe = self.redis_client.pipeline()
-        pipe.rpush(key, payload)
-        pipe.ltrim(key, -INBOX_MAX_LENGTH, -1)
-        pipe.expire(key, INBOX_TTL_SECONDS)
-        return int(pipe.execute()[0])
+    def _push(self, recipient: str, message: StandardMessage) -> int:
+        """Add, cap and re-arm the recipient's priority inbox in one round trip; its size before the cap."""
+        args = (message.to_json(), _priority_rank(message), INBOX_MAX_LENGTH, INBOX_TTL_SECONDS, QUEUE_SEQ_SPAN)
+        keys = (queue_key(recipient), f"{QUEUE_SEQ_PREFIX}{recipient}")
+        return int(self.redis_client.eval(_PUSH_SCRIPT, 2, *keys, *args))
 
     async def receive(self, timeout: float | None = None) -> StandardMessage | None:
         """Receive a message from the channel"""

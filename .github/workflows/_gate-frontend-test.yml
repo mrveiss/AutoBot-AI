@@ -167,6 +167,17 @@ jobs:
         working-directory: autobot-frontend
         run: npm run lint
 
+      # #23299: the embed widget bundle (vite.embed.config.ts) is built nowhere else in CI, so a
+      # build break or a size blow-up there was invisible. Same job and `npm ci` as the suite;
+      # the budget constant lives in scripts/embed-size-budget.mjs. src/embed/** and
+      # vite.embed.config.ts sit under `autobot-frontend/**` in .github/filters/frontend-paths.yml.
+      - name: Build embed bundle and check its gzip budget (#23299)
+        timeout-minutes: 30
+        working-directory: autobot-frontend
+        run: |
+          npm run build:embed
+          node scripts/embed-size-budget.mjs
+
       - name: Check i18n keys
         timeout-minutes: 30
         working-directory: autobot-frontend

@@ -8,7 +8,7 @@ Status: complete (2026-10-12). Issues: #18442, #18443.
 |---|---|
 | Latvian STT routing | `voice_processing/providers/registry_init.py:69-95` — dedicated local Latvian engine (priority 10), external Latvian provider (5, declared primary-external per #17778), generic fallback (-10) |
 | STT phantom-text filter | `voice_processing/hallucination_filter.py:93,125` — lv credit-string and outro denylists |
-| Language detection | `voice_processing/language_detection.py` — filename-token hints (`lv`, `lat`, `latvian`, `latviesu`) + text detector |
+| Language detection | `voice_processing/language_detection.py` — Whisper's own language identification over the first 30 s of the audio (`media/audio/pipeline.py` `identify_language_path`); the filename tokens (`lv`, `lat`, `latvian`, `latviesu`) only break a tie below `AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE`, and uncertain audio is transcribed with no hint (#22302) |
 | Browser STT locale | `autobot-frontend/src/composables/useVoiceConversation.ts:302-318` — `lv → lv-LV` |
 | UI i18n | `autobot-frontend/src/i18n/locales/lv.json` (one of 11 locales) |
 | Per-language voice choice | `services/personality_service.py:366` `resolve_voice_id(..., language)` reads `profile.voice_ids[language]` |

@@ -82,6 +82,12 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #21048: the knowledge-wipe preview and proposal are called by an administrator over HTTP; there is no
     # UI for it yet. The operator script raises the same proposal directly through the same service.
     "/api/admin/knowledge-wipe": "an administrator, over HTTP (no UI yet)",
+    # #22614: the env-held provider-key listing and the migration proposal are called by an administrator over HTTP.
+    # The POST only creates a PENDING approval; nothing moves into the vault until a human approves it (#17038).
+    "/api/admin/provider-keys": (
+        "administrator over HTTP, moving provider keys held in env into the vault; POST creates a PENDING "
+        "approval (#17038); no UI yet -> #23058"
+    ),
     # #20744: the field-seal site listing and the re-seal proposal are called once by an administrator after rotating
     # the root key. The POST only creates a PENDING approval; nothing is rewritten until a human approves it.
     "/api/admin/field-seal": (
@@ -123,6 +129,13 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #22630: moving a legacy system secret into the SLM vault is an admin's explicit run after a human approval in
     # the Approvals inbox; the SLM secrets page links to it in the frontend half of the same group.
     "/api/secrets/migration": "an SLM administrator, over HTTP (no UI yet; the frontend half of #22630)",
+    # #23198: ending or abandoning a root-key rotation is an admin's explicit step after rotating the SLM root key
+    # (abort lifts the write block before any entry moved, finish ends a completed rotation); no screen calls it yet
+    # and #23277 tracks one. The operator step is documented in docs/security/ENTERPRISE_SSO_ADMIN_RUNBOOK.md 5.4.
+    "/api/secrets/vault/rotation": (
+        "an SLM administrator, over HTTP after rotating the root key: finish when every worker runs the new key, abort "
+        "while no entry has moved (UI: #23277; docs/security/ENTERPRISE_SSO_ADMIN_RUNBOOK.md 5.4)"
+    ),
     # #22613: the knowledge-base backup scheduler's health (#3294) is read by an administrator over HTTP; no screen
     # calls it. It only looked wired while the removed main-GUI `deleteBackup` (`/system/backup/${id}`) matched its
     # shape. The SLM's backup screens use the unrelated `/stateful/backups`, so there is no SLM equivalent to rewire.
