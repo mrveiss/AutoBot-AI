@@ -319,6 +319,80 @@ async def rotate_secret_kek(
     )
 
 
+_NOT_ACTIVE_DETAIL = "the rotation was recorded but the new value is not yet active; retry the rotation"
+_ACTIVE_UNRECORDED_DETAIL = (
+    "the new value was promoted but its completion could not be recorded, and a newer rotation may have replaced it; "
+    "the credential works, retry the rotation to refresh the rotation status"
+)
+
+
+_SUPERSEDED_DETAIL = (
+    "the submitted value was promoted, but a newer rotation request for this field superseded this one's status "
+    "stamp and may have replaced the value; check the rotation status"
+)
+
+
+async def _promote_staged(provider_id: uuid.UUID, field: str, actor_id: str | None, staged: dict) -> str:
+    """Promote the value this request staged; a refusal answers 503 with the old value still active."""
+    from user_management.services.sso_rotation import promote_rotation
+
+    try:
+        return await promote_rotation(provider_id=provider_id, field=field, actor_id=actor_id, staged=staged["staged"])
+    except Exception as exc:  # noqa: BLE001 -- the vault refused: nothing was activated, so the retry is safe
+        logger.error("Value rotation committed but not promoted: provider=%s: %s", provider_id, type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NOT_ACTIVE_DETAIL) from exc
+
+
+async def _promote_committed_rotation(
+    db: AsyncSession, provider_id: uuid.UUID, field: str, actor_id: str | None, staged: dict
+) -> str:
+    """Promote the value this request staged, then stamp the field rotated; a failure answers 503 (#23201).
+
+    The rotated-at stamp is written only after the promotion landed, so health never reports a rotation that
+    is not active. The vault commits on its own session, so once promotion succeeded a failed stamp does not undo
+    it: that 503 says the value IS active and only the status is missing. A stamp that a newer request superseded
+    (``record_promoted_rotation`` returns ``False``) answers 409: the health status is that request's, not this one's.
+    """
+    from user_management.services.sso_rotation import record_promoted_rotation
+
+    vault_id = await _promote_staged(provider_id, field, actor_id, staged)
+    try:
+        recorded = await record_promoted_rotation(db, provider_id, field, staged["rotated_at"])
+        await db.commit()
+    except Exception as exc:  # noqa: BLE001 -- the value is active; only the status stamp failed
+        await db.rollback()
+        logger.error("Value rotation promoted but not recorded: provider=%s: %s", provider_id, type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_ACTIVE_UNRECORDED_DETAIL) from exc
+    if not recorded:  # a newer staging or completion owns the stamp: answering 200 would report a status that is not
+        logger.warning("Value rotation stamp superseded by a newer staging: provider=%s field=%s", provider_id, field)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_SUPERSEDED_DETAIL)
+    return vault_id
+
+
+async def _stage_value_rotation(
+    db: AsyncSession, provider_id: uuid.UUID, body: SSORotateValueRequest, actor_id: str | None
+) -> dict:
+    """Stage the pending value and commit the provider update; any failure rolls back and leaves current unchanged."""
+    from user_management.services.sso_rotation import SSORotationError, SSORotationUnavailable, rotate_value
+
+    try:
+        result = await rotate_value(
+            db, provider_id=provider_id, field=body.field, new_value=body.new_value, actor_id=actor_id
+        )
+        await db.commit()
+    except SSORotationUnavailable as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except SSORotationError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        await db.rollback()  # the provider save failed: the pending value is not promoted, the status is unchanged
+        logger.error("Value rotation failed: provider=%s field=%s: %s", provider_id, body.field, type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="rotation failed") from exc
+    return result
+
+
 @router.post("/{provider_id}/rotate-value", response_model=SSORotationResponse)
 async def rotate_secret_value(
     provider_id: uuid.UUID,
@@ -331,24 +405,10 @@ async def rotate_secret_value(
 
     Use this when the client secret has been rotated at the IdP.
     """
-    from user_management.services.sso_rotation import SSORotationError, rotate_value
-
     logger.info("Value rotation requested: provider=%s field=%s", provider_id, body.field)
     actor_id = _actor_id(current_user)
-    try:
-        result = await rotate_value(
-            db,
-            provider_id=provider_id,
-            field=body.field,
-            new_value=body.new_value,
-            actor_id=actor_id,
-        )
-        await db.commit()
-    except SSORotationError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    except Exception as exc:
-        logger.error("Value rotation failed: provider=%s field=%s: %s", provider_id, body.field, type(exc).__name__)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="rotation failed") from exc
+    result = await _stage_value_rotation(db, provider_id, body, actor_id)
+    result["vault_id"] = await _promote_committed_rotation(db, provider_id, body.field, actor_id, result)
     return SSORotationResponse(
         provider_id=provider_id,
         field=body.field,

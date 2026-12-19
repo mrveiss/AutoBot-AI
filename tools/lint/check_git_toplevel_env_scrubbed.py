@@ -161,7 +161,7 @@ from _subprocess_ast import (  # noqa: E402
 SCRUB_HELPER = "scrubbed_git_env"
 
 #: Its stricter sibling, ``autobot_shared.paths.strict_git_env`` — every ``GIT_``
-#: name rather than the ambient four (#15783 review). Accepted equally: it is a
+#: name but the commit identity, not only the ambient four (#15783 review, #16218). Accepted equally: it is a
 #: superset of the scrub, in the same canonical module, so a call passing it is
 #: strictly safer than one passing ``scrubbed_git_env``.
 STRICT_SCRUB_HELPER = "strict_git_env"

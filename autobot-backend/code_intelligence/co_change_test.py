@@ -531,7 +531,7 @@ def test_the_production_git_env_strips_every_git_variable():
     This test previously pinned a seven-name denylist, arguing that stripping
     ``GIT_*`` wholesale would break unrelated callers because ``GIT_AUTHOR_*``
     and ``GIT_SSH_COMMAND`` are legitimate. The call graph refutes it:
-    ``git_env()`` has exactly one consumer, ``_run_git``, whose every call site
+    ``git_env()`` names the environment of exactly one consumer, ``_run_git``, whose every call site
     is ``rev-parse --git-dir`` / ``log`` / ``show`` against a local path with
     ``-C``. Nothing commits, so ``GIT_AUTHOR_*`` is inert; nothing clones or
     fetches, so ``GIT_SSH_COMMAND`` is inert. (``skills/external_importer.py``

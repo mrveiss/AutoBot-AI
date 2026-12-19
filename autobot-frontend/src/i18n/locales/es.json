@@ -568,7 +568,9 @@
       "hintResponding": "AutoBot está respondiendo...",
       "hintRespondingShort": "Respondiendo...",
       "hintAutoStart": "La escucha comenzará automáticamente",
-      "hintTapToSpeak": "Toca para hablar"
+      "hintTapToSpeak": "Toca para hablar",
+      "micRequired": "Se requiere acceso al micrófono para el modo «{mode}».",
+      "micUnavailable": "El acceso al micrófono no está disponible para el modo «{mode}». Tu navegador requiere un certificado HTTPS de confianza. Solución: instala el certificado de la CA de AutoBot como raíz de confianza, o en Chrome/Edge abre chrome://flags/#unsafely-treat-insecure-origin-as-secure y añade {origin}."
     },
     "typing": {
       "aiAssistant": "Asistente de IA",
@@ -782,7 +784,19 @@
       "path": "una ruta de archivo"
     },
     "errors": {
-      "inUse": "Esta voz se está usando ahora mismo en una síntesis. Vuelve a intentar eliminarla en un momento."
+      "inUse": "Esta voz se está usando ahora mismo en una síntesis. Vuelve a intentar eliminarla en un momento.",
+      "consentRequired": "Clonar una voz requiere el consentimiento de la persona que habla. Confirma que es tu propia voz o indica el nombre de la persona que dio su consentimiento."
+    },
+    "micProcessing": {
+      "label": "Limpiar el audio del micrófono",
+      "hint": "Cancelación de eco, supresión de ruido y ganancia automática, para que la voz del asistente en tus altavoces no se oiga como la tuya. Desactívalo con auriculares o un micrófono de estudio."
+    },
+    "consent": {
+      "title": "Consentimiento de la persona que habla",
+      "self": "Es mi propia voz",
+      "speakerLabel": "Nombre de la persona que aceptó que se clonara su voz",
+      "hint": "Una voz solo se clona con el consentimiento de quien habla. Tu declaración se guarda con la voz.",
+      "notRecorded": "Consentimiento no registrado"
     }
   },
   "analytics": {
@@ -5664,6 +5678,7 @@
   "chat.modelPicker.title": "Elige el modelo y el proveedor para esta conversación",
   "chat.modelPicker.unavailable": "no disponible",
   "chat.modelPicker.error": "Lista de modelos no disponible",
+  "chat.modelPicker.notApplied": "Tu elección de modelo no se aplica: no se pudo cargar la lista de modelos; los mensajes usan el modelo predeterminado.",
   "budgetPolicies": {
     "title": "Políticas de presupuesto",
     "subtitle": "Gestione umbrales de gasto y reglas de pausa automática para agentes",
