@@ -149,7 +149,7 @@ DECLARED_SCOPES = {
     "audit-action-vocabulary": ("autobot-backend", "autobot_shared", "autobot-slm-backend"),
     "hand-rolled-redis-pipeline-scan": ("autobot-backend", "autobot-slm-backend"),
     "one-internal-api-key-reader-scan": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
-    "provider-key-env-read-scan": ("autobot-backend", "autobot_shared", "plugins"),
+    "external-credential-env-reads": ("autobot-backend", "autobot-slm-backend", "autobot_shared", "plugins"),
     "semantic-chunker-fork-scan": ("autobot-backend", "autobot_shared"),
     "migration-gate-test-import-sweep": ("autobot-backend/tests/migrations",),
     "migration-gate-module-import-sweep": ("autobot-backend/migrations",),
