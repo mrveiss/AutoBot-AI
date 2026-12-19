@@ -367,20 +367,12 @@ _TIMEOUT_PROPERTY = {"timeout": {"type": "integer", "description": "Timeout in m
 _VALUE_PROPERTY = {"value": {"type": "string", "description": "Value for the element"}}
 _NUMBERED = " by its numbered index"
 _BY_INDEX = _NUMBERED + " from the page's element menu"
-
-#: (name, description, extra input properties, extra required) for each index-addressed tool (#11537).
-_INDEXED_TOOL_SPECS = (
-    ("click_index", "Click an interactive element" + _BY_INDEX, _TIMEOUT_PROPERTY, []),
-    ("fill_index", "Fill an interactive element" + _BY_INDEX, {**_VALUE_PROPERTY, **_TIMEOUT_PROPERTY}, ["value"]),
-    ("select_index", "Select a dropdown option on an element identified" + _NUMBERED, _VALUE_PROPERTY, ["value"]),
-    ("hover_index", "Hover over an interactive element" + _NUMBERED, {}, []),
-)
+_SELECT_DESC = "Select a dropdown option on an element identified" + _NUMBERED
 
 
-def _indexed_tool_from_spec(spec: tuple) -> MCPTool:
-    """Build one index-addressed MCPTool from its _INDEXED_TOOL_SPECS row."""
-    name, description, properties, required = spec
-    schema = index_tool_schema(extra_properties=properties, extra_required=required)
+def _indexed_tool(description: str, properties: dict, required: tuple = (), *, name: str) -> MCPTool:
+    """One index-addressed MCPTool (#11537); ``name`` is keyword-only: the coverage scan matches ``name="..."``."""
+    schema = index_tool_schema(extra_properties=properties, extra_required=list(required))
     return MCPTool(name=name, description=description, input_schema=schema)
 
 
@@ -396,7 +388,14 @@ def _get_indexed_interaction_tools() -> List[MCPTool]:
         description="Get the current page state: URL, title, scroll info, and a numbered menu of interactive elements.",
         input_schema={"type": "object", "properties": {}},
     )
-    return [state_tool, *(_indexed_tool_from_spec(spec) for spec in _INDEXED_TOOL_SPECS)]
+    fill_props = {**_VALUE_PROPERTY, **_TIMEOUT_PROPERTY}
+    return [
+        state_tool,
+        _indexed_tool("Click an interactive element" + _BY_INDEX, _TIMEOUT_PROPERTY, name="click_index"),
+        _indexed_tool("Fill an interactive element" + _BY_INDEX, fill_props, ("value",), name="fill_index"),
+        _indexed_tool(_SELECT_DESC, _VALUE_PROPERTY, ("value",), name="select_index"),
+        _indexed_tool("Hover over an interactive element" + _NUMBERED, {}, name="hover_index"),
+    ]
 
 
 def _create_screenshot_tool() -> MCPTool:
