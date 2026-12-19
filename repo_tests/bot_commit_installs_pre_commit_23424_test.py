@@ -7,7 +7,9 @@
 A self-hosted runner keeps ``.git/hooks`` between jobs. Where that workspace holds the repo's
 pre-commit hook, ``git commit`` exits 1 with "`pre-commit` not found" unless the binary is
 installed. The ceiling bot went red daily from 2026-12-17 for exactly that reason. The fix is to
-install the tool so the hooks run; ``--no-verify`` is never the answer.
+install the tool so the hooks run; ``--no-verify`` is never the answer. The one install home is
+``scripts/ci/install_pre_commit.sh``: a per-job venv, because on a self-hosted host the job's own
+interpreter can be the sealed, host-shared python-suite venv (#22912) that no job may change.
 
 A commit inside a fresh clone under ``$RUNNER_TEMP`` (the wiki job) has no repo hooks and is
 exempt, because its run step ``cd``s out of the checkout before committing.
@@ -23,7 +25,8 @@ yaml = pytest.importorskip("yaml", reason="PyYAML needed to parse the workflows"
 WORKFLOW_DIR = repo_root() / ".github" / "workflows"
 _COMMIT = re.compile(r"(?<![\w-])git\s+commit\b")
 _OUT_OF_CHECKOUT = re.compile(r'cd\s+"?\$\{?RUNNER_TEMP')
-_INSTALL = re.compile(r"pip\s+install\b[^\n]*(?<![\w-])pre-commit(?![\w-])")
+# The one install home: a per-job venv, never the job's (possibly host-shared) interpreter.
+_INSTALL = re.compile(r"(?<![\w./-])bash\s+scripts/ci/install_pre_commit\.sh\b")
 
 
 def _commits_in_checkout(run: str) -> bool:
@@ -61,9 +64,13 @@ def test_every_committing_job_installs_pre_commit_first():
 
 def test_the_matcher_flags_a_bare_commit_and_passes_an_installed_one():
     bare = {"jobs": {"bot": {"steps": [{"run": "git add x\ngit commit -m y"}]}}}
-    install = {"run": "python -m pip install --quiet pre-commit"}
+    install = {"run": "bash scripts/ci/install_pre_commit.sh"}
     fixed = {"jobs": {"bot": {"steps": [install, *bare["jobs"]["bot"]["steps"]]}}}
+    into_job_python = {"run": "python -m pip install pre-commit"}
+    pip_into_job_python = {"jobs": {"bot": {"steps": [into_job_python, *bare["jobs"]["bot"]["steps"]]}}}
     wiki = {"jobs": {"wiki": {"steps": [{"run": 'cd "${RUNNER_TEMP}/wiki-repo"\ngit commit -m w'}]}}}
     assert jobs_committing_without_pre_commit(bare) == ["bot"]
     assert jobs_committing_without_pre_commit(fixed) == []
     assert jobs_committing_without_pre_commit(wiki) == []
+    refused = "a pip install into the job's own (possibly host-shared) python is refused"
+    assert jobs_committing_without_pre_commit(pip_into_job_python) == ["bot"], refused
