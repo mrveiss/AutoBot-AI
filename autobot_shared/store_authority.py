@@ -544,6 +544,20 @@ STORE_AUTHORITY: dict[str, Concept] = {
         "WATCH/MULTI; a local copy read first would go stale and let session end overwrite another "
         "worker's usage.",
     ),
+    "task_events": Concept(
+        name="task_events",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/events/stream_manager.py", "autobot-backend/events/task_index.py"),
+        rebuilt_by="The record is the Redis streams (global and per-task, trimmed to a bounded history) plus one "
+        "payload hash per event. The per-task id sorted set (task_index_prefix) is a projection of the same "
+        "store and exists only to find payloads whose stream entry was trimmed: delete_task_events unions it "
+        "with the stream, and it is trimmed by age and by cap on every write (events/task_index.py). It is a "
+        "deletion aid, not a second original: losing it leaves payloads to their TTL.",
+        note="Event replay and audit data for agent tasks. Ephemeral by design: every payload hash and its "
+        "index entry expires after AUTOBOT_EVENT_STREAM_DATA_TTL_SECONDS (7 days by default) and the streams are "
+        "trimmed (#23255, #23256). Nothing durable reads these back; the in-memory manager is the test double.",
+    ),
 }
 
 
