@@ -28,7 +28,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import REDIS_KEY
 from autobot_shared.store_authority import system_of_record
-from chat_history.conversation_tombstone import is_deleted, set_unless_deleted
+from chat_history.conversation_tombstone import get_chat_async_redis, is_deleted, set_unless_deleted
 from chat_history.rolling_summary import schedule_refresh
 
 from .models import WorkflowSession
@@ -47,6 +47,17 @@ class ConversationHandlerMixin:
         """Generate Redis key for conversation history."""
         return f"{REDIS_KEY.CHAT_CONVERSATION_PREFIX}{session_id}"
 
+    async def _chat_redis(self):
+        """The chat Redis client, re-acquired when init found none (Redis disabled or breaker open); may be None.
+
+        ``get_chat_async_redis`` answers None cheaply while the shared connection manager's circuit breaker is
+        open (``RedisConnectionManager.get_async_client``) and retries after its own timeout, so no extra
+        backoff is kept here (#23287).
+        """
+        if self.redis_client is None:
+            self.redis_client = await get_chat_async_redis()
+        return self.redis_client
+
     async def _try_redis_history(self, session_id: str) -> List[Dict[str, str]] | None:
         """Try to load conversation history from Redis (Issue #332 - extracted helper).
 
@@ -54,14 +65,15 @@ class ConversationHandlerMixin:
             History list if found, None if not found or on timeout. Non-timeout errors propagate
             to the callers, which log them.
         """
-        if self.redis_client is None:
+        client = await self._chat_redis()
+        if client is None:
             return None
 
         key = self._get_conversation_key(session_id)
         try:
-            if await is_deleted(self.redis_client, session_id):  # #23333: a tombstoned chat never serves its leftover
+            if await is_deleted(client, session_id):  # #23333: a tombstoned chat never serves its leftover
                 return None
-            history_json = await asyncio.wait_for(self.redis_client.get(key), timeout=config.timeout.redis_op)
+            history_json = await asyncio.wait_for(client.get(key), timeout=config.timeout.redis_op)
             if history_json:
                 logger.debug("Loaded conversation history from Redis for session %s", session_id)
                 return json.loads(history_json)
@@ -102,7 +114,7 @@ class ConversationHandlerMixin:
             history = await self._project_from_chat_sessions(session_id)
             if history is None:  # unreadable: a cached projection is better than none, never a legacy transcript
                 return await self._try_redis_history(session_id) or []
-            if history and self.redis_client is not None and await self._cache_is_stale(session_id, history):
+            if history and await self._chat_redis() is not None and await self._cache_is_stale(session_id, history):
                 fire_and_forget(  # #21847: no Redis write per turn when the cache already equals the projection
                     self._save_conversation_history(session_id, history),
                     name="conversation-history-cache-refill",
@@ -131,12 +143,13 @@ class ConversationHandlerMixin:
         first (#21847), serving the cache only when chat_sessions is unreadable. If the bounded delete
         also fails, the load still prefers chat_sessions and the entry expires with its TTL.
         """
-        if self.redis_client is None:
+        client = await self._chat_redis()
+        if client is None:
             return
         try:
             written = await asyncio.wait_for(  # the one write point: refused while the delete tombstone exists (#23333)
                 set_unless_deleted(
-                    self.redis_client,
+                    client,
                     session_id,
                     self._get_conversation_key(session_id),
                     json.dumps(history),

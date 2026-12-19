@@ -304,7 +304,10 @@ class ChatWorkflowManager(
         try:
             # #23287: awaited accessor; the sync one returns a coroutine
             self.redis_client = await get_chat_async_redis()
-            logger.info("✅ Redis client initialized for conversation history")
+            if self.redis_client is None:
+                logger.warning("Redis unavailable at init: conversation cache off until it is re-acquired on use")
+            else:
+                logger.info("✅ Redis client initialized for conversation history")
         except Exception as redis_error:
             logger.warning(
                 "⚠️ Redis initialization failed: %s - continuing without persistence",
