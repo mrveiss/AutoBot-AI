@@ -582,8 +582,6 @@
 4|other|autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue|https://gitlab.com
 1|other|autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue|https://www.googleapis.com/auth/drive.readonly
 1|ssot|autobot-frontend/src/components/security/SecretsManager.vue|:5432
-1|other|autobot-frontend/src/components/security/ThreatIntelligenceSettings.vue|https://www.urlvoid.com/api/
-1|other|autobot-frontend/src/components/security/ThreatIntelligenceSettings.vue|https://www.virustotal.com/gui/my-apikey
 1|other|autobot-frontend/src/components/settings/ApiKeySetupWizard.vue|https://console.anthropic.com/
 1|other|autobot-frontend/src/components/settings/ApiKeySetupWizard.vue|https://huggingface.co/kyutai/pocket-tts
 1|other|autobot-frontend/src/components/settings/ApiKeySetupWizard.vue|https://platform.openai.com/api-keys
