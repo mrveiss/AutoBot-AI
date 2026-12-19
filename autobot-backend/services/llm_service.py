@@ -42,7 +42,6 @@ from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_constants import ModelConfig
 from autobot_shared.tracing import get_tracer
 from llm_shared import ProviderRegistry, get_provider_registry
 from llm_shared.cache import CachedResponse, get_llm_cache
@@ -63,6 +62,7 @@ from services.llm_fallback_chain import (
     track_attempt,
 )
 from services.llm_optimized_prompt import build_optimized_system_prompt, vllm_default_model
+from services.llm_task_defaults import apply_task_defaults, task_request_kwargs
 from services.llm_usage_recording import record_response_usage, recorded_stream
 
 try:
@@ -78,18 +78,6 @@ except Exception:  # pragma: no cover
 _llm_tracer = get_tracer("autobot.llm")
 
 logger = get_logger(__name__)
-
-# Per-task defaults for what the caller leaves unset (see _apply_task_defaults).
-_TASK_TYPE_DEFAULTS: Dict[str, Dict[str, Any]] = {
-    LLMType.CHAT.value: {"temperature": ModelConfig.DEFAULT_TEMPERATURE, "max_tokens": 2048},  # #23428
-    LLMType.RAG.value: {"temperature": 0.2, "max_tokens": 1024},
-    LLMType.EXTRACTION.value: {"temperature": 0.1, "max_tokens": 1024},
-    LLMType.CLASSIFICATION.value: {"temperature": 0.1, "max_tokens": 256},
-    LLMType.ORCHESTRATOR.value: {"temperature": 0.3, "max_tokens": 2048},
-    LLMType.TASK.value: {"temperature": 0.5, "max_tokens": 1024},
-    LLMType.ANALYSIS.value: {"temperature": 0.4, "max_tokens": 2048},
-    LLMType.GENERAL.value: {"temperature": 0.7, "max_tokens": 1024},
-}
 
 
 def _normalize_llm_type(llm_type: str | LLMType | None) -> LLMType:
@@ -112,22 +100,6 @@ def _normalize_llm_type(llm_type: str | LLMType | None) -> LLMType:
                 ", ".join(t.value for t in LLMType),
             )
     return LLMType.GENERAL
-
-
-def _apply_task_defaults(
-    llm_type: LLMType,
-    temperature: float | None,
-    max_tokens: int | None,
-) -> tuple[float, int | None]:
-    """
-    Return (temperature, max_tokens) with task-type defaults filled in.
-
-    Explicit caller values always take priority.
-    """
-    defaults = _TASK_TYPE_DEFAULTS.get(llm_type.value, _TASK_TYPE_DEFAULTS["general"])
-    resolved_temp = temperature if temperature is not None else defaults["temperature"]
-    resolved_tokens = max_tokens if max_tokens is not None else defaults.get("max_tokens")
-    return resolved_temp, resolved_tokens
 
 
 def _build_error_response(request: LLMRequest, message: str, provider_name: str) -> LLMResponse:
@@ -230,7 +202,7 @@ class LLMService:
         self._request_count += 1
         start_time = time.time()
         resolved_type = _normalize_llm_type(llm_type)
-        temp, tokens = _apply_task_defaults(resolved_type, temperature, max_tokens)
+        temp, tokens = apply_task_defaults(resolved_type, temperature, max_tokens)
 
         # #10597: when the caller doesn't pin a model, optionally select one via
         # task-type/complexity routing (gated off by default; precision-sensitive).
@@ -245,7 +217,7 @@ class LLMService:
             max_tokens=tokens,
             max_tokens_explicit=max_tokens is not None,  # the caller's own cap, before task defaults (#23416)
             timeout=timeout,
-            **kwargs,
+            **task_request_kwargs(resolved_type, kwargs),
         )
 
         # #10597: serve identical requests from the L1/L2 response cache before
@@ -338,7 +310,7 @@ class LLMService:
         """
         self._request_count += 1
         resolved_type = _normalize_llm_type(llm_type)
-        temp, tokens = _apply_task_defaults(resolved_type, temperature, max_tokens)
+        temp, tokens = apply_task_defaults(resolved_type, temperature, max_tokens)
         messages = self._compress_messages(messages)
 
         request = LLMRequest(
@@ -350,7 +322,7 @@ class LLMService:
             max_tokens_explicit=max_tokens is not None,  # the caller's own cap, before task defaults (#23416)
             stream=True,
             timeout=timeout,
-            **kwargs,
+            **task_request_kwargs(resolved_type, kwargs),
         )
         await enforce_chat_budget()  # raises ChatBudgetExceeded before any spend (#16845)
 

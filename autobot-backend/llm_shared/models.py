@@ -14,9 +14,16 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from pydantic import Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from autobot_shared.ssot_config import config
+from autobot_shared.ssot_llm_sampling import (
+    TEMPERATURE_ENV,
+    TOP_P_ENV,
+    coerce_sampling,
+    warn_if_legacy_only,
+)
 from constants.model_constants import ModelConfig, ModelConstants
 from constants.network_constants import NetworkConstants
 
@@ -49,17 +56,19 @@ class LLMSettings(BaseSettings):
         default=ModelConstants.DEFAULT_OLLAMA_MODEL,
         validation_alias="DEFAULT_LLM_MODEL",
     )
+    # Sampling: AUTOBOT_LLM_TEMPERATURE / AUTOBOT_LLM_TOP_P are the settings (the SSOT ``config.llm_*``, the
+    # default here); LLM_TEMPERATURE / LLM_TOP_P are deprecated aliases and the AUTOBOT_* name wins (#23428).
     temperature: float = Field(
-        default=ModelConfig.DEFAULT_TEMPERATURE,
-        validation_alias="LLM_TEMPERATURE",
+        default_factory=lambda: config.llm_temperature,
+        validation_alias=AliasChoices("AUTOBOT_LLM_TEMPERATURE", "LLM_TEMPERATURE"),
     )
     top_k: int = Field(
         default=ModelConfig.DEFAULT_TOP_K,
         validation_alias="LLM_TOP_K",
     )
     top_p: float = Field(
-        default=ModelConfig.DEFAULT_TOP_P,
-        validation_alias="LLM_TOP_P",
+        default_factory=lambda: config.llm_top_p,
+        validation_alias=AliasChoices("AUTOBOT_LLM_TOP_P", "LLM_TOP_P"),
     )
     repeat_penalty: float = Field(
         default=ModelConfig.DEFAULT_REPEAT_PENALTY,
@@ -69,6 +78,15 @@ class LLMSettings(BaseSettings):
         default=ModelConfig.DEFAULT_NUM_CTX,
         validation_alias="LLM_CONTEXT_SIZE",
     )
+
+    @field_validator("temperature", "top_p", mode="before")
+    @classmethod
+    def _lenient_sampling(cls, value: Any, info: Any) -> float:
+        """An unparseable env value falls back to the SSOT value with a warning, as ``config.llm_*`` does."""
+        canonical = TEMPERATURE_ENV if info.field_name == "temperature" else TOP_P_ENV
+        warn_if_legacy_only(canonical)
+        fallback = config.llm_temperature if info.field_name == "temperature" else config.llm_top_p
+        return coerce_sampling(value, fallback, canonical)
 
     # Performance settings - optimized for high-end hardware
     max_retries: int = Field(
