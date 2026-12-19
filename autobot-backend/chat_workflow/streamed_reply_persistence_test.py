@@ -28,10 +28,10 @@ from unittest.mock import AsyncMock
 import pytest
 
 from async_chat_workflow import WorkflowMessage
-from autobot_shared.awaitable_recorder import awaiting
 from chat_history.messages import MessagesMixin
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.models import LLMIterationContext, StreamingMessage
+from testkit.awaitable_recorder import awaiting
 
 SESSION_ID = "sess-13214"
 REPLY = "Hello! I'm AutoBot. How can I help you today?"

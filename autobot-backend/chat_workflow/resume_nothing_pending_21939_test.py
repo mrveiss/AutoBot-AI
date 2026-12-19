@@ -11,10 +11,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
-from autobot_shared.awaitable_recorder import awaiting
 from chat_workflow import stall_pending
 from chat_workflow.graph import initialize_session
 from chat_workflow.session_init_guard import NO_TURN_MESSAGE
+from testkit.awaitable_recorder import awaiting
 
 pytestmark = pytest.mark.asyncio
 

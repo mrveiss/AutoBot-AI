@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, patch
 import aiohttp
 import pytest
 
-from autobot_shared.awaitable_recorder import awaiting
 from chat_workflow import graph, limits
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.tool_call_loop import (
@@ -20,6 +19,7 @@ from chat_workflow.tool_call_loop import (
     planned_loop_update,
     stamp_call_fingerprint,
 )
+from testkit.awaitable_recorder import awaiting
 
 
 def _state(**extra):

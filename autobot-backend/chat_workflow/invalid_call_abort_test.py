@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from autobot_shared.awaitable_recorder import awaiting
 from chat_workflow import invalid_call_abort, limits
 from chat_workflow.models import LLMIterationContext
+from testkit.awaitable_recorder import awaiting
 
 
 def test_the_abort_waits_for_the_limit_and_comes_after_the_reminder():

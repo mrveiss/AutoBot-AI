@@ -11,11 +11,11 @@ from types import SimpleNamespace
 import pytest
 
 from async_chat_workflow import WorkflowMessage
-from autobot_shared.awaitable_recorder import awaiting
 from chat_history.messages import MessagesMixin
 from chat_workflow.answer_sources import build_answer_sources, check_quoted_values, proof_message
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.step_evidence import begin_step, safe_args, value_digest, value_literals
+from testkit.awaitable_recorder import awaiting
 
 ANSWER = "It is overcast, 34°F (1°C)."
 SEARCH_OUTPUT = "[1] Riga weather https://weather.example/riga\nOvercast, 1°C"

@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import pytest
 
-from autobot_shared.awaitable_recorder import awaiting
 from chat_workflow import limits
 from chat_workflow.graph import route_after_generation
 from chat_workflow.graph_parse_feedback import apply_parse_feedback
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
+from testkit.awaitable_recorder import awaiting
 
 BROKEN = '<TOOL_CALL name="web_search" params=\'{"query": \'>look it up'
 

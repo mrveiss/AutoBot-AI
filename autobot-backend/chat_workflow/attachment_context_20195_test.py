@@ -20,11 +20,11 @@ import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from autobot_shared.ai_lines import ATTACHMENT_TURN_KEY, VERIFIED_ATTACHMENT_ACCESS_KEY, VERIFIED_USER_KEY
-from autobot_shared.awaitable_recorder import awaiting
 from chat_history.messages import MessagesMixin
 from chat_workflow import attachment_context, limits
 from chat_workflow.manager import ChatWorkflowManager
 from conversation_file_manager import ConversationFileManager
+from testkit.awaitable_recorder import awaiting
 
 _FACT = "quarterly-figure-4242"
 _BASE = "BASE PROMPT"

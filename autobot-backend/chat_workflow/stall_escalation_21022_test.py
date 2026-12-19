@@ -14,11 +14,11 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 
-from autobot_shared.awaitable_recorder import awaiting
 from autobot_shared.ssot_config import config
 from chat_workflow import graph, stall_escalation
 from chat_workflow.tool_call_loop import _LOOP_ABORT_THRESHOLD
 from events.event_types import HUMAN_ANSWER_RECEIVED, HUMAN_QUESTION
+from testkit.awaitable_recorder import awaiting
 
 pytestmark = pytest.mark.asyncio
 
