@@ -199,6 +199,9 @@ jobs:
           echo "✓ all ${#declared[@]} compose services are registered at the address Docker gave them, all in ${subnet}"
 
       - name: The SLM reads autobot_users, and logs in with that database down (#19406)
+        # #23391: budget = 6 requests x SMOKE_HTTP_TIMEOUT_S (20s) x SMOKE_HTTP_TRIES (1) = 2 min, plus two
+        # psql calls and the login hashing, so 10 minutes leaves margin and never the 38 minutes a hang took.
+        timeout-minutes: 10
         # The SLM owns the first login and works without the main app, so its login must not
         # need autobot_users. The refused read while the database is closed is the control:
         # without it, a login that passes says nothing about the database being down.
@@ -244,6 +247,18 @@ jobs:
           code="$(login)"
           [ "$code" = 200 ] || { echo "::error::SLM login answered $code with autobot_users down"; exit 1; }
           echo "✓ the SLM logged in with autobot_users down"
+
+      - name: Diagnose a failed or cancelled SLM login check (#23391)
+        if: failure() || cancelled()
+        shell: bash
+        run: |
+          # `|| true` only here: a diagnostic that cannot reach a dead container must not mask the real failure.
+          docker compose --env-file docker/.env.docker ps || true
+          for svc in autobot-slm autobot-slm-postgres autobot-postgres; do
+            echo "::group::$svc logs"
+            docker compose --env-file docker/.env.docker logs --no-color --tail 200 "$svc" || true
+            echo "::endgroup::"
+          done
 
       - name: Verify services are running
         shell: bash
