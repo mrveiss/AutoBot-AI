@@ -180,6 +180,16 @@ def test_deleting_an_unheld_voice_behaves_as_before(worker):
     assert json.loads((worker.dir / "metadata.json").read_text(encoding="utf-8")) == {"voices": {}}
 
 
+@pytest.mark.parametrize(("voice_id", "status"), [("nobody", 404), (None, 400)])
+def test_an_unknown_or_builtin_voice_delete_keeps_its_status(worker, voice_id, status):
+    """The 404 is raised from the delete's worker thread and still reaches the route as before; None = a builtin."""
+    target = voice_id or worker.ns["BUILTIN_VOICES"][0]
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(worker.ns["delete_voice"](target))
+    assert caught.value.status_code == status
+    assert (worker.dir / f"{_VOICE}.safetensors").exists()
+
+
 def _client_answering(status: int, body=None):
     from services.tts_client import TTSClient
 
