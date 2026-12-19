@@ -50,6 +50,8 @@ async def get_chat_async_redis():
 TOMBSTONE_TTL: int = env_int_clamped("AUTOBOT_CHAT_DELETE_TOMBSTONE_TTL", TTL_1_HOUR, min_v=60, max_v=TTL_7_DAYS)
 #: Tries made to drop a deleted session's cache keys before the delete is reported unclean.
 CACHE_DROP_ATTEMPTS: int = env_int_clamped("AUTOBOT_CHAT_CACHE_DROP_ATTEMPTS", 3, min_v=1, max_v=10)
+#: Seconds a chat handler with no Redis client waits before asking again (``AUTOBOT_CHAT_REDIS_REACQUIRE_INTERVAL_S``).
+REDIS_REACQUIRE_INTERVAL_S: int = env_int_clamped("AUTOBOT_CHAT_REDIS_REACQUIRE_INTERVAL_S", 30, min_v=1, max_v=3600)
 
 
 def tombstone_key(session_id: str) -> str:
@@ -57,14 +59,28 @@ def tombstone_key(session_id: str) -> str:
 
 
 async def mark_deleted(redis_client, session_id: str) -> bool:
-    """Write the marker (sync client). False when it could not be written; the caller logs and carries on."""
+    """Write the marker (sync client), retrying a bounded number of times. False when it still could not be written."""
+    if not redis_client:
+        return True
+    for attempt in range(1, CACHE_DROP_ATTEMPTS + 1):
+        try:
+            await run_in_chat_io_executor(redis_client.set, tombstone_key(session_id), "1", ex=TOMBSTONE_TTL)
+            return True
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Tombstone write for %s failed (%d/%d): %r", session_id, attempt, CACHE_DROP_ATTEMPTS, e)
+    logger.error("Delete tombstone for session %s not written after %d tries", session_id, CACHE_DROP_ATTEMPTS)
+    return False
+
+
+async def clear_deleted(redis_client, session_id: str) -> bool:
+    """Remove the marker (sync client) so a delete that did not happen leaves the chat live. False on failure."""
     if not redis_client:
         return True
     try:
-        await run_in_chat_io_executor(redis_client.set, tombstone_key(session_id), "1", ex=TOMBSTONE_TTL)
+        await run_in_chat_io_executor(redis_client.delete, tombstone_key(session_id))
         return True
     except Exception as e:  # noqa: BLE001
-        logger.error("Could not write delete tombstone for session %s: %r", session_id, e)
+        logger.error("Could not clear delete tombstone for session %s: %r", session_id, e)
         return False
 
 

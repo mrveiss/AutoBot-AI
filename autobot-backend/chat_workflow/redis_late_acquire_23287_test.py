@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import json
 import logging
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import fakeredis
 import fakeredis.aioredis
 import pytest
 
+from chat_workflow import conversation
 from chat_workflow.conversation import ConversationHandlerMixin
 from chat_workflow.manager import ChatWorkflowManager
 
@@ -61,7 +63,8 @@ async def test_a_none_at_init_is_retried_and_the_cache_is_used_once_redis_return
     with patch("chat_workflow.conversation.get_chat_async_redis", accessor):
         await handler._save_conversation_history("s1", HISTORY)  # Redis still down: skipped, no error
         assert handler.redis_client is None
-        accessor.client = redis  # Redis comes back
+        accessor.client = redis  # Redis comes back, and the retry window has passed
+        handler._redis_retry_at = 0.0
         await handler._save_conversation_history("s1", HISTORY)
         assert handler.redis_client is redis
         assert json.loads(await redis.get(handler._get_conversation_key("s1"))) == HISTORY
@@ -81,11 +84,35 @@ async def test_a_held_client_is_never_re_acquired():
 
 
 @pytest.mark.asyncio
-async def test_while_redis_is_down_each_use_asks_the_shared_accessor_which_short_circuits():
-    """No local backoff: the shared connection manager's open breaker answers None cheaply (see _chat_redis)."""
+async def test_a_second_call_inside_the_window_skips_the_accessor():
     accessor = _Accessor(None)
     handler = _handler()
     with patch("chat_workflow.conversation.get_chat_async_redis", accessor):
-        assert await handler._try_redis_history("s1") is None
         assert await handler._chat_redis() is None
+        assert await handler._chat_redis() is None
+        assert await handler._try_redis_history("s1") is None
+    assert accessor.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_a_call_after_the_window_re_acquires(monkeypatch):
+    accessor = _Accessor(None)
+    handler = _handler()
+    clock = iter([100.0, 100.0 + conversation.REDIS_REACQUIRE_INTERVAL_S + 1])
+    monkeypatch.setattr(conversation, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    with patch("chat_workflow.conversation.get_chat_async_redis", accessor):
+        assert await handler._chat_redis() is None
+        accessor.client = _fake_redis()
+        assert await handler._chat_redis() is accessor.client
     assert accessor.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_with_redis_disabled_many_calls_make_one_accessor_call():
+    accessor = _Accessor(None)  # disabled: the shared accessor answers None every time
+    handler = _handler()
+    with patch("chat_workflow.conversation.get_chat_async_redis", accessor):
+        for _ in range(10):
+            await handler._try_redis_history("s1")
+            await handler._save_conversation_history("s1", HISTORY)
+    assert accessor.calls == 1

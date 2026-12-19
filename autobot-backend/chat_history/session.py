@@ -24,7 +24,12 @@ import aiofiles
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
 from chat_history.cache import _CHAT_RECENT_MAX_ENTRIES
-from chat_history.conversation_tombstone import add_to_recent, drop_session_cache, run_unless_deleted_sync
+from chat_history.conversation_tombstone import (
+    add_to_recent,
+    clear_deleted,
+    drop_session_cache,
+    run_unless_deleted_sync,
+)
 from chat_history.file_io import existing_chat_path, run_in_chat_io_executor
 from chat_history.graph_owner import create_entity_on_missing, session_owner_scope
 from chat_history.owner_keys import owner_from_metadata
@@ -235,6 +240,7 @@ class SessionMixin(SessionLockMixin):
             session_id = f"chat-{int(time.time() * 1000)}-{str(uuid.uuid4())[:8]}"
         else:
             self._sanitize_session_id(session_id)
+            await clear_deleted(self.redis_client, session_id)  # an explicit create of a deleted id revives it
 
         current_time = time.strftime("%Y-%m-%d %H:%M:%S")
         session_title = title or session_name or f"Chat {session_id[:13]}"

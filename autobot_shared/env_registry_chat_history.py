@@ -321,3 +321,17 @@ register_env_var(
         component="chat",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_REDIS_REACQUIRE_INTERVAL_S",
+        type=int,
+        default=30,
+        description=(
+            "Seconds a chat handler that found no Redis client (disabled, or down) waits before asking for one "
+            "again, so the conversation cache comes back without a connect attempt on every request (#23287). "
+            "Clamped to 1-3600."
+        ),
+        component="chat",
+    )
+)

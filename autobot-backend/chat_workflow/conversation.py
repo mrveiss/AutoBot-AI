@@ -21,6 +21,7 @@ with no prior context until an approved #17038 backfill moves its legacy turns i
 
 import asyncio
 import json
+import time
 from typing import Dict, List, Optional
 
 from autobot_shared.async_compat import fire_and_forget
@@ -28,7 +29,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import REDIS_KEY
 from autobot_shared.store_authority import system_of_record
-from chat_history.conversation_tombstone import get_chat_async_redis, is_deleted, set_unless_deleted
+from chat_history.conversation_tombstone import (
+    REDIS_REACQUIRE_INTERVAL_S,
+    get_chat_async_redis,
+    is_deleted,
+    set_unless_deleted,
+)
 from chat_history.rolling_summary import schedule_refresh
 
 from .models import WorkflowSession
@@ -47,15 +53,21 @@ class ConversationHandlerMixin:
         """Generate Redis key for conversation history."""
         return f"{REDIS_KEY.CHAT_CONVERSATION_PREFIX}{session_id}"
 
-    async def _chat_redis(self):
-        """The chat Redis client, re-acquired when init found none (Redis disabled or breaker open); may be None.
+    _redis_retry_at: float = 0.0  # monotonic time before which a missing client is not asked for again
 
-        ``get_chat_async_redis`` answers None cheaply while the shared connection manager's circuit breaker is
-        open (``RedisConnectionManager.get_async_client``) and retries after its own timeout, so no extra
-        backoff is kept here (#23287).
+    async def _chat_redis(self):
+        """The chat Redis client, re-acquired when init found none (Redis disabled or down); may be None.
+
+        The accessor is not cheap while Redis is disabled (it logs per call) or down with the breaker still closed
+        (it tries a connect), so after a None the next ask waits ``REDIS_REACQUIRE_INTERVAL_S`` (#23287).
         """
-        if self.redis_client is None:
-            self.redis_client = await get_chat_async_redis()
+        if self.redis_client is not None:
+            return self.redis_client
+        now = time.monotonic()
+        if now < self._redis_retry_at:
+            return None
+        self._redis_retry_at = now + REDIS_REACQUIRE_INTERVAL_S  # set first: a raising accessor is limited too
+        self.redis_client = await get_chat_async_redis()
         return self.redis_client
 
     async def _try_redis_history(self, session_id: str) -> List[Dict[str, str]] | None:
