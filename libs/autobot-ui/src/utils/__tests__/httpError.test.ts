@@ -138,6 +138,16 @@ describe('extractErrorInfo / httpErrorFrom', () => {
   })
 })
 
+describe('HttpError.code', () => {
+  it('reads a coded detail and is null for a text detail, an envelope or no body', () => {
+    expect(new HttpError(409, 'held', { detail: { code: 'voice.in_use', message: 'm' } }).code).toBe('voice.in_use')
+    expect(new HttpError(404, 'gone', { detail: 'Voice not found' }).code).toBeNull()
+    expect(new HttpError(500, 'boom', { error: { code: 'C' } }).code).toBeNull()
+    expect(new HttpError(409, 'held', { detail: { code: 7 } }).code).toBeNull()
+    expect(new HttpError(500).code).toBeNull()
+  })
+})
+
 describe('parseJsonBody', () => {
   it('reads JSON, and a 204 or non-JSON body as {}', async () => {
     expect(await parseJsonBody(res(200, '{"a":1}'))).toEqual({ a: 1 })
