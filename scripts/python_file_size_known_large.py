@@ -191,7 +191,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/conversation_file_manager_init_test.py": 729,
     "autobot-backend/desktop_streaming_manager.py": 1408,
     "autobot-backend/enterprise_feature_manager.py": 955,
-    "autobot-backend/events/stream_manager.py": 619,
+    "autobot-backend/events/stream_manager.py": 618,
     "autobot-backend/events/types.py": 885,
     "autobot-backend/hardware_acceleration.py": 609,
     "autobot-backend/initialization/lifespan.py": 2296,
