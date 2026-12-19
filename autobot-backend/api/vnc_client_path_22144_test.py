@@ -9,7 +9,6 @@ import re
 from pathlib import Path
 from unittest.mock import patch
 
-
 from api import vnc_proxy
 from autobot_shared.ssot_config import PortConfig, config
 
