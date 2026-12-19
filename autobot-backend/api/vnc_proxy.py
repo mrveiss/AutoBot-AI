@@ -52,6 +52,8 @@ logger = get_logger(__name__)
 
 VNC_OBSERVATION_TIMEOUT_S = env_int("AUTOBOT_VNC_OBSERVATION_TIMEOUT_S", 1)
 VNC_STATUS_PROBE_TIMEOUT_S = env_int("AUTOBOT_VNC_STATUS_PROBE_TIMEOUT_S", 5)
+# noVNC page path (#22144): one SSOT value; the proxy route mirrors the upstream path like the frontends' base + path.
+VNC_CLIENT_PATH = config.port.vnc_client_path
 
 REGISTRY_VNC_TYPES = frozenset({"desktop"})  # the desktop VM is the SLM's registered node (find_desktop_vm)
 
@@ -270,7 +272,7 @@ async def get_desktop_vm_endpoint(current_user: dict = Depends(get_current_user)
     return None if vm is None else {"host": vm.host, "port": vm.web_port}
 
 
-@router.get("/{vnc_type}/vnc.html", response_model=None)
+@router.get("/{vnc_type}" + VNC_CLIENT_PATH, response_model=None)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_vnc_client",
@@ -291,7 +293,7 @@ async def get_vnc_client(vnc_type: str, current_user: dict = Depends(get_current
 
     try:
         http_client = get_http_client()
-        async with await http_client.get(f"{endpoint}/vnc.html", guard_egress=EGRESS_POLICY) as response:
+        async with await http_client.get(f"{endpoint}{VNC_CLIENT_PATH}", guard_egress=EGRESS_POLICY) as response:
             if response.status == 200:
                 content = await response.read()
                 return Response(
@@ -309,7 +311,7 @@ async def get_vnc_client(vnc_type: str, current_user: dict = Depends(get_current
                     detail=f"VNC server returned {response.status}",
                 )
     except aiohttp.ClientError as e:
-        logger.error("Failed to fetch vnc.html from %s: %s", endpoint, e)
+        logger.error("Failed to fetch noVNC page %s from %s: %s", VNC_CLIENT_PATH, endpoint, e)
         raise HTTPException(status_code=503, detail="VNC server unavailable")
 
 
@@ -335,7 +337,7 @@ async def get_vnc_status(vnc_type: str, current_user: dict = Depends(get_current
     try:
         http_client = get_http_client()
         async with await http_client.get(
-            f"{endpoint}/vnc.html",
+            f"{endpoint}{VNC_CLIENT_PATH}",
             timeout=aiohttp.ClientTimeout(total=VNC_STATUS_PROBE_TIMEOUT_S),
             guard_egress=EGRESS_POLICY,
         ) as response:

@@ -233,6 +233,9 @@ map_key() {
         AUTOBOT_VNC_PORT)
             echo "VITE_DESKTOP_VNC_PORT=$value"
             ;;
+        AUTOBOT_VNC_CLIENT_PATH)
+            echo "VITE_VNC_CLIENT_PATH=$value"
+            ;;
 
         # Timeout mappings
         AUTOBOT_API_TIMEOUT)
