@@ -21,8 +21,21 @@ from protocols.agent_communication import (
     get_communication_manager,
     send_agent_request,
 )
+from protocols.agent_request_error import AgentRequestError
 
 logger = get_logger(__name__)
+
+
+async def request_peer(sender_id: str, recipient_id: str, request_data):
+    """Ask a peer and return its reply; None when it did not answer or its handler failed (#23270).
+
+    The demo reports a failed peer and carries on to the next step instead of aborting the round trip.
+    """
+    try:
+        return await send_agent_request(sender_id, recipient_id, request_data)
+    except AgentRequestError as exc:
+        logger.error("Agent %s failed the demo request: %s", exc.recipient_id, exc.detail)
+        return None
 
 
 if __name__ == "__main__":
@@ -60,7 +73,7 @@ if __name__ == "__main__":
         # Test direct communication
         logger.info("Testing direct agent communication...")
 
-        response = await send_agent_request("test_agent_1", "test_agent_2", {"message": "Hello from Agent 1!"})
+        response = await request_peer("test_agent_1", "test_agent_2", {"message": "Hello from Agent 1!"})
 
         logger.info("Response received: %s", response)
 
