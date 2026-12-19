@@ -143,3 +143,23 @@ async def test_the_provider_routes_read_configured_state_off_the_event_loop(hand
         else:
             await routes.set_provider(routes.SetProviderRequest(provider=None))
     assert seen and loop_thread not in seen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("handler", ["list_providers", "set_provider"])
+async def test_the_realtime_provider_routes_read_configured_state_off_the_event_loop(handler):
+    import api.realtime_session as routes
+
+    loop_thread = threading.get_ident()
+    seen: list[int] = []
+
+    def listing() -> list:
+        seen.append(threading.get_ident())
+        return []
+
+    with patch.object(routes, "list_realtime_providers", listing), patch.object(routes, "set_active_provider"):
+        if handler == "list_providers":
+            await routes.list_providers()
+        else:
+            await routes.set_provider(routes.SetRealtimeProviderRequest(provider=None))
+    assert seen and loop_thread not in seen

@@ -578,7 +578,7 @@ async def _init_transcriber_db(app: FastAPI) -> None:
     try:
         from voice_processing.providers.registry_init import initialize_providers
 
-        initialize_providers()
+        await asyncio.to_thread(initialize_providers)  # #23409: is_configured reads the vault
         logger.info("Speech provider registry initialized")
     except Exception as _prov_err:
         logger.warning("Speech provider registry init failed (non-critical): %s", _prov_err)
