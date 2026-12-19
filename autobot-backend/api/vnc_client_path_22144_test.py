@@ -107,6 +107,6 @@ def test_service_urls_follow_the_configured_path(monkeypatch):
 
 def test_vnc_proxy_names_vnc_html_only_in_its_route():
     """Outside the literal route path (and its comment), the page name comes from config.port.vnc_client_path."""
-    lines = [ln for ln in _PROXY_SOURCE.splitlines() if re.search(r"vnc\.html", ln)]
+    lines = [ln.lstrip() for ln in _PROXY_SOURCE.splitlines() if re.search(r"vnc\.html", ln)]
     assert [ln for ln in lines if not ln.startswith(("@router.get(", "#"))] == []
     assert sum(ln.startswith("@router.get(") for ln in lines) == 1
