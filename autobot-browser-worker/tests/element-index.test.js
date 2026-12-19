@@ -254,9 +254,15 @@ test('resolveLiveIndexTarget refuses on the snapshot binding before touching the
   assert.match(result.error, /Page changed/);
 });
 
+test('liveBindingMismatch refuses an evaluate that never settles, within the injected timeout', async () => {
+  const hung = { evaluate: () => new Promise(() => {}) };
+  const env = { AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS: '20' };
+  assert.match(await liveBindingMismatch(hung, MENU[1], approved(), env), /could not be re-verified/);
+});
+
 test('liveCheckTimeoutMs uses a positive integer from the env and otherwise the default', () => {
   assert.equal(liveCheckTimeoutMs({ AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS: '750' }), 750);
-  for (const bad of [undefined, '', 'abc', '0', '-5']) {
+  for (const bad of [undefined, '', 'abc', '0', '-5', '5abc', '1e3']) {
     assert.equal(liveCheckTimeoutMs({ AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS: bad }), DEFAULT_LIVE_CHECK_TIMEOUT_MS);
   }
 });

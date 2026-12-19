@@ -44,7 +44,7 @@ const DESCRIBE_ELEMENT_SRC = `(el) => {
   return { role, name };
 }`;
 
-// Executed in-page via locator.evaluate(LIVE_ELEMENT_SCRIPT): the role/name of the located node itself.
+// Executed in-page via handle.evaluate(LIVE_ELEMENT_SCRIPT): the role/name of the pinned node itself.
 const LIVE_ELEMENT_SCRIPT = `(el) => (${DESCRIBE_ELEMENT_SRC})(el)`;
 
 const INDEX_ELEMENTS_SCRIPT = `(maxElements) => {
@@ -163,12 +163,26 @@ const DEFAULT_LIVE_CHECK_TIMEOUT_MS = 5000;
 
 /** The action-time re-check timeout from the environment; non-numeric or non-positive yields the default. */
 function liveCheckTimeoutMs(env = process.env) {
-  const parsed = parseInt(env.AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS || '', 10);
+  const raw = String(env.AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS || '').trim();
+  const parsed = /^\d+$/.test(raw) ? Number(raw) : NaN;
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_LIVE_CHECK_TIMEOUT_MS;
 }
 
 const REVERIFY_FAILED = (index) =>
   `Page changed: element [${index}] could not be re-verified. ${PAGE_CHANGED_HINT}`;
+
+/** *work* settled within *ms*, else a rejection; the timer is always cleared. */
+async function withLiveDeadline(work, ms) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('live re-check timed out')), ms);
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Close the check-to-act window (#23348). The menu snapshot was verified against the binding, but the action runs on
@@ -177,12 +191,13 @@ const REVERIFY_FAILED = (index) =>
  * @param {object} handle - Playwright ElementHandle (or a test double exposing `.evaluate`).
  * @param {object} element - The resolved menu entry (supplies the index for the refusal text).
  * @param {{role:*, name:*}} binding - See bindingFromParams().
+ * @param {object} [env] - Environment for the re-check timeout.
  * @returns {Promise<string|null>} A refusal message (never live page text), or null when still the approved element.
  */
-async function liveBindingMismatch(handle, element, binding) {
+async function liveBindingMismatch(handle, element, binding, env = process.env) {
   let live;
   try {
-    live = await handle.evaluate(LIVE_ELEMENT_SCRIPT);
+    live = await withLiveDeadline(handle.evaluate(LIVE_ELEMENT_SCRIPT), liveCheckTimeoutMs(env));
   } catch (err) {
     return REVERIFY_FAILED(element.index);
   }
