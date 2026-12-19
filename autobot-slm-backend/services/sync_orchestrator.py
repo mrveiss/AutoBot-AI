@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.subprocess_reap import kill_and_reap
 from models.database import Node, NodeCodeSource, NodeRole, Role, RoleStatus
 from services.database import db_service
@@ -40,8 +41,8 @@ class SyncNodeContext:
 
     def __init__(self):
         self.node_ip: str = ""
-        self.node_user: str = "autobot"
-        self.node_port: int = 22
+        self.node_user: str = effective_ssh_user()
+        self.node_port: int = effective_ssh_port()
         self.source_paths: list = []
         self.target_path: str = ""
         self.post_sync_cmd: str | None = None
@@ -93,8 +94,8 @@ class SyncOrchestrator:
 
             ctx = SyncNodeContext()
             ctx.node_ip = node.ip_address
-            ctx.node_user = node.ssh_user or "autobot"
-            ctx.node_port = node.ssh_port or 22
+            ctx.node_user = effective_ssh_user(node.ssh_user)
+            ctx.node_port = effective_ssh_port(node.ssh_port)
             ctx.source_paths = role.source_paths
             ctx.target_path = role.target_path
             ctx.post_sync_cmd = role.post_sync_cmd
@@ -259,7 +260,7 @@ class SyncOrchestrator:
         # Return node info
         node_info = {
             "node_ip": node.ip_address,
-            "node_user": node.ssh_user or "autobot",
+            "node_user": effective_ssh_user(node.ssh_user),
             "repo_path": source.repo_path,
             "branch": source.branch,
             "commit": source.last_known_commit or "latest",
