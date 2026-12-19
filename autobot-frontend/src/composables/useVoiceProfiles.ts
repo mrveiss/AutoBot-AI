@@ -9,6 +9,7 @@
  */
 
 import { ref, computed } from 'vue'
+import { isHttpError } from '@autobot/ui'
 import type { ApiResourceOutcome } from '@/composables/useApiResource'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useApiClient } from '@/plugins/api'
@@ -19,12 +20,25 @@ import { useLoadingState } from '@/composables/useLoadingState'
 
 const logger = createLogger('useVoiceProfiles')
 
+/** The speaker's consent a cloned voice carries (#23316); who attested and when come from the backend. */
+export interface VoiceConsent {
+  self_clone: boolean
+  speaker: string | null
+  attested_by: string | null
+  attested_at: string
+}
+
 export interface VoiceProfile {
   id: string
   name: string
   builtin: boolean
   created?: string
+  /** `null` for a custom voice created before consent was recorded: shown as "consent not recorded". */
+  consent?: VoiceConsent | null
 }
+
+/** What the person creating a clone attests: it is their own voice, or the named speaker agreed (#23316). */
+export type ConsentAttestation = { self: true } | { self: false; speaker: string }
 
 interface VoicesRaw {
   voices?: VoiceProfile[]
@@ -45,6 +59,26 @@ const selectedVoiceId = ref<string>(
 // loading and wrap are module-level to preserve the singleton pattern
 const { isLoading: loading, wrap } = useLoadingState()
 const error = ref<string | null>(null)
+/** An i18n key for a refusal the backend codes, shown translated instead of `error`'s raw text (#23369). */
+const errorKey = ref<string | null>(null)
+/** The backend's `detail.code` on a 409 delete of a voice a running synthesis holds (`VOICE_IN_USE_CODE`, #23315). */
+export const VOICE_IN_USE_CODE = 'voice.in_use'
+/** The i18n key shown for that refusal; present in every locale under `voice.errors`. */
+const VOICE_IN_USE_KEY = 'voice.errors.inUse'
+/** The backend's `detail.code` on a 400 clone with no consent attestation (#23316), and the key shown for it. */
+export const VOICE_CONSENT_REQUIRED_CODE = 'voice.consent_required'
+const VOICE_CONSENT_REQUIRED_KEY = 'voice.errors.consentRequired'
+
+function clearErrors(): void {
+  error.value = null
+  errorKey.value = null
+}
+
+/** Record a failure; the latest one replaces whichever kind was shown before, so a stale message never hides it. */
+function failWith(failure: { text: string } | { key: string }): void {
+  error.value = 'text' in failure ? failure.text : null
+  errorKey.value = 'key' in failure ? failure.key : null
+}
 // Personality-assigned voice — overrides user selection when set (#1135)
 const personalityVoiceId = ref<string>('')
 // Per-language voice map from personality profile (#1333)
@@ -80,7 +114,7 @@ const voicesEndpoint = useFetchEndpoint<VoicesRaw, VoiceProfile[]>({
   },
   onError: (message) => {
     logger.error('fetchVoices error:', message)
-    error.value = message
+    failWith({ text: message })
   },
 })
 
@@ -108,7 +142,7 @@ export function useVoiceProfiles() {
 
   /** Outcome distinguishes a completed fetch from a failed/aborted one (#11802). */
   async function fetchVoices(): Promise<ApiResourceOutcome> {
-    error.value = null
+    clearErrors()
     return voicesEndpoint.loadOutcome()
   }
 
@@ -122,24 +156,31 @@ export function useVoiceProfiles() {
     name: string,
     audioBlob: Blob,
     filename: string,
+    consent: ConsentAttestation,
   ): Promise<boolean> {
-    error.value = null
+    clearErrors()
     return wrap(async () => {
       const formData = new FormData()
       formData.append('name', name)
       formData.append('audio', audioBlob, filename)
+      formData.append('consent_self', consent.self ? 'true' : 'false')
+      if (!consent.self) formData.append('consent_speaker', consent.speaker)
       await api.post(`${getApiBase()}/voice/voices/create`, formData)
       await fetchVoices()
       return true
     }).catch((e: unknown) => {
+      if (isHttpError(e) && e.status === 400 && e.code === VOICE_CONSENT_REQUIRED_CODE) {
+        failWith({ key: VOICE_CONSENT_REQUIRED_KEY })
+        return false
+      }
       logger.error('createVoice error:', e)
-      error.value = String(e)
+      failWith({ text: String(e) })
       return false
     })
   }
 
   async function deleteVoice(voiceId: string): Promise<boolean> {
-    error.value = null
+    clearErrors()
     return wrap(async () => {
       await api.delete(`${getApiBase()}/voice/voices/${voiceId}`)
       if (selectedVoiceId.value === voiceId) {
@@ -148,8 +189,13 @@ export function useVoiceProfiles() {
       await fetchVoices()
       return true
     }).catch((e: unknown) => {
+      if (isHttpError(e) && e.status === 409 && e.code === VOICE_IN_USE_CODE) {
+        logger.info('deleteVoice refused, voice in use:', voiceId)
+        failWith({ key: VOICE_IN_USE_KEY }) // the voice stays listed and selected; a later retry can succeed
+        return false
+      }
       logger.error('deleteVoice error:', e)
-      error.value = String(e)
+      failWith({ text: String(e) })
       return false
     })
   }
@@ -171,6 +217,7 @@ export function useVoiceProfiles() {
     effectiveVoiceId,
     loading,
     error,
+    errorKey,
     fetchVoices,
     selectVoice,
     createVoice,

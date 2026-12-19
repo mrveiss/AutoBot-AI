@@ -56,7 +56,10 @@ export class ResumeRejectedError extends Error {
 /** The `detail.code` the resume route puts on its "nothing to resume" 409 (backend: `NOTHING_TO_RESUME_CODE`). Its other 409s differ. */
 export const NOTHING_TO_RESUME_CODE = 'nothing_to_resume'
 
-/** The refusal's machine-readable code, or the failure to read it: a body that cannot be parsed is kept as the error's `cause`. */
+/**
+ * The refusal's machine-readable code, or the failure to read it: a body that cannot be parsed is kept as the error's `cause`.
+ * It reads the raw body, not `HttpError.code` via `httpErrorFrom`, because that swallows the parse failure this keeps (#23373).
+ */
 async function refusalDetail(response: Response): Promise<{ code?: string; cause?: unknown }> {
   try {
     const body = await response.json()

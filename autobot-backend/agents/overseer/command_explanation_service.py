@@ -16,6 +16,7 @@ import hashlib
 import json
 from typing import Dict
 
+from autobot_shared.chat_model_context import chat_context_options, chat_keep_alive_field
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
@@ -243,8 +244,9 @@ Rules:
                 "options": {
                     "temperature": 0.3,  # Lower for more consistent explanations
                     "top_p": 0.9,
-                    "num_ctx": 4096,
+                    **chat_context_options(model),
                 },
+                **chat_keep_alive_field(model),
             },
         )
 

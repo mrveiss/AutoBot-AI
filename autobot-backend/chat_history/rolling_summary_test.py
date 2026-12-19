@@ -144,7 +144,7 @@ def env():
         return project_indexed_pairs(messages, start)
 
     with (
-        patch.object(rs, "get_async_redis_client", AsyncMock(return_value=redis)),
+        patch.object(rs, "get_chat_async_redis", AsyncMock(return_value=redis)),
         patch.object(rs, "load_session_messages", stored_messages),
         patch.object(rs, "project_indexed_pairs", spy_project),
     ):

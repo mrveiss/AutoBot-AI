@@ -23,6 +23,7 @@ from autobot_shared.error_boundaries import error_boundary  # noqa: E402
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.threshold_constants import RetryConfig, TimingConstants  # noqa: E402
+from protocols.agent_request_error import AgentRequestError  # noqa: E402
 from protocols.message_origin import ChainCycleError, stamp  # noqa: E402
 
 
@@ -602,8 +603,7 @@ async def send_agent_request(
     request_data: Any,
     timeout: float = TimingConstants.SHORT_TIMEOUT,
 ) -> Any | None:
-    """Send a request from one agent to another"""
-
+    """Send a request: None = no reply; AgentRequestError = the peer's handler failed (#23270)."""
     manager = get_communication_manager()
     sender_protocol = manager.get_protocol(sender_id)
 
@@ -618,14 +618,13 @@ async def send_agent_request(
 
     response = await sender_protocol.send_request(request, timeout=timeout)
 
-    if response and response.header.message_type != MessageType.ERROR:
-        return response.payload.content
-    elif response and response.header.message_type == MessageType.ERROR:
-        logger.error("Agent request error: %s", response.payload.content)
-        return None
-    else:
+    if not response:
         logger.error("No response from agent %s", recipient_id)
         return None
+    if response.header.message_type == MessageType.ERROR:
+        logger.error("Agent request error: %s", response.payload.content)
+        raise AgentRequestError(recipient_id, response.payload.content)
+    return response.payload.content
 
 
 async def broadcast_to_all_agents(sender_id: str, message_data: Any) -> int:

@@ -83,8 +83,17 @@ class SSORotationError(Exception):
     """Raised when a rotation operation fails."""
 
 
+class SSORotationUnavailable(SSORotationError):
+    """The vault refuses the write for now (a root-key rotation is in progress): the caller answers 503, not 400."""
+
+
 def _rotated_at_key(field: str) -> str:
     return f"{field}_rotated_at"
+
+
+def _staged_at_key(field: str) -> str:
+    """The provider-config key holding when a value rotation was staged, until its promotion lands (#23201)."""
+    return f"{field}_rotation_staged_at"
 
 
 def _vault_id_key(field: str) -> str:
@@ -141,9 +150,17 @@ def _require_secret_field(field: str) -> None:
         raise SSORotationError(f"{field!r} is not an SSO secret field")
 
 
-async def _load_provider(session: AsyncSession, provider_id: uuid.UUID) -> Any:
-    """The provider row; ``SSORotationError`` when it does not exist."""
-    row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
+async def _load_provider(session: AsyncSession, provider_id: uuid.UUID, *, lock: bool = False) -> Any:
+    """The provider row; ``SSORotationError`` if absent.
+
+    *lock* holds it against a concurrent update until the commit AND re-reads it into an already-loaded instance
+    (``populate_existing``): the SLM sessions use ``expire_on_commit=False``, and ``FOR UPDATE`` alone leaves a cached
+    ``config`` as it was, so a compare-and-set or merge would run on this request's own stale snapshot.
+    """
+    query = select(SSOProvider).where(SSOProvider.id == provider_id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    row = await session.execute(query)
     provider = row.scalar_one_or_none()
     if provider is None:
         raise SSORotationError(f"SSO provider {provider_id} not found")
@@ -151,8 +168,8 @@ async def _load_provider(session: AsyncSession, provider_id: uuid.UUID) -> Any:
 
 
 async def _update_provider_config(session: AsyncSession, provider_id: uuid.UUID, updates: dict[str, Any]) -> None:
-    """Merge *updates* into the provider's config JSONB and flush."""
-    provider = await _load_provider(session, provider_id)
+    """Merge *updates* into the provider's config JSONB and flush; the row is locked, so two merges never interleave."""
+    provider = await _load_provider(session, provider_id, lock=True)
     provider.config = {**provider.config, **updates}
     await session.flush()
 
@@ -211,11 +228,17 @@ async def rotate_kek(
 
     The sealed plaintext is unchanged (key-hygiene rotation only).
     Returns metadata from the vault response.
+
+    ``rewrap_secret`` also moves a staged ``<name>:pending`` row, even when the active entry is not in the SLM vault
+    (it returns ``False`` then). That move marks the rotation and is committed on its own, so a failure of the
+    main-backend fallback below leaves it in place: a retry finds it already moved (idempotent), never half-undone.
     """
 
     name = sso_vault_name(provider_id, field)
     try:
-        if await slm_vault.rewrap_secret(None, name, new_root_key_b64, actor=actor_id or slm_vault.SERVICE_ACTOR):
+        if await slm_vault.rotation().rewrap_secret(
+            None, name, new_root_key_b64, actor=actor_id or slm_vault.SERVICE_ACTOR
+        ):
             located = await _slm_located(name)
             return await _finish_rewrap(session, provider_id, field, actor_id, located)
         # Not in the SLM vault: an entry saved by an earlier version, held under an id in the main backend.
@@ -238,6 +261,18 @@ async def _finish_rewrap(
     return {"rotated_at": now_iso, "action": "rotate_kek", **located}
 
 
+async def _stage_pending(name: str, new_value: str, actor_id: str | None, what: str) -> str:
+    """Write the pending vault value; a root-key rotation in progress is ``SSORotationUnavailable`` (a 503)."""
+    try:
+        return await slm_vault.set_pending(
+            None, name, new_value, secret_type=SSO_SECRET_TYPE, actor=actor_id or slm_vault.SERVICE_ACTOR
+        )
+    except slm_vault.SlmVaultRotationInProgress as exc:
+        raise SSORotationUnavailable(slm_vault.ROTATION_IN_PROGRESS_DETAIL) from exc
+    except slm_vault.SlmVaultError as exc:
+        raise SSORotationError(f"value rotation failed for {what}: {exc}") from exc
+
+
 async def rotate_value(
     session: AsyncSession,
     *,
@@ -246,34 +281,60 @@ async def rotate_value(
     new_value: str,
     actor_id: str | None = None,
 ) -> dict[str, Any]:
-    """Re-seal an SSO secret in the SLM vault with a new plaintext value (operator-supplied rotation).
+    """Stage a new SSO secret value as PENDING in the SLM vault and record the rotation on the provider (#23201).
 
-    The entry is addressed by its canonical name, rotated in place and audited by the vault with the
-    actor; the rotation is timestamped in the provider config. Consumers resolve on use, so the new
-    value is served at once.
+    Two-phase: the vault and the users database cannot share a transaction, so the new value is written pending
+    beside the active one (still served) and the provider update is added to *session* uncommitted. The caller
+    commits *session*, then calls :func:`promote_rotation`; a failed save leaves the active credential and status as
+    they were, and the pending value waits for a retry.
     """
     _require_secret_field(field)
     await _load_provider(session, provider_id)
+    name = sso_vault_name(provider_id, field)
+    operation = await _stage_pending(name, new_value, actor_id, f"provider {provider_id} field {field}")
+    now_iso = utc_timestamp()
+    await _update_provider_config(session, provider_id, {_staged_at_key(field): now_iso})
+    details = {"field": field, "vault_name": name, "staged_at": now_iso}
+    await _write_audit(session, provider_id=provider_id, action="rotate_value", actor_id=actor_id, details=details)
+    logger.info("SSO value rotation staged: provider=%s field=%s", provider_id, field)
+    staged = slm_vault.staged_token(new_value)  # what promote_rotation must find pending, or it refuses
+    return {"vault_id": None, "rotated_at": now_iso, "action": "rotate_value", "operation": operation, "staged": staged}
 
+
+async def record_promoted_rotation(session: AsyncSession, provider_id: uuid.UUID, field: str, rotated_at: str) -> bool:
+    """Stamp the field rotated, once its promotion landed: the health report never shows a rotation that is not active.
+
+    The caller commits *session*. ``rotated_at`` is the staged timestamp :func:`rotate_value` returned, and it must
+    still be the provider's staged one (read under the row lock): a later request restaged it, or already completed
+    and cleared it, so this completion is obsolete and ``False`` is returned with the newer metadata untouched.
+    """
+    provider = await _load_provider(session, provider_id, lock=True)
+    if provider.config.get(_staged_at_key(field)) != rotated_at:
+        logger.warning("SSO value rotation completion obsolete: provider=%s field=%s", provider_id, field)
+        return False
+    await _update_provider_config(
+        session, provider_id, {_rotated_at_key(field): rotated_at, _staged_at_key(field): None}
+    )
+    return True
+
+
+async def promote_rotation(
+    *, provider_id: uuid.UUID, field: str, actor_id: str | None = None, staged: str | None = None
+) -> str:
+    """Make the pending value :func:`rotate_value` staged current, once the provider commit has landed.
+
+    Returns the active vault entry's id. Idempotent: with nothing pending (an earlier promotion landed) it
+    returns the current entry's id. ``SSORotationError`` when the vault refuses or the entry is absent, or when
+    the pending value is not the *staged* one (a later request replaced it).
+    """
+    _require_secret_field(field)
     name = sso_vault_name(provider_id, field)
     try:
-        operation = await slm_vault.set_secret(
-            None, name, new_value, secret_type=SSO_SECRET_TYPE, actor=actor_id or slm_vault.SERVICE_ACTOR
-        )
+        vault_id = await slm_vault.promote_pending(None, name, actor=actor_id or slm_vault.SERVICE_ACTOR, staged=staged)
+        entry = None if vault_id else await slm_vault.get_entry(None, name)
     except slm_vault.SlmVaultError as exc:
-        raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: {exc}") from exc
-
-    entry = await slm_vault.get_entry(None, name)
-    if entry is None:  # a concurrent delete landed between the write and this read
-        raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: entry vanished")
-    now_iso = utc_timestamp()
-    await _update_provider_config(session, provider_id, {_rotated_at_key(field): now_iso})
-    await _write_audit(
-        session,
-        provider_id=provider_id,
-        action="rotate_value",
-        actor_id=actor_id,
-        details={"field": field, "vault_name": name, "rotated_at": now_iso},
-    )
-    logger.info("SSO value rotation complete: provider=%s field=%s", provider_id, field)
-    return {"vault_id": str(entry.secret_id), "rotated_at": now_iso, "action": "rotate_value", "operation": operation}
+        raise SSORotationError(f"value rotation could not be promoted for provider {provider_id}/{field}") from exc
+    if vault_id is None and entry is None:
+        raise SSORotationError(f"value rotation failed for provider {provider_id} field {field}: nothing pending")
+    logger.info("SSO value rotation promoted: provider=%s field=%s", provider_id, field)
+    return vault_id or str(entry.secret_id)

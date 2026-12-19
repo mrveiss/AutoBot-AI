@@ -571,7 +571,9 @@
       "hintResponding": "AutoBot reaģē...",
       "hintRespondingShort": "Atbildot...",
       "hintAutoStart": "Klausīšanās sāksies automātiski",
-      "hintTapToSpeak": "Pieskarieties, lai runātu"
+      "hintTapToSpeak": "Pieskarieties, lai runātu",
+      "micRequired": "Režīmam „{mode}” nepieciešama piekļuve mikrofonam.",
+      "micUnavailable": "Piekļuve mikrofonam režīmā „{mode}” nav pieejama. Pārlūkam nepieciešams uzticams HTTPS sertifikāts. Risinājums: instalējiet AutoBot CA sertifikātu kā uzticamu saknes sertifikātu vai pārlūkā Chrome/Edge atveriet chrome://flags/#unsafely-treat-insecure-origin-as-secure un pievienojiet {origin}."
     },
     "typing": {
       "aiAssistant": "AI palīgs",
@@ -783,6 +785,21 @@
     "speech": {
       "url": "saite",
       "path": "faila ceļš"
+    },
+    "errors": {
+      "inUse": "Šī balss pašlaik tiek izmantota runas sintēzei. Mēģiniet to dzēst vēlreiz pēc brīža.",
+      "consentRequired": "Balss klonēšanai vajadzīga runātāja piekrišana. Apstipriniet, ka tā ir jūsu paša balss, vai norādiet runātāju, kurš piekrita."
+    },
+    "micProcessing": {
+      "label": "Attīrīt mikrofona skaņu",
+      "hint": "Atbalss slāpēšana, trokšņu slāpēšana un automātiska pastiprināšana, lai asistenta balss no jūsu skaļruņiem netiktu uztverta kā jūsējā. Izslēdziet, ja lietojat austiņas vai studijas mikrofonu."
+    },
+    "consent": {
+      "title": "Runātāja piekrišana",
+      "self": "Šī ir mana balss",
+      "speakerLabel": "Runātāja vārds, kurš piekrita balss klonēšanai",
+      "hint": "Balsi klonē tikai ar runātāja piekrišanu. Jūsu apliecinājums tiek saglabāts kopā ar balsi.",
+      "notRecorded": "Piekrišana nav reģistrēta"
     }
   },
   "analytics": {
@@ -4478,6 +4495,7 @@
   "chat.modelPicker.title": "Izvēlieties modeli un pakalpojumu sniedzēju šai sarunai",
   "chat.modelPicker.unavailable": "nav pieejams",
   "chat.modelPicker.error": "Modeļu saraksts nav pieejams",
+  "chat.modelPicker.notApplied": "Jūsu modeļa izvēle netiek piemērota — modeļu sarakstu neizdevās ielādēt; ziņojumi izmanto noklusējuma modeli.",
   "budgetPolicies": {
     "title": "Budžeta politikas",
     "subtitle": "Pārvaldiet tēriņu sliekšņus un automātiskās pauzes noteikumus aģentiem",

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 
 from api import user_provider_credentials as routes
 
@@ -98,9 +99,65 @@ async def test_an_unrecordable_attempt_leaves_the_existing_credential_untouched(
 @pytest.mark.asyncio
 async def test_delete_emits_one_delete_event(emitted):
     row = SimpleNamespace(id=uuid.uuid4(), deactivate=MagicMock())
-    await routes.delete_credential("openai", MagicMock(state=SimpleNamespace()), _USER, _db(row))
+    with patch("api.secrets_audit._record_attempt", AsyncMock()):  # the attempt's own store is covered below
+        await routes.delete_credential("openai", MagicMock(state=SimpleNamespace()), _USER, _db(row))
     row.deactivate.assert_called_once()
     _assert_one_clean_event(emitted, "secret.delete")
+
+
+@pytest.mark.asyncio
+async def test_delete_records_the_attempt_before_deactivating_then_the_outcome(emitted):
+    """#22992: the required ``attempted`` record is on file while the credential is still active."""
+    row = SimpleNamespace(id=uuid.uuid4(), active=True)
+    row.deactivate = lambda: setattr(row, "active", False)
+    calls: list[tuple[str, str, bool]] = []
+
+    async def record(operation, secret_id, request, result="success", **kwargs):
+        calls.append((operation, result, row.active))
+
+    with patch.object(routes, "audit_secret_op", record):
+        await routes.delete_credential("openai", MagicMock(state=SimpleNamespace()), _USER, _db(row))
+    assert calls == [("DELETE", "attempted", True), ("DELETE", "success", False)]
+
+
+@pytest.mark.asyncio
+async def test_an_unrecordable_delete_attempt_leaves_the_credential_active(emitted):
+    row = SimpleNamespace(id=uuid.uuid4(), deactivate=MagicMock())
+    db = _db(row)
+    with patch.object(routes, "audit_secret_op", AsyncMock(side_effect=RuntimeError("audit down"))):
+        with pytest.raises(Exception):
+            await routes.delete_credential("openai", MagicMock(state=SimpleNamespace()), _USER, db)
+    row.deactivate.assert_not_called()
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_delete_leaves_the_attempt_and_records_the_failure_from_the_saved_id(emitted):
+    """A commit that fails leaves the ``attempted`` record, then ``failed``; the expired row is never read again."""
+    saved = uuid.uuid4()
+
+    class Expiring(SimpleNamespace):
+        reads = 0
+
+        @property
+        def id(self):
+            Expiring.reads += 1
+            if Expiring.reads > 1:
+                raise RuntimeError("PendingRollbackError")
+            return saved
+
+    row = Expiring(deactivate=MagicMock())
+    db = _db(row)
+    db.commit = AsyncMock(side_effect=ValueError("flush failed"))
+    calls: list[tuple[str, str, str]] = []
+
+    async def record(operation, secret_id, request, result="success", **kwargs):
+        calls.append((operation, secret_id, result))
+
+    # the route's error boundary turns the commit failure into an API error; the audit trail is what is asserted
+    with patch.object(routes, "audit_secret_op", record), pytest.raises(HTTPException):
+        await routes.delete_credential("openai", MagicMock(state=SimpleNamespace()), _USER, db)
+    assert calls == [("DELETE", str(saved), "attempted"), ("DELETE", str(saved), "failed")]
 
 
 @pytest.mark.asyncio
