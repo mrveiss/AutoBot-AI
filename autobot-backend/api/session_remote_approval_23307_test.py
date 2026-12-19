@@ -276,6 +276,7 @@ def _real_metadata(row):
         patch.object(route, "confirm_slack_identity", _REAL_CONFIRM),
         patch.object(identity_module, "get_async_redis_client", AsyncMock(return_value=None)),
         patch("services.secret_binding.get_secrets_service", return_value=service),
+        patch("services.secret_binding.served_vault_stamp", AsyncMock(return_value="")),
         patch.object(identity_module, "get_credential_store", return_value=MagicMock(load=load)),
     )
     return patches, load

@@ -8,11 +8,14 @@ The rule (``services.secret_binding.is_slack_user_token_name``) is applied by th
 so a same-user secret of another connector can be neither offered nor registered as an approver identity.
 """
 
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from services import secret_binding
+from services import credential_read, secret_binding
 from services import slack_identity as identity_module
 from services.credential_write import connector_secret_name
 
@@ -63,6 +66,7 @@ async def test_a_same_user_secret_that_is_not_a_slack_entry_is_refused_at_regist
     load = AsyncMock(side_effect=AssertionError("a non-Slack secret must never be loaded"))
     with (
         patch("services.secret_binding.get_secrets_service", return_value=_service(name)),
+        patch("services.secret_binding.served_vault_stamp", AsyncMock(return_value="")),
         patch.object(identity_module, "get_async_redis_client", AsyncMock(return_value=None)),
         patch.object(identity_module, "get_credential_store", return_value=MagicMock(load=load)),
     ):
@@ -75,10 +79,119 @@ async def test_a_slack_entry_is_accepted_up_to_the_token_read():
     load = AsyncMock(return_value={"token": "xoxp-1"})
     with (
         patch("services.secret_binding.get_secrets_service", return_value=_service(GOOD)),
+        patch("services.secret_binding.served_vault_stamp", AsyncMock(return_value="")),
         patch.object(identity_module, "get_async_redis_client", AsyncMock(return_value=None)),
         patch.object(identity_module, "get_credential_store", return_value=MagicMock(load=load)),
         patch.object(identity_module, "_auth_test", AsyncMock(return_value=identity_module.SlackIdentity("T", "U"))),
     ):
         identity = await identity_module.confirm_slack_identity("owner", "sec-1")
-    assert (identity.user_id, identity.secret_version) == ("U", "v1")
+    assert (identity.user_id, identity.secret_version) == ("U", "v1|")
     load.assert_awaited_once()
+
+
+OWNER = "owner"
+
+
+def _stamp(value):
+    return patch("services.secret_binding.served_vault_stamp", AsyncMock(return_value=value))
+
+
+async def _version():
+    with patch("services.secret_binding.get_secrets_service", return_value=_service(GOOD)):
+        return await secret_binding.slack_token_version(OWNER, "sec-1")
+
+
+@pytest.mark.asyncio
+async def test_a_vault_only_rotation_changes_the_version_though_sqlite_is_unchanged():
+    with _stamp("2026-01-01T00:00:00+00:00"):
+        before = await _version()
+    with _stamp("2026-02-01T00:00:00+00:00"):
+        after = await _version()
+    assert before != after
+    assert before.startswith("v1|") and after.startswith("v1|")
+
+
+@pytest.mark.asyncio
+async def test_a_vault_only_rotation_makes_a_stored_binding_stop_holding():
+    with _stamp("2026-01-01T00:00:00+00:00"):
+        bound = await _version()
+        with patch("services.secret_binding.get_secrets_service", return_value=_service(GOOD)):
+            assert await secret_binding.binding_holds(OWNER, "sec-1", bound) is True
+    with _stamp("2026-02-01T00:00:00+00:00"):
+        with patch("services.secret_binding.get_secrets_service", return_value=_service(GOOD)):
+            assert await secret_binding.binding_holds(OWNER, "sec-1", bound) is False
+
+
+@pytest.mark.asyncio
+async def test_a_vault_only_rotation_makes_a_cached_identity_verify_again():
+    cache = {}
+
+    async def get(key):
+        return cache.get(key)
+
+    async def set_(key, value, ex=None):
+        cache[key] = value
+
+    redis = SimpleNamespace(get=get, set=set_)
+    load = AsyncMock(return_value={"token": "xoxp-1"})
+    auth = AsyncMock(return_value=identity_module.SlackIdentity("T", "U"))
+    with (
+        patch("services.secret_binding.get_secrets_service", return_value=_service(GOOD)),
+        patch.object(identity_module, "get_async_redis_client", AsyncMock(return_value=redis)),
+        patch.object(identity_module, "get_credential_store", return_value=MagicMock(load=load)),
+        patch.object(identity_module, "_auth_test", auth),
+    ):
+        with _stamp("2026-01-01T00:00:00+00:00"):
+            await identity_module.confirm_slack_identity(OWNER, "sec-1")
+            await identity_module.confirm_slack_identity(OWNER, "sec-1")
+        assert auth.await_count == 1  # the second call was a cache hit
+        with _stamp("2026-02-01T00:00:00+00:00"):
+            rotated = await identity_module.confirm_slack_identity(OWNER, "sec-1")
+    assert auth.await_count == 2
+    assert rotated.secret_version.endswith("|2026-02-01T00:00:00+00:00")
+
+
+@pytest.mark.asyncio
+async def test_with_the_vault_read_flag_off_the_vault_part_is_empty_and_never_asked():
+    stamp = AsyncMock(return_value="2026-01-01T00:00:00+00:00")
+    with (
+        patch("services.secret_binding._vault_read_enabled", return_value=False),
+        patch("services.secret_binding.served_vault_stamp", stamp),
+    ):
+        assert await _version() == "v1|"
+    stamp.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_stamp_accessor_never_decrypts():
+    @asynccontextmanager
+    async def session():
+        yield object()
+
+    row = SimpleNamespace(updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    decrypt = AsyncMock(side_effect=AssertionError("the stamp read must not decrypt"))
+    with (
+        patch("autobot_shared.secrets_envelope.load_root_key", return_value=b"k" * 32),
+        patch("user_management.database.get_async_session_factory", return_value=session),
+        patch.object(credential_read, "_imported_row", AsyncMock(return_value=row)),
+        patch.object(credential_read, "_decrypt_imported", decrypt),
+        patch.object(credential_read, "_legacy_allows_vault_copy", AsyncMock(return_value=True)),
+    ):
+        assert await credential_read.served_vault_stamp("sec-1", OWNER) == "2026-01-01T00:00:00+00:00"
+    decrypt.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_stamp_is_empty_when_the_legacy_row_says_the_vault_copy_is_not_served():
+    @asynccontextmanager
+    async def session():
+        yield object()
+
+    row = SimpleNamespace(updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    with (
+        patch("autobot_shared.secrets_envelope.load_root_key", return_value=b"k" * 32),
+        patch("user_management.database.get_async_session_factory", return_value=session),
+        patch.object(credential_read, "_imported_row", AsyncMock(return_value=row)),
+        patch.object(credential_read, "_legacy_allows_vault_copy", AsyncMock(return_value=False)),
+    ):
+        assert await credential_read.served_vault_stamp("sec-1", OWNER) == ""

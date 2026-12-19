@@ -4,7 +4,8 @@
 # Author: mrveiss
 """Whether a stored secret is still the one something was verified against, without decrypting it (#23307).
 
-A secret's version is its ``updated_at``: rotating rewrites it and deleting removes the row. Anything that trusts a
+A secret's version is its SQLite ``updated_at`` plus the stamp of the vault copy the credential store would serve
+instead (rotating through either store changes it; deleting removes the row). Anything that trusts a
 fact derived from a secret (a verified Slack identity, a remote approval target bound to it) records the version it
 saw and treats any other answer here as "no longer verified".
 """
@@ -16,7 +17,8 @@ import uuid
 from typing import Optional
 
 from autobot_shared.logging_manager import get_logger
-from knowledge.connectors.credential_store import ConnectorCredentialStore
+from knowledge.connectors.credential_store import ConnectorCredentialStore, _vault_read_enabled
+from services.credential_read import served_vault_stamp
 from services.credential_write import CONNECTOR_NAME_PREFIX, connector_secret_name
 from services.secrets_service import get_secrets_service
 
@@ -65,10 +67,22 @@ async def _owned_secret_metadata(owner_id: str, secret_id: str) -> Optional[dict
     return secret
 
 
+async def _version_of(secret: dict, owner_id: str, secret_id: str) -> str:
+    """``<sqlite updated_at>|<served vault stamp>``: changes when EITHER copy the credential store may serve does.
+
+    The vault part is ``""`` when the vault-read flag is off or the vault copy is not the one served. A secret with
+    no SQLite ``updated_at`` has no version at all (``""``), which callers refuse to bind to.
+    """
+    if not secret.get("updated_at"):
+        return ""
+    vault = await served_vault_stamp(secret_id, owner_id) if _vault_read_enabled() else ""
+    return f"{secret['updated_at']}|{vault}"
+
+
 async def secret_version(owner_id: str, secret_id: str) -> Optional[str]:
     """The secret's current version, or None when it is gone, expired, unowned or not *owner_id*'s."""
     secret = await _owned_secret_metadata(owner_id, secret_id)
-    return None if secret is None else str(secret.get("updated_at") or "")
+    return None if secret is None else await _version_of(secret, owner_id, secret_id)
 
 
 async def slack_token_version(owner_id: str, secret_id: str) -> Optional[str]:
@@ -76,7 +90,7 @@ async def slack_token_version(owner_id: str, secret_id: str) -> Optional[str]:
     secret = await _owned_secret_metadata(owner_id, secret_id)
     if secret is None or not is_slack_user_token_name(secret.get("name")):
         return None
-    return str(secret.get("updated_at") or "")
+    return await _version_of(secret, owner_id, secret_id)
 
 
 async def binding_holds(owner_id: str, secret_id: str, version: str) -> bool:

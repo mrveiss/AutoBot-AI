@@ -117,6 +117,39 @@ async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None
     return secret if await _legacy_allows_vault_copy(secret_id, vault_stamp) else None
 
 
+async def _imported_row_stamp(secret_id: str, owner_id: str) -> datetime | None:
+    """The imported vault row's ``updated_at`` (a metadata read; the ciphertext is never opened), or ``None``."""
+    from user_management.database import get_async_session_factory
+
+    async with get_async_session_factory()() as session:
+        row = await _imported_row(session, secret_id, owner_id)
+    return None if row is None else row.updated_at
+
+
+async def served_vault_stamp(secret_id: str, owner_id: str) -> str:
+    """The freshness stamp of the vault copy :func:`load_imported_credential` would serve, or ``""`` (#23307).
+
+    Metadata only: it finds the row and applies the same legacy-liveness rule, but never decrypts. ``""`` means
+    "the legacy row is what is served": root key unset, no imported row, the legacy row newer or gone, or the vault
+    unreachable (the same ``_VAULT_READ_ERRORS`` ``load_imported_credential`` falls back on, so the answer mirrors it).
+    The caller checks the vault-read flag; this module cannot import the credential store (circular).
+    """
+    from autobot_shared.secrets_envelope import load_root_key
+
+    try:
+        load_root_key()  # configured-ness only: the key is never used, nothing is decrypted
+    except RuntimeError:
+        return ""
+    try:
+        stamp = await _imported_row_stamp(secret_id, owner_id)
+    except _VAULT_READ_ERRORS as exc:
+        logger.warning("Vault stamp unavailable (%s) -- treated as the legacy copy", type(exc).__name__)
+        return ""
+    if stamp is None or not await _legacy_allows_vault_copy(secret_id, stamp):
+        return ""
+    return _aware_utc(stamp).isoformat()
+
+
 def _active_secret_ids_newest_first(db_path: str, name: str) -> list[str]:
     """Ids of every active, unexpired ``user``-scope secret named *name*, newest first (ids only, no values)."""
     conn = sqlite3.connect(db_path)
