@@ -43,6 +43,7 @@ from a2a.agent_card import build_agent_card
 from a2a.capability_verifier import verify_local_card, verify_remote_card
 from a2a.peer_identity import credential_subject, jwt_subject_for_audit, peer_trust_key
 from a2a.security import SecurityCardSigner
+from a2a.sse_queue import enqueue_pubsub_data, enqueue_stream_failure, new_sse_queue
 from a2a.task_executor import execute_a2a_task
 from a2a.task_manager import get_task_manager
 from a2a.tracing import extract_caller_id, new_trace_id
@@ -62,6 +63,7 @@ from api.schemas_agent import (
     TaskSendRequest,
 )
 from auth_middleware import check_admin_permission, get_current_user
+from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 
@@ -324,7 +326,7 @@ async def _close_pubsub(pubsub, channel: str) -> None:
     await pubsub.close()
 
 
-async def _pubsub_reader(pubsub, queue: asyncio.Queue, task_id: str) -> None:
+async def _pubsub_reader(pubsub, queue: BoundedEventQueue, task_id: str) -> None:
     """Feed pub/sub messages into the queue (helper for stream_task_events)."""
     try:
         async for msg in pubsub.listen():
@@ -332,16 +334,11 @@ async def _pubsub_reader(pubsub, queue: asyncio.Queue, task_id: str) -> None:
                 data = msg["data"]
                 if isinstance(data, bytes):
                     data = data.decode("utf-8")
-                await queue.put(data)
-                try:
-                    if json.loads(data).get("terminal"):
-                        await queue.put(None)  # sentinel — stop the loop
-                        return
-                except Exception:
-                    logger.debug("Could not parse pub/sub payload for task %s", task_id)
+                if await enqueue_pubsub_data(queue, data, task_id):
+                    return
     except Exception as exc:
         logger.warning("pubsub listener error for task %s: %s", task_id, exc)
-        await queue.put(None)  # unblock the outer loop on Redis failure
+        enqueue_stream_failure(queue)  # error event, then unblock the outer loop on Redis failure
 
 
 async def _task_event_generator(task_id: str, manager):
@@ -383,7 +380,7 @@ async def _task_event_generator(task_id: str, manager):
 
     # Feed pub/sub messages into an asyncio.Queue so we can apply a
     # heartbeat timeout without blocking the event loop.
-    queue: asyncio.Queue = asyncio.Queue()
+    queue = new_sse_queue()
     reader_task = asyncio.create_task(_pubsub_reader(pubsub, queue, task_id))
     try:
         while True:

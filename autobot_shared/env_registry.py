@@ -12,6 +12,7 @@ from autobot_shared import env_registry_agent_runtime  # noqa: F401
 from autobot_shared import env_registry_ai_stack  # noqa: F401
 from autobot_shared import env_registry_backend  # noqa: F401
 from autobot_shared import env_registry_backend_services  # noqa: F401
+from autobot_shared import env_registry_events  # noqa: F401
 from autobot_shared import env_registry_host_binding  # noqa: F401
 from autobot_shared import env_registry_knowledge  # noqa: F401
 from autobot_shared import env_registry_llm_fallback  # noqa: F401
@@ -75,53 +76,6 @@ def env(name: str, default: Any = None) -> Any:
 
     return value if within_range(name, value, spec.range) else fallback
 
-
-# --- events (#14817, #14818) -------------------------------------------------
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_SEQ_KEY_PREFIX",
-        type=str,
-        default="autobot:events:seq:",
-        description=("Redis key prefix for per-channel live-event sequence counters."),
-        component="events",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_STREAM_KEY_PREFIX",
-        type=str,
-        default="autobot:events:channel:",
-        description=("Redis key prefix for per-channel live-event replay streams."),
-        component="events",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_STREAM_MAX_ENTRIES",
-        type=int,
-        default=1000,
-        description=(
-            "Events retained per channel for reconnect replay. A client whose "
-            "last_event_id has fallen outside this window is told to resync "
-            "rather than handed a partial history."
-        ),
-        component="events",
-        range=(1, 1000000),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_STREAM_TTL_SECONDS",
-        type=int,
-        default=86400,
-        description=("Idle expiry for a per-channel replay stream, so session and chat channels do not accumulate."),
-        component="events",
-        range=(60, 2592000),
-    )
-)
 
 # --- backend: env_registry_backend.py (#22030: folded to make room for the slm_client import) --- chat ---
 register_env_var(
