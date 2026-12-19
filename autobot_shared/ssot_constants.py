@@ -378,11 +378,10 @@ class RedisKeyConstants:
     CHAT_RECENT: str = "chat:recent"
     CHAT_FOLDERS: str = "chat:folders:{username}"
     LLM_MODELS_CACHE: str = "llm_models"
-    # #13303: single source for the `{user, assistant}` pair-history prefix —
-    # was duplicated inline in chat_workflow/conversation.py, as
-    # tasks/chat_retention.py's own module constant, and again in
-    # chat_history/session_reply_backfill.py.
+    # #13303: single source for the `{user, assistant}` pair-history prefix (was duplicated in
+    # chat_workflow/conversation.py, tasks/chat_retention.py and chat_history/session_reply_backfill.py).
     CHAT_CONVERSATION_PREFIX: str = "chat:conversation:"
+    CHAT_DELETED_PREFIX: str = "chat:deleted:"  # #23333: delete tombstone; the cache writer refuses while it exists
 
 
 REDIS_KEY = RedisKeyConstants()
