@@ -17,6 +17,7 @@ from typing import Any, Dict
 from autobot_shared.env_utils import blank_to_none
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from chat_history.conversation_tombstone import run_unless_deleted_sync
 from chat_history.file_io import run_in_chat_io_executor
 from constants.ttl_constants import TTL_24_HOURS
 
@@ -121,11 +122,12 @@ class CacheMixin:
             # Issue #361 - avoid blocking
             # Issue #718 - Use dedicated executor to avoid blocking on saturated pool
             # #6743 - TTL configurable via AUTOBOT_CHAT_SESSION_CACHE_TTL
-            await run_in_chat_io_executor(
-                self.redis_client.setex,
-                cache_key,
-                _CHAT_SESSION_CACHE_TTL,
-                json.dumps(chat_data, ensure_ascii=False),
+            payload = json.dumps(chat_data, ensure_ascii=False)
+            await run_in_chat_io_executor(  # #23333: refused while the session's delete tombstone exists
+                run_unless_deleted_sync,
+                self.redis_client,
+                cache_key.removeprefix("chat:session:"),
+                lambda pipe: pipe.setex(cache_key, _CHAT_SESSION_CACHE_TTL, payload),
             )
         except Exception as e:
             logger.error("Failed to cache session data: %s", e)

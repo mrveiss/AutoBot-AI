@@ -14,6 +14,22 @@ import pytest
 
 from chat_workflow.conversation import ConversationHandlerMixin
 
+
+@pytest.fixture(autouse=True)
+def _plain_cache_write(monkeypatch):
+    """These tests fake ``redis.set``; the tombstone-aware write point (#23333) has its own tests."""
+
+    async def plain(redis, _session_id, key, value, ttl):
+        await redis.set(key, value, ex=ttl)
+        return True
+
+    async def not_deleted(*_args):
+        return False
+
+    monkeypatch.setattr("chat_workflow.conversation._write_history_cache", plain)
+    monkeypatch.setattr("chat_workflow.conversation.is_deleted", not_deleted)
+
+
 HISTORY = [{"user": "hi", "assistant": "hello"}]
 
 

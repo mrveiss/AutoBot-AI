@@ -716,7 +716,12 @@
       }
     },
     "voice": {
-      "title": "Voice Chat"
+      "title": "Voice Chat",
+      "walkieTalkie": "מכשיר קשר",
+      "handsFree": "ללא ידיים",
+      "fullDuplex": "דו-כיווני מלא",
+      "micRequired": "נדרשת גישה למיקרופון עבור מצב {mode}.",
+      "micUnavailable": "הגישה למיקרופון אינה זמינה במצב {mode}. הדפדפן שלך דורש אישור HTTPS מהימן. פתרון: התקן את אישור ה-CA של AutoBot כשורש מהימן, או ב-Chrome/Edge פתח את chrome://flags/#unsafely-treat-insecure-origin-as-secure והוסף את {origin}."
     },
     "filePanel": {
       "aiGenerated": "AI Generated",
@@ -1055,6 +1060,10 @@
     },
     "errors": {
       "inUse": "הקול הזה נמצא כרגע בשימוש בהפקת דיבור. נסו למחוק אותו שוב בעוד רגע."
+    },
+    "micProcessing": {
+      "label": "ניקוי שמע המיקרופון",
+      "hint": "ביטול הד, דיכוי רעשים ובקרת עוצמה אוטומטית, כדי שקול העוזר מהרמקולים לא יישמע כקולך. כבו אם אתם משתמשים באוזניות או במיקרופון אולפן."
     }
   },
   "knowledge.webResearch.banner.disabled": "מחקר אינטרנט כבוי. הפעילו אותו בהגדרות מחקר האינטרנט כדי להריץ אחזור דפים, סריקות וחילוץ נתונים.",
