@@ -15,10 +15,11 @@ register_env_var(
     EnvVarSpec(
         name="AUTOBOT_TRANSCRIBER_DB_PATH",
         type=str,
-        default="data/transcriber.db",
+        default="",
         description=(
-            "SQLite database backing the transcriber. Relative to the working "
-            "directory unless given as an absolute path."
+            "SQLite database backing the transcriber, opened by both the backend and the Celery pipeline "
+            "(transcriber/upload_security.py transcriber_db_path). Relative to the SSOT base_dir unless "
+            "absolute; empty: transcriber.db in the transcriber data directory (#23454)."
         ),
         component="voice",
     )
