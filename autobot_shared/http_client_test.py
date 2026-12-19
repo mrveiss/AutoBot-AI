@@ -369,6 +369,32 @@ async def test_a_request_cancelled_by_a_deadline_leaves_the_active_counter_uncha
         assert client._active_requests == baseline
 
 
+@pytest.mark.asyncio
+async def test_a_cancelled_request_releases_its_slot_even_while_the_counter_lock_is_held_elsewhere():
+    """The cancel path must not await the lock: a second cancellation there would skip the release (#23307)."""
+    client = HTTPClientManager()
+    never = asyncio.Event()
+
+    async def pending_request(*_args, **_kwargs):
+        await client._counter_lock.acquire()  # another holder: any awaiting release would now block
+        await never.wait()
+
+    fake_session = AsyncMock()
+    fake_session.request = pending_request
+    with (
+        patch.object(client, "get_session", AsyncMock(return_value=fake_session)),
+        patch.object(client, "_adjust_pool_size", AsyncMock(return_value=None)),
+    ):
+        baseline = client._active_requests
+        try:
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.01):
+                    await client.request("GET", "http://svc/x", suppress_error_log=True)
+            assert client._active_requests == baseline
+        finally:
+            client._counter_lock.release()
+
+
 def test_trace_headers_keep_repeated_values_and_do_not_mutate_the_caller():
     from autobot_shared.http_client_manager import _with_trace_headers
 

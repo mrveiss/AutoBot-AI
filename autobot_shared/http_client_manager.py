@@ -329,10 +329,9 @@ class HTTPClientManager:
             response = await session.request(method, url, **kwargs)
             return response
         except Exception as e:
-            async with self._counter_lock:
-                self._error_count += 1
-                # Also decrement active on error since we're not returning response
-                self._active_requests = max(0, self._active_requests - 1)
+            # Also decrement active on error since we're not returning response
+            self._error_count += 1
+            self._release_active_slot()
             # Default to ERROR so genuine outbound-call failures are visible.
             # Health-probe call sites opt out via suppress_error_log=True to avoid
             # spamming for expected failures against optional services (#9767).
@@ -344,9 +343,18 @@ class HTTPClientManager:
         except BaseException:
             # A cancellation (an ``asyncio.timeout`` deadline, a cancelled task) is not an ``Exception``: without
             # this the slot taken by ``increment_active`` above would never be released (#23307).
-            async with self._counter_lock:
-                self._active_requests = max(0, self._active_requests - 1)
+            self._release_active_slot()
             raise
+
+    def _release_active_slot(self) -> None:
+        """Give back the slot ``increment_active`` took, clamped at 0, without awaiting anything (#23307).
+
+        It runs on failure and cancellation paths, where awaiting ``_counter_lock`` could itself be cancelled and skip
+        the release. A plain read-modify-write with no ``await`` in it cannot interleave with the other writers: each
+        locked modification of ``_active_requests`` (``increment_active``, ``decrement_active``) is also a single
+        statement with no ``await`` between the read and the write.
+        """
+        self._active_requests = max(0, self._active_requests - 1)
 
     async def increment_active(self) -> None:
         """
