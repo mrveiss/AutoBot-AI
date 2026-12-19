@@ -6,7 +6,7 @@ surface (one shell tool, a short descriptive prompt, a model-editable transcript
 ## Source Analysis: the reference work
 
 ### What It Is
-A coding/terminal agent harness built on a "bitter lesson" thesis: preset workflows, big tool suites, fixed timeouts and threshold compaction help weak models but cap frontier ones. The reference work gives the model a ~200-word descriptive (rule-free) runtime prompt, exactly one `bash` tool with a model-chosen timeout, an editable transcript file it manages itself, and a per-turn meter (context size, tokens incl. cached share, cost, elapsed time). Around that minimal model-facing core is a large human-facing product: TUI, web UI, Electron desktop app, ACP v1 server, MCP client, multi-provider auth (OpenAI/ChatGPT plan, Anthropic, Bedrock, Azure, Vertex, Copilot, any OpenAI-compatible endpoint), sessions/resume, per-turn undo snapshots, HTML export, Harbor benchmark adapter. Alpha; no sandbox and no approval prompts by design.
+A coding/terminal agent harness built on the thesis that general methods outgrow built-in knowledge: preset workflows, big tool suites, fixed timeouts and threshold compaction help weak models but cap frontier ones. The reference work gives the model a ~200-word descriptive (rule-free) runtime prompt, exactly one `bash` tool with a model-chosen timeout, an editable transcript file it manages itself, and a per-turn meter (context size, tokens incl. cached share, cost, elapsed time). Around that minimal model-facing core is a large human-facing product: TUI, web UI, desktop app, an editor-protocol server, MCP client, multi-provider auth (several hosted model providers and any OpenAI-compatible endpoint), sessions/resume, per-turn undo snapshots, HTML export, a benchmark-framework adapter. Alpha; no sandbox and no approval prompts by design.
 
 ### Architecture & Key Patterns
 - **Monolithic Python package** its single package: `runtime/agent.py` (~114 KB, the loop), `runtime/providers.py` (~103 KB, wire adapters), `runtime/compaction.py`, `runtime/calltrace.py`; UI layers `tui.py`, `ui.py` (~180 KB), `server.py`, `web/app.js` (~320 KB), `workbench.*`; integrations `acp.py`, `mcp.py`, `copilot_bridge.py`, `integrations/harbor.py`.
@@ -38,7 +38,7 @@ A coding/terminal agent harness built on a "bitter lesson" thesis: preset workfl
 
 ### Weaknesses / Limitations
 - **No sandbox, no approval prompts** — commands run with user permissions; README pushes isolation to the user (container/VM). Prompt injection from repo/web content is acknowledged and unmitigated inside the boundary.
-- **Weaker-model regression** (own numbers: TB4 with GPT-6 Sol 29.2% vs 34.9%, Sonnet 5.5 34.9% vs 41.6%, DeepSeek V4.1 Flash 23.8% vs 28.9%).
+- **Weaker-model regression** (own numbers on its terminal benchmark: three lower-tier models score 23.8–34.9% against 28.9–41.6% with their first-party harnesses).
 - Very large single files (agent.py 114 KB, providers.py 103 KB, ui.py 180 KB, app.js 320 KB) — maintainability debt.
 - Alpha, ~1 month old; macOS/Linux only.
 - Bash-only means no structured tool results, no typed permissions per action, no auditable intent beyond the command string.

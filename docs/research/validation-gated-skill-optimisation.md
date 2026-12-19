@@ -7,7 +7,7 @@ mines a user's past sessions into gated, review-then-adopt skill proposals.
 ## Source Analysis: the reference work
 
 ### What It Is
-A text-space optimizer that treats a Markdown **skill document** as the trainable state of a frozen LLM agent. A separate optimizer model turns scored rollouts into bounded add/delete/replace edits; an edit is kept only if it strictly improves a held-out validation score. Output is a deployable `best_skill.md` (300–2,000 tokens) with zero extra inference-time calls. Two products: (1) the research trainer (its trainer package, six benchmarks, chat and exec backends incl. Codex CLI and Claude Code CLI) and (2) **the reference nightly loop** (its nightly package, preview), a nightly offline loop for local coding agents: harvest past session transcripts → mine recurring tasks → replay → consolidate behind a held-out gate → stage a proposal for human adoption. Plugins for Claude Code, Codex, Copilot (MCP), Cursor, Devin, OpenCode, Pi, OpenClaw.
+A text-space optimizer that treats a Markdown **skill document** as the trainable state of a frozen LLM agent. A separate optimizer model turns scored rollouts into bounded add/delete/replace edits; an edit is kept only if it strictly improves a held-out validation score. Output is a deployable `best_skill.md` (300–2,000 tokens) with zero extra inference-time calls. Two products: (1) the research trainer (its trainer package, six benchmarks, chat backends and exec backends that drive third-party coding-agent CLIs) and (2) **the reference nightly loop** (its nightly package, preview), a nightly offline loop for local coding agents: harvest past session transcripts → mine recurring tasks → replay → consolidate behind a held-out gate → stage a proposal for human adoption. Plugins for several third-party coding agents, one via MCP.
 
 ### Architecture & Key Patterns
 - **DL analogy as the design spine:** rollout = forward pass, reflect = backward (edit patches), aggregate = merge similar patches, select = top-k clip by a *textual learning rate* with cosine/linear/constant schedulers, update, gate = validation. Epochs, minibatches, train/selection/test splits (`data/*_split/`).
@@ -16,7 +16,7 @@ A text-space optimizer that treats a Markdown **skill document** as the trainabl
 - **Protected machine-owned regions** in the skill doc (`SLOW_UPDATE_START/END`, `APPENDIX_START/END`) that normal edits cannot touch.
 - **Pluggable backends/benchmarks:** a backend module per provider, a package per benchmark (adapter, loader, scored rollout, YAML, seed skill); `openai_compatible` backend for any Chat Completions endpoint.
 - **The nightly engine** has zero dependency on the trainer (gate vendored); SessionEnd hook only appends a marker — never runs the optimizer or spends budget in-session.
-- Config: YAML base + per-benchmark overrides + feature files (`configs/features/soft_gate.yaml`). Optional Gradio WebUI (loopback by default, auth required when exposed).
+- Config: YAML base + per-benchmark overrides + feature files (`configs/features/soft_gate.yaml`). Optional web dashboard (loopback by default, auth required when exposed).
 
 ### Notable Implementation Details
 - **Optimizer feedback boundary:** raw judge evidence (`fail_reason`, `judge_rationale`) is kept for audit only; reflection consumes a separate semantic `optimizer_feedback` projection. For rule judges the mined check's human description is used (a description that copies its regex is rejected); for non-rule judges a fixed generic message is used, fail-closed — prevents verifier leakage / reward hacking where the skill learns to imitate the checker.
@@ -42,7 +42,7 @@ A text-space optimizer that treats a Markdown **skill document** as the trainabl
 - Preview status for the nightly loop; interfaces and defaults may change; current default slow-update is *ungated* (differs from the paper's gated mode).
 
 ### Visible vs Hidden Metrics
-- **Visible:** +23.5 / +24.8 / +19.1 pts average no-skill lift on GPT-5.5 (direct chat / Codex / Claude Code); 52/52 cells best or tied; nightly loop: deficient seed skills 0.00 → 1.00 on a third-party eval set, SearchQA +3.1 to +5.6 pts. All **self-reported**; single seed. Lifts are versus *no skill*, which flatters the number against a hand-written skill baseline.
+- **Visible:** +23.5 / +24.8 / +19.1 pts average no-skill lift on one frontier model (direct chat / two agentic CLI harnesses); 52/52 cells best or tied; nightly loop: deficient seed skills 0.00 → 1.00 on a third-party eval set, a QA benchmark +3.1 to +5.6 pts. All **self-reported**; single seed. Lifts are versus *no skill*, which flatters the number against a hand-written skill baseline.
 - **Hidden:** (1) eval-set construction is the real work — without good recurring tasks and judges nothing trains; (2) replay spend recurs nightly; (3) privacy — harvested transcripts leave the machine; (4) skill drift and review load — every staged proposal needs a human to read it; (5) judge quality caps everything, and the generic fail message for non-rule judges deliberately throws away signal.
 - **Weighing:** worth it where tasks repeat and are machine-checkable (structured extraction, routing, tool-use recipes). For one-off or open-ended work the eval-set and review costs outweigh the gain. The gate + staged-review discipline is valuable on its own, even without the optimizer.
 
