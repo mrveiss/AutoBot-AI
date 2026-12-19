@@ -7,7 +7,7 @@ Worktree-directory scanning and guard-file helpers for ``services.task_workspace
 
 Split out so ``task_workspace`` keeps every function at 30 lines and the module under the file-size cap.
 Nothing here calls ``run_git`` or any name the task-workspace tests patch: the git-calling code, the
-``_lock_file`` flock and the allocation/eviction entry points stay in ``task_workspace`` so those patches
+guard-context ``_lock_file`` flock and the allocation/eviction entry points stay in ``task_workspace`` so those patches
 keep resolving at call time. These helpers only read workspace directories and metadata files.
 """
 

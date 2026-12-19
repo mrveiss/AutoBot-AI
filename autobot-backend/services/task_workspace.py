@@ -33,7 +33,7 @@ from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import utc_timestamp
 from services.task_workspace_common import validate_task_id
-from services.task_workspace_git import (
+from services.task_workspace_scan import (
     ACTIVE_LOCK_FILENAME,
     META_FILENAME,
     entry_age_ts,
@@ -49,7 +49,7 @@ logger = get_logger(__name__)
 # (GH#6471 blocker 3 — _REPO_ROOT resolves to non-git dir on Ansible targets).
 _REPO_ROOT = Path(os.environ.get("AUTOBOT_WORKSPACE_REPO_ROOT") or Path(__file__).resolve().parent.parent.parent)
 _WORKSPACE_BASE_NAME = ".task-workspaces"
-_META_FILENAME = META_FILENAME  # defined with the scanning helpers in task_workspace_git (#23235)
+_META_FILENAME = META_FILENAME  # defined with the scanning helpers in task_workspace_scan (#23235)
 _ACTIVE_LOCK_FILENAME = ACTIVE_LOCK_FILENAME
 # GH#11059: an flock-backed guard file serialises "mark active" (resume/create)
 # against "check-and-evict" (cleanup/limit) across processes — the Celery-beat
@@ -70,7 +70,7 @@ _WORKTREE_GIT_TIMEOUT_SECONDS = env_int_clamped("AUTOBOT_WORKSPACE_GIT_TIMEOUT_S
 
 
 def _lock_file(path: Path, blocking: bool) -> tuple[int, bool]:
-    """Open and ``flock`` *path*: (fd, acquired). A file unlinked while we waited (``_remove_alloc_lock``) is
+    """Open and ``flock`` *path*: (fd, acquired). A file unlinked while we waited (``remove_alloc_lock``) is
     reopened: else two allocations would lock two different files at one path and both create the worktree."""
     while True:
         fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
