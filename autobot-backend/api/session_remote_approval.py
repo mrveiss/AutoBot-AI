@@ -6,7 +6,8 @@
 
 Only the session's owner may change it. Who may answer is never in the request: ``allowed_senders`` is the one Slack
 user id ``services.slack_identity`` verified from the owner's own stored Slack user token. No verified identity means
-no target is written and approvals stay in-app, the same as a session that was never routed.
+no target is written: the session behaves as one that was never routed (asked in the app, and in Slack only for the
+approvers in the server settings, if any).
 """
 
 from __future__ import annotations
@@ -164,7 +165,7 @@ async def clear_remote_approval(
     request: Request,
     ownership: Dict = Depends(validate_session_owner),
 ):
-    """Back to in-app approvals only."""
+    """Remove this session's own target; it falls back to the server-configured Slack approvers, if any."""
     _owner_id(ownership)
     if not await RemoteApprovalRouting().set_remote(session_id, None):
         raise fixed_refusal(503)

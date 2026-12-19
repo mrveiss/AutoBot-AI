@@ -89,7 +89,8 @@ async def read_imported_credential_in_session(session, secret_id: str, owner_id:
 
 
 class VaultStoreUnavailable(RuntimeError):
-    """The vault store could not be read right now: not "the legacy copy is served", only "cannot be told" (#23307)."""
+    """Which copy is served could not be read right now (the vault, or the legacy row's liveness): only "cannot be
+    told", never "the legacy copy is served" (#23307)."""
 
 
 async def _served_vault_copy(
@@ -120,7 +121,7 @@ async def _served_vault_copy(
         return None
     if found is None:
         return None
-    return found if await _legacy_allows_vault_copy(secret_id, found[1]) else None
+    return found if await _legacy_allows_vault_copy(secret_id, found[1], raise_unavailable=raise_unavailable) else None
 
 
 async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None:
@@ -142,9 +143,9 @@ async def served_vault_stamp(secret_id: str, owner_id: str) -> str:
     legacy row) and returns only the vault row's ``updated_at``. The decrypted value is dropped at once: never
     logged, cached or returned. The caller checks the vault-read flag (the credential store imports this module).
 
-    Raises :class:`VaultStoreUnavailable` when the store cannot be read: a transient outage is not "not served", and
-    must never be turned into a changed version (which would revoke a binding that is still good). An unset root
-    key is a configuration fact, so it stays ``""``.
+    Raises :class:`VaultStoreUnavailable` when the store, or the legacy row's liveness, cannot be read: a transient
+    outage is not "not served", and must never be turned into a changed version (which would revoke a binding that
+    is still good). An unset root key is a configuration fact, so it stays ``""``.
     """
     found = await _served_vault_copy(secret_id, owner_id, raise_unavailable=True)
     # A served copy with no stamp cannot occur (updated_at is NOT NULL); "" there only ever invalidates a binding.
@@ -193,8 +194,14 @@ def _aware_utc(stamp: datetime) -> datetime:
     return parse_utc_iso(stamp.isoformat())
 
 
-async def _legacy_allows_vault_copy(secret_id: str, vault_stamp: datetime | None) -> bool:
-    """Off-loop :func:`_legacy_row_is_live_sync`; a SQLite/parse error is "not live" (WARNING)."""
+async def _legacy_allows_vault_copy(
+    secret_id: str, vault_stamp: datetime | None, *, raise_unavailable: bool = False
+) -> bool:
+    """Off-loop :func:`_legacy_row_is_live_sync`; a SQLite/parse error is "not live" (WARNING).
+
+    With *raise_unavailable* that error raises :class:`VaultStoreUnavailable` instead: a failed liveness read is
+    "cannot be told", and a caller binding to the served copy must not read it as a confirmed change (#23307).
+    """
     from services import secrets_service  # local import: the minimal migration-gate promise (module docstring)
 
     try:
@@ -202,6 +209,8 @@ async def _legacy_allows_vault_copy(secret_id: str, vault_stamp: datetime | None
         return await asyncio.to_thread(_legacy_row_is_live_sync, db_path, secret_id, vault_stamp)
     except (sqlite3.Error, ValueError) as exc:
         logger.warning("Legacy liveness check failed (%s) -- the vault copy is not served", type(exc).__name__)
+        if raise_unavailable:
+            raise VaultStoreUnavailable(type(exc).__name__) from exc
         return False
 
 

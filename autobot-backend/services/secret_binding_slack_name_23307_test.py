@@ -9,6 +9,7 @@ so a same-user secret of another connector can be neither offered nor registered
 """
 
 import contextlib
+import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -236,6 +237,29 @@ def _down():
 async def test_a_transient_vault_error_makes_the_stamp_raise_instead_of_reading_as_not_served():
     with pytest.raises(credential_read.VaultStoreUnavailable):
         await _stamp_with(*_vault(AsyncMock(return_value=b"x")), _down())
+
+
+def _liveness_read_fails():
+    """The vault copy decrypts, but the legacy row's liveness query fails (SQLite error)."""
+    return (
+        *_vault(AsyncMock(return_value=b"x"))[:-1],  # the real _legacy_allows_vault_copy runs
+        patch("services.secrets_service.get_secrets_service", return_value=SimpleNamespace(db_path="unused.db")),
+        patch.object(credential_read, "_legacy_row_is_live_sync", side_effect=sqlite3.OperationalError("locked")),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_liveness_read_makes_the_stamp_raise_not_read_as_a_changed_version():
+    with pytest.raises(credential_read.VaultStoreUnavailable):
+        await _stamp_with(*_liveness_read_fails())
+
+
+@pytest.mark.asyncio
+async def test_contrast_the_loader_keeps_its_fallback_on_a_failed_liveness_read():
+    with contextlib.ExitStack() as stack:
+        for each in _liveness_read_fails():
+            stack.enter_context(each)
+        assert await credential_read.load_imported_credential("sec-1", OWNER) is None
 
 
 @pytest.mark.asyncio
