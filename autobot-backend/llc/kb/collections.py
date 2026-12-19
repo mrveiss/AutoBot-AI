@@ -23,21 +23,35 @@ logger = get_logger(__name__)
 _COPY_INCLUDE = ["documents", "metadatas", "embeddings"]
 
 
-async def _copy_pages(src: Any, dst: Any) -> int:
-    """Copy every row of ``src`` into ``dst`` one page at a time; returns the number copied (#23426).
+def _missing_rows(page: dict, present: set) -> dict:
+    """The columns of ``page`` restricted to rows whose id is not in ``present``, filtered consistently."""
+    keep = [i for i, row_id in enumerate(page["ids"]) if row_id not in present]
+    rows: dict = {"ids": [page["ids"][i] for i in keep]}
+    for column in ("documents", "metadatas", "embeddings"):
+        values = page.get(column)
+        if values is not None:
+            rows[column] = [values[i] for i in keep]
+    return rows
 
-    Each page is read with ``limit``/``offset`` and written before the next is read, so memory holds one page.
-    Ids, documents, metadatas and embeddings are carried unchanged. A failure on any page raises, and callers
-    run whatever follows the copy (the archive's delete of the original) only after this returns.
+
+async def _copy_pages(src: Any, dst: Any) -> int:
+    """Copy every row of ``src`` into ``dst`` one page at a time; returns the number of rows read (#23426).
+
+    Each page is read with ``limit``/``offset``; the ids of it already in ``dst`` are looked up first and only the
+    missing rows are added, so a retry after a mid-copy failure resumes where it stopped. An existing destination
+    row is never overwritten (no upsert) and nothing is deleted (#17038). A failure on any page raises, and
+    callers run whatever follows the copy (the archive's delete of the original) only after this returns.
     """
-    copied = 0
+    read = 0
     async for page in iter_collection_pages(src.get, page_size=EMBEDDING_PAGE_SIZE, include=_COPY_INCLUDE):
-        kwargs: dict = {"ids": page["ids"], "metadatas": page.get("metadatas"), "documents": page.get("documents")}
-        if page.get("embeddings") is not None:
-            kwargs["embeddings"] = page["embeddings"]
-        await dst.add(**kwargs)
-        copied += len(page["ids"])
-    return copied
+        existing = await dst.get(ids=page["ids"], include=[])
+        rows = _missing_rows(page, set(existing.get("ids") or []))
+        if rows["ids"]:
+            await dst.add(**rows)
+        if len(rows["ids"]) < len(page["ids"]):
+            logger.info("Copy skipped %d rows already present in the destination", len(page["ids"]) - len(rows["ids"]))
+        read += len(page["ids"])
+    return read
 
 
 async def _get_kb():

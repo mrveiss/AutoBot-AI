@@ -36,16 +36,34 @@ class _Source:
 
 
 class _Destination:
+    """A destination collection whose ``add`` mirrors the pinned chromadb (1.5.9, constraints/shared.txt).
+
+    An id that already exists is skipped, never overwritten and not an error: ``chromadb/api/__init__.py:176`` and
+    ``chromadb/api/async_api.py:129`` ("If (some) ids already exist, only the new embeddings will be added"); the
+    per-id decision itself is in the compiled core behind ``chromadb/api/rust.py:484`` (``bindings.add``), which
+    is not readable source. Duplicate ids inside ONE call raise ``DuplicateIDError`` (``chromadb/api/types.py:1039``).
+    """
+
     def __init__(self, events, fail_on_call=None):
+        self.store = {}
         self.added = []
         self.events = events
         self.fail_on_call = fail_on_call
+        self.calls = 0
+
+    async def get(self, ids, include):
+        return {"ids": [i for i in ids if i in self.store]}
 
     async def add(self, **kwargs):
-        if self.fail_on_call is not None and len(self.added) + 1 == self.fail_on_call:
+        self.calls += 1
+        if self.fail_on_call == self.calls:
             raise RuntimeError("write failed")
+        assert len(set(kwargs["ids"])) == len(kwargs["ids"]), "DuplicateIDError: ids repeat within one add"
         self.added.append(kwargs)
         self.events.append("add")
+        for n, row_id in enumerate(kwargs["ids"]):
+            row = (kwargs["documents"][n], kwargs["metadatas"][n], kwargs["embeddings"][n])
+            self.store.setdefault(row_id, row)
 
 
 def _kb(src, dst, events):
@@ -121,3 +139,55 @@ async def test_merge_of_an_empty_source_writes_nothing():
         with patch("knowledge.get_knowledge_base", AsyncMock(return_value=kb)):
             await KbCollectionManager().merge_collection("sprint", ENTITY, "project", PROJECT)
     assert dst.added == []
+
+
+def _added_ids(dst):
+    return [row_id for call in dst.added for row_id in call["ids"]]
+
+
+async def _merge(kb):
+    with patch("knowledge.get_knowledge_base", AsyncMock(return_value=kb)):
+        await KbCollectionManager().merge_collection("sprint", ENTITY, "project", PROJECT)
+
+
+@pytest.mark.asyncio
+async def test_a_retry_after_a_mid_copy_failure_adds_only_the_missing_rows():
+    events, src = [], _Source()
+    dst = _Destination(events, fail_on_call=2)
+    kb, _ = _kb(src, dst, events)
+    with pytest.raises(RuntimeError, match="Failed to merge"):
+        await _merge(kb)
+    assert _added_ids(dst) == ["d0", "d1"], "page one landed before the failure"
+    dst.fail_on_call = None
+    await _merge(kb)
+    assert _added_ids(dst) == ["d0", "d1", "d2", "d3", "d4"], "the retry re-added nothing already copied"
+    assert sorted(dst.store) == [f"d{i}" for i in range(TOTAL)]
+
+
+@pytest.mark.asyncio
+async def test_a_destination_row_that_collides_with_a_source_row_keeps_its_content():
+    events, src = [], _Source()
+    dst = _Destination(events)
+    dst.store["d1"] = ("kept text", {"kept": True}, [9.9])
+    kb, _ = _kb(src, dst, events)
+    await _merge(kb)
+    assert dst.store["d1"] == ("kept text", {"kept": True}, [9.9]), "an existing row is never overwritten"
+    assert "d1" not in _added_ids(dst)
+    assert sorted(_added_ids(dst)) == ["d0", "d2", "d3", "d4"]
+
+
+@pytest.mark.asyncio
+async def test_a_fully_present_page_adds_nothing_and_an_archive_retry_still_deletes_once():
+    events, src = [], _Source()
+    dst = _Destination(events)
+    kb, chroma = _kb(src, dst, events)
+    with patch("knowledge.get_knowledge_base", AsyncMock(return_value=kb)):
+        await KbCollectionManager().archive_collection("sprint", ENTITY)
+        added_once = len(dst.added)
+        await _copy_again(src, dst)
+    assert len(dst.added) == added_once, "copying the same source again adds nothing"
+    assert events.count("delete") == 1
+
+
+async def _copy_again(src, dst):
+    await module._copy_pages(src, dst)
