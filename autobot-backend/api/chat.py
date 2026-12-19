@@ -989,7 +989,7 @@ async def send_message(
     current_user: dict = Depends(get_current_user),
     message: ChatMessage = None,
     request: Request = None,
-    config=Depends(provide_config_manager),
+    config_manager=Depends(provide_config_manager),
     knowledge_base=Depends(provide_knowledge_base),
 ):
     """
@@ -1020,7 +1020,7 @@ async def send_message(
     author_id = current_user.get("user_id") if current_user else None
 
     # Process the chat message with a configurable timeout (Issue #1907).
-    # Override via AUTOBOT_CHAT_TIMEOUT env var (seconds, float). Default: 30.0.
+    # Override via AUTOBOT_CHAT_TIMEOUT env var (seconds). Default 30, from the SSOT config.
     chat_timeout = float(config.chat_timeout)
     try:
         with llm_principal_scope_for(current_user):  # the budget gate and spend attribution name this user (#16845)
@@ -1031,7 +1031,7 @@ async def send_message(
                     llm_service,
                     memory_interface,
                     knowledge_base,
-                    config,
+                    config_manager,
                     request_id,
                     author_id=author_id,
                 ),
