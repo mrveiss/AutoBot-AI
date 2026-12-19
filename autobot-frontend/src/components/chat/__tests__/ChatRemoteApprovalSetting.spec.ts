@@ -41,7 +41,9 @@ async function mountSetting() {
   return wrapper
 }
 
-beforeEach(() => call.mockReset())
+beforeEach(() => {
+  call.mockReset()
+})
 
 describe('ChatRemoteApprovalSetting', () => {
   it('reads the current target for the session and lists the caller-owned accounts from the owner-scoped route', async () => {
@@ -50,7 +52,7 @@ describe('ChatRemoteApprovalSetting', () => {
     expect(call).toHaveBeenCalledWith('get', ROUTE, { path: { session_id: SID } })
     expect(call).toHaveBeenCalledWith('get', '/api/chat/remote-approval/accounts')
     expect(call).not.toHaveBeenCalledWith('get', '/api/secrets/')
-    expect(wrapper.find('[data-testid="remote-approval-secret"]').text()).toContain('My Slack')
+    expect(wrapper.find('[data-testid="remote-approval-secret"] option[value="sec-1"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="remote-approval-clear"]').exists()).toBe(true)
   })
 
@@ -150,7 +152,7 @@ describe('ChatRemoteApprovalSetting', () => {
     await wrapper.find('[data-testid="remote-approval-accounts-retry"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="remote-approval-accounts-error"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="remote-approval-secret"]').text()).toContain('My Slack')
+    expect(wrapper.find('[data-testid="remote-approval-secret"] option[value="sec-1"]').exists()).toBe(true)
   })
 
   it('labels a stored Slack token by its date, since every one has the same stored name', async () => {

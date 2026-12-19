@@ -34,7 +34,7 @@ beforeEach(() => {
 describe('SlackUserTokenForm', () => {
   it('sends the token as a bearer credential of the slack connector and announces the change', async () => {
     const wrapper = mountForm()
-    await wrapper.find('[data-testid="slack-token-input"]').setValue(TOKEN)
+    await wrapper.find('[data-testid="slack-token-input"] input').setValue(TOKEN)
     await wrapper.find('[data-testid="slack-token-save"]').trigger('click')
     await flushPromises()
     const body = createSecret.mock.calls[0][0]
@@ -45,7 +45,7 @@ describe('SlackUserTokenForm', () => {
 
   it('refuses a token that is not a Slack user token and never calls the API', async () => {
     const wrapper = mountForm()
-    await wrapper.find('[data-testid="slack-token-input"]').setValue('xoxb-bot-token')
+    await wrapper.find('[data-testid="slack-token-input"] input').setValue('xoxb-bot-token')
     expect(wrapper.find('[data-testid="slack-token-save"]').attributes('disabled')).toBeDefined()
     expect(createSecret).not.toHaveBeenCalled()
   })
@@ -53,7 +53,7 @@ describe('SlackUserTokenForm', () => {
   it('shows a failure and keeps the entry for another try', async () => {
     createSecret.mockRejectedValueOnce(new Error('boom'))
     const wrapper = mountForm()
-    await wrapper.find('[data-testid="slack-token-input"]').setValue(TOKEN)
+    await wrapper.find('[data-testid="slack-token-input"] input').setValue(TOKEN)
     await wrapper.find('[data-testid="slack-token-save"]').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain(en.security.secretsManager.slackUserToken.failed)
@@ -63,7 +63,7 @@ describe('SlackUserTokenForm', () => {
   it('gives every token its own connector id so no two share a stored name', async () => {
     const wrapper = mountForm()
     for (let i = 0; i < 2; i++) {
-      await wrapper.find('[data-testid="slack-token-input"]').setValue(TOKEN)
+      await wrapper.find('[data-testid="slack-token-input"] input').setValue(TOKEN)
       await wrapper.find('[data-testid="slack-token-save"]').trigger('click')
       await flushPromises()
     }
@@ -81,7 +81,7 @@ describe('SlackUserTokenForm', () => {
     vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) })
     try {
       const wrapper = mountForm()
-      await wrapper.find('[data-testid="slack-token-input"]').setValue(TOKEN)
+      await wrapper.find('[data-testid="slack-token-input"] input').setValue(TOKEN)
       await wrapper.find('[data-testid="slack-token-save"]').trigger('click')
       await flushPromises()
       expect(createSecret.mock.calls[0][0].connector_id).toMatch(

@@ -65,7 +65,7 @@ _COMPARE_ALLOWLIST: dict[str, str] = {
     "autobot-backend/services/autoresearch/store.py::if old_state is not None and old_state != experiment.state:": "experiment lifecycle state transition, not a credential",
     "autobot-slm-backend/slm/agent/health_collector.py::if prev_state == new_state:": "service state-machine transition check (previous vs new unit state), not a credential",
     "autobot-backend/services/agent_terminal/session_manager.py::if session.state == target:": "terminal session control-state transition, not a credential",
-    "autobot-backend/services/slack_identity.py::if identity is None or identity.secret_version != await secret_version(owner_id, secret_id):": "a stored secret's updated_at stamp (metadata, never the value) against the cached one (#23307)",
+    "autobot-backend/services/slack_identity.py::if identity is None or identity.secret_version != await slack_token_version(owner_id, secret_id):": "a stored secret's updated_at stamp (metadata, never the value) against the cached one (#23307)",
 }
 # Allowlist entries are exact: the number of offending lines with this text in the file must equal the count
 # (default 1), so a duplicated line cannot ride on an existing entry. Keys absent here count 1.
