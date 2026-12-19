@@ -574,4 +574,12 @@ DECLARED_SCOPES = {
         "tools",
     ),
     "bare-interpreter-git-scripts": ("pipeline-scripts",),
+    # #23217: every component that can build a chat request (the guard's _ROOTS, in its order).
+    "no-literal-chat-num-ctx": (
+        "autobot-backend/",
+        "autobot_shared/",
+        "autobot-slm-backend/",
+        "autobot-npu-worker/",
+        "autobot-infrastructure/",
+    ),
 }

@@ -48748,7 +48748,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove";
             /** Node Id */
             node_id: string;
             /** Keys */
@@ -48771,7 +48771,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove";
             /** Node Id */
             node_id: string;
             /**
@@ -48793,7 +48793,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove";
             /** Node Id */
             node_id: string;
             /** Keys */
@@ -95860,6 +95860,18 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VoiceDeleteResponse"];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             422: {
                 headers: {
