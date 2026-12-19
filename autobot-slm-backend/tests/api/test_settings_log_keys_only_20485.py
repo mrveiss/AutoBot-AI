@@ -62,6 +62,7 @@ def settings_mod(monkeypatch):
     _module(monkeypatch, "services.auth", get_current_user=lambda: None, require_permission=lambda _p: (lambda: None))
     _module(monkeypatch, "services.database", get_db=lambda: None)
     _module(monkeypatch, "services.playbook_executor", get_playbook_executor=lambda: None)
+    _module(monkeypatch, "services.role_settings", upsert_setting=AsyncMock())  # #23461: the shared upsert
     _module(monkeypatch, "autobot_shared")
     _module(monkeypatch, "autobot_shared.auth")
     perm = SimpleNamespace(ADMIN_CONFIG_READ="r", ADMIN_CONFIG_WRITE="w")
@@ -116,7 +117,6 @@ async def test_create_logs_key_not_value(settings_mod, caplog):
 @pytest.mark.asyncio
 async def test_time_config_logs_no_submitted_value(settings_mod, caplog):
     config = SimpleNamespace(timezone=VALUE_MARKER, ntp_servers=[VALUE_MARKER])
-    settings_mod._upsert_setting = AsyncMock()
     with caplog.at_level(logging.DEBUG):
         await settings_mod.put_time_config(config, _db(None), {})
     assert "Time config updated" in caplog.text

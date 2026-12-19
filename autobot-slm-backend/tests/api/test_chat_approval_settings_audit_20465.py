@@ -30,6 +30,12 @@ from autobot_shared import settings_version as _real_settings_version  # noqa: E
 from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
 
 _BACKEND = Path(__file__).resolve().parents[2]
+
+
+async def _noop_upsert(*_a, **_k) -> None:
+    """Stands in for ``services.role_settings.upsert_setting`` (#23461); these tests write no time settings."""
+
+
 _RELAXED = "chat.relaxed_approval_categories"
 _AUTO = "chat.auto_approve_attachment_turns"
 
@@ -140,6 +146,7 @@ def build(monkeypatch):
     _module(monkeypatch, "services.auth", get_current_user=_admin, require_permission=lambda _p: _admin)
     _module(monkeypatch, "services.database", get_db=_no_db)
     _module(monkeypatch, "services.playbook_executor", get_playbook_executor=lambda: None)
+    _module(monkeypatch, "services.role_settings", upsert_setting=_noop_upsert)  # #23461: the shared upsert
     _module(monkeypatch, "api")
     _module(monkeypatch, "api.security", create_audit_log=_audit)
     _module(monkeypatch, "autobot_shared")

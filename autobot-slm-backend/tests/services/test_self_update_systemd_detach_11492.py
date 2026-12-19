@@ -11,10 +11,9 @@ systemd SIGTERMs the whole cgroup — including the ansible-playbook child —
 before Play 1's tail and all of Play 2/3 ever run.
 
 The fix has two parts:
-  1. Detach that one run into its own transient systemd unit (a separate
-     cgroup) so it survives the restart, gated to the self-update path only
-     and falling back to the direct exec when systemd-run / a systemd-service
-     context is unavailable (dev mode, tests, containers).
+  1. Detach that one run into its own transient systemd unit (a separate cgroup) so it survives the
+     restart, gated to the self-update path only and falling back to the direct exec when systemd-run /
+     a systemd-service context is unavailable (dev mode, tests, containers).
 
      #12596: that unit must be a transient SERVICE (`systemd-run --collect
      --wait --slice=system.slice`), not a `--scope`. A scope keeps its payload
@@ -49,7 +48,7 @@ _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 _STUB_SUBMODULES = (  # #23144: every services.* submodule playbook_executor.py imports, so the file loads alone
     "ansible_secrets ansible_utils git_failure inventory_builder playbook_code_source_gate "
-    "playbook_output_stream process_group provision_progress rollback_target unit_names"
+    "playbook_output_stream process_group provision_progress role_settings rollback_target unit_names"
 ).split()
 _STUBS = ["services", *(f"services.{m}" for m in _STUB_SUBMODULES)]
 
@@ -64,6 +63,7 @@ def _load_executor():
         spec.loader.exec_module(mod)  # pins: tests cover the systemd wrap and staging, not exit proof (#19475)
         mod.ansible_exit_code, mod.with_limit_proof = (lambda _o, _h, rc: rc), (lambda r, *_a, **_k: r)
         mod.refusal_without_code_source, mod.deploy_ref_vars = (lambda *_a, **_k: None), AsyncMock(return_value={})
+        mod.merge_run_vars = AsyncMock(side_effect=lambda s, d, e: ({**s, **d, **(e or {})}, tuple(e or ())))  # #23461
         return mod
     finally:
         for n, orig in saved.items():

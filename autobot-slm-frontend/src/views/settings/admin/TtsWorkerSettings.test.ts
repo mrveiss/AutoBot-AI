@@ -1,0 +1,85 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+
+/**
+ * #23316 - the TTS worker settings page: the watermark checkbox loads the stored
+ * value, Save sends it, Apply is refused while there are unsaved changes and
+ * otherwise pushes to the nodes. Every string comes from en.json.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import TtsWorkerSettings from './TtsWorkerSettings.vue'
+import en from '@/locales/en.json'
+
+const getConfig = vi.fn()
+const saveConfig = vi.fn()
+const applyToNodes = vi.fn()
+
+vi.mock('@/composables/useTtsWorkerConfigApi', () => ({
+  useTtsWorkerConfigApi: () => ({ getConfig, saveConfig, applyToNodes }),
+}))
+
+const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', messages: { en } })
+
+async function mountView() {
+  const wrapper = mount(TtsWorkerSettings, { global: { plugins: [i18n] } })
+  await flushPromises()
+  return wrapper
+}
+
+describe('TtsWorkerSettings', () => {
+  beforeEach(() => {
+    getConfig.mockReset().mockResolvedValue({ config: { watermark_enabled: false } })
+    saveConfig.mockReset().mockResolvedValue({ config: { watermark_enabled: true }, message: 'saved' })
+    applyToNodes.mockReset().mockResolvedValue({ success: true, message: 'ok', node_count: 2 })
+  })
+
+  it('shows the stored switch and the localized label', async () => {
+    getConfig.mockResolvedValue({ config: { watermark_enabled: true } })
+    const wrapper = await mountView()
+
+    expect((wrapper.find('[data-test="watermark"]').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.text()).toContain('AI watermark on synthesized speech')
+  })
+
+  it('toggling then Save sends the new value', async () => {
+    const wrapper = await mountView()
+
+    await wrapper.find('[data-test="watermark"]').setValue(true)
+    await wrapper.find('[data-test="save"]').trigger('click')
+    await flushPromises()
+
+    expect(saveConfig).toHaveBeenCalledWith({ watermark_enabled: true })
+    expect(wrapper.text()).toContain('Configuration saved')
+  })
+
+  it('Apply is disabled while unsaved, then pushes to the nodes', async () => {
+    const wrapper = await mountView()
+    const apply = () => wrapper.find('[data-test="apply"]')
+
+    await wrapper.find('[data-test="watermark"]').setValue(true)
+    expect(apply().attributes('disabled')).toBeDefined()
+
+    await wrapper.find('[data-test="save"]').trigger('click')
+    await flushPromises()
+    await apply().trigger('click')
+    await flushPromises()
+
+    expect(applyToNodes).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('Applied to 2 node(s)')
+  })
+
+  it('a failed Apply shows the backend message', async () => {
+    applyToNodes.mockResolvedValue({ success: false, message: 'playbook failed', node_count: 1 })
+    const wrapper = await mountView()
+
+    await wrapper.find('[data-test="apply"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('playbook failed')
+  })
+})

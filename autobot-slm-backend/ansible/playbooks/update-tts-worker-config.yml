@@ -1,0 +1,44 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+---
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# update-tts-worker-config.yml - Triggered by POST /api/settings/admin/tts-worker/apply
+# Pushes the TTS worker configuration to the nodes that carry the tts-worker role.
+#
+# Runs the role's code_only task file (worker, .env, systemd unit; the restart handler fires when
+# one changed) and NOT the full role: provisioning (venv, torch and model installs) must not re-run
+# for a settings change, as in update-all-nodes.yml (#12886).
+#
+# Extra vars (injected by SLM backend, #23316; also merged into every tts-worker run, #23461):
+#   tts_watermark_enabled  - "true" or "false": AudioSeal watermark on synthesized speech
+
+- name: "Update TTS Worker Config Across Nodes"
+  hosts: slm_nodes
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: "TTS Config | Display configuration"
+      ansible.builtin.debug:
+        msg: "Watermark: {{ tts_watermark_enabled | default('false') }}"
+      when: role_tts_worker_active | bool
+      tags: ['tts-worker']
+
+    # #7051: the same gate as provision-fleet-roles.yml, so only a node that carries the role is touched.
+    - name: "TTS Config | Re-render the TTS worker service files"
+      ansible.builtin.include_role:
+        name: tts-worker
+        tasks_from: code_only
+        apply:
+          become: true
+          tags: ['tts-worker']
+      when: role_tts_worker_active | bool
+      tags: ['tts-worker']
+
+    - name: "TTS Config | Report completion"
+      ansible.builtin.debug:
+        msg: "TTS worker config applied on {{ inventory_hostname }}"
+      when: role_tts_worker_active | bool
+      tags: ['tts-worker']

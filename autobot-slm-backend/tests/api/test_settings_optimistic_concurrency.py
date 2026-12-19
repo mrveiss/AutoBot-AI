@@ -88,6 +88,7 @@ def settings_mod(monkeypatch):
         require_permission=lambda _p: (lambda: None),
     )
     _module(monkeypatch, "services.playbook_executor", get_playbook_executor=lambda: None)
+    _module(monkeypatch, "services.role_settings", upsert_setting=AsyncMock())  # #23461: the shared upsert
     _module(monkeypatch, "autobot_shared.auth.permissions", Permission=SimpleNamespace(ADMIN_CONFIG_WRITE="w"))
     _module(monkeypatch, "api.security", create_audit_log=AsyncMock())
     return _load(monkeypatch, "_settings_under_test_18493", "api/settings.py")

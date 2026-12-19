@@ -24,14 +24,19 @@ from autobot_shared.auth.permissions import Permission
 from autobot_shared.ollama_urls import ollama_tags_url
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_constants import model_config
-from models.database import Node, Setting
+from models.database import Setting
 from services import slm_vault
 from services.auth import require_permission
 from services.database import get_db
 from services.encryption import decrypt_data
 from services.llm_default_models import default_llm_models
 from services.pending_backend_copy_deletes import drain_pending_quietly, record_pending
-from services.playbook_executor import get_playbook_executor
+from services.role_settings import (
+    apply_role_config,
+    refuse_secret_named_vars,
+    register_role_vars_provider,
+    upsert_setting,
+)
 from services.slm_vault import SlmVaultError
 from user_management.services.llm_secrets import (
     MaskedKeySubmitted,
@@ -141,9 +146,17 @@ async def _load_llm_config(db: AsyncSession) -> SlmLLMConfig:
     ``public_provider_view``, so nothing built from this can carry a key to a
     client (#17826). Helper for get/put endpoints (Issue #2371).
     """
-    result = await db.execute(select(Setting).where(Setting.key.startswith(_PREFIX)))
-    rows = {s.key: s.value for s in result.scalars().all()}
+    return _config_from_rows(await _llm_rows(db))
 
+
+async def _llm_rows(db: AsyncSession) -> Dict[str, str]:
+    """Every stored ``llm_*`` setting by key. Helper for _load_llm_config and the role vars provider."""
+    result = await db.execute(select(Setting).where(Setting.key.startswith(_PREFIX)))
+    return {s.key: s.value for s in result.scalars().all()}
+
+
+def _config_from_rows(rows: Dict[str, str]) -> SlmLLMConfig:
+    """The config the stored rows describe; provider keys are dropped as in ``_load_llm_config`` (#17826)."""
     providers = [LLMProviderConfig(**public_provider_view(p)) for p in _stored_providers(rows).values()]
     return SlmLLMConfig(providers=providers, **_ollama_settings(rows))
 
@@ -272,19 +285,6 @@ async def _delete_dropped_keys(
         await record_pending(db, copy_id, name, actor)
 
 
-async def _upsert_setting(db: AsyncSession, key: str, value: str, desc: str) -> None:
-    """Insert or update a setting row.
-
-    Helper for save_llm_config (Issue #2371).
-    """
-    result = await db.execute(select(Setting).where(Setting.key == key))
-    row = result.scalar_one_or_none()
-    if row:
-        row.value = value
-    else:
-        db.add(Setting(key=key, value=value, description=desc))
-
-
 @router.get("", response_model=SlmLLMConfigResponse, response_model_exclude=_NO_PROVIDER_KEYS)
 async def get_llm_config(
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -334,11 +334,12 @@ async def save_llm_config(
     none to leave the stored key untouched. Keys go to the SLM's own vault (#22630); a save
     that cannot reach it fails with 503 instead of storing the key inline.
     """
+    refuse_secret_named_vars("llm", _llm_role_vars(config))  # #23461: never shadow a secret var
     providers_data = await _merge_providers(db, config.providers, str(user.get("sub") or "") or None)
 
     settings_map = _settings_map(config, providers_data)
     for key, (value, desc) in settings_map.items():
-        await _upsert_setting(db, key, value, desc)
+        await upsert_setting(db, key, value, desc)
 
     await db.commit()
     await drain_pending_quietly(bounded=True)  # the external copy deletes, only now the save is durable (#23200)
@@ -426,29 +427,9 @@ async def test_llm_connection(
     return await _test_cloud_provider(provider, request.endpoint, request.api_key)
 
 
-@router.post("/apply", response_model=LLMApplyResponse)
-async def apply_llm_config(
-    request: LLMApplyRequest,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    _: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
-) -> LLMApplyResponse:
-    """Push LLM config to fleet nodes via Ansible (admin only)."""
-    config = await _load_llm_config(db)
-
-    # Resolve target nodes
-    node_count = 0
-    limit: List[str] | None = None
-    if request.node_ids:
-        node_result = await db.execute(select(Node).where(Node.node_id.in_(request.node_ids)))
-        nodes = node_result.scalars().all()
-        limit = [n.node_id for n in nodes]
-        node_count = len(limit)
-    else:
-        node_result = await db.execute(select(Node))
-        node_count = len(node_result.scalars().all())
-
-    # Build extra_vars for the Ansible llm role
-    extra_vars = {
+def _llm_role_vars(config: SlmLLMConfig) -> Dict[str, object]:
+    """The extra_vars of the Ansible ``llm`` role for ``config``; ``llm_pull_models`` is Apply-only."""
+    return {
         "llm_host": config.ollama_host,
         "llm_port": config.ollama_port,
         "llm_gpu_models_csv": ",".join(config.gpu_models),
@@ -458,31 +439,25 @@ async def apply_llm_config(
         "llm_keep_alive": config.keep_alive,
         "llm_flash_attention": config.flash_attention,
         "llm_kv_cache_type": config.kv_cache_type,
-        "llm_pull_models": True,
     }
 
-    try:
-        executor = get_playbook_executor()
-        play_result = await executor.execute_playbook(
-            playbook_name="playbooks/update-llm-config.yml",
-            limit=limit,
-            tags=["llm"],
-            extra_vars=extra_vars,
-        )
-        logger.info(
-            "LLM config applied: nodes=%d success=%s",
-            node_count,
-            play_result.get("success"),
-        )
-        return LLMApplyResponse(
-            success=play_result.get("success", False),
-            message=play_result.get("message", "Apply complete"),
-            node_count=node_count,
-            output=play_result.get("output"),
-        )
-    except Exception as exc:
-        logger.error("LLM config apply failed: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Internal server error",
-        ) from exc
+
+async def _stored_llm_role_vars(db: AsyncSession) -> Dict[str, object]:
+    """The saved config as ``llm`` role vars, for every playbook run (#23461); nothing saved yet means none."""
+    rows = await _llm_rows(db)
+    return _llm_role_vars(_config_from_rows(rows)) if rows else {}
+
+
+register_role_vars_provider("llm", _stored_llm_role_vars)
+
+
+@router.post("/apply", response_model=LLMApplyResponse)
+async def apply_llm_config(
+    request: LLMApplyRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
+) -> LLMApplyResponse:
+    """Push LLM config to fleet nodes via Ansible (admin only)."""
+    extra_vars = {**_llm_role_vars(await _load_llm_config(db)), "llm_pull_models": True}
+    result = await apply_role_config(db, "playbooks/update-llm-config.yml", ["llm"], extra_vars, request.node_ids)
+    return LLMApplyResponse(**result)

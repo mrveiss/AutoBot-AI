@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import logging
 import sys
 import types
 import uuid
@@ -147,6 +148,10 @@ def _install_stubs(monkeypatch, vault: SimpleNamespace) -> types.ModuleType:
     _module(monkeypatch, "autobot_shared.auth")
     permission = SimpleNamespace(ADMIN_CONFIG_READ="admin:config:read", ADMIN_CONFIG_WRITE="admin:config:write")
     _module(monkeypatch, "autobot_shared.auth.permissions", Permission=permission)
+    # #23461: the real shared upsert and Apply helper, with the secret map and the logger stubbed
+    _module(monkeypatch, "services.ansible_secrets", _SECRET_TO_ANSIBLE_VAR={})
+    _module(monkeypatch, "autobot_shared.logging_manager", get_logger=logging.getLogger)
+    _load(monkeypatch, "services.role_settings", "services/role_settings.py")
     # The real URL rule, loaded by path: the stubbed package above has an empty
     # __path__, so `autobot_shared.ollama_urls` is not otherwise importable.
     _load_abs(monkeypatch, "autobot_shared.ollama_urls", _BACKEND.parent / "autobot_shared" / "ollama_urls.py")

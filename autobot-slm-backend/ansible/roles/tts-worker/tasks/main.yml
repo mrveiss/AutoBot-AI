@@ -337,6 +337,8 @@
       # #15598: `>=0.14.0` is the floor `autobot-tts-worker/requirements.txt`
       # declares for this worker; `>=0.12.0` here undercut it by two minors.
       - soundfile>=0.14.0
+      # #23316: the optional AI watermark (TTS_WATERMARK); the floor is `autobot-tts-worker/requirements.txt`'s.
+      - audioseal>=0.2.1
     virtualenv: "{{ tts_install_dir }}/venv"
     # #16641: see "TTS Worker | Upgrade pip in venv" above.
     virtualenv_command: "{{ python_interpreter_binary }} -m venv"
