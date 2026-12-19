@@ -264,6 +264,7 @@ async def _publish_and_assert_scoped(live, broadcast, persisted) -> None:
     await live.subscribe(ws_b, "company:B")
 
     await LLCWebSocketPublisher().publish("A", "agent_paused", "agent", "a1", {"reason": "budget"})
+    await live.drain()
 
     assert [m["event_type"] for m in ws_a.messages] == ["agent_paused"]
     assert ws_b.messages == []
