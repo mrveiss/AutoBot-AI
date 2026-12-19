@@ -36,6 +36,7 @@ const FIXED: Array<[string, string, string[]]> = [
   ['Japanese with a closing bracket', '「行こう。」と言った。', ['「行こう。」', 'と言った。']],
   ['full-width terminators in Latin text', 'Done！Next？Yes', ['Done！', 'Next？', 'Yes']],
   ['Arabic question mark', 'كيف حالك؟ أنا بخير.', ['كيف حالك؟', 'أنا بخير.']],
+  ['Urdu full stop', 'یہ ٹھیک ہے۔ اب چلیں۔', ['یہ ٹھیک ہے۔', 'اب چلیں۔']],
   ['closing quote after the terminator', 'He said "stop." Then left.', ['He said "stop."', 'Then left.']],
 ]
 
@@ -74,6 +75,10 @@ describe('sentence boundaries — streaming (#23313)', () => {
 
   it('never splits after an abbreviation at the end of a slice', () => {
     expect(extractCompleteSentences('Talk to Dr. ', 1).consumed).toBe(0)
+  })
+
+  it('commits an Urdu full stop at the end of a slice, as it does a Latin one', () => {
+    expect(extractCompleteSentences('یہ ٹھیک ہے۔ ', 1).sentences).toEqual(['یہ ٹھیک ہے۔'])
   })
 
   it.each(['「行こう。」', '你呢！！', 'I think... '])('holds %j whole at the end of a slice', (text) => {

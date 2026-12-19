@@ -59,7 +59,8 @@ function endsSentence(text: string, index: number, run: string, ws: string, next
   if (run === '.' && ABBREVIATION_SET.has(wordBefore(text, index))) return false
   const following = text.charAt(next)
   // An ellipsis at the end of a slice waits for the next word: "I think... " may go on with "maybe".
-  if (following === '') return run === '.'
+  // A full stop (Latin or Urdu) completes the sentence and is committed at once.
+  if (following === '') return run === '.' || run === '۔'
   // A period or ellipsis followed by a lowercase word continues the sentence ("e.g. this", "Wait... what").
   // A script without case (Arabic, CJK, Hebrew) has lower === upper, so it counts as a sentence start.
   return following === following.toUpperCase() || following.toLowerCase() === following.toUpperCase()
