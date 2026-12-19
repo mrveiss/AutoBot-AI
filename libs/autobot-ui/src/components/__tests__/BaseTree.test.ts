@@ -226,8 +226,11 @@ describe('BaseTree focus and levels', () => {
     expect(tabbable(w)).toEqual(['a1'])
   })
 
-  it('collapsing over the focused child moves the tab stop to the collapsed item (keyboard)', async () => {
-    const w = render({ items: deep, expanded: new Set(['r', 'r1']) })
+  // A preceding enabled sibling: were the tab stop to fall back to "the first row" it would land on `s`.
+  const withSibling = [{ id: 's', label: 'Sibling' }, ...deep]
+
+  it('a chevron collapse over the focused grandchild lands the tab stop on the collapsed item', async () => {
+    const w = render({ items: withSibling, expanded: new Set(['r', 'r1']) })
     row(w, 'r11').element.focus()
     await w.vm.$nextTick()
     expect(tabbable(w)).toEqual(['r11'])
@@ -235,8 +238,8 @@ describe('BaseTree focus and levels', () => {
     expect(tabbable(w)).toEqual(['r'])
   })
 
-  it('a mouse chevron collapse of the parent of the focused item lands the tab stop on the parent', async () => {
-    const w = render()
+  it('a chevron collapse over the focused child lands the tab stop on the parent, not the first row', async () => {
+    const w = render({ items: [{ id: 's', label: 'Sibling' }, ...items], expanded: new Set(['a']) })
     row(w, 'a2').element.focus()
     await w.vm.$nextTick()
     await row(w, 'a').find('.aui-tree__chevron').trigger('click')
@@ -291,5 +294,58 @@ describe('BaseTree disabled items', () => {
     const w = render({ items: list.slice(0, 1), getDisabled: () => true })
     await row(w, 'a').find('.aui-tree__row').trigger('click')
     expect(w.emitted('activate')).toBeUndefined()
+  })
+
+  const nested = [
+    {
+      id: 'top',
+      label: 'Top',
+      children: [
+        {
+          id: 'mid',
+          label: 'Mid',
+          disabled: true,
+          children: [{ id: 'leaf', label: 'Leaf' }],
+        },
+        { id: 'kid', label: 'Kid' },
+      ],
+    },
+  ]
+
+  it('ArrowLeft passes over a disabled parent to the nearest enabled ancestor', async () => {
+    const w = render({ items: nested, expanded: new Set(['top', 'mid']) })
+    await press(w, 'ArrowLeft', 'leaf')
+    expect(focusedKey()).toBe('top')
+  })
+
+  it('ArrowLeft with no enabled ancestor does nothing', async () => {
+    const w = render({
+      items: [{ id: 'p', label: 'P', disabled: true, children: [{ id: 'c', label: 'C' }] }],
+      expanded: new Set(['p']),
+    })
+    await press(w, 'ArrowLeft', 'c')
+    expect(focusedKey()).toBe('c')
+  })
+
+  it('ArrowRight on an open item moves to its first enabled child', async () => {
+    const w = render({
+      items: [
+        {
+          id: 'p',
+          label: 'P',
+          children: [{ id: 'c1', label: 'C1', disabled: true }, { id: 'c2', label: 'C2' }],
+        },
+      ],
+      expanded: new Set(['p']),
+    })
+    await press(w, 'ArrowRight', 'p')
+    expect(focusedKey()).toBe('c2')
+  })
+
+  it('a focusin on a disabled row does not become the keyboard origin', async () => {
+    const w = render({ items: list })
+    row(w, 'b').element.focus()
+    await w.vm.$nextTick()
+    expect(tabbable(w)).toEqual(['a'])
   })
 })

@@ -127,16 +127,24 @@ function moveTo(key: string | undefined): void {
 
 function onFocusin(event: FocusEvent): void {
   const target = event.target as HTMLElement
-  if (target.getAttribute('role') === 'treeitem') focusKey.value = target.dataset.treeKey ?? null
+  const usable = target.getAttribute('role') === 'treeitem' && target.getAttribute('aria-disabled') !== 'true'
+  if (usable) focusKey.value = target.dataset.treeKey ?? null
 }
 
-function horizontal(row: VisibleRow, index: number, forward: boolean): void {
+// The nearest ancestor that can take focus; a disabled parent is passed over, none at the top does nothing.
+function enabledAncestor(row: VisibleRow): string | undefined {
+  const rows = new Map(visible.value.map((r) => [r.key, r]))
+  for (let p = row.parent; p !== null; p = rows.get(p)?.parent ?? null) if (!rows.get(p)?.disabled) return p
+  return undefined
+}
+
+function horizontal(row: VisibleRow, forward: boolean): void {
   if (forward) {
     if (!row.hasChildren) return
     if (!row.open) setOpen(row.key, true)
-    else if (!visible.value[index + 1]?.disabled) moveTo(visible.value[index + 1]?.key)
+    else moveTo(visible.value.find((r) => r.parent === row.key && !r.disabled)?.key)
   } else if (row.open) setOpen(row.key, false)
-  else if (row.parent !== null) moveTo(row.parent)
+  else moveTo(enabledAncestor(row))
 }
 
 // The nearest enabled row from `from` in direction `step`; disabled rows are skipped, not stopped on.
@@ -152,7 +160,7 @@ function navigate(key: string, row: VisibleRow, index: number): boolean {
   else if (key === 'ArrowUp') moveTo(enabledFrom(index - 1, -1))
   else if (key === 'Home') moveTo(enabledFrom(0, 1))
   else if (key === 'End') moveTo(enabledFrom(last, -1))
-  else if (key === 'ArrowRight' || key === 'ArrowLeft') horizontal(row, index, key === 'ArrowRight')
+  else if (key === 'ArrowRight' || key === 'ArrowLeft') horizontal(row, key === 'ArrowRight')
   else if (key === 'Enter' || key === ' ') choose(row.item)
   else return false
   return true
