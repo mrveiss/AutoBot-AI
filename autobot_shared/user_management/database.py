@@ -88,8 +88,11 @@ class LazyEngine:
         if self._maker is None:
             engine = self.engine(build)  # outside the lock: the lock is not reentrant
             with self._lock:
-                if self._maker is None:
+                # A dispose or fork reset between the two steps must not cache a maker on a dead engine.
+                if self._maker is None and self._engine is engine:
                     self._maker = async_sessionmaker(bind=engine, class_=AsyncSession, **maker_options)
+            if self._maker is None:
+                return self.session_maker(build, **maker_options)
         return self._maker
 
     async def dispose(self) -> bool:

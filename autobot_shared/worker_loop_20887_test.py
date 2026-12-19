@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "autobot-backend"))
 
 @pytest.fixture
 def pooled_engine(tmp_path, monkeypatch):
-    """A pooled engine installed as the process-wide ``database._async_engine``."""
+    """A pooled engine installed as the process-wide engine held by ``database._holder``."""
     from user_management import database
 
     engine = create_async_engine(

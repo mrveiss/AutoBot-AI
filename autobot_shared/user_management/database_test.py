@@ -99,6 +99,24 @@ def test_dispose_resets_both_engine_and_maker():
     assert holder.session_maker(lambda: fresh).kw["bind"] is fresh  # not the disposed engine
 
 
+def test_session_maker_never_caches_on_an_engine_disposed_mid_build(monkeypatch):
+    """A dispose between fetching the engine and caching the maker must not leave a maker on the dead engine."""
+    holder, stale, fresh = LazyEngine(), _FakeEngine(), _FakeEngine()
+    real_engine = LazyEngine.engine
+    calls = []
+
+    def racing_engine(self, build):
+        calls.append(1)
+        if len(calls) == 1:
+            return stale  # handed out, then disposed before the maker is cached: holder._engine stays None
+        return real_engine(self, build)
+
+    monkeypatch.setattr(LazyEngine, "engine", racing_engine)
+    maker = holder.session_maker(lambda: fresh)
+    assert maker.kw["bind"] is fresh and holder._engine is fresh
+    assert len(calls) == 2, "the stale engine was rejected and a live one fetched"
+
+
 def test_dispose_with_nothing_built_is_a_noop():
     assert asyncio.run(LazyEngine().dispose()) is False
 
