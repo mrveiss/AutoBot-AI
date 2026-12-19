@@ -492,11 +492,15 @@ class TTSClient:
             logger.warning("Failed to list voices: %s", e)
         return []
 
-    async def create_voice(self, name: str, audio_bytes: bytes, filename: str = "ref.wav") -> dict:
-        """Create a voice profile from reference audio."""
+    async def create_voice(
+        self, name: str, audio_bytes: bytes, filename: str = "ref.wav", consent: dict | None = None
+    ) -> dict:
+        """Create a voice profile from reference audio; *consent* is stored with it on the worker (#23316)."""
         timeout = aiohttp.ClientTimeout(total=SYNTHESIS_TIMEOUT)
         data = aiohttp.FormData()
         data.add_field("name", name)
+        if consent is not None:
+            data.add_field("consent", json.dumps(consent))
         data.add_field(
             "audio",
             audio_bytes,

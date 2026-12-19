@@ -24,6 +24,7 @@ from api.schemas_code import (
     VoiceTranscribeResponse,
 )
 from api.voice_bundle_helpers import voice_bundle_user_id
+from api.voice_consent import voice_consent
 from auth_middleware import check_admin_permission, get_current_user
 from auth_service_opt_in import service_opt_in
 from autobot_shared.auth.permissions import is_admin_role, role_value
@@ -32,6 +33,7 @@ from autobot_shared.logging_manager import get_logger
 from integrations.capability_registry import TTS, get_capability_registry
 from services.personality_service import resolve_voice_id
 from services.realtime_mcp_bridge import get_realtime_bridge
+from services.synthetic_audio import mark_synthetic
 from services.tts_client import VOICE_IN_USE_CODE, TTSReferenceAudioRejected, TTSVoiceInUse
 from services.tts_client import get_tts_client as _canonical_tts_client
 
@@ -125,13 +127,13 @@ async def _synthesized_audio_response(text: str, voice_id: str, language: str, s
         return StreamingResponse(
             _framed_audio_chunks(text, resolved_voice, language),
             media_type=AUDIO_STREAM_MEDIA_TYPE,
-            headers={AUDIO_STREAM_FRAMING_HEADER: AUDIO_STREAM_FRAMING},
+            headers=mark_synthetic({AUDIO_STREAM_FRAMING_HEADER: AUDIO_STREAM_FRAMING}),
         )
     wav_bytes = await resolve_tts_provider().synthesize(text, voice_id=resolved_voice, language=language)
     return Response(
         content=wav_bytes,
         media_type="audio/wav",
-        headers={"Content-Disposition": "attachment; filename=speech.wav"},
+        headers=mark_synthetic({"Content-Disposition": "attachment; filename=speech.wav"}),
     )
 
 
@@ -325,7 +327,11 @@ def _reference_rejected(exc: TTSReferenceAudioRejected) -> HTTPException:
     )
 
 
-@router.post("/clone-voice", response_model=None)  # Returns audio/wav Response — no Pydantic schema
+@router.post(  # Returns audio/wav Response — no Pydantic schema
+    "/clone-voice",
+    response_model=None,
+    responses={400: {"description": "No consent attestation (voice.consent_required)"}},
+)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="voice_clone_api",
@@ -336,8 +342,10 @@ async def voice_clone_api(
     text: str = Form(...),
     reference_audio: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
+    consent_self: bool = Form(False),
+    consent_speaker: str = Form(""),
 ):
-    """Zero-shot voice cloning via TTS worker. Returns audio/wav stream."""
+    """Zero-shot voice cloning via TTS worker; the speaker's consent is attested first (#23316). Returns audio/wav."""
     security_layer = request.app.state.security_layer
     user_role = role_value(current_user.get("role"))
     if not security_layer.check_permission(user_role, "allow_voice_speak"):
@@ -346,6 +354,7 @@ async def voice_clone_api(
             status_code=403,
             content={"message": "Permission denied to clone voice."},
         )
+    consent = voice_consent(current_user, consent_self, consent_speaker)
 
     # Function-local: the media package import chain is not inert (see _whisper_sync).
     from media.audio.reference_wav import to_reference_wav  # noqa: PLC0415
@@ -357,11 +366,11 @@ async def voice_clone_api(
         wav_bytes = await resolve_tts_provider().clone_voice(text, ref_bytes)
     except TTSReferenceAudioRejected as exc:
         raise _reference_rejected(exc) from exc
-    security_layer.audit_log("voice_clone", user_role, "success", {"text_preview": text[:50]})
+    security_layer.audit_log("voice_clone", user_role, "success", {"text_preview": text[:50], "consent": consent})
     return Response(
         content=wav_bytes,
         media_type="audio/wav",
-        headers={"Content-Disposition": "attachment; filename=cloned_speech.wav"},
+        headers=mark_synthetic({"Content-Disposition": "attachment; filename=cloned_speech.wav"}),
     )
 
 
@@ -384,7 +393,11 @@ async def voice_list_api():
     return voices
 
 
-@router.post("/voices/create", response_model=VoiceCreateResponse)
+@router.post(
+    "/voices/create",
+    response_model=VoiceCreateResponse,
+    responses={400: {"description": "No consent attestation (voice.consent_required)"}},
+)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="voice_create_api",
@@ -393,15 +406,19 @@ async def voice_list_api():
 async def voice_create_api(
     name: str = Form(...),
     audio: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+    consent_self: bool = Form(False),
+    consent_speaker: str = Form(""),
 ):
-    """Create a voice profile from reference audio."""
+    """Create a voice profile from reference audio; the speaker's consent is attested and stored with it (#23316)."""
+    consent = voice_consent(current_user, consent_self, consent_speaker)
     # Function-local: the media package import chain is not inert (see _whisper_sync).
     from media.audio.reference_wav import to_reference_wav  # noqa: PLC0415
     from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
 
     audio_bytes = await to_reference_wav(await read_capped_audio(audio), audio.filename)  # #18477: WAV for libsndfile
     try:
-        return await resolve_tts_provider().create_voice(name, audio_bytes, "ref.wav")
+        return await resolve_tts_provider().create_voice(name, audio_bytes, "ref.wav", consent=consent)
     except TTSReferenceAudioRejected as exc:
         raise _reference_rejected(exc) from exc
 

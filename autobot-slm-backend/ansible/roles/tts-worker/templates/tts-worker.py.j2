@@ -504,8 +504,8 @@ def _unsupported_audio() -> HTTPException:
     return HTTPException(422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": UNSUPPORTED_AUDIO_MESSAGE})
 
 
-def _run_create_voice(name: str, audio_path: str) -> str:
-    """Extract voice embedding and save as .safetensors."""
+def _run_create_voice(name: str, audio_path: str, consent: "dict | None" = None) -> str:
+    """Extract voice embedding and save as .safetensors, with the speaker's consent record (#23316)."""
     from pocket_tts import export_model_state
 
     _read_reference(audio_path)
@@ -520,6 +520,7 @@ def _run_create_voice(name: str, audio_path: str) -> str:
             "name": name,
             "created": datetime.now(timezone.utc).isoformat(),
             "file": f"{vid}.safetensors",
+            "consent": consent,
         }
         _save_metadata(meta)
     _voice_cache[vid] = voice_state
@@ -722,6 +723,8 @@ async def list_voices() -> JSONResponse:
                 "name": info.get("name", vid),
                 "builtin": False,
                 "created": info.get("created", ""),
+                # #23316: None for a voice created before consent was recorded, shown as "consent not recorded".
+                "consent": info.get("consent"),
             }
         )
     return JSONResponse(voices)
@@ -731,10 +734,17 @@ async def list_voices() -> JSONResponse:
 async def create_voice(
     name: str = Form(...),
     audio: UploadFile = File(...),
+    consent: str = Form(""),
 ) -> JSONResponse:
-    """Create voice profile from reference audio."""
+    """Create voice profile from reference audio; ``consent`` is the backend's attestation record as JSON (#23316)."""
     if not _model_loaded:
         raise HTTPException(503, detail=f"Model not ready: {_model_error}")
+    try:
+        consent_record = json.loads(consent) if consent else None
+    except ValueError as e:
+        raise HTTPException(400, detail="consent is not a JSON object") from e
+    if consent_record is not None and not isinstance(consent_record, dict):
+        raise HTTPException(400, detail="consent is not a JSON object")
     import tempfile
 
     audio_bytes = await audio.read()
@@ -744,7 +754,7 @@ async def create_voice(
         tmp_path = tmp.name
     loop = asyncio.get_event_loop()
     try:
-        vid = await loop.run_in_executor(None, _run_create_voice, name, tmp_path)
+        vid = await loop.run_in_executor(None, _run_create_voice, name, tmp_path, consent_record)
     except UndecodableReference as e:
         logger.warning("Voice creation: the reference audio could not be decoded: %s", e.__cause__)
         raise _unsupported_audio() from e
