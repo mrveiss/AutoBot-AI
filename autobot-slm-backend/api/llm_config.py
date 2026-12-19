@@ -442,13 +442,35 @@ def _llm_role_vars(config: SlmLLMConfig) -> Dict[str, object]:
     }
 
 
+# Each stored row and the role var(s) it becomes. A row that is not stored emits nothing, so the role's own
+# default applies; only an admin's saved choice is pinned onto every run (#23461).
+_ROW_ROLE_VARS: Dict[str, tuple] = {
+    "llm_ollama_host": ("llm_host",),
+    "llm_ollama_port": ("llm_port",),
+    "llm_gpu_models": ("llm_gpu_models_csv",),
+    "llm_cpu_models": ("llm_cpu_models_csv",),
+    "llm_max_loaded_models": ("llm_max_loaded_models",),
+    "llm_num_parallel": ("llm_num_parallel",),
+    "llm_keep_alive": ("llm_keep_alive",),
+    "llm_flash_attention": ("llm_flash_attention",),
+    "llm_kv_cache_type": ("llm_kv_cache_type",),
+}
+_LIST_ROWS = ("llm_gpu_models", "llm_cpu_models")
+
+
+def _is_stored(rows: Dict[str, str], key: str) -> bool:
+    """True when ``key`` holds a choice; an empty model list means the role's defaults (#19862)."""
+    return bool(rows.get(key)) and (key not in _LIST_ROWS or bool(_json_list(rows, key)))
+
+
 async def _stored_llm_role_vars(db: AsyncSession) -> Dict[str, object]:
-    """The saved config as ``llm`` role vars, for every playbook run (#23461); nothing saved yet means none."""
+    """The saved choices as ``llm`` role vars, for every playbook run (#23461): only vars whose row is stored."""
     rows = await _llm_rows(db)
-    return _llm_role_vars(_config_from_rows(rows)) if rows else {}
+    every = _llm_role_vars(_config_from_rows(rows))
+    return {var: every[var] for key, names in _ROW_ROLE_VARS.items() if _is_stored(rows, key) for var in names}
 
 
-register_role_vars_provider("llm", _stored_llm_role_vars)
+register_role_vars_provider("llm", _stored_llm_role_vars, [var for names in _ROW_ROLE_VARS.values() for var in names])
 
 
 @router.post("/apply", response_model=LLMApplyResponse)

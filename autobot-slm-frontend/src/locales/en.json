@@ -2754,6 +2754,7 @@
         "failedToSave": "Failed to save TTS worker configuration",
         "failedToApply": "Failed to apply TTS worker configuration",
         "saveBeforeApply": "Save the configuration before applying it",
+        "retry": "Retry",
         "dismissError": "Dismiss error"
       },
       "lLMFallbacksView": {},

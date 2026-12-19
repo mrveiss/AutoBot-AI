@@ -37,8 +37,10 @@ class _Db:
     def __init__(self, row=None) -> None:
         self.row = row
         self.commits = 0
+        self.queries = 0
 
     async def execute(self, _statement):
+        self.queries += 1
         result = MagicMock()
         result.scalar_one_or_none.return_value = self.row
         return result
@@ -114,7 +116,11 @@ def test_apply_pushes_the_stored_value_with_the_tts_playbook(tts, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_every_tts_worker_run_carries_the_stored_switch(tts):
+async def test_the_provider_declares_its_var_and_emits_the_stored_switch_only_when_saved(tts):
+    registered = role_settings._PROVIDERS["tts-worker"]
+    assert registered.var_names == ("tts_watermark_enabled",)
+
     saved = _Db(SimpleNamespace(key="tts_watermark_enabled", value="true"))
-    assert await role_settings.collect_role_vars(saved) == {"tts_watermark_enabled": "true"}
-    assert await role_settings.collect_role_vars(_Db()) == {}, "unsaved: the role default (off) applies"
+    assert await registered.provider(saved) == {"tts_watermark_enabled": "true"}
+    assert await registered.provider(_Db()) == {}, "unsaved: the role default (off) applies"
+    assert saved.queries == 1, "one query per read"

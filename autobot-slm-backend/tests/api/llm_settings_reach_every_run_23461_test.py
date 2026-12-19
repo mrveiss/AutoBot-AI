@@ -65,11 +65,11 @@ _SAVED = {
 
 
 @pytest.mark.asyncio
-async def test_a_later_llm_run_renders_the_saved_settings(llm, monkeypatch):
+async def test_a_later_llm_run_renders_the_saved_settings(llm, monkeypatch, tmp_path):
     llm_config, role_settings = llm
     _open_session_of(monkeypatch, role_settings, rt._Db(dict(_SAVED)))
 
-    merged, unsafe = await role_settings.merge_run_vars({}, {}, {"role_name": "llm"})
+    merged, unsafe = await role_settings.merge_run_vars({}, {"role_name": "llm"}, tmp_path, "update-llm-config.yml")
 
     assert merged == {
         "llm_host": "ollama.example.test",
@@ -88,22 +88,53 @@ async def test_a_later_llm_run_renders_the_saved_settings(llm, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_contrast_without_the_provider_the_run_carries_nothing_and_renders_the_role_defaults(llm, monkeypatch):
+async def test_contrast_without_the_provider_the_run_carries_nothing_and_renders_the_role_defaults(
+    llm, monkeypatch, tmp_path
+):
     """The #23461 defect: this is the merge as it was, and it holds no stored value."""
     llm_config, role_settings = llm
     _open_session_of(monkeypatch, role_settings, rt._Db(dict(_SAVED)))
     role_settings.unregister_role_vars_provider("llm")
 
-    merged, _ = await role_settings.merge_run_vars({}, {}, {"role_name": "llm"})
+    merged, _ = await role_settings.merge_run_vars({}, {"role_name": "llm"}, tmp_path, "update-llm-config.yml")
 
     assert merged == {"role_name": "llm"} and "llm_num_parallel" not in merged
 
 
 @pytest.mark.asyncio
-async def test_nothing_saved_yet_means_the_role_defaults_apply(llm, monkeypatch):
+async def test_nothing_saved_yet_means_the_role_defaults_apply(llm, monkeypatch, tmp_path):
     llm_config, role_settings = llm
     _open_session_of(monkeypatch, role_settings, rt._Db({}))
-    assert (await role_settings.merge_run_vars({}, {}, None))[0] == {}
+    assert (await role_settings.merge_run_vars({}, None, tmp_path, "update-llm-config.yml"))[0] == {}
+
+
+@pytest.mark.asyncio
+async def test_a_partial_save_pins_only_what_was_saved(llm, monkeypatch, tmp_path):
+    """A providers-only save stores no host or parallelism: the role's own defaults must still apply to them."""
+    llm_config, role_settings = llm
+    providers_only = {"llm_providers": json.dumps([{"name": "openai", "enabled": True}])}
+    _open_session_of(monkeypatch, role_settings, rt._Db(providers_only))
+
+    merged, _ = await role_settings.merge_run_vars({}, None, tmp_path, "update-llm-config.yml")
+    assert merged == {}, "no llm_host / llm_num_parallel / ... may be pinned from app defaults"
+
+    _open_session_of(monkeypatch, role_settings, rt._Db({**providers_only, "llm_num_parallel": "8"}))
+    merged, _ = await role_settings.merge_run_vars({}, None, tmp_path, "update-llm-config.yml")
+    assert merged == {"llm_num_parallel": 8}, "exactly the stored row's var"
+
+
+@pytest.mark.asyncio
+async def test_an_empty_saved_model_list_means_the_role_defaults(llm, monkeypatch, tmp_path):
+    llm_config, role_settings = llm
+    _open_session_of(monkeypatch, role_settings, rt._Db({"llm_gpu_models": "[]", "llm_cpu_models": "[]"}))
+    assert (await role_settings.merge_run_vars({}, None, tmp_path, "update-llm-config.yml"))[0] == {}
+
+
+def test_the_provider_declares_every_var_it_can_emit(llm):
+    llm_config, role_settings = llm
+    declared = set(role_settings._PROVIDERS["llm"].var_names)
+    every = set(llm_config._llm_role_vars(llm_config.SlmLLMConfig()))
+    assert declared == every, "the names a playbook scan looks for are exactly the vars a run can receive"
 
 
 def test_apply_builds_the_extra_vars_it_always_built(llm, monkeypatch):

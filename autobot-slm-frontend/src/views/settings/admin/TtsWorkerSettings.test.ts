@@ -82,4 +82,35 @@ describe('TtsWorkerSettings', () => {
 
     expect(wrapper.text()).toContain('playbook failed')
   })
+
+  it('a failed load disables every control, so Save cannot write off over a stored on, until Retry works', async () => {
+    getConfig.mockRejectedValueOnce(new Error('boom'))
+    const wrapper = await mountView()
+
+    expect(wrapper.find('[data-test="watermark"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-test="save"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-test="apply"]').attributes('disabled')).toBeDefined()
+
+    getConfig.mockResolvedValue({ config: { watermark_enabled: true } })
+    await wrapper.find('[data-test="retry"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="watermark"]').attributes('disabled')).toBeUndefined()
+    expect((wrapper.find('[data-test="watermark"]').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.find('[data-test="retry"]').exists()).toBe(false)
+  })
+
+  it('clears the success timer on unmount', async () => {
+    vi.useFakeTimers()
+    const clear = vi.spyOn(globalThis, 'clearTimeout')
+    const wrapper = await mountView()
+    await wrapper.find('[data-test="watermark"]').setValue(true)
+    await wrapper.find('[data-test="save"]').trigger('click')
+    await flushPromises()
+
+    wrapper.unmount()
+
+    expect(clear).toHaveBeenCalled()
+    vi.useRealTimers()
+  })
 })

@@ -70,20 +70,29 @@ def _role_vars(config: TtsWorkerConfig) -> Dict[str, str]:
     return {_WATERMARK_KEY: "true" if config.watermark_enabled else "false"}
 
 
-async def _load_config(db: AsyncSession) -> TtsWorkerConfig:
-    """The stored config; an unsaved switch is off."""
+async def _stored_row(db: AsyncSession):
+    """The stored watermark ``Setting`` row, or ``None`` (one query)."""
     result = await db.execute(select(Setting).where(Setting.key == _WATERMARK_KEY))
-    row = result.scalar_one_or_none()
+    return result.scalar_one_or_none()
+
+
+def _config_of(row) -> TtsWorkerConfig:
+    """The config a stored row describes; an unsaved switch is off."""
     return TtsWorkerConfig(watermark_enabled=bool(row) and str(row.value).lower() == "true")
+
+
+async def _load_config(db: AsyncSession) -> TtsWorkerConfig:
+    """The stored config."""
+    return _config_of(await _stored_row(db))
 
 
 async def _stored_role_vars(db: AsyncSession) -> Dict[str, str]:
     """Stored vars for every ``tts-worker`` run (#23461); nothing saved yet means the role default."""
-    result = await db.execute(select(Setting).where(Setting.key == _WATERMARK_KEY))
-    return _role_vars(await _load_config(db)) if result.scalar_one_or_none() else {}
+    row = await _stored_row(db)
+    return _role_vars(_config_of(row)) if row else {}
 
 
-register_role_vars_provider("tts-worker", _stored_role_vars)
+register_role_vars_provider("tts-worker", _stored_role_vars, [_WATERMARK_KEY])
 
 
 @router.get("", response_model=TtsWorkerConfigResponse)

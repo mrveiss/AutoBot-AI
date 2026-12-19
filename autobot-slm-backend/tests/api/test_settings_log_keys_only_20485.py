@@ -14,12 +14,13 @@ from __future__ import annotations
 import importlib.util
 import logging
 import sys
-import types
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from _service_stubs import load_role_settings
+from _service_stubs import stub_module as _module
 from fastapi import Response
 from pydantic import BaseModel
 
@@ -41,15 +42,6 @@ class _Row:
         self.__dict__.update(kw)
 
 
-def _module(monkeypatch, name: str, **attrs) -> types.ModuleType:
-    mod = types.ModuleType(name)
-    mod.__path__ = []  # type: ignore[attr-defined]
-    for attr, value in attrs.items():
-        setattr(mod, attr, value)
-    monkeypatch.setitem(sys.modules, name, mod)
-    return mod
-
-
 @pytest.fixture()
 def settings_mod(monkeypatch):
     _module(monkeypatch, "sqlalchemy", select=lambda *_a: SimpleNamespace(where=lambda *_b: None))
@@ -62,7 +54,6 @@ def settings_mod(monkeypatch):
     _module(monkeypatch, "services.auth", get_current_user=lambda: None, require_permission=lambda _p: (lambda: None))
     _module(monkeypatch, "services.database", get_db=lambda: None)
     _module(monkeypatch, "services.playbook_executor", get_playbook_executor=lambda: None)
-    _module(monkeypatch, "services.role_settings", upsert_setting=AsyncMock())  # #23461: the shared upsert
     _module(monkeypatch, "autobot_shared")
     _module(monkeypatch, "autobot_shared.auth")
     perm = SimpleNamespace(ADMIN_CONFIG_READ="r", ADMIN_CONFIG_WRITE="w")
@@ -71,6 +62,7 @@ def settings_mod(monkeypatch):
     monkeypatch.setitem(sys.modules, "autobot_shared.settings_version", _real_settings_version)
     # PR #20536 adds `from api.security import create_audit_log`; stub it so this survives that merge.
     _module(monkeypatch, "api.security", create_audit_log=AsyncMock())
+    load_role_settings(monkeypatch)  # #23461: the real shared upsert, after the stubs it binds
     spec = importlib.util.spec_from_file_location("_settings_under_test_20485", _BACKEND / "api/settings.py")
     mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
     monkeypatch.setitem(sys.modules, spec.name, mod)

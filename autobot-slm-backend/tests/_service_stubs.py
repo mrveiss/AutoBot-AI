@@ -1,0 +1,62 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The one stubbing helper for tests that load an ``api/*.py`` module by path under a hollow ``services`` package.
+
+Four tests each carried their own copy of ``_module`` and each stubbed ``services`` as an empty package, so every new
+``services.*`` import in the module under test broke all of them one by one (#23461). They share this instead, and
+:func:`load_role_settings` loads the REAL ``services/role_settings.py`` (the shared ``upsert_setting`` and the
+provider registry) with only its three leaf dependencies stubbed.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import logging
+import sys
+import types
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+
+
+class _SecretsUnavailable(RuntimeError):
+    """Stands in for ``services.ansible_secrets.DeploySecretUnavailable``."""
+
+
+async def _no_deploy_ref(_playbook_name: str) -> dict:
+    return {}
+
+
+def stub_module(monkeypatch, name: str, **attrs) -> types.ModuleType:
+    """Install ``name`` in ``sys.modules`` for the test; importable as a package parent (empty ``__path__``)."""
+    module = types.ModuleType(name)
+    module.__path__ = []  # type: ignore[attr-defined]
+    for attr, value in attrs.items():
+        setattr(module, attr, value)
+    monkeypatch.setitem(sys.modules, name, module)
+    return module
+
+
+def load_role_settings(monkeypatch) -> types.ModuleType:
+    """The real ``services/role_settings.py``, loaded by path.
+
+    Call it AFTER the test has stubbed ``sqlalchemy``, ``models.database`` and ``services``: the module binds
+    them at import. Only ``autobot_shared.logging_manager``, ``services.ansible_secrets`` (no secret var names,
+    no scanner hit) and ``services.rollback_target`` (no deploy ref) are stubbed here.
+    """
+    stub_module(monkeypatch, "autobot_shared.logging_manager", get_logger=logging.getLogger)
+    stub_module(
+        monkeypatch,
+        "services.ansible_secrets",
+        _SECRET_TO_ANSIBLE_VAR={},
+        DeploySecretUnavailable=_SecretsUnavailable,
+        references_names=lambda *_args: False,
+    )
+    stub_module(monkeypatch, "services.rollback_target", deploy_ref_vars=_no_deploy_ref)
+    spec = importlib.util.spec_from_file_location("services.role_settings", _BACKEND / "services/role_settings.py")
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    monkeypatch.setitem(sys.modules, "services.role_settings", module)
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module

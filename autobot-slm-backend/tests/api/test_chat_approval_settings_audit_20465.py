@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,6 +21,8 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from _service_stubs import load_role_settings  # noqa: E402
+from _service_stubs import stub_module as _module  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
@@ -30,10 +31,6 @@ from autobot_shared import settings_version as _real_settings_version  # noqa: E
 from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
 
 _BACKEND = Path(__file__).resolve().parents[2]
-
-
-async def _noop_upsert(*_a, **_k) -> None:
-    """Stands in for ``services.role_settings.upsert_setting`` (#23461); these tests write no time settings."""
 
 
 _RELAXED = "chat.relaxed_approval_categories"
@@ -101,15 +98,6 @@ class _SettingUpdate(BaseModel):
     description: str | None = None
 
 
-def _module(monkeypatch, name: str, **attrs) -> types.ModuleType:
-    mod = types.ModuleType(name)
-    mod.__path__ = []  # type: ignore[attr-defined]
-    for attr, value in attrs.items():
-        setattr(mod, attr, value)
-    monkeypatch.setitem(sys.modules, name, mod)
-    return mod
-
-
 async def _no_db():
     yield None
 
@@ -146,12 +134,12 @@ def build(monkeypatch):
     _module(monkeypatch, "services.auth", get_current_user=_admin, require_permission=lambda _p: _admin)
     _module(monkeypatch, "services.database", get_db=_no_db)
     _module(monkeypatch, "services.playbook_executor", get_playbook_executor=lambda: None)
-    _module(monkeypatch, "services.role_settings", upsert_setting=_noop_upsert)  # #23461: the shared upsert
     _module(monkeypatch, "api")
     _module(monkeypatch, "api.security", create_audit_log=_audit)
     _module(monkeypatch, "autobot_shared")
     _stub_auth_and_version(monkeypatch)
 
+    load_role_settings(monkeypatch)  # #23461: the real shared upsert, after the stubs it binds
     spec = importlib.util.spec_from_file_location("_settings_under_test_20465", _BACKEND / "api/settings.py")
     mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
     monkeypatch.setitem(sys.modules, "_settings_under_test_20465", mod)

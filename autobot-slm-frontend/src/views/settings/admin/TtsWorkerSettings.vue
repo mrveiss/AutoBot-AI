@@ -11,7 +11,7 @@ import { BaseAlert } from '@autobot/ui'
  * pushed to the nodes that run the TTS worker via Ansible.
  */
 
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTtsWorkerConfigApi, type TtsWorkerConfig } from '@/composables/useTtsWorkerConfigApi'
 import { autobotApiErrorMessage } from '@/composables/useAutobotApi'
@@ -25,6 +25,9 @@ const applying = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
 const hasUnsavedChanges = ref(false)
+// A failed load leaves the defaults on screen; saving them would overwrite a stored "on" with "off".
+const loadFailed = ref(false)
+let successTimer: ReturnType<typeof setTimeout> | null = null
 
 const config = reactive<TtsWorkerConfig>({ watermark_enabled: false })
 
@@ -34,7 +37,8 @@ function markDirty() {
 
 function showSuccessMsg(msg: string) {
   success.value = msg
-  setTimeout(() => { success.value = null }, 3000)
+  if (successTimer) clearTimeout(successTimer)
+  successTimer = setTimeout(() => { success.value = null }, 3000)
 }
 
 async function fetchConfig(): Promise<void> {
@@ -44,7 +48,9 @@ async function fetchConfig(): Promise<void> {
     const resp = await api.getConfig()
     Object.assign(config, resp.config)
     hasUnsavedChanges.value = false
+    loadFailed.value = false
   } catch (e: unknown) {
+    loadFailed.value = true
     error.value = autobotApiErrorMessage(e, t('settings.admin.ttsWorkerSettings.failedToLoad'))
   } finally {
     loading.value = false
@@ -88,6 +94,7 @@ async function applyToNodes(): Promise<void> {
 }
 
 onMounted(fetchConfig)
+onBeforeUnmount(() => { if (successTimer) clearTimeout(successTimer) })
 </script>
 
 <template>
@@ -102,10 +109,19 @@ onMounted(fetchConfig)
         <p class="text-sm text-autobot-text-tertiary mt-1">{{ $t('settings.admin.ttsWorkerSettings.description') }}</p>
       </div>
       <div class="flex items-center gap-3">
+        <button
+          v-if="loadFailed"
+          data-test="retry"
+          :disabled="loading"
+          class="px-4 py-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active disabled:opacity-50 transition-colors text-sm font-medium"
+          @click="fetchConfig"
+        >
+          {{ $t('settings.admin.ttsWorkerSettings.retry') }}
+        </button>
         <span v-if="hasUnsavedChanges" class="text-sm text-autobot-warning font-medium">{{ $t('settings.admin.ttsWorkerSettings.unsavedChanges') }}</span>
         <button
           data-test="save"
-          :disabled="!hasUnsavedChanges || saving"
+          :disabled="loadFailed || !hasUnsavedChanges || saving"
           class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-sm font-medium"
           @click="saveConfig"
         >
@@ -113,7 +129,7 @@ onMounted(fetchConfig)
         </button>
         <button
           data-test="apply"
-          :disabled="hasUnsavedChanges || applying"
+          :disabled="loadFailed || hasUnsavedChanges || applying"
           class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-sm font-medium"
           @click="applyToNodes"
         >
@@ -128,7 +144,7 @@ onMounted(fetchConfig)
           v-model="config.watermark_enabled"
           data-test="watermark"
           type="checkbox"
-          :disabled="loading"
+          :disabled="loading || loadFailed"
           class="mt-1 h-4 w-4 rounded border-autobot-border-strong"
           @change="markDirty"
         />

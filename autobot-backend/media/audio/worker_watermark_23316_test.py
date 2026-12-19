@@ -16,6 +16,7 @@ import hashlib
 import logging
 import sys
 import types
+from pathlib import Path
 from unittest.mock import patch
 
 import jinja2
@@ -94,7 +95,42 @@ def test_watermark_on_marks_the_samples_and_logs_its_cost(caplog, fixed_scale, m
     assert f"watermark_ms=1.5 audio_ms=0 mode={mode}" in caplog.text  # 4 samples at 24 kHz is 0.17 ms
 
 
+def _worker_namespace(enabled: bool, load_module):
+    return load_tts_worker_template(
+        {"_preload_watermark"},
+        provide={"TTS_WATERMARK": enabled, "_load_watermark_module": load_module, "logger": logging.getLogger("t")},
+    )
+
+
+def test_startup_preloads_weights_and_generator_when_the_switch_is_on():
+    calls: list[str] = []
+    module = types.SimpleNamespace(
+        ensure_weights=lambda: calls.append("weights"), load_watermarker=lambda: calls.append("generator")
+    )
+    _worker_namespace(True, lambda: module)["_preload_watermark"]()
+    assert calls == ["weights", "generator"]
+
+
+def test_startup_loads_nothing_when_the_switch_is_off():
+    def _forbidden():
+        raise AssertionError("the watermark module must not load while the switch is off")
+
+    _worker_namespace(False, _forbidden)["_preload_watermark"]()
+
+
+def test_a_preload_failure_is_logged_with_its_cause_and_stops_startup(caplog):
+    def _broken():
+        raise ImportError("No module named 'audioseal'")
+
+    module = types.SimpleNamespace(ensure_weights=lambda: None, load_watermarker=_broken)
+    with caplog.at_level(logging.ERROR, logger="t"), pytest.raises(ImportError, match="audioseal"):
+        _worker_namespace(True, lambda: module)["_preload_watermark"]()
+    assert "refusing to start" in caplog.text and "audioseal" in caplog.text
+
+
 # --- tts-watermark.py.j2: weights are verified before AudioSeal loads them ------------------------------------
+
+_FRAME = 6000  # the stub generator, like the real one, refuses input shorter than a regular 250 ms chunk
 
 
 class _Tensor:
@@ -111,20 +147,25 @@ class _Tensor:
         return self.array
 
 
+def _generator(x, sample_rate):
+    if x.array.shape[-1] < _FRAME:
+        raise ValueError("input shorter than one frame")
+    return _Tensor(x.array + np.float32(0.5))
+
+
 @pytest.fixture
 def watermark_module(tmp_path, monkeypatch):
     weights = {name: tmp_path / name for name in ("generator_base.pth", "detector_base.pth")}
     for path in weights.values():
         path.write_bytes(b"weights:" + path.name.encode())
-    loaded: list[str] = []
+    loaded: list[tuple[str, bytes]] = []
+    downloads: list[dict] = []
 
     class _AudioSeal:
         @staticmethod
         def load_generator(path):
-            loaded.append(path)
-            return lambda x, sample_rate: _Tensor(x.array + np.float32(0.5))
-
-    downloads: list[dict] = []
+            loaded.append((path, Path(path).read_bytes()))  # what the library sees at load time
+            return _generator
 
     def _download(**kwargs):
         downloads.append(kwargs)
@@ -137,8 +178,7 @@ def watermark_module(tmp_path, monkeypatch):
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)  # nosec B701
     source = env.from_string((_TEMPLATES / "tts-watermark.py.j2").read_text(encoding="utf-8"))
     module = types.ModuleType("tts_watermark_under_test")
-    code = compile(source.render(tts_models_dir=str(tmp_path)), "tts-watermark.py", "exec")
-    exec(code, module.__dict__)  # nosec B102 - our own repo template
+    exec(compile(source.render(), "tts-watermark.py", "exec"), module.__dict__)  # nosec B102 - our own template
     return types.SimpleNamespace(module=module, weights=weights, loaded=loaded, downloads=downloads)
 
 
@@ -150,19 +190,57 @@ def test_a_sha256_mismatch_fails_closed_and_audioseal_never_loads(watermark_modu
     w = watermark_module  # the pinned digests do not match the stand-in files
     with pytest.raises(RuntimeError, match="sha256"):
         w.module.load_watermarker()
+    with pytest.raises(RuntimeError, match="sha256"):
+        w.module.ensure_weights()
     assert w.loaded == [] and w.module._generator is None
 
 
-def test_verified_weights_are_fetched_at_the_pinned_revision_and_loaded_from_the_local_path(watermark_module):
+def test_verified_weights_load_from_the_hashed_bytes_in_a_private_copy_then_it_is_removed(watermark_module):
     w = watermark_module
     _trust_the_files(w)
 
-    marked, elapsed_ms = w.module.watermark(_SAMPLES, _RATE)
+    marked, elapsed_ms = w.module.watermark(np.zeros(_FRAME, dtype=np.float32), _RATE)
 
     assert {d["revision"] for d in w.downloads} == {w.module.AUDIOSEAL_REVISION}
     assert {d["repo_id"] for d in w.downloads} == {"facebook/audioseal"}
-    assert w.loaded == [str(w.weights["generator_base.pth"])]
-    np.testing.assert_allclose(marked, _SAMPLES + 0.5)
+    assert all("cache_dir" not in d for d in w.downloads), "the default HuggingFace cache (HF_HOME), one layout"
+    ((path, seen),) = w.loaded
+    assert seen == w.weights["generator_base.pth"].read_bytes()
+    assert Path(path) != w.weights["generator_base.pth"] and not Path(path).exists()
+    np.testing.assert_allclose(marked, 0.5)
     assert marked.dtype == np.float32 and elapsed_ms >= 0
-    w.module.watermark(_SAMPLES, _RATE)
+
+
+def test_ensure_weights_verifies_both_files(watermark_module):
+    w = watermark_module
+    _trust_the_files(w)
+    w.module.ensure_weights()
+    assert {d["filename"] for d in w.downloads} == {"generator_base.pth", "detector_base.pth"}
+
+
+def test_once_loaded_a_chunk_takes_no_lock(watermark_module):
+    w = watermark_module
+    _trust_the_files(w)
+    w.module.load_watermarker()
+
+    class _Forbidden:
+        def __enter__(self):
+            raise AssertionError("the per-chunk path must not take the load lock")
+
+        def __exit__(self, *_exc):
+            return False
+
+    w.module._lock = _Forbidden()
+    w.module.watermark(np.zeros(_FRAME, dtype=np.float32), _RATE)
     assert len(w.loaded) == 1, "the generator loads once"
+
+
+@pytest.mark.parametrize("frames", [1, 100, _FRAME - 1])
+def test_a_tail_chunk_shorter_than_a_frame_is_padded_and_trimmed_not_a_crash(watermark_module, frames):
+    w = watermark_module
+    _trust_the_files(w)
+
+    marked, _ = w.module.watermark(np.full(frames, 0.25, dtype=np.float32), _RATE)
+
+    assert marked.shape == (frames,)
+    np.testing.assert_allclose(marked, 0.75)

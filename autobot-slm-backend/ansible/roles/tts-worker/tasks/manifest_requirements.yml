@@ -1,0 +1,44 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# The pip requirements this role installs by name, READ from autobot-tts-worker/requirements.txt
+# instead of restated here (#18127: a hand-copied floor drifted when a dependabot bump moved the
+# manifest). One declaration, the manifest. Included by main.yml (torch, and the watermark packages
+# for a node provisioned with the switch on) and by code_only.yml (the watermark packages, for the
+# config playbook), so both install the same values.
+#
+# Read from the CONTROLLER via role_path, whose depth is fixed (#20509), the same anchor
+# `_shared/tasks/stage_shared_manifests.yml` uses for `constraints/shared.txt`; the component
+# manifest is not synced to the node, so it cannot be read from there.
+#
+# `[^\s#]*` stops at whitespace, so a trailing comment is excluded and so is an environment
+# marker. A marker would be silently dropped, which is why the assert below also fails if an
+# extracted value is not that package's requirement.
+- name: "TTS Worker | Read the package requirements from the component manifest (#18127, #23316)"
+  ansible.builtin.set_fact:
+    _tts_manifest_requirements: >-
+      {{ _tts_manifest_requirements | default({}) | combine({
+           item: lookup('file', role_path ~ '/../../../../autobot-tts-worker/requirements.txt')
+                 | regex_search('^' ~ item ~ '(?![A-Za-z0-9_.-])[^\s#]*', multiline=True)
+         }) }}
+  loop:
+    - torch
+    - audioseal
+    - huggingface_hub
+  tags: ['tts', 'packages']
+
+# Fail closed: an unreadable manifest or a renamed package would otherwise render an empty pip
+# name, and `pip install ""` is not an error pip reports usefully.
+- name: "TTS Worker | Every requirement must have been found in the manifest (#18127, #23316)"
+  ansible.builtin.assert:
+    that:
+      - _tts_manifest_requirements[item] is string
+      - _tts_manifest_requirements[item].startswith(item)
+    fail_msg: >-
+      Could not read a {{ item }} requirement from autobot-tts-worker/requirements.txt
+      (got {{ _tts_manifest_requirements[item] | default('<undefined>') }}). This role takes
+      the version from that manifest (#18127).
+  loop: "{{ _tts_manifest_requirements | list }}"
+  tags: ['tts', 'packages']

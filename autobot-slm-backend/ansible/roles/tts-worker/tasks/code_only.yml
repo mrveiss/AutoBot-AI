@@ -31,6 +31,29 @@
     app_log_dir_group: "{{ tts_group }}"
   tags: ['tts', 'deploy']
 
+# #23316: a node provisioned before the watermark existed has no audioseal in its venv, and the
+# worker refuses to start with TTS_WATERMARK on and no watermark. So the switch installs the
+# packages in the same step that renders it. Versions come from the component manifest, as torch's do.
+- name: "TTS Worker | Read the watermark package requirements (#23316)"
+  ansible.builtin.include_tasks: manifest_requirements.yml
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'deploy']
+
+- name: "TTS Worker | Install the watermark packages into the worker venv (#23316)"
+  ansible.builtin.pip:
+    name:
+      - "{{ _tts_manifest_requirements['audioseal'] }}"
+      - "{{ _tts_manifest_requirements['huggingface_hub'] }}"
+    virtualenv: "{{ tts_install_dir }}/venv"
+    state: present
+  become_user: "{{ tts_user }}"
+  environment:
+    PIP_DEFAULT_TIMEOUT: "300"
+  timeout: 900  # AudioSeal pulls omegaconf and einops; cap it like the model downloads
+  when: tts_watermark_enabled | bool
+  notify: restart tts-worker
+  tags: ['tts', 'deploy']
+
 - name: "TTS Worker | Deploy tts-worker.py"
   ansible.builtin.template:
     src: tts-worker.py.j2

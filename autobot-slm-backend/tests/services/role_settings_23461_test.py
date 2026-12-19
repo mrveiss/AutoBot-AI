@@ -15,7 +15,7 @@ import pytest
 
 from models.database import Setting
 from services import role_settings
-from services.ansible_secrets import _SECRET_TO_ANSIBLE_VAR
+from services.ansible_secrets import _SECRET_TO_ANSIBLE_VAR, DeploySecretUnavailable
 
 _SECRET_VAR = _SECRET_TO_ANSIBLE_VAR["hf_token"]  # the var a stored secret becomes (tts_hf_token)
 
@@ -26,17 +26,38 @@ def _empty_registry(monkeypatch):
     monkeypatch.setattr(role_settings, "_PROVIDERS", {})
 
 
-@pytest.fixture()
-def run_session(monkeypatch):
-    """What ``merge_run_vars`` opens for its read: a session of its own, as ``fetch_deploy_secrets`` does."""
-    session = object()
+class _Sessions:
+    """``database.db_service``: every ``session()`` is a new object, and one that saw an exception is noted."""
+
+    def __init__(self) -> None:
+        self.opened: list = []
+        self.failed: list = []
 
     @asynccontextmanager
-    async def _session():
-        yield session
+    async def session(self):
+        session = object()
+        self.opened.append(session)
+        try:
+            yield session
+        except Exception:
+            self.failed.append(session)
+            raise
 
-    monkeypatch.setattr(role_settings.database, "db_service", SimpleNamespace(session=_session))
-    return session
+
+@pytest.fixture()
+def sessions(monkeypatch) -> _Sessions:
+    """What ``merge_run_vars`` opens for its reads: sessions of its own, as ``fetch_deploy_secrets`` does."""
+    fake = _Sessions()
+    monkeypatch.setattr(role_settings.database, "db_service", fake)
+    return fake
+
+
+@pytest.fixture()
+def ansible_dir(tmp_path):
+    """An ansible tree with a playbook that uses ``a_var`` and one that uses nothing of any role's."""
+    (tmp_path / "uses.yml").write_text("- hosts: all\n  vars:\n    x: '{{ a_var }}'\n", encoding="utf-8")
+    (tmp_path / "plain.yml").write_text("- hosts: all\n  tasks: []\n", encoding="utf-8")
+    return tmp_path
 
 
 def _provider(values: dict):
@@ -46,12 +67,24 @@ def _provider(values: dict):
     return _provide
 
 
+async def _broken(_db):
+    raise ValueError("bad json")
+
+
 def _db(existing=None) -> MagicMock:
     result = MagicMock()
     result.scalar_one_or_none.return_value = existing
     db = MagicMock()
     db.execute = AsyncMock(return_value=result)
     return db
+
+
+def _register(role: str, values: dict, names=None) -> None:
+    role_settings.register_role_vars_provider(role, _provider(values), names if names is not None else list(values))
+
+
+async def _merge(ansible_dir, playbook="plain.yml", secrets=None, extra=None):
+    return await role_settings.merge_run_vars(secrets or {}, extra, ansible_dir, playbook)
 
 
 @pytest.mark.asyncio
@@ -68,13 +101,6 @@ async def test_upsert_creates_a_missing_row_and_updates_an_existing_one():
     db.add.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_collect_role_vars_merges_every_registered_provider():
-    role_settings.register_role_vars_provider("one", _provider({"a": "1"}))
-    role_settings.register_role_vars_provider("two", _provider({"b": 2}))
-    assert await role_settings.collect_role_vars(object()) == {"a": "1", "b": 2}
-
-
 def test_a_secret_named_role_var_is_refused_at_write_time():
     with pytest.raises(role_settings.RoleVarShadowsSecret, match=_SECRET_VAR):
         role_settings.refuse_secret_named_vars("tts-worker", {"tts_watermark_enabled": "true", _SECRET_VAR: "x"})
@@ -82,44 +108,77 @@ def test_a_secret_named_role_var_is_refused_at_write_time():
 
 
 @pytest.mark.asyncio
-async def test_a_secret_named_role_var_is_dropped_loudly_at_merge_time(caplog):
-    # pragma: allowlist nextline secret
-    role_settings.register_role_vars_provider("bad", _provider({_SECRET_VAR: "from-settings", "ok": "1"}))
-    with caplog.at_level(logging.ERROR):
-        assert await role_settings.collect_role_vars(object()) == {"ok": "1"}
-    assert _SECRET_VAR in caplog.text and "from-settings" not in caplog.text
+async def test_every_provider_is_merged_and_the_caller_wins(sessions, ansible_dir):
+    _register("one", {"a": "1", "same": "role"})
+    _register("two", {"b": 2})
+
+    merged, unsafe = await _merge(ansible_dir, extra={"same": "caller"})
+
+    assert merged == {"a": "1", "b": 2, "same": "caller"}
+    assert set(unsafe) == {"a", "b", "same"}  # role vars and the caller's, all literal (#19005)
 
 
 @pytest.mark.asyncio
-async def test_a_secret_wins_over_a_role_var_of_the_same_name(run_session):
+async def test_a_secret_wins_over_a_role_var_of_the_same_name(sessions, ansible_dir, caplog):
     """Precedence: secrets, then role vars, then the deploy ref, then the caller's vars."""
     # pragma: allowlist nextline secret
-    role_settings.register_role_vars_provider("bad", _provider({_SECRET_VAR: "from-settings", "stored": "role"}))
+    _register("bad", {_SECRET_VAR: "from-settings", "stored": "role"})
     secrets = {_SECRET_VAR: "from-vault"}  # pragma: allowlist secret
 
-    merged, _ = await role_settings.merge_run_vars(secrets, {"deploy_ref": "abc"}, {"stored": "caller"})
-
-    assert merged == {_SECRET_VAR: "from-vault", "stored": "caller", "deploy_ref": "abc"}  # pragma: allowlist secret
-    assert (await role_settings.merge_run_vars(secrets, {}, None))[0]["stored"] == "role"
-
-
-@pytest.mark.asyncio
-async def test_role_vars_and_caller_vars_are_unsafe_but_secrets_are_not(run_session):
-    role_settings.register_role_vars_provider("one", _provider({"a": "1"}))
-    merged, unsafe = await role_settings.merge_run_vars({_SECRET_VAR: "s"}, {}, {"c": "3"})
-    assert set(unsafe) == {"a", "c"} and _SECRET_VAR in merged
-
-
-@pytest.mark.asyncio
-async def test_a_failing_provider_is_logged_and_skipped_not_fatal(run_session, caplog):
-    async def _broken(_db):
-        raise ValueError("bad json")
-
-    role_settings.register_role_vars_provider("broken", _broken)
-    role_settings.register_role_vars_provider("fine", _provider({"a": "1"}))
     with caplog.at_level(logging.ERROR):
-        merged, _ = await role_settings.merge_run_vars({}, {}, None)
-    assert merged == {"a": "1"} and "broken" in caplog.text
+        merged, unsafe = await _merge(ansible_dir, secrets=secrets)
+
+    assert merged == {_SECRET_VAR: "from-vault", "stored": "role"}  # pragma: allowlist secret
+    assert _SECRET_VAR not in unsafe, "a secret stays plain"
+    assert "from-settings" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_failing_provider_refuses_a_playbook_that_uses_its_vars(sessions, ansible_dir):
+    role_settings.register_role_vars_provider("broken", _broken, ["a_var"])
+
+    with pytest.raises(role_settings.RoleSettingsUnavailable, match="broken") as refused:
+        await _merge(ansible_dir, "uses.yml")
+
+    assert isinstance(refused.value, DeploySecretUnavailable), "the executor's existing refusal path catches it"
+    assert "bad json" not in str(refused.value), "the message names the role and the exception type, never a value"
+
+
+@pytest.mark.asyncio
+async def test_a_failing_provider_only_warns_for_a_playbook_that_does_not_use_its_vars(sessions, ansible_dir, caplog):
+    role_settings.register_role_vars_provider("broken", _broken, ["a_var"])
+    _register("fine", {"b": "2"})
+
+    with caplog.at_level(logging.WARNING):
+        merged, _ = await _merge(ansible_dir, "plain.yml")
+
+    assert merged == {"b": "2"} and "broken" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_each_provider_reads_in_a_session_of_its_own_so_one_failure_cannot_cascade(sessions, ansible_dir):
+    seen: list = []
+
+    async def _second(db):
+        seen.append(db)
+        return {"b": "2"}
+
+    role_settings.register_role_vars_provider("broken", _broken, ["a_var"])
+    role_settings.register_role_vars_provider("fine", _second, ["b"])
+
+    merged, _ = await _merge(ansible_dir, "plain.yml")
+
+    assert merged == {"b": "2"}
+    assert len(sessions.opened) == 2 and sessions.opened[0] is not sessions.opened[1]
+    assert sessions.failed == [sessions.opened[0]], "only the failing provider's session saw the exception"
+    assert seen == [sessions.opened[1]], "the next provider did not inherit the failed session"
+
+
+def test_the_scanner_is_the_one_the_secrets_use(ansible_dir):
+    from services.ansible_secrets import references_names
+
+    assert references_names(ansible_dir, ansible_dir / "uses.yml", ("a_var",))
+    assert not references_names(ansible_dir, ansible_dir / "plain.yml", ("a_var",))
 
 
 @pytest.mark.asyncio

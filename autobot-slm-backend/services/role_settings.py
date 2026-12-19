@@ -8,10 +8,13 @@ Stored role settings: the one home that carries admin-saved role config into eve
 Each role that has an admin settings page registers ONE vars provider here. ``PlaybookExecutor`` merges
 every provider's vars into every run, so a later run of the role renders the saved values and not the role
 defaults. A role var may never share a name with a secret-derived var (``_SECRET_TO_ANSIBLE_VAR``): saving
-such a setting is refused, and a run merges secrets last, so a secret always wins.
+such a setting is refused when saved, and in a run's merge a secret always wins.
 """
 
-from typing import Any, Awaitable, Callable, Dict, List, Mapping, Tuple
+import asyncio
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Tuple
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -20,17 +23,37 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger
 from models.database import Node, Setting
 from services import database
-from services.ansible_secrets import _SECRET_TO_ANSIBLE_VAR
+from services.ansible_secrets import _SECRET_TO_ANSIBLE_VAR, DeploySecretUnavailable, references_names
+from services.rollback_target import deploy_ref_vars
 
 logger = get_logger(__name__)
 
 RoleVarsProvider = Callable[[AsyncSession], Awaitable[Dict[str, Any]]]
 
-_PROVIDERS: Dict[str, RoleVarsProvider] = {}
+
+@dataclass(frozen=True)
+class _Registered:
+    """A role's provider and the var names it DECLARED at registration (what a playbook scan looks for)."""
+
+    provider: RoleVarsProvider
+    var_names: Tuple[str, ...]
+
+
+_PROVIDERS: Dict[str, _Registered] = {}
 
 
 class RoleVarShadowsSecret(ValueError):
     """A role var carries the name of a secret-derived var; secrets are never settable through role settings."""
+
+
+class RoleSettingsUnavailable(DeploySecretUnavailable):
+    """A playbook that references a role's stored vars could not read them; running it would render defaults."""
+
+    def __init__(self, role_name: str, cause: Exception) -> None:
+        RuntimeError.__init__(
+            self, f"run aborted: the stored settings of role '{role_name}' could not be read ({type(cause).__name__})"
+        )
+        self.key = None
 
 
 async def upsert_setting(db: AsyncSession, key: str, value: str, desc: str) -> None:
@@ -43,9 +66,13 @@ async def upsert_setting(db: AsyncSession, key: str, value: str, desc: str) -> N
         db.add(Setting(key=key, value=value, description=desc))
 
 
-def register_role_vars_provider(role_name: str, provider: RoleVarsProvider) -> None:
-    """Register ``provider`` as the (only) source of ``role_name``'s stored vars; re-registering replaces it."""
-    _PROVIDERS[role_name] = provider
+def register_role_vars_provider(role_name: str, provider: RoleVarsProvider, var_names: Iterable[str]) -> None:
+    """Register ``provider`` as the (only) source of ``role_name``'s stored vars; re-registering replaces it.
+
+    ``var_names`` is every var the provider can emit. A playbook that mentions none of them cannot be
+    affected by this role's settings, which is what lets a failing provider be survived (see ``merge_run_vars``).
+    """
+    _PROVIDERS[role_name] = _Registered(provider, tuple(var_names))
 
 
 def unregister_role_vars_provider(role_name: str) -> None:
@@ -67,48 +94,52 @@ def refuse_secret_named_vars(role_name: str, role_vars: Mapping[str, Any]) -> No
 
 async def _provider_vars(role_name: str, db: AsyncSession) -> Dict[str, Any]:
     """One role's vars with secret-named keys dropped, loudly: at merge time the secrets win."""
-    role_vars = await _PROVIDERS[role_name](db)
+    role_vars = await _PROVIDERS[role_name].provider(db)
     clash = secret_named_vars(role_vars)
     if clash:
         logger.error("Role '%s' vars named like secrets are dropped, the secrets win: %s", role_name, clash)
     return {k: v for k, v in role_vars.items() if k not in clash}
 
 
-async def collect_role_vars(db: AsyncSession) -> Dict[str, Any]:
-    """Merge every registered provider's vars, secret-named vars dropped."""
-    merged: Dict[str, Any] = {}
-    for role_name in list(_PROVIDERS):
-        merged.update(await _provider_vars(role_name, db))
-    return merged
+async def _read_role(role_name: str, ansible_dir: Path, playbook_name: str) -> Dict[str, Any]:
+    """One role's stored vars, read in a session of its own so one failure cannot poison the next provider.
 
-
-async def _run_role_vars() -> Dict[str, Any]:
-    """Every role's stored vars for a run, read in a session of its own like ``fetch_deploy_secrets``.
-
-    A provider that fails is logged and its role runs with the role defaults: one unreadable
-    setting must not stop every other playbook, the SLM self-update included.
+    On failure: a playbook that references any of the role's declared vars is refused
+    (:class:`RoleSettingsUnavailable`), since it would render the role defaults over what an admin saved.
+    A playbook that references none is unaffected: warn and run without them.
     """
-    merged: Dict[str, Any] = {}
-    async with database.db_service.session() as session:
-        for role_name in list(_PROVIDERS):
-            try:
-                merged.update(await _provider_vars(role_name, session))
-            except Exception:
-                logger.exception("Stored vars for role '%s' could not be read; its defaults apply", role_name)
-    return merged
+    try:
+        async with database.db_service.session() as session:
+            return await _provider_vars(role_name, session)
+    except Exception as exc:
+        names = _PROVIDERS[role_name].var_names
+        if await asyncio.to_thread(references_names, ansible_dir, ansible_dir / playbook_name, names):
+            logger.exception("Stored vars of role '%s' could not be read; %s uses them", role_name, playbook_name)
+            raise RoleSettingsUnavailable(role_name, exc) from exc
+        logger.warning("Stored vars of role '%s' could not be read; %s does not use them", role_name, playbook_name)
+        return {}
 
 
 async def merge_run_vars(
-    secrets: Mapping[str, Any], deploy_ref: Mapping[str, Any], extra_vars: Mapping[str, Any] | None
+    secrets: Mapping[str, Any], extra_vars: Mapping[str, Any] | None, ansible_dir: Path, playbook_name: str
 ) -> Tuple[Dict[str, Any], Tuple[str, ...]]:
     """The extra vars of one playbook run, and the keys whose string values are tagged ``!unsafe``.
 
     Stored SLM secrets (#3519) + stored role settings (#23461) + a rollback's deploy ref (#20214) + the
     caller's vars, later winning. A role var named like a secret never overrides it. Only the keys the
-    caller or a role setting supplies are ``!unsafe`` (#19005); secrets stay plain.
+    caller or a role setting supplies are ``!unsafe`` (#19005); secrets stay plain. Raises
+    :class:`RoleSettingsUnavailable` (a ``DeploySecretUnavailable``) when a role's settings that the
+    playbook uses cannot be read.
     """
-    role_vars = await _run_role_vars()
-    merged = {**secrets, **{k: v for k, v in role_vars.items() if k not in secrets}, **deploy_ref, **(extra_vars or {})}
+    role_vars: Dict[str, Any] = {}
+    for role_name in list(_PROVIDERS):
+        role_vars.update(await _read_role(role_name, ansible_dir, playbook_name))
+    merged = {
+        **secrets,
+        **{k: v for k, v in role_vars.items() if k not in secrets},
+        **await deploy_ref_vars(playbook_name),
+        **(extra_vars or {}),
+    }
     return merged, tuple(role_vars) + tuple(extra_vars or ())
 
 

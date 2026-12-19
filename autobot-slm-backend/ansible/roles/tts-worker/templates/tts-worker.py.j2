@@ -107,6 +107,7 @@ async def lifespan(app: FastAPI):
     """Load Pocket TTS model and pre-warm DEFAULT_VOICE on startup."""
     global _model_loaded, _model_error
     loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, _preload_watermark)  # #23316: raises, so a broken watermark stops startup
     success, err = await loop.run_in_executor(None, _load_model)
     _model_loaded = success
     _model_error = err
@@ -291,6 +292,24 @@ def _prewarm_default_voice() -> None:
         logger.warning("Failed to pre-warm default voice %s: %s", DEFAULT_VOICE, e)
 
 
+def _preload_watermark() -> None:
+    """With ``TTS_WATERMARK`` on, fetch and verify the weights and load the generator before serving (#23316).
+
+    A failure is logged with its cause and re-raised, so the worker fails startup loudly instead of failing
+    every synthesis (a node without audioseal) or downloading weights under the first request's lock.
+    """
+    if not TTS_WATERMARK:
+        return
+    try:
+        module = _load_watermark_module()
+        module.ensure_weights()
+        module.load_watermarker()
+    except Exception:
+        logger.exception("TTS_WATERMARK is on but the AudioSeal watermark cannot load; refusing to start")
+        raise
+    logger.info("AudioSeal watermark preloaded")
+
+
 def _get_metadata_path() -> Path:
     """Path to voice profiles metadata file."""
     return VOICES_DIR / "metadata.json"
@@ -324,7 +343,10 @@ def _load_watermark_module():
     global _watermark_module
     with _watermark_lock:
         if _watermark_module is None:
-            spec = importlib.util.spec_from_file_location("tts_watermark", Path(__file__).with_name("tts-watermark.py"))
+            path = Path(__file__).with_name("tts-watermark.py")
+            spec = importlib.util.spec_from_file_location("tts_watermark", path)
+            if spec is None or spec.loader is None:
+                raise RuntimeError(f"cannot load the watermark module from {path}; was tts-watermark.py deployed?")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             _watermark_module = module

@@ -20,6 +20,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from _service_stubs import load_role_settings
+from _service_stubs import stub_module as _module
 from fastapi import HTTPException, Response
 from pydantic import BaseModel, ConfigDict
 
@@ -45,15 +47,6 @@ class _Out(_Body):
 class _Row:
     def __init__(self, **kw):
         self.__dict__.update(kw)
-
-
-def _module(monkeypatch, name: str, **attrs) -> types.ModuleType:
-    mod = types.ModuleType(name)
-    mod.__path__ = []  # type: ignore[attr-defined]
-    for attr, value in attrs.items():
-        setattr(mod, attr, value)
-    monkeypatch.setitem(sys.modules, name, mod)
-    return mod
 
 
 def _load(monkeypatch, alias: str, relative: str) -> types.ModuleType:
@@ -88,9 +81,9 @@ def settings_mod(monkeypatch):
         require_permission=lambda _p: (lambda: None),
     )
     _module(monkeypatch, "services.playbook_executor", get_playbook_executor=lambda: None)
-    _module(monkeypatch, "services.role_settings", upsert_setting=AsyncMock())  # #23461: the shared upsert
     _module(monkeypatch, "autobot_shared.auth.permissions", Permission=SimpleNamespace(ADMIN_CONFIG_WRITE="w"))
     _module(monkeypatch, "api.security", create_audit_log=AsyncMock())
+    load_role_settings(monkeypatch)  # #23461: the real shared upsert, after the stubs it binds
     return _load(monkeypatch, "_settings_under_test_18493", "api/settings.py")
 
 

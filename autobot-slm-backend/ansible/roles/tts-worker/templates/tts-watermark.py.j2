@@ -15,9 +15,10 @@ model weights)'; HF card license: mit).
 
 import hashlib
 import logging
-import os
+import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -34,66 +35,76 @@ AUDIOSEAL_DIGESTS = {
     # pragma: allowlist nextline secret
     "detector_base.pth": "8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9",
 }
-_MODELS_DIR = Path(os.getenv("TTS_MODELS_DIR", "{{ tts_models_dir }}"))
-_HASH_BLOCK = 1 << 20
+
+#: Shortest input given to the generator: the worker's regular stream chunk (_STREAM_CHUNK_MS = 250).
+_MIN_SECONDS = 0.25
 
 _lock = threading.Lock()
 _generator = None
 _detector = None
 
 
-def _sha256(path: Path) -> str:
-    """Hex sha256 of the file at *path*, read in blocks."""
-    digest = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for block in iter(lambda: fh.read(_HASH_BLOCK), b""):
-            digest.update(block)
-    return digest.hexdigest()
+def _fetch_verified(filename: str) -> bytes:
+    """The pinned file's bytes, fetched at the pinned revision into the default HuggingFace cache.
 
-
-def ensure_weights(models_dir) -> dict:
-    """Download each pinned weight file into *models_dir* and verify its sha256; returns name -> local path.
-
-    Fails closed: a digest mismatch raises ``RuntimeError`` and nothing is loaded.
+    ``HF_HOME`` already names the worker's models directory, so there is one cache layout. The sha256
+    is taken over the very bytes returned, so what is checked is what is used. Fails closed: a mismatch
+    raises ``RuntimeError`` and nothing is loaded.
     """
     from huggingface_hub import hf_hub_download
 
-    paths = {}
-    for filename, expected in AUDIOSEAL_DIGESTS.items():
-        path = Path(
-            hf_hub_download(
-                repo_id=AUDIOSEAL_REPO, filename=filename, revision=AUDIOSEAL_REVISION, cache_dir=str(models_dir)
-            )
-        )
-        actual = _sha256(path)
-        if actual != expected:
-            raise RuntimeError(f"AudioSeal weight {filename} failed its sha256 check (got {actual}); refusing to load")
-        paths[filename] = path
-    return paths
+    path = hf_hub_download(repo_id=AUDIOSEAL_REPO, filename=filename, revision=AUDIOSEAL_REVISION)
+    data = Path(path).read_bytes()
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != AUDIOSEAL_DIGESTS[filename]:
+        raise RuntimeError(f"AudioSeal weight {filename} failed its sha256 check (got {actual}); refusing to load")
+    return data
+
+
+def ensure_weights() -> None:
+    """Fetch and verify every pinned weight file (the worker's startup preload)."""
+    for filename in AUDIOSEAL_DIGESTS:
+        _fetch_verified(filename)
+
+
+@contextmanager
+def _verified_local_path(filename: str):
+    """A private (0700 directory) copy of the verified bytes, for AudioSeal to load from a path.
+
+    Loading from the shared cache path would leave a window between the hash and the load; this copy is
+    written from the hashed bytes and removed afterwards.
+    """
+    data = _fetch_verified(filename)
+    with tempfile.TemporaryDirectory(prefix="audioseal-") as directory:
+        path = Path(directory) / filename
+        path.write_bytes(data)
+        yield path
 
 
 def load_watermarker():
-    """The AudioSeal generator, loaded once (thread-safe) from the verified local weights."""
+    """The AudioSeal generator, loaded once (thread-safe) from the verified weights."""
     global _generator
-    with _lock:
-        if _generator is None:
-            from audioseal import AudioSeal
+    if _generator is None:  # double-checked: the per-chunk path takes no lock once loaded
+        with _lock:
+            if _generator is None:
+                from audioseal import AudioSeal
 
-            paths = ensure_weights(_MODELS_DIR)
-            _generator = AudioSeal.load_generator(str(paths["generator_base.pth"]))
-            logger.info("AudioSeal generator loaded (revision %s)", AUDIOSEAL_REVISION[:12])
+                with _verified_local_path("generator_base.pth") as path:
+                    _generator = AudioSeal.load_generator(str(path))
+                logger.info("AudioSeal generator loaded (revision %s)", AUDIOSEAL_REVISION[:12])
     return _generator
 
 
 def load_detector():
-    """The AudioSeal detector, loaded once (thread-safe) from the verified local weights."""
+    """The AudioSeal detector, loaded once (thread-safe) from the verified weights."""
     global _detector
-    with _lock:
-        if _detector is None:
-            from audioseal import AudioSeal
+    if _detector is None:
+        with _lock:
+            if _detector is None:
+                from audioseal import AudioSeal
 
-            paths = ensure_weights(_MODELS_DIR)
-            _detector = AudioSeal.load_detector(str(paths["detector_base.pth"]))
+                with _verified_local_path("detector_base.pth") as path:
+                    _detector = AudioSeal.load_detector(str(path))
     return _detector
 
 
@@ -107,13 +118,15 @@ def watermark(samples: np.ndarray, sample_rate: int):
 
     AudioSeal's own ``sample_rate`` handling only acts at 16 kHz and it never resamples; its README says
     the model works at 24 kHz. The worker's audio is 24 kHz, so it is watermarked at that rate directly.
-    ``forward`` returns the input plus the watermark.
+    ``forward`` returns the input plus the watermark. A stream's tail chunk can be shorter than the
+    generator's frame; it is zero-padded to the size of a regular chunk and trimmed back afterwards.
     """
     generator = load_watermarker()
     started = time.perf_counter()
+    padded = np.pad(samples, (0, max(0, int(sample_rate * _MIN_SECONDS) - samples.shape[0])))
     with torch.no_grad():
-        marked = generator(_as_batch(samples), sample_rate=sample_rate)
-    out = marked.reshape(-1).cpu().numpy().astype(np.float32)
+        marked = generator(_as_batch(padded), sample_rate=sample_rate)
+    out = marked.reshape(-1).cpu().numpy().astype(np.float32)[: samples.shape[0]]
     return out, (time.perf_counter() - started) * 1000.0
 
 
