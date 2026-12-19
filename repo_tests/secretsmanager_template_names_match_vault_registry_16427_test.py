@@ -14,7 +14,7 @@ display label instead of the exact key (``"OpenAI"`` instead of
 vault mirror never fires, and ``llm_shared.provider_registry`` can't resolve it at
 runtime -- write-only, exactly the defect class #16427 fixes.
 
-Checked against the real registries in ``provider_key_vault.py`` via ``ast``
+Checked against the real registries in ``provider_key_names.py`` via ``ast``
 (no import: that module pulls in sqlalchemy/autobot_shared/models.secret, heavy
 for a name-parity check), so a rename on either side breaks this test, not just
 a second copy of the same three strings.
@@ -30,7 +30,7 @@ from repo_tests._paths import repo_root
 from tools.lint import _parse_cache as parse_cache
 
 _REPO_ROOT = repo_root()
-_VAULT_MODULE = _REPO_ROOT / "autobot-backend" / "services" / "provider_key_vault.py"
+_VAULT_MODULE = _REPO_ROOT / "autobot-backend" / "services" / "provider_key_names.py"
 _SECRETS_MANAGER_VUE = _REPO_ROOT / "autobot-frontend" / "src" / "components" / "security" / "SecretsManager.vue"
 
 _REGISTRY_NAMES = (
@@ -94,6 +94,6 @@ def test_expected_names_are_still_live_registry_members() -> None:
     for template_id, expected_name in _EXPECTED_VAULT_BACKED_NAMES.items():
         assert expected_name in registry, (
             f"'{expected_name}' (credentialTemplates['{template_id}']) is no longer in "
-            "provider_key_vault's VAULT_RESOLVED_CREDENTIAL_NAMES -- update the template "
+            "provider_key_names' VAULT_RESOLVED_CREDENTIAL_NAMES -- update the template "
             "or this pin"
         )
