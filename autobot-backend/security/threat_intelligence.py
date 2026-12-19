@@ -438,8 +438,8 @@ class ThreatIntelligenceService:
         Initialize threat intelligence service.
 
         Args:
-            virustotal_api_key: VirusTotal API key (env: VIRUSTOTAL_API_KEY)
-            urlvoid_api_key: URLVoid API key (env: URLVOID_API_KEY)
+            virustotal_api_key: Explicit VirusTotal key; None reads the Secrets-page key on every call (#22614)
+            urlvoid_api_key: Explicit APIVoid key; None reads the Secrets-page key on every call (#22614)
             cache_ttl: Cache TTL in seconds (default: THREAT_INTEL_CACHE_TTL)
             virustotal_rate_limit: VirusTotal requests per minute
             urlvoid_rate_limit: URLVoid requests per minute
@@ -653,7 +653,7 @@ if __name__ == "__main__":
 
         if not service.is_any_service_configured:
             logger.info("\n⚠️ No threat intelligence services configured.")
-            logger.info("Set VIRUSTOTAL_API_KEY and/or URLVOID_API_KEY environment variables.")
+            logger.info("Save a VirusTotal and/or APIVoid key on the Secrets page.")
             return
 
         # Test URLs
