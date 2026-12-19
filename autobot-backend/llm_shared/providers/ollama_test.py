@@ -308,6 +308,11 @@ class TestSessionTracking:
 class TestRequestNumCtx:
     """A request may carry its own context size (the verifier reusing the chat model, #21844)."""
 
+    @pytest.fixture(autouse=True)
+    def _not_the_chat_model(self, monkeypatch):
+        """A model that is not the chat model keeps the settings default (the chat model's is #23416's test)."""
+        monkeypatch.setattr("autobot_shared.chat_model_context.is_chat_model", lambda model: False)
+
     def test_metadata_num_ctx_overrides_the_settings_default(self):
         provider = _make_provider()
         req = _make_request()

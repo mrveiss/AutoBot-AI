@@ -25,7 +25,13 @@ import pytest
 
 from llm_shared.models import LLMRequest
 from services.llm_cost_tracker import LLMCostTracker
-from services.llm_usage_recording import ESTIMATED_TOKENS, STREAM_ABANDONED, recorded_stream, spend_attribution
+from services.llm_usage_recording import (
+    ESTIMATED_TOKENS,
+    MEASURED_TOKENS,
+    STREAM_ABANDONED,
+    recorded_stream,
+    spend_attribution,
+)
 from testkit.real_llm_service import load_real_llm_service
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -106,6 +112,35 @@ async def test_a_finished_stream_records_estimated_tokens_once_against_the_named
     assert kwargs["input_tokens"] > 0 and kwargs["output_tokens"] > 0
     assert kwargs["metadata"] == {**ESTIMATED_TOKENS, "recording_id": 7}
     assert kwargs["success"] is True
+
+
+class _ReportingProvider(_StreamingProvider):
+    """A provider that, like Ollama's, reports the final chunk's counts through ``request.usage_sink`` (#23416)."""
+
+    async def stream_completion(self, request: LLMRequest):
+        async for chunk in super().stream_completion(request):
+            yield chunk
+        request.usage_sink.update({"model": "fake-served", "prompt_tokens": 11, "completion_tokens": 5})
+
+
+@pytest.mark.asyncio
+async def test_a_stream_records_the_counts_the_provider_reported_not_an_estimate(tracker) -> None:
+    sink: dict = {}
+    request = LLMRequest(messages=[{"role": "user", "content": "count these words"}], usage_sink=sink)
+    await _drain(recorded_stream(_ReportingProvider(), request))
+
+    kwargs = _recorded(tracker)
+    assert (kwargs["input_tokens"], kwargs["output_tokens"]) == (11, 5)
+    assert kwargs["metadata"] == MEASURED_TOKENS
+
+
+@pytest.mark.asyncio
+async def test_a_sink_the_provider_left_empty_falls_back_to_the_estimate(tracker) -> None:
+    request = LLMRequest(messages=[{"role": "user", "content": "count these words"}], usage_sink={})
+    await _drain(recorded_stream(_StreamingProvider(), request))
+
+    kwargs = _recorded(tracker)
+    assert kwargs["metadata"] == ESTIMATED_TOKENS and kwargs["output_tokens"] > 0
 
 
 @pytest.mark.asyncio

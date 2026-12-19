@@ -242,27 +242,36 @@ def _stream_outcome(completed: bool, error: Exception | None) -> tuple[bool, str
     return (True, None) if completed else (False, STREAM_ABANDONED)
 
 
+def _streamed_tokens(request: LLMRequest, chunks: List[str]) -> tuple[int, int, Dict[str, str]]:
+    """``(input, output, provenance)``: the counts the provider reported on the sink, else estimates from the text."""
+    reported = token_counts(request.usage_sink) if request.usage_sink else None
+    if reported is not None:
+        return (*reported, MEASURED_TOKENS)
+    return estimate_fast(_prompt_text(request)), estimate_fast("".join(chunks)), ESTIMATED_TOKENS
+
+
 def _streamed_usage(provider: Any, request: LLMRequest, chunks: List[str]) -> Dict[str, Any]:
-    """The ``record_token_usage`` fields for one ended stream: who it is for, and its estimated tokens."""
+    """The ``record_token_usage`` fields for one ended stream: who it is for, and its tokens (reported or estimated)."""
     attribution = dict(request.metadata.get(SPEND_ATTRIBUTION_KEY) or {})
     user_id, endpoint = attribution.pop("user_id", None), attribution.pop("endpoint", None)
     if endpoint and user_id is None:
         logger.warning("Spend on %s recorded with no user: the caller attributed no identity", endpoint)
+    input_tokens, output_tokens, provenance = _streamed_tokens(request, chunks)
     return {
         "provider": getattr(provider, "provider_name", "") or "",
         "model": _model_of(provider, request),
-        "input_tokens": estimate_fast(_prompt_text(request)),
-        "output_tokens": estimate_fast("".join(chunks)),
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
         "user_id": user_id,
         "endpoint": endpoint,
-        "metadata": {**ESTIMATED_TOKENS, **attribution},
+        "metadata": {**provenance, **attribution},
     }
 
 
 async def _record_streamed(
     provider: Any, request: LLMRequest, chunks: List[str], session_id: str | None, outcome: tuple[bool, str | None]
 ) -> None:
-    """Record one ended stream's estimated tokens against whoever the request names.
+    """Record one ended stream's tokens against whoever the request names.
 
     Runs in ``recorded_stream``'s ``finally``, where an exception would replace
     the stream's own error, so a failure preparing the record is logged and
@@ -302,9 +311,10 @@ async def recorded_stream(provider: Any, request: LLMRequest, *, session_id: str
     The one sanctioned way to stream from a provider object: the spend guard
     (``services/llm_spend_call_sites_test.py``) fails on a direct call elsewhere.
 
-    ``stream_completion`` yields text only -- no provider reports usage on it --
-    so tokens are estimated with the canonical ``estimate_fast`` and marked
-    ``ESTIMATED_TOKENS``. Recorded on every exit once a chunk has arrived, each
+    ``stream_completion`` yields text only, so a provider reports usage through
+    ``request.usage_sink`` (#23416); those counts are recorded and marked
+    ``MEASURED_TOKENS``. A provider that reported none is estimated with the
+    canonical ``estimate_fast`` and marked ``ESTIMATED_TOKENS``. Recorded on every exit once a chunk has arrived, each
     of which spent the tokens already generated: normal end (``success=True``),
     a provider error mid-stream, or the consumer going away (both
     ``success=False``). A stream that yielded nothing records nothing: a

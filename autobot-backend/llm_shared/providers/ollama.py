@@ -15,11 +15,11 @@ import time
 import traceback
 import uuid
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+from typing import AsyncGenerator, AsyncIterator
 
 import aiohttp
 
-from autobot_shared.chat_model_context import chat_keep_alive_field
+from autobot_shared.chat_model_context import chat_context_options, chat_keep_alive_field
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_chat_url
@@ -29,6 +29,7 @@ from ..models import LLMRequest, LLMResponse, LLMSettings, ToolCall
 from ..streaming import StreamingManager
 from ..usage import ollama_usage
 from .message_formatting import openai_function_tool_schemas
+from .ollama_tools import model_supports_tools as _model_supports_tools
 
 logger = get_logger(__name__)
 
@@ -41,24 +42,6 @@ def _caller_chain() -> str:
     return " <- ".join(
         f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in reversed(frames[-_CALLER_FRAMES:])
     )
-
-
-_OLLAMA_TOOL_CAPABLE_MODELS: frozenset[str] = frozenset(
-    {
-        "llama3.1",
-        "llama3.2",
-        "llama3.3",
-        "mistral-nemo",
-        "mistral-large",
-        "qwen2.5",
-        "firefunction-v2",
-    }
-)
-
-
-def _model_supports_tools(model: str) -> bool:
-    model_lower = model.lower()
-    return any(capable in model_lower for capable in _OLLAMA_TOOL_CAPABLE_MODELS)
 
 
 def _apply_chat_fields(data: dict, request: LLMRequest, model: str) -> None:
@@ -119,6 +102,20 @@ class OllamaRequestExecutor:
         logger.debug("[REQUEST] Using Ollama URL from config: %s", host_url)
         return host_url
 
+    def _request_options(self, request: LLMRequest, model: str) -> dict:
+        """Sampling and window options: the chat model's ``num_ctx`` / ``num_gpu`` (#21878), a caller's own wins."""
+        options = {
+            "seed": 42,
+            "top_k": self.settings.top_k,
+            "top_p": self.settings.top_p,
+            "repeat_penalty": self.settings.repeat_penalty,
+            "num_ctx": self.settings.num_ctx,
+        }
+        options.update(chat_context_options(model))
+        if "num_ctx" in request.metadata:
+            options["num_ctx"] = request.metadata["num_ctx"]
+        return options
+
     def build_request_data(self, request: LLMRequest, model: str, use_streaming: bool) -> dict:
         """
         Build Ollama API request data dictionary.
@@ -131,7 +128,8 @@ class OllamaRequestExecutor:
         Returns:
             Request data dictionary
         """
-        tools_will_be_sent = bool(request.tools) and _model_supports_tools(model)
+        # A streamed reply cannot carry tool_call chunks (stream_response drops them), so a stream sends no tools
+        tools_will_be_sent = bool(request.tools) and _model_supports_tools(model) and not use_streaming
         data: dict = {
             "model": model,
             "messages": request.messages,
@@ -139,13 +137,7 @@ class OllamaRequestExecutor:
             "temperature": request.temperature,
             # Ollama rejects format=json when tools are active (#7911)
             "format": "json" if (request.structured_output and not tools_will_be_sent) else "",
-            "options": {
-                "seed": 42,
-                "top_k": self.settings.top_k,
-                "top_p": self.settings.top_p,
-                "repeat_penalty": self.settings.repeat_penalty,
-                "num_ctx": request.metadata.get("num_ctx", self.settings.num_ctx),
-            },
+            "options": self._request_options(request, model),
         }
         _apply_chat_fields(data, request, model)
         if tools_will_be_sent:
@@ -385,7 +377,7 @@ class OllamaRequestExecutor:
         Returns:
             Response dictionary with accumulated content
         """
-        from utils.async_stream_processor import process_llm_stream
+        from utils.async_stream_processor import NO_ANSWER_CONTENT, process_llm_stream
 
         usage: dict = {}  # the final chunk's token counts (#22123)
         accumulated_content, completed_successfully, ttft_seconds = await process_llm_stream(
@@ -402,7 +394,7 @@ class OllamaRequestExecutor:
             if not accumulated_content:
                 # A thinking model cut by a chunk cap before any answer token must fail, never store "" (#23416)
                 logger.error("[%s] Stream ended with no answer content (chunk cap or provider error)", request_id)
-                raise RuntimeError("stream ended before any answer content was produced")
+                raise RuntimeError(NO_ANSWER_CONTENT)
 
         logger.info(f"[{request_id}] Stream processing completed: " f"{len(accumulated_content)} chars")
 
@@ -417,6 +409,39 @@ class OllamaRequestExecutor:
             # Issue #14211: feeds the autobot_llm_time_to_first_token_seconds histogram.
             "time_to_first_token_seconds": ttft_seconds,
         }
+
+    @asynccontextmanager
+    async def _open_stream(self, url: str, headers: dict, data: dict) -> AsyncGenerator[aiohttp.ClientResponse, None]:
+        """POST ``data`` and hold the streamed 200 response open; any other status raises (the one stream open)."""
+        async with self._get_session() as session:
+            timeout = self._create_streaming_timeout()
+            async with session.post(url, headers=headers, json=data, timeout=timeout) as response:
+                if response.status != 200:
+                    raise aiohttp.ClientError(f"HTTP {response.status}: {await response.text()}")
+                yield response
+
+    async def stream_text(self, request: LLMRequest, model: str) -> AsyncIterator[str]:
+        """A chat turn's text chunks as they arrive (#23416): ``build_request_data`` + ``iter_llm_stream``.
+
+        The one streaming request path: the payload ``chat_completion`` sends (num_ctx, think, keep_alive,
+        num_gpu) and the chunk loop and caps ``stream_response`` uses. ``request.usage_sink`` receives the final
+        chunk's token counts and the ``model`` that answered.
+        """
+        from utils.async_stream_processor import iter_llm_stream
+
+        data = self.build_request_data(request, model, use_streaming=True)
+        if request.usage_sink is not None:
+            request.usage_sink["model"] = model
+        url = ollama_chat_url(self.ollama_host or self.get_host_from_env())
+        async with self._open_stream(url, {"Content-Type": "application/json"}, data) as response:
+            async for text in iter_llm_stream(
+                response,
+                provider="ollama",
+                max_chunks=self.settings.max_chunks,
+                max_total_chunks=self.settings.max_total_chunks,
+                usage_sink=request.usage_sink,
+            ):
+                yield text
 
     async def stream_response(
         self,
@@ -447,12 +472,8 @@ class OllamaRequestExecutor:
         logger.info("[%s] Starting protected streaming for model %s (started by %s)", request_id, model, caller)
 
         try:
-            async with self._get_session() as session:
-                timeout = self._create_streaming_timeout()
-                async with session.post(url, headers=headers, json=data, timeout=timeout) as response:
-                    if response.status != 200:
-                        raise aiohttp.ClientError(f"HTTP {response.status}: {await response.text()}")
-                    return await self._process_stream_response(response, request_id)
+            async with self._open_stream(url, headers, data) as response:
+                return await self._process_stream_response(response, request_id)
         except asyncio.CancelledError:
             duration = time.time() - start_time
             task = asyncio.current_task()
@@ -513,8 +534,7 @@ class OllamaRequestExecutor:
         Returns:
             Tuple of (url, headers, model, use_streaming, data, span_attrs)
         """
-        self.ollama_host = self.get_host_from_env()
-        url = ollama_chat_url(self.ollama_host)
+        url = ollama_chat_url(self.ollama_host or self.get_host_from_env())  # the provider's base_url wins (#23416)
         headers = {"Content-Type": "application/json"}
 
         model = request.model_name or self.settings.default_model
