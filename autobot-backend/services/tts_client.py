@@ -546,7 +546,7 @@ async def _carries_code(resp, code: str) -> bool:
     """True when the worker's error body is ``{"detail": {"code": code, ...}}`` (#23315)."""
     try:
         body = await resp.json(content_type=None)
-    except ValueError:  # aiohttp.ContentTypeError and json.JSONDecodeError are both ValueErrors
+    except (aiohttp.ContentTypeError, ValueError):  # a non-JSON body; ValueError covers JSONDecodeError
         return False
     detail = body.get("detail") if isinstance(body, dict) else None
     return isinstance(detail, dict) and detail.get("code") == code
