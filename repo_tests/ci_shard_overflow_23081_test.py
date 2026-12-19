@@ -166,7 +166,7 @@ def test_a_tier_without_an_online_runner_gets_no_shards(
     assert _tiers(tmp_path, kali_online, pool_online) == _expect(on_kali, on_pool)
 
 
-def _live_outputs(tmp_path: Path, gh_body: str, heavy_on: str = "true") -> tuple[dict[str, str], str]:
+def _live_outputs(tmp_path: Path, gh_body: str, heavy_on: str = "true", token: str = "x") -> tuple[dict[str, str], str]:
     step = next(s for s in ci_document()["jobs"]["live"]["steps"] if s.get("id") == "live")
     (tmp_path / "bin").mkdir()
     gh = tmp_path / "bin" / "gh"
@@ -174,8 +174,10 @@ def _live_outputs(tmp_path: Path, gh_body: str, heavy_on: str = "true") -> tuple
     gh.chmod(0o755)
     out = tmp_path / "github_output"
     out.write_text("", encoding="utf-8")
-    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "GH_TOKEN": "x", "REPO": "o/r", "HEAVY_ON": heavy_on}
+    (tmp_path / "summary.md").write_text("", encoding="utf-8")
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "GH_TOKEN": token, "REPO": "o/r", "HEAVY_ON": heavy_on}
     env.update({"GITHUB_OUTPUT": str(out), "RUNNER_TEMP": str(tmp_path)})
+    env["GITHUB_STEP_SUMMARY"] = str(tmp_path / "summary.md")  # #23452: the visible failure entry
     # The step sources the real scripts/lib/retry.sh from the workspace (retry_gh, #22828); no backoff wait.
     env.update({"GITHUB_WORKSPACE": str(Path(__file__).resolve().parents[1]), "GH_RETRY_BACKOFF_SECONDS": "0"})
     # fixed argv, no shell
@@ -192,20 +194,43 @@ def test_live_counts_online_runners_per_label(tmp_path: Path) -> None:
     assert counts == {"kali_online": "1", "pool_online": "2", "light_online": "1"}
 
 
-def test_live_a_failed_query_counts_zero_and_warns(tmp_path: Path) -> None:
+def _summary(tmp_path: Path) -> str:
+    return (tmp_path / "summary.md").read_text(encoding="utf-8")
+
+
+def test_live_a_failed_query_counts_zero_and_reports_an_error(tmp_path: Path) -> None:
+    """#23452: an ::error:: line and a step summary entry, not a warning the annotations API drops."""
     counts, stdout = _live_outputs(tmp_path, "echo 'HTTP 403' >&2; exit 1")
     assert counts == {"kali_online": "0", "pool_online": "0", "light_online": "0"}
-    assert "::warning::runner query failed" in stdout and "HTTP 403" in stdout
+    assert "::error::runner query failed" in stdout and "HTTP 403" in stdout and "::warning::" not in stdout
+    assert "fully hosted (#23452)" in _summary(tmp_path) and "HTTP 403" in _summary(tmp_path)
+
+
+def test_live_names_the_missing_secret_and_does_not_query(tmp_path: Path) -> None:
+    """#23452: an unset AUTOBOT_RUNNER_READ_TOKEN is reported by name, and the API is never called without it."""
+    called = tmp_path / "gh_called"
+    counts, stdout = _live_outputs(tmp_path, f"touch {called}; exit 1", token="")
+    assert counts == {"kali_online": "0", "pool_online": "0", "light_online": "0"}
+    assert not called.exists()
+    assert "::error::" in stdout and "AUTOBOT_RUNNER_READ_TOKEN secret is not set" in stdout
+    assert "AUTOBOT_RUNNER_READ_TOKEN secret is not set" in _summary(tmp_path)
+
+
+def test_live_a_good_query_reports_nothing(tmp_path: Path) -> None:
+    _, stdout = _live_outputs(tmp_path, "printf 'autobot-heavy\\n'")
+    assert "::error::" not in stdout and _summary(tmp_path) == ""
 
 
 def test_live_does_not_query_when_heavy_runner_is_off(tmp_path: Path) -> None:
-    counts, _ = _live_outputs(tmp_path, "exit 1", heavy_on="false")
+    counts, stdout = _live_outputs(tmp_path, "exit 1", heavy_on="false", token="")
     assert counts == {"kali_online": "0", "pool_online": "0", "light_online": "0"}
+    assert "::error::" not in stdout and _summary(tmp_path) == ""  # HEAVY off: hosted by design, not a failure
 
 
-def test_live_uses_the_existing_push_token_not_a_new_secret() -> None:
+def test_live_reads_only_the_dedicated_runner_read_token() -> None:
+    """#23452: Administration: read only, from its own secret; never the push PAT, never a GITHUB_TOKEN fallback."""
     step = next(s for s in ci_document()["jobs"]["live"]["steps"] if s.get("id") == "live")
-    assert step["env"]["GH_TOKEN"] == "${{ secrets.AUTOBOT_PUSH_TOKEN || secrets.GITHUB_TOKEN }}"
+    assert step["env"]["GH_TOKEN"] == "${{ secrets.AUTOBOT_RUNNER_READ_TOKEN }}"
     env = _route_step()["env"]
     assert env["KALI_ONLINE"] == "${{ needs.live.outputs.kali_online }}"
     assert env["POOL_ONLINE"] == "${{ needs.live.outputs.pool_online }}"
@@ -219,11 +244,11 @@ def test_live_is_a_hosted_job_and_changes_waits_for_it() -> None:
     assert jobs["live"]["outputs"]["pool_online"] == "${{ steps.live.outputs.pool_online }}"
 
 
-def test_live_warning_is_one_line_and_never_starts_a_workflow_command(tmp_path: Path) -> None:
+def test_live_error_is_one_line_and_never_starts_a_workflow_command(tmp_path: Path) -> None:
     _, stdout = _live_outputs(tmp_path, "printf '::error::boom\\nsecond line\\r' >&2; exit 1")
-    (warning,) = [ln for ln in stdout.splitlines() if "runner query failed" in ln]
-    assert warning.startswith("::warning::") and "(#22945): ::" not in warning
-    assert "boom second line" in warning
+    (error,) = [ln for ln in stdout.splitlines() if "runner query failed" in ln]
+    assert error.startswith("::error::") and "(#22945): ::" not in error and "failed: ::" not in error
+    assert "boom second line" in error
     assert len([ln for ln in stdout.splitlines() if ln.startswith("::")]) == 1
 
 
