@@ -18,6 +18,7 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[lean-hardware-model-loading]] | Large-model inference on lean hardware — target architecture and capability audit of `llm_shared/optimization/` (#13030) |
 | [[plugin-kernel-agent-harness]] | Plugin-kernel agent harness — pattern-by-pattern comparison with AutoBot (log-derived context, spill, compaction, sandbox, durable goal, versioned sessions); gaps filed as #19290, #19298–#19303 |
 | [[REDIS_OWNERSHIP_CONFLICT_RESEARCH_REPORT]] | Redis ownership conflict investigation and resolution research |
+| [[verified-outcome-learning]] | Learning only from externally verified outcomes: verified-outcome gate on learning writes, external signal sources, oracle-first best-of-k; filed #23328, #23329 |
 | [[visual-operations-blueprint]] | Visual operations blueprint — capability research and Company OS audit; GUI-only adoption decision, canvas already owned, org-chart human branch unreachable (#13935) |
 | [[canvas-grid-rendering-review]] | Canvas and grid rendering review — techniques audit of `WorkflowCanvas`, the LLC Gantt and the graph charts; grid/geometry/edge-index gaps fixed, motion and safe-area gaps open (#14765, #14766, #14767, #14769, #14770, #14771) |
 | [[connector-credential-egress-audit]] | Connector, credential and egress layer audit — 2 live OAuth bugs, 2 fail-open guards, secrets-manager bypass (#13623, #13643) |
@@ -108,6 +109,8 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[okf-bundle-support]] | Open Knowledge Format (OKF) v0.3 compared against the KB trust metadata and the memory library — the existing v0.1 adapter drops every trust field and has no production caller; verification as events with a derived tier, generated-by, sources and stale_after adopted; attested computations and OKF-as-primary-store rejected by hidden metrics; filed umbrella #23345 (#23339–#23344, reopened #10617, #1252) |
 | [[voice-desktop-agent-local-action-guard]] | Voice/text desktop agent with a local approval and target-verification guard, compared against AutoBot desktop, browser and MCP actuation and the voice path; filed umbrella #23346 (#23347–#23351, #23354), decision #23352 |
 | [[agent-mood]] | Agent mood layered on the personality base: temperament on the profile, durable PAD mood state with decay, model self-report tool and task-outcome drivers; tree #23437, #23438–#23444 |
+| [[minimal-agent-harness-self-managed-context]] | Minimal agent harness (one shell tool, descriptive prompt, model-edited transcript, per-turn meter) compared against the agent loop, terminal tool, compaction and budget gate; model-set timeouts and history-integrity recovery adopted, self-edited transcript and one-tool mode rejected by hidden metrics; filed #23432, #23433, additions on #19755, #21636, #16836 |
+| [[validation-gated-skill-optimisation]] | Validation-gated optimisation of skill documents compared against skill governance, distillation, feedback and the trajectory eval harness; score-gated activation and gated, human-approved refinement adopted, full training loop and per-edit ablation rejected by hidden metrics; filed #23449, #23450, addition on #14030 |
 
 ## Related Sections
 
