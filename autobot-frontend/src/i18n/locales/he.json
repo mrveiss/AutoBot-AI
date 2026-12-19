@@ -1797,6 +1797,7 @@
   "chat.modelPicker.title": "בחרו מודל וספק לשיחה זו",
   "chat.modelPicker.unavailable": "לא זמין",
   "chat.modelPicker.error": "רשימת הדגמים אינה זמינה",
+  "chat.modelPicker.notApplied": "בחירת הדגם שלך לא הופעלה — לא ניתן היה לטעון את רשימת הדגמים; ההודעות ישתמשו בדגם ברירת המחדל.",
   "advancedControl": {
     "title": "בקרה מתקדמת",
     "subtitle": "אשר בקשות השתלטות ונהל הפעלות בקרה אנושית פעילות",

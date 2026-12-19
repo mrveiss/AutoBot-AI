@@ -4874,6 +4874,7 @@
   "chat.modelPicker.title": "Escolha o modelo e o provedor para esta conversa",
   "chat.modelPicker.unavailable": "indisponível",
   "chat.modelPicker.error": "Lista de modelos indisponível",
+  "chat.modelPicker.notApplied": "A sua escolha de modelo não é aplicada — não foi possível carregar a lista de modelos; as mensagens usam o modelo predefinido.",
   "budgetPolicies": {
     "title": "Políticas de orçamento",
     "subtitle": "Gerencie limites de gastos e regras de pausa automática para agentes",
