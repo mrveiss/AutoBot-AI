@@ -253,6 +253,7 @@ class TestRoutingStoreDegrades:
         for missing in ("bound_secret_id", "bound_owner_id", "bound_version"):
             partial = {k: v for k, v in full.items() if k != missing}
             assert _target_from_hash(partial) is None, missing
+            assert _target_from_hash({**full, missing: ""}) is None, f"{missing} empty"
 
 
 class TestDecodedHasOneBody:
