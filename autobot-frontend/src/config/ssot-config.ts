@@ -40,7 +40,8 @@ import { VNC_CLIENT_PATH } from './vnc-client-path';
 import {
   CATEGORY_DEFAULTS,
   MATCH_RESULTS,
-  PERMISSION_ACTIONS, PERMISSION_MODES,
+  PERMISSION_ACTIONS,
+  PERMISSION_MODES,
   SSOT_PORT_DEFAULTS,
 } from '@/types/_generated/ssotConstants';
 
@@ -648,9 +649,7 @@ export function getApiBase(): string {
   return import.meta.env.VITE_API_BASE_PATH || '/api'
 }
 
-/**
- * Get WebSocket URL (backward compatibility).
- */
+/** Get WebSocket URL (backward compatibility). */
 export function getWebsocketUrl(): string {
   return getConfig().websocketUrl;
 }
