@@ -150,6 +150,7 @@
         v-if="showCommandDialog"
         :show="showCommandDialog"
         :command="pendingCommand.command"
+        :calls="pendingCommand.calls"
         :purpose="pendingCommand.purpose"
         :risk-level="pendingCommand.riskLevel"
         :chat-id="store.currentSessionId"
@@ -565,6 +566,7 @@ const showChatSettings = ref(false)
 const currentChatContext = ref<KnowledgeChatContext | null>(null)
 const pendingCommand = ref({
   command: '',
+  calls: [] as Array<Record<string, unknown>>,
   purpose: '',
   riskLevel: 'MEDIUM' as 'LOW' | 'MEDIUM' | 'HIGH',
   originalMessage: '',
@@ -811,6 +813,9 @@ const handleToolCallDetected = async (toolCall: DetectedToolCall) => {
   // Set pending command data
   pendingCommand.value = {
     command: toolCall.command,
+    calls: Array.isArray((toolCall as Record<string, unknown>).calls)
+      ? ((toolCall as Record<string, unknown>).calls as Array<Record<string, unknown>>)
+      : [],
     purpose: toolCall.purpose,
     riskLevel: riskLevel,
     originalMessage: JSON.stringify(toolCall),
