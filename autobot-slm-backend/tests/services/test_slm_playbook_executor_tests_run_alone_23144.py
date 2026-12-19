@@ -3,11 +3,12 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 
-"""#23144: each SLM test that loads ``playbook_executor.py`` under a stubbed ``services`` collects alone.
+"""#23144, #23192: each SLM test that loads ``playbook_executor.py`` under a stubbed ``services`` passes alone.
 
 Their stub lists must name every ``services.*`` submodule the real file imports; a missing one is
 masked whenever an earlier-collected file already put the real module in ``sys.modules``, and only
-fails when the file is collected in its own process. A fresh interpreter per file is the proof.
+fails when the file is collected in its own process. A fresh interpreter per file is the proof, and the file
+is run there, not only collected: a stub that lets it import but not behave fails only when it runs alone (#23192).
 """
 
 from __future__ import annotations
@@ -23,18 +24,17 @@ from repo_tests._paths import repo_root
 
 _SERVICES_TESTS = Path(__file__).resolve().parent
 _REPO_ROOT = repo_root()
-_COLLECT_TIMEOUT_S = 300
+_RUN_TIMEOUT_S = 300
 
 
-def _collect_alone(file_name: str) -> subprocess.CompletedProcess:
-    """``--collect-only`` on one file in a fresh interpreter; the caller's ``PYTEST_ADDOPTS`` must not leak in."""
+def _run_alone(file_name: str) -> subprocess.CompletedProcess:
+    """One file run in a fresh interpreter; the caller's ``PYTEST_ADDOPTS`` must not leak in."""
     env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
     return subprocess.run(  # noqa: S603 — fixed argv, no shell, local interpreter only
         [
             sys.executable,
             "-m",
             "pytest",
-            "--collect-only",
             "-q",
             "-p",
             "no:cacheprovider",
@@ -44,7 +44,7 @@ def _collect_alone(file_name: str) -> subprocess.CompletedProcess:
         env=env,
         capture_output=True,
         text=True,
-        timeout=_COLLECT_TIMEOUT_S,
+        timeout=_RUN_TIMEOUT_S,
     )
 
 
@@ -57,10 +57,10 @@ def _collect_alone(file_name: str) -> subprocess.CompletedProcess:
         pytest.param("test_role_group_ownership_parity_19197.py", id="19197"),
     ],
 )
-def test_file_collects_in_a_fresh_process(file_name: str) -> None:
-    """Collect one file alone, from the repo root, so no sibling's import order can mask a gap."""
-    result = _collect_alone(file_name)
+def test_file_passes_in_a_fresh_process(file_name: str) -> None:
+    """Run one file alone, from the repo root, so no sibling's import order can mask a gap (#23192)."""
+    result = _run_alone(file_name)
     tail = f"{result.stdout[-4000:]}{result.stderr[-2000:]}"
-    assert result.returncode == 0, f"{file_name} did not collect alone:\n{tail}"
-    collected = re.search(r"(\d+) tests? collected", result.stdout)
-    assert collected and int(collected.group(1)) >= 1, f"{file_name} collected no tests:\n{tail}"
+    assert result.returncode == 0, f"{file_name} did not pass alone:\n{tail}"
+    passed = re.search(r"(\d+) passed", result.stdout)
+    assert passed and int(passed.group(1)) >= 1, f"{file_name} ran no passing test:\n{tail}"

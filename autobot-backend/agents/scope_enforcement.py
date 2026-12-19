@@ -120,10 +120,6 @@ class ScopesHeld:
 
     claims: tuple[WorkClaim, ...]
     conflict: ClaimConflict | None = None
-    #: The scopes this hold newly took, in acquisition order. A scope the same holder
-    #: already held (a nested hold) is renewed, not taken, and stays the outer hold's
-    #: to release (#23253).
-    fresh: tuple[str, ...] = ()
 
     @property
     def granted(self) -> bool:
@@ -196,18 +192,18 @@ async def _release_all(scopes: Sequence[str], *, agent_id: str, task_id: str) ->
     An ordinary exception from one release is logged and never raised; the TTL
     expires that claim. Cancellation still propagates.
     """
-    from autobot_shared.coordination.work_claims import release_scope
+    from autobot_shared.coordination.work_claims import release_hold
 
     for scope in scopes:
         try:
-            await release_scope(scope, agent_id=agent_id, task_id=task_id)
+            await release_hold(scope, agent_id=agent_id, task_id=task_id)
         except Exception as exc:  # noqa: BLE001 -- see the module docstring
             logger.warning("releasing scope %s failed; its TTL will expire it: %s", scope, exc)
 
 
-def _fresh(taken: Sequence[WorkClaim]) -> list[str]:
-    """The scopes in *taken* this call newly acquired; a renewed one belongs to an outer hold."""
-    return [c.scope for c in taken if c.renewals == 0]
+def _scopes_of(claims: Sequence[WorkClaim]) -> list[str]:
+    """The scopes *claims* hold, in order: each is one hold this call must give back."""
+    return [c.scope for c in claims]
 
 
 async def _acquire_all(scopes: Sequence[str], *, agent_id: str, task_id: str, intent: str) -> ScopesHeld:
@@ -220,8 +216,8 @@ async def _acquire_all(scopes: Sequence[str], *, agent_id: str, task_id: str, in
     declared them in, so two agents with overlapping sets in opposite order
     contend on the same first scope instead of each holding the other's missing
     one and retrying against each other (#23253). Releases run in reverse and
-    cover only the scopes this call newly took, so a rollback inside a nested
-    hold never frees a scope the outer hold still uses.
+    give back only this call's own holds: a scope another hold of the same holder
+    shares (nested or sibling) stays claimed until the last of them lets go (#23272).
     """
     from autobot_shared.coordination.work_claims import try_acquire
 
@@ -232,16 +228,16 @@ async def _acquire_all(scopes: Sequence[str], *, agent_id: str, task_id: str, in
                 scope, agent_id=agent_id, task_id=task_id, mode=ClaimMode.EXCLUSIVE, intent=intent
             )
             if isinstance(outcome, ClaimConflict):
-                await _release_all(_fresh(taken)[::-1], agent_id=agent_id, task_id=task_id)
+                await _release_all(_scopes_of(taken)[::-1], agent_id=agent_id, task_id=task_id)
                 return ScopesHeld(claims=(), conflict=outcome)
             taken.append(outcome)
     except BaseException:
         # A raise mid-loop -- a malformed later scope (ScopeError from Scope.parse)
         # or a store error -- must not strand the scopes already taken until their
         # TTL: "every scope or none" holds on the raising path too (#16213 review).
-        await _release_all(_fresh(taken)[::-1], agent_id=agent_id, task_id=task_id)
+        await _release_all(_scopes_of(taken)[::-1], agent_id=agent_id, task_id=task_id)
         raise
-    return ScopesHeld(claims=tuple(taken), fresh=tuple(_fresh(taken)))
+    return ScopesHeld(claims=tuple(taken))
 
 
 def scope_segment(text: str) -> str:
@@ -312,8 +308,9 @@ async def _renewing(
 ) -> AsyncIterator[None]:
     """Bind a held run for the body, renew its scopes throughout, and release *release* on any exit.
 
-    *release* is the subset this hold newly took; a scope an outer hold of the same
-    holder already had is renewed here but left for that outer hold to release (#23253).
+    *release* is this hold's own share of each scope: a scope another hold of the same holder
+    (outer or sibling) also has is kept claimed until the last of them gives its share back
+    (#23253, #23272).
 
     The run is marked ended before its scopes are released, so a task spawned
     inside it that outlives the body is refused by :func:`require_held` rather
@@ -356,7 +353,7 @@ async def hold_scopes(
     elif not held.granted:
         yield held
     else:
-        async with _renewing(scopes, release=held.fresh, agent_id=agent_id, task_id=task_id, stop=stop):
+        async with _renewing(scopes, release=_scopes_of(held.claims), agent_id=agent_id, task_id=task_id, stop=stop):
             yield held
 
 

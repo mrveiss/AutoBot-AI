@@ -118,6 +118,19 @@ If you are upgrading from a build that stored secrets in plaintext config:
   [#10154](https://github.com/mrveiss/AutoBot-AI/issues/10154), building on the
   unified-secrets store ([#10088](https://github.com/mrveiss/AutoBot-AI/issues/10088)).
 
+### 5.4 Ending or abandoning an SLM vault root-key rotation (#22630, #23198)
+Once the first vault entry is re-wrapped to a new root key, the SLM vault refuses writes from a process still on the
+old key until the rotation is ended. There is no screen for this yet, so an SLM administrator ends it over HTTP, with
+the new root key in the body (it proves which rotation, and is never echoed: a 422 for a malformed body lists
+`loc`, `msg` and `type` only, never the submitted value, #22630):
+- Both routes take the JSON body `{"new_root_key": "<the new root key>"}`; any other field name is answered 422.
+- `POST /api/secrets/vault/rotation/finish` once every worker runs the new key: removes the write block (audited as
+  `rotation-finish`). Answers 409 when an entry is still sealed under another key, 404 when no rotation is marked.
+- `POST /api/secrets/vault/rotation/abort` lifts the write block (audited as `rotation-abort`) only for a marked
+  rotation in which no entry was ever re-wrapped. The block is marked by the first re-wrap itself, so through the
+  supported workflow abort answers 404 before it (nothing is marked, so nothing blocks writes) and 409 after it (an
+  entry moved): a started rotation is always ended with `finish`, never `abort`.
+
 ## 6. Troubleshooting
 
 | Symptom | Likely cause | Action |
