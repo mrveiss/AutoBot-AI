@@ -26,6 +26,7 @@ rule.
 
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -34,6 +35,9 @@ from typing import Any
 import pytest
 
 from _slm_stub_lifetime import PLUGIN_NAME, StubLifetime, register_stub_lifetime
+
+#: ``lifetime.install(`` call sites across ``conftest.py`` and ``testkit/slm_conftest_stubs.py`` (#16069, #23141).
+_INSTALL_SITES = 5
 
 
 class _Node:
@@ -195,6 +199,72 @@ class TestClaim:
         assert claim_key in str(err.value)
 
 
+def _is_sys_modules(node: ast.AST) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "modules" and getattr(node.value, "id", "") == "sys"
+
+
+#: The ``sys.modules`` writes the harness makes on purpose, as ``(kind, key, value)`` source text: real modules,
+#: loader results and the multipart dependency fallback, none of them a stub the manager must withdraw. Any other
+#: write, whatever its key or value, is a bypass of ``lifetime.install``.
+_DELIBERATE_WRITES = frozenset(
+    {
+        ("set", "'_slm_module_stub'", "_ms_mod"),
+        ("set", "_top", "_importlib_util.module_from_spec(_top_spec)"),
+        ("set", "f'services.{_name}'", "_mod"),
+        ("set", "'_role_cols'", "role_columns_mod"),
+        ("set", "name", "real"),
+        ("setdefault", "name", "mod"),
+        ("setdefault", "'python_multipart'", "_pm_mod"),
+    }
+)
+
+
+def _module_writes(tree: ast.AST) -> list[tuple[str, str, str]]:
+    """Every ``sys.modules[key] = value`` and ``sys.modules.setdefault(key, value)`` as ``(kind, key, value)`` text."""
+    writes = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            writes += [
+                ("set", ast.unparse(t.slice), ast.unparse(node.value))
+                for t in node.targets
+                if isinstance(t, ast.Subscript) and _is_sys_modules(t.value)
+            ]
+        elif isinstance(node, ast.Call) and ast.unparse(node.func) == "sys.modules.setdefault" and len(node.args) == 2:
+            writes.append(("setdefault", ast.unparse(node.args[0]), ast.unparse(node.args[1])))
+    return writes
+
+
+def _executable_install_sites(source: str) -> tuple[int, int]:
+    """``(undeclared writes, manager installs)`` among the EXECUTABLE statements of *source*; comments and strings
+    never count. An undeclared write is a ``sys.modules`` assignment not in ``_DELIBERATE_WRITES``."""
+    tree = ast.parse(source)
+    direct = sum(write not in _DELIBERATE_WRITES for write in _module_writes(tree))
+    installs = sum(
+        isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "install"
+        and isinstance(n.func.value, ast.Name)
+        and n.func.value.id in {"_LIFETIME", "lifetime"}
+        for n in ast.walk(tree)
+    )
+    return direct, installs
+
+
+class TestExecutableInstallSites:
+    def test_the_managed_install_counts_and_a_direct_write_does_not_pass_as_one(self) -> None:
+        managed = 'lifetime.install("services", pkg)\n'
+        bypassed = '# lifetime.install("services", pkg)\nsys.modules["services"] = pkg\n'
+
+        assert _executable_install_sites(managed) == (0, 1)
+        assert _executable_install_sites(bypassed) == (1, 0)  # the commented call is not a registration
+
+    def test_any_undeclared_write_is_a_bypass_whatever_its_key_or_value(self) -> None:
+        assert _executable_install_sites('sys.modules.setdefault("api", pkg)') == (1, 0)
+        assert _executable_install_sites("sys.modules[name] = other_var") == (1, 0)  # ``name = real`` alone is declared
+        assert _executable_install_sites("sys.modules[name] = real") == (0, 0)
+        assert _executable_install_sites("sys.modules.setdefault('python_multipart', _pm_mod)") == (0, 0)
+
+
 class TestRegistration:
     def test_it_registers_once_and_only_once(self, tree: Path) -> None:
         class _PM:
@@ -221,13 +291,18 @@ class TestRegistration:
         # The registry is what the manager withdraws; a key installed without
         # being recorded is invisible to it, which is how `services` survived
         # the first version of this fix (it is built by hand, not via `_stub`).
-        source = (Path(__file__).parent / "conftest.py").read_text(encoding="utf-8")
-        installs = source.count("sys.modules[name] = mod") + source.count('sys.modules["services"] = _services_pkg')
-        installs += source.count('sys.modules.setdefault("api"')
-        records = source.count("_LIFETIME.install(")
+        # #23141: the install sites moved to testkit/slm_conftest_stubs.py; the conftest still holds the loader.
+        here = Path(__file__).parent
+        sites = [
+            _executable_install_sites((here / relative).read_text(encoding="utf-8"))
+            for relative in ("conftest.py", "testkit/slm_conftest_stubs.py")
+        ]
+        installs, records = (sum(counts) for counts in zip(*sites))
 
         assert installs == 0, "a stub put in sys.modules by hand cannot be withdrawn: use _LIFETIME.install"
-        assert records >= 3, "the conftest's three install sites (api, services, _stub) go through the manager"
+        # The exact count, so coverage cannot shrink silently: a site removed or bypassed fails here, and a site
+        # added must be counted here on purpose. Sites: _stub, api, services, the registered-name loop, vault_client.
+        assert records == _INSTALL_SITES, f"expected {_INSTALL_SITES} manager install sites, found {records}"
 
 
 class TestWithdrawalRestoresWhatTheStubDisplaced:

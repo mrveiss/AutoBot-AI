@@ -17,7 +17,7 @@ import os
 import threading
 import uuid
 import wave
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -25,7 +25,7 @@ from typing import Optional
 import numpy as np
 import torch
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 
 logging.basicConfig(
@@ -82,6 +82,13 @@ _model = None
 _model_loaded = False
 _model_error: Optional[str] = None
 _voice_cache: dict = {}  # voice_id -> voice_state
+#: voice_id -> number of renders holding it (#23315). A render takes its voice before resolving it and releases it
+#: exactly once however it ends (done, failed, cancelled); a delete of a held voice is refused. One lock guards
+#: both sides, so no render can take a voice between a delete's check and the delete. It also serialises every
+#: metadata.json read-modify-write (create, delete), so neither loses the other's change.
+_voice_leases: dict = {}
+_lease_lock = threading.Lock()
+VOICE_IN_USE_CODE = "voice.in_use"
 
 # Degraded-engine tracking (#11718): an invalid/missing HF token makes the
 # worker silently fall back to the ungated base model while /health still
@@ -247,6 +254,10 @@ def _compute_degraded_state() -> tuple[bool, Optional[str]]:
     return False, None
 
 
+class VoiceNotFound(ValueError):
+    """No built-in or stored voice has this id; a ``ValueError`` so every existing 404 mapping still applies (#23372)."""
+
+
 def _get_voice_state(voice_id: str):
     """Get voice state, using cache for repeated calls."""
     if voice_id in _voice_cache:
@@ -257,7 +268,7 @@ def _get_voice_state(voice_id: str):
     else:
         sf_path = VOICES_DIR / f"{voice_id}.safetensors"
         if not sf_path.exists():
-            raise ValueError(f"Voice profile not found: {voice_id}")
+            raise VoiceNotFound(f"Voice profile not found: {voice_id}")
         state = _model.get_state_for_audio_prompt(str(sf_path))
 
     _voice_cache[voice_id] = state
@@ -291,9 +302,14 @@ def _load_metadata() -> dict:
 
 
 def _save_metadata(meta: dict) -> None:
-    """Save voice profiles metadata."""
+    """Save voice profiles metadata atomically: a reader sees the old file or the new one, never a truncated one.
+
+    Callers hold ``_lease_lock``, so the one temp path is never written by two savers at once (#23315).
+    """
     path = _get_metadata_path()
-    path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    staged = path.with_name(path.name + ".tmp")
+    staged.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    os.replace(staged, path)
 
 
 def _to_wav_bytes(audio_tensor, sample_rate: int, fixed_scale: Optional[float] = None) -> bytes:
@@ -323,10 +339,34 @@ def _to_wav_bytes(audio_tensor, sample_rate: int, fixed_scale: Optional[float] =
     return buf.read()
 
 
+@contextmanager
+def _voice_lease(voice_id: str):
+    """Hold *voice_id* for one render; released exactly once, whether the render completes, fails or is cancelled."""
+    with _lease_lock:
+        _voice_leases[voice_id] = _voice_leases.get(voice_id, 0) + 1
+    try:
+        yield
+    finally:
+        with _lease_lock:
+            held = _voice_leases[voice_id] - 1
+            if held:
+                _voice_leases[voice_id] = held
+            else:
+                del _voice_leases[voice_id]
+
+
+def _resolve_leased(voice_id: str):
+    """Resolve (and cache) *voice_id* while holding it, so no delete can land between the load and the cache
+    write and leave a deleted voice's state cached (#23315)."""
+    with _voice_lease(voice_id):
+        return _get_voice_state(voice_id)
+
+
 def _run_synthesis(text: str, voice_id: str) -> bytes:
-    """Synchronous TTS synthesis with voice profile."""
-    voice_state = _get_voice_state(voice_id)
-    audio = _model.generate_audio(voice_state, text)
+    """Synchronous TTS synthesis with voice profile; the voice is leased for the render (#23315)."""
+    with _voice_lease(voice_id):
+        voice_state = _get_voice_state(voice_id)
+        audio = _model.generate_audio(voice_state, text)
     return _to_wav_bytes(audio, _model.sample_rate)
 
 
@@ -349,26 +389,28 @@ def _run_synthesis_stream(text: str, voice_id: str, cancel_flag: "threading.Even
     away) instead of running to the end of the abandoned utterance while
     holding the model lock (#12501).
     """
-    voice_state = _get_voice_state(voice_id)
-    sample_rate = _model.sample_rate
-    target_samples = int(sample_rate * _STREAM_CHUNK_MS / 1000)
+    with _voice_lease(voice_id):  # released when the generator ends, fails or is closed (#23315)
+        voice_state = _get_voice_state(voice_id)
+        frames = _model.generate_audio_stream(voice_state, text)
+        yield from _batched_wav_chunks(frames, _model.sample_rate, cancel_flag)
 
+
+def _batched_wav_chunks(frames, sample_rate: int, cancel_flag: "threading.Event | None"):
+    """Group decoded *frames* into ~``_STREAM_CHUNK_MS`` mini-WAVs, flushing the final partial batch (#12501)."""
+    target_samples = int(sample_rate * _STREAM_CHUNK_MS / 1000)
     buffered: list = []
     buffered_samples = 0
-    for frame in _model.generate_audio_stream(voice_state, text):
+    for frame in frames:
         if cancel_flag is not None and cancel_flag.is_set():
             break
         buffered.append(frame)
         buffered_samples += frame.shape[0]
         if buffered_samples >= target_samples:
-            batch = torch.cat(buffered, dim=0)
-            yield _to_wav_bytes(batch, sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
+            yield _to_wav_bytes(torch.cat(buffered, dim=0), sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
             buffered = []
             buffered_samples = 0
-
     if buffered:
-        batch = torch.cat(buffered, dim=0)
-        yield _to_wav_bytes(batch, sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
+        yield _to_wav_bytes(torch.cat(buffered, dim=0), sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
 
 
 # Sentinel signalling generator completion across the thread -> loop hop
@@ -466,8 +508,8 @@ def _unsupported_audio() -> HTTPException:
     return HTTPException(422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": UNSUPPORTED_AUDIO_MESSAGE})
 
 
-def _run_create_voice(name: str, audio_path: str) -> str:
-    """Extract voice embedding and save as .safetensors."""
+def _run_create_voice(name: str, audio_path: str, consent: "dict | None" = None) -> str:
+    """Extract voice embedding and save as .safetensors, with the speaker's consent record (#23316)."""
     from pocket_tts import export_model_state
 
     _read_reference(audio_path)
@@ -476,13 +518,15 @@ def _run_create_voice(name: str, audio_path: str) -> str:
     sf_path = VOICES_DIR / f"{vid}.safetensors"
     export_model_state(voice_state, str(sf_path))
 
-    meta = _load_metadata()
-    meta["voices"][vid] = {
-        "name": name,
-        "created": datetime.now(timezone.utc).isoformat(),
-        "file": f"{vid}.safetensors",
-    }
-    _save_metadata(meta)
+    with _lease_lock:  # the one lock over metadata.json read-modify-writes, so a concurrent delete loses nothing
+        meta = _load_metadata()
+        meta["voices"][vid] = {
+            "name": name,
+            "created": datetime.now(timezone.utc).isoformat(),
+            "file": f"{vid}.safetensors",
+            "consent": consent,
+        }
+        _save_metadata(meta)
     _voice_cache[vid] = voice_state
     logger.info("Voice profile created: %s (%s)", name, vid)
     return vid
@@ -551,15 +595,56 @@ async def synthesize(
     )
 
 
+#: A stream's terminal frames (#23372). After its WAV frames, a complete stream sends a zero length; a render
+#: that fails sends an error frame, ``STREAM_ERROR_LENGTH`` then ``[4-byte length][UTF-8 code]``. Without them a
+#: failure on a frame boundary read as a clean end, and the reply played silence. The backend asks for them with
+#: this request header and the worker answers with the same response header, so neither side meets a format it
+#: predates: a backend that does not ask gets the old body, and a worker that does not answer is read as before.
+STREAM_ERROR_LENGTH = 0xFFFFFFFF
+STREAM_END_MARKER_HEADER = "X-TTS-Stream-End"
+STREAM_VOICE_NOT_FOUND_CODE = "voice.not_found"
+STREAM_SYNTHESIS_FAILED_CODE = "synthesis.failed"
+
+
+def _stream_error_frame(error: Exception) -> bytes:
+    """The terminal frame for a failed render; ``VoiceNotFound`` is the voice gone between resolve and lease."""
+    code = STREAM_VOICE_NOT_FOUND_CODE if isinstance(error, VoiceNotFound) else STREAM_SYNTHESIS_FAILED_CODE
+    body = code.encode("utf-8")
+    return STREAM_ERROR_LENGTH.to_bytes(4, "big") + len(body).to_bytes(4, "big") + body
+
+
+async def _framed_stream(text: str, voice_id: str, terminal: bool = True):
+    """The stream body: one ``[length][WAV]`` frame per chunk, then, with *terminal*, the end or error frame.
+
+    Without *terminal* (a backend that did not ask) the body ends at EOF, failed or not, as it did before #23372.
+    A client that hangs up (barge-in) closes this generator with ``GeneratorExit``, which is not an
+    ``Exception``: nothing more is sent to a socket that is already gone.
+    """
+    try:
+        async for wav_chunk in _stream_synthesis_async(text, voice_id):
+            yield len(wav_chunk).to_bytes(4, "big") + wav_chunk
+    except Exception as e:
+        # The 200 has already started, so the failure travels in the body as a coded frame.
+        logger.error("Streaming synthesis error: %s", e)
+        if terminal:
+            yield _stream_error_frame(e)
+        return
+    if terminal:
+        yield (0).to_bytes(4, "big")
+
+
 @app.post("/tts/synthesize/stream")
 async def synthesize_stream(
     text: str = Form(...),
     voice_id: str = Form(DEFAULT_VOICE),
+    stream_end: str = Header("", alias=STREAM_END_MARKER_HEADER),
 ) -> StreamingResponse:
     """Stream ~250ms mini-WAV chunks as they're generated (#12501).
 
     Wire format: ``[4-byte big-endian length][WAV bytes]`` repeated back
-    to back, ``media_type=application/octet-stream``. Each WAV payload is
+    to back, then, when the request asked with ``STREAM_END_MARKER_HEADER``,
+    a terminal frame (``_framed_stream``, #23372),
+    ``media_type=application/octet-stream``. Each WAV payload is
     a complete, independently-decodable file (the same ``_to_wav_bytes``
     output the whole-utterance endpoint produces), so the caller
     (``tts_client.synthesize_stream``) can forward every chunk to the
@@ -576,22 +661,18 @@ async def synthesize_stream(
     try:
         # Resolve (and warm the cache for) the voice before the response
         # starts streaming, so a bad voice_id fails fast with a real 404.
-        await loop.run_in_executor(None, _get_voice_state, voice_id)
+        # Leased, so a delete cannot interleave with the cache write (#23315). A delete after this returns and
+        # before the stream's own lease is taken still ends the stream early, as an unknown voice did before.
+        await loop.run_in_executor(None, _resolve_leased, voice_id)
     except ValueError as e:
         raise HTTPException(404, detail=str(e)) from e
 
-    async def _framed():
-        try:
-            async for wav_chunk in _stream_synthesis_async(text, voice_id):
-                yield len(wav_chunk).to_bytes(4, "big") + wav_chunk
-        except Exception as e:
-            # The 200 response has already started, so this can only be
-            # surfaced as a truncated body — the client's readexactly()
-            # (tts_client.synthesize_stream) turns that into an explicit
-            # error rather than silently-short audio.
-            logger.error("Streaming synthesis error: %s", e)
-
-    return StreamingResponse(_framed(), media_type="application/octet-stream")
+    terminal = stream_end == "1"
+    return StreamingResponse(
+        _framed_stream(text, voice_id, terminal),
+        media_type="application/octet-stream",
+        headers={STREAM_END_MARKER_HEADER: "1"} if terminal else None,
+    )
 
 
 @app.post("/tts/clone-voice")
@@ -653,19 +734,34 @@ async def list_voices() -> JSONResponse:
                 "name": info.get("name", vid),
                 "builtin": False,
                 "created": info.get("created", ""),
+                # #23316: None for a voice created before consent was recorded, shown as "consent not recorded".
+                "consent": info.get("consent"),
             }
         )
     return JSONResponse(voices)
+
+
+def _parse_consent(consent: str) -> dict | None:
+    """The backend's consent record (#23316): ``None`` when absent (an older backend), 400 unless a JSON object."""
+    try:
+        record = json.loads(consent) if consent else None
+    except ValueError as e:
+        raise HTTPException(400, detail="consent is not a JSON object") from e
+    if record is not None and not isinstance(record, dict):
+        raise HTTPException(400, detail="consent is not a JSON object")
+    return record
 
 
 @app.post("/voices/create")
 async def create_voice(
     name: str = Form(...),
     audio: UploadFile = File(...),
+    consent: str = Form(""),
 ) -> JSONResponse:
-    """Create voice profile from reference audio."""
+    """Create voice profile from reference audio; ``consent`` is the backend's attestation record as JSON (#23316)."""
     if not _model_loaded:
         raise HTTPException(503, detail=f"Model not ready: {_model_error}")
+    consent_record = _parse_consent(consent)
     import tempfile
 
     audio_bytes = await audio.read()
@@ -675,7 +771,7 @@ async def create_voice(
         tmp_path = tmp.name
     loop = asyncio.get_event_loop()
     try:
-        vid = await loop.run_in_executor(None, _run_create_voice, name, tmp_path)
+        vid = await loop.run_in_executor(None, _run_create_voice, name, tmp_path, consent_record)
     except UndecodableReference as e:
         logger.warning("Voice creation: the reference audio could not be decoded: %s", e.__cause__)
         raise _unsupported_audio() from e
@@ -688,20 +784,29 @@ async def create_voice(
     return JSONResponse({"id": vid, "name": name})
 
 
+def _delete_voice_profile(voice_id: str) -> None:
+    """Remove *voice_id*'s file, metadata entry and cached state; blocking disk I/O, run off the event loop."""
+    with _lease_lock:  # no render can take the voice between these checks and the delete (#23315)
+        meta = _load_metadata()
+        if voice_id not in meta.get("voices", {}):  # codeql[py/path-injection]
+            raise HTTPException(404, detail=f"Voice not found: {voice_id}")  # codeql[py/path-injection]
+        if voice_id in _voice_leases:
+            logger.info("Delete of voice %s refused: held by %d render(s)", voice_id, _voice_leases[voice_id])
+            raise HTTPException(409, detail={"code": VOICE_IN_USE_CODE, "message": "Voice is in use by a synthesis"})
+        sf_path = VOICES_DIR / f"{voice_id}.safetensors"
+        if sf_path.exists():
+            sf_path.unlink()
+        del meta["voices"][voice_id]
+        _save_metadata(meta)
+        _voice_cache.pop(voice_id, None)
+
+
 @app.delete("/voices/{voice_id}")
 async def delete_voice(voice_id: str) -> JSONResponse:
-    """Delete a custom voice profile."""
+    """Delete a custom voice profile; refused with 409 ``voice.in_use`` while a render holds it (#23315)."""
     if voice_id in BUILTIN_VOICES:
         raise HTTPException(400, detail="Cannot delete built-in voice")
-    meta = _load_metadata()
-    if voice_id not in meta.get("voices", {}):  # codeql[py/path-injection]
-        raise HTTPException(404, detail=f"Voice not found: {voice_id}")  # codeql[py/path-injection]
-    sf_path = VOICES_DIR / f"{voice_id}.safetensors"
-    if sf_path.exists():
-        sf_path.unlink()
-    del meta["voices"][voice_id]
-    _save_metadata(meta)
-    _voice_cache.pop(voice_id, None)
+    await asyncio.to_thread(_delete_voice_profile, voice_id)
     return JSONResponse({"deleted": voice_id})
 
 

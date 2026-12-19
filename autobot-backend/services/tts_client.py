@@ -16,7 +16,6 @@ Usage:
         wav_bytes = await client.synthesize("Hello world", voice_id="alba")
 """
 
-import asyncio
 import io
 import json
 import time
@@ -34,6 +33,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.tts import REALTIME_FACTOR_FLOOR, TtsRoute
 from autobot_shared.ssot_config import config, get_config
 from autobot_shared.ssot_constants import TTL_5_MINUTES
+from services.tts_stream_framing import STREAM_END_MARKER_HEADER, read_stream_frames
 
 logger = get_logger(__name__)
 
@@ -242,6 +242,14 @@ class TTSReferenceAudioRejected(RuntimeError):
     """The worker could not decode the reference audio (HTTP 422): the client's file, not a server fault (#18477)."""
 
 
+#: The code the worker and this API give a delete refused because a synthesis holds the voice (#23315).
+VOICE_IN_USE_CODE = "voice.in_use"
+
+
+class TTSVoiceInUse(RuntimeError):
+    """The worker refused to delete a voice a running synthesis holds (HTTP 409); retry once it ends (#23315)."""
+
+
 class TTSWorkerUnavailable(RuntimeError):
     """The worker answered with a server error (HTTP 5xx): the worker is at fault, not the request (#17783).
 
@@ -344,8 +352,8 @@ class TTSClient:
         """Stream TTS audio from the worker as individually-decodable WAV chunks (#12501).
 
         Consumes the worker's length-prefixed framing
-        (``[4-byte big-endian length][WAV bytes]``, see
-        ``/tts/synthesize/stream`` in tts-worker.py.j2) and yields each
+        (``[4-byte big-endian length][WAV bytes]``, then its terminal frame, see
+        ``/tts/synthesize/stream`` in tts-worker.py.j2 and ``read_stream_frames``) and yields each
         chunk's raw WAV bytes as soon as it arrives, so the caller can
         forward audio to the client the instant the first ~250ms is ready
         instead of waiting for the whole utterance.
@@ -359,23 +367,22 @@ class TTSClient:
             data.add_field("language", language)
         client = get_http_client()
         async with client.tracked_request(
-            "POST", f"{self.base_url}/tts/synthesize/stream", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
+            "POST",
+            f"{self.base_url}/tts/synthesize/stream",
+            data=data,
+            timeout=timeout,
+            headers={STREAM_END_MARKER_HEADER: "1"},  # ask for terminal frames; an older worker ignores it (#23372)
+            guard_egress=EGRESS_POLICY,
         ) as resp:
             if resp.status in (404, 405):
                 # Route table skew, not a synthesis failure — see #12886.
                 raise TTSStreamUnsupported(f"TTS worker error {resp.status}: worker does not serve the stream route")
             if resp.status != 200:
                 raise_for_worker_status(resp.status, await _error_body(resp))
-            while True:
-                try:
-                    header = await resp.content.readexactly(4)
-                except asyncio.IncompleteReadError:
-                    break
-                chunk_len = int.from_bytes(header, "big")
-                try:
-                    yield await resp.content.readexactly(chunk_len)
-                except asyncio.IncompleteReadError as e:
-                    raise RuntimeError("TTS stream truncated mid-chunk") from e
+            marked = resp.headers.get(STREAM_END_MARKER_HEADER) == "1"
+            async with aclosing(read_stream_frames(resp.content, marked)) as frames:
+                async for chunk in frames:
+                    yield chunk
 
     def _streaming_known_absent(self) -> bool:
         """True while a recent probe showed the worker lacks the stream route."""
@@ -490,11 +497,15 @@ class TTSClient:
             logger.warning("Failed to list voices: %s", e)
         return []
 
-    async def create_voice(self, name: str, audio_bytes: bytes, filename: str = "ref.wav") -> dict:
-        """Create a voice profile from reference audio."""
+    async def create_voice(
+        self, name: str, audio_bytes: bytes, filename: str = "ref.wav", consent: dict | None = None
+    ) -> dict:
+        """Create a voice profile from reference audio; *consent* is stored with it on the worker (#23316)."""
         timeout = aiohttp.ClientTimeout(total=SYNTHESIS_TIMEOUT)
         data = aiohttp.FormData()
         data.add_field("name", name)
+        if consent is not None:
+            data.add_field("consent", json.dumps(consent))
         data.add_field(
             "audio",
             audio_bytes,
@@ -513,7 +524,7 @@ class TTSClient:
             return await resp.json()
 
     async def delete_voice(self, voice_id: str) -> bool:
-        """Delete a voice profile."""
+        """Delete a voice profile; raises ``TTSVoiceInUse`` when a running synthesis holds it (#23315)."""
         timeout = aiohttp.ClientTimeout(total=HEALTH_TIMEOUT)
         try:
             client = get_http_client()
@@ -524,10 +535,24 @@ class TTSClient:
                 suppress_error_log=True,
                 guard_egress=EGRESS_POLICY,
             ) as resp:
+                if resp.status == 409 and await _carries_code(resp, VOICE_IN_USE_CODE):
+                    raise TTSVoiceInUse(voice_id)
                 return resp.status == 200
+        except TTSVoiceInUse:
+            raise
         except Exception as e:
             logger.warning("Failed to delete voice %s: %s", voice_id, e)
         return False
+
+
+async def _carries_code(resp, code: str) -> bool:
+    """True when the worker's error body is ``{"detail": {"code": code, ...}}`` (#23315)."""
+    try:
+        body = await resp.json(content_type=None)
+    except (aiohttp.ContentTypeError, ValueError):  # a non-JSON body; ValueError covers JSONDecodeError
+        return False
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return isinstance(detail, dict) and detail.get("code") == code
 
 
 def get_tts_client() -> TTSClient:

@@ -21,7 +21,7 @@ import pytest
 
 from autobot_shared import git_probe
 from autobot_shared.git_probe import run_git, start_git
-from autobot_shared.paths import AMBIENT_GIT_VARS
+from autobot_shared.paths import AMBIENT_GIT_VARS, GIT_IDENTITY_VARS
 
 
 def _init_repo(root, monkeypatch=None) -> None:
@@ -125,10 +125,30 @@ def test_the_child_environment_is_asserted_directly(monkeypatch):
     captured = _capture_popen(monkeypatch)
     run_git(["status"])
 
-    leaked = [name for name in captured["env"] if name.startswith("GIT_")]
+    leaked = [name for name in captured["env"] if name.startswith("GIT_") and name not in GIT_IDENTITY_VARS]
     assert leaked == [], f"these reached the child: {leaked}"
     assert captured["argv"][0] == "git"
     assert "PATH" in captured["env"], "the non-git environment must survive"
+
+
+def test_the_strict_scrub_keeps_an_env_supplied_commit_identity_and_only_that(monkeypatch):
+    """The contrast: identity is the one GIT_ family the strict scrub keeps, a commit's author is data (#16218)."""
+    for name in GIT_IDENTITY_VARS:
+        monkeypatch.setenv(name, f"kept-{name}")
+    monkeypatch.setenv("GIT_SSH_COMMAND", "should-not-survive")
+    captured = _capture_popen(monkeypatch)
+    run_git(["commit", "-m", "x"])
+
+    assert all(captured["env"].get(name) == f"kept-{name}" for name in GIT_IDENTITY_VARS)
+    assert "GIT_SSH_COMMAND" not in captured["env"]
+    assert GIT_IDENTITY_VARS == {  # pinned by name: widening the kept set is a reviewed change, never a side effect
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_AUTHOR_DATE",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+        "GIT_COMMITTER_DATE",
+    }
 
 
 def test_the_ambient_scrub_is_still_reachable_and_narrower(monkeypatch):
@@ -147,7 +167,7 @@ def test_the_ambient_scrub_is_still_reachable_and_narrower(monkeypatch):
 
 
 def test_git_still_runs_under_the_strict_environment():
-    """The behavioural half: stripping every GIT_ name does not break git."""
+    """The behavioural half: stripping every non-identity GIT_ name does not break git."""
     result = run_git(["--version"])
 
     assert result.returncode == 0, result.stderr

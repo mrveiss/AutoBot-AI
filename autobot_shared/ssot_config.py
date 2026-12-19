@@ -72,12 +72,12 @@ from autobot_shared.ssot_ssh import SSHIdentitySettings
 from autobot_shared.ssot_tls import TLSConfig, TLSMode
 
 _Env = Annotated[str, BeforeValidator(_profile.env_field), Field(validation_alias=AliasChoices(*_profile.ENV_NAMES))]
-# Determine project root for .env file location.
-# The resolution itself lives in ``autobot_shared.paths`` (#13149) so that the
-# 50-odd standalone tooling scripts that also need the project root can ask for
-# it without importing this module, which builds every pydantic settings model.
-# Keeping one implementation is the point: the same defect was fixed in
-# isolation twice (#4945, #13092) and both times failed to propagate.
+# A root-relative URL path: one leading slash however the env value is written (#22144).
+_RootPath = Annotated[str, BeforeValidator(lambda v: "/" + str(v).lstrip("/"))]
+# Determine project root for .env file location. The resolution itself lives in ``autobot_shared.paths``
+# (#13149) so that the 50-odd standalone tooling scripts that also need the project root can ask for it
+# without importing this module, which builds every pydantic settings model. Keeping one implementation
+# is the point: the same defect was fixed in isolation twice (#4945, #13092) and both times failed to propagate.
 PROJECT_ROOT = project_root()
 
 
@@ -189,9 +189,9 @@ class PortConfig(RedactedSettings):
     redis: int = Field(default=6379, alias="AUTOBOT_REDIS_PORT")
     ollama: int = Field(default=11434, alias="AUTOBOT_OLLAMA_PORT")
     vnc: int = Field(default=6080, alias="AUTOBOT_VNC_PORT")
-    # Raw VNC protocol port (x11vnc), NOT the noVNC web port above (#14173):
-    # roles/vnc/defaults/main.yml computes 5900 + vnc_display (default 1 -> 5901),
-    # as does status-all-vms.sh. network-config.sh's old 5902 was the outlier.
+    vnc_client_path: _RootPath = Field(default="/vnc.html", alias="AUTOBOT_VNC_CLIENT_PATH")  # noVNC page (#22144)
+    # Raw VNC protocol port (x11vnc), NOT the noVNC web port above (#14173); network-config.sh's old 5902 was off:
+    # roles/vnc/defaults/main.yml computes 5900 + vnc_display (default 1 -> 5901), as does status-all-vms.sh.
     vnc_server: int = Field(default=5901, alias="AUTOBOT_VNC_SERVER_PORT")
     vnc_base: int = Field(default=5900, alias="AUTOBOT_VNC_BASE_PORT")  # RFB port 5900 + display (#22146)
     browser: int = Field(default=9001, alias="AUTOBOT_BROWSER_SERVICE_PORT")  # Issue #4052: 9001; 3000 is Grafana
@@ -2498,12 +2498,12 @@ class AutoBotConfig(RedactedSettings):
     @property
     def vnc_url(self) -> str:
         """Get the VNC desktop URL."""
-        return f"http://{self.vm.main}:{self.port.vnc}/vnc.html"
+        return f"http://{self.vm.main}:{self.port.vnc}{self.port.vnc_client_path}"
 
     @property
     def browser_vnc_url(self) -> str:
         """Browser VM noVNC (browser-vnc-websockify); not ``vnc_url``, the backend desktop VNC (#18094)."""
-        return f"http://{self.vm.browser}:{self.port.vnc}/vnc.html"
+        return f"http://{self.vm.browser}:{self.port.vnc}{self.port.vnc_client_path}"
 
     @property
     def slm_url(self) -> str:

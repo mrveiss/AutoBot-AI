@@ -216,10 +216,20 @@ jobs:
         working-directory: libs/autobot-ui
         run: npm ci
 
+      # #22026: the kit suite also runs in 3 fixed random orders, blocking, so an order-dependent test fails
+      # with a replayable seed instead of flaking; each pass writes per-test durations (JSON) and prints the
+      # slowest, so a test near the per-test timeout shows up as one, not as an intermittent failure.
       - name: Run shared UI kit tests
         timeout-minutes: 30
         working-directory: libs/autobot-ui
-        run: npm test
+        env:
+          KIT_SHUFFLE_SEEDS: "22026 7 104729"
+        run: |
+          bash ../../scripts/ci/kit_vitest_pass.sh ordered npm test --
+          read -ra seeds <<< "$KIT_SHUFFLE_SEEDS"
+          for seed in "${seeds[@]}"; do
+            bash ../../scripts/ci/kit_vitest_pass.sh "$seed" npm test --
+          done
 
       - name: Upload coverage reports to Codecov
         timeout-minutes: 30
@@ -240,6 +250,7 @@ jobs:
           path: |
             autobot-frontend/test-results/
             autobot-frontend/coverage/
+            libs/autobot-ui/test-results/
           retention-days: 30
 
       - name: Cleanup node_modules

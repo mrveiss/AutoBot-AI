@@ -124,6 +124,8 @@ class SSOSecretsManager:
         """Seal one field in the SLM vault (in *vault_db*) and swap its plaintext in *sanitized* for the vault name."""
         name = _vault_name(provider_id, field)
         try:
+            # A save is the newest write: a value staged by an earlier rotation must not be promoted over it later.
+            await slm_vault.delete_pending(vault_db, name, actor=actor or slm_vault.SERVICE_ACTOR)
             await slm_vault.set_secret(
                 vault_db,  # the vault's transaction: the request's own session is the users database
                 name,
@@ -180,29 +182,40 @@ class SSOSecretsManager:
             logger.error("unified-vault: read failed field=%s: %s; falling back", field, type(exc).__name__)
         return None
 
-    async def _delete_slm_entries(self, provider_id: uuid.UUID, actor: str | None) -> set[str]:
-        """Remove the provider's entries from the SLM vault (each audited), in ONE transaction; the fields that had one.
+    async def _delete_slm_entries(self, vault_db: AsyncSession, provider_id: uuid.UUID, actor: str | None) -> set[str]:
+        """Remove the provider's entries and any value staged for them from the SLM vault in *vault_db*; the fields hit.
 
-        An audit that cannot be stored for the second field rolls back the first field's removal too, so a provider
-        the caller then keeps never loses just one of its credentials.
+        Each removal is audited. An audit that cannot be stored for a later field rolls back the earlier removals when
+        the caller's transaction ends in failure, so a provider the caller then keeps never loses just one credential.
+        A staged value (a value rotation not yet promoted) goes with its field: it is the same credential's transient
+        copy, and the provider that owned it is gone.
         """
         removed: set[str] = set()
-        async with slm_vault.transaction() as vault_db:
-            for field in SENSITIVE_FIELDS:  # a delete needs no key, so an unusable root key must not leave an entry
-                name = _vault_name(provider_id, field)
-                if await slm_vault.delete_secret(vault_db, name, actor=actor or slm_vault.SERVICE_ACTOR):
-                    removed.add(field)
+        who = actor or slm_vault.SERVICE_ACTOR
+        for field in SENSITIVE_FIELDS:  # a delete needs no key, so an unusable root key must not leave an entry
+            name = _vault_name(provider_id, field)
+            await slm_vault.delete_pending(vault_db, name, actor=who)
+            if await slm_vault.delete_secret(vault_db, name, actor=who):
+                removed.add(field)
         return removed
 
     async def delete_secrets(self, provider_id: uuid.UUID, *, actor: str | None = None) -> None:
         """Delete every copy of an SSO provider's secrets (an admin asked): the SLM vault's, the earlier ones.
 
         A field whose only copy was an earlier one (no vault entry) is audited as a legacy delete.
+
+        Lock hold: the shared rotation lock lasts the whole vault transaction, across each main-backend call. Each is
+        bounded by ``vault_client``'s ``SLM_VAULT_CLIENT_TIMEOUT`` (10s default, per request), so the hold is at most
+        (list + delete) x fields x that timeout; the legacy delete is a database call. A rewrap waits at most that long.
         """
-        # The earlier copies go FIRST: a refusal there (503 upstream, provider kept) must leave the current SLM
-        # entries in place, else the next read would serve the superseded copy. Each SLM delete commits at once.
-        earlier = await self._delete_backend_copies(provider_id) | await self._delete_legacy(provider_id)
-        in_vault = await self._delete_slm_entries(provider_id, actor)
+        # One vault transaction spans the whole delete. Its rotation guard runs FIRST: a main-backend copy removed
+        # before a refusal (503 upstream, provider kept) could not be restored, so a refusal must precede every
+        # external delete. The earlier copies then go before the SLM entries: a refusal there must leave the current
+        # SLM entries in place, else the next read would serve the superseded copy.
+        async with slm_vault.transaction() as vault_db:
+            await slm_vault.ensure_writable(vault_db)
+            earlier = await self._delete_backend_copies(provider_id) | await self._delete_legacy(provider_id)
+            in_vault = await self._delete_slm_entries(vault_db, provider_id, actor)
         for field in sorted(earlier - in_vault):
             await slm_vault.record_legacy_delete(_vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR)
 
