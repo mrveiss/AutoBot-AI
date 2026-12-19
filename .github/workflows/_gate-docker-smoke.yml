@@ -93,13 +93,17 @@ jobs:
         run: docker compose --env-file docker/.env.docker up -d
 
       - name: Wait for services to be healthy
+        # #23391: the wait ends at its 900s deadline however slow each probe is (3 probes x SMOKE_HTTP_TIMEOUT_S can
+        # stretch an attempt to ~70s), and the step bound fails it by name before the 45-minute job cap cancels it.
+        timeout-minutes: 20
         run: |
           echo "Waiting for services to start..."
           . .github/smoke/lib.sh  # #23036: fe, fe_ok, fe_http, fe_ctype
           max_attempts=90
           attempt=0
+          deadline=$((SECONDS + 900))
 
-          while [ $attempt -lt $max_attempts ]; do
+          while [ $attempt -lt $max_attempts ] && [ $SECONDS -lt $deadline ]; do
             attempt=$((attempt + 1))
             echo "Attempt $attempt/$max_attempts: Checking service health..."
 

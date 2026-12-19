@@ -49,3 +49,9 @@ def test_a_failed_or_cancelled_run_is_diagnosed():
     assert diag["if"] == "failure() || cancelled()"
     for svc in ("autobot-slm", "autobot-slm-postgres", "autobot-postgres"):
         assert svc in diag["run"]
+
+
+def test_the_health_wait_ends_at_its_deadline_inside_a_step_bound():
+    step = _step("Wait for services to be healthy")
+    assert step.get("timeout-minutes") == 20, "the wait fails by name before the 45-minute job cap cancels it"
+    assert "deadline=$((SECONDS + 900))" in step["run"] and "[ $SECONDS -lt $deadline ]" in step["run"]
