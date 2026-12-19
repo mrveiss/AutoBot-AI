@@ -13,7 +13,15 @@
         <div class="command-details">
           <h4>{{ t('ui.commandPermission.commandDetails') }}:</h4>
           <div class="operation-info">
-            <div class="info-item">
+            <div class="info-item" v-if="calls && calls.length > 1">
+              <span class="label">{{ t('ui.commandPermission.commandLabel') }} ({{ calls.length }}):</span>
+              <ul class="approval-calls-list">
+                <li v-for="(call, idx) in calls" :key="idx" class="approval-call-item">
+                  <code class="command">{{ formatCallSummary(call) }}</code>
+                </li>
+              </ul>
+            </div>
+            <div class="info-item" v-else>
               <span class="label">{{ t('ui.commandPermission.commandLabel') }}:</span>
               <code class="command">{{ command || t('ui.commandPermission.systemOperation') }}</code>
             </div>
@@ -140,15 +148,36 @@ const logger = createLogger('CommandPermissionDialog')
 const { t } = useI18n()
 const { isProcessing, error, errorApprove, errorComment, approveOrDeny, postComment } = useCommandPermissions()
 
+export interface ApprovalCallItem {
+  tool?: string
+  name?: string
+  command?: string
+  args?: Record<string, unknown>
+  params?: Record<string, unknown>
+}
+
 const props = defineProps<{
   show?: boolean
   command?: string
+  calls?: ApprovalCallItem[]
   purpose?: string
   riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
   chatId?: string | null
   originalMessage?: string
   terminalSessionId?: string | null
 }>()
+
+const formatCallSummary = (call: ApprovalCallItem): string => {
+  const toolName = call.tool || call.name || ''
+  if (call.command) {
+    return toolName ? `${toolName}: ${call.command}` : call.command
+  }
+  const params = call.args ?? call.params
+  if (params && Object.keys(params).length > 0) {
+    return toolName ? `${toolName}(${JSON.stringify(params)})` : JSON.stringify(params)
+  }
+  return toolName || t('ui.commandPermission.systemOperation')
+}
 
 const emit = defineEmits<{
   (e: 'approved', payload: { command: string; result: unknown; rememberChoice: boolean }): void
