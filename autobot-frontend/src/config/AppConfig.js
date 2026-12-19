@@ -212,6 +212,7 @@ export class AppConfigService {
       ...options.extraParams
     });
 
+    // AutoBot's own proxy route, fixed by its decorator (api/vnc_proxy.py); only its upstream reads VNC_CLIENT_PATH.
     const url = `${backendUrl}/api/vnc-proxy/${proxyPath}/vnc.html?${params.toString()}`;
     this.log(`Generated VNC URL for ${type} (via backend proxy):`, url);
     return url;
@@ -242,9 +243,7 @@ export class AppConfigService {
     return Object.values(this.config.infrastructure.machines);
   }
 
-  /**
-   * Get WebSocket URL
-   */
+  /** Get WebSocket URL */
   async getWebSocketUrl(endpoint = '') {
     const baseUrl = await this.serviceDiscovery.getWebSocketUrl();
     return endpoint ? `${baseUrl}${endpoint}` : baseUrl;
