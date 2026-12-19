@@ -1,0 +1,179 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""#23426: the IVFPQ build never runs inside ``initialize``, reads only bounded pages, persists, skips the code graph."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import numpy as np
+import pytest
+
+from autobot_shared.ssot_config import config as ssot_config
+from utils import gpu_vector_search, ivfpq_startup
+from utils.gpu_vector_search import GPUVectorIndex, HybridVectorSearch, VectorSearchConfig
+
+DIM = 64
+
+
+class _Col:
+    """A Chroma-like collection that refuses any read without ``limit`` and ``offset``."""
+
+    def __init__(self, total):
+        self.total = total
+        self.calls = []
+
+    def count(self):
+        return self.total
+
+    def get(self, **kwargs):
+        self.calls.append(kwargs)
+        assert kwargs.get("limit") is not None and kwargs.get("offset") is not None, "unbounded collection.get"
+        lo, hi = kwargs["offset"], min(self.total, kwargs["offset"] + kwargs["limit"])
+        return {"ids": [f"id{i}" for i in range(lo, hi)], "embeddings": np.ones((max(hi - lo, 0), DIM)).tolist()}
+
+
+class _Client:
+    def __init__(self, cols):
+        self.cols = cols
+        self.opened = []
+
+    def list_collections(self):
+        return [SimpleNamespace(name=n) for n in self.cols]
+
+    def get_collection(self, name):
+        self.opened.append(name)
+        return self.cols[name]
+
+
+class _FakeBuilder:
+    """Stands in for the FAISS builder: ``store`` plays the role of the index directory on disk."""
+
+    store: dict = {}
+
+    def __init__(self, dim, index_dir, collection_name):
+        self.name = collection_name
+
+    async def load(self):
+        return self.store.get(self.name)
+
+    async def train_and_build_paged(self, open_pages):
+        rows = 0
+        async for page in open_pages():
+            rows += len(page["ids"])
+        self.store[self.name] = ("index", rows)
+        return self.store[self.name]
+
+
+@pytest.fixture
+def search(monkeypatch):
+    _FakeBuilder.store = {}
+    monkeypatch.setattr("utils.faiss_ivfpq_builder.FAISSIVFPQBuilder", _FakeBuilder)
+    monkeypatch.setattr(ivfpq_startup, "EMBEDDING_PAGE_SIZE", 10)
+    monkeypatch.setattr(ivfpq_startup, "_excluded_collection_names", lambda: frozenset({"code_graph"}))
+    cols = {"kb": _Col(25), "tiny": _Col(2), "code_graph": _Col(50)}
+    client = _Client(cols)
+    config = VectorSearchConfig(embedding_dim=DIM, ivfpq_min_vectors=3, ivfpq_index_dir="unused")
+    return HybridVectorSearch(chromadb_client=client, config=config), cols, client
+
+
+def test_initialize_makes_no_chromadb_call_at_all():
+    client = MagicMock()
+    hybrid = HybridVectorSearch(chromadb_client=client, config=VectorSearchConfig(embedding_dim=DIM))
+    with patch.object(GPUVectorIndex, "initialize", AsyncMock(return_value=False)):
+        assert asyncio.run(hybrid.initialize()) is True
+    assert client.mock_calls == [], "initialize must not list, open or read any collection"
+    assert hybrid._ivfpq_indexes == {}
+
+
+def test_the_build_issues_only_limited_reads_and_never_opens_the_code_graph(search):
+    hybrid, cols, client = search
+    asyncio.run(ivfpq_startup.build_ivfpq_indexes(hybrid))
+    assert "code_graph" not in client.opened and cols["code_graph"].calls == []
+    assert cols["tiny"].calls == [], "a collection below ivfpq_min_vectors is never read"
+    assert [c["offset"] for c in cols["kb"].calls] == [0, 10, 20]
+    assert all(c["limit"] == 10 and c["include"] == ["embeddings"] for c in cols["kb"].calls)
+    assert hybrid._ivfpq_indexes == {"kb": ("index", 25)}
+
+
+def test_a_second_run_loads_from_disk_with_zero_embedding_reads(search):
+    hybrid, cols, _ = search
+    asyncio.run(ivfpq_startup.build_ivfpq_indexes(hybrid))
+    cols["kb"].calls.clear()
+    second = HybridVectorSearch(chromadb_client=hybrid.chromadb, config=hybrid.config)
+    asyncio.run(ivfpq_startup.build_ivfpq_indexes(second))
+    assert cols["kb"].calls == []
+    assert second._ivfpq_indexes == {"kb": ("index", 25)}
+
+
+def test_the_default_index_dir_is_under_the_ssot_data_path_not_tmp():
+    index_dir = VectorSearchConfig().ivfpq_index_dir
+    assert index_dir == str(ssot_config.path.data_path / "faiss_indexes")
+    assert not index_dir.startswith("/tmp")
+
+
+def test_sync_from_chromadb_pages_the_embeddings(monkeypatch):
+    col = _Col(25)
+    hybrid = HybridVectorSearch(chromadb_client=_Client({"c": col}), config=VectorSearchConfig(embedding_dim=DIM))
+    monkeypatch.setattr(gpu_vector_search, "EMBEDDING_PAGE_SIZE", 10)
+    add = AsyncMock(side_effect=lambda vectors, ids, normalize: len(ids))
+    monkeypatch.setattr(hybrid.gpu_index, "add_vectors", add)
+    assert asyncio.run(hybrid.sync_from_chromadb("c")) == 25
+    assert add.await_count == 3
+    assert all(c["limit"] == 10 for c in col.calls)
+
+
+def test_sync_from_chromadb_of_an_empty_collection_adds_nothing(monkeypatch):
+    hybrid = HybridVectorSearch(chromadb_client=_Client({"c": _Col(0)}), config=VectorSearchConfig(embedding_dim=DIM))
+    add = AsyncMock()
+    monkeypatch.setattr(hybrid.gpu_index, "add_vectors", add)
+    assert asyncio.run(hybrid.sync_from_chromadb("c")) == 0
+    add.assert_not_awaited()
+
+
+class TestRealBuilderPagedBuildPersistsAndReloads:
+    """Needs faiss: trains on a bounded sample, adds page by page, persists index + ids, reloads with no reads."""
+
+    @pytest.fixture(autouse=True)
+    def _small_index(self, monkeypatch):
+        pytest.importorskip("faiss", reason="faiss not installed")
+        for name, value in (
+            ("IVFPQ_NLIST", 8),
+            ("IVFPQ_M_PQ", 8),
+            ("IVFPQ_NBITS", 8),
+            ("IVFPQ_NPROBE", 4),
+            ("IVFPQ_TRAIN_SAMPLE", 300),
+        ):
+            monkeypatch.setattr(f"utils.faiss_ivfpq_builder.{name}", value)
+
+    def test_build_persist_then_reload_without_any_read(self, tmp_path):
+        from utils.faiss_ivfpq_builder import FAISSIVFPQBuilder
+
+        rng = np.random.default_rng(seed=1)
+        data = rng.random((700, DIM)).astype(np.float32)
+        reads = []
+
+        def get(**kwargs):
+            assert kwargs["limit"] is not None and kwargs["offset"] is not None
+            reads.append(kwargs["offset"])
+            lo, hi = kwargs["offset"], kwargs["offset"] + kwargs["limit"]
+            return {"ids": [f"id{i}" for i in range(lo, min(hi, 700))], "embeddings": data[lo:hi]}
+
+        def open_pages():
+            from utils.chroma_paging import iter_collection_pages, threaded_read
+
+            return iter_collection_pages(threaded_read(get), page_size=100, include=["embeddings"])
+
+        builder = FAISSIVFPQBuilder(dim=DIM, index_dir=str(tmp_path), collection_name="kb")
+        index = asyncio.run(builder.train_and_build_paged(open_pages))
+        assert index is not None and index.ntotal == 700
+        assert max(reads) <= 700 and all(r % 100 == 0 for r in reads)
+        assert not list(tmp_path.glob("*.tmp")), "temp files are renamed into place, never left behind"
+        reads.clear()
+        reloaded = asyncio.run(FAISSIVFPQBuilder(dim=DIM, index_dir=str(tmp_path), collection_name="kb").load())
+        assert reloaded is not None and reloaded.ntotal == 700
+        ids = asyncio.run(builder.load_ids())
+        assert ids == [f"id{i}" for i in range(700)]
+        assert reads == []

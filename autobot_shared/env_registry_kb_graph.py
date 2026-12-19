@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Knowledge-graph bucket-section AUTOBOT_* environment variable registrations (#20945), plus the Chroma
 write-lease ones (#20992), the category quarantine index rebuild one (#21957) and the category stale-id
-sweep ones (#22223).
+sweep ones (#22223), and the paged-read / IVFPQ-build ones (#23426).
 
 Sibling of ``env_registry_knowledge`` (which sits at the 600-line ceiling), imported by
 ``env_registry`` itself like every split module, so registration happens whenever it loads.
@@ -198,5 +198,47 @@ register_env_var(
         ),
         component="knowledge",
         range=(1, 10000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHROMA_METADATA_PAGE_SIZE",
+        type=int,
+        default=2000,
+        description=(
+            "Rows per page when a full-collection read asks only for ids or metadata "
+            "(utils/chroma_paging.py, #23426). No read is ever issued without a limit."
+        ),
+        component="knowledge",
+        range=(1, 100000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHROMA_EMBEDDING_PAGE_SIZE",
+        type=int,
+        default=1000,
+        description=(
+            "Rows per page when a full-collection read asks for embeddings (utils/chroma_paging.py, #23426). "
+            "Smaller than the metadata page because each row carries a whole vector."
+        ),
+        component="knowledge",
+        range=(1, 50000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_IVFPQ_TRAIN_SAMPLE",
+        type=int,
+        default=100000,
+        description=(
+            "Most vectors the IVFPQ build trains on (utils/faiss_ivfpq_builder.py, #23426). "
+            "The build reads them from pages and never holds the whole collection."
+        ),
+        component="knowledge",
+        range=(1000, 5000000),
     )
 )
