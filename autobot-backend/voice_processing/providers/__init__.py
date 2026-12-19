@@ -169,12 +169,15 @@ class ProviderTranscription:
 class SpeechProviderRegistry:
     """Registry for language-keyed speech providers."""
 
+    #: Set by ``registry_init.initialize_providers`` once it has filled this registry (#22302), so its two
+    #: callers (the import-time call and the startup lifespan) never register every provider twice. Declared
+    #: on the class too, so an autospec'd registry carries it.
+    defaults_registered: bool = False
+
     def __init__(self):
         """Initialize empty provider registry."""
         self._providers: Dict[str, List[SpeechProvider]] = {}
         self._primary_external: Dict[str, SpeechProvider] = {}
-        #: Set by ``registry_init.initialize_providers`` once it filled this registry (#22302), so its two
-        #: callers (the import-time call and the startup lifespan) never register every provider twice.
         self.defaults_registered = False
 
     def declare_primary_external(self, language: str, provider: SpeechProvider) -> None:

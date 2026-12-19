@@ -37,12 +37,12 @@ def initialize_providers():
 
     Idempotent per registry (#22302). Startup imports this module, whose import already calls it, and then
     calls it again. Registering twice listed every provider twice, so a provider that raised was retried
-    as its own duplicate.
+    as its own duplicate. The flag is set only after the last registration, so a call that raised part-way
+    is not taken as complete.
     """
     registry = get_speech_provider_registry()
     if registry.defaults_registered:
         return
-    registry.defaults_registered = True
 
     # ── Cloud providers (Issue #10147) ────────────────────────────────────────
     # Import selection module to discover which provider (if any) is active.
@@ -106,6 +106,7 @@ def initialize_providers():
     # Also register generic as lowest-priority fallback for Latvian
     registry.register("lv", generic, priority=-10)
     registry.register("lat", generic, priority=-10)
+    registry.defaults_registered = True  # set only once every registration above completed
 
     logger.info("Speech providers initialized: cloud (if configured), LATE (lv), Tilde (lv), Generic (...)")
 
