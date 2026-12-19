@@ -149,7 +149,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
         <fieldset class="form-group border-0 p-0" :aria-describedby="consentHintId">
           <legend class="mb-[var(--spacing-xs)] p-0 text-sm text-secondary">{{ $t('voice.consent.title') }}</legend>
           <label>
-            <input v-model="consentSelf" type="checkbox" />
+            <input v-model="consentSelf" type="checkbox" class="mr-[var(--spacing-xs)]" />
             {{ $t('voice.consent.self') }}
           </label>
           <template v-if="!consentSelf">

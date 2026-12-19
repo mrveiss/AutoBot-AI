@@ -108,7 +108,11 @@ AUDIO_STREAM_FRAMING = "length-prefixed-wav"
 
 
 async def _framed_audio_chunks(text: str, voice_id: str, language: str) -> AsyncIterator[bytes]:
-    """Yield length-prefixed WAV chunks as the worker produces them."""
+    """Yield length-prefixed WAV chunks as the worker produces them.
+
+    A stream the worker cannot finish raises ``TTSStreamFailed`` (#23372); past the 200 that aborts the chunked
+    body, so the browser's reader rejects instead of taking a cut reply for complete.
+    """
     tts = resolve_tts_provider()
     async with aclosing(tts.stream_or_synthesize(text, voice_id=voice_id, language=language)) as stream:
         async for chunk in stream:
@@ -327,6 +331,15 @@ def _reference_rejected(exc: TTSReferenceAudioRejected) -> HTTPException:
     )
 
 
+async def _reference_wav(upload: UploadFile) -> bytes:
+    """A clone's reference audio, size-capped and as WAV: the worker reads only WAV (#18477)."""
+    # Function-local: the media package import chain is not inert (see _whisper_sync).
+    from media.audio.reference_wav import to_reference_wav  # noqa: PLC0415
+    from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
+
+    return await to_reference_wav(await read_capped_audio(upload), upload.filename)
+
+
 @router.post(  # Returns audio/wav Response — no Pydantic schema
     "/clone-voice",
     response_model=None,
@@ -355,13 +368,7 @@ async def voice_clone_api(
             content={"message": "Permission denied to clone voice."},
         )
     consent = voice_consent(current_user, consent_self, consent_speaker)
-
-    # Function-local: the media package import chain is not inert (see _whisper_sync).
-    from media.audio.reference_wav import to_reference_wav  # noqa: PLC0415
-    from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
-
-    # #18477: the worker reads the reference as WAV, as for /voices/create; garbage is a 4xx here, never a 500.
-    ref_bytes = await to_reference_wav(await read_capped_audio(reference_audio), reference_audio.filename)
+    ref_bytes = await _reference_wav(reference_audio)  # garbage is a 4xx here, never a 500 (#18477)
     try:
         wav_bytes = await resolve_tts_provider().clone_voice(text, ref_bytes)
     except TTSReferenceAudioRejected as exc:
@@ -412,11 +419,7 @@ async def voice_create_api(
 ):
     """Create a voice profile from reference audio; the speaker's consent is attested and stored with it (#23316)."""
     consent = voice_consent(current_user, consent_self, consent_speaker)
-    # Function-local: the media package import chain is not inert (see _whisper_sync).
-    from media.audio.reference_wav import to_reference_wav  # noqa: PLC0415
-    from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
-
-    audio_bytes = await to_reference_wav(await read_capped_audio(audio), audio.filename)  # #18477: WAV for libsndfile
+    audio_bytes = await _reference_wav(audio)
     try:
         return await resolve_tts_provider().create_voice(name, audio_bytes, "ref.wav", consent=consent)
     except TTSReferenceAudioRejected as exc:

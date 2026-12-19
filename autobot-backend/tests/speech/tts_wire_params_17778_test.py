@@ -136,6 +136,7 @@ async def test_stream_posts_to_the_stream_route_with_the_same_form_fields(fixtur
     request = http.requests[0]
     assert (request["method"], request["url"]) == ("POST", f"{BASE}/tts/synthesize/stream")
     assert request["timeout"].total == 60.0
+    assert request["headers"] == {STREAM_END_MARKER_HEADER: "1"}  # asks for terminal frames (#23372)
     assert http.form() == {"text": ["hi"], "voice_id": ["alba"], "language": ["en"]}
 
 

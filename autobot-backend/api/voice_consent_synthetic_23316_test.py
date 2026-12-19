@@ -65,7 +65,9 @@ def _request():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("speaker", ["", "   "], ids=["empty", "blank"])
+@pytest.mark.parametrize(
+    "speaker", ["", "   ", "\u200b\u2060", " \u200c "], ids=["empty", "blank", "zero-width", "joiner-only"]
+)
 async def test_creating_a_clone_without_an_attestation_is_refused_with_400(speaker):
     from api.voice import voice_create_api
 
@@ -97,8 +99,10 @@ async def test_a_one_off_clone_without_an_attestation_is_refused_with_400():
     [
         (True, "", {"self_clone": True, "speaker": None}),
         (False, " Anna  Bērziņa ", {"self_clone": False, "speaker": "Anna Bērziņa"}),
+        # ZWNJ joins letters in a Persian name: it is discounted for emptiness, never stripped from the name
+        (False, "مهر\u200cناز", {"self_clone": False, "speaker": "مهر\u200cناز"}),
     ],
-    ids=["self", "named-speaker"],
+    ids=["self", "named-speaker", "persian-zwnj"],
 )
 async def test_an_attested_clone_reaches_the_worker_with_its_consent_record(consent_self, speaker, expected):
     from api.voice import voice_create_api

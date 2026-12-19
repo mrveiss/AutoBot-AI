@@ -13,6 +13,7 @@ never deleted.
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
@@ -25,10 +26,18 @@ VOICE_CONSENT_REQUIRED_CODE = "voice.consent_required"
 CONSENT_SPEAKER_MAX_CHARS = 200
 
 
+def _names_someone(speaker: str) -> bool:
+    """Whether *speaker* has a visible character: zero-width and other format characters (Unicode ``Cf``) alone do not.
+
+    They are only discounted, never stripped: ZWNJ joins letters in a Persian name, so it stays in the stored name.
+    """
+    return any(unicodedata.category(ch) != "Cf" for ch in speaker)
+
+
 def voice_consent(current_user: dict, consent_self: bool, consent_speaker: str) -> dict:
     """The consent record for a clone, or a 400 ``voice.consent_required`` when the request attests none."""
     speaker = " ".join(consent_speaker.split())[:CONSENT_SPEAKER_MAX_CHARS]
-    if not consent_self and not speaker:
+    if not consent_self and not _names_someone(speaker):
         raise HTTPException(
             status_code=400,
             detail={

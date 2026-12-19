@@ -25,7 +25,7 @@ from typing import Optional
 import numpy as np
 import torch
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 
 logging.basicConfig(
@@ -254,6 +254,10 @@ def _compute_degraded_state() -> tuple[bool, Optional[str]]:
     return False, None
 
 
+class VoiceNotFound(ValueError):
+    """No built-in or stored voice has this id; a ``ValueError`` so every existing 404 mapping still applies (#23372)."""
+
+
 def _get_voice_state(voice_id: str):
     """Get voice state, using cache for repeated calls."""
     if voice_id in _voice_cache:
@@ -264,7 +268,7 @@ def _get_voice_state(voice_id: str):
     else:
         sf_path = VOICES_DIR / f"{voice_id}.safetensors"
         if not sf_path.exists():
-            raise ValueError(f"Voice profile not found: {voice_id}")
+            raise VoiceNotFound(f"Voice profile not found: {voice_id}")
         state = _model.get_state_for_audio_prompt(str(sf_path))
 
     _voice_cache[voice_id] = state
@@ -593,8 +597,9 @@ async def synthesize(
 
 #: A stream's terminal frames (#23372). After its WAV frames, a complete stream sends a zero length; a render
 #: that fails sends an error frame, ``STREAM_ERROR_LENGTH`` then ``[4-byte length][UTF-8 code]``. Without them a
-#: failure on a frame boundary read as a clean end, and the reply played silence. The header tells the backend
-#: this worker sends them, so it can still read a worker that predates them.
+#: failure on a frame boundary read as a clean end, and the reply played silence. The backend asks for them with
+#: this request header and the worker answers with the same response header, so neither side meets a format it
+#: predates: a backend that does not ask gets the old body, and a worker that does not answer is read as before.
 STREAM_ERROR_LENGTH = 0xFFFFFFFF
 STREAM_END_MARKER_HEADER = "X-TTS-Stream-End"
 STREAM_VOICE_NOT_FOUND_CODE = "voice.not_found"
@@ -602,15 +607,16 @@ STREAM_SYNTHESIS_FAILED_CODE = "synthesis.failed"
 
 
 def _stream_error_frame(error: Exception) -> bytes:
-    """The terminal frame for a failed render; a ``ValueError`` is the voice gone between resolve and lease."""
-    code = STREAM_VOICE_NOT_FOUND_CODE if isinstance(error, ValueError) else STREAM_SYNTHESIS_FAILED_CODE
+    """The terminal frame for a failed render; ``VoiceNotFound`` is the voice gone between resolve and lease."""
+    code = STREAM_VOICE_NOT_FOUND_CODE if isinstance(error, VoiceNotFound) else STREAM_SYNTHESIS_FAILED_CODE
     body = code.encode("utf-8")
     return STREAM_ERROR_LENGTH.to_bytes(4, "big") + len(body).to_bytes(4, "big") + body
 
 
-async def _framed_stream(text: str, voice_id: str):
-    """The stream body: one ``[length][WAV]`` frame per chunk, then the end frame or the error frame.
+async def _framed_stream(text: str, voice_id: str, terminal: bool = True):
+    """The stream body: one ``[length][WAV]`` frame per chunk, then, with *terminal*, the end or error frame.
 
+    Without *terminal* (a backend that did not ask) the body ends at EOF, failed or not, as it did before #23372.
     A client that hangs up (barge-in) closes this generator with ``GeneratorExit``, which is not an
     ``Exception``: nothing more is sent to a socket that is already gone.
     """
@@ -620,20 +626,24 @@ async def _framed_stream(text: str, voice_id: str):
     except Exception as e:
         # The 200 has already started, so the failure travels in the body as a coded frame.
         logger.error("Streaming synthesis error: %s", e)
-        yield _stream_error_frame(e)
+        if terminal:
+            yield _stream_error_frame(e)
         return
-    yield (0).to_bytes(4, "big")
+    if terminal:
+        yield (0).to_bytes(4, "big")
 
 
 @app.post("/tts/synthesize/stream")
 async def synthesize_stream(
     text: str = Form(...),
     voice_id: str = Form(DEFAULT_VOICE),
+    stream_end: str = Header("", alias=STREAM_END_MARKER_HEADER),
 ) -> StreamingResponse:
     """Stream ~250ms mini-WAV chunks as they're generated (#12501).
 
     Wire format: ``[4-byte big-endian length][WAV bytes]`` repeated back
-    to back, then a terminal frame (``_framed_stream``, #23372),
+    to back, then, when the request asked with ``STREAM_END_MARKER_HEADER``,
+    a terminal frame (``_framed_stream``, #23372),
     ``media_type=application/octet-stream``. Each WAV payload is
     a complete, independently-decodable file (the same ``_to_wav_bytes``
     output the whole-utterance endpoint produces), so the caller
@@ -657,10 +667,11 @@ async def synthesize_stream(
     except ValueError as e:
         raise HTTPException(404, detail=str(e)) from e
 
+    terminal = stream_end == "1"
     return StreamingResponse(
-        _framed_stream(text, voice_id),
+        _framed_stream(text, voice_id, terminal),
         media_type="application/octet-stream",
-        headers={STREAM_END_MARKER_HEADER: "1"},
+        headers={STREAM_END_MARKER_HEADER: "1"} if terminal else None,
     )
 
 
@@ -730,6 +741,17 @@ async def list_voices() -> JSONResponse:
     return JSONResponse(voices)
 
 
+def _parse_consent(consent: str) -> dict | None:
+    """The backend's consent record (#23316): ``None`` when absent (an older backend), 400 unless a JSON object."""
+    try:
+        record = json.loads(consent) if consent else None
+    except ValueError as e:
+        raise HTTPException(400, detail="consent is not a JSON object") from e
+    if record is not None and not isinstance(record, dict):
+        raise HTTPException(400, detail="consent is not a JSON object")
+    return record
+
+
 @app.post("/voices/create")
 async def create_voice(
     name: str = Form(...),
@@ -739,12 +761,7 @@ async def create_voice(
     """Create voice profile from reference audio; ``consent`` is the backend's attestation record as JSON (#23316)."""
     if not _model_loaded:
         raise HTTPException(503, detail=f"Model not ready: {_model_error}")
-    try:
-        consent_record = json.loads(consent) if consent else None
-    except ValueError as e:
-        raise HTTPException(400, detail="consent is not a JSON object") from e
-    if consent_record is not None and not isinstance(consent_record, dict):
-        raise HTTPException(400, detail="consent is not a JSON object")
+    consent_record = _parse_consent(consent)
     import tempfile
 
     audio_bytes = await audio.read()

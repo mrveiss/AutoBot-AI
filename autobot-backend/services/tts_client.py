@@ -367,7 +367,12 @@ class TTSClient:
             data.add_field("language", language)
         client = get_http_client()
         async with client.tracked_request(
-            "POST", f"{self.base_url}/tts/synthesize/stream", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
+            "POST",
+            f"{self.base_url}/tts/synthesize/stream",
+            data=data,
+            timeout=timeout,
+            headers={STREAM_END_MARKER_HEADER: "1"},  # ask for terminal frames; an older worker ignores it (#23372)
+            guard_egress=EGRESS_POLICY,
         ) as resp:
             if resp.status in (404, 405):
                 # Route table skew, not a synthesis failure — see #12886.

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import types
+from unittest.mock import patch
 
 import pytest
 
@@ -49,13 +50,17 @@ def _render(chunks, error: Exception | None = None):
 
 def _worker(render) -> dict:
     return load_tts_worker_template(
-        {"_framed_stream", "STREAM_END_MARKER_HEADER", "STREAM_ERROR_LENGTH"},
+        {"_framed_stream", "STREAM_END_MARKER_HEADER", "STREAM_ERROR_LENGTH", "VoiceNotFound"},
         provide={"_stream_synthesis_async": render, "logger": logging.getLogger("tts-worker-test")},
     )
 
 
-async def _wire(render) -> bytes:
-    return b"".join([frame async for frame in _worker(render)["_framed_stream"]("hi", "alba")])
+#: The worker's own voice-lookup failure, so the test raises what ``_get_voice_state`` raises.
+VoiceNotFound = _worker(_render([]))["VoiceNotFound"]
+
+
+async def _wire(render, terminal: bool = True) -> bytes:
+    return b"".join([frame async for frame in _worker(render)["_framed_stream"]("hi", "alba", terminal)])
 
 
 async def _read(data: bytes, marked: bool = True) -> list[bytes]:
@@ -73,7 +78,11 @@ async def test_a_complete_stream_ends_with_the_end_frame_and_reads_back_whole():
 @pytest.mark.parametrize("before", [[], _CHUNKS], ids=["before-any-frame", "between-frames"])
 @pytest.mark.parametrize(
     ("error", "code"),
-    [(ValueError("Voice profile not found: x"), "voice.not_found"), (RuntimeError("model"), "synthesis.failed")],
+    [
+        (VoiceNotFound("Voice profile not found: x"), "voice.not_found"),
+        (RuntimeError("model"), "synthesis.failed"),
+        (ValueError("math domain error"), "synthesis.failed"),  # a ValueError that is not the lookup is not a 404
+    ],
 )
 async def test_a_render_that_fails_raises_on_the_backend_with_the_workers_code(before, error, code):
     data = await _wire(_render(before, error))
@@ -100,6 +109,31 @@ async def test_a_corrupt_error_frame_is_refused_without_reading_its_claimed_leng
 
 
 @pytest.mark.asyncio
+async def test_a_frame_longer_than_the_cap_is_refused_before_it_is_read():
+    oversized = (tts_stream_framing.STREAM_FRAME_MAX_BYTES + 1).to_bytes(4, "big")
+    for marked in (True, False):
+        with pytest.raises(TTSStreamFailed, match="exceeds"):
+            await _read(oversized, marked=marked)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "legacy"])
+async def test_a_header_cut_partway_is_reported_as_a_cut_header(marked):
+    data = await _wire(_render(_CHUNKS))
+    whole_frames = len(data) - 4  # every WAV frame, without the end frame
+    with pytest.raises(TTSStreamFailed, match="mid-header after 2 of 4 bytes"):
+        await _read(data[: whole_frames + 2], marked=marked)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [None, RuntimeError("model")], ids=["complete", "failed"])
+async def test_a_backend_that_did_not_ask_gets_the_old_body(error):
+    """An older backend reads no terminal frame: the body is the WAV frames alone, as before #23372."""
+    data = await _wire(_render(_CHUNKS, error), terminal=False)
+    assert data == b"".join(len(c).to_bytes(4, "big") + c for c in _CHUNKS)
+
+
+@pytest.mark.asyncio
 async def test_a_stream_from_a_worker_without_the_end_frame_still_ends_at_eof():
     legacy = b"".join(len(c).to_bytes(4, "big") + c for c in _CHUNKS)
     assert await _read(legacy, marked=False) == _CHUNKS
@@ -111,7 +145,8 @@ def test_the_worker_and_the_backend_agree_on_the_wire():
     assert ns["STREAM_ERROR_LENGTH"] == tts_stream_framing.STREAM_ERROR_LENGTH
 
 
-def test_the_stream_route_announces_the_end_frame():
+@pytest.mark.parametrize(("asked", "announced"), [("1", "1"), ("", None)], ids=["asked", "not-asked"])
+def test_the_stream_route_sends_terminal_frames_only_when_asked(asked, announced):
     def _resolve_leased(_voice_id):
         return None
 
@@ -125,5 +160,22 @@ def test_the_stream_route_announces_the_end_frame():
             "logger": logging.getLogger("tts-worker-test"),
         },
     )
-    response = asyncio.run(ns["synthesize_stream"](text="hi", voice_id="alba"))
-    assert response.headers.get(tts_stream_framing.STREAM_END_MARKER_HEADER) == "1"
+    response = asyncio.run(ns["synthesize_stream"](text="hi", voice_id="alba", stream_end=asked))
+    assert response.headers.get(tts_stream_framing.STREAM_END_MARKER_HEADER) == announced
+
+
+@pytest.mark.asyncio
+async def test_the_http_stream_route_aborts_on_a_failed_stream_rather_than_ending_clean():
+    """Past the 200 the failure aborts the chunked body; a clean end here would play a cut reply as complete."""
+    from api.voice import _framed_audio_chunks
+
+    async def stream_or_synthesize(_text, **_kwargs):
+        yield _CHUNKS[0]
+        raise TTSStreamFailed("TTS stream failed on the worker", code="synthesis.failed")
+
+    provider = types.SimpleNamespace(stream_or_synthesize=stream_or_synthesize)
+    received: list[bytes] = []
+    with patch("api.voice.resolve_tts_provider", return_value=provider), pytest.raises(TTSStreamFailed):
+        async for framed in _framed_audio_chunks("hi", "alba", "en"):
+            received.append(framed)
+    assert received == [len(_CHUNKS[0]).to_bytes(4, "big") + _CHUNKS[0]]
