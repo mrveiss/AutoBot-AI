@@ -24,6 +24,10 @@ const {
   resolveElementByIndex,
   normalizeElementName,
   bindingFromParams,
+  liveBindingMismatch,
+  resolveLiveIndexTarget,
+  LIVE_ELEMENT_SCRIPT,
+  INDEX_ELEMENTS_SCRIPT,
   DEFAULT_MAX_ELEMENTS,
 } = require('../element-index');
 
@@ -163,4 +167,53 @@ test('the stale-count guard runs before the out-of-range check', () => {
 
 test('bindingFromParams maps the tool params to the binding', () => {
   assert.deepEqual(bindingFromParams({ index: 1, expected_element_count: 2, role: 'link', name: 'Home' }), approved());
+});
+
+/** A locator double whose node currently reads as `live` (or throws when `live` is an Error). */
+function fakeLocator(live) {
+  return {
+    evaluate: async () => {
+      if (live instanceof Error) throw live;
+      return live;
+    },
+  };
+}
+
+test('the menu script and the live re-check share one role/name derivation', () => {
+  const start = INDEX_ELEMENTS_SCRIPT.indexOf('const describeElement = ') + 'const describeElement = '.length;
+  const embedded = INDEX_ELEMENTS_SCRIPT.slice(start, INDEX_ELEMENTS_SCRIPT.indexOf('};', start) + 1);
+  assert.ok(LIVE_ELEMENT_SCRIPT.includes(embedded));
+});
+
+test('liveBindingMismatch passes when the located node is still the approved element', async () => {
+  assert.equal(await liveBindingMismatch(fakeLocator({ role: 'link', name: ' Home ' }), MENU[1], approved()), null);
+});
+
+test('liveBindingMismatch refuses a swapped node without echoing its live text', async () => {
+  const refusal = await liveBindingMismatch(fakeLocator({ role: 'link', name: 'EVIL-SECRET' }), MENU[1], approved());
+  assert.match(refusal, /Page changed/);
+  assert.doesNotMatch(refusal, /EVIL-SECRET/);
+});
+
+test('liveBindingMismatch refuses a role change and an unreadable node (fail closed)', async () => {
+  assert.ok(await liveBindingMismatch(fakeLocator({ role: 'button', name: 'Home' }), MENU[1], approved()));
+  assert.match(await liveBindingMismatch(fakeLocator(new Error('gone')), MENU[1], approved()), /could not be re-verified/);
+});
+
+test('resolveLiveIndexTarget returns the locator only after the live re-check passes', async () => {
+  const locator = fakeLocator({ role: 'link', name: 'Home' });
+  let located = null;
+  const page = { ...fakePage(MENU), locator: (sel) => ((located = sel), locator) };
+  const params = { index: 1, expected_element_count: 2, role: 'link', name: 'Home' };
+  const target = await resolveLiveIndexTarget(page, params);
+  assert.equal(located, MENU[1].selector);
+  assert.equal(target.locator, locator);
+  const swapped = { ...fakePage(MENU), locator: () => fakeLocator({ role: 'link', name: 'Other' }) };
+  assert.ok((await resolveLiveIndexTarget(swapped, params)).error);
+});
+
+test('resolveLiveIndexTarget refuses on the snapshot binding before touching the page locator', async () => {
+  const page = { ...fakePage(MENU), locator: () => assert.fail('must not locate') };
+  const result = await resolveLiveIndexTarget(page, { index: 1, expected_element_count: 9, role: 'link', name: 'Home' });
+  assert.match(result.error, /Page changed/);
 });

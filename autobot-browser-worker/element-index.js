@@ -34,7 +34,21 @@ const DEFAULT_MAX_ELEMENTS = parseInt(process.env.BROWSER_STATE_MAX_ELEMENTS || 
 // returned entry is directly clickable/fillable server-side. Playwright's
 // Node evaluate() accepts a function source string, matching the pattern
 // already used for `_JS_COLLECT_REGIONS` in api/playwright.py.
+// The one role/name derivation, in-page. The menu script and the action-time re-check (#23348) both embed this
+// exact source, so what the approver was shown and what is re-verified on the live node cannot drift apart.
+const DESCRIBE_ELEMENT_SRC = `(el) => {
+  const role = el.getAttribute('role') || el.tagName.toLowerCase();
+  const name = (el.textContent || '').trim().slice(0, 120)
+    || el.getAttribute('aria-label') || el.getAttribute('placeholder')
+    || el.getAttribute('value') || el.getAttribute('alt') || '';
+  return { role, name };
+}`;
+
+// Executed in-page via locator.evaluate(LIVE_ELEMENT_SCRIPT): the role/name of the located node itself.
+const LIVE_ELEMENT_SCRIPT = `(el) => (${DESCRIBE_ELEMENT_SRC})(el)`;
+
 const INDEX_ELEMENTS_SCRIPT = `(maxElements) => {
+  const describeElement = ${DESCRIBE_ELEMENT_SRC};
   const INTERACTIVE_SELECTOR = [
     'a[href]', 'button', 'input', 'select', 'textarea',
     '[role="button"]', '[role="link"]', '[role="checkbox"]', '[role="radio"]',
@@ -59,10 +73,7 @@ const INDEX_ELEMENTS_SCRIPT = `(maxElements) => {
       node = node.parentElement;
     }
     xpath = '/html/body' + xpath;
-    const role = el.getAttribute('role') || el.tagName.toLowerCase();
-    const name = (el.textContent || '').trim().slice(0, 120)
-      || el.getAttribute('aria-label') || el.getAttribute('placeholder')
-      || el.getAttribute('value') || el.getAttribute('alt') || '';
+    const { role, name } = describeElement(el);
     results.push({ role, name, tag: el.tagName.toLowerCase(), selector: 'xpath=' + xpath });
     if (results.length >= maxElements) break;
   }
@@ -148,6 +159,47 @@ function resolveElementByIndex(elements, index, binding) {
   return mismatch ? { error: `Page changed: ${mismatch} ${PAGE_CHANGED_HINT}` } : { element: target };
 }
 
+const LIVE_CHECK_TIMEOUT_MS = Number(process.env.AUTOBOT_BROWSER_LIVE_CHECK_TIMEOUT_MS) || 5000;
+
+/**
+ * Close the check-to-act window (#23348). The menu snapshot was verified against the binding, but the action runs on
+ * a positional xpath, so the node can change in between. Re-read role/name from the located node itself (same
+ * derivation as the menu) and run the same bindingMismatch on it. Fails closed: an unreadable node is a refusal.
+ * @param {object} locator - Playwright Locator (or a test double exposing `.evaluate`).
+ * @param {object} element - The resolved menu entry (supplies the index for the refusal text).
+ * @param {{role:*, name:*}} binding - See bindingFromParams().
+ * @returns {Promise<string|null>} A refusal message (never live page text), or null when still the approved element.
+ */
+async function liveBindingMismatch(locator, element, binding) {
+  let live;
+  try {
+    live = await locator.evaluate(LIVE_ELEMENT_SCRIPT, undefined, { timeout: LIVE_CHECK_TIMEOUT_MS });
+  } catch (err) {
+    return `Page changed: element [${element.index}] could not be re-verified. ${PAGE_CHANGED_HINT}`;
+  }
+  const mismatch = bindingMismatch({ index: element.index, ...live }, binding);
+  return mismatch ? `Page changed: ${mismatch} ${PAGE_CHANGED_HINT}` : null;
+}
+
+/**
+ * The single entry for all four index actions: fresh menu, count/role/name binding on the snapshot, then the
+ * action-time re-check on the located element. Act only on the returned `locator`.
+ * @param {object} page - Playwright Page.
+ * @param {object} params - Raw tool params.
+ * @returns {Promise<{element:object, locator:object}|{error:string}>}
+ */
+async function resolveLiveIndexTarget(page, params) {
+  const elements = await collectIndexedElements(page);
+  const binding = bindingFromParams(params);
+  const resolved = resolveElementByIndex(elements, params.index, binding);
+  if (resolved.error) {
+    return resolved;
+  }
+  const locator = page.locator(resolved.element.selector);
+  const error = await liveBindingMismatch(locator, resolved.element, binding);
+  return error ? { error } : { element: resolved.element, locator };
+}
+
 /*
  * Navigate excerpt (#21772). It lives here because this module is already shipped by every deploy path, which copy the
  * worker's local modules by explicit list; a new file would be missing there and the worker would not start.
@@ -202,4 +254,7 @@ module.exports = {
   resolveElementByIndex,
   normalizeElementName,
   bindingFromParams,
+  liveBindingMismatch,
+  resolveLiveIndexTarget,
+  LIVE_ELEMENT_SCRIPT,
 };
