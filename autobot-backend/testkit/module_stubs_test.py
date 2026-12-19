@@ -174,6 +174,46 @@ def test_child_is_bound_as_an_attribute_of_its_parent(clean_modules):
     stubs.restore()
 
 
+def test_install_module_refuses_to_displace_a_real_module():
+    stubs = StubSet()
+    with pytest.raises(RuntimeError, match="refusing to stub"):
+        stubs.install_module("json", types.ModuleType("json"))
+
+
+def test_install_module_registers_the_module_and_binds_it_on_the_parent(clean_modules):
+    stubs = StubSet()
+    parent = stubs.install_package("scratchpkg", _REAL_DIR)
+    placeholder = types.ModuleType("scratchpkg.child")
+
+    assert stubs.install_module("scratchpkg.child", placeholder) is placeholder
+    assert sys.modules["scratchpkg.child"] is placeholder
+    assert parent.child is placeholder, "patch('pkg.child.X') resolves through getattr on the parent"
+    stubs.restore()
+
+
+def test_restore_removes_an_installed_module_and_unbinds_the_parent_attribute(clean_modules):
+    stubs = StubSet()
+    parent = stubs.install_package("scratchpkg", _REAL_DIR)
+    stubs.install_module("scratchpkg.child", types.ModuleType("scratchpkg.child"))
+
+    stubs.restore()
+
+    assert "scratchpkg.child" not in sys.modules
+    assert not hasattr(parent, "child"), "a parent attribute the stub added must not outlive it"
+
+
+def test_restore_puts_back_the_value_an_installed_module_displaced(clean_modules):
+    earlier = types.ModuleType("scratchpkg.child")  # a stub (no __file__), so it is not refused as a real module
+    sys.modules["scratchpkg.child"] = earlier
+    stubs = StubSet()
+
+    stubs.install_module("scratchpkg.child", types.ModuleType("scratchpkg.child"))
+    assert sys.modules["scratchpkg.child"] is not earlier
+    stubs.restore()
+
+    assert sys.modules["scratchpkg.child"] is earlier
+
+
 # ------------------------------------------------ rule 4/5: lifecycle timing
 
 
