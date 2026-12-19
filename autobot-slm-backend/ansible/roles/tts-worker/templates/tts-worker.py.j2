@@ -590,6 +590,40 @@ async def synthesize(
     )
 
 
+#: A stream's terminal frames (#23372). After its WAV frames, a complete stream sends a zero length; a render
+#: that fails sends an error frame, ``STREAM_ERROR_LENGTH`` then ``[4-byte length][UTF-8 code]``. Without them a
+#: failure on a frame boundary read as a clean end, and the reply played silence. The header tells the backend
+#: this worker sends them, so it can still read a worker that predates them.
+STREAM_ERROR_LENGTH = 0xFFFFFFFF
+STREAM_END_MARKER_HEADER = "X-TTS-Stream-End"
+STREAM_VOICE_NOT_FOUND_CODE = "voice.not_found"
+STREAM_SYNTHESIS_FAILED_CODE = "synthesis.failed"
+
+
+def _stream_error_frame(error: Exception) -> bytes:
+    """The terminal frame for a failed render; a ``ValueError`` is the voice gone between resolve and lease."""
+    code = STREAM_VOICE_NOT_FOUND_CODE if isinstance(error, ValueError) else STREAM_SYNTHESIS_FAILED_CODE
+    body = code.encode("utf-8")
+    return STREAM_ERROR_LENGTH.to_bytes(4, "big") + len(body).to_bytes(4, "big") + body
+
+
+async def _framed_stream(text: str, voice_id: str):
+    """The stream body: one ``[length][WAV]`` frame per chunk, then the end frame or the error frame.
+
+    A client that hangs up (barge-in) closes this generator with ``GeneratorExit``, which is not an
+    ``Exception``: nothing more is sent to a socket that is already gone.
+    """
+    try:
+        async for wav_chunk in _stream_synthesis_async(text, voice_id):
+            yield len(wav_chunk).to_bytes(4, "big") + wav_chunk
+    except Exception as e:
+        # The 200 has already started, so the failure travels in the body as a coded frame.
+        logger.error("Streaming synthesis error: %s", e)
+        yield _stream_error_frame(e)
+        return
+    yield (0).to_bytes(4, "big")
+
+
 @app.post("/tts/synthesize/stream")
 async def synthesize_stream(
     text: str = Form(...),
@@ -598,7 +632,8 @@ async def synthesize_stream(
     """Stream ~250ms mini-WAV chunks as they're generated (#12501).
 
     Wire format: ``[4-byte big-endian length][WAV bytes]`` repeated back
-    to back, ``media_type=application/octet-stream``. Each WAV payload is
+    to back, then a terminal frame (``_framed_stream``, #23372),
+    ``media_type=application/octet-stream``. Each WAV payload is
     a complete, independently-decodable file (the same ``_to_wav_bytes``
     output the whole-utterance endpoint produces), so the caller
     (``tts_client.synthesize_stream``) can forward every chunk to the
@@ -621,18 +656,11 @@ async def synthesize_stream(
     except ValueError as e:
         raise HTTPException(404, detail=str(e)) from e
 
-    async def _framed():
-        try:
-            async for wav_chunk in _stream_synthesis_async(text, voice_id):
-                yield len(wav_chunk).to_bytes(4, "big") + wav_chunk
-        except Exception as e:
-            # The 200 response has already started, so this can only be
-            # surfaced as a truncated body — the client's readexactly()
-            # (tts_client.synthesize_stream) turns that into an explicit
-            # error rather than silently-short audio.
-            logger.error("Streaming synthesis error: %s", e)
-
-    return StreamingResponse(_framed(), media_type="application/octet-stream")
+    return StreamingResponse(
+        _framed_stream(text, voice_id),
+        media_type="application/octet-stream",
+        headers={STREAM_END_MARKER_HEADER: "1"},
+    )
 
 
 @app.post("/tts/clone-voice")
