@@ -19,13 +19,16 @@ SSE event shapes:
 
 import asyncio
 import json
-from typing import AsyncIterator, Dict, List
+from contextlib import aclosing
+from typing import AsyncGenerator, AsyncIterator, Dict, List
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
 from api.schemas_chat import CompareRequest
 from auth_middleware import get_current_user
+from autobot_shared.bounded_queue import BoundedEventQueue
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
@@ -72,11 +75,44 @@ def _parse_provider_model(spec: str) -> tuple[str, str]:
     return spec.strip(), ""
 
 
+def _build_compare_request(model_spec: str, messages: List[Dict], user_id: str | None):
+    """The streaming chat request for one model of a comparison, with its spend attribution (#16924)."""
+    from llm_shared.models import LLMRequest
+
+    provider_name, model_name = _parse_provider_model(model_spec)
+    return LLMRequest(
+        messages=messages,
+        llm_type=LLMType.CHAT,
+        provider=provider_name or None,
+        model_name=model_name or None,
+        stream=True,
+        metadata=spend_attribution(user_id=user_id, endpoint=_COMPARE_ENDPOINT),
+    )
+
+
+async def _resolve_provider(model_spec: str, llm_request):
+    """Return ``(provider, None)``, or ``(None, error_sse)`` when the model cannot be served."""
+    from llm_shared import get_provider_registry
+
+    provider_name, _ = _parse_provider_model(model_spec)
+    try:
+        provider = await get_provider_registry().get_provider_for_request(
+            provider_name=provider_name or None,
+            request=llm_request,
+        )
+    except AllCredentialsNeedReauthError as exc:
+        return None, _sse({"model": model_spec, "error": str(exc), "done": True})
+    if provider is None:
+        error = f"No provider available for {model_spec!r}"
+        return None, _sse({"model": model_spec, "error": error, "done": True})
+    return provider, None
+
+
 async def _stream_single_model(
     model_spec: str,
     messages: List[Dict],
     user_id: str | None = None,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     """
     Yield SSE data lines for a single model using real provider streaming (#5013).
 
@@ -86,52 +122,51 @@ async def _stream_single_model(
     rather than going through ``LLMService.stream()``: a comparison must answer
     from the model asked for, and that path falls back to other models.
     """
-    from llm_shared import get_provider_registry
-    from llm_shared.models import LLMRequest
-
-    provider_name, model_name = _parse_provider_model(model_spec)
     try:
-        registry = get_provider_registry()
-        llm_request = LLMRequest(
-            messages=messages,
-            llm_type=LLMType.CHAT,
-            provider=provider_name or None,
-            model_name=model_name or None,
-            stream=True,
-            metadata=spend_attribution(user_id=user_id, endpoint=_COMPARE_ENDPOINT),
-        )
-        try:
-            provider = await registry.get_provider_for_request(
-                provider_name=provider_name or None,
-                request=llm_request,
-            )
-        except AllCredentialsNeedReauthError as exc:
-            yield _sse({"model": model_spec, "error": str(exc), "done": True})
+        llm_request = _build_compare_request(model_spec, messages, user_id)
+        provider, error = await _resolve_provider(model_spec, llm_request)
+        if error is not None:
+            yield error
             return
-        if provider is None:
-            yield _sse(
-                {
-                    "model": model_spec,
-                    "error": f"No provider available for {model_spec!r}",
-                    "done": True,
-                }
-            )
-            return
-
-        async for chunk in recorded_stream(provider, llm_request):
-            if chunk:
-                yield _sse({"model": model_spec, "delta": chunk, "done": False})
-
+        # #23255: closing this stream awaits the spend record before a cancellation completes
+        async with aclosing(recorded_stream(provider, llm_request)) as stream:
+            async for chunk in stream:
+                if chunk:
+                    yield _sse({"model": model_spec, "delta": chunk, "done": False})
         yield _sse({"model": model_spec, "done": True})
-
     except Exception as exc:
         logger.warning("compare stream error for %s: %s", model_spec, exc)
         # Issue #9410: Never leak exception details in SSE streams
         yield _sse({"model": model_spec, "error": "Model comparison failed", "done": True})
 
 
+#: SSE events buffered between the model streams and the response; the streams block at the bound (#23256).
+COMPARE_QUEUE_MAX = env_int_clamped("AUTOBOT_CHAT_COMPARE_QUEUE_MAX", 1000, 1, 1_000_000)
+
+
 def _sse(payload: Dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
+
+
+async def _drain_model(gen: AsyncGenerator[str, None], queue: BoundedEventQueue) -> None:
+    """Move one model stream into the shared queue (blocking at the bound), then close it and send its sentinel."""
+    try:
+        async for item in gen:
+            await queue.put(item)
+    finally:
+        try:
+            await gen.aclose()  # #23255: finish the model stream (its spend record) before the join returns
+        finally:
+            queue.put_overbound(None)  # done sentinel: always sent, even if the generator raised or queue full
+
+
+def _start_model_drains(
+    model_specs: List[str], messages: List[Dict], user_id: str | None, queue: BoundedEventQueue
+) -> List[asyncio.Task]:
+    """Start one drain task per model, each feeding the shared queue."""
+    return [
+        asyncio.create_task(_drain_model(_stream_single_model(spec, messages, user_id), queue)) for spec in model_specs
+    ]
 
 
 async def _fan_out_stream(
@@ -140,23 +175,17 @@ async def _fan_out_stream(
     user_id: str | None = None,
 ) -> AsyncIterator[str]:
     """
-    Interleave SSE events from all models concurrently using asyncio queues.
+    Interleave SSE events from all models concurrently using a bounded queue (content blocks the model stream; #23256).
 
     Each model gets its own async generator.  A coordinator task drains all
     generators round-robin via a shared asyncio.Queue so results are
     interleaved as they arrive rather than sequentially.
     """
-    queue: asyncio.Queue[str | None] = asyncio.Queue()
+    queue = BoundedEventQueue(COMPARE_QUEUE_MAX, name="chat compare queue")
     n_models = len(model_specs)
     sentinel_count = 0
 
-    async def _drain(gen: AsyncIterator[str]) -> None:
-        async for item in gen:
-            await queue.put(item)
-        await queue.put(None)  # signal this model is done
-
-    # Launch all model streams concurrently
-    tasks = [asyncio.create_task(_drain(_stream_single_model(spec, messages, user_id))) for spec in model_specs]
+    tasks = _start_model_drains(model_specs, messages, user_id, queue)  # all model streams run concurrently
 
     try:
         while sentinel_count < n_models:
@@ -168,6 +197,7 @@ async def _fan_out_stream(
     finally:
         for t in tasks:
             t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)  # retrieve every task's outcome
 
 
 # ---------------------------------------------------------------------------
