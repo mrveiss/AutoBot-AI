@@ -21,16 +21,16 @@ import fcntl
 import json
 import os
 import subprocess
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
 from autobot_shared.after_commit import defer_until_commit
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.time_utils import utc_timestamp
 from services.task_workspace_common import validate_task_id
 
@@ -55,27 +55,47 @@ _MAX_WORKTREES_PER_AGENT = 5
 # when the truth is yes, which costs a whole session's work and never looks like
 # a mistake while it is happening.
 _WORKSPACE_BASE_REF = os.environ.get("AUTOBOT_WORKSPACE_BASE_REF") or "origin/main"
+# #16218: `git worktree add`/`remove` check out or delete a whole tree, which on a large repository outlasts
+# run_git's probe timeout (AUTOBOT_GIT_PROBE_TIMEOUT_SECONDS). Bounded, never unbounded: a hung git must not
+# hold an allocation forever. Registered in env_registry_task_workspace.
+_WORKTREE_GIT_TIMEOUT_SECONDS = env_int_clamped("AUTOBOT_WORKSPACE_GIT_TIMEOUT_SECONDS", 600, 30, 3600)
+
+
+def _lock_file(path: Path, blocking: bool) -> tuple[int, bool]:
+    """Open and ``flock`` *path*: (fd, acquired). A file unlinked while we waited (``_remove_alloc_lock``) is
+    reopened: else two allocations would lock two different files at one path and both create the worktree."""
+    while True:
+        fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except OSError:
+            if blocking:
+                os.close(fd)
+                raise
+            return fd, False
+        try:
+            if os.stat(str(path)).st_ino == os.fstat(fd).st_ino:
+                return fd, True
+        except FileNotFoundError:
+            pass
+        os.close(fd)  # closing drops the flock
 
 
 @contextmanager
-def _worktree_guard(workspace_dir: Path, *, blocking: bool = True) -> Iterator[bool]:
+def _worktree_guard(
+    workspace_dir: Path, *, blocking: bool = True, lock_name: str = _GUARD_LOCK_FILENAME
+) -> Iterator[bool]:
     """Hold a cross-process exclusive ``flock`` on a per-worktree guard file.
 
     Serialises a resume/create's ``.active-lock`` touch against a cleanup/limit
     eviction so a just-resumed worktree can never be force-evicted in the TOCTOU
     window (GH#11059). Yields ``True`` while the lock is held. With
     ``blocking=False`` it yields ``False`` (instead of raising) when another
-    holder — a resume in progress — already owns the guard.
+    holder — a resume in progress — already owns the guard. *lock_name* picks another guard file in the directory:
+    ``allocate`` serialises the creation of one task's worktree on a per-task file in the workspace base (#22435).
     """
-    fd = os.open(str(workspace_dir / _GUARD_LOCK_FILENAME), os.O_CREAT | os.O_RDWR, 0o600)
-    acquired = False
+    fd, acquired = _lock_file(workspace_dir / lock_name, blocking)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-            acquired = True
-        except OSError:
-            if blocking:
-                raise
         yield acquired
     finally:
         if acquired:
@@ -102,6 +122,35 @@ class WorktreeInfo:
     created_at: str  # ISO-8601 UTC
 
 
+def _resume_existing(task_id: str, agent_id: str, workspace_dir: Path, branch: str) -> Optional[WorktreeInfo]:
+    """The resume path: the existing workspace for *task_id* marked active, or None when there is none to resume."""
+    meta_file = workspace_dir / _META_FILENAME
+    if not (workspace_dir.exists() and meta_file.exists()):
+        return None
+    try:
+        # Mark active UNDER the guard so a concurrent cleanup/eviction can't
+        # remove this worktree between our touch and its check (GH#11059).
+        with _worktree_guard(workspace_dir):
+            # Re-check under the guard: an eviction may have removed the
+            # worktree between the exists() check above and the lock.
+            if not (workspace_dir.exists() and meta_file.exists()):
+                raise FileNotFoundError(str(workspace_dir))
+            with meta_file.open() as fh:
+                meta = json.load(fh)
+            (workspace_dir / _ACTIVE_LOCK_FILENAME).touch()
+    except (json.JSONDecodeError, OSError):
+        return None  # the caller re-creates
+    logger.info("Resuming existing workspace for task=%s at %s", task_id, workspace_dir)
+    return WorktreeInfo(
+        task_id=task_id,
+        agent_id=agent_id,
+        worktree_path=str(workspace_dir),
+        branch=branch,
+        is_new=False,
+        created_at=meta.get("created_at", ""),
+    )
+
+
 def allocate(
     task_id: str,
     agent_id: str,
@@ -124,51 +173,24 @@ def allocate(
     workspace_dir = workspace_base / f"task-{task_id}"
     branch = f"task-{task_id}"
 
-    # Resume path — worktree already exists
-    meta_file = workspace_dir / _META_FILENAME
-    if workspace_dir.exists() and meta_file.exists():
-        try:
-            # Mark active UNDER the guard so a concurrent cleanup/eviction can't
-            # remove this worktree between our touch and its check (GH#11059).
-            with _worktree_guard(workspace_dir):
-                # Re-check under the guard: an eviction may have removed the
-                # worktree between the exists() check above and the lock.
-                if not (workspace_dir.exists() and meta_file.exists()):
-                    raise FileNotFoundError(str(workspace_dir))
-                with meta_file.open() as fh:
-                    meta = json.load(fh)
-                (workspace_dir / _ACTIVE_LOCK_FILENAME).touch()
-            logger.info(
-                "Resuming existing workspace for task=%s at %s",
-                task_id,
-                workspace_dir,
-            )
-            return WorktreeInfo(
-                task_id=task_id,
-                agent_id=agent_id,
-                worktree_path=str(workspace_dir),
-                branch=branch,
-                is_new=False,
-                created_at=meta.get("created_at", ""),
-            )
-        except (json.JSONDecodeError, OSError):
-            pass  # fall through to re-create below
+    resumed = _resume_existing(task_id, agent_id, workspace_dir, branch)
+    if resumed is not None:
+        return resumed
 
     workspace_base.mkdir(parents=True, exist_ok=True)
-    _enforce_limit(agent_id, max_per_agent, root)
-
-    created_at = utc_timestamp()
-    _git_add_worktree(root, workspace_dir, branch)
-
-    meta = {
-        "task_id": task_id,
-        "agent_id": agent_id,
-        "created_at": created_at,
-        "branch": branch,
-    }
-    (workspace_dir / _META_FILENAME).write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    with _worktree_guard(workspace_dir):  # GH#11059: mark active under the guard
-        (workspace_dir / _ACTIVE_LOCK_FILENAME).touch()
+    # One creation per task at a time (#22435): a second allocation waits here, then resumes what the first made
+    # instead of racing it into `git worktree add` (whose timeout recovery would remove the other's worktree).
+    with _worktree_guard(workspace_base, lock_name=f".alloc-{task_id}.lock"):
+        resumed = _resume_existing(task_id, agent_id, workspace_dir, branch)
+        if resumed is not None:
+            return resumed
+        _enforce_limit(agent_id, max_per_agent, root)
+        created_at = utc_timestamp()
+        _git_add_worktree(root, workspace_dir, branch)
+        meta = {"task_id": task_id, "agent_id": agent_id, "created_at": created_at, "branch": branch}
+        (workspace_dir / _META_FILENAME).write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        with _worktree_guard(workspace_dir):  # GH#11059: mark active under the guard
+            (workspace_dir / _ACTIVE_LOCK_FILENAME).touch()
 
     logger.info(
         "Allocated new workspace for task=%s agent=%s at %s",
@@ -210,46 +232,83 @@ def release_workspace(
     validate_task_id(task_id)
     root = repo_root or _REPO_ROOT
     workspace_dir = root / _WORKSPACE_BASE_NAME / f"task-{task_id}"
-
     if not workspace_dir.exists():
         logger.debug("No workspace to release for task=%s", task_id)
+    elif not _release_existing(root, workspace_dir, task_id, keep_on_failure, force_branch):
         return
+    _remove_alloc_lock(workspace_dir.parent, task_id)
 
-    branch = f"task-{task_id}"
-    # Clear the active-lock before git removal so that if removal fails and
-    # keep_on_failure is True the directory can still be evicted later.
+
+def _release_existing(root: Path, workspace_dir: Path, task_id: str, keep_on_failure: bool, force_branch: bool) -> bool:
+    """Remove an existing task worktree and its branch; False = the worktree was kept (``keep_on_failure``)."""
+    # Clear the active-lock first, so a worktree kept after a failed removal can still be evicted later.
     (workspace_dir / _ACTIVE_LOCK_FILENAME).unlink(missing_ok=True)
+    if not _remove_task_worktree(root, workspace_dir, task_id, keep_on_failure):
+        return False
+    _delete_task_branch(root, f"task-{task_id}", force_branch)
+    logger.info("Released workspace for task=%s", task_id)
+    return True
+
+
+def _remove_alloc_lock(workspace_base: Path, task_id: str) -> None:
+    """Delete the task's creation guard file unless an allocation holds it (the non-blocking flock fails)."""
+    lock = workspace_base / f".alloc-{task_id}.lock"
     try:
-        subprocess.run(  # nosec B603 B607  # fixed git argv; workspace_dir is a validated Path object
-            ["git", "worktree", "remove", "--force", str(workspace_dir)],
+        fd = os.open(str(lock), os.O_RDWR)
+    except FileNotFoundError:
+        return
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            logger.debug("Allocation guard %s is held: left in place", lock)
+            return
+        with suppress(FileNotFoundError):
+            if os.stat(str(lock)).st_ino == os.fstat(fd).st_ino:  # else a replacement guard: an allocation's, kept
+                lock.unlink(missing_ok=True)
+    finally:
+        os.close(fd)
+
+
+def _remove_task_worktree(root: Path, workspace_dir: Path, task_id: str, keep_on_failure: bool) -> bool:
+    """``git worktree remove --force`` on this task's tree; False when it failed and *keep_on_failure* holds."""
+    try:
+        # #15246/#16218: run_git scrubs every GIT_* variable -- an inherited GIT_DIR overrides cwd
+        # and would act on the WRONG repository (worktree removal AND the branch delete after it).
+        run_git(
+            ["worktree", "remove", "--force", str(workspace_dir)],
             cwd=str(root),
+            timeout=_WORKTREE_GIT_TIMEOUT_SECONDS,
             check=True,
-            capture_output=True,
-            text=True,
-            # #15246: an inherited GIT_DIR (a caller invoked from inside a git
-            # hook, or a test with one ambient from the pre-push hook running
-            # this suite) overrides cwd, so this can silently act on the WRONG
-            # repository -- worktree removal AND the branch -D below it.
-            env=scrubbed_git_env(),
         )
-        # Best-effort branch deletion — ignore failures (e.g. branch pushed / not
-        # found). Cleanup/eviction passes force_branch=False → ``-d`` keeps a
-        # branch with unmerged commits rather than force-dropping it (GH#11059).
-        subprocess.run(  # nosec B603 B607  # fixed git argv; branch name constructed from task_id
-            ["git", "branch", "-D" if force_branch else "-d", branch],
-            cwd=str(root),
-            check=False,
-            capture_output=True,
-            env=scrubbed_git_env(),  # #15246: see the worktree-remove call above
-        )
-        logger.info("Released workspace for task=%s", task_id)
-    except subprocess.CalledProcessError as exc:
-        msg = f"Failed to remove worktree for task={task_id}: {exc.stderr}"
-        if keep_on_failure:
-            logger.warning(msg)
-        else:
+        return True
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        msg = f"Failed to remove worktree for task={task_id}: {exc.stderr or exc}"
+        if not keep_on_failure:
             logger.error(msg)
             raise
+        logger.warning(msg)
+        return False
+
+
+def _delete_task_branch(root: Path, branch: str, force_branch: bool) -> None:
+    """Best-effort branch deletion after a successful worktree removal; its failure never fails the release.
+
+    A refusal (branch pushed / not found / unmerged under ``-d``) and a timeout are both logged: the worktree
+    is already gone, so reporting them as "Failed to remove worktree" would raise for a release that worked
+    and a retry would return early on the absent directory without retrying the branch (#22435).
+    Cleanup/eviction passes ``force_branch=False`` -> ``-d`` keeps a branch with unmerged commits (GH#11059).
+    """
+    try:
+        run_git(
+            ["branch", "-D" if force_branch else "-d", branch],
+            cwd=str(root),
+            timeout=_WORKTREE_GIT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning(
+            "git branch delete timed out after %ss for branch=%s; left in place", _WORKTREE_GIT_TIMEOUT_SECONDS, branch
+        )
 
 
 def cleanup_stale(
@@ -407,50 +466,80 @@ def _fetched_base_ref(root: Path) -> str | None:
     return _WORKSPACE_BASE_REF
 
 
+def _discard_failed_allocation(root: Path, workspace_dir: Path, *, pre_existing: bool) -> None:
+    """After an ``add`` timeout, drop only the path this allocation created so a retry can recreate it.
+
+    A timed-out ``add`` can leave the worktree registered with no metadata file, so the retry neither resumes
+    nor adds (the branch and the directory both "already exist"). ``worktree remove --force`` on the exact
+    path, then ``prune`` of stale registrations; nothing else (not the branch, not another worktree) is touched.
+
+    A path that existed before the ``add``, or that carries metadata or an active lock, belongs to another
+    allocation, whose uncommitted files a forced removal would destroy (#22435): it is left and a warning logged.
+    Recovery of such a path is manual: the next ``allocate`` fails with git's "already exists" until an operator
+    clears it (pinned in ``git_call_sites_16218_test``).
+    """
+    if pre_existing or any((workspace_dir / name).exists() for name in (_META_FILENAME, _ACTIVE_LOCK_FILENAME)):
+        logger.warning("not discarding %s after the add timeout: it is not this allocation's own path", workspace_dir)
+        return
+    for argv in (["worktree", "remove", "--force", str(workspace_dir)], ["worktree", "prune"]):
+        try:
+            done = run_git(argv, cwd=str(root), timeout=_WORKTREE_GIT_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            logger.warning("git %s timed out while discarding the failed allocation at %s", argv[1], workspace_dir)
+            continue
+        if done.returncode != 0:
+            logger.warning("git %s found nothing to discard at %s: %s", argv[1], workspace_dir, done.stderr.strip())
+
+
 def _git_add_worktree(root: Path, workspace_dir: Path, branch: str) -> None:
-    """Run git worktree add, handling pre-existing branch/directory gracefully."""
+    """Run git worktree add, handling pre-existing branch/directory gracefully.
+
+    A timeout (``_WORKTREE_GIT_TIMEOUT_SECONDS``) is logged and re-raised like a failure: the allocation
+    fails, and whatever git left behind is the same partial state a failed ``add`` leaves (#16218).
+    """
     base_ref = _fetched_base_ref(root)
-    add_argv = ["git", "worktree", "add", "-b", branch, str(workspace_dir)]
+    pre_existing = workspace_dir.exists()  # a path that is already there is not ours to discard (#22435)
+    add_argv = ["worktree", "add", "-b", branch, str(workspace_dir)]
     if base_ref is not None:
         add_argv.append(base_ref)
     try:
-        subprocess.run(  # nosec B603 B607  # fixed git argv; branch and workspace_dir are validated Path/str values
-            add_argv,
-            cwd=str(root),
-            check=True,
-            capture_output=True,
-            text=True,
-            # #15246: see _git_add_worktree's sibling call below and release_workspace()'s
-            # worktree-remove above -- an inherited GIT_DIR overrides cwd here too.
-            env=scrubbed_git_env(),
-        )
+        run_git(add_argv, cwd=str(root), timeout=_WORKTREE_GIT_TIMEOUT_SECONDS, check=True)
+    except subprocess.TimeoutExpired:
+        logger.error("git worktree add timed out after %ss for branch=%s", _WORKTREE_GIT_TIMEOUT_SECONDS, branch)
+        _discard_failed_allocation(root, workspace_dir, pre_existing=pre_existing)
+        raise
     except subprocess.CalledProcessError as exc:
-        stderr = exc.stderr or ""
+        if "already exists" not in (exc.stderr or ""):
+            logger.error("git worktree add failed for branch=%s: %s", branch, exc.stderr or "")
+            raise
         # Branch already exists from a previous partial allocation — reuse it
-        if "already exists" in stderr:
-            try:
-                subprocess.run(  # nosec B603 B607  # fixed git argv; branch and workspace_dir are validated Path/str
-                    ["git", "worktree", "add", str(workspace_dir), branch],
-                    cwd=str(root),
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    env=scrubbed_git_env(),  # #15246: see the first worktree-add call above
-                )
-            except subprocess.CalledProcessError as exc2:
-                stderr2 = exc2.stderr or ""
-                # Worktree dir is already registered in git — treat as resumed
-                if "already checked out" in stderr2 and workspace_dir.exists():
-                    logger.info(
-                        "Worktree for branch=%s already registered at %s — resuming",
-                        branch,
-                        workspace_dir,
-                    )
-                else:
-                    logger.error("git worktree add failed for branch=%s: %s", branch, stderr2)
-                    raise
+        _git_add_existing_branch(root, workspace_dir, branch, pre_existing=pre_existing)
+
+
+def _git_add_existing_branch(root: Path, workspace_dir: Path, branch: str, *, pre_existing: bool) -> None:
+    """``git worktree add`` onto a branch that already exists; an already-registered worktree is resumed."""
+    try:
+        run_git(
+            ["worktree", "add", str(workspace_dir), branch],
+            cwd=str(root),
+            timeout=_WORKTREE_GIT_TIMEOUT_SECONDS,
+            check=True,
+        )
+    except subprocess.TimeoutExpired:
+        logger.error("git worktree add timed out after %ss for branch=%s", _WORKTREE_GIT_TIMEOUT_SECONDS, branch)
+        _discard_failed_allocation(root, workspace_dir, pre_existing=pre_existing)
+        raise
+    except subprocess.CalledProcessError as exc2:
+        stderr2 = exc2.stderr or ""
+        # Worktree dir is already registered in git — treat as resumed
+        if "already checked out" in stderr2 and workspace_dir.exists():
+            logger.info(
+                "Worktree for branch=%s already registered at %s — resuming",
+                branch,
+                workspace_dir,
+            )
         else:
-            logger.error("git worktree add failed for branch=%s: %s", branch, stderr)
+            logger.error("git worktree add failed for branch=%s: %s", branch, stderr2)
             raise
 
 
