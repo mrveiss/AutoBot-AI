@@ -92,8 +92,9 @@ REACH = declare(
     discover=_population,
     what="non-test Python modules that could build an Ollama chat request",
     roots=_ROOTS,
-    # New in #23416, so no base to compute from: pinned mid-window against 6758 measured modules (#19676).
-    floor=6608,
+    # New in #23416, so no base to compute from (#19676): pinned mid-window against 4332 measured modules
+    # (tracked .py under _ROOTS, minus skipped parts, test-named files and the two exempt modules).
+    floor=4182,
     growth=300,
 )
 
