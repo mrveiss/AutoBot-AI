@@ -88,7 +88,7 @@ from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start
 from .tool_handler import ToolHandlerMixin
-from .turn_control import CHAT_LLM_CALL_TIMEOUT_SECONDS, stream_graph_turn, stream_legacy_turn
+from .turn_control import CHAT_LLM_CALL_TIMEOUT_SECONDS, FINAL_ERROR_KEY, stream_graph_turn, stream_legacy_turn
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
 logger = get_logger(__name__)
@@ -3529,7 +3529,7 @@ before summarizing.
         error_msg = WorkflowMessage(
             type="error",
             content=f"Error processing message: {str(error)}",
-            metadata={"error": True, "session_id": session_id, "final": True},
+            metadata={"error": True, "session_id": session_id, FINAL_ERROR_KEY: True},
         )
         workflow_messages.append(error_msg)
         return error_msg
