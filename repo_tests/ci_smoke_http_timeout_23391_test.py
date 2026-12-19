@@ -11,6 +11,8 @@ import re
 import yaml
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import strip_trailing_comment
+
 _LIB = repo_root() / ".github" / "smoke" / "lib.sh"
 _WF = repo_root() / ".github" / "workflows" / "_gate-docker-smoke.yml"
 _STEP = "The SLM reads autobot_users, and logs in with that database down (#19406)"
@@ -50,7 +52,7 @@ def test_every_wget_in_the_workflows_goes_through_fe_or_a_bounding_helper():
         if ".github/smoke/lib.sh" not in text:
             continue
         for line in text.splitlines():
-            code = line.split("#", 1)[0]
+            code = strip_trailing_comment(line, ("#",), escapes=True)  # quote-aware (#17941)
             if re.search(r"\bwget\b", code):
                 sites.append((wf.name, code.strip()))
     assert sites, "the smoke workflows run wget"
