@@ -786,11 +786,19 @@
       "path": "um caminho de arquivo"
     },
     "errors": {
-      "inUse": "Esta voz está a ser usada numa síntese neste momento. Tente eliminá-la novamente daqui a pouco."
+      "inUse": "Esta voz está a ser usada numa síntese neste momento. Tente eliminá-la novamente daqui a pouco.",
+      "consentRequired": "Clonar uma voz exige o consentimento de quem fala. Confirme que é a sua própria voz ou informe o nome da pessoa que concordou."
     },
     "micProcessing": {
       "label": "Limpar o áudio do microfone",
       "hint": "Cancelamento de eco, supressão de ruído e ganho automático, para que a voz do assistente nos seus alto-falantes não seja ouvida como a sua. Desative com fones de ouvido ou um microfone de estúdio."
+    },
+    "consent": {
+      "title": "Consentimento de quem fala",
+      "self": "Esta é a minha própria voz",
+      "speakerLabel": "Nome da pessoa que concordou com a clonagem da voz",
+      "hint": "Uma voz só é clonada com o consentimento de quem fala. Sua declaração fica guardada com a voz.",
+      "notRecorded": "Consentimento não registrado"
     }
   },
   "analytics": {
