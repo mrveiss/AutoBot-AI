@@ -17,6 +17,7 @@ from autobot_shared.secret_redaction import redact_text
 from autobot_shared.slm_credential_actions import (
     INTERNAL_KEY_REALIGN,
     SLM_SECRET_MIGRATE,
+    SLM_SECRET_REMOTE_COPY_REMOVE,
     SSH_PASSWORD_DELETE,
     SlmApprovalAction,
 )
@@ -50,11 +51,21 @@ _MIGRATE_DESCRIPTION = (
     "the SLM's own vault: the copy is made when the admin runs the migration, the legacy rows are kept, and "
     "no value passes through the backend. Rejecting leaves them where they are (#22630)."
 )
+_REMOTE_COPY_DESCRIPTION = (
+    "The SLM deleted these secrets while it could not reach the main backend's System vault: {node}. An "
+    "earlier copy of each may still be stored there. Approving records that the possible copy is to be removed "
+    "from a node that can reach that vault; nothing is deleted by approving. Rejecting closes this request; the "
+    "SLM's own audit log still lists the possible copy (#23199)."
+)
 #: How many key names a migration approval's text lists before it says "and N more".
 _LISTED_KEYS = 20
 
 _TEXTS = {
     SLM_SECRET_MIGRATE.name: ("Move {node} SLM secret(s) into the SLM vault", _MIGRATE_DESCRIPTION),
+    SLM_SECRET_REMOTE_COPY_REMOVE.name: (
+        "Acknowledge a possible main-vault copy of {node} deleted SLM secret(s)",
+        _REMOTE_COPY_DESCRIPTION,
+    ),
     SSH_PASSWORD_DELETE.name: ("Delete the stored SSH password of node {node}", _SSH_DESCRIPTION),
     INTERNAL_KEY_REALIGN.name: ("Re-align node {node}'s backend internal API key to the SLM's", _REALIGN_DESCRIPTION),
 }
