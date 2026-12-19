@@ -110,6 +110,7 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[company-workspace-and-kb-integration]] | Flowplan as a Company OS plugin: documents, databases and whiteboards in an outside container, signed in through AutoBot, synced into the KB with source permissions kept; umbrella #23335 (#23336–#23338, #23353, #23355, #23356) |
 | [[evolved-pairwise-preference-evaluator]] | Evolving an interpretable LLM-judge evaluator from pairwise human preferences, compared against the judges, the trajectory eval harness and its comparison; a sign-test change gate with harm check and judge–human agreement reporting adopted, full evaluator evolution and pair mining rejected by hidden metrics; filed #23465, #23466, additions on #19789, #16133, #23450 |
 | [[realtime-push-notification-server]] | Self-hosted real-time push-notification server compared with AutoBot's notification sending: send-only tokens and inbound endpoint, MCP send tool, priority routing, signed webhooks, durable delivery with retry; umbrella #19025 (#19026–#19030) |
+| [[evidence-traced-presentation-generation]] | Per-claim excerpt provenance, re-fetch excerpt verification, derived-number recompute and adversarial pass on recommendations |
 
 ## Related Sections
 
