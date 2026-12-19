@@ -147,11 +147,25 @@ register_env_var(
         type=int,
         default=1000,
         description=(
-            "Events buffered per in-memory event-stream subscriber; the oldest are dropped, counted, "
-            "at the bound (#23256)."
+            "Events buffered per in-memory event-stream subscriber before over-bound admission "
+            "(with a warning) begins; events are never dropped below the hard ceiling (#23256)."
         ),
         component="events",
         range=(1, 1000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_EVENT_STREAM_SUBSCRIBER_HARD_MAX",
+        type=int,
+        default=8000,
+        description=(
+            "Hard ceiling of an in-memory event-stream subscriber's queue (8x the bound by default); "
+            "a subscription reaching it is ended with a counted metric, never silently thinned (#23256)."
+        ),
+        component="events",
+        range=(1, 8000000),
     )
 )
 

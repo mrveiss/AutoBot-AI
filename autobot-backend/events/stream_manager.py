@@ -41,10 +41,10 @@ from typing import Any, AsyncIterator, Callable
 
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_EVENT_SUBSCRIBER_DROPPED
 from autobot_shared.redis_client import get_async_redis_client
-from events.stream_config import CONTROL_EVENT_TYPES, MEMORY_MAX_EVENTS, SUBSCRIBER_QUEUE_MAX, EventStreamConfig
+from events.stream_config import MEMORY_MAX_EVENTS, EventStreamConfig
 from events.stream_writes import delete_task_data, write_stream_event
+from events.subscriber_fanout import SUBSCRIBER_END, discard_subscriber, fan_out_event, new_subscriber_queue
 from events.task_index import evict_overflow, indexed_task_event_ids
 from events.types import AgentEvent, EventType, ObservationContent, TaskArtifact
 
@@ -499,7 +499,11 @@ class RedisEventStreamManager(EventStreamManager):
 
 
 class InMemoryEventStreamManager(EventStreamManager):
-    """In-memory event stream for testing and development"""
+    """In-memory event stream for testing and development.
+
+    Subscriber policy (#23256, see ``events.subscriber_fanout``): every event is content and is admitted to each
+    subscriber's queue without blocking ``publish``; at ``SUBSCRIBER_HARD_MAX`` the subscription is ended.
+    """
 
     def __init__(self):
         self._events: dict[str, AgentEvent] = {}
@@ -520,9 +524,7 @@ class InMemoryEventStreamManager(EventStreamManager):
             self._task_events[event.task_id].append(event.event_id)
 
         self._evict_overflow()
-        # Notify subscribers: control events are admitted past the bound, the rest drop the oldest (#23256)
-        for queue in self._subscribers:
-            (queue.put_overbound if event.event_type in CONTROL_EVENT_TYPES else queue.put_droppable)(event)
+        fan_out_event(self._subscribers, event)  # never blocks, never drops: a stalled subscriber is ended (#23256)
 
     def _evict_overflow(self) -> None:
         """Keep at most MEMORY_MAX_EVENTS events, evicting the oldest from every index (#23256)."""
@@ -534,12 +536,7 @@ class InMemoryEventStreamManager(EventStreamManager):
         task_id: str | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """Subscribe to events"""
-        queue = BoundedEventQueue(
-            SUBSCRIBER_QUEUE_MAX,
-            drop_namespace=DROP_NS_QUEUES,
-            drop_reason=DROP_REASON_EVENT_SUBSCRIBER_DROPPED,
-            name="event stream subscriber queue",
-        )
+        queue = new_subscriber_queue()
         self._subscribers.append(queue)
 
         type_filter = set(event_types) if event_types else None
@@ -548,6 +545,8 @@ class InMemoryEventStreamManager(EventStreamManager):
             while True:
                 event = await queue.get()
 
+                if event is SUBSCRIBER_END:
+                    return  # the manager ended this subscription at the hard ceiling
                 if type_filter and event.event_type not in type_filter:
                     continue
                 if task_id and event.task_id != task_id:
@@ -555,7 +554,7 @@ class InMemoryEventStreamManager(EventStreamManager):
 
                 yield event
         finally:
-            self._subscribers.remove(queue)
+            discard_subscriber(self._subscribers, queue)
 
     async def get_latest(
         self,

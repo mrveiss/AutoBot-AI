@@ -11,7 +11,6 @@ beside the config they extend.
 from dataclasses import dataclass
 
 from autobot_shared.env_utils import env_int_clamped
-from events.types import EventType
 
 #: Approximate MAXLEN of each per-task Redis stream, mirroring ``max_stream_length`` on the global one.
 TASK_STREAM_MAX_LENGTH = env_int_clamped("AUTOBOT_EVENT_STREAM_TASK_MAX_LENGTH", 1000, 1, 1_000_000)
@@ -22,20 +21,11 @@ EVENT_DATA_TTL_SECONDS = env_int_clamped("AUTOBOT_EVENT_STREAM_DATA_TTL_SECONDS"
 TASK_INDEX_LENGTH_FACTOR = env_int_clamped("AUTOBOT_EVENT_STREAM_TASK_INDEX_LENGTH_FACTOR", 10, 1, 1000)
 #: Events the in-memory manager keeps before evicting the oldest.
 MEMORY_MAX_EVENTS = env_int_clamped("AUTOBOT_EVENT_STREAM_MEMORY_MAX_EVENTS", 10000, 1, 1_000_000)
-#: Events buffered per in-memory subscriber; the oldest are dropped (counted) at the bound.
+#: Events an in-memory subscriber buffers before over-bound admission (with a warning) begins.
 SUBSCRIBER_QUEUE_MAX = env_int_clamped("AUTOBOT_EVENT_STREAM_SUBSCRIBER_QUEUE_MAX", 1000, 1, 1_000_000)
-
-#: Events a waiting consumer acts on (approval, human question/answer, steering): never droppable, admitted past
-#: a subscriber's bound -- evicting one would silently lose a decision the agent loop is waiting for (#23256).
-CONTROL_EVENT_TYPES = frozenset(
-    {
-        EventType.APPROVAL_REQUIRED,
-        EventType.APPROVAL_RESPONSE,
-        EventType.HUMAN_QUESTION,
-        EventType.HUMAN_ANSWER,
-        EventType.STEERING,
-    }
-)
+#: Hard ceiling of an in-memory subscriber's queue (8x the bound by default): a subscription that reaches it is
+#: ENDED (terminal sentinel, counted), never silently thinned.
+SUBSCRIBER_HARD_MAX = env_int_clamped("AUTOBOT_EVENT_STREAM_SUBSCRIBER_HARD_MAX", 8000, 1, 8_000_000)
 
 
 @dataclass

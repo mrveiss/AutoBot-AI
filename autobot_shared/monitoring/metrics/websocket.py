@@ -43,7 +43,8 @@ DROP_REASON_CLIENT_SEND_TIMEOUT = "client_send_timeout"
 # #23256: one reason per bounded queue whose progress items are dropped oldest-first.
 DROP_REASON_TURN_PROGRESS_DROPPED = "turn_progress_dropped_oldest"
 DROP_REASON_A2A_STATE_DROPPED = "a2a_state_dropped_oldest"
-DROP_REASON_EVENT_SUBSCRIBER_DROPPED = "event_subscriber_dropped_oldest"
+# #23256: an in-memory event subscription ended because its queue reached the hard ceiling (never thinned).
+DROP_REASON_EVENT_SUBSCRIBER_ENDED = "event_subscriber_ended_at_ceiling"
 
 
 class WebSocketMetricsRecorder(BaseMetricsRecorder):

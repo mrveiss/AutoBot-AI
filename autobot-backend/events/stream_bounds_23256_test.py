@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from autobot_shared.eventually import eventually
-from events import stream_config, stream_manager
+from events import stream_config, stream_manager, subscriber_fanout
 from events.stream_config import EventStreamConfig
 from events.stream_manager import InMemoryEventStreamManager, RedisEventStreamManager
 from events.types import AgentEvent, EventType
@@ -51,24 +51,104 @@ async def test_in_memory_stream_evicts_the_oldest_from_every_index(monkeypatch):
     assert len(manager._stream) == 2
 
 
-@pytest.mark.asyncio
-async def test_in_memory_subscriber_queue_drops_oldest_with_a_metric(monkeypatch):
+def _ceiling(monkeypatch, bound, hard):
+    monkeypatch.setattr(subscriber_fanout, "SUBSCRIBER_QUEUE_MAX", bound)
+    monkeypatch.setattr(subscriber_fanout, "SUBSCRIBER_HARD_MAX", hard)
+
+
+def _ended_count(labels):
     from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
 
-    labels = {"namespace": "queues", "reason": "event_subscriber_dropped_oldest"}
     registry = get_metrics_manager().registry
-    before = registry.get_sample_value("autobot_websocket_messages_dropped_total", labels) or 0.0
-    monkeypatch.setattr(stream_manager, "SUBSCRIBER_QUEUE_MAX", 1)
+    return registry.get_sample_value("autobot_websocket_messages_dropped_total", labels) or 0.0
+
+
+_ENDED = {"namespace": "queues", "reason": "event_subscriber_ended_at_ceiling"}
+
+
+async def _register(manager, count=1):
+    """Start *count* subscriptions (not yet reading); returns (streams, readers-factory)."""
+    streams = [manager.subscribe() for _ in range(count)]
+    readers = [asyncio.ensure_future(stream.__anext__()) for stream in streams]
+    await eventually(lambda: len(manager._subscribers) == count, watch=readers[0])
+    return streams, readers
+
+
+@pytest.mark.asyncio
+async def test_in_memory_stalled_subscriber_keeps_every_message_in_order_up_to_the_ceiling(monkeypatch):
+    _ceiling(monkeypatch, 2, 6)
     manager = InMemoryEventStreamManager()
-    stream = manager.subscribe()
-    reader = asyncio.ensure_future(stream.__anext__())
-    await asyncio.sleep(0)  # subscriber registered, waiting
-    newest = [AgentEvent(event_type=EventType.MESSAGE) for _ in range(3)]
-    for event in newest:
+    (stream,), (first_read,) = await _register(manager)
+    sent = [AgentEvent(event_type=EventType.MESSAGE) for _ in range(6)]  # past the bound of 2, up to the ceiling
+    before = _ended_count(_ENDED)
+    for event in sent:
         await manager.publish(event)
 
-    assert (await reader).event_id == newest[-1].event_id, "the newest event is kept"
-    assert registry.get_sample_value("autobot_websocket_messages_dropped_total", labels) == before + 2
+    got = [await asyncio.wait_for(first_read, 0.5)]
+    got += [await asyncio.wait_for(stream.__anext__(), 0.5) for _ in range(5)]
+    assert [e.event_id for e in got] == [e.event_id for e in sent], "nothing dropped below the ceiling, in order"
+    assert _ended_count(_ENDED) == before and len(manager._subscribers) == 1
+    await stream.aclose()
+
+
+@pytest.mark.asyncio
+async def test_in_memory_publish_never_blocks_on_a_stalled_subscriber(monkeypatch):
+    _ceiling(monkeypatch, 1, 100)
+    manager = InMemoryEventStreamManager()
+    (stalled, reading), (_, reading_first) = await _register(manager, 2)
+    sent = [AgentEvent(event_type=EventType.MESSAGE) for _ in range(5)]
+
+    async def publish_all():
+        for event in sent:
+            await manager.publish(event)
+
+    await asyncio.wait_for(publish_all(), 0.5)  # a blocked publish would time out
+    got = [await asyncio.wait_for(reading_first, 0.5)]
+    got += [await asyncio.wait_for(reading.__anext__(), 0.5) for _ in range(4)]
+    assert [e.event_id for e in got] == [e.event_id for e in sent], "the other subscriber kept receiving"
+    await stalled.aclose()
+    await reading.aclose()
+
+
+@pytest.mark.asyncio
+async def test_in_memory_subscription_at_the_ceiling_is_ended_with_a_metric(monkeypatch):
+    _ceiling(monkeypatch, 1, 3)
+    manager = InMemoryEventStreamManager()
+    (stalled, reading), (stalled_first, reading_first) = await _register(manager, 2)
+    reading_queue = manager._subscribers[1]
+    before = _ended_count(_ENDED)
+    sent = [AgentEvent(event_type=EventType.MESSAGE) for _ in range(5)]
+    await manager.publish(sent[0])
+    await asyncio.wait_for(asyncio.gather(stalled_first, reading_first), 0.5)  # both read one, then `stalled` stalls
+    for event in sent[1:4]:  # the stalled queue now holds 3 = the ceiling; the reader keeps up
+        await manager.publish(event)
+        assert (await asyncio.wait_for(reading.__anext__(), 0.5)).event_id == event.event_id
+    await manager.publish(sent[4])  # ends the stalled subscription only
+
+    got = [await asyncio.wait_for(stalled.__anext__(), 0.5) for _ in range(3)]
+    assert [e.event_id for e in got] == [e.event_id for e in sent[1:4]], "drained in full before the end"
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(stalled.__anext__(), 0.5)
+    assert _ended_count(_ENDED) == before + 1
+    assert manager._subscribers == [reading_queue], "only the ended subscription was removed"
+    assert (await asyncio.wait_for(reading.__anext__(), 0.5)).event_id == sent[4].event_id
+    await reading.aclose()
+
+
+@pytest.mark.asyncio
+async def test_in_memory_reading_subscriber_is_never_ended(monkeypatch):
+    _ceiling(monkeypatch, 1, 3)
+    manager = InMemoryEventStreamManager()
+    (stream,), (first_read,) = await _register(manager)
+    before = _ended_count(_ENDED)
+    sent = [AgentEvent(event_type=EventType.MESSAGE) for _ in range(20)]  # far past the ceiling, but consumed
+    got = []
+    for index, event in enumerate(sent):
+        await manager.publish(event)
+        got.append(await asyncio.wait_for(first_read if index == 0 else stream.__anext__(), 0.5))
+
+    assert [e.event_id for e in got] == [e.event_id for e in sent]
+    assert _ended_count(_ENDED) == before and len(manager._subscribers) == 1
     await stream.aclose()
 
 
@@ -160,16 +240,15 @@ async def test_a_payload_published_twice_survives_the_first_occurrence_being_evi
 
 
 @pytest.mark.asyncio
-async def test_an_approval_response_is_not_evicted_by_a_later_message(monkeypatch):
-    monkeypatch.setattr(stream_manager, "SUBSCRIBER_QUEUE_MAX", 1)
+async def test_an_approval_response_is_kept_among_later_messages(monkeypatch):
+    _ceiling(monkeypatch, 1, 10)
     manager = InMemoryEventStreamManager()
-    stream = manager.subscribe()
-    reader = asyncio.ensure_future(stream.__anext__())
-    await eventually(lambda: manager._subscribers, watch=reader)
+    (stream,), (reader,) = await _register(manager)
     approval = AgentEvent(event_type=EventType.APPROVAL_RESPONSE)
     await manager.publish(AgentEvent(event_type=EventType.MESSAGE))
     await manager.publish(approval)
     await manager.publish(AgentEvent(event_type=EventType.MESSAGE))
 
-    assert (await asyncio.wait_for(reader, 0.5)).event_id == approval.event_id  # the messages around it were shed
+    got = [await asyncio.wait_for(reader, 0.5)] + [await asyncio.wait_for(stream.__anext__(), 0.5) for _ in range(2)]
+    assert approval.event_id in [e.event_id for e in got], "the control event is delivered, none is shed"
     await stream.aclose()
