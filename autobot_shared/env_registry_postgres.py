@@ -170,3 +170,28 @@ register_env_var(
         range=(100, 60000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DB_INIT_MAX_ATTEMPTS",
+        type=int,
+        default=5,
+        description=(
+            "Attempts the backend makes to reach the users database at startup before it gives up (#12293). Only a "
+            "transient fault is retried; a credential or missing-database fault fails fast on the first attempt."
+        ),
+        component="postgres",
+        range=(1, None),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DB_INIT_RETRY_DELAY_SECONDS",
+        type=float,
+        default=3.0,
+        description="Seconds between the backend's startup attempts to reach the users database (#12293).",
+        component="postgres",
+        range=(0.0, None),
+    )
+)
