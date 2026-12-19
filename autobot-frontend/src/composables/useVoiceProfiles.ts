@@ -20,12 +20,25 @@ import { useLoadingState } from '@/composables/useLoadingState'
 
 const logger = createLogger('useVoiceProfiles')
 
+/** The speaker's consent a cloned voice carries (#23316); who attested and when come from the backend. */
+export interface VoiceConsent {
+  self_clone: boolean
+  speaker: string | null
+  attested_by: string | null
+  attested_at: string
+}
+
 export interface VoiceProfile {
   id: string
   name: string
   builtin: boolean
   created?: string
+  /** `null` for a custom voice created before consent was recorded: shown as "consent not recorded". */
+  consent?: VoiceConsent | null
 }
+
+/** What the person creating a clone attests: it is their own voice, or the named speaker agreed (#23316). */
+export type ConsentAttestation = { self: true } | { self: false; speaker: string }
 
 interface VoicesRaw {
   voices?: VoiceProfile[]
@@ -52,6 +65,9 @@ const errorKey = ref<string | null>(null)
 export const VOICE_IN_USE_CODE = 'voice.in_use'
 /** The i18n key shown for that refusal; present in every locale under `voice.errors`. */
 const VOICE_IN_USE_KEY = 'voice.errors.inUse'
+/** The backend's `detail.code` on a 400 clone with no consent attestation (#23316), and the key shown for it. */
+export const VOICE_CONSENT_REQUIRED_CODE = 'voice.consent_required'
+const VOICE_CONSENT_REQUIRED_KEY = 'voice.errors.consentRequired'
 
 function clearErrors(): void {
   error.value = null
@@ -140,16 +156,23 @@ export function useVoiceProfiles() {
     name: string,
     audioBlob: Blob,
     filename: string,
+    consent: ConsentAttestation,
   ): Promise<boolean> {
     clearErrors()
     return wrap(async () => {
       const formData = new FormData()
       formData.append('name', name)
       formData.append('audio', audioBlob, filename)
+      formData.append('consent_self', consent.self ? 'true' : 'false')
+      if (!consent.self) formData.append('consent_speaker', consent.speaker)
       await api.post(`${getApiBase()}/voice/voices/create`, formData)
       await fetchVoices()
       return true
     }).catch((e: unknown) => {
+      if (isHttpError(e) && e.status === 400 && e.code === VOICE_CONSENT_REQUIRED_CODE) {
+        failWith({ key: VOICE_CONSENT_REQUIRED_KEY })
+        return false
+      }
       logger.error('createVoice error:', e)
       failWith({ text: String(e) })
       return false
