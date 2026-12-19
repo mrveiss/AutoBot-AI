@@ -112,6 +112,7 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[model-generated-skill-utility]] | Factorial study of model-generated agent skills (experience → extraction → consumption) compared against skill extraction, distillation and the skill gate; a failure-mechanism / avoid-list / provenance extraction rubric and per-consuming-model, replay-only gating adopted, the benchmark framework and skill reformatting rejected; filed #23475, addition on #23449 |
 | [[realtime-push-notification-server]] | Self-hosted real-time push-notification server compared with AutoBot's notification sending: send-only tokens and inbound endpoint, MCP send tool, priority routing, signed webhooks, durable delivery with retry; umbrella #19025 (#19026–#19030) |
 | [[evidence-traced-presentation-generation]] | Per-claim excerpt provenance, re-fetch excerpt verification, derived-number recompute and adversarial pass on recommendations |
+| [[RES_agent-integration-gateway-patterns]] | Hosted agent integration gateway compared against AutoBot: one audit seam for every tool call, reversible PII placeholders on tool results, argument-threshold and N-of-M approvals, MCP tool namespacing (#22296) |
 
 ## Related Sections
 
