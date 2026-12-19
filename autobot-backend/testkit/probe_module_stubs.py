@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from unittest.mock import AsyncMock, MagicMock
 
-from testkit.module_stubs import StubSet, install_error_boundaries_stub
+from testkit.module_stubs import ImportSnapshot, StubSet, install_error_boundaries_stub
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 _REPO_ROOT = _BACKEND_ROOT.parent
@@ -66,7 +66,7 @@ def _stub_module(name: str, package: bool, attrs: dict) -> types.ModuleType:
 def _put_missing(stubs: StubSet, name: str, package: bool = False, **attrs: Any) -> None:
     """Install a stub for *name* unless something (real or stub) already occupies it."""
     if name not in sys.modules:
-        stubs.put(name, _stub_module(name, package, attrs))
+        stubs.install_module(name, _stub_module(name, package, attrs))
 
 
 def _install_redis_stub(stubs: StubSet) -> None:
@@ -76,7 +76,7 @@ def _install_redis_stub(stubs: StubSet) -> None:
     rc.__package__ = "autobot_shared"
     rc.get_async_redis_client = AsyncMock(return_value=None)  # type: ignore[attr-defined]
     rc.get_redis_client = MagicMock(return_value=None)  # type: ignore[attr-defined]
-    stubs.put("autobot_shared.redis_client", rc)
+    stubs.install_module("autobot_shared.redis_client", rc)
 
 
 def _install_shared_stubs(stubs: StubSet) -> None:
@@ -104,7 +104,7 @@ def _install_error_boundaries(stubs: StubSet) -> None:
     if name in sys.modules:
         return
     install_error_boundaries_stub()
-    stubs.put(name, sys.modules.pop(name))
+    stubs.install_module(name, sys.modules.pop(name))
 
 
 def _install_constants_stubs(stubs: StubSet) -> None:
@@ -126,7 +126,7 @@ def _load_schemas_workflows(stubs: StubSet, fallback: Optional[Callable[[], type
     except Exception:
         if fallback is None:
             raise
-        stubs.put("api.schemas_workflows", fallback())
+        stubs.install_module("api.schemas_workflows", fallback())
 
 
 class ProbeModuleStubs(contextlib.ContextDecorator):
@@ -135,7 +135,7 @@ class ProbeModuleStubs(contextlib.ContextDecorator):
     def __init__(self, schemas_fallback: Optional[Callable[[], types.ModuleType]] = None) -> None:
         self._fallback = schemas_fallback
         self._stubs = StubSet()
-        self._snap: tuple[set, dict] = (set(), {})
+        self._snap = ImportSnapshot(loaded=set(), package_attrs={})
         self._probes_before: Optional[dict] = None
 
     def _install_all(self) -> None:
