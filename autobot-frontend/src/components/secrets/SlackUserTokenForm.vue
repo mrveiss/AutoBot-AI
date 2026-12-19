@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!--
   Slack user token (#23307): the Slack account whose person may answer a chat's approvals in Slack. It is stored
-  through the connector-bridged branch of POST /api/secrets/ (a per-secret "slack:<uuid>" connector id and a bearer
+  through the connector-bridged branch of POST /api/secrets/ (a per-secret "slack:<uuid>" connector id, from the uuid package: crypto.randomUUID() is absent outside secure contexts and a bearer
   credential), so it lands in the store the chat settings account picker and the server-side verification read.
   The route is admin-only, so the form is shown to admins; everyone else gets a note.
 -->
@@ -12,21 +12,21 @@
       {{ t('security.secretsManager.slackUserToken.adminNote') }}
     </p>
     <template v-else>
-    <p class="mb-2 text-sm">{{ t('security.secretsManager.slackUserToken.description') }}</p>
-    <div class="flex items-center gap-3">
-      <BaseInput
-        v-model="token"
-        type="password"
-        autocomplete="off"
-        :placeholder="t('security.secretsManager.slackUserToken.placeholder')"
-        data-testid="slack-token-input"
-      />
-      <BaseButton size="sm" :disabled="!valid || busy" data-testid="slack-token-save" @click="save">
-        {{ t('security.secretsManager.slackUserToken.save') }}
-      </BaseButton>
-    </div>
-    <BaseAlert v-if="failed" variant="error" :message="t('security.secretsManager.slackUserToken.failed')" />
-    <BaseAlert v-else-if="saved" variant="success" :message="t('security.secretsManager.slackUserToken.saved')" />
+      <p class="mb-2 text-sm">{{ t('security.secretsManager.slackUserToken.description') }}</p>
+      <div class="flex items-center gap-3">
+        <BaseInput
+          v-model="token"
+          type="password"
+          autocomplete="off"
+          :placeholder="t('security.secretsManager.slackUserToken.placeholder')"
+          data-testid="slack-token-input"
+        />
+        <BaseButton size="sm" :disabled="!valid || busy" data-testid="slack-token-save" @click="save">
+          {{ t('security.secretsManager.slackUserToken.save') }}
+        </BaseButton>
+      </div>
+      <BaseAlert v-if="failed" variant="error" :message="t('security.secretsManager.slackUserToken.failed')" />
+      <BaseAlert v-else-if="saved" variant="success" :message="t('security.secretsManager.slackUserToken.saved')" />
     </template>
   </BaseCard>
 </template>
@@ -34,6 +34,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { v4 as uuidv4 } from 'uuid'
 import { BaseAlert, BaseButton, BaseCard, BaseInput, isHttpError } from '@autobot/ui'
 import { useUserStore } from '@/stores/useUserStore'
 import { secretsApiClient } from '@/utils/SecretsApiClient'
@@ -66,7 +67,7 @@ async function save(): Promise<void> {
       name: SECRET_NAME,
       type: 'token',
       scope: 'general',
-      connector_id: `${CONNECTOR_ID_PREFIX}${crypto.randomUUID()}`,
+      connector_id: `${CONNECTOR_ID_PREFIX}${uuidv4()}`,
       auth_type: 'BearerAuth',
       credentials: { token: token.value },
     } as unknown as Parameters<typeof secretsApiClient.createSecret>[0])

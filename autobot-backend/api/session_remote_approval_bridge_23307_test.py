@@ -8,11 +8,12 @@ account picker and the verifier's token read, and only its creator sees or loads
 The route runs for real, admin gate included (the gate is the ``check_admin_permission`` dependency, overridden to
 admit or refuse), with the owner taken from the authenticated principal. Only the storage boundary is replaced: a real
 ``SecretsService`` over a throwaway SQLite file under the real ``ConnectorCredentialStore``. The chain runs twice:
-with the vault flags off, and with the production defaults (flags on). The envelope (Postgres) copy itself cannot be
-stubbed at its boundary here: with no root key configured the mirror is a no-op and the read falls back to SQLite,
-exactly the deployment shape without an envelope store. The envelope mirror's own behaviour (including a same-name
-second credential being skipped, which per-token connector ids avoid) is covered by
-``tests/migrations/test_credential_mirror.py``.
+with the vault flags off, and with the production defaults (flags on).
+
+Both parametrizations exercise ONLY the SQLite-fallback path: with no root key configured the vault mirror is a no-op
+and ``load_imported_credential`` returns None, so every read is served from SQLite. The vault-first read and the
+envelope mirror (including a same-name second credential being skipped, which per-token connector ids avoid) are
+covered only by ``tests/migrations/test_credential_mirror.py`` (Postgres); nothing here proves them.
 """
 
 from types import SimpleNamespace

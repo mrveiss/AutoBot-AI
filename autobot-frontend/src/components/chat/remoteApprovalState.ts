@@ -5,6 +5,7 @@
 
 /** Types and error mapping for the per-session Slack remote approval setting (#23307). */
 import { isHttpError } from '@autobot/ui'
+import { formatDate } from '@/utils/formatHelpers'
 import type { components } from '@/types/generated/api'
 
 export type RemoteApprovalState = components['schemas']['RemoteApprovalData']
@@ -16,13 +17,9 @@ export interface OwnSecret {
   created_at?: string | null
 }
 
-/** Stored name of a bridged Slack token: the connector's own name, identical for every token, so the date tells them apart. */
-const SLACK_BRIDGED_NAME_PREFIX = 'connector:slack:'
-
-/** The picker text: a stored Slack token is labelled by when it was added (its stored name says nothing), others by name. */
+/** The picker text: the server lists only Slack user-token entries, which share a stored name, so the date tells them apart. */
 export function accountLabel(secret: OwnSecret, slackLabel: (date: string) => string): string {
-  if (!secret.name.startsWith(SLACK_BRIDGED_NAME_PREFIX)) return secret.name
-  return slackLabel(secret.created_at ? secret.created_at.slice(0, 10) : secret.id.slice(0, 8))
+  return slackLabel(secret.created_at ? formatDate(secret.created_at) : secret.id.slice(0, 8))
 }
 
 const HTTP_CONFLICT = 409

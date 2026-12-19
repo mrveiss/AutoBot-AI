@@ -32,7 +32,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.slack_api import SLACK_API_BASE
 from knowledge.connectors.base import VENDOR_API_EGRESS
 from knowledge.connectors.credential_store import get_credential_store
-from services.secret_binding import secret_version
+from services.secret_binding import slack_token_version
 
 logger = get_logger(__name__)
 
@@ -194,7 +194,7 @@ async def _cached(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
     except Exception as exc:  # noqa: BLE001 - a cache miss is safe, it only costs one auth.test
         logger.warning("Slack identity cache read failed: %s", type(exc).__name__)
         return None
-    if identity is None or identity.secret_version != await secret_version(owner_id, secret_id):
+    if identity is None or identity.secret_version != await slack_token_version(owner_id, secret_id):
         return None
     return identity
 
@@ -216,7 +216,7 @@ async def _resolve(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
     identity = await _cached(owner_id, secret_id)
     if identity is not None:
         return identity
-    version = await secret_version(owner_id, secret_id)
+    version = await slack_token_version(owner_id, secret_id)
     if version is None:
         return None
     if not version:
@@ -227,7 +227,7 @@ async def _resolve(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
     verified = await _auth_test(token)
     if verified is None:
         return None
-    if await secret_version(owner_id, secret_id) != version:
+    if await slack_token_version(owner_id, secret_id) != version:
         # Never bind a token read at one version to another: the retry verifies the rotated secret from scratch.
         raise SlackUnavailable("the secret changed while it was being verified")
     identity = SlackIdentity(verified.team_id, verified.user_id, version)

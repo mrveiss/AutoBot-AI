@@ -76,4 +76,19 @@ describe('SlackUserTokenForm', () => {
     expect(wrapper.find('[data-testid="slack-token-admin-note"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="slack-token-input"]').exists()).toBe(false)
   })
+
+  it('still saves with a canonical v4 id where crypto.randomUUID is unavailable (plain-HTTP deployments)', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) })
+    try {
+      const wrapper = mountForm()
+      await wrapper.find('[data-testid="slack-token-input"]').setValue(TOKEN)
+      await wrapper.find('[data-testid="slack-token-save"]').trigger('click')
+      await flushPromises()
+      expect(createSecret.mock.calls[0][0].connector_id).toMatch(
+        /^slack:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

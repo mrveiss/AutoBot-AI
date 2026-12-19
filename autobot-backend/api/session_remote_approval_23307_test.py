@@ -28,6 +28,7 @@ SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
 GW = "any.destination:hint-1"
 URL = f"/api/chat/sessions/{SID}/remote-approval"
 OWNER = "owner-1"
+_SLACK_NAME = "connector:slack:7c0f2f0e-0000-4000-8000-000000000001:auth"
 VERIFIED = SlackIdentity(team_id="T1", user_id="U_OWNER", secret_version="v1")
 
 
@@ -237,7 +238,7 @@ def _real_identity(version, load_error=None):
     return (
         patch.object(route, "confirm_slack_identity", _REAL_CONFIRM),
         patch.object(identity_module, "get_async_redis_client", AsyncMock(return_value=None)),
-        patch.object(identity_module, "secret_version", AsyncMock(return_value=version)),
+        patch.object(identity_module, "slack_token_version", AsyncMock(return_value=version)),
         patch.object(identity_module, "get_credential_store", return_value=MagicMock(load=load)),
     )
 
@@ -262,7 +263,7 @@ def test_an_own_secret_that_cannot_be_decrypted_is_a_503_not_a_409(client):
 
 def test_a_secret_store_error_is_a_503(client):
     patches = _real_identity("v1")
-    with patch.object(identity_module, "secret_version", AsyncMock(side_effect=OSError("db busy"))):
+    with patch.object(identity_module, "slack_token_version", AsyncMock(side_effect=OSError("db busy"))):
         with patches[0], patches[1], patches[3]:
             assert client.put(URL, json=_body()).status_code == 503
 
@@ -289,7 +290,7 @@ def _put_real(client, row):
 
 def test_a_foreign_secret_is_refused_before_its_credential_is_loaded(client):
     """Pins the real order: the owner check on metadata runs before any decrypt, so nothing leaks either way."""
-    row = {"id": "sec-1", "created_by": "someone-else", "updated_at": "t1"}
+    row = {"id": "sec-1", "name": _SLACK_NAME, "created_by": "someone-else", "updated_at": "t1"}
     response, load = _put_real(client, row)
     assert (response.status_code, response.json()["detail"]) == (409, route._UNVERIFIED_DETAIL)
     load.assert_not_awaited()

@@ -55,7 +55,7 @@ GOOD = {"ok": True, "team_id": "T1", "user_id": "U1"}
 
 
 def _version(value="v1"):
-    return patch.object(module, "secret_version", AsyncMock(return_value=value))
+    return patch.object(module, "slack_token_version", AsyncMock(return_value=value))
 
 
 async def _verify(body, status=200, token="xoxp-1", version="v1"):
@@ -326,7 +326,7 @@ async def test_a_rotation_during_verification_is_unavailable_and_binds_nothing(r
     versions = AsyncMock(side_effect=["v1", "v2"])
     with (
         store,
-        patch.object(module, "secret_version", versions),
+        patch.object(module, "slack_token_version", versions),
         patch.object(module, "get_http_client", return_value=http),
         pytest.raises(module.SlackUnavailable),
     ):

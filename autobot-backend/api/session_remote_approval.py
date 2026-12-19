@@ -31,6 +31,7 @@ from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from services.remote_approval_routing import RemoteApprovalRouting, RemoteTarget
 from services.remote_target_verification import TargetVerdict
+from services.secret_binding import is_slack_user_token_name
 from services.secrets_service import get_secrets_service
 from services.slack_identity import SlackIdentity, SlackUnavailable, confirm_slack_identity
 
@@ -92,14 +93,14 @@ def _verified_target(body: RemoteApprovalRegister, owner_id: str, identity: Slac
 
 
 def _own_secret_choices(owner_id: str) -> List[RemoteApprovalAccount]:
-    """Id, name and creation time of the secrets *owner_id* created; metadata only, nobody else's row passes."""
+    """Id, name and creation time of *owner_id*'s own Slack user-token entries; metadata only, nobody else's."""
     rows = get_secrets_service().list_secrets()
     return [
         RemoteApprovalAccount(
             id=str(row["id"]), name=str(row.get("name") or row["id"]), created_at=row.get("created_at") or None
         )
         for row in rows
-        if row.get("created_by") == owner_id and row.get("id")
+        if row.get("created_by") == owner_id and row.get("id") and is_slack_user_token_name(row.get("name"))
     ]
 
 
