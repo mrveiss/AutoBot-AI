@@ -100,3 +100,39 @@ def test_the_real_code_graph_hint_is_not_a_caller_of_the_index_route_21366() -> 
     source = (repo_root() / rel).read_text(encoding="utf-8")
     assert _PATH in source, "the hint moved; pick the file that now quotes the route"
     assert _callers(rel, source) == set()
+
+
+_J2 = "autobot-slm-backend/ansible/roles/tts-worker/templates/tts-worker.py.j2"
+_VOICE = "/api/voice/clone-voice"
+
+
+def test_a_py_j2_docstring_mention_is_blanked_21366() -> None:
+    source = f'"""Worker: every ``{_VOICE}`` call 404\'d before."""\nPORT = {{{{ tts_port }}}}\n'
+    assert _VOICE not in blank_mentions(_J2, source)
+
+
+def test_a_py_j2_real_call_survives_21366() -> None:
+    source = f'import requests\nrequests.post(f"{{base}}{_VOICE}")\n'
+    assert blank_mentions(_J2, source) == source
+
+
+def test_a_py_j2_with_a_jinja_block_is_neutralised_then_blanked_21366() -> None:
+    source = (
+        f'"""Calls ``{_VOICE}`` when enabled."""\n'
+        "{% if tts_gpu %}\nDEVICE = 'cuda'\n{% else %}\nDEVICE = 'cpu'\n{% endif %}\n"
+        "PORT = {{ tts_port }}\n"
+    )
+    blanked = blank_mentions(_J2, source)
+    assert _VOICE not in blanked
+    assert blanked.endswith(source[source.index("\n{% if") :])  # everything after the docstring is untouched
+
+
+def test_an_unparseable_py_j2_is_returned_unchanged_21366() -> None:
+    source = f'"""Calls ``{_VOICE}``."""\n{{% for x in xs %}}\n(\n'
+    assert blank_mentions(_J2, source) == source
+
+
+def test_the_real_tts_worker_docstring_mention_is_blanked_21366() -> None:
+    source = (repo_root() / _J2).read_text(encoding="utf-8")
+    assert _VOICE in source, "the mention moved; pick the template that now quotes the route"
+    assert _VOICE not in blank_mentions(_J2, source)

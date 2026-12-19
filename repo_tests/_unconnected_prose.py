@@ -119,13 +119,37 @@ def _blank(text: str, nodes: list[ast.Constant]) -> str:
     return "\n".join(line.decode("utf-8", errors="replace") for line in lines)
 
 
+_JINJA_EXPR = re.compile(r"\{\{.*?\}\}")
+_JINJA_TAG = re.compile(r"\{%.*?%\}|\{#.*?#\}")
+
+
+def _same_length(match: re.Match[str], fill: str) -> str:
+    return fill * len(match.group().encode("utf-8"))  # bytes: ast column offsets are UTF-8 byte offsets
+
+
+def _neutralise_jinja(text: str) -> str:
+    """*text* with each ``{{ .. }}`` an identifier and each ``{% .. %}`` / ``{# .. #}`` blanks, same byte length."""
+    text = _JINJA_EXPR.sub(lambda m: _same_length(m, "_"), text)
+    return _JINJA_TAG.sub(lambda m: _same_length(m, " "), text)
+
+
+def _parse(rel: str, text: str) -> ast.Module | None:
+    """The tree of *text*; for ``.py.j2`` as-is first, then Jinja-neutralised. None when neither parses."""
+    candidates = [text] if rel.endswith(".py") else [text, _neutralise_jinja(text)]
+    for candidate in candidates:
+        try:
+            return parse_cache.parse(candidate)
+        except (SyntaxError, ValueError):
+            continue
+    return None  # conservative: the mentions keep counting as callers
+
+
 def blank_mentions(rel: str, text: str) -> str:
-    """*text* with the prose and printed-only constants blanked; non-Python and unparsable text unchanged."""
-    if not rel.endswith(".py"):
+    """*text* with the prose and printed-only constants blanked; other suffixes and unparsable text unchanged."""
+    if not rel.endswith((".py", ".py.j2")):
         return text
-    try:
-        tree = parse_cache.parse(text)
-    except (SyntaxError, ValueError):
+    tree = _parse(rel, text)
+    if tree is None:
         return text
     nodes = _prose_pieces(tree) + _printed_only_constants(tree, _parents(tree))
     return _blank(text, nodes) if nodes else text
