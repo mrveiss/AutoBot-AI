@@ -32,7 +32,7 @@ from autobot_shared.logging_manager import get_logger
 from integrations.capability_registry import TTS, get_capability_registry
 from services.personality_service import resolve_voice_id
 from services.realtime_mcp_bridge import get_realtime_bridge
-from services.tts_client import TTSReferenceAudioRejected
+from services.tts_client import VOICE_IN_USE_CODE, TTSReferenceAudioRejected, TTSVoiceInUse
 from services.tts_client import get_tts_client as _canonical_tts_client
 
 
@@ -406,7 +406,11 @@ async def voice_create_api(
         raise _reference_rejected(exc) from exc
 
 
-@router.delete("/voices/{voice_id}", response_model=VoiceDeleteResponse)
+@router.delete(
+    "/voices/{voice_id}",
+    response_model=VoiceDeleteResponse,
+    responses={404: {"description": "No such voice"}, 409: {"description": "In use by a synthesis (voice.in_use)"}},
+)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="voice_delete_api",
@@ -415,7 +419,12 @@ async def voice_create_api(
 async def voice_delete_api(voice_id: str):
     """Delete a custom voice profile."""
     tts = resolve_tts_provider()
-    success = await tts.delete_voice(voice_id)
+    try:
+        success = await tts.delete_voice(voice_id)
+    except TTSVoiceInUse:  # #23315: a running synthesis holds it; the client may retry, it is not missing
+        raise HTTPException(
+            status_code=409, detail={"code": VOICE_IN_USE_CODE, "message": "The voice is in use by a synthesis"}
+        ) from None
     if not success:
         return JSONResponse(status_code=404, content={"error": "Voice not found"})
     return {"deleted": voice_id}
