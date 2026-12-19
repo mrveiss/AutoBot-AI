@@ -88,13 +88,10 @@ async def read_imported_credential_in_session(session, secret_id: str, owner_id:
     return found[0] if found else None
 
 
-async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None:
-    """Acquire a session and read an imported credential from the envelope store.
+async def _served_vault_copy(secret_id: str, owner_id: str) -> tuple[dict, datetime | None] | None:
+    """The ``(secret, vault_stamp)`` the credential store serves from the vault, or ``None`` for the legacy store.
 
-    Returns ``None`` to fall back to the legacy store when the envelope store is not configured
-    (root key unset) or cannot be reached (#22629: the vault read is on by default), and when the
-    legacy row is revoked, expired, absent, or newer than the vault copy (#10337).
-    See :func:`read_imported_credential_with_stamp_in_session`.
+    The one decision both :func:`load_imported_credential` and :func:`served_vault_stamp` make, so they cannot drift.
     """
     from autobot_shared.secrets_envelope import load_root_key
     from user_management.database import get_async_session_factory
@@ -113,41 +110,33 @@ async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None
         return None
     if found is None:
         return None
-    secret, vault_stamp = found
-    return secret if await _legacy_allows_vault_copy(secret_id, vault_stamp) else None
+    return found if await _legacy_allows_vault_copy(secret_id, found[1]) else None
 
 
-async def _imported_row_stamp(secret_id: str, owner_id: str) -> datetime | None:
-    """The imported vault row's ``updated_at`` (a metadata read; the ciphertext is never opened), or ``None``."""
-    from user_management.database import get_async_session_factory
+async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None:
+    """Acquire a session and read an imported credential from the envelope store.
 
-    async with get_async_session_factory()() as session:
-        row = await _imported_row(session, secret_id, owner_id)
-    return None if row is None else row.updated_at
+    Returns ``None`` to fall back to the legacy store when the envelope store is not configured
+    (root key unset) or cannot be reached (#22629: the vault read is on by default), and when the
+    legacy row is revoked, expired, absent, or newer than the vault copy (#10337).
+    See :func:`read_imported_credential_with_stamp_in_session`.
+    """
+    found = await _served_vault_copy(secret_id, owner_id)
+    return None if found is None else found[0]
 
 
 async def served_vault_stamp(secret_id: str, owner_id: str) -> str:
-    """The freshness stamp of the vault copy :func:`load_imported_credential` would serve, or ``""`` (#23307).
+    """The freshness stamp of the vault copy :func:`load_imported_credential` serves, or ``""`` (#23307).
 
-    Metadata only: it finds the row and applies the same legacy-liveness rule, but never decrypts. ``""`` means
-    "the legacy row is what is served": root key unset, no imported row, the legacy row newer or gone, or the vault
-    unreachable (the same ``_VAULT_READ_ERRORS`` ``load_imported_credential`` falls back on, so the answer mirrors it).
-    The caller checks the vault-read flag; this module cannot import the credential store (circular).
+    It runs the same decision as ``load`` (so a copy that does not decrypt is ``""``, as ``load`` then serves the
+    legacy row) and returns only the vault row's ``updated_at``. The decrypted value is dropped at once: never
+    logged, cached or returned. The caller checks the vault-read flag (the credential store imports this module).
     """
-    from autobot_shared.secrets_envelope import load_root_key
-
-    try:
-        load_root_key()  # configured-ness only: the key is never used, nothing is decrypted
-    except RuntimeError:
+    found = await _served_vault_copy(secret_id, owner_id)
+    # A served copy with no stamp cannot occur (updated_at is NOT NULL); "" there only ever invalidates a binding.
+    if found is None or found[1] is None:
         return ""
-    try:
-        stamp = await _imported_row_stamp(secret_id, owner_id)
-    except _VAULT_READ_ERRORS as exc:
-        logger.warning("Vault stamp unavailable (%s) -- treated as the legacy copy", type(exc).__name__)
-        return ""
-    if stamp is None or not await _legacy_allows_vault_copy(secret_id, stamp):
-        return ""
-    return _aware_utc(stamp).isoformat()
+    return _aware_utc(found[1]).isoformat()
 
 
 def _active_secret_ids_newest_first(db_path: str, name: str) -> list[str]:

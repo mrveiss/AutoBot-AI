@@ -54,6 +54,7 @@ def stores(request, tmp_path, monkeypatch):
     monkeypatch.setattr(secrets_api, "get_credential_store", lambda: credential_store)
     monkeypatch.setattr(route, "get_secrets_service", lambda: service)
     monkeypatch.setattr(secret_binding, "get_secrets_service", lambda: service)
+    monkeypatch.setattr(secret_binding, "served_vault_stamp", AsyncMock(return_value=""))
     monkeypatch.setattr(identity_module, "get_credential_store", lambda: credential_store)
     monkeypatch.setattr(secrets_api, "audit_secret_op", AsyncMock())
     monkeypatch.setattr(secrets_api, "audit_record", MagicMock())

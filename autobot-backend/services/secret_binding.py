@@ -17,6 +17,8 @@ import uuid
 from typing import Optional
 
 from autobot_shared.logging_manager import get_logger
+
+# Private on purpose: the one flag ``load`` obeys (credential_store is outside this PR's file set).
 from knowledge.connectors.credential_store import ConnectorCredentialStore, _vault_read_enabled
 from services.credential_read import served_vault_stamp
 from services.credential_write import CONNECTOR_NAME_PREFIX, connector_secret_name

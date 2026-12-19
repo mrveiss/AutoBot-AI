@@ -8,6 +8,7 @@ The rule (``services.secret_binding.is_slack_user_token_name``) is applied by th
 so a same-user secret of another connector can be neither offered nor registered as an approver identity.
 """
 
+import contextlib
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -162,36 +163,62 @@ async def test_with_the_vault_read_flag_off_the_vault_part_is_empty_and_never_as
     stamp.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_the_stamp_accessor_never_decrypts():
+def _vault(decrypt, row=None, legacy_ok=True, root_key=None):
+    """Patches for the real stamp accessor: only the root key, the session, the row and the decrypt are faked."""
+
     @asynccontextmanager
     async def session():
         yield object()
 
-    row = SimpleNamespace(updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
-    decrypt = AsyncMock(side_effect=AssertionError("the stamp read must not decrypt"))
-    with (
-        patch("autobot_shared.secrets_envelope.load_root_key", return_value=b"k" * 32),
+    row = row or SimpleNamespace(updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    return (
+        patch("autobot_shared.secrets_envelope.load_root_key", root_key or MagicMock(return_value=b"k" * 32)),
         patch("user_management.database.get_async_session_factory", return_value=session),
         patch.object(credential_read, "_imported_row", AsyncMock(return_value=row)),
         patch.object(credential_read, "_decrypt_imported", decrypt),
-        patch.object(credential_read, "_legacy_allows_vault_copy", AsyncMock(return_value=True)),
-    ):
-        assert await credential_read.served_vault_stamp("sec-1", OWNER) == "2026-01-01T00:00:00+00:00"
-    decrypt.assert_not_awaited()
+        patch.object(credential_read, "_legacy_allows_vault_copy", AsyncMock(return_value=legacy_ok)),
+    )
+
+
+async def _stamp_with(*patches):
+    with contextlib.ExitStack() as stack:
+        for each in patches:
+            stack.enter_context(each)
+        return await credential_read.served_vault_stamp("sec-1", OWNER)
+
+
+@pytest.mark.asyncio
+async def test_a_vault_copy_that_decrypts_contributes_its_stamp():
+    assert await _stamp_with(*_vault(AsyncMock(return_value=b"xoxp-secret"))) == "2026-01-01T00:00:00+00:00"
+
+
+@pytest.mark.asyncio
+async def test_a_vault_copy_that_fails_to_decrypt_contributes_nothing_so_a_binding_made_while_it_decrypted_breaks():
+    ok = await _stamp_with(*_vault(AsyncMock(return_value=b"xoxp-secret")))
+    broken = await _stamp_with(*_vault(AsyncMock(return_value=None)))  # what _decrypt_imported returns on failure
+    assert broken == "" and ok != broken
+
+
+@pytest.mark.asyncio
+async def test_the_decrypted_value_is_never_in_the_returned_version():
+    with _stamp(await _stamp_with(*_vault(AsyncMock(return_value=b"xoxp-secret")))):
+        version = await _version()
+    assert "xoxp-secret" not in version
 
 
 @pytest.mark.asyncio
 async def test_the_stamp_is_empty_when_the_legacy_row_says_the_vault_copy_is_not_served():
-    @asynccontextmanager
-    async def session():
-        yield object()
+    assert await _stamp_with(*_vault(AsyncMock(return_value=b"x"), legacy_ok=False)) == ""
 
-    row = SimpleNamespace(updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
-    with (
-        patch("autobot_shared.secrets_envelope.load_root_key", return_value=b"k" * 32),
-        patch("user_management.database.get_async_session_factory", return_value=session),
-        patch.object(credential_read, "_imported_row", AsyncMock(return_value=row)),
-        patch.object(credential_read, "_legacy_allows_vault_copy", AsyncMock(return_value=False)),
-    ):
-        assert await credential_read.served_vault_stamp("sec-1", OWNER) == ""
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["root_key_unset", "vault_read_error", "no_imported_row"])
+async def test_every_fail_closed_path_of_the_stamp_accessor_returns_empty(case):
+    decrypt = AsyncMock(return_value=b"x")
+    unset = MagicMock(side_effect=RuntimeError("unset")) if case == "root_key_unset" else None
+    patches = list(_vault(decrypt, root_key=unset))
+    if case == "vault_read_error":
+        patches.append(patch.object(credential_read, "_imported_row", AsyncMock(side_effect=OSError("down"))))
+    if case == "no_imported_row":
+        patches.append(patch.object(credential_read, "_imported_row", AsyncMock(return_value=None)))
+    assert await _stamp_with(*patches) == ""
