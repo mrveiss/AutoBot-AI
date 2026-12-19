@@ -5007,8 +5007,8 @@
     "voiceId": "Balss ID"
   },
   "sandboxFileTree": {
-    "label": "Smilškastes failu koks",
-    "empty": "Smilškaste ir tukša",
+    "label": "Smilšu kastes failu koks",
+    "empty": "Smilšu kaste ir tukša",
     "loading": "Notiek ielāde…"
   }
 }

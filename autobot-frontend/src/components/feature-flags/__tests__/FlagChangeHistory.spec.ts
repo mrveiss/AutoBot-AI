@@ -3,6 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import FlagChangeHistory from '../FlagChangeHistory.vue'
 import { renderComponent } from '@/test/utils/test-utils'
+import { ICONS } from '@/components/ui/Icon.vue'
 import type { EnforcementMode } from '@/types/featureFlags'
 
 interface HistoryEntry {
@@ -108,18 +109,33 @@ describe('FlagChangeHistory', () => {
       expect(entries[2]).toHaveClass('aui-timeline__item--neutral')
     })
 
-    it('renders a marker with an icon for each entry', () => {
+    it('draws the marker icon that belongs to each mode', () => {
       renderHistory({ history: mockHistory })
-      const markers = document.querySelectorAll('.aui-timeline__marker .icon')
+      const paths = Array.from(document.querySelectorAll('.aui-timeline__marker path')).map((p) => p.getAttribute('d'))
 
-      expect(markers.length).toBe(mockHistory.length)
+      expect(paths).toEqual([ICONS['shield-alt'], ICONS['clipboard-list'], ICONS.ban])
     })
 
-    it('renders a mode badge for each entry', () => {
+    it('shows a badge per entry with the mode variant and mode label', () => {
       renderHistory({ history: mockHistory })
       const badges = document.querySelectorAll('.aui-timeline__title .aui-badge')
 
       expect(badges.length).toBe(mockHistory.length)
+      expect(badges[0]).toHaveClass('aui-badge--success')
+      expect(badges[0].textContent).toMatch(/enforced/i)
+      expect(badges[1]).toHaveClass('aui-badge--warning')
+      expect(badges[1].textContent).toMatch(/log.?only/i)
+      expect(badges[2]).toHaveClass('aui-badge--neutral')
+      expect(badges[2].textContent).toMatch(/disabled/i)
+    })
+
+    it('describes the change per mode in the entry body', () => {
+      renderHistory({ history: mockHistory })
+      const body = document.querySelectorAll('.aui-timeline__body')
+
+      expect(body[0].querySelector('p')?.textContent).toMatch(/enforced/i)
+      expect(body[1].querySelector('p')?.textContent).toMatch(/log.?only/i)
+      expect(body[2].querySelector('p')?.textContent).toMatch(/disabled/i)
     })
   })
 
@@ -132,6 +148,19 @@ describe('FlagChangeHistory', () => {
       expect(body[0]).toHaveTextContent('admin@example.com')
       expect(body[1]).toHaveTextContent('moderator@example.com')
       expect(body[2]).toHaveTextContent('developer@example.com')
+    })
+
+    it('renders the relative time of each change in the body', () => {
+      renderHistory({ history: mockHistory })
+      const body = document.querySelectorAll('.aui-timeline__body')
+
+      expect(body[0].textContent).toMatch(/hour/i)
+      expect(body[2].textContent).toMatch(/week|7|day/i)
+    })
+
+    it('says just now for a change made this instant', () => {
+      renderHistory({ history: [{ timestamp: new Date().toISOString(), mode: 'enforced', changed_by: 'a' }] })
+      expect(document.querySelector('.aui-timeline__body')?.textContent).toMatch(/just ?now/i)
     })
 
     it('shows system author when changed_by is empty', () => {
@@ -162,9 +191,17 @@ describe('FlagChangeHistory', () => {
       expect(legend).toBeNull()
     })
 
-    it('renders one badge per mode in the legend', () => {
+    it('renders one badge per mode in the legend, in mode order, with the mode variant', () => {
       renderHistory({ history: mockHistory })
-      expect(document.querySelectorAll('.legend .aui-badge').length).toBe(3)
+      const badges = document.querySelectorAll('.legend .aui-badge')
+
+      expect(badges.length).toBe(3)
+      expect(badges[0]).toHaveClass('aui-badge--neutral')
+      expect(badges[0].textContent).toMatch(/disabled/i)
+      expect(badges[1]).toHaveClass('aui-badge--warning')
+      expect(badges[1].textContent).toMatch(/log.?only/i)
+      expect(badges[2]).toHaveClass('aui-badge--success')
+      expect(badges[2].textContent).toMatch(/enforced/i)
     })
   })
 
