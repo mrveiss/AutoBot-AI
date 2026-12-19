@@ -13,7 +13,7 @@ import agent_loop.slack_hook as _hook_module
 from agent_loop.loop import AgentLoop
 from agent_loop.types import AgentLoopConfig, HumanQuestion, TaskContext
 from services.remote_approval_routing import RemoteTarget, TargetState
-from services.remote_target_verification import Verdict
+from services.remote_target_verification import TargetVerdict
 
 
 class _Stop(Exception):
@@ -30,8 +30,10 @@ def _loop(metadata):
 async def _target_state(_self, session_id):
     """A Slack target registered for chat session S1 only."""
     if session_id == "S1":
-        return TargetState(RemoteTarget(platform="slack", channel_id="C1", allowed_senders=("UOWNER",)), Verdict.HOLDS)
-    return TargetState(None, Verdict.ABSENT)
+        return TargetState(
+            RemoteTarget(platform="slack", channel_id="C1", allowed_senders=("UOWNER",)), TargetVerdict.HOLDS
+        )
+    return TargetState(None, TargetVerdict.ABSENT)
 
 
 def _patches(slack):

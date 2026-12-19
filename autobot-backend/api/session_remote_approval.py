@@ -22,8 +22,8 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from services.remote_approval_routing import RemoteApprovalRouting, RemoteTarget
-from services.remote_target_verification import Verdict
-from services.slack_identity import verified_slack_identity
+from services.remote_target_verification import TargetVerdict
+from services.slack_identity import SlackUnavailable, confirm_slack_identity
 
 logger = get_logger(__name__)
 
@@ -33,6 +33,8 @@ _PLATFORM = "slack"
 #: The one wording for every refusal to verify (no such secret, not yours, bot, revoked, rotating token): it names
 #: the accepted token kind and nothing about whether a secret exists for anyone else.
 _UNVERIFIED_DETAIL = "Only a Slack user token (xoxp-) from your own secrets is accepted"
+#: Slack, the secret store or the cache could not be asked. Retryable, and says nothing about the secret.
+_UNAVAILABLE_DETAIL = "Slack could not be reached; try again"
 
 
 #: Ownership reasons that mean nothing was checked: the caller may be the synthetic dev user, so no person is proven.
@@ -88,7 +90,10 @@ async def register_remote_approval(
     stops holding when the secret is deleted or rotated.
     """
     owner_id = _owner_id(ownership)
-    identity = await verified_slack_identity(owner_id, body.secret_id)
+    try:
+        identity = await confirm_slack_identity(owner_id, body.secret_id)
+    except SlackUnavailable:
+        raise HTTPException(status_code=503, detail=_UNAVAILABLE_DETAIL) from None
     if identity is None:
         raise HTTPException(status_code=409, detail=_UNVERIFIED_DETAIL)
     target = RemoteTarget(
@@ -141,5 +146,5 @@ async def get_remote_approval(
     """
     _owner_id(ownership)
     state = await RemoteApprovalRouting().target_state(session_id)
-    data = _data(session_id, state.target, state.verdict is Verdict.UNKNOWN, state.verdict is Verdict.DROP)
+    data = _data(session_id, state.target, state.verdict is TargetVerdict.UNKNOWN, state.verdict is TargetVerdict.DROP)
     return DataResponse(data=data, message="OK")

@@ -296,3 +296,11 @@ async def test_contrast_a_missing_or_foreign_secret_is_still_a_definite_refusal(
     store, _ = _store(error=error)
     with store, _version(), patch.object(module, "get_http_client", MagicMock()):
         assert await module.confirm_slack_identity("owner", "sec") is None
+
+
+def test_the_auth_test_timeout_is_env_backed_and_registered():
+    import autobot_shared.env_registry  # noqa: F401 - importing it registers every sibling
+    from autobot_shared.env_registry_core import REGISTRY
+
+    assert module._AUTH_TEST_TIMEOUT_SECONDS == 15.0
+    assert "AUTOBOT_SLACK_AUTH_TEST_TIMEOUT_SECONDS" in REGISTRY

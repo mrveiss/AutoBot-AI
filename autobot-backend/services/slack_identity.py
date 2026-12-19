@@ -25,7 +25,7 @@ from typing import Any, Optional
 import aiohttp
 
 from autobot_shared.auth import BearerAuth
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
@@ -37,7 +37,8 @@ from services.secret_binding import secret_version
 logger = get_logger(__name__)
 
 _CACHE_KEY_PREFIX = "slack:identity:"
-_AUTH_TEST_TIMEOUT_SECONDS = 15.0
+#: How long one ``auth.test`` call may take before it counts as Slack being unreachable.
+_AUTH_TEST_TIMEOUT_SECONDS = env_float("AUTOBOT_SLACK_AUTH_TEST_TIMEOUT_SECONDS", 15.0)
 #: A Slack user token. A bot token (``xoxb-``) or any other credential is not a person's identity.
 _USER_TOKEN_PREFIX = "xoxp-"  # nosec B105  # the Slack token-kind marker, not a credential
 

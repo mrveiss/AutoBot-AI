@@ -18,9 +18,10 @@ import agent_loop.slack_hook as slack_hook
 import api.chat_session_sharing as sharing
 import api.session_remote_approval as route
 from services import remote_approval_routing as routing_module
+from services import slack_identity as identity_module
 from services.remote_approval import DeliveredApproval, reply_is_authorised
 from services.remote_approval_routing import RemoteApprovalRouting, deliver_approval
-from services.slack_identity import SlackIdentity
+from services.slack_identity import SlackIdentity, SlackUnavailable
 from testkit.fake_remote_routing_redis import FakeRedis
 
 SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
@@ -47,7 +48,7 @@ def client(redis):
     app.include_router(route.router, prefix="/api")
     with (
         patch.object(sharing, "validate_session_ownership", AsyncMock(return_value=_ownership())),
-        patch.object(route, "verified_slack_identity", AsyncMock(return_value=VERIFIED)),
+        patch.object(route, "confirm_slack_identity", AsyncMock(return_value=VERIFIED)),
         patch("services.secret_binding.binding_holds", AsyncMock(return_value=True)),
         patch("services.slack_identity.confirm_slack_identity", AsyncMock(return_value=VERIFIED)),
     ):
@@ -88,7 +89,7 @@ def test_body_allowed_senders_is_ignored_the_verified_id_is_used(client, redis):
 
 
 def test_no_verified_identity_is_409_and_registers_nothing(client, redis):
-    with patch.object(route, "verified_slack_identity", AsyncMock(return_value=None)):
+    with patch.object(route, "confirm_slack_identity", AsyncMock(return_value=None)):
         response = client.put(URL, json=_body())
     assert response.status_code == 409
     assert "xoxp-" in response.json()["detail"]
@@ -209,3 +210,54 @@ def test_registering_again_after_a_revocation_clears_it(client):
         client.get(URL)
     assert client.put(URL, json=_body()).status_code == 200
     assert client.get(URL).json()["data"]["revoked"] is False
+
+
+def test_a_slack_outage_is_a_retryable_503_that_registers_nothing(client, redis):
+    with patch.object(route, "confirm_slack_identity", AsyncMock(side_effect=SlackUnavailable("HTTP 503"))):
+        response = client.put(URL, json=_body())
+    assert response.status_code == 503
+    assert response.json()["detail"] == route._UNAVAILABLE_DETAIL
+    assert "xoxp" not in response.json()["detail"] and "sec-1" not in response.json()["detail"]
+    assert redis.hashes == {}
+
+
+def test_contrast_a_definite_refusal_is_still_the_fixed_409(client):
+    with patch.object(route, "confirm_slack_identity", AsyncMock(return_value=None)):
+        response = client.put(URL, json=_body())
+    assert (response.status_code, response.json()["detail"]) == (409, route._UNVERIFIED_DETAIL)
+
+
+def _real_identity(version, load_error=None):
+    """Run the real accessor with only its stores faked: *version* None means not the caller's (or gone)."""
+    load = AsyncMock(side_effect=load_error) if load_error else AsyncMock(return_value={"token": "xoxp-1"})
+    return (
+        patch.object(route, "confirm_slack_identity", identity_module.confirm_slack_identity),
+        patch.object(identity_module, "get_async_redis_client", AsyncMock(return_value=None)),
+        patch.object(identity_module, "secret_version", AsyncMock(return_value=version)),
+        patch.object(identity_module, "get_credential_store", return_value=MagicMock(load=load)),
+    )
+
+
+def _put_with(client, patches):
+    with patches[0], patches[1], patches[2], patches[3]:
+        return client.put(URL, json=_body())
+
+
+def test_a_foreign_secret_answers_409_whether_or_not_its_stored_value_is_corrupt(client):
+    """The owner check runs on metadata before any decrypt, so a foreign secret's state cannot be told apart."""
+    valid = _put_with(client, _real_identity(None))
+    corrupt = _put_with(client, _real_identity(None, load_error=ValueError("bad json")))
+    assert (valid.status_code, corrupt.status_code) == (409, 409)
+    assert valid.json()["detail"] == corrupt.json()["detail"] == route._UNVERIFIED_DETAIL
+
+
+def test_an_own_secret_that_cannot_be_decrypted_is_a_503_not_a_409(client):
+    response = _put_with(client, _real_identity("v1", load_error=ValueError("bad json")))
+    assert response.status_code == 503
+
+
+def test_a_secret_store_error_is_a_503(client):
+    patches = _real_identity("v1")
+    with patch.object(identity_module, "secret_version", AsyncMock(side_effect=OSError("db busy"))):
+        with patches[0], patches[1], patches[3]:
+            assert client.put(URL, json=_body()).status_code == 503

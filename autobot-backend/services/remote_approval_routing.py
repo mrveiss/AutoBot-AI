@@ -34,7 +34,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_constants import TimingConstants
 from services.remote_approval import DeliveredApproval, RemoteApprovalStore, _decoded, embed_token
-from services.remote_target_verification import Verdict, target_verdict
+from services.remote_target_verification import TargetVerdict, target_verdict
 
 logger = get_logger(__name__)
 
@@ -104,7 +104,7 @@ class TargetState:
     """A session's remote target when it holds, else None, with the verdict that explains the None."""
 
     target: Optional[RemoteTarget]
-    verdict: Verdict
+    verdict: TargetVerdict
 
 
 class RemoteApprovalRouting:
@@ -148,25 +148,28 @@ class RemoteApprovalRouting:
         try:
             redis = await get_async_redis_client()
             if redis is None:
-                return TargetState(None, Verdict.UNKNOWN)
+                return TargetState(None, TargetVerdict.UNKNOWN)
             data = await redis.hgetall(f"{_REMOTE_FLAG_KEY_PREFIX}{session_id}")
         except Exception as exc:  # noqa: BLE001
             logger.error("Failed to read remote routing for %s: %s", session_id, type(exc).__name__)
-            return TargetState(None, Verdict.UNKNOWN)
+            return TargetState(None, TargetVerdict.UNKNOWN)
         target, verdict = _classify_hash(data)
         if target is None:
             return TargetState(None, verdict)
         verdict = await target_verdict(target)
-        if verdict is Verdict.DROP:
+        if verdict is TargetVerdict.DROP:
             logger.warning("Remote routing for %s revoked: nothing backs its allowed senders any more", session_id)
             await _revoke_if_unchanged(redis, session_id, target)
-        return TargetState(target if verdict is Verdict.HOLDS else None, verdict)
+        return TargetState(target if verdict is TargetVerdict.HOLDS else None, verdict)
 
     async def target_for(self, session_id: str) -> Optional[RemoteTarget]:
         """Where *session_id*'s approvals go, or None to ask inline as today.
 
         None on any failure. An unreachable routing store must leave the
         approval on the screen it would already have used, never suppress it.
+        A target that is revoked (``DROP``) or cannot be confirmed right now (``UNKNOWN``) also returns None,
+        deliberately: ``deliver_approval`` then asks inline, and a caller that must tell those apart from "nothing
+        registered" uses :meth:`target_state`.
         """
         return (await self.target_state(session_id)).target
 
@@ -200,17 +203,17 @@ def _registration_mapping(target: RemoteTarget) -> dict:
     }
 
 
-def _classify_hash(data: dict) -> tuple[Optional[RemoteTarget], Verdict]:
+def _classify_hash(data: dict) -> tuple[Optional[RemoteTarget], TargetVerdict]:
     """A stored hash as (target, verdict): empty is ABSENT, a tombstone DROP, an incomplete one UNKNOWN."""
     if not data:
-        return None, Verdict.ABSENT
+        return None, TargetVerdict.ABSENT
     if _decoded(data, _REVOKED_FIELD):
-        return None, Verdict.DROP
+        return None, TargetVerdict.DROP
     target = _target_from_hash(data)
     if target is None:
         logger.error("A stored remote routing hash is incomplete - treated as unverified, not as absent")
-        return None, Verdict.UNKNOWN
-    return target, Verdict.HOLDS
+        return None, TargetVerdict.UNKNOWN
+    return target, TargetVerdict.HOLDS
 
 
 def _target_from_hash(data: dict) -> Optional[RemoteTarget]:

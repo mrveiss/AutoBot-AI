@@ -26,7 +26,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 from services.remote_approval_routing import RemoteApprovalRouting
-from services.remote_target_verification import Verdict
+from services.remote_target_verification import TargetVerdict
 
 logger = get_logger(__name__)
 
@@ -52,7 +52,7 @@ async def resolve_slack_approvers(session_id: str | None) -> tuple[str, ...]:
     must never widen who may answer. Empty means nobody, so the approval can only be answered in the web UI.
     """
     state = await RemoteApprovalRouting().target_state(session_id) if session_id else None
-    if state is not None and state.verdict in (Verdict.UNKNOWN, Verdict.DROP):
+    if state is not None and state.verdict in (TargetVerdict.UNKNOWN, TargetVerdict.DROP):
         return ()
     if state is not None and state.target is not None and state.target.platform == "slack":
         return state.target.allowed_senders

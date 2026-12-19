@@ -150,3 +150,17 @@ register_env_var(
         component="approvals",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SLACK_AUTH_TEST_TIMEOUT_SECONDS",
+        type=float,
+        default=15.0,
+        description=(
+            "How long one Slack auth.test call (verifying a person's stored user token for a remote approval "
+            "target) may take before Slack counts as unreachable. An unreachable Slack keeps an existing target "
+            "and refuses a new registration with a retryable error (#23307)."
+        ),
+        component="approvals",
+    )
+)
