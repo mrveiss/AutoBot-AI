@@ -43,6 +43,7 @@ import ast
 import re
 
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._comment_syntax import blank_jinja_comments
 
 _URL_OR_COMMAND = re.compile(r"://|\b(?:curl|wget)\b")
 
@@ -109,7 +110,14 @@ def _is_prose_piece(piece: ast.Constant, parents: dict[ast.AST, ast.AST]) -> boo
     call = _argument_of(whole, parents)
     if isinstance(call, ast.Call) and _call_name(call) in _CLIENT_CALLS:
         return False
-    return _is_report_call(call) or _is_message_text(piece.value)
+    return _is_report_call(call) or _is_message_text(_literal_text(whole))
+
+
+def _literal_text(node: ast.AST) -> str:
+    """The text of a whole literal: an f-string's parts joined, each placeholder read as one word."""
+    if isinstance(node, ast.JoinedStr):
+        return "".join(v.value if isinstance(v, ast.Constant) else " x " for v in node.values)
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
 
 
 def _prose_pieces(tree: ast.Module, parents: dict[ast.AST, ast.AST]) -> list[ast.Constant]:
@@ -180,7 +188,7 @@ def _blank(text: str, nodes: list[ast.Constant]) -> str:
 
 
 _JINJA_EXPR = re.compile(r"\{\{.*?\}\}")
-_JINJA_TAG = re.compile(r"\{%.*?%\}|\{#.*?#\}")
+_JINJA_TAG = re.compile(r"\{%.*?%\}")
 
 
 def _same_length(match: re.Match[str], fill: str) -> str:
@@ -188,8 +196,12 @@ def _same_length(match: re.Match[str], fill: str) -> str:
 
 
 def _neutralise_jinja(text: str) -> str:
-    """*text* with each ``{{ .. }}`` an identifier and each ``{% .. %}`` / ``{# .. #}`` blanks, same byte length."""
-    text = _JINJA_EXPR.sub(lambda m: _same_length(m, "_"), text)
+    """*text* with each ``{{ .. }}`` an identifier and each ``{% .. %}`` / ``{# .. #}`` blanks, same byte length.
+
+    ``{# .. #}`` goes through the shared ``blank_jinja_comments`` (#17941). It blanks per character, so a non-ASCII
+    character inside a Jinja comment shifts the byte columns after it on that line only.
+    """
+    text = _JINJA_EXPR.sub(lambda m: _same_length(m, "_"), blank_jinja_comments(text))
     return _JINJA_TAG.sub(lambda m: _same_length(m, " "), text)
 
 
