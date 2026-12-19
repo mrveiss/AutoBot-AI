@@ -114,6 +114,15 @@ describe('BaseTimeline details toggle', () => {
     expect(w.emitted('update:expanded')![0][0]).toEqual(new Set())
   })
 
+  it('keeps aria-controls a whitespace-free id that matches the panel for an id with a space', async () => {
+    const w = render({ labels, items: [{ id: 'rev 1', timestamp: '2026-01-01T00:00:00Z' }] }, details)
+    const button = w.find('button.aui-timeline__toggle')
+    await button.trigger('click')
+    const id = button.attributes('aria-controls')!
+    expect(id).not.toMatch(/\s/)
+    expect(w.find(`[id="${id}"]`).text()).toBe('More rev 1')
+  })
+
   it('has no toggle without a details slot', () => {
     expect(render({ labels }).find('button').exists()).toBe(false)
   })
@@ -129,5 +138,30 @@ describe('BaseTimeline empty and footer', () => {
   it('renders the footer slot after the list', () => {
     const w = render({}, { footer: 'Showing 3' })
     expect(w.find('.aui-timeline__footer').text()).toBe('Showing 3')
+  })
+})
+
+describe('BaseTimeline root, keys and missing timestamps', () => {
+  it('lands fallthrough attributes and the marker token on the single root', () => {
+    const w = render({ style: '--aui-timeline-marker: 2rem', 'data-x': 'y' }, { footer: 'F' })
+    expect(w.element.getAttribute('data-x')).toBe('y')
+    expect(w.element.getAttribute('style')).toContain('--aui-timeline-marker')
+    expect(w.element.querySelector('ol')).not.toBeNull()
+    expect(w.element.querySelector('.aui-timeline__footer')).not.toBeNull()
+  })
+
+  it('renders both rows when a group key equals an item id', () => {
+    const w = render({
+      items: [{ id: 'g:day', timestamp: '2026-01-01T00:00:00Z' }],
+      groupBy: () => 'day',
+    })
+    expect(w.findAll('li.aui-timeline__group')).toHaveLength(1)
+    expect(w.findAll('li.aui-timeline__item')).toHaveLength(1)
+  })
+
+  it('renders no <time> for an item without a timestamp', () => {
+    const w = render({ items: [{ id: 'n', timestamp: null }, { id: 'u' }] })
+    expect(w.findAll('li.aui-timeline__item')).toHaveLength(2)
+    expect(w.find('time').exists()).toBe(false)
   })
 })

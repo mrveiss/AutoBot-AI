@@ -7,7 +7,8 @@
   Replaces the hand-rolled vertical timelines the audit on #14780 counted. A real <ol>/<li> with a
   <time datetime> per entry; an entry's details open with a button carrying aria-expanded.
 
-    props   : items ({ id, timestamp, status? }), label (names the list), formatTime (required:
+    props   : items ({ id, timestamp?, status? }; an item with no timestamp renders no <time>),
+              label (names the list), formatTime (required:
               the app owns the locale), groupBy (optional heading key per item), labels
               ({ showDetails, hideDetails }, needed when the details slot is used)
     models  : v-model:expanded (Set of item ids whose details are open)
@@ -15,7 +16,8 @@
               details (collapsible), group-header, empty, footer
     status  : neutral | info | success | warning | danger (tints the marker). The tint is colour
               alone: adopters must give each status a text equivalent (a title, badge or marker text)
-    tokens  : --aui-timeline-marker (marker diameter, default 0.75rem)
+    tokens  : --aui-timeline-marker (marker diameter, default 0.75rem; set it on the component, the
+              single root element receives every fallthrough attribute and style)
 
   The kit ships no user-facing text: label, labels and every string come from the app.
 -->
@@ -24,7 +26,7 @@ export type TimelineStatus = 'neutral' | 'info' | 'success' | 'warning' | 'dange
 
 export interface TimelineItem {
   id: string
-  timestamp: string | Date
+  timestamp?: string | Date | null
   status?: TimelineStatus
 }
 
@@ -75,51 +77,64 @@ function isoOf(timestamp: string | Date): string {
   return timestamp instanceof Date ? timestamp.toISOString() : timestamp
 }
 
-const panelId = (item: T): string => `${uid}-${item.id}-details`
+// Ids may hold whitespace or punctuation; encode each unsafe character so aria-controls stays a valid,
+// collision-free id token ('a b' and 'a_b' stay distinct).
+const safeId = (id: string): string =>
+  Array.from(id, (c) => (/[A-Za-z0-9-]/.test(c) ? c : `_${c.codePointAt(0)!.toString(16)}_`)).join('')
+
+const panelId = (item: T): string => `${uid}-${safeId(item.id)}-details`
+
+const rowKey = (row: Row): string => (row.kind === 'group' ? `g:${row.key}` : `i:${row.item.id}`)
 </script>
 
 <template>
-  <ol v-if="items.length" class="aui-timeline" :aria-label="label">
-    <template v-for="row in rows" :key="row.kind === 'group' ? `g:${row.key}` : row.item.id">
-      <li v-if="row.kind === 'group'" class="aui-timeline__group">
-        <slot name="group-header" :group="row.key">{{ row.key }}</slot>
-      </li>
-      <li v-else class="aui-timeline__item" :class="`aui-timeline__item--${row.item.status ?? 'neutral'}`">
-        <span class="aui-timeline__marker">
-          <slot name="marker" :item="row.item" :status="row.item.status ?? 'neutral'" />
-        </span>
-        <div class="aui-timeline__content">
-          <slot name="item" :item="row.item" :open="isOpen(row.item)" :toggle="() => toggle(row.item)">
-            <div class="aui-timeline__head">
-              <span class="aui-timeline__title"><slot name="title" :item="row.item" /></span>
-              <slot name="time" :item="row.item">
-                <time class="aui-timeline__time" :datetime="isoOf(row.item.timestamp)">
-                  {{ formatTime(row.item.timestamp) }}
-                </time>
-              </slot>
-            </div>
-            <div v-if="$slots.body" class="aui-timeline__body"><slot name="body" :item="row.item" /></div>
-            <template v-if="$slots.details && labels">
-              <button
-                type="button"
-                class="aui-timeline__toggle"
-                :aria-expanded="isOpen(row.item)"
-                :aria-controls="isOpen(row.item) ? panelId(row.item) : undefined"
-                @click="toggle(row.item)"
-              >
-                {{ isOpen(row.item) ? labels.hideDetails : labels.showDetails }}
-              </button>
-              <div v-if="isOpen(row.item)" :id="panelId(row.item)" class="aui-timeline__details">
-                <slot name="details" :item="row.item" />
+  <div class="aui-timeline-root">
+    <ol v-if="items.length" class="aui-timeline" :aria-label="label">
+      <template v-for="row in rows" :key="rowKey(row)">
+        <li v-if="row.kind === 'group'" class="aui-timeline__group">
+          <slot name="group-header" :group="row.key">{{ row.key }}</slot>
+        </li>
+        <li v-else class="aui-timeline__item" :class="`aui-timeline__item--${row.item.status ?? 'neutral'}`">
+          <span class="aui-timeline__marker">
+            <slot name="marker" :item="row.item" :status="row.item.status ?? 'neutral'" />
+          </span>
+          <div class="aui-timeline__content">
+            <slot name="item" :item="row.item" :open="isOpen(row.item)" :toggle="() => toggle(row.item)">
+              <div class="aui-timeline__head">
+                <span class="aui-timeline__title"><slot name="title" :item="row.item" /></span>
+                <slot name="time" :item="row.item">
+                  <time
+                    v-if="row.item.timestamp"
+                    class="aui-timeline__time"
+                    :datetime="isoOf(row.item.timestamp)"
+                  >
+                    {{ formatTime(row.item.timestamp) }}
+                  </time>
+                </slot>
               </div>
-            </template>
-          </slot>
-        </div>
-      </li>
-    </template>
-  </ol>
-  <div v-else class="aui-timeline__empty"><slot name="empty" /></div>
-  <div v-if="$slots.footer" class="aui-timeline__footer"><slot name="footer" /></div>
+              <div v-if="$slots.body" class="aui-timeline__body"><slot name="body" :item="row.item" /></div>
+              <template v-if="$slots.details && labels">
+                <button
+                  type="button"
+                  class="aui-timeline__toggle"
+                  :aria-expanded="isOpen(row.item)"
+                  :aria-controls="isOpen(row.item) ? panelId(row.item) : undefined"
+                  @click="toggle(row.item)"
+                >
+                  {{ isOpen(row.item) ? labels.hideDetails : labels.showDetails }}
+                </button>
+                <div v-if="isOpen(row.item)" :id="panelId(row.item)" class="aui-timeline__details">
+                  <slot name="details" :item="row.item" />
+                </div>
+              </template>
+            </slot>
+          </div>
+        </li>
+      </template>
+    </ol>
+    <div v-else class="aui-timeline__empty"><slot name="empty" /></div>
+    <div v-if="$slots.footer" class="aui-timeline__footer"><slot name="footer" /></div>
+  </div>
 </template>
 
 <style scoped>

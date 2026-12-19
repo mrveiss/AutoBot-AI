@@ -163,7 +163,7 @@ const rowIndent = computed(
   transition: transform var(--aui-transition-fast);
 }
 
-.aui-tree__chevron--open::before {
+.aui-tree__chevron.aui-tree__chevron--open::before {
   transform: rotate(135deg);
 }
 

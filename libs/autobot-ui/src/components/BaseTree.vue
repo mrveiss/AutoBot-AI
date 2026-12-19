@@ -48,7 +48,7 @@ const props = withDefaults(
   {
     getKey: (item: unknown) => (item as { id: string }).id,
     getLabel: (item: unknown) => (item as { label: string }).label,
-    getChildren: (item: unknown) => (item as { children?: unknown[] }).children,
+    getChildren: (item: unknown) => (item as { children?: T[] }).children,
     getDisabled: (item: unknown) => !!(item as { disabled?: boolean }).disabled,
   },
 )
