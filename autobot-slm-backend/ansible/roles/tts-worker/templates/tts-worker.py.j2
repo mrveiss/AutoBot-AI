@@ -724,11 +724,8 @@ async def create_voice(
     return JSONResponse({"id": vid, "name": name})
 
 
-@app.delete("/voices/{voice_id}")
-async def delete_voice(voice_id: str) -> JSONResponse:
-    """Delete a custom voice profile."""
-    if voice_id in BUILTIN_VOICES:
-        raise HTTPException(400, detail="Cannot delete built-in voice")
+def _delete_voice_profile(voice_id: str) -> None:
+    """Remove *voice_id*'s file, metadata entry and cached state; blocking disk I/O, run off the event loop."""
     with _lease_lock:  # no render can take the voice between these checks and the delete (#23315)
         meta = _load_metadata()
         if voice_id not in meta.get("voices", {}):  # codeql[py/path-injection]
@@ -742,6 +739,14 @@ async def delete_voice(voice_id: str) -> JSONResponse:
         del meta["voices"][voice_id]
         _save_metadata(meta)
         _voice_cache.pop(voice_id, None)
+
+
+@app.delete("/voices/{voice_id}")
+async def delete_voice(voice_id: str) -> JSONResponse:
+    """Delete a custom voice profile; refused with 409 ``voice.in_use`` while a render holds it (#23315)."""
+    if voice_id in BUILTIN_VOICES:
+        raise HTTPException(400, detail="Cannot delete built-in voice")
+    await asyncio.to_thread(_delete_voice_profile, voice_id)
     return JSONResponse({"deleted": voice_id})
 
 
