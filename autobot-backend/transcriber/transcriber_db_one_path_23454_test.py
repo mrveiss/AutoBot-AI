@@ -95,3 +95,8 @@ def test_a_relative_data_dir_is_resolved_against_base_dir_not_the_cwd(base: Path
 async def test_celery_creates_the_directory_when_it_starts_before_the_backend(base: Path) -> None:
     await database.get_transcriber_db()
     assert (base / "data" / "transcriber").is_dir()
+
+
+def test_a_relative_upload_dir_is_resolved_against_base_dir_not_the_cwd(base: Path, monkeypatch) -> None:
+    monkeypatch.setattr(upload_security, "_configured_upload_dir", lambda: " uploads-x ")
+    assert upload_security.get_upload_base_dir() == (base / "uploads-x").resolve()

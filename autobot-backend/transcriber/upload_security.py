@@ -67,7 +67,7 @@ def get_upload_base_dir() -> Path:
     Raises:
         RuntimeError: If upload directory cannot be created
     """
-    configured = _configured_upload_dir()
+    configured = (_configured_upload_dir() or "").strip()
     # base_dir-relative like every SSOT path, never the working directory (#23454)
     upload_path = config.path.resolve(configured).resolve() if configured else transcriber_data_dir() / "uploads"
 
