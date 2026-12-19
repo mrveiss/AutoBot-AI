@@ -214,8 +214,8 @@ class _SingleFlight:
             factory = self._factory
             value = await factory() if inspect.iscoroutinefunction(factory) else factory()
         except Exception as exc:
-            self._errors.record(exc)
-            if self._task is me:
+            if self._task is me:  # a build dropped by reset()/set_for_test() records nothing, like success
+                self._errors.record(exc)
                 self._task = None
             raise
         if self._task is me:  # a build dropped by reset()/set_for_test() must not repopulate the cache

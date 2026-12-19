@@ -100,6 +100,31 @@ class TestTheFortyOneInitsRegression:
         assert started == [], "a health poll must never start the engine build"
         assert all(p.components[0].status == "idle" for p in polls)
 
+    def test_the_incident_shape_one_build_across_timeouts_second_get_and_polls(self, isolated_probes):
+        """wait_for(get(), 0.05) times out, a second get() joins, health polls run meanwhile: ONE build."""
+        started = []
+
+        async def slow_initialize():
+            started.append(1)
+            await asyncio.sleep(0.4)
+            return object()
+
+        get = async_lazy_singleton(slow_initialize)
+        register_singleton_probe("search", get.peek)
+
+        async def scenario():
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(get(), timeout=0.05)
+            second = asyncio.ensure_future(get())
+            polls = [await collect_system_health() for _ in range(3)]
+            instance = await second
+            return polls, instance
+
+        polls, instance = asyncio.run(scenario())
+        assert started == [1], "exactly one build: the timeout, the second get and the polls start none"
+        assert all(p.components[0].status == "idle" for p in polls), "polls during the build only read state"
+        assert get.peek() is instance
+
 
 class TestNoExceptionMessageInThePublicResponse:
     def test_a_raising_peek_reports_the_class_only(self):

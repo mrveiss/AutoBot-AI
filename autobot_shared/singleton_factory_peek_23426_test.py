@@ -204,3 +204,24 @@ class TestAsyncSingleFlight:
         await get.reset()
         assert get.peek() is None
         assert await get() is not first
+
+
+class TestResetDuringABuild:
+    @pytest.mark.asyncio
+    async def test_a_reset_during_a_build_that_later_fails_leaves_the_slot_idle_not_degraded(self):
+        release = asyncio.Event()
+
+        async def factory():
+            await release.wait()
+            raise RuntimeError("late failure of a dropped build")
+
+        get = async_lazy_singleton(factory)
+        waiter = asyncio.ensure_future(get())
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        await get.reset()
+        release.set()
+        with pytest.raises(RuntimeError):
+            await waiter
+        assert get.peek() is None
+        assert peek_last_error(get.peek) is None, "a dropped build must not mark the fresh slot degraded"
