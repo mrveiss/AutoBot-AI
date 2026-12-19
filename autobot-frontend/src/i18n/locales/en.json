@@ -162,8 +162,8 @@
       "remoteApproval": {
         "label": "Remote approvals (Slack)",
         "description": "Also ask this chat's approvals in Slack. Only the Slack account behind the secret you choose can answer.",
-        "none": "Approvals are asked in the app only.",
-        "registered": "Approvals are also asked in Slack channel {channel}.",
+        "none": "No Slack target is set for this chat. Approvals are asked in the app, and in Slack only for the approvers set in the server settings, if any.",
+        "registered": "Slack target set ({channel}). Where an approval is posted is decided by the server's Slack settings; only the Slack account behind the secret you chose can answer it.",
         "revoked": "The remote target was removed because its secret changed or was deleted. Choose a secret to set it again.",
         "unverified": "The remote target could not be confirmed just now. Approvals stay in the app until it can.",
         "accountLabel": "Slack account",
