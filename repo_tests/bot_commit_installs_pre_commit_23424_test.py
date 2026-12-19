@@ -23,6 +23,8 @@ import re
 import pytest
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import strip_trailing_comment
+
 yaml = pytest.importorskip("yaml", reason="PyYAML needed to parse the workflows")
 
 _WORKFLOW_GLOB = ".github/workflows/*.yml"
@@ -30,14 +32,13 @@ _COMMIT = re.compile(r"(?<![\w-])git\s+commit\b")
 _CD = re.compile(r"^cd\b")
 _INTO_RUNNER_TEMP = re.compile(r'^cd\s+"?\$\{?RUNNER_TEMP')
 _PIP_PRE_COMMIT = re.compile(r"pip\s+install\b.*(?<![\w-])pre-commit(?![\w-])")
-_SHELL_COMMENT = re.compile(r"(?:^|\s)#.*$")
 _COMMAND_SEPARATOR = re.compile(r"&&|\|\||;|\n")
 _SETUP_PYTHON_CI = "./.github/actions/setup-python-ci"
 
 
 def _commands(run: str) -> list:
     """The commands of a run block in execution order, shell comments removed."""
-    lines = (_SHELL_COMMENT.sub("", line) for line in run.splitlines())
+    lines = (strip_trailing_comment(line, ("#",), escapes=True) for line in run.splitlines())
     parts = (part.strip() for part in _COMMAND_SEPARATOR.split("\n".join(lines)))
     return [part for part in parts if part]
 
