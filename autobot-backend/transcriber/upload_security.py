@@ -50,7 +50,7 @@ def transcriber_db_path() -> Path:
     ``AUTOBOT_TRANSCRIBER_DB_PATH`` (SSOT ``base_dir``-relative unless absolute), else ``transcriber.db``
     in :func:`transcriber_data_dir`.
     """
-    configured = env("AUTOBOT_TRANSCRIBER_DB_PATH")
+    configured = (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
     return config.path.resolve(configured).resolve() if configured else transcriber_data_dir() / TRANSCRIBER_DB_NAME
 
 
@@ -68,7 +68,8 @@ def get_upload_base_dir() -> Path:
         RuntimeError: If upload directory cannot be created
     """
     configured = _configured_upload_dir()
-    upload_path = Path(configured).resolve() if configured else transcriber_data_dir() / "uploads"
+    # base_dir-relative like every SSOT path, never the working directory (#23454)
+    upload_path = config.path.resolve(configured).resolve() if configured else transcriber_data_dir() / "uploads"
 
     # Create directory if it doesn't exist
     try:

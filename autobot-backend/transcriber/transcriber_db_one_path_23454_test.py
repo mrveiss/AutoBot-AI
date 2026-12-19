@@ -68,9 +68,15 @@ async def test_with_nothing_set_the_backend_and_celery_open_the_same_file(base: 
 
 
 @pytest.mark.asyncio
-async def test_contrast_the_old_cwd_literal_is_a_different_file(base: Path) -> None:
-    _, celery = await _both_sides()
-    assert Path("data/transcriber.db").resolve() != Path(celery)  # what Celery opened before #23454
+async def test_contrast_the_file_does_not_follow_the_working_directory(base: Path, tmp_path: Path, monkeypatch) -> None:
+    """The old defaults were cwd-relative, so a second working directory opened a second file; now it cannot."""
+    first = await _both_sides()
+    elsewhere = tmp_path / "other-cwd"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setattr(database, "_db_instance", None)
+    _Recorder.opened = []
+    assert await _both_sides() == first
 
 
 @pytest.mark.asyncio
