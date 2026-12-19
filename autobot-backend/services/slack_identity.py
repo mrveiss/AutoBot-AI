@@ -156,9 +156,18 @@ def _decode_cached(raw: Any) -> SlackIdentity:
     return SlackIdentity(team_id=data["team_id"], user_id=data["user_id"], secret_version=data["secret_version"])
 
 
+async def _cache_client() -> Any:
+    """The cache's Redis client, or None: a failure to get one means no cache, never a failed verification."""
+    try:
+        return await get_async_redis_client()
+    except Exception as exc:  # noqa: BLE001 - verification proceeds uncached
+        logger.error("Slack identity cache unavailable: %s", type(exc).__name__)
+        return None
+
+
 async def _cached(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
     """The cached identity, only while its secret is still there, still the owner's and not rotated since."""
-    redis = await get_async_redis_client()
+    redis = await _cache_client()
     if redis is None:
         return None
     try:
@@ -176,7 +185,7 @@ async def _cached(owner_id: str, secret_id: str) -> Optional[SlackIdentity]:
 
 
 async def _remember(owner_id: str, secret_id: str, identity: SlackIdentity) -> None:
-    redis = await get_async_redis_client()
+    redis = await _cache_client()
     if redis is None:
         return
     try:

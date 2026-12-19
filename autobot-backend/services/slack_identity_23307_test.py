@@ -304,3 +304,19 @@ def test_the_auth_test_timeout_is_env_backed_and_registered():
 
     assert module._AUTH_TEST_TIMEOUT_SECONDS == 15.0
     assert "AUTOBOT_SLACK_AUTH_TEST_TIMEOUT_SECONDS" in REGISTRY
+
+
+@pytest.mark.asyncio
+async def test_a_failing_cache_client_degrades_to_an_uncached_verification():
+    http, seen = _http(GOOD)
+    store, load = _store()
+    with (
+        patch.object(module, "get_async_redis_client", AsyncMock(side_effect=ConnectionError("down"))),
+        store,
+        _version(),
+        patch.object(module, "get_http_client", return_value=http),
+    ):
+        identity = await module.confirm_slack_identity("owner", "sec")
+    assert identity.user_id == "U1"
+    assert seen["url"].endswith("/auth.test")
+    load.assert_awaited_once()

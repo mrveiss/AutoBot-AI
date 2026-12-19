@@ -261,3 +261,37 @@ def test_a_secret_store_error_is_a_503(client):
     with patch.object(identity_module, "secret_version", AsyncMock(side_effect=OSError("db busy"))):
         with patches[0], patches[1], patches[3]:
             assert client.put(URL, json=_body()).status_code == 503
+
+
+def _real_metadata(row):
+    """The real accessor and the real owner check; only the secrets table and the credential store are faked."""
+    load = AsyncMock(side_effect=AssertionError("a secret that is not the caller's must never be loaded"))
+    service = MagicMock(get_secret=MagicMock(return_value=row))
+    patches = (
+        patch.object(route, "confirm_slack_identity", identity_module.confirm_slack_identity),
+        patch.object(identity_module, "get_async_redis_client", AsyncMock(return_value=None)),
+        patch("services.secret_binding.get_secrets_service", return_value=service),
+        patch.object(identity_module, "get_credential_store", return_value=MagicMock(load=load)),
+    )
+    return patches, load
+
+
+def _put_real(client, row):
+    patches, load = _real_metadata(row)
+    with patches[0], patches[1], patches[2], patches[3]:
+        response = client.put(URL, json=_body())
+    return response, load
+
+
+def test_a_foreign_secret_is_refused_before_its_credential_is_loaded(client):
+    """Pins the real order: the owner check on metadata runs before any decrypt, so nothing leaks either way."""
+    row = {"id": "sec-1", "created_by": "someone-else", "updated_at": "t1"}
+    response, load = _put_real(client, row)
+    assert (response.status_code, response.json()["detail"]) == (409, route._UNVERIFIED_DETAIL)
+    load.assert_not_awaited()
+
+
+def test_a_nonexistent_secret_is_refused_the_same_way_and_never_loaded(client):
+    response, load = _put_real(client, None)
+    assert (response.status_code, response.json()["detail"]) == (409, route._UNVERIFIED_DETAIL)
+    load.assert_not_awaited()
