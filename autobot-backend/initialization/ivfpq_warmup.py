@@ -26,7 +26,7 @@ BACKOFF_S = env_int_clamped("AUTOBOT_IVFPQ_BUILD_BACKOFF_S", 30, min_v=1, max_v=
 
 
 async def _build_once() -> None:
-    """Await the engine, then build the IVFPQ indexes of its hybrid search (if it has one)."""
+    """Await the engine, then build the IVFPQ indexes of its hybrid search (if it has one); raise if any failed."""
     from npu_semantic_search import get_npu_search_engine  # noqa: PLC0415
     from utils.gpu_vector_search import FAISS_AVAILABLE  # noqa: PLC0415
     from utils.ivfpq_startup import build_ivfpq_indexes  # noqa: PLC0415
@@ -35,11 +35,13 @@ async def _build_once() -> None:
     if not FAISS_AVAILABLE or engine.hybrid_search is None or engine.hybrid_search.chromadb is None:
         logger.info("IVFPQ build skipped: no faiss or no hybrid search with a Chroma client")
         return
-    await build_ivfpq_indexes(engine.hybrid_search)
+    failed = await build_ivfpq_indexes(engine.hybrid_search)
+    if failed:
+        raise RuntimeError(f"IVFPQ build failed for {len(failed)} collection(s): {', '.join(sorted(failed))}")
 
 
 async def _run_ivfpq_build() -> None:
-    """``_build_once`` with a bounded retry: a failed engine build is logged, waited out, and tried again.
+    """``_build_once`` with a bounded retry: a failed engine or collection build is logged, waited out, and tried again.
 
     Runs on its own task, so neither the attempts nor the waits block startup; the wait doubles each time, so
     it never tight-loops, and the last failure is raised for ``fire_and_forget`` to log.

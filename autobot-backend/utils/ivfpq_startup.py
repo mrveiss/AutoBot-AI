@@ -35,8 +35,12 @@ def _excluded_collection_names() -> frozenset[str]:
     return frozenset({code_graph_collection_name()})
 
 
-async def _build_one(search: Any, name: str) -> None:
-    """Load or build the IVFPQ index of one collection and hand it to ``search``."""
+async def _build_one(search: Any, name: str) -> bool:
+    """Load or build the IVFPQ index of one collection and hand it to ``search``; False when the build failed.
+
+    A collection too small to index is not a failure.  The builder swallows its own errors and returns None, which
+    here means "no index although one was due".
+    """
     from utils.faiss_ivfpq_builder import FAISSIVFPQBuilder  # noqa: PLC0415
 
     config = search.config
@@ -44,7 +48,7 @@ async def _build_one(search: Any, name: str) -> None:
     count = await asyncio.to_thread(collection.count)
     if count < config.ivfpq_min_vectors:
         logger.debug("IVFPQ startup: skipping %s (%d < %d vectors)", name, count, config.ivfpq_min_vectors)
-        return
+        return True
     builder = FAISSIVFPQBuilder(dim=config.embedding_dim, index_dir=config.ivfpq_index_dir, collection_name=name)
     index = await builder.load_verified(count)
     if index is None:
@@ -55,25 +59,35 @@ async def _build_one(search: Any, name: str) -> None:
                 read, total=count, page_size=EMBEDDING_PAGE_SIZE, sample=IVFPQ_TRAIN_SAMPLE, include=["embeddings"]
             ),
         )
-    if index is not None:
-        search.set_ivfpq_index(name, index)
-        logger.info("IVFPQ startup: index ready for collection '%s' (%d vectors)", name, count)
+    if index is None:
+        return False
+    search.set_ivfpq_index(name, index)
+    logger.info("IVFPQ startup: index ready for collection '%s' (%d vectors)", name, count)
+    return True
 
 
-async def build_ivfpq_indexes(search: Any) -> None:
-    """Build or load a FAISSIVFPQBuilder index for each large ChromaDB collection of ``search``."""
+async def build_ivfpq_indexes(search: Any) -> list[str]:
+    """Build or load a FAISSIVFPQBuilder index for each large ChromaDB collection; returns the names that failed.
+
+    A retry of the whole call rebuilds only those: the others load their verified persisted index, no vector read.
+    """
     try:
         collections = await asyncio.to_thread(search.chromadb.list_collections)
     except Exception as exc:
         logger.warning("IVFPQ startup: could not list collections (%s)", exc)
-        return
+        raise
     excluded = _excluded_collection_names()
+    failed: list[str] = []
     for coll in collections:
         name = coll.name if hasattr(coll, "name") else str(coll)
         if name in excluded:
             logger.debug("IVFPQ startup: skipping %s (code graph is not a search target)", name)
             continue
         try:
-            await _build_one(search, name)
+            built = await _build_one(search, name)
         except Exception as exc:
             logger.warning("IVFPQ startup: failed for collection '%s' (%s)", name, exc)
+            built = False
+        if not built:
+            failed.append(name)
+    return failed

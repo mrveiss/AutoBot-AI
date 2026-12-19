@@ -106,6 +106,32 @@ def test_the_build_issues_only_limited_reads_and_never_opens_the_code_graph(sear
     assert {name: idx.ntotal for name, idx in hybrid._ivfpq_indexes.items()} == {"kb": 25}
 
 
+def test_a_failed_collection_is_returned_and_a_retry_rebuilds_only_it(search, monkeypatch):
+    hybrid, cols, _ = search
+    cols["other"] = _Col(12)
+    original, healthy = _FakeBuilder.train_and_build_paged, []
+
+    async def fail_kb_once(self, open_pages, open_sample=None):
+        if self.collection_name == "kb" and not healthy:
+            return None
+        return await original(self, open_pages, open_sample)
+
+    monkeypatch.setattr(_FakeBuilder, "train_and_build_paged", fail_kb_once)
+    assert asyncio.run(ivfpq_startup.build_ivfpq_indexes(hybrid)) == ["kb"]
+    assert set(hybrid._ivfpq_indexes) == {"other"}
+    other_reads = len(cols["other"].calls)
+    healthy.append(True)
+    assert asyncio.run(ivfpq_startup.build_ivfpq_indexes(hybrid)) == []
+    assert len(cols["other"].calls) == other_reads, "the verified collection is loaded, not rebuilt"
+    assert set(hybrid._ivfpq_indexes) == {"kb", "other"}
+
+
+def test_a_build_that_raises_is_reported_failed_not_swallowed(search, monkeypatch):
+    hybrid, _, _ = search
+    monkeypatch.setattr(ivfpq_startup, "_build_one", AsyncMock(side_effect=OSError("disk")))
+    assert sorted(asyncio.run(ivfpq_startup.build_ivfpq_indexes(hybrid))) == ["kb", "tiny"]
+
+
 def test_a_second_run_loads_from_disk_with_zero_embedding_reads(search):
     hybrid, cols, _ = search
     asyncio.run(ivfpq_startup.build_ivfpq_indexes(hybrid))
