@@ -9,17 +9,23 @@ credential resolves through ``services.provider_key_vault.resolve_provider_key``
 env is only a migration source, imported through ``/admin/provider-keys/env-keys`` with human approval.
 
 An external credential name is any name in ``VAULT_RESOLVED_CREDENTIAL_NAMES`` (read from
-``services/provider_key_names.py``) or in ``PENDING_CREDENTIAL_NAMES`` (not vaulted yet, each tagged with
-the family issue that vaults it). The guard fails on any production ``os.getenv(NAME)``,
-``os.environ.get(NAME)``, ``os.environ.setdefault(NAME, ...)`` or ``os.environ[NAME]`` read outside the
-resolver module, including a read passed to ``resolve_provider_key`` as its fallback. ``NAME`` is a string
-literal or a name bound to a string literal in the same file. Today's offenders are the frozen, shrink-only
-baseline in ``external_credential_env_reads_baseline_22636.py``: a new offender fails, and so does a baseline
-row that no longer matches (remove it, with the fix).
+``services/provider_key_names.py``), any name in ``PENDING_CREDENTIAL_NAMES`` (not vaulted yet, each tagged with
+the family issue that vaults it), or any name of a provider-credential shape (``_SHAPE``: ``*_API_KEY``,
+``*_API_TOKEN``, ``*_BOT_TOKEN``, ``*_TOKEN_ID``, ``*_TOKEN_SECRET``, ``HF_TOKEN``; ``AUTOBOT_*`` excluded).
+The guard fails on any production ``os.getenv(NAME)``, ``os.environ.get(NAME)``, ``os.environ.setdefault(NAME, ...)``
+or ``os.environ[NAME]`` read outside the resolver module, including a read passed to ``resolve_provider_key`` as
+its fallback, and through an alias (``from os import getenv as g``). ``NAME`` is a string literal or a name bound
+to one in the same file. Today's offenders are the frozen, shrink-only baseline in
+``external_credential_env_reads_baseline_22636.py``: a new offender fails, and so does a baseline row that no
+longer matches (remove it, with the fix).
 
-Stated boundary, not a clean result: a name reached through an attribute (``self._env``), a loop variable or
-an f-string is out of reach of a literal scan. ``provider_key_env_reads_route_through_vault_18094_test`` is
-the narrower sibling (shape-based, routed fallbacks allowed); this guard is the inventory one.
+This guard supersedes ``provider_key_env_reads_route_through_vault_18094_test`` (removed, #23408): it has the same
+scan, matcher and shape rule, over more roots. It differs on one point on purpose: 18094 allowed
+``resolve_provider_key(NAME, os.getenv(NAME))``, but under #22636 env is only a migration source, so a routed
+``os.getenv`` fallback is still a production env read and is a baseline row until its family removes it.
+
+Stated boundary, not a clean result: a name reached through an attribute (``self._env``), a loop variable or an
+f-string is out of reach of a literal scan (the speech base class reads ``self._api_key_env``).
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from __future__ import annotations
 import ast
 import functools
 import importlib.util
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -43,6 +50,9 @@ _ROOTS = ("autobot-backend", "autobot-slm-backend", "autobot_shared", "plugins")
 _RESOLVER = "autobot-backend/services/provider_key_vault.py"
 _NAMES_MODULE = "autobot-backend/services/provider_key_names.py"
 _READ_METHODS = frozenset({"get", "setdefault"})
+#: Provider-credential name shape (absorbed from the #18094 guard); ``AUTOBOT_*`` are platform names, not provider keys.
+_SHAPE = re.compile(r"^(?!AUTOBOT_)[A-Z0-9_]+_(API_KEY|API_TOKEN|BOT_TOKEN|TOKEN_ID|TOKEN_SECRET)$|^HF_TOKEN$")
+_FAMILY_ISSUE = re.compile(r"^#(2340[9]|2341[0-4]|22636)$")
 
 
 def _terminal(node: ast.AST) -> str:
@@ -50,12 +60,24 @@ def _terminal(node: ast.AST) -> str:
 
 
 def _string_bindings(tree: ast.AST) -> dict[str, str]:
-    """``NAME = "literal"`` bindings (module, class or function level) so a constant name resolves."""
+    """``NAME = "literal"`` / ``NAME: str = "literal"`` bindings so a constant name resolves."""
     bound: dict[str, str] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-            bound.update({t.id: node.value.value for t in node.targets if isinstance(t, ast.Name)})
+        is_const = isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Constant)
+        if is_const and isinstance(node.value.value, str):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            bound.update({t.id: node.value.value for t in targets if isinstance(t, ast.Name)})
     return bound
+
+
+def _os_aliases(tree: ast.AST) -> tuple[frozenset[str], frozenset[str]]:
+    """Local names for ``os.getenv`` and ``os.environ`` (``from os import getenv as g``)."""
+    getenvs, environs = {"getenv"}, {"environ"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "os":
+            for alias in node.names:
+                {"getenv": getenvs, "environ": environs}.get(alias.name, set()).add(alias.asname or alias.name)
+    return frozenset(getenvs), frozenset(environs)
 
 
 def _literal(node: ast.AST, bound: dict[str, str]) -> str:
@@ -64,27 +86,32 @@ def _literal(node: ast.AST, bound: dict[str, str]) -> str:
     return bound.get(node.id, "") if isinstance(node, ast.Name) else ""
 
 
-def _read_name(node: ast.AST, bound: dict[str, str]) -> str:
-    """The credential name an env read asks for, or ``""`` when *node* is not an env read."""
-    if isinstance(node, ast.Call) and node.args and isinstance(node.func, ast.Attribute):
+def _read_name(node: ast.AST, bound: dict[str, str], aliases: tuple[frozenset[str], frozenset[str]]) -> str:
+    """The name an env read asks for, or ``""`` when *node* is not an env read."""
+    getenvs, environs = aliases
+    if isinstance(node, ast.Call) and node.args:
         func = node.func
-        is_getenv = func.attr == "getenv"
-        is_environ = func.attr in _READ_METHODS and _terminal(func.value) == "environ"
-        return _literal(node.args[0], bound) if is_getenv or is_environ else ""
-    if isinstance(node, ast.Call) and node.args and isinstance(node.func, ast.Name) and node.func.id == "getenv":
-        return _literal(node.args[0], bound)
-    if isinstance(node, ast.Subscript) and _terminal(node.value) == "environ" and isinstance(node.ctx, ast.Load):
+        if isinstance(func, ast.Name):
+            return _literal(node.args[0], bound) if func.id in getenvs else ""
+        if isinstance(func, ast.Attribute):
+            is_environ = func.attr in _READ_METHODS and _terminal(func.value) in environs
+            return _literal(node.args[0], bound) if func.attr == "getenv" or is_environ else ""
+    if isinstance(node, ast.Subscript) and _terminal(node.value) in environs and isinstance(node.ctx, ast.Load):
         return _literal(node.slice, bound)
     return ""
 
 
 def credential_reads(rel: str, source: str, names: frozenset[str]) -> Counter[str]:
-    """``NAME -> count`` of external-credential env reads in *source*; the resolver module reads freely."""
+    """``NAME -> count`` of external-credential env reads in *source*; the resolver module reads freely.
+
+    A name is external when it is in *names* or has a provider-credential shape (``_SHAPE``).
+    """
     if rel == _RESOLVER:
         return Counter()
     tree = parse_cache.parse(source)
-    bound = _string_bindings(tree)
-    return Counter(n for node in ast.walk(tree) if (n := _read_name(node, bound)) in names)
+    bound, aliases = _string_bindings(tree), _os_aliases(tree)
+    found = (_read_name(node, bound, aliases) for node in ast.walk(tree))
+    return Counter(n for n in found if n and (n in names or _SHAPE.match(n)))
 
 
 def _vaulted_names(root: Path) -> frozenset[str]:
@@ -114,8 +141,9 @@ def _all_python(root: Path) -> int:
         return 0
 
 
-#: ``reference``/``min_fraction`` rather than ``growth``: non-test source is ~60% of tracked ``.py`` under the roots
-#: (measured 2026-12-19); 0.45 leaves the share room to drift without the sweep being meaningfully narrower.
+#: ``reference``/``min_fraction`` rather than ``growth``: non-test source is 4125 of 7967 tracked ``.py`` under the
+#: roots = 0.518 (measured 2026-12-19). 0.45 turns red below ~3585 files (540 fewer, a 13% narrower sweep) and leaves
+#: the test-file share room to drift without a false red.
 REACH = declare(
     "external-credential-env-reads",
     discover=_source_population,
@@ -155,7 +183,7 @@ def test_every_baseline_row_still_matches_a_read() -> None:
 def test_every_pending_name_is_tagged_and_not_yet_vaulted() -> None:
     vaulted = _vaulted_names(repo_root())
     assert not (vaulted & set(PENDING_CREDENTIAL_NAMES)), "a vaulted name leaves the pending list"
-    assert all(issue.startswith("#") for issue in PENDING_CREDENTIAL_NAMES.values())
+    assert all(_FAMILY_ISSUE.match(issue) for issue in PENDING_CREDENTIAL_NAMES.values())
 
 
 _NAMES = frozenset({"DEEPGRAM_API_KEY", "OPENAI_API_KEY"})
@@ -174,6 +202,11 @@ _PLANT = "import os\nk = os.getenv('DEEPGRAM_API_KEY')\n"
         ("bare getenv import", "a.py", "k = getenv('DEEPGRAM_API_KEY')\n", {"DEEPGRAM_API_KEY": 1}),
         ("constant bound to the name", "a.py", "N = 'DEEPGRAM_API_KEY'\nk = os.getenv(N)\n", {"DEEPGRAM_API_KEY": 1}),
         ("routed fallback still counts", "a.py", "r('K', os.getenv('OPENAI_API_KEY'))\n", {"OPENAI_API_KEY": 1}),
+        ("aliased getenv", "a.py", "from os import getenv as g\nk = g('DEEPGRAM_API_KEY')\n", {"DEEPGRAM_API_KEY": 1}),
+        ("aliased environ", "a.py", "from os import environ as e\nk = e['OPENAI_API_KEY']\n", {"OPENAI_API_KEY": 1}),
+        ("annotated constant", "a.py", "N: str = 'DEEPGRAM_API_KEY'\nk = os.getenv(N)\n", {"DEEPGRAM_API_KEY": 1}),
+        ("shape-matching name in no set", "a.py", "k = os.getenv('FOO_API_KEY')\n", {"FOO_API_KEY": 1}),
+        ("a platform name", "a.py", "k = os.getenv('AUTOBOT_FOO_API_KEY')\n", {}),
         ("a comment", "a.py", "# os.getenv('DEEPGRAM_API_KEY')\nx = 1\n", {}),
         ("a docstring", "a.py", '"""os.getenv("DEEPGRAM_API_KEY")"""\n', {}),
         ("a non-credential name", "a.py", "k = os.getenv('HOME')\n", {}),

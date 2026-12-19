@@ -144,7 +144,6 @@ BASELINE: dict[str, int] = {
     "repo_tests/optimization_taxonomies_13049_test.py": 2,
     "repo_tests/pr_comment_upsert_12984_test.py": 1,
     "repo_tests/provenance_accessor_17527_test.py": 1,
-    "repo_tests/provider_key_env_reads_route_through_vault_18094_test.py": 2,
     "repo_tests/redaction_concept_census_test.py": 2,
     "repo_tests/redis_keys_runtime_18999_test.py": 2,
     "repo_tests/remote_command_quoting_18359_test.py": 1,

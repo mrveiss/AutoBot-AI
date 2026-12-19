@@ -39,6 +39,7 @@ BASELINE: dict[str, int] = {
     "autobot-backend/services/execution/modal_backend.py::MODAL_TOKEN_ID": 1,  # #23411
     "autobot-backend/services/execution/modal_backend.py::MODAL_TOKEN_SECRET": 1,  # #23411
     "autobot-backend/voice_processing/providers/cloud/google_provider.py::GOOGLE_APPLICATION_CREDENTIALS": 1,  # #23409
-    "autobot-backend/voice_processing/providers/lv/tilde_provider.py::TILDE_API_KEY": 1,  # #22636
+    "autobot-backend/voice_processing/providers/lv/tilde_provider.py::TILDE_API_KEY": 1,  # #23409
+    "autobot-slm-backend/scripts/remove_orphaned_node.py::SLM_API_TOKEN": 1,  # #22636 (shape match; SLM CLI script)
     "autobot_shared/paperclip_client.py::PAPERCLIP_API_KEY": 1,  # #23411
 }
