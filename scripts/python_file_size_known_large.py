@@ -470,7 +470,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/ssot_constants.py": 859,
     "autobot_shared/user_management/team_service.py": 659,
     "pipeline-scripts/check-pre-commit-hook-pr_test.py": 734,
-    "pipeline-scripts/ci_dispatch_watchdog.py": 1229,  # #13439: supersession split to ci_run_supersession.py
+    "pipeline-scripts/ci_dispatch_watchdog.py": 1225,  # #13439: supersession split to ci_run_supersession.py
     "pipeline-scripts/detect-hardcoded-values_test.py": 653,
     "repo_tests/ci_dispatch_watchdog_test.py": 1273,
     "repo_tests/enum_union_guard_test.py": 797,

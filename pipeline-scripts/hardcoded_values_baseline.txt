@@ -401,7 +401,6 @@
 1|other|autobot-backend/security/enterprise/sso_integration.py|"user"
 2|other|autobot-backend/security/threat_intelligence.py|10
 1|other|autobot-backend/security/threat_intelligence.py|http://example-malware-test.com
-1|other|autobot-backend/security/threat_intelligence.py|https://api.urlvoid.com/api1000
 1|other|autobot-backend/security/threat_intelligence.py|https://github.com
 1|other|autobot-backend/security/threat_intelligence.py|https://google.com
 1|other|autobot-backend/security/threat_intelligence.py|https://www.virustotal.com/api/v3

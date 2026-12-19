@@ -199,3 +199,8 @@ jobs:
       # path this workflow fires on), so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in _glob_declared_uncovered.py).
       - name: Every smoke wget is bounded
         run: python3 -m pytest repo_tests/ci_smoke_http_timeout_23391_test.py -q
+
+      # #23479: the co-located WS probe reads the upgrade status with curl and proves it with a control; the guard reads
+      # that workflow, lib.sh and the three docker files the probe depends on, all on this workflow's paths.
+      - name: The co-located WS probe reads the upgrade status
+        run: python3 -m pytest repo_tests/colocated_ws_probe_23479_test.py -q
