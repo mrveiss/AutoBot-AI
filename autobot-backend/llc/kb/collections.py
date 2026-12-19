@@ -18,6 +18,9 @@ from autobot_shared.time_utils import now_utc
 
 logger = get_logger(__name__)
 
+# A copy carries the vectors across; the async client no longer returns them unless asked (#23426).
+_COPY_INCLUDE = ["documents", "metadatas", "embeddings"]
+
 
 async def _get_kb():
     from knowledge import get_knowledge_base  # lazy — avoids chromadb at import time
@@ -155,7 +158,7 @@ class KbCollectionManager:
             )
 
             # Copy all documents from original to archived
-            documents = await original.get()
+            documents = await original.get(include=_COPY_INCLUDE)
             if documents and documents.get("ids"):
                 embeddings = documents.get("embeddings")
                 add_kwargs: dict = {
@@ -281,7 +284,7 @@ class KbCollectionManager:
             )
 
             # Copy all documents from source to destination
-            documents = await src.get()
+            documents = await src.get(include=_COPY_INCLUDE)
             if documents and documents.get("ids"):
                 await dst.add(
                     ids=documents["ids"],

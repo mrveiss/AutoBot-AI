@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import utc_timestamp
 from llm_shared.types import LLMType
+from utils.chroma_paging import EMBEDDING_PAGE_SIZE, iter_collection_pages
 
 from ..kb.collections import KbCollectionManager
 from ..models.sprint import LLCSprint
@@ -216,30 +217,14 @@ class SprintKbSummarizer:
             return None, None
         return sprint, sprint.project_id
 
-    async def _fetch_documents(self, collection_name: str) -> List[Dict[str, Any]]:
-        """Return all documents from a ChromaDB collection as a list of dicts."""
-        from knowledge import get_knowledge_base  # lazy — avoids chromadb at import time
-
-        try:
-            kb = await get_knowledge_base()
-            # #19725: a sprint with no KB writes has no collection, and that's an empty sprint, not a failure.
-            col = await kb._async_chroma_client.get_collection_or_none(collection_name)
-            if col is None:
-                return []
-            raw = await col.get(include=["documents", "metadatas", "embeddings"])
-        except Exception as exc:
-            logger.error(
-                "Failed to fetch documents from %s: %s — archive will be skipped",
-                collection_name,
-                exc,
-            )
-            raise
-
+    @staticmethod
+    def _rows_of(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """The document dicts of one ``get`` page (columns shorter than ``ids`` read as empty)."""
         ids = raw.get("ids") or []
         documents = raw.get("documents") or []
         metadatas = raw.get("metadatas") or []
-        embeddings = raw.get("embeddings") or []
-
+        embeddings = raw.get("embeddings")
+        embeddings = [] if embeddings is None else embeddings
         return [
             {
                 "id": ids[i],
@@ -249,6 +234,31 @@ class SprintKbSummarizer:
             }
             for i in range(len(ids))
         ]
+
+    async def _fetch_documents(self, collection_name: str) -> List[Dict[str, Any]]:
+        """Return all documents from a ChromaDB collection as a list of dicts, read in pages (#23426)."""
+        from knowledge import get_knowledge_base  # lazy — avoids chromadb at import time
+
+        docs: List[Dict[str, Any]] = []
+        try:
+            kb = await get_knowledge_base()
+            # #19725: a sprint with no KB writes has no collection, and that's an empty sprint, not a failure.
+            col = await kb._async_chroma_client.get_collection_or_none(collection_name)
+            if col is None:
+                return []
+            pages = iter_collection_pages(
+                col.get, page_size=EMBEDDING_PAGE_SIZE, include=["documents", "metadatas", "embeddings"]
+            )
+            async for page in pages:
+                docs.extend(self._rows_of(page))
+        except Exception as exc:
+            logger.error(
+                "Failed to fetch documents from %s: %s — archive will be skipped",
+                collection_name,
+                exc,
+            )
+            raise
+        return docs
 
     async def _direct_merge(
         self,
