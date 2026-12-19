@@ -18,7 +18,7 @@ import pytest
 from autobot_shared.ssot_config import MiscConfig, config
 from autobot_shared.ssot_constants import ModelConfig
 from chat_workflow import prompt_window
-from llm_shared.models import LLMSettings
+from llm_shared.models import LLMRequest, LLMSettings
 from llm_shared.types import LLMType
 from testkit.real_llm_service import load_real_llm_service
 
@@ -148,3 +148,9 @@ def test_only_the_deprecated_spelling_logs_a_deprecation_warning(monkeypatch, ca
     reset_log_once(ssot_llm_sampling.logger)
     _set_env(monkeypatch, LLM_TOP_P="0.5")
     assert "LLM_TOP_P is deprecated; set AUTOBOT_LLM_TOP_P" in caplog.text
+
+
+def test_a_direct_llm_request_defaults_to_the_setting(monkeypatch):
+    # An LLMRequest built outside LLMService reads the same home, not a constant (#23428).
+    _set_env(monkeypatch, AUTOBOT_LLM_TEMPERATURE="0.33")
+    assert LLMRequest(messages=_CHAT).temperature == 0.33

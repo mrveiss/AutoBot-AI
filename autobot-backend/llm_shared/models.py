@@ -181,7 +181,7 @@ class LLMRequest:
     llm_type: LLMType | str = LLMType.GENERAL
     provider: ProviderType | None = None
     model_name: str | None = None
-    temperature: float = ModelConfig.DEFAULT_TEMPERATURE
+    temperature: float = field(default_factory=lambda: config.llm_temperature)  # the one home (#23428)
     max_tokens: int | None = None
     max_tokens_explicit: bool = False  # the caller set max_tokens; a task default is not a cap to send (#23416)
     top_p: float = 1.0
