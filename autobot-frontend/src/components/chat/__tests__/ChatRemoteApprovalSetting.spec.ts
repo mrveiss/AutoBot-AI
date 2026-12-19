@@ -94,4 +94,62 @@ describe('ChatRemoteApprovalSetting', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="remote-approval-error"]').text()).toBe(key)
   })
+
+  it('keeps a save result when an earlier read finishes afterwards', async () => {
+    let releaseRead: (v: unknown) => void = () => {}
+    call.mockImplementation((method: string, path: string) => {
+      if (path === '/api/chat/remote-approval/accounts') return Promise.resolve({ data: { accounts: [{ id: 'sec-1', name: 'S' }] } })
+      if (method === 'get') return new Promise((resolve) => { releaseRead = resolve })
+      return Promise.resolve(data({ registered: true, channel_id: 'C1' }))
+    })
+    const wrapper = mount(ChatRemoteApprovalSetting, { props: { sessionId: SID }, global: { plugins: [i18n] } })
+    await flushPromises()
+    await wrapper.find('[data-testid="remote-approval-secret"]').setValue('sec-1')
+    await wrapper.find('[data-testid="remote-approval-channel"]').setValue('C1')
+    await wrapper.find('[data-testid="remote-approval-save"]').trigger('click')
+    await flushPromises()
+    releaseRead(data({ registered: false }))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="remote-approval-clear"]').exists()).toBe(true)
+  })
+
+  it('drops a save completion that arrives after the session changed', async () => {
+    let releasePut: (v: unknown) => void = () => {}
+    call.mockImplementation((method: string, path: string) => {
+      if (path === '/api/chat/remote-approval/accounts') return Promise.resolve({ data: { accounts: [{ id: 'sec-1', name: 'S' }] } })
+      if (method === 'put') return new Promise((resolve) => { releasePut = resolve })
+      return Promise.resolve(data({}))
+    })
+    const wrapper = mount(ChatRemoteApprovalSetting, { props: { sessionId: SID }, global: { plugins: [i18n] } })
+    await flushPromises()
+    await wrapper.find('[data-testid="remote-approval-secret"]').setValue('sec-1')
+    await wrapper.find('[data-testid="remote-approval-channel"]').setValue('C1')
+    await wrapper.find('[data-testid="remote-approval-save"]').trigger('click')
+    await wrapper.setProps({ sessionId: 'sess-2' })
+    await flushPromises()
+    releasePut(data({ registered: true, channel_id: 'C1' }))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="remote-approval-clear"]').exists()).toBe(false)
+  })
+
+  it('shows an accounts load failure that a later state load does not clear, and retries it', async () => {
+    let failAccounts = true
+    call.mockImplementation(async (method: string, path: string) => {
+      if (path === '/api/chat/remote-approval/accounts') {
+        if (failAccounts) throw new HttpError(500)
+        return { data: { accounts: [{ id: 'sec-1', name: 'My Slack' }] } }
+      }
+      return data({})
+    })
+    const wrapper = await mountSetting()
+    expect(wrapper.find('[data-testid="remote-approval-accounts-error"]').exists()).toBe(true)
+    await wrapper.setProps({ sessionId: 'sess-2' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="remote-approval-accounts-error"]').exists()).toBe(true)
+    failAccounts = false
+    await wrapper.find('[data-testid="remote-approval-accounts-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="remote-approval-accounts-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="remote-approval-secret"]').text()).toContain('My Slack')
+  })
 })

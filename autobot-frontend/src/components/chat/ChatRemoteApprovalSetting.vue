@@ -33,6 +33,12 @@
         </BaseButton>
       </div>
     </div>
+    <p v-if="accountsErrorKey" role="alert" class="remote-error" data-testid="remote-approval-accounts-error">
+      {{ $t(accountsErrorKey) }}
+      <button type="button" class="underline" data-testid="remote-approval-accounts-retry" @click="loadSecrets">
+        {{ $t('chat.settings.remoteApproval.retry') }}
+      </button>
+    </p>
     <p v-if="errorKey" role="alert" class="remote-error" data-testid="remote-approval-error">{{ $t(errorKey) }}</p>
   </div>
 </template>
@@ -63,56 +69,61 @@ const secretId = ref('')
 const channelId = ref('')
 const busy = ref(false)
 const errorKey = ref('')
+const accountsErrorKey = ref('')
 const canSave = computed(() => !!secretId.value && !!channelId.value)
 
+// Bumped by every read start, mutation start and session change: a completion applies only while it is current,
+// so a late read never overwrites a save, and nothing from another session lands in this one.
+let generation = 0
+
 async function loadState(): Promise<void> {
+  const gen = ++generation
   const requested = props.sessionId
   try {
     const res = await ApiClient.call('get', ROUTE, { path: { session_id: requested } })
-    if (requested !== props.sessionId) return // the session changed while this was in flight
+    if (gen !== generation) return
     state.value = (res?.data ?? emptyRemoteApproval(requested)) as RemoteApprovalState
     errorKey.value = ''
   } catch (err) {
-    if (requested !== props.sessionId) return
+    if (gen !== generation) return
     logger.error('Failed to load the remote approval target:', err)
     errorKey.value = remoteApprovalErrorKey(err)
   }
 }
 
 async function loadSecrets(): Promise<void> {
+  accountsErrorKey.value = ''
   try {
     const res = await ApiClient.call('get', '/api/chat/remote-approval/accounts')
     secrets.value = res?.data?.accounts ?? []
   } catch (err) {
     logger.error('Failed to load own accounts:', err)
+    accountsErrorKey.value = 'chat.settings.remoteApproval.accountsLoadFailed'
   }
 }
 
 async function save(): Promise<void> {
-  await run(async () => {
-    const body = { secret_id: secretId.value, channel_id: channelId.value }
-    const res = await ApiClient.call('put', ROUTE, { path: { session_id: props.sessionId }, body })
-    state.value = res.data as RemoteApprovalState
-  })
+  const body = { secret_id: secretId.value, channel_id: channelId.value }
+  await run(() => ApiClient.call('put', ROUTE, { path: { session_id: props.sessionId }, body }))
 }
 
 async function clear(): Promise<void> {
-  await run(async () => {
-    const res = await ApiClient.call('delete', ROUTE, { path: { session_id: props.sessionId } })
-    state.value = res.data as RemoteApprovalState
-  })
+  await run(() => ApiClient.call('delete', ROUTE, { path: { session_id: props.sessionId } }))
 }
 
-async function run(action: () => Promise<void>): Promise<void> {
+async function run(action: () => Promise<{ data?: unknown }>): Promise<void> {
+  const gen = ++generation
   busy.value = true
   errorKey.value = ''
   try {
-    await action()
+    const res = await action()
+    if (gen === generation) state.value = res.data as RemoteApprovalState
   } catch (err) {
+    if (gen !== generation) return
     logger.error('Remote approval change failed:', isHttpError(err) ? err.status : err)
     errorKey.value = remoteApprovalErrorKey(err)
   } finally {
-    busy.value = false
+    if (gen === generation) busy.value = false
   }
 }
 
@@ -121,6 +132,8 @@ onMounted(() => {
   void loadSecrets()
 })
 watch(() => props.sessionId, () => {
+  generation++
+  busy.value = false
   state.value = emptyRemoteApproval(props.sessionId)
   errorKey.value = ''
   void loadState()
