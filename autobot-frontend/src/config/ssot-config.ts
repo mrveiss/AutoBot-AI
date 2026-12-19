@@ -36,11 +36,11 @@
  */
 
 import { getEnvPositiveInt } from '@autobot/ui';
+import { VNC_CLIENT_PATH } from './vnc-client-path';
 import {
   CATEGORY_DEFAULTS,
   MATCH_RESULTS,
-  PERMISSION_ACTIONS,
-  PERMISSION_MODES,
+  PERMISSION_ACTIONS, PERMISSION_MODES,
   SSOT_PORT_DEFAULTS,
 } from '@/types/_generated/ssotConstants';
 
@@ -490,7 +490,7 @@ function buildConfig(): AutoBotConfig {
 
     // DORMANT: VNC browser path replaced by screenshot panel (#1130). Preserved for #5136 re-integration.
     get vncUrl(): string {
-      return `${runtimeHttpProto()}://${vm.main}:${port.vnc}/vnc.html`;
+      return `${runtimeHttpProto()}://${vm.main}:${port.vnc}${VNC_CLIENT_PATH}`;
     },
 
     get slmUrl(): string {
