@@ -25,19 +25,38 @@ def _step(prefix):
     return next(s for s in _steps() if s.get("name", "").startswith(prefix))
 
 
-def test_every_wget_is_bounded_by_the_env_backed_settings():
+_WORKFLOWS = repo_root() / ".github" / "workflows"
+_INJECT = 'set -- wget -T "$SMOKE_HTTP_TIMEOUT_S" --tries="$SMOKE_HTTP_TRIES" "$@"'
+
+
+def test_fe_bounds_every_wget_it_runs_and_the_in_container_wgets_carry_the_bounds():
     text = _LIB.read_text(encoding="utf-8")
-    calls = re.findall(r"wget [^\n]*", text)
-    code = [c for c in calls if "-O" in c]
-    assert len(code) == 3, code
-    for call in code:
-        assert re.search(r'-T "?\$(\{?SMOKE_HTTP_TIMEOUT_S\}?|t|2)"?', call), call
-        assert "--tries=" in call, call
+    fe = text[text.index("fe() {") : text.index("\n}\n", text.index("fe() {"))]
+    assert 'if [ "${1:-}" = wget ]; then' in fe and _INJECT in fe, "fe is the one place a wget gets its bounds"
+    # fe_http and fe_ctype run wget inside an `sh -c` string, which fe cannot rewrite: they carry the bounds themselves
+    assert 'wget -T "$t" --tries="$n"' in text and 'sh "$SMOKE_HTTP_TIMEOUT_S" "$SMOKE_HTTP_TRIES" "$@"' in text
     # fe_ctype's inner sh reads the timeout and tries as $2 and $3, so they must follow its URL argument in that order
-    assert 'sh "$1" "$SMOKE_HTTP_TIMEOUT_S" "$SMOKE_HTTP_TRIES"' in text
-    assert 'wget -T "$2" --tries="$3"' in text
+    assert 'sh "$1" "$SMOKE_HTTP_TIMEOUT_S" "$SMOKE_HTTP_TRIES"' in text and 'wget -T "$2" --tries="$3"' in text
+    inner = [c for c in re.findall(r"wget [^\n]*", text) if "-O" in c and not c.startswith("wget -q -O /dev/null")]
+    assert inner and all("-T " in c and "--tries=" in c for c in inner), inner
     assert 'SMOKE_HTTP_TIMEOUT_S="${SMOKE_HTTP_TIMEOUT_S:-20}"' in text
     assert 'SMOKE_HTTP_TRIES="${SMOKE_HTTP_TRIES:-1}"' in text
+
+
+def test_every_wget_in_the_workflows_goes_through_fe_or_a_bounding_helper():
+    """A bare `wget` in a smoke step would bypass fe's bounds; every one must be `fe wget` or a lib.sh helper."""
+    sites = []
+    for wf in sorted(_WORKFLOWS.glob("*.yml")):
+        text = wf.read_text(encoding="utf-8")
+        if ".github/smoke/lib.sh" not in text:
+            continue
+        for line in text.splitlines():
+            code = line.split("#", 1)[0]
+            if re.search(r"\bwget\b", code):
+                sites.append((wf.name, code.strip()))
+    assert sites, "the smoke workflows run wget"
+    for name, code in sites:
+        assert re.search(r"\bfe wget\b", code), (name, code)
 
 
 def test_the_login_step_has_its_own_timeout():
@@ -60,8 +79,5 @@ def test_the_health_wait_ends_at_its_deadline_inside_a_step_bound():
     assert "deadline=$((SECONDS + 900))" in step["run"] and "[ $SECONDS -lt $deadline ]" in step["run"]
 
 
-def test_every_direct_wget_in_the_workflow_is_bounded_and_the_diagnosis_too():
-    run = "\n".join(s.get("run", "") for s in _steps())
-    direct = re.findall(r"fe wget [^\n]*", run)
-    assert direct and all('-T "$SMOKE_HTTP_TIMEOUT_S" --tries="$SMOKE_HTTP_TRIES"' in c for c in direct), direct
+def test_the_diagnosis_step_is_bounded_too():
     assert _step("Diagnose a failed or cancelled SLM login check").get("timeout-minutes") == 5

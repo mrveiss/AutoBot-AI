@@ -13,7 +13,14 @@ SMOKE_HTTP_TIMEOUT_S="${SMOKE_HTTP_TIMEOUT_S:-20}"
 SMOKE_HTTP_TRIES="${SMOKE_HTTP_TRIES:-1}"
 
 # Run a command in the frontend container. stdin is closed so it never eats a caller's loop input.
-fe() { docker compose --env-file docker/.env.docker exec -T autobot-frontend "$@" < /dev/null; }
+# #23391: a wget run here always carries the request bounds, so no caller in any workflow can hang on one.
+fe() {
+  if [ "${1:-}" = wget ]; then
+    shift
+    set -- wget -T "$SMOKE_HTTP_TIMEOUT_S" --tries="$SMOKE_HTTP_TRIES" "$@"
+  fi
+  docker compose --env-file docker/.env.docker exec -T autobot-frontend "$@" < /dev/null
+}
 
 # Prints "<status>\n<body>" for the wget arguments given; stdin is the request body (a file there, never
 # argv). The status is empty when no HTTP response arrived: callers decide whether that is acceptable.
@@ -34,6 +41,4 @@ fe_ctype() {
 }
 
 # True when the URL answers 2xx from inside the frontend container.
-fe_ok() {
-  fe wget -T "$SMOKE_HTTP_TIMEOUT_S" --tries="$SMOKE_HTTP_TRIES" -q -O /dev/null "$1" > /dev/null 2>&1
-}
+fe_ok() { fe wget -q -O /dev/null "$1" > /dev/null 2>&1; }

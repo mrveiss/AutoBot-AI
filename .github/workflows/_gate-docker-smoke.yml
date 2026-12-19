@@ -279,15 +279,15 @@ jobs:
           . .github/smoke/lib.sh
           echo ""
           echo "=== Frontend Health Check ==="
-          fe wget -T "$SMOKE_HTTP_TIMEOUT_S" --tries="$SMOKE_HTTP_TRIES" -S -O /dev/null http://localhost 2>&1 | head -20 || true
+          fe wget -S -O /dev/null http://localhost 2>&1 | head -20 || true
 
           echo ""
           echo "=== Backend Health Check ==="
-          fe wget -T "$SMOKE_HTTP_TIMEOUT_S" --tries="$SMOKE_HTTP_TRIES" -S -O /dev/null http://localhost/api/system/health 2>&1 | head -20 || true
+          fe wget -S -O /dev/null http://localhost/api/system/health 2>&1 | head -20 || true
 
           echo ""
           echo "=== SLM Health Check ==="
-          fe wget -T "$SMOKE_HTTP_TIMEOUT_S" --tries="$SMOKE_HTTP_TRIES" -S -O /dev/null http://localhost/slm/api/health 2>&1 | head -20 || true
+          fe wget -S -O /dev/null http://localhost/slm/api/health 2>&1 | head -20 || true
 
       # #22910: after the smoke passed (success() of every step above), from a trusted ref only.
       - name: Save Docker layers
