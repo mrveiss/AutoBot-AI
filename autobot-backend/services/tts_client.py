@@ -242,6 +242,14 @@ class TTSReferenceAudioRejected(RuntimeError):
     """The worker could not decode the reference audio (HTTP 422): the client's file, not a server fault (#18477)."""
 
 
+#: The code the worker and this API give a delete refused because a synthesis holds the voice (#23315).
+VOICE_IN_USE_CODE = "voice.in_use"
+
+
+class TTSVoiceInUse(RuntimeError):
+    """The worker refused to delete a voice a running synthesis holds (HTTP 409); retry once it ends (#23315)."""
+
+
 class TTSWorkerUnavailable(RuntimeError):
     """The worker answered with a server error (HTTP 5xx): the worker is at fault, not the request (#17783).
 
@@ -513,7 +521,7 @@ class TTSClient:
             return await resp.json()
 
     async def delete_voice(self, voice_id: str) -> bool:
-        """Delete a voice profile."""
+        """Delete a voice profile; raises ``TTSVoiceInUse`` when a running synthesis holds it (#23315)."""
         timeout = aiohttp.ClientTimeout(total=HEALTH_TIMEOUT)
         try:
             client = get_http_client()
@@ -524,10 +532,24 @@ class TTSClient:
                 suppress_error_log=True,
                 guard_egress=EGRESS_POLICY,
             ) as resp:
+                if resp.status == 409 and await _carries_code(resp, VOICE_IN_USE_CODE):
+                    raise TTSVoiceInUse(voice_id)
                 return resp.status == 200
+        except TTSVoiceInUse:
+            raise
         except Exception as e:
             logger.warning("Failed to delete voice %s: %s", voice_id, e)
         return False
+
+
+async def _carries_code(resp, code: str) -> bool:
+    """True when the worker's error body is ``{"detail": {"code": code, ...}}`` (#23315)."""
+    try:
+        body = await resp.json(content_type=None)
+    except (aiohttp.ContentTypeError, ValueError):  # a non-JSON body; ValueError covers JSONDecodeError
+        return False
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return isinstance(detail, dict) and detail.get("code") == code
 
 
 def get_tts_client() -> TTSClient:
