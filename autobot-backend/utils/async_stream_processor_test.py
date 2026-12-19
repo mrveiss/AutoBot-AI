@@ -17,7 +17,7 @@ import asyncio
 
 import pytest
 
-from utils.async_stream_processor import process_llm_stream
+from utils.async_stream_processor import iter_llm_stream, process_llm_stream
 
 _MIN_MEASURABLE_DELAY_SECONDS = 0.02
 
@@ -123,3 +123,26 @@ class TestThinkingChunksAndChunkCaps:
         )
 
         assert (content, completed) == ("", False), "a runaway think loop still ends at the total bound"
+
+    async def test_exactly_max_chunks_content_then_done_completes_with_usage(self):
+        response = _FakeResponse([_ANSWER] * 3 + [_DONE])
+
+        content, completed, _ = await process_llm_stream(response, provider="ollama", max_chunks=3)
+
+        assert (content, completed) == ("ok" * 3, True), "the done chunk after exactly max_chunks pieces is read"
+
+    async def test_one_content_chunk_over_max_chunks_is_cut_at_max_chunks_pieces(self):
+        response = _FakeResponse([_ANSWER] * 4 + [_DONE])
+
+        content, completed, _ = await process_llm_stream(response, provider="ollama", max_chunks=3)
+
+        assert (content, completed) == ("ok" * 3, False)
+
+    async def test_usage_of_a_done_chunk_after_exactly_max_chunks_content_is_recorded(self):
+        done = b'{"done": true, "prompt_eval_count": 7, "eval_count": 3}\n'
+        sink: dict = {}
+
+        texts = [t async for t in iter_llm_stream(_FakeResponse([_ANSWER] * 3 + [done]), max_chunks=3, usage_sink=sink)]
+
+        assert texts == ["ok"] * 3
+        assert sink["prompt_tokens"] == 7 and sink["completion_tokens"] == 3

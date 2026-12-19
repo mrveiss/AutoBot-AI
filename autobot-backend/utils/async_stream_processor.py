@@ -201,8 +201,6 @@ class OpenAIStreamProcessor(StreamProcessor):
 
 
 def _check_stream_limits(
-    chunk_count: int,
-    max_chunks: int,
     current_buffer_size: int,
     max_buffer_size: int,
     total_chunk_count: int = 0,
@@ -210,17 +208,14 @@ def _check_stream_limits(
 ) -> StreamCompletionSignal | None:
     """Issue #665: Extracted from _process_stream_loop to reduce function length.
 
-    Check if stream has exceeded chunk or buffer limits. ``chunk_count`` counts the
-    content-bearing chunks already accepted, so ``max_chunks`` of them is the cap
-    (``>=``); ``total_chunk_count`` already includes the current chunk (``>``) (#23416).
+    Check if stream has exceeded the total-chunk or buffer limits; ``total_chunk_count`` already
+    includes the current chunk (``>``). The ``max_chunks`` content cap is not here: it is checked
+    where a content chunk arrives (``_iter_stream_content``), so a ``done`` chunk that follows exactly
+    ``max_chunks`` content chunks is still read and its usage kept (#23416).
 
     Returns:
         StreamCompletionSignal if limit exceeded, None otherwise.
     """
-    if chunk_count >= max_chunks:
-        logger.warning("⚠️ Reached maximum chunk limit (%s)", max_chunks)
-        return StreamCompletionSignal.MAX_CHUNKS_REACHED
-
     if max_total_chunks is not None and total_chunk_count > max_total_chunks:
         logger.warning("⚠️ Reached maximum total chunk limit (%s), thinking included", max_total_chunks)
         return StreamCompletionSignal.MAX_CHUNKS_REACHED
@@ -308,9 +303,7 @@ async def _iter_stream_content(
     async for chunk_bytes in response.content:
         state.total_chunks += 1
         state.buffer_size += len(chunk_bytes)
-        state.signal = _check_stream_limits(
-            state.content_chunks, max_chunks, state.buffer_size, max_buffer_size, state.total_chunks, max_total_chunks
-        )
+        state.signal = _check_stream_limits(state.buffer_size, max_buffer_size, state.total_chunks, max_total_chunks)
         if state.signal:
             return
         chunk_data = _decode_chunk(chunk_bytes, state.total_chunks)
@@ -321,6 +314,10 @@ async def _iter_stream_content(
             return
         is_complete, content_to_add = await processor.process_chunk(chunk_data)
         if content_to_add:
+            if state.content_chunks >= max_chunks:
+                logger.warning("⚠️ Reached maximum chunk limit (%s)", max_chunks)
+                state.signal = StreamCompletionSignal.MAX_CHUNKS_REACHED
+                return
             state.content_chunks += 1
             if state.ttft_seconds is None and stream_start is not None:
                 state.ttft_seconds = streaming.time_to_first_token(stream_start)
@@ -480,18 +477,21 @@ async def iter_llm_stream(
     """Yield an LLM stream's text chunks as they arrive: ``process_llm_stream``'s incremental form (#23416).
 
     Same processor, same chunk loop, same caps as ``process_llm_stream`` (``max_chunks`` counts content chunks,
-    ``max_total_chunks`` all of them). ``usage_sink`` is filled from the final chunk once the stream ends. Raises
-    ``RuntimeError`` when the stream is cut before any answer text, so no empty reply is taken for an answer.
+    ``max_total_chunks`` all of them). ``usage_sink`` is filled from the final chunk when the stream ends or
+    is closed early. Raises ``RuntimeError`` when the stream is cut before any answer text, so no empty reply
+    is taken for an answer.
     """
     processor = StreamProcessorFactory.create_processor(provider, max_chunks)
     state = _LoopState()
     stream_start = streaming.mark_stream_start()
-    async for text in _iter_stream_content(
-        response, processor, state, max_chunks, max_buffer_size, stream_start, max_total_chunks
-    ):
-        yield text
-    if usage_sink is not None and processor.usage:
-        usage_sink.update(processor.usage)
+    try:
+        async for text in _iter_stream_content(
+            response, processor, state, max_chunks, max_buffer_size, stream_start, max_total_chunks
+        ):
+            yield text
+    finally:  # an early close (client gone) still records the usage seen so far
+        if usage_sink is not None and processor.usage:
+            usage_sink.update(processor.usage)
     if not _determine_stream_completion(state.signal):
         logger.warning("%s stream did not complete properly (signal=%s)", provider, state.signal)
         if not state.content_chunks:

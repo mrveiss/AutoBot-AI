@@ -106,6 +106,7 @@ class OllamaRequestExecutor:
         """Sampling and window options: the chat model's ``num_ctx`` / ``num_gpu`` (#21878), a caller's own wins."""
         options = {
             "seed": 42,
+            "temperature": request.temperature,  # Ollama /api/chat reads it from options only
             "top_k": self.settings.top_k,
             "top_p": self.settings.top_p,
             "repeat_penalty": self.settings.repeat_penalty,
@@ -114,6 +115,8 @@ class OllamaRequestExecutor:
         options.update(chat_context_options(model))
         if "num_ctx" in request.metadata:
             options["num_ctx"] = request.metadata["num_ctx"]
+        if request.max_tokens_explicit and request.max_tokens:  # a caller's own cap only (#23416)
+            options["num_predict"] = request.max_tokens
         return options
 
     def build_request_data(self, request: LLMRequest, model: str, use_streaming: bool) -> dict:
@@ -134,7 +137,6 @@ class OllamaRequestExecutor:
             "model": model,
             "messages": request.messages,
             "stream": use_streaming,
-            "temperature": request.temperature,
             # Ollama rejects format=json when tools are active (#7911)
             "format": "json" if (request.structured_output and not tools_will_be_sent) else "",
             "options": self._request_options(request, model),

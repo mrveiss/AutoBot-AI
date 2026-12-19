@@ -165,6 +165,7 @@ class LLMRequest:
     model_name: str | None = None
     temperature: float = ModelConfig.DEFAULT_TEMPERATURE
     max_tokens: int | None = None
+    max_tokens_explicit: bool = False  # the caller set max_tokens; a task default is not a cap to send (#23416)
     top_p: float = 1.0
     frequency_penalty: float = 0.0
     presence_penalty: float = 0.0

@@ -309,18 +309,17 @@ async def _end_streamed_turn(chat_api, message, turn, manager, request_id: str, 
     return {"type": "end", "message_id": message_id, "metadata": metadata}
 
 
-async def _generate_llm_stream(message, chat_history_manager, llm_service, request_id: str):
+async def _generate_llm_stream(message, chat_history_manager, llm_service, request_id: str, turn):
     """SSE events of one streamed turn: ``start``, a ``chunk`` per text chunk as it arrives, then ``end``.
 
-    The turn is prepared and stored exactly as ``process_chat_message`` does (``_prepare_turn``, the same reply
-    storage), so the stored reply carries the same message type, model and real usage on both routes. The safety
-    scan runs upstream in ``stream_message()``.
+    ``turn`` is prepared by ``stream_chat_response`` before the response opens (``_prepare_turn``, as
+    ``process_chat_message`` does) and stored with the same reply storage, so the stored reply carries the same
+    message type, model and real usage on both routes. The safety scan runs upstream in ``stream_message()``.
     """
     from api import chat as chat_api  # the turn helpers live there, and tests patch them there
 
     try:
         yield _sse({"type": "start", "session_id": message.session_id})
-        turn = await chat_api._prepare_turn(message, chat_history_manager)
         parts: list[str] = []
         usage: dict = {}
         async for text in _stream_turn_text(llm_service, message, turn, request_id, usage):
@@ -336,10 +335,20 @@ async def _generate_llm_stream(message, chat_history_manager, llm_service, reque
         yield _sse({"type": "error", "content": "Error generating response", "timestamp": utc_timestamp()})
 
 
-async def stream_chat_response(message, chat_history_manager, llm_service, request_id: str) -> StreamingResponse:
-    """Stream chat response for real-time communication (Issue #398: refactored)."""
+async def stream_chat_response(
+    message, chat_history_manager, llm_service, request_id: str, author_id: str | None = None
+) -> StreamingResponse:
+    """Stream chat response for real-time communication (Issue #398: refactored).
+
+    The turn is prepared before the response opens, so a bad session id or an unknown provider is the real
+    4xx ``HTTPException`` and not a 200 stream that ends in a generic error event; ``author_id`` is the caller's
+    principal, stored on the user message as ``/chat`` stores it (#3282).
+    """
+    from api import chat as chat_api
+
+    turn = await chat_api._prepare_turn(message, chat_history_manager, author_id)
     return StreamingResponse(
-        _generate_llm_stream(message, chat_history_manager, llm_service, request_id),
+        _generate_llm_stream(message, chat_history_manager, llm_service, request_id, turn),
         media_type="text/event-stream",
         headers={
             **SSE_HEADERS,  # #23259: the one set, X-Accel-Buffering included

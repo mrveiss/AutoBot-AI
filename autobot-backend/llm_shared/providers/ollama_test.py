@@ -324,6 +324,17 @@ class TestRequestNumCtx:
         data = provider.build_request_data(_make_request(), "llama3.1", use_streaming=False)
         assert data["options"]["num_ctx"] == provider.settings.num_ctx
 
+    @pytest.mark.parametrize("use_streaming", [False, True])
+    def test_temperature_is_an_option_on_both_paths_and_not_a_top_level_key(self, use_streaming):
+        """Ollama /api/chat reads sampling from ``options`` only: a top-level temperature is ignored."""
+        req = _make_request()
+        req.temperature = 0.3
+
+        data = _make_provider().build_request_data(req, "llama3.1", use_streaming=use_streaming)
+
+        assert data["options"]["temperature"] == 0.3
+        assert "temperature" not in data
+
 
 class TestStreamCutWithNoAnswer:
     """#23416: a stream cut by a chunk cap before any answer token fails; it never yields an empty reply."""

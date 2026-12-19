@@ -175,3 +175,27 @@ async def test_with_no_configured_base_url_both_paths_use_the_env_host(monkeypat
     blocking_url, stream_url = await _hosts_used(executor, wire)
 
     assert blocking_url.startswith(_ENV_HOST) and stream_url.startswith(_ENV_HOST)
+
+
+def _capped(explicit: bool) -> LLMRequest:
+    """A request carrying a 2048 cap, set by the caller (explicit) or filled from a task default."""
+    return LLMRequest(
+        messages=[{"role": "user", "content": "hi"}], model_name="m", max_tokens=2048, max_tokens_explicit=explicit
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit", [False, True], ids=["task-default", "caller-set"])
+async def test_num_predict_is_sent_only_for_a_callers_own_max_tokens_on_both_paths(explicit):
+    """#23416: a task default never caps a reply (a thinking model counts its thinking in num_predict); an
+    explicit max_tokens caps blocking and stream alike."""
+    wire = _Wire([_line(message={"content": "a"}, done=False), _DONE])
+    executor = _executor(wire)
+
+    blocking = executor.build_request_data(_capped(explicit), "m", use_streaming=False)["options"]
+    await _drain(executor.stream_text(_capped(explicit), "m"))
+    streamed = wire.payloads[0]["options"]
+
+    expected = {"num_predict": 2048} if explicit else {}
+    assert {k: v for k, v in blocking.items() if k == "num_predict"} == expected
+    assert {k: v for k, v in streamed.items() if k == "num_predict"} == expected

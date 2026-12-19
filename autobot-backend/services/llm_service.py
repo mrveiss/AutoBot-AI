@@ -243,6 +243,7 @@ class LLMService:
             model_name=selected_model,
             temperature=temp,
             max_tokens=tokens,
+            max_tokens_explicit=max_tokens is not None,  # the caller's own cap, before task defaults (#23416)
             timeout=timeout,
             **kwargs,
         )
@@ -295,7 +296,6 @@ class LLMService:
                 return response
             current_model, current_provider_name = next_model, next_provider
 
-        # Max attempts reached
         await self._mark_exhausted(conversation_id, attempted_models, current_model, request.request_id)
         logger.error(
             "Exhausted fallback chain after %d attempts: %s",
@@ -347,6 +347,7 @@ class LLMService:
             model_name=model_name,
             temperature=temp,
             max_tokens=tokens,
+            max_tokens_explicit=max_tokens is not None,  # the caller's own cap, before task defaults (#23416)
             stream=True,
             timeout=timeout,
             **kwargs,
@@ -390,7 +391,6 @@ class LLMService:
                 current_model, current_provider_name = retry.next_model, retry.next_provider
                 continue
 
-        # Max attempts reached
         await self._mark_exhausted(conversation_id, attempted_models, current_model, request.request_id)
         logger.error(
             "Exhausted fallback chain after %d attempts: %s",

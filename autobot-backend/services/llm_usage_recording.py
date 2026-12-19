@@ -320,9 +320,15 @@ async def recorded_stream(provider: Any, request: LLMRequest, *, session_id: str
     ``success=False``). A stream that yielded nothing records nothing: a
     rejected or rate-limited attempt is not spend, and ``LLMService.stream()``
     retries those on another model.
+
+    ``request.usage_sink`` is cleared on entry, so a failed attempt on one model leaves nothing stale for the
+    next, and on exit gets ``model`` from the one this recording names when the provider reported none, so
+    every provider's streamed reply carries the model as the blocking path does (#23416).
     """
     chunks: List[str] = []
     completed, error = False, None
+    if request.usage_sink is not None:
+        request.usage_sink.clear()
     try:
         async for chunk in provider.stream_completion(request):
             chunks.append(chunk)
@@ -333,5 +339,7 @@ async def recorded_stream(provider: Any, request: LLMRequest, *, session_id: str
         raise
     finally:
         if chunks:
+            if request.usage_sink is not None:
+                request.usage_sink.setdefault("model", _model_of(provider, request))
             outcome = _stream_outcome(completed, error)
             await _record_despite_cancellation(_record_streamed(provider, request, chunks, session_id, outcome))

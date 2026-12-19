@@ -124,6 +124,26 @@ class _ReportingProvider(_StreamingProvider):
 
 
 @pytest.mark.asyncio
+async def test_a_provider_that_reports_no_model_gets_the_recorded_model_on_the_sink():
+    sink: dict = {}
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], usage_sink=sink)
+
+    await _drain(recorded_stream(_StreamingProvider(), request))
+
+    assert sink["model"] == "fake-default"
+
+
+@pytest.mark.asyncio
+async def test_the_sink_is_cleared_on_entry_so_a_failed_attempt_leaves_nothing_stale():
+    sink: dict = {"model": "stale-model", "prompt_tokens": 99}
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name="next-model", usage_sink=sink)
+
+    await _drain(recorded_stream(_StreamingProvider(), request))
+
+    assert sink == {"model": "next-model"}
+
+
+@pytest.mark.asyncio
 async def test_a_stream_records_the_counts_the_provider_reported_not_an_estimate(tracker) -> None:
     sink: dict = {}
     request = LLMRequest(messages=[{"role": "user", "content": "count these words"}], usage_sink=sink)

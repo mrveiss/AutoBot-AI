@@ -36,7 +36,7 @@ class _FakeLLMService:
             kwargs["usage_sink"].update({"model": "llama-test", **_USAGE})
 
 
-def _post(llm: _FakeLLMService) -> tuple[list[dict], list[dict]]:
+def _post(llm: _FakeLLMService, **extra_patches) -> tuple[list[dict], list[dict]]:
     """``(SSE events, replies the route stored)`` for one POST /api/chat/stream."""
     app = FastAPI()
     app.include_router(chat_router, prefix="/api")
@@ -53,7 +53,7 @@ def _post(llm: _FakeLLMService) -> tuple[list[dict], list[dict]]:
         patch("api.chat.get_llm_service", return_value=llm),
         patch("api.chat._validate_session_id"),
         patch("api.chat._validate_and_pin_provider"),
-        patch("api.chat._store_and_log_user_message", new=AsyncMock()),
+        patch("api.chat._store_and_log_user_message", new=extra_patches.get("store_user", AsyncMock())),
         patch("api.chat._get_chat_context", new=AsyncMock(return_value=[])),
         patch("api.chat._build_llm_context", return_value=[{"role": "user", "content": "hi"}]),
         patch("api.chat._resolve_chat_reasoning_effort", new=AsyncMock(return_value="auto")),
@@ -80,6 +80,34 @@ def test_the_route_streams_a_chunk_event_per_text_chunk_and_stores_the_reply_wit
     assert events[-1]["message_id"] == "msg-1"
     assert llm.calls[0]["messages"] == [{"role": "user", "content": "hi"}]
     assert llm.calls[0]["conversation_id"] == "sess-001"
+
+
+def test_the_callers_principal_reaches_the_stored_user_message():
+    store_user = AsyncMock()
+
+    _post(_FakeLLMService(["ok"]), store_user=store_user)
+
+    assert store_user.await_args.args[-1] == "u-1"  # author_id, as /chat attributes it (#3282)
+
+
+def test_an_unknown_provider_is_a_422_not_a_200_stream_with_an_error_event():
+    from fastapi import HTTPException
+
+    app = FastAPI()
+    app.include_router(chat_router, prefix="/api")
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "u-1"}
+    unknown = HTTPException(status_code=422, detail="unknown provider")
+    with (
+        patch("api.chat.get_chat_history_manager", return_value=AsyncMock()),
+        patch("api.chat.get_llm_service", return_value=_FakeLLMService(["x"])),
+        patch("api.chat._validate_session_id"),
+        patch("api.chat._validate_and_pin_provider", side_effect=unknown),
+    ):
+        response = TestClient(app).post(
+            "/api/chat/stream", json={"content": "hi", "session_id": "sess-001", "provider": "nope"}
+        )
+
+    assert response.status_code == 422
 
 
 def test_a_stream_with_no_text_is_an_error_event_and_stores_no_empty_reply():
@@ -124,11 +152,10 @@ class TestGenerateLlmStreamWiring:
         turn = _Turn(None, [], context, "auto", (False, 0))
 
         with (
-            patch("api.chat._prepare_turn", new=AsyncMock(return_value=turn)),
             patch("api.chat._store_and_log_ai_response", new=AsyncMock(return_value="m1")),
             patch("api.chat._apply_context_overflow", new=AsyncMock(return_value={})),
         ):
-            events = [chunk async for chunk in _generate_llm_stream(message, MagicMock(), llm_service, "req-1")]
+            events = [chunk async for chunk in _generate_llm_stream(message, MagicMock(), llm_service, "req-1", turn)]
 
         assert seen == [context]
         assert any('"type": "end"' in e for e in events)

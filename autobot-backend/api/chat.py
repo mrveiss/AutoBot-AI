@@ -1039,8 +1039,8 @@ async def stream_message(
     chat_history_manager = get_chat_history_manager(request)
     llm_service, message.content = get_llm_service(), scan_chat_message(message.content, message.session_id)
 
-    # Return streaming response
-    return await stream_chat_response(message, chat_history_manager, llm_service, request_id)
+    author_id = current_user.get("user_id") if current_user else None
+    return await stream_chat_response(message, chat_history_manager, llm_service, request_id, author_id)
 
 
 # ====================================================================
