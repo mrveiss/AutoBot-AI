@@ -783,6 +783,10 @@
     },
     "errors": {
       "inUse": "Esta voz se está usando ahora mismo en una síntesis. Vuelve a intentar eliminarla en un momento."
+    },
+    "micProcessing": {
+      "label": "Limpiar el audio del micrófono",
+      "hint": "Cancelación de eco, supresión de ruido y ganancia automática, para que la voz del asistente en tus altavoces no se oiga como la tuya. Desactívalo con auriculares o un micrófono de estudio."
     }
   },
   "analytics": {

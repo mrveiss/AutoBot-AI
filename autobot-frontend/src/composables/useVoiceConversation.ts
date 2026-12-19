@@ -21,6 +21,7 @@ import { usePreferences } from '@/composables/usePreferences'
 import { getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
+import { canOpenMic, openMicStream } from '@/composables/micCapture'
 import { shapeForSpeech } from '@/utils/ttsSentences'
 import i18n from '@/i18n'
 import { stripProtocolTagsForSpeech } from '@/utils/llmProtocolTags'
@@ -52,11 +53,7 @@ const isActive = ref(false)
 const errorMessage = ref('')
 
 // Secure context check — getUserMedia requires HTTPS with a trusted cert (#1059)
-const micAccessAvailable = ref(
-  typeof window !== 'undefined' &&
-  !!window.isSecureContext &&
-  !!navigator.mediaDevices?.getUserMedia,
-)
+const micAccessAvailable = ref(canOpenMic())
 
 // Hands-free mode state (#1030)
 // Silence tolerance is the SINGLE user-facing knob for end-of-turn
@@ -132,7 +129,7 @@ function _generateId(): string {
 
 /** Return a helpful error when mic access is blocked by an untrusted cert (#1059). */
 function _getMicContextError(modeLabel: string): string {
-  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+  if (!canOpenMic()) {
     const origin = window.location.origin
     return (
       `Mic access unavailable for ${modeLabel} mode. ` +
@@ -233,7 +230,7 @@ async function _initVad(): Promise<void> {
   }
 
   try {
-    _micStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    _micStream = await openMicStream()
     _vadAudioCtx = new AudioContext()
     await _vadAudioCtx.audioWorklet.addModule('/audio-vad-processor.js')
 
@@ -337,7 +334,7 @@ async function _startWhisperFallback(): Promise<void> {
   }
 
   try {
-    _fallbackStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    _fallbackStream = await openMicStream()
     _fallbackRecorder = new MediaRecorder(_fallbackStream, {
       mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'

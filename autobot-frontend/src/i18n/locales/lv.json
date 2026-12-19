@@ -786,6 +786,10 @@
     },
     "errors": {
       "inUse": "Šī balss pašlaik tiek izmantota runas sintēzei. Mēģiniet to dzēst vēlreiz pēc brīža."
+    },
+    "micProcessing": {
+      "label": "Attīrīt mikrofona skaņu",
+      "hint": "Atbalss slāpēšana, trokšņu slāpēšana un automātiska pastiprināšana, lai asistenta balss no jūsu skaļruņiem netiktu uztverta kā jūsējā. Izslēdziet, ja lietojat austiņas vai studijas mikrofonu."
     }
   },
   "analytics": {

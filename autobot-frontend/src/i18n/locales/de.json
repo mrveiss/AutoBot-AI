@@ -769,6 +769,10 @@
     },
     "errors": {
       "inUse": "Diese Stimme wird gerade für eine Sprachausgabe verwendet. Versuchen Sie das Löschen gleich noch einmal."
+    },
+    "micProcessing": {
+      "label": "Mikrofonton bereinigen",
+      "hint": "Echounterdrückung, Rauschunterdrückung und automatische Verstärkung, damit die Stimme des Assistenten aus Ihren Lautsprechern nicht als Ihre erkannt wird. Bei Headset oder Studiomikrofon ausschalten."
     }
   },
   "analytics": {

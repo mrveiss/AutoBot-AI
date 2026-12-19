@@ -779,6 +779,10 @@
     },
     "errors": {
       "inUse": "Ten głos jest teraz używany przez syntezę mowy. Spróbuj go usunąć ponownie za chwilę."
+    },
+    "micProcessing": {
+      "label": "Oczyszczaj dźwięk z mikrofonu",
+      "hint": "Usuwanie echa, tłumienie szumów i automatyczne wzmocnienie, aby głos asystenta z głośników nie był słyszany jako Twój. Wyłącz przy zestawie słuchawkowym lub mikrofonie studyjnym."
     }
   },
   "analytics": {

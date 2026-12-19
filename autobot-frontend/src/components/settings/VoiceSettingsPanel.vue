@@ -13,6 +13,15 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
       <VoiceBundleInfo />
     </div>
 
+    <!-- Microphone processing: echo cancellation, noise suppression, gain control (#23312) -->
+    <label class="mic-processing">
+      <input type="checkbox" :checked="micAudioProcessing" @change="onMicProcessingChange" />
+      <span class="mic-processing-text">
+        <span class="mic-processing-label">{{ $t('voice.micProcessing.label') }}</span>
+        <span class="mic-processing-hint">{{ $t('voice.micProcessing.hint') }}</span>
+      </span>
+    </label>
+
     <div class="voice-list" v-if="!loading">
       <!-- Default (no profile) -->
       <label
@@ -151,6 +160,7 @@ import { useI18n } from 'vue-i18n'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { createLogger } from '@/utils/debugUtils'
+import { micAudioProcessing, openMicStream, setMicAudioProcessing } from '@/composables/micCapture'
 
 const logger = createLogger('VoiceSettingsPanel')
 const { t } = useI18n()
@@ -211,7 +221,7 @@ async function toggleRecording() {
   }
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const stream = await openMicStream()
     recordedChunks = []
     mediaRecorder = new MediaRecorder(stream)
     mediaRecorder.ondataavailable = (e) => {
@@ -240,6 +250,10 @@ async function handleCreate() {
   )
   creating.value = false
   if (ok) closeDialog()
+}
+
+function onMicProcessingChange(event: Event) {
+  setMicAudioProcessing((event.target as HTMLInputElement).checked)
 }
 
 function closeDialog() {
@@ -339,6 +353,25 @@ async function handleDelete(voiceId: string, name: string) {
 .loading-indicator {
   color: var(--text-secondary);
   padding: var(--spacing-md);
+}
+
+.mic-processing {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  cursor: pointer;
+}
+
+.mic-processing-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.mic-processing-hint {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
 }
 
 .error-msg {

@@ -767,6 +767,10 @@
     },
     "errors": {
       "inUse": "Cette voix est en cours d'utilisation par une synthèse. Réessayez de la supprimer dans un instant."
+    },
+    "micProcessing": {
+      "label": "Nettoyer l'audio du micro",
+      "hint": "Annulation d'écho, réduction du bruit et gain automatique, pour que la voix de l'assistant dans vos haut-parleurs ne soit pas entendue comme la vôtre. Désactivez-le avec un casque ou un micro de studio."
     }
   },
   "analytics": {

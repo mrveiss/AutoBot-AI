@@ -1256,6 +1256,10 @@
     },
     "errors": {
       "inUse": "This voice is being used by a synthesis right now. Try deleting it again in a moment."
+    },
+    "micProcessing": {
+      "label": "Clean up microphone audio",
+      "hint": "Echo cancellation, noise suppression and automatic gain, so the assistant's own voice from your speakers is not heard as you. Turn off for a headset or studio microphone."
     }
   },
   "analytics": {
