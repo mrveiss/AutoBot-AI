@@ -57,6 +57,12 @@ function clearErrors(): void {
   error.value = null
   errorKey.value = null
 }
+
+/** Record a failure; the latest one replaces whichever kind was shown before, so a stale message never hides it. */
+function failWith(failure: { text: string } | { key: string }): void {
+  error.value = 'text' in failure ? failure.text : null
+  errorKey.value = 'key' in failure ? failure.key : null
+}
 // Personality-assigned voice — overrides user selection when set (#1135)
 const personalityVoiceId = ref<string>('')
 // Per-language voice map from personality profile (#1333)
@@ -92,7 +98,7 @@ const voicesEndpoint = useFetchEndpoint<VoicesRaw, VoiceProfile[]>({
   },
   onError: (message) => {
     logger.error('fetchVoices error:', message)
-    error.value = message
+    failWith({ text: message })
   },
 })
 
@@ -145,7 +151,7 @@ export function useVoiceProfiles() {
       return true
     }).catch((e: unknown) => {
       logger.error('createVoice error:', e)
-      error.value = String(e)
+      failWith({ text: String(e) })
       return false
     })
   }
@@ -162,11 +168,11 @@ export function useVoiceProfiles() {
     }).catch((e: unknown) => {
       if (isHttpError(e) && e.status === 409 && e.code === VOICE_IN_USE_CODE) {
         logger.info('deleteVoice refused, voice in use:', voiceId)
-        errorKey.value = VOICE_IN_USE_KEY // the voice stays listed and selected; a later retry can succeed
+        failWith({ key: VOICE_IN_USE_KEY }) // the voice stays listed and selected; a later retry can succeed
         return false
       }
       logger.error('deleteVoice error:', e)
-      error.value = String(e)
+      failWith({ text: String(e) })
       return false
     })
   }

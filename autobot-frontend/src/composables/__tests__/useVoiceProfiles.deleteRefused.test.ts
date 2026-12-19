@@ -13,7 +13,12 @@ vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ delete: del }) }))
 vi.mock('@/composables/api/useFetchEndpoint', () => ({
   useFetchEndpoint: () => ({ loadOutcome, load: vi.fn(async () => undefined) }),
 }))
-vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
+// Only getApiBase is replaced: the real module stays, because the composable's import chain
+// (usePreferences → ApiClient → AppConfig → constants/network) calls its getConfig at load.
+vi.mock('@/config/ssot-config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/config/ssot-config')>()),
+  getApiBase: () => '/api',
+}))
 
 // Imported once, not per test: a module reset would load a second `@autobot/ui`, and `isHttpError`'s instanceof
 // would then not recognise the HttpError the test throws. Each delete clears the module's errors first.
@@ -62,6 +67,16 @@ describe('deleteVoice refused while a synthesis holds the voice', () => {
       const text = (messages as { voice?: { errors?: { inUse?: unknown } } }).voice?.errors?.inUse
       expect(typeof text === 'string' && text.length > 0, path).toBe(true)
     }
+  })
+
+  it('a later failure replaces the in-use message instead of hiding behind it', async () => {
+    const { mod, p } = await profiles()
+    del.mockRejectedValueOnce(new HttpError(409, 'Conflict', { detail: { code: mod.VOICE_IN_USE_CODE } }))
+    await p.deleteVoice('custom-1')
+    del.mockRejectedValueOnce(new HttpError(500, 'boom'))
+    await p.deleteVoice('custom-1')
+    expect(p.errorKey.value).toBeNull()
+    expect(p.error.value).toContain('HTTP 500')
   })
 
   it('a retry that succeeds clears the in-use key', async () => {
