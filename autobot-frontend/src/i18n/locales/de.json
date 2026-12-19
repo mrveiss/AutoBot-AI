@@ -770,11 +770,19 @@
       "path": "ein Dateipfad"
     },
     "errors": {
-      "inUse": "Diese Stimme wird gerade für eine Sprachausgabe verwendet. Versuchen Sie das Löschen gleich noch einmal."
+      "inUse": "Diese Stimme wird gerade für eine Sprachausgabe verwendet. Versuchen Sie das Löschen gleich noch einmal.",
+      "consentRequired": "Zum Klonen einer Stimme ist die Einwilligung der sprechenden Person nötig. Bestätigen Sie, dass es Ihre eigene Stimme ist, oder nennen Sie die Person, die zugestimmt hat."
     },
     "micProcessing": {
       "label": "Mikrofonton bereinigen",
       "hint": "Echounterdrückung, Rauschunterdrückung und automatische Verstärkung, damit die Stimme des Assistenten aus Ihren Lautsprechern nicht als Ihre erkannt wird. Bei Headset oder Studiomikrofon ausschalten."
+    },
+    "consent": {
+      "title": "Einwilligung der sprechenden Person",
+      "self": "Das ist meine eigene Stimme",
+      "speakerLabel": "Name der Person, die dem Klonen zugestimmt hat",
+      "hint": "Eine Stimme wird nur mit Einwilligung der sprechenden Person geklont. Ihre Bestätigung wird mit der Stimme gespeichert.",
+      "notRecorded": "Einwilligung nicht erfasst"
     }
   },
   "analytics": {

@@ -206,3 +206,17 @@ register_env_var(
         component="slm",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VNC_CLIENT_PATH",
+        type=str,
+        default="/vnc.html",
+        description=(
+            "Path of the noVNC client page on a websockify host (config.port.vnc_client_path). The backend "
+            "proxy route and upstream fetch/probe (api/vnc_proxy.py) and the ssot vnc_url/browser_vnc_url use it; "
+            "sync-env.sh maps it to VITE_VNC_CLIENT_PATH for both frontends."
+        ),
+        component="desktop",
+    )
+)
