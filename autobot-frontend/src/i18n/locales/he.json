@@ -2195,5 +2195,10 @@
     "spoken": "הוקרא:",
     "speakToInteractWith": "דברו ושמעו את ההקראה",
     "voiceId": "מזהה קול"
+  },
+  "sandboxFileTree": {
+    "label": "עץ קבצי ארגז החול",
+    "empty": "ארגז החול ריק",
+    "loading": "טוען…"
   }
 }

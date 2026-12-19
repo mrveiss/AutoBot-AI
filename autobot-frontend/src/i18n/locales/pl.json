@@ -4996,5 +4996,10 @@
     "spoken": "Odczytano:",
     "speakToInteractWith": "Mów i posłuchaj odczytu na głos",
     "voiceId": "ID głosu"
+  },
+  "sandboxFileTree": {
+    "label": "Drzewo plików piaskownicy",
+    "empty": "Piaskownica jest pusta",
+    "loading": "Ładowanie…"
   }
 }
