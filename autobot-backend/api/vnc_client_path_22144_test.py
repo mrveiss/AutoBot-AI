@@ -84,10 +84,11 @@ def reloaded_proxy(monkeypatch):
         importlib.reload(vnc_proxy)
 
 
-def test_the_proxy_route_is_built_from_the_overridden_path(reloaded_proxy):
+def test_the_proxy_route_stays_literal_while_the_upstream_follows_config(reloaded_proxy):
+    """The route is AutoBot's public URL and must stay readable by the static route guards (#20512)."""
     paths = {getattr(route, "path", None) for route in reloaded_proxy.router.routes}
-    assert "/{vnc_type}/vnc_lite.html" in paths
-    assert "/{vnc_type}/vnc.html" not in paths
+    assert "/{vnc_type}/vnc.html" in paths
+    assert reloaded_proxy.VNC_CLIENT_PATH == "/vnc_lite.html"
 
 
 def test_research_browser_strips_the_configured_page_name():
@@ -104,5 +105,8 @@ def test_service_urls_follow_the_configured_path(monkeypatch):
     assert ServiceURLs.VNC_DESKTOP.endswith("/vnc_lite.html") and ServiceURLs.VNC_LOCAL.endswith("/vnc_lite.html")
 
 
-def test_vnc_proxy_has_no_vnc_html_literal():
-    assert not re.search(r"vnc\.html", _PROXY_SOURCE), "use config.port.vnc_client_path"
+def test_vnc_proxy_names_vnc_html_only_in_its_route():
+    """Outside the literal route path (and its comment), the page name comes from config.port.vnc_client_path."""
+    lines = [ln for ln in _PROXY_SOURCE.splitlines() if re.search(r"vnc\.html", ln)]
+    assert [ln for ln in lines if not ln.startswith(("@router.get(", "#"))] == []
+    assert sum(ln.startswith("@router.get(") for ln in lines) == 1

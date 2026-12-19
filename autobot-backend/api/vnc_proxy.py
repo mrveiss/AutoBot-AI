@@ -52,7 +52,8 @@ logger = get_logger(__name__)
 
 VNC_OBSERVATION_TIMEOUT_S = env_int("AUTOBOT_VNC_OBSERVATION_TIMEOUT_S", 1)
 VNC_STATUS_PROBE_TIMEOUT_S = env_int("AUTOBOT_VNC_STATUS_PROBE_TIMEOUT_S", 5)
-# noVNC page path (#22144): one SSOT value; the proxy route mirrors the upstream path like the frontends' base + path.
+# noVNC page path (#22144): one SSOT value for the upstream fetch and probe. The proxy's own route stays the literal
+# `/{vnc_type}/vnc.html`: it is AutoBot's public URL that the frontends call, and the static route guards read it.
 VNC_CLIENT_PATH = config.port.vnc_client_path
 
 REGISTRY_VNC_TYPES = frozenset({"desktop"})  # the desktop VM is the SLM's registered node (find_desktop_vm)
@@ -272,7 +273,7 @@ async def get_desktop_vm_endpoint(current_user: dict = Depends(get_current_user)
     return None if vm is None else {"host": vm.host, "port": vm.web_port}
 
 
-@router.get("/{vnc_type}" + VNC_CLIENT_PATH, response_model=None)
+@router.get("/{vnc_type}/vnc.html", response_model=None)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_vnc_client",
