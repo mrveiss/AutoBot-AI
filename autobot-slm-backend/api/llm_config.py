@@ -11,6 +11,7 @@ Config is stored in the Setting table and pushed to fleet nodes via Ansible.
 
 import json
 import logging
+import uuid
 from typing import Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -29,6 +30,7 @@ from services.auth import require_permission
 from services.database import get_db
 from services.encryption import decrypt_data
 from services.llm_default_models import default_llm_models
+from services.pending_backend_copy_deletes import drain_pending_quietly, record_pending
 from services.playbook_executor import get_playbook_executor
 from services.slm_vault import SlmVaultError
 from user_management.services.llm_secrets import (
@@ -246,24 +248,28 @@ async def _delete_dropped_keys(
     """Delete the key each dropped provider's stored entry references, in the save's session (#17858).
 
     An admin removing a provider is a human-initiated credential delete. Only what the entry references is
-    deleted. Every dropped provider's vault row goes first (they roll back together); the external legacy
-    copies are deleted only after all of those succeed, so a vault failure leaves no copy deleted. A refusal
-    rolls the session back and answers 503. Residual window: a phase-2 external delete failing on a later
-    provider, or a commit failure, leaves earlier providers' backend copies deleted while the save rolls back.
-    Their refs persist, so the retry is idempotent: a 404 counts as removed.
+    deleted. Every dropped provider's vault row goes in the save's session, so it commits or rolls back with
+    the save. The earlier main-backend copies are external and a rollback cannot undo them, so they are only
+    RECORDED here, as pending rows in the same transaction (#23200); ``save_llm_config`` performs them after the
+    commit. A refusal rolls the session back and answers 503, and nothing external has been deleted.
     """
     names = {p.name for p in providers}
     dropped = [(name, dict(entry)) for name, entry in stored.items() if name not in names]
+    copies: list[tuple[str, uuid.UUID]] = []
     try:
         removed = [await delete_provider_vault_row(n, e, actor=actor, db=db) for n, e in dropped]
         for (name, entry), row_removed in zip(dropped, removed):
-            await delete_provider_legacy_copy(name, entry, vault_row_removed=row_removed, actor=actor)
+            found: list[uuid.UUID] = []
+            await delete_provider_legacy_copy(name, entry, vault_row_removed=row_removed, actor=actor, deferred=found)
+            copies.extend((name, copy_id) for copy_id in found)
     except (SlmVaultError, VaultClientError) as exc:
         logger.error("LLM config save: removing a dropped provider's key failed: %s", type(exc).__name__)
         await db.rollback()
         if isinstance(exc, SlmVaultError):
             raise slm_vault.refusal_http(exc) from exc
         raise slm_vault.earlier_copy_refusal(exc) from exc
+    for name, copy_id in copies:
+        await record_pending(db, copy_id, name, actor)
 
 
 async def _upsert_setting(db: AsyncSession, key: str, value: str, desc: str) -> None:
@@ -293,21 +299,9 @@ async def get_llm_config(
     return SlmLLMConfigResponse(config=await _load_llm_config(db))
 
 
-@router.put("", response_model=SlmLLMConfigResponse, response_model_exclude=_NO_PROVIDER_KEYS)
-async def save_llm_config(
-    config: SlmLLMConfig,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    user: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
-) -> SlmLLMConfigResponse:
-    """Save LLM configuration (admin only).
-
-    A provider's ``api_key`` is write-only: send one to set or rotate it, send
-    none to leave the stored key untouched. Keys go to the SLM's own vault (#22630); a save
-    that cannot reach it fails with 503 instead of storing the key inline.
-    """
-    providers_data = await _merge_providers(db, config.providers, str(user.get("sub") or "") or None)
-
-    settings_map = {
+def _settings_map(config: SlmLLMConfig, providers_data: object) -> dict[str, tuple[str, str]]:
+    """Each ``system_settings`` key a save writes, as (value, description)."""
+    return {
         "llm_active_provider": (config.active_provider, "Active LLM provider"),
         "llm_providers": (
             json.dumps(providers_data),
@@ -326,10 +320,28 @@ async def save_llm_config(
         "llm_flash_attention": (str(config.flash_attention).lower(), "Flash attention"),
         "llm_kv_cache_type": (config.kv_cache_type, "KV cache quantization type"),
     }
+
+
+@router.put("", response_model=SlmLLMConfigResponse, response_model_exclude=_NO_PROVIDER_KEYS)
+async def save_llm_config(
+    config: SlmLLMConfig,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
+) -> SlmLLMConfigResponse:
+    """Save LLM configuration (admin only).
+
+    A provider's ``api_key`` is write-only: send one to set or rotate it, send
+    none to leave the stored key untouched. Keys go to the SLM's own vault (#22630); a save
+    that cannot reach it fails with 503 instead of storing the key inline.
+    """
+    providers_data = await _merge_providers(db, config.providers, str(user.get("sub") or "") or None)
+
+    settings_map = _settings_map(config, providers_data)
     for key, (value, desc) in settings_map.items():
         await _upsert_setting(db, key, value, desc)
 
     await db.commit()
+    await drain_pending_quietly(bounded=True)  # the external copy deletes, only now the save is durable (#23200)
     logger.info(
         "LLM config saved: provider=%s models=%d+%d",
         config.active_provider,

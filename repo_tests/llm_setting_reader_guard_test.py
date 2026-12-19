@@ -54,10 +54,22 @@ def _declared() -> set[str]:
     start = defaults.index("def _get_local_optimization_config")
     block = defaults[start : defaults.index("\n    }", start)]
     names = set(re.findall(r'^\s{8}"(\w+)":', block, re.M))
+    return names | _slm_saved_keys()
+
+
+def _slm_saved_keys() -> set[str]:
+    """The ``llm_*`` keys ``_settings_map`` in the SLM config route returns, read from the function's syntax tree."""
     slm = (ROOT / "autobot-slm-backend/api/llm_config.py").read_text(encoding="utf-8")
-    start = slm.index("settings_map = {")
-    names |= set(re.findall(r'"(llm_\w+)": \(', slm[start : slm.index("\n    }", start)]))
-    return names
+    for func in ast.walk(parse_cache.parse(slm)):
+        if isinstance(func, ast.FunctionDef) and func.name == "_settings_map":
+            return {
+                key.value
+                for node in ast.walk(func)
+                if isinstance(node, ast.Dict)
+                for key in node.keys
+                if isinstance(key, ast.Constant) and isinstance(key.value, str) and key.value.startswith("llm_")
+            }
+    raise AssertionError("FIX THE SWEEP: `_settings_map` is gone from autobot-slm-backend/api/llm_config.py")
 
 
 def _const_name(node: ast.AST) -> str | None:

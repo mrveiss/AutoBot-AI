@@ -24,7 +24,7 @@ from media.audio.pipeline import (
     whisper_loadable,
 )
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
-from voice_processing.providers import ProviderUnavailable, SpeechProvider, TranscriptSegment
+from voice_processing.providers import AUTO_LANGUAGE, ProviderUnavailable, SpeechProvider, TranscriptSegment
 from voice_processing.providers.generic_provider import GENERIC_LANGUAGES
 
 logger = get_logger(__name__)
@@ -77,7 +77,8 @@ class WhisperProvider(SpeechProvider):
         The model load and the inference both run in a worker thread, so a caller's
         ``asyncio.wait_for`` can time out instead of being stuck behind them.
         """
-        return await asyncio.to_thread(self._transcribe_blocking, audio_path, language or "")
+        hint = "" if language == AUTO_LANGUAGE else (language or "")  # #22302: auto = no hint, Whisper detects
+        return await asyncio.to_thread(self._transcribe_blocking, audio_path, hint)
 
     def _transcribe_blocking(self, audio_path: str, language: str) -> List[TranscriptSegment]:
         """Load (first use) and run Whisper with ``return_timestamps=True`` (any length)."""

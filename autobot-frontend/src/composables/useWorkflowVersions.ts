@@ -26,11 +26,6 @@ const ERR = 'workflow.versions.errors.'
 export const RESTORE_RUNNING_CODE = 'WORKFLOW_RESTORE_RUNNING'
 export const RESTORE_FINISHED_CODE = 'WORKFLOW_RESTORE_FINISHED'
 
-function refusalCode(err: { details: Record<string, unknown> | null }): string | undefined {
-  const detail = err.details?.detail as { code?: unknown } | string | null | undefined
-  return typeof detail === 'object' && detail !== null && typeof detail.code === 'string' ? detail.code : undefined
-}
-
 /** Map a failed call to a translatable key: known status / `detail.code` first, then a generic one. */
 export function versionErrorKey(err: unknown): string {
   if (!isHttpError(err)) return `${ERR}generic`
@@ -38,7 +33,7 @@ export function versionErrorKey(err: unknown): string {
   if (err.status === 404) return `${ERR}notFound`
   if (err.status === 503) return `${ERR}unavailable`
   if (err.status === 409) {
-    const code = refusalCode(err)
+    const code = err.code
     if (code === RESTORE_RUNNING_CODE) return `${ERR}running`
     return code === RESTORE_FINISHED_CODE ? `${ERR}finished` : `${ERR}generic`
   }

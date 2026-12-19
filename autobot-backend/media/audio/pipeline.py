@@ -10,6 +10,7 @@
 """The one pinned Whisper pipeline and its byte-level inference path."""
 
 import asyncio
+import io
 import os
 import tempfile
 import threading
@@ -18,11 +19,15 @@ import wave
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
+
+from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
+from media.audio.decode import NotPcmWavError, decode_audio_bytes
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
 # pulled torch in at module import time (#22946).
@@ -278,6 +283,71 @@ def _as_transcription(output: Any) -> WhisperTranscription:
         language=output.get("language", "unknown"),
         chunks=output.get("chunks", []),
     )
+
+
+@dataclass(frozen=True)
+class LanguageGuess:
+    """Whisper's most likely spoken language for a clip, with its probability among the languages it knows."""
+
+    code: str
+    confidence: float
+
+
+def identify_language_path(pipe: Any, path: str) -> LanguageGuess | None:
+    """Whisper's own language identification over the first window of the WAV at *path*. BLOCKING (#22302).
+
+    The decoder's first step after the start token predicts a language token. A softmax over those tokens
+    alone gives each language's probability: the step ``generate`` takes when no language hint is given.
+    None when the audio is not a readable PCM WAV, or the model has no language tokens (an English-only model).
+    """
+    lang_to_id = getattr(getattr(pipe.model, "generation_config", None), "lang_to_id", None)
+    clip = _leading_clip(path, SHORT_FORM_SECONDS)
+    if clip is None or not lang_to_id:
+        return None
+    return best_language(_first_step_logits(pipe, clip), lang_to_id)
+
+
+def best_language(logits: Any, lang_to_id: dict) -> LanguageGuess:
+    """The highest-probability language among *lang_to_id*'s ``<|xx|>`` tokens in a first-step *logits* row."""
+    tokens = list(lang_to_id)
+    scores = np.array([float(logits[lang_to_id[token]]) for token in tokens], dtype=np.float64)
+    probabilities = np.exp(scores - scores.max())
+    probabilities /= probabilities.sum()
+    best = int(probabilities.argmax())
+    return LanguageGuess(code=tokens[best].strip("<|>"), confidence=float(probabilities[best]))
+
+
+def _first_step_logits(pipe: Any, clip: np.ndarray) -> np.ndarray:
+    """One decoder step from the start token over *clip*'s features; the logits row it predicts."""
+    torch = lazy_torch()
+    model = pipe.model
+    features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
+    features = features.to(device=model.device, dtype=model.dtype)
+    start = torch.tensor([[model.config.decoder_start_token_id]], device=model.device)
+    with _whisper_inference_lock, torch.no_grad():
+        logits = model(input_features=features, decoder_input_ids=start, use_cache=False).logits
+    return logits[0, -1].float().cpu().numpy()
+
+
+def _leading_clip(path: str, seconds: float) -> np.ndarray | None:
+    """The first *seconds* of the PCM WAV at *path*, as mono float32 at the model's rate; None if unreadable.
+
+    Only the leading frames are read, so an hour-long recording is never decoded whole to pick its language.
+    """
+    try:
+        with wave.open(path, "rb") as source:
+            params = source.getparams()
+            frames = source.readframes(int(params.framerate * seconds))
+    except (wave.Error, EOFError, OSError):
+        return None
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as leading:
+        leading.setparams(params)
+        leading.writeframes(frames)
+    try:
+        return decode_audio_bytes(buffer.getvalue())
+    except NotPcmWavError:
+        return None
 
 
 def transcribe_bytes(pipe: Any, audio_bytes: bytes, *, mime: str = "", language: str = "") -> WhisperTranscription:

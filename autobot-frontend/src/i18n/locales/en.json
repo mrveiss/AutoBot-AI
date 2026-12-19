@@ -850,7 +850,9 @@
       "hintTapToSpeak": "Tap to speak",
       "realtimeWebrtc": "Realtime WebRTC",
       "realtimeConnecting": "Connecting to Realtime...",
-      "realtimeConnected": "Realtime — speak anytime"
+      "realtimeConnected": "Realtime — speak anytime",
+      "micRequired": "Mic access required for {mode} mode.",
+      "micUnavailable": "Mic access unavailable for {mode} mode. Your browser requires a trusted HTTPS certificate. Fix: install the AutoBot CA cert as a trusted root, or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure and add {origin}."
     },
     "typing": {
       "aiAssistant": "AI Assistant",
@@ -1253,6 +1255,13 @@
     "speech": {
       "url": "a link",
       "path": "a file path"
+    },
+    "errors": {
+      "inUse": "This voice is being used by a synthesis right now. Try deleting it again in a moment."
+    },
+    "micProcessing": {
+      "label": "Clean up microphone audio",
+      "hint": "Echo cancellation, noise suppression and automatic gain, so the assistant's own voice from your speakers is not heard as you. Turn off for a headset or studio microphone."
     }
   },
   "analytics": {
@@ -10910,6 +10919,7 @@
   "chat.modelPicker.title": "Choose the model and provider for this conversation",
   "chat.modelPicker.unavailable": "unavailable",
   "chat.modelPicker.error": "Model list unavailable",
+  "chat.modelPicker.notApplied": "Your model choice isn't applied — the model list couldn't be loaded; messages use the default model.",
   "budgetPolicies": {
     "title": "Budget Policies",
     "subtitle": "Manage spend thresholds and auto-pause rules for agents",

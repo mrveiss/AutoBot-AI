@@ -559,7 +559,9 @@
       "hintResponding": "AutoBot antwortet...",
       "hintRespondingShort": "Antworten...",
       "hintAutoStart": "Das Zuhören beginnt automatisch",
-      "hintTapToSpeak": "Tippen Sie, um zu sprechen"
+      "hintTapToSpeak": "Tippen Sie, um zu sprechen",
+      "micRequired": "Für den Modus {mode} ist Mikrofonzugriff erforderlich.",
+      "micUnavailable": "Mikrofonzugriff für den Modus {mode} nicht verfügbar. Ihr Browser verlangt ein vertrauenswürdiges HTTPS-Zertifikat. Lösung: Installieren Sie das AutoBot-CA-Zertifikat als vertrauenswürdige Stammzertifizierungsstelle, oder öffnen Sie in Chrome/Edge chrome://flags/#unsafely-treat-insecure-origin-as-secure und fügen Sie {origin} hinzu."
     },
     "typing": {
       "aiAssistant": "KI-Assistent",
@@ -766,6 +768,13 @@
     "speech": {
       "url": "ein Link",
       "path": "ein Dateipfad"
+    },
+    "errors": {
+      "inUse": "Diese Stimme wird gerade für eine Sprachausgabe verwendet. Versuchen Sie das Löschen gleich noch einmal."
+    },
+    "micProcessing": {
+      "label": "Mikrofonton bereinigen",
+      "hint": "Echounterdrückung, Rauschunterdrückung und automatische Verstärkung, damit die Stimme des Assistenten aus Ihren Lautsprechern nicht als Ihre erkannt wird. Bei Headset oder Studiomikrofon ausschalten."
     }
   },
   "analytics": {
@@ -5666,6 +5675,7 @@
   "chat.modelPicker.title": "Modell und Anbieter für diese Unterhaltung wählen",
   "chat.modelPicker.unavailable": "nicht verfügbar",
   "chat.modelPicker.error": "Modellliste nicht verfügbar",
+  "chat.modelPicker.notApplied": "Ihre Modellauswahl wird nicht angewendet – die Modellliste konnte nicht geladen werden; Nachrichten nutzen das Standardmodell.",
   "budgetPolicies": {
     "title": "Budgetrichtlinien",
     "subtitle": "Ausgabengrenzen und Auto-Pause-Regeln für Agenten verwalten",
