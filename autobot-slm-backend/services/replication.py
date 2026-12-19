@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.ssot_config import config as ssot_config
-from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, effective_ssh_port
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, DEFAULT_SSH_USER, effective_ssh_port, effective_ssh_user
 from config import settings
 from models.database import Node, Replication, ReplicationStatus
 from services.ansible_utils import run_single_host_playbook
@@ -97,7 +97,7 @@ class ReplicationService:
             # Finalize successful replication
             sync_info = await self._get_replication_info(
                 target_node.ip_address,
-                target_node.ssh_user or "autobot",
+                effective_ssh_user(target_node.ssh_user),
                 effective_ssh_port(target_node.ssh_port),
                 redis_password,
             )
@@ -172,7 +172,7 @@ class ReplicationService:
         # Run Ansible playbook to configure replica
         success = await self._run_ansible_replication(
             target_node.ip_address,
-            target_node.ssh_user or "autobot",
+            effective_ssh_user(target_node.ssh_user),
             effective_ssh_port(target_node.ssh_port),
             source_node.ip_address,
             redis_password,
@@ -185,7 +185,7 @@ class ReplicationService:
         # Wait for replication to sync
         sync_success = await self._wait_for_sync(
             target_node.ip_address,
-            target_node.ssh_user or "autobot",
+            effective_ssh_user(target_node.ssh_user),
             effective_ssh_port(target_node.ssh_port),
             redis_password,
         )
@@ -225,7 +225,7 @@ class ReplicationService:
         self,
         source_ip: str,
         target_ip: str,
-        ssh_user: str = "autobot",
+        ssh_user: str = DEFAULT_SSH_USER,
         ssh_port: int = DEFAULT_SSH_PORT,
         redis_password: str = "",
     ) -> Dict:
@@ -303,7 +303,7 @@ class ReplicationService:
             # Run Ansible to promote replica to primary
             success = await self._run_ansible_promotion(
                 target_node.ip_address,
-                target_node.ssh_user or "autobot",
+                effective_ssh_user(target_node.ssh_user),
                 effective_ssh_port(target_node.ssh_port),
             )
 
@@ -369,7 +369,7 @@ class ReplicationService:
         try:
             repl_info = await self._get_replication_info(
                 target_node.ip_address,
-                target_node.ssh_user or "autobot",
+                effective_ssh_user(target_node.ssh_user),
                 effective_ssh_port(target_node.ssh_port),
                 redis_password,
             )
