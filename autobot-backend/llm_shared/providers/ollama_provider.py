@@ -7,8 +7,8 @@ Ollama provider for the multi-provider LLM layer (#1806).
 
 Registry-facing BaseProvider implementation that delegates chat_completion
 to ``llm_shared.providers.ollama.OllamaRequestExecutor`` (which carries
-OpenTelemetry tracing and circuit breaker protection) while implementing
-stream_completion directly for true incremental chunk delivery.
+OpenTelemetry tracing and circuit breaker protection) and streams through the
+same executor (``stream_text``): one ``/api/chat`` payload builder for both (#23416).
 
 The base URL is read (in priority order) from:
   1. ``settings["base_url"]``
@@ -21,13 +21,14 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 
 from __future__ import annotations
 
+import json
 from typing import Any, AsyncIterator, Dict, List
 
 import aiohttp
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ollama_urls import ollama_chat_url, ollama_generate_url, ollama_tags_url
+from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
 from autobot_shared.ssot_config import get_ollama_url
 from llm_shared.models import LLMRequest, LLMResponse
 from llm_shared.structured_output import StructuredOutputMode
@@ -219,67 +220,61 @@ class OllamaProvider(BaseProvider):
         )
 
     async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
-        """Stream from Ollama by issuing an SSE-style request directly."""
+        """Stream from Ollama: the executor's one request path for chat, ``/api/generate`` for a chat template."""
         self._total_requests += 1
-        base_url = self._resolve_base_url()
         model = request.model_name or self._get_setting("default_model", "")
         if not model:
             raise ValueError("No model specified for Ollama streaming")
-        chat_template = request.metadata.get("chat_template")
-        if chat_template:
-            raw_messages = [
-                (
-                    {"role": m["role"], "content": m["content"]}
-                    if isinstance(m, dict)
-                    else {"role": m.role, "content": m.content}
-                )
-                for m in request.messages
-            ]
-            prompt = render_chat_template(raw_messages, chat_template)
-            payload = {
-                "model": model,
-                "prompt": prompt,
-                "stream": True,
-                "options": {"temperature": request.temperature},
-            }
-        else:
-            payload = {
-                "model": model,
-                "messages": request.messages,
-                "stream": True,
-                "options": {"temperature": request.temperature},
-            }
-        if request.max_tokens:
-            payload["options"]["num_predict"] = request.max_tokens
-        build_url = ollama_generate_url if chat_template else ollama_chat_url
         try:
-            import json as _json
-
-            http_client = get_http_client()
-            timeout = aiohttp.ClientTimeout(total=None, connect=5.0, sock_read=None)
-            async with await http_client.post(
-                build_url(base_url),
-                headers={"Content-Type": "application/json"},
-                json=payload,
-                timeout=timeout,
-            ) as resp:
-                if resp.status != 200:
-                    body = await resp.text()
-                    raise RuntimeError(f"Ollama stream returned HTTP {resp.status}: {body}")
-                async for line in resp.content:
-                    decoded = line.decode("utf-8").strip()
-                    if not decoded:
-                        continue
-                    chunk = _json.loads(decoded)
-                    text = chunk.get("message", {}).get("content", "") or chunk.get("response", "")
-                    if text:
-                        yield text
-                    if chunk.get("done"):
-                        break
+            if request.metadata.get("chat_template"):
+                chunks = self._stream_templated(request, model)
+            else:
+                delegate = self._ensure_delegate()
+                delegate.ollama_host = self._resolve_base_url()
+                chunks = delegate.stream_text(request, model)
+            async for text in chunks:
+                yield text
         except Exception as exc:
             self._total_errors += 1
             logger.error("Ollama stream_completion error: %s", exc)
             raise
+
+    async def _stream_templated(self, request: LLMRequest, model: str) -> AsyncIterator[str]:
+        """Render ``chat_template`` and stream ``/api/generate`` (#4525); the chat payload is not built here."""
+        raw_messages = [
+            (
+                {"role": m["role"], "content": m["content"]}
+                if isinstance(m, dict)
+                else {"role": m.role, "content": m.content}
+            )
+            for m in request.messages
+        ]
+        payload: Dict[str, Any] = {
+            "model": model,
+            "prompt": render_chat_template(raw_messages, request.metadata["chat_template"]),
+            "stream": True,
+            "options": {"temperature": request.temperature},
+        }
+        if request.max_tokens:
+            payload["options"]["num_predict"] = request.max_tokens
+        timeout = aiohttp.ClientTimeout(total=None, connect=5.0, sock_read=None)
+        async with await get_http_client().post(
+            ollama_generate_url(self._resolve_base_url()),
+            headers={"Content-Type": "application/json"},
+            json=payload,
+            timeout=timeout,
+        ) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"Ollama stream returned HTTP {resp.status}: {await resp.text()}")
+            async for line in resp.content:
+                decoded = line.decode("utf-8").strip()
+                if not decoded:
+                    continue
+                chunk = json.loads(decoded)
+                if text := chunk.get("message", {}).get("content", "") or chunk.get("response", ""):
+                    yield text
+                if chunk.get("done"):
+                    break
 
     async def is_available(self) -> bool:
         """Return True if the Ollama /api/tags endpoint responds with HTTP 200."""

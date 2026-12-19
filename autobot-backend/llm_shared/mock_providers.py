@@ -102,6 +102,16 @@ class LocalLLM:
             },
         }
 
+    def _chat_payload(self, prompt: str, model: str) -> dict:
+        """The ``/api/chat`` body, from the one Ollama request builder (#23416): never a payload of its own."""
+        from .models import LLMRequest, LLMSettings
+        from .providers.ollama import OllamaRequestExecutor
+        from .streaming import StreamingManager
+
+        request = LLMRequest(messages=[{"role": "user", "content": prompt}], model_name=model)
+        executor = OllamaRequestExecutor(settings=LLMSettings(), streaming_manager=StreamingManager())
+        return executor.build_request_data(request, model, use_streaming=False)
+
     async def generate(self, prompt: str, model: str | None = None) -> dict:
         """Generate response using local Ollama model.
 
@@ -128,11 +138,7 @@ class LocalLLM:
 
             from autobot_shared.http_client import get_http_client
 
-            data = {
-                "model": model or self._default_model,
-                "messages": [{"role": "user", "content": prompt}],
-                "stream": False,
-            }
+            data = self._chat_payload(prompt, model or self._default_model)
 
             timeout = aiohttp.ClientTimeout(total=TIMEOUT_HTTP_LONG)
             async with get_http_client().tracked_request(
