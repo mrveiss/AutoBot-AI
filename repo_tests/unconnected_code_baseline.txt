@@ -302,7 +302,7 @@ route:autobot-backend/api/codebase_analytics/endpoints/duplicates.py:GET /duplic
 route:autobot-backend/api/codebase_analytics/endpoints/duplicates.py:POST /duplicates/analyze	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/import_tree.py:GET /analytics/import-tree/status/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/import_tree.py:POST /analytics/import-tree/analyze	#10603
-route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/status/{task_id}	#10603
+route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/status/{task_id}	#23402
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:DELETE /patterns/task/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:GET /patterns/cached-patterns	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:GET /patterns/result/{task_id}	#10603
@@ -1447,8 +1447,8 @@ frontend:autobot-slm-frontend/src/composables/useNodeHealth.ts	#21629
 # collection-wide delete from #21885 has no frontend caller because no collections UI exists yet. It is wired in when that UI is built (#10603).
 route:autobot-backend/api/knowledge_collections.py:POST /collections/{collection_id}/bulk-delete	#10603
 # The one-time addition of #21366 (frozen in unconnected_code_remeasure_21366.txt; owner ruling 2026-12-19, via coordinator): routes
-# only a prose mention connected. Wired in by #23185 (envelope_secrets), #23397 (clone-voice) and #10603 (index/status,
-# provisional: no wiring issue of its own exists). The workflow approve route is not here: a served JS template calls it.
+# only a prose mention connected. Wired in by #23185 (envelope_secrets), #23397 (clone-voice) and #23402 (index/status).
+# The workflow approve route is not here: a served JS template calls it.
 route:autobot-backend/api/envelope_secrets.py:DELETE /{secret_id}/share/{grantee}	#23185
 route:autobot-backend/api/envelope_secrets.py:GET 	#23185
 route:autobot-backend/api/envelope_secrets.py:POST 	#23185
