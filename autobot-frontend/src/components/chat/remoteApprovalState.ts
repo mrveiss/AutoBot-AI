@@ -17,9 +17,15 @@ export interface OwnSecret {
   created_at?: string | null
 }
 
-/** The picker text: the server lists only Slack user-token entries, which share a stored name, so the date tells them apart. */
-export function accountLabel(secret: OwnSecret, slackLabel: (date: string) => string): string {
-  return slackLabel(secret.created_at ? formatDate(secret.created_at) : secret.id.slice(0, 8))
+const SHORT_ID_LENGTH = 8
+
+/**
+ * The picker text. The server lists only Slack user-token entries, which share a stored name, so each label carries
+ * the date added and a short id: two tokens added on the same day still read differently.
+ */
+export function accountLabel(secret: OwnSecret, slackLabel: (date: string, id: string) => string): string {
+  const id = secret.id.slice(0, SHORT_ID_LENGTH)
+  return slackLabel(secret.created_at ? formatDate(secret.created_at) : '', id)
 }
 
 const HTTP_CONFLICT = 409

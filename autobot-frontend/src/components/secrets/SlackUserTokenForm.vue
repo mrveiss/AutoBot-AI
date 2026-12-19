@@ -21,6 +21,7 @@
           type="password"
           autocomplete="off"
           :placeholder="t('security.secretsManager.slackUserToken.placeholder')"
+          :disabled="busy"
           data-testid="slack-token-input"
         />
         <BaseButton size="sm" :disabled="!valid || busy" data-testid="slack-token-save" @click="save">
@@ -61,6 +62,7 @@ const saved = ref(false)
 const valid = computed(() => token.value.startsWith(USER_TOKEN_PREFIX) && token.value.length > USER_TOKEN_PREFIX.length)
 
 async function save(): Promise<void> {
+  const submitted = token.value
   busy.value = true
   failed.value = false
   saved.value = false
@@ -71,9 +73,9 @@ async function save(): Promise<void> {
       scope: 'general',
       connector_id: `${CONNECTOR_ID_PREFIX}${generateUuidV4()}`,
       auth_type: 'BearerAuth',
-      credentials: { token: token.value },
+      credentials: { token: submitted },
     } as unknown as Parameters<typeof secretsApiClient.createSecret>[0])
-    token.value = ''
+    if (token.value === submitted) token.value = ''
     saved.value = true
     emit('changed')
   } catch (err) {

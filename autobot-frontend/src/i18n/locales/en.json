@@ -174,7 +174,7 @@
         "clear": "Remove",
         "errorUnusable": "This secret can't be used. Pick a Slack user token (xoxp-) from your own secrets.",
         "errorUnavailable": "Slack is unreachable, try again.",
-        "slackAccountOption": "Slack account added {date}",
+        "slackAccountOption": "Slack account added {date} ({id})",
         "accountsLoadFailed": "Your Slack accounts could not be loaded.",
         "retry": "Retry",
         "errorGeneric": "The remote approval setting could not be changed."

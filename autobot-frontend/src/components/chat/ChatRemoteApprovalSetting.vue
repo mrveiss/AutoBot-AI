@@ -24,11 +24,11 @@
         :aria-label="$t('chat.settings.remoteApproval.channelLabel')"
         :placeholder="$t('chat.settings.remoteApproval.channelPlaceholder')" />
       <div class="flex gap-2">
-        <BaseButton size="sm" :disabled="!canSave || busy" data-testid="remote-approval-save" @click="save">
+        <BaseButton size="sm" :disabled="!canSave || busy || loading" data-testid="remote-approval-save" @click="save">
           {{ $t('chat.settings.remoteApproval.save') }}
         </BaseButton>
         <BaseButton v-if="state.registered || state.revoked || state.unverified" size="sm" variant="ghost"
-          :disabled="busy" data-testid="remote-approval-clear" @click="clear">
+          :disabled="busy || loading" data-testid="remote-approval-clear" @click="clear">
           {{ $t('chat.settings.remoteApproval.clear') }}
         </BaseButton>
       </div>
@@ -71,6 +71,9 @@ const secrets = ref<OwnSecret[]>([])
 const secretId = ref('')
 const channelId = ref('')
 const busy = ref(false)
+// True until the session's target read settles: a mutation started earlier would supersede the only read,
+// and a refused one would then leave the empty placeholder state on screen.
+const loading = ref(true)
 const errorKey = ref('')
 const accountsErrorKey = ref('')
 const canSave = computed(() => !!secretId.value && !!channelId.value)
@@ -82,6 +85,7 @@ let generation = 0
 async function loadState(): Promise<void> {
   const gen = ++generation
   const requested = props.sessionId
+  loading.value = true
   try {
     const res = await ApiClient.call('get', ROUTE, { path: { session_id: requested } })
     if (gen !== generation) return
@@ -91,11 +95,13 @@ async function loadState(): Promise<void> {
     if (gen !== generation) return
     logger.error('Failed to load the remote approval target:', err)
     errorKey.value = remoteApprovalErrorKey(err)
+  } finally {
+    if (gen === generation) loading.value = false
   }
 }
 
 function labelOf(secret: OwnSecret): string {
-  return accountLabel(secret, (date) => t('chat.settings.remoteApproval.slackAccountOption', { date }))
+  return accountLabel(secret, (date, id) => t('chat.settings.remoteApproval.slackAccountOption', { date, id }))
 }
 
 // Its own counter: only the latest accounts request may apply its result or its failure.

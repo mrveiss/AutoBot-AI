@@ -70,6 +70,19 @@ describe('SlackUserTokenForm', () => {
     expect(createSecret.mock.calls[0][0].connector_id).not.toBe(createSecret.mock.calls[1][0].connector_id)
   })
 
+  it('locks the entry while a save is pending, so a token typed meanwhile is never cleared unsaved', async () => {
+    let finish: (value: unknown) => void = () => {}
+    createSecret.mockReset().mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    const wrapper = mountForm()
+    await wrapper.find('[data-testid="slack-token-input"] input').setValue(TOKEN)
+    await wrapper.find('[data-testid="slack-token-save"]').trigger('click')
+    expect(wrapper.find('[data-testid="slack-token-input"] input').attributes('disabled')).toBeDefined()
+    finish({})
+    await flushPromises()
+    expect(wrapper.find('[data-testid="slack-token-input"] input').attributes('disabled')).toBeUndefined()
+    expect((wrapper.find('[data-testid="slack-token-input"] input').element as HTMLInputElement).value).toBe('')
+  })
+
   it('shows a non-admin only an explanatory note, with no input', () => {
     userStore.isAdmin = false
     const wrapper = mountForm()
