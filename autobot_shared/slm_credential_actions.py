@@ -21,6 +21,11 @@ once. Each action differs only in what it changes and how it is applied:
   ``keys`` payload (never a value, never in ``node_id``); ``node_id`` is ``batch_id(keys)``, a digest of
   them, so a claim is bound to exactly that key set. Once a human approved, the SLM claims it and does
   the copy itself when an admin runs the migration. N = 1 is the single-key case.
+- ``SLM_SECRET_REMOTE_COPY_REMOVE`` (#23199, option B): the SLM deleted a secret while it could not reach
+  the main backend's vault, so an earlier copy may survive there. It proposes, naming the key (``keys``,
+  ``node_id`` = ``batch_id(keys)``), that a human acknowledges forgetting that copy; approving records the
+  possible copy in the approval's audit trail for cleanup from a node that can reach it. Nothing is deleted
+  on approval (#17038).
 
 Both services read the route paths and the action names from here, so the two ends cannot drift.
 """
@@ -72,8 +77,18 @@ SLM_SECRET_MIGRATE = SlmApprovalAction(
     proposer_prefix="slm-vault",
     reuse_approved=True,  # the SLM claims it when an admin runs the migration, after the decision
 )
+SLM_SECRET_REMOTE_COPY_REMOVE = SlmApprovalAction(
+    name="slm_secret_remote_copy_remove",
+    credential_kind="slm_secret_remote_copy",  # nosec B106  # pragma: allowlist secret -- a kind label, not a secret
+    proposer_prefix="slm-vault",
+)
 #: Every action, by its approval ``context["action"]`` name.
-ACTIONS = {action.name: action for action in (SSH_PASSWORD_DELETE, INTERNAL_KEY_REALIGN, SLM_SECRET_MIGRATE)}
+ACTIONS = {
+    action.name: action
+    for action in (SSH_PASSWORD_DELETE, INTERNAL_KEY_REALIGN, SLM_SECRET_MIGRATE, SLM_SECRET_REMOTE_COPY_REMOVE)
+}
+#: The actions whose proposal names key NAMES (``keys``) and whose ``node_id`` is ``batch_id(keys)``.
+KEYED_ACTIONS = frozenset({SLM_SECRET_MIGRATE.name, SLM_SECRET_REMOTE_COPY_REMOVE.name})
 
 #: What a migrated key name may look like (system and ``sso:provider:<uuid>:<field>`` keys); names only.
 MIGRATION_KEY_PATTERN = r"^[A-Za-z0-9_][A-Za-z0-9._:/@+-]{0,254}$"

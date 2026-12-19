@@ -8,34 +8,35 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from autobot_shared.slm_credential_actions import (
-    MIGRATION_KEY_PATTERN,
-    MIGRATION_MAX_KEYS,
-    SLM_SECRET_MIGRATE,
-    batch_id,
-)
+from autobot_shared.slm_credential_actions import KEYED_ACTIONS, MIGRATION_KEY_PATTERN, MIGRATION_MAX_KEYS, batch_id
 
 # Never "." or "..": URL normalisation would drop such a segment from the SLM delete path (#20046).
 NODE_ID_PATTERN = r"^([A-Za-z0-9_-][A-Za-z0-9._-]*|\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\.\.[A-Za-z0-9._-]+)$"
 
 #: The actions a proposal may name; autobot_shared.slm_credential_actions.ACTIONS holds their specs.
 CredentialActionName = Literal[
-    "slm_node_ssh_password_delete", "slm_backend_internal_key_realign", "slm_secret_vault_migrate"
+    "slm_node_ssh_password_delete",
+    "slm_backend_internal_key_realign",
+    "slm_secret_vault_migrate",
+    "slm_secret_remote_copy_remove",
 ]
 _NODE_ID = Field(min_length=1, max_length=64, pattern=NODE_ID_PATTERN)
-#: The key names a migration approval covers (#22630): names only, never values; ``node_id`` is their digest.
+#: The key names a keyed approval covers (#22630, #23199): names only, never values; ``node_id`` is their digest.
 _KEYS = Field(default=None, min_length=1, max_length=MIGRATION_MAX_KEYS)
 _KEY_NAME = Field(pattern=MIGRATION_KEY_PATTERN)
 
 
 def _check_keys(action: str, node_id: str, keys: list[str] | None) -> None:
-    """A migration names its keys and its ``node_id`` is their digest; no other action carries keys."""
-    if action != SLM_SECRET_MIGRATE.name:
+    """A keyed action (a migration, a remote-copy removal) names its keys and its ``node_id`` is their digest.
+
+    No other action carries keys.
+    """
+    if action not in KEYED_ACTIONS:
         if keys is not None:
-            raise ValueError("keys are only part of a migration proposal")
+            raise ValueError("keys are only part of a migration or remote-copy removal proposal")
         return
     if not keys or node_id != batch_id(keys):
-        raise ValueError("a migration names its keys, and node_id must be their batch id")
+        raise ValueError("this action names its keys, and node_id must be their batch id")
 
 
 class CredentialProposal(BaseModel):
