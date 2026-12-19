@@ -129,3 +129,28 @@ def collect_ids_with(key: str) -> Callable[[set, Mapping[str, Any]], set]:
         return acc
 
     return _fold
+
+
+def sample_page_offsets(total: int, page_size: int, sample: int) -> list[int]:
+    """Offsets of evenly spaced pages covering about ``sample`` rows of a ``total``-row collection.
+
+    ``ceil(sample / page_size)`` pages (at most the pages the collection has), the first at 0 and the last
+    ending at ``total``, so a training sample spans the whole collection rather than its first rows.
+    """
+    pages = min(-(-sample // page_size), -(-total // page_size))
+    if pages <= 1:
+        return [0] if total > 0 else []
+    last = max(total - page_size, 0)
+    return sorted({round(i * last / (pages - 1)) for i in range(pages)})
+
+
+async def iter_sample_pages(
+    read: Callable[..., Any], *, total: int, page_size: int, sample: int, **kwargs: Any
+) -> AsyncIterator[Mapping[str, Any]]:
+    """Yield the non-empty pages at :func:`sample_page_offsets`; every read carries ``limit`` and ``offset``."""
+    for offset in sample_page_offsets(total, page_size, sample):
+        page = read(limit=page_size, offset=offset, **kwargs)
+        if inspect.isawaitable(page):
+            page = await page
+        if _page_len(page):
+            yield page

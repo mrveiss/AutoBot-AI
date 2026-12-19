@@ -13,6 +13,7 @@ import pytest
 
 from autobot_shared.ssot_config import config as ssot_config
 from utils import gpu_vector_search, ivfpq_startup
+from utils.faiss_ivfpq_builder import FAISSIVFPQBuilder
 from utils.gpu_vector_search import GPUVectorIndex, HybridVectorSearch, VectorSearchConfig
 
 DIM = 64
@@ -48,23 +49,28 @@ class _Client:
         return self.cols[name]
 
 
-class _FakeBuilder:
-    """Stands in for the FAISS builder: ``store`` plays the role of the index directory on disk."""
+class _FakeBuilder(FAISSIVFPQBuilder):
+    """The real ``load_verified`` over a fake disk: ``store`` maps collection -> (ntotal, ids sidecar or None)."""
 
     store: dict = {}
 
-    def __init__(self, dim, index_dir, collection_name):
-        self.name = collection_name
-
     async def load(self):
-        return self.store.get(self.name)
+        entry = self.store.get(self.collection_name)
+        return SimpleNamespace(ntotal=entry[0]) if entry else None
 
-    async def train_and_build_paged(self, open_pages):
-        rows = 0
+    async def load_ids(self):
+        entry = self.store.get(self.collection_name)
+        return entry[1] if entry else None
+
+    async def train_and_build_paged(self, open_pages, open_sample=None):
+        if open_sample is not None:
+            async for _ in open_sample():
+                pass
+        ids = []
         async for page in open_pages():
-            rows += len(page["ids"])
-        self.store[self.name] = ("index", rows)
-        return self.store[self.name]
+            ids += page["ids"]
+        self.store[self.collection_name] = (len(ids), ids)
+        return SimpleNamespace(ntotal=len(ids))
 
 
 @pytest.fixture
@@ -93,9 +99,11 @@ def test_the_build_issues_only_limited_reads_and_never_opens_the_code_graph(sear
     asyncio.run(ivfpq_startup.build_ivfpq_indexes(hybrid))
     assert "code_graph" not in client.opened and cols["code_graph"].calls == []
     assert cols["tiny"].calls == [], "a collection below ivfpq_min_vectors is never read"
-    assert [c["offset"] for c in cols["kb"].calls] == [0, 10, 20]
+    offsets = [c["offset"] for c in cols["kb"].calls]
+    assert offsets[:3] == [0, 8, 15], "the training sample is read at evenly spaced offsets across the collection"
+    assert offsets[3:] == [0, 10, 20], "the add pass pages the whole collection"
     assert all(c["limit"] == 10 and c["include"] == ["embeddings"] for c in cols["kb"].calls)
-    assert hybrid._ivfpq_indexes == {"kb": ("index", 25)}
+    assert {name: idx.ntotal for name, idx in hybrid._ivfpq_indexes.items()} == {"kb": 25}
 
 
 def test_a_second_run_loads_from_disk_with_zero_embedding_reads(search):
@@ -105,7 +113,73 @@ def test_a_second_run_loads_from_disk_with_zero_embedding_reads(search):
     second = HybridVectorSearch(chromadb_client=hybrid.chromadb, config=hybrid.config)
     asyncio.run(ivfpq_startup.build_ivfpq_indexes(second))
     assert cols["kb"].calls == []
-    assert second._ivfpq_indexes == {"kb": ("index", 25)}
+    assert second._ivfpq_indexes["kb"].ntotal == 25
+
+
+def _kb_reads_after(search_fixture, entry):
+    """Run the build with ``entry`` already on the fake disk; return the number of kb collection reads."""
+    hybrid, cols, _ = search_fixture
+    if entry is not None:
+        _FakeBuilder.store["kb"] = entry
+    asyncio.run(ivfpq_startup.build_ivfpq_indexes(hybrid))
+    return len(cols["kb"].calls)
+
+
+def test_a_consistent_persisted_index_is_loaded_with_zero_embedding_reads(search):
+    assert _kb_reads_after(search, (25, [f"id{i}" for i in range(25)])) == 0
+
+
+def test_a_torn_pair_is_rebuilt_ntotal_and_sidecar_disagree(search):
+    assert _kb_reads_after(search, (25, [f"id{i}" for i in range(20)])) > 0
+
+
+def test_an_index_with_no_sidecar_is_rebuilt(search):
+    assert _kb_reads_after(search, (25, None)) > 0
+
+
+def test_a_stale_index_far_from_the_live_count_is_rebuilt(search):
+    assert _kb_reads_after(search, (10, [f"id{i}" for i in range(10)])) > 0
+
+
+def test_a_corrupt_sidecar_is_rebuilt_not_raised(search, monkeypatch):
+    async def corrupt(self):
+        raise ValueError("bad json")
+
+    monkeypatch.setattr(_FakeBuilder, "load_ids", corrupt)
+    assert _kb_reads_after(search, (25, [])) > 0
+
+
+def test_a_count_within_the_tolerance_still_loads(monkeypatch):
+    monkeypatch.setattr("utils.faiss_ivfpq_builder.IVFPQ_COUNT_TOLERANCE_PCT", 10)
+    builder = _FakeBuilder(dim=DIM, index_dir="unused", collection_name="kb")
+    _FakeBuilder.store["kb"] = (100, [f"id{i}" for i in range(100)])
+    assert asyncio.run(builder.load_verified(105)) is not None
+    assert asyncio.run(builder.load_verified(200)) is None
+
+
+def test_each_atomic_write_uses_its_own_temp_name_and_cleans_up_on_failure(tmp_path):
+    from utils.faiss_ivfpq_builder import _atomic_write
+
+    target = tmp_path / "kb.index"
+    temps = []
+
+    def write(tmp):
+        temps.append(tmp.name)
+        tmp.write_text("data", encoding="utf-8")
+
+    _atomic_write(target, write)
+    _atomic_write(target, write)
+    assert len(set(temps)) == 2, "two writers must never share a temp file"
+    assert target.read_text(encoding="utf-8") == "data"
+
+    def boom(tmp):
+        tmp.write_text("partial", encoding="utf-8")
+        raise OSError("disk full")
+
+    with pytest.raises(OSError):
+        _atomic_write(target, boom)
+    assert target.read_text(encoding="utf-8") == "data", "a failed write must not replace the good file"
+    assert [p.name for p in tmp_path.iterdir()] == ["kb.index"], "no temp file left behind"
 
 
 def test_the_default_index_dir_is_under_the_ssot_data_path_not_tmp():

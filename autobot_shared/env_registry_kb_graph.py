@@ -242,3 +242,46 @@ register_env_var(
         range=(1000, 5000000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_IVFPQ_COUNT_TOLERANCE_PCT",
+        type=int,
+        default=5,
+        description=(
+            "How far, in percent of the live collection size, a persisted IVFPQ index may differ from it "
+            "(utils/faiss_ivfpq_builder.py, #23426). Outside it, or with an ids sidecar that does not match the "
+            "index, the index is rebuilt."
+        ),
+        component="knowledge",
+        range=(0, 100),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_IVFPQ_BUILD_ATTEMPTS",
+        type=int,
+        default=3,
+        description=(
+            "Attempts the startup IVFPQ build task makes when the search engine build fails "
+            "(initialization/ivfpq_warmup.py, #23426). Each failure is logged; after the last one it is raised."
+        ),
+        component="knowledge",
+        range=(1, 10),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_IVFPQ_BUILD_BACKOFF_S",
+        type=int,
+        default=30,
+        description=(
+            "Seconds before the second startup IVFPQ build attempt; it doubles on each further attempt "
+            "(initialization/ivfpq_warmup.py, #23426)."
+        ),
+        component="knowledge",
+        range=(1, 3600),
+    )
+)

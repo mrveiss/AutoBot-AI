@@ -7,6 +7,7 @@
 import asyncio
 import json
 import os
+import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Mapping, Optional, Tuple
 
@@ -26,6 +27,9 @@ IVFPQ_NPROBE = 64  # probe 6% of cells
 # Training sample size: the most vectors ever held for training (#23426: env-backed, read from pages).
 IVFPQ_TRAIN_SAMPLE = env_int_clamped("AUTOBOT_IVFPQ_TRAIN_SAMPLE", 100_000, min_v=1000, max_v=5_000_000)
 
+# A persisted index is trusted only while its size is within this percentage of the live collection (#23426).
+IVFPQ_COUNT_TOLERANCE_PCT = env_int_clamped("AUTOBOT_IVFPQ_COUNT_TOLERANCE_PCT", 5, min_v=0, max_v=100)
+
 # Minimum training vectors per FAISS rule of thumb (nlist * 39)
 _MIN_TRAIN_FACTOR = 39
 
@@ -36,6 +40,20 @@ _FAISS_AVAILABLE = modules_available("faiss")
 def _page_vectors(page: Mapping[str, Any]) -> np.ndarray:
     """The float32 matrix of one ``get(include=["embeddings"])`` page."""
     return np.ascontiguousarray(np.asarray(page["embeddings"], dtype=np.float32))
+
+
+def _atomic_write(path: Path, write: Callable[[Path], None]) -> None:
+    """``write`` to a temp file unique to this process and call (same directory), then ``os.replace`` it.
+
+    A fixed temp name let two workers building the same collection overwrite each other's half-written file.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 class FAISSIVFPQBuilder:
@@ -113,11 +131,8 @@ class FAISSIVFPQBuilder:
         return index
 
     def _persist_sync(self, index: Any, path: Path) -> None:
-        """Write index to disk: temp file then ``os.replace``, so a crash never leaves a torn index (#23426)."""
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        faiss.write_index(index, str(tmp))
-        os.replace(tmp, path)
+        """Write index to disk atomically (unique temp, then ``os.replace``): a crash never leaves a torn index."""
+        _atomic_write(path, lambda tmp: faiss.write_index(index, str(tmp)))
 
     def _ids_path(self) -> Path:
         """Sidecar listing the collection ids in the order they were added to the index."""
@@ -125,11 +140,7 @@ class FAISSIVFPQBuilder:
 
     def _persist_ids_sync(self, ids: list[str]) -> None:
         """Write the ids sidecar atomically (before the index, which marks the build complete)."""
-        path = self._ids_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(ids), encoding="utf-8")
-        os.replace(tmp, path)
+        _atomic_write(self._ids_path(), lambda tmp: tmp.write_text(json.dumps(ids), encoding="utf-8"))
 
     async def load_ids(self) -> Optional[list[str]]:
         """Ids in index add order, or ``None`` when no sidecar was persisted."""
@@ -139,18 +150,49 @@ class FAISSIVFPQBuilder:
         text = await asyncio.to_thread(path.read_text, encoding="utf-8")
         return json.loads(text)
 
-    async def train_and_build_paged(self, open_pages: Callable[[], AsyncIterator[Mapping[str, Any]]]) -> Optional[Any]:
+    async def load_verified(self, collection_count: int) -> Optional[Any]:
+        """Load the persisted index only if it is consistent and current, else ``None`` (the caller rebuilds).
+
+        Consistent: the ids sidecar exists, parses, and ``index.ntotal == len(ids)`` (a torn or half-replaced pair
+        fails). Current: ``ntotal`` is within ``IVFPQ_COUNT_TOLERANCE_PCT`` of ``collection_count``.
+        """
+        index = await self.load()
+        if index is None:
+            return None
+        try:
+            ids = await self.load_ids()
+        except (OSError, ValueError) as exc:
+            logger.warning("FAISSIVFPQBuilder: ids sidecar of %s unreadable (%s): rebuild", self.collection_name, exc)
+            return None
+        allowed = collection_count * IVFPQ_COUNT_TOLERANCE_PCT // 100
+        if ids is None or index.ntotal != len(ids) or abs(index.ntotal - collection_count) > allowed:
+            logger.warning(
+                "FAISSIVFPQBuilder: index of %s is torn or stale (ntotal=%d ids=%s collection=%d): rebuild",
+                self.collection_name,
+                index.ntotal,
+                None if ids is None else len(ids),
+                collection_count,
+            )
+            return None
+        return index
+
+    async def train_and_build_paged(
+        self,
+        open_pages: Callable[[], AsyncIterator[Mapping[str, Any]]],
+        open_sample: Optional[Callable[[], AsyncIterator[Mapping[str, Any]]]] = None,
+    ) -> Optional[Any]:
         """Train on a bounded sample and add vectors page by page; persist index plus ids sidecar (#23426).
 
         ``open_pages()`` returns a fresh async iterator of ``get(include=["embeddings"])`` pages each call:
-        the first pass reads only until ``IVFPQ_TRAIN_SAMPLE`` vectors are held, the second adds every page.
-        Never holds the whole collection's vectors.
+        the training pass reads ``open_sample()`` (default ``open_pages()``; pass evenly spaced pages so the
+        sample covers the whole collection) only until ``IVFPQ_TRAIN_SAMPLE`` vectors are held, the second pass
+        adds every page. Never holds the whole collection's vectors.
         """
         if not _FAISS_AVAILABLE:
             logger.warning("faiss not available — skipping IVFPQ build")
             return None
         try:
-            index = await self._train_from_sample(open_pages)
+            index = await self._train_from_sample(open_sample or open_pages)
             if index is None:
                 return None
             ids = await self._add_pages(index, open_pages)

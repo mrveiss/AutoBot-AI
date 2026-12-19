@@ -22,7 +22,8 @@ import asyncio
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
-from utils.chroma_paging import EMBEDDING_PAGE_SIZE, iter_collection_pages, threaded_read
+from utils.chroma_paging import EMBEDDING_PAGE_SIZE, iter_collection_pages, iter_sample_pages, threaded_read
+from utils.faiss_ivfpq_builder import IVFPQ_TRAIN_SAMPLE
 
 logger = get_logger(__name__)
 
@@ -45,12 +46,14 @@ async def _build_one(search: Any, name: str) -> None:
         logger.debug("IVFPQ startup: skipping %s (%d < %d vectors)", name, count, config.ivfpq_min_vectors)
         return
     builder = FAISSIVFPQBuilder(dim=config.embedding_dim, index_dir=config.ivfpq_index_dir, collection_name=name)
-    index = await builder.load()
+    index = await builder.load_verified(count)
     if index is None:
+        read = threaded_read(collection.get)
         index = await builder.train_and_build_paged(
-            lambda: iter_collection_pages(
-                threaded_read(collection.get), page_size=EMBEDDING_PAGE_SIZE, include=["embeddings"]
-            )
+            lambda: iter_collection_pages(read, page_size=EMBEDDING_PAGE_SIZE, include=["embeddings"]),
+            lambda: iter_sample_pages(
+                read, total=count, page_size=EMBEDDING_PAGE_SIZE, sample=IVFPQ_TRAIN_SAMPLE, include=["embeddings"]
+            ),
         )
     if index is not None:
         search.set_ivfpq_index(name, index)

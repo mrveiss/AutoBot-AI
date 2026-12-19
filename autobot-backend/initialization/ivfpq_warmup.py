@@ -12,15 +12,20 @@ engine is up, with paged reads and a persisted result (``utils/ivfpq_startup.py`
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
 
+ATTEMPTS = env_int_clamped("AUTOBOT_IVFPQ_BUILD_ATTEMPTS", 3, min_v=1, max_v=10)
+BACKOFF_S = env_int_clamped("AUTOBOT_IVFPQ_BUILD_BACKOFF_S", 30, min_v=1, max_v=3600)
 
-async def _run_ivfpq_build() -> None:
+
+async def _build_once() -> None:
     """Await the engine, then build the IVFPQ indexes of its hybrid search (if it has one)."""
     from npu_semantic_search import get_npu_search_engine  # noqa: PLC0415
     from utils.gpu_vector_search import FAISS_AVAILABLE  # noqa: PLC0415
@@ -31,6 +36,23 @@ async def _run_ivfpq_build() -> None:
         logger.info("IVFPQ build skipped: no faiss or no hybrid search with a Chroma client")
         return
     await build_ivfpq_indexes(engine.hybrid_search)
+
+
+async def _run_ivfpq_build() -> None:
+    """``_build_once`` with a bounded retry: a failed engine build is logged, waited out, and tried again.
+
+    Runs on its own task, so neither the attempts nor the waits block startup; the wait doubles each time, so
+    it never tight-loops, and the last failure is raised for ``fire_and_forget`` to log.
+    """
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            return await _build_once()
+        except Exception as exc:
+            wait = BACKOFF_S * 2 ** (attempt - 1)
+            logger.warning("IVFPQ build attempt %d/%d failed (%s: %s)", attempt, ATTEMPTS, type(exc).__name__, exc)
+            if attempt == ATTEMPTS:
+                raise
+            await asyncio.sleep(wait)
 
 
 def start_ivfpq_build(app: Any) -> None:

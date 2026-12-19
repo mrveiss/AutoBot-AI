@@ -120,3 +120,24 @@ async def test_the_metadata_folds_tally_flags_and_collect_flagged_ids():
     assert tally == (7, 3)
     ids = await fold_pages(_Meta().get, page_size=3, fold=collect_ids_with("node_kind"), initial=set())
     assert ids == {"i0", "i1", "i2"}
+
+
+def test_sample_offsets_are_evenly_spaced_bounded_and_span_the_collection():
+    from utils.chroma_paging import sample_page_offsets
+
+    offsets = sample_page_offsets(total=1000, page_size=100, sample=300)
+    assert offsets == [0, 450, 900], "3 pages: first, middle and last"
+    assert sample_page_offsets(total=50, page_size=100, sample=300) == [0]
+    assert sample_page_offsets(total=0, page_size=100, sample=300) == []
+    capped = sample_page_offsets(total=250, page_size=100, sample=10_000)
+    assert capped[0] == 0 and capped[-1] == 150 and len(capped) <= 3, "never more pages than the collection has"
+
+
+@pytest.mark.asyncio
+async def test_iter_sample_pages_reads_with_limit_and_offset_only_at_the_sample_offsets():
+    from utils.chroma_paging import iter_sample_pages
+
+    col = _FakeCollection(1000)
+    pages = [p["ids"] async for p in iter_sample_pages(col.get, total=1000, page_size=100, sample=300)]
+    assert [c["offset"] for c in col.calls] == [0, 450, 900]
+    assert [len(p) for p in pages] == [100, 100, 100]
