@@ -1,0 +1,95 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+
+/**
+ * Component tests for the Slack remote approval setting (#23307): reading the target, choosing an own secret,
+ * saving, removing, and the 409 / 503 messages.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { HttpError } from '@autobot/ui'
+
+const call = vi.fn()
+vi.mock('@/utils/ApiClient', () => ({ default: { call: (...a: unknown[]) => call(...a) } }))
+
+import ChatRemoteApprovalSetting from '../ChatRemoteApprovalSetting.vue'
+
+const SID = 'sess-1'
+const ROUTE = '/api/chat/sessions/{session_id}/remote-approval'
+const i18n = createI18n({
+  legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false,
+})
+
+function data(extra: Record<string, unknown> = {}) {
+  return { data: { session_id: SID, registered: false, unverified: false, revoked: false, ...extra } }
+}
+
+function answer(state: Record<string, unknown>) {
+  call.mockImplementation(async (method: string, path: string) => {
+    if (path === '/api/secrets/') return { secrets: [{ id: 'sec-1', name: 'My Slack' }] }
+    if (method === 'get') return data(state)
+    return data({ registered: method === 'put', channel_id: 'C1' })
+  })
+}
+
+async function mountSetting() {
+  const wrapper = mount(ChatRemoteApprovalSetting, { props: { sessionId: SID }, global: { plugins: [i18n] } })
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => call.mockReset())
+
+describe('ChatRemoteApprovalSetting', () => {
+  it('reads the current target for the session and lists only own secret names', async () => {
+    answer({ registered: true, channel_id: 'C1' })
+    const wrapper = await mountSetting()
+    expect(call).toHaveBeenCalledWith('get', ROUTE, { path: { session_id: SID } })
+    expect(wrapper.find('[data-testid="remote-approval-secret"]').text()).toContain('My Slack')
+    expect(wrapper.find('[data-testid="remote-approval-clear"]').exists()).toBe(true)
+  })
+
+  it('shows revoked and unverified states', async () => {
+    answer({ revoked: true })
+    expect((await mountSetting()).find('[data-testid="remote-approval-revoked"]').exists()).toBe(true)
+    answer({ unverified: true })
+    expect((await mountSetting()).find('[data-testid="remote-approval-unverified"]').exists()).toBe(true)
+  })
+
+  it('saves the chosen secret and channel with PUT', async () => {
+    answer({})
+    const wrapper = await mountSetting()
+    await wrapper.find('[data-testid="remote-approval-secret"]').setValue('sec-1')
+    await wrapper.find('[data-testid="remote-approval-channel"]').setValue('C1')
+    await wrapper.find('[data-testid="remote-approval-save"]').trigger('click')
+    await flushPromises()
+    expect(call).toHaveBeenCalledWith('put', ROUTE, {
+      path: { session_id: SID }, body: { secret_id: 'sec-1', channel_id: 'C1' },
+    })
+  })
+
+  it('removes the target with DELETE', async () => {
+    answer({ registered: true, channel_id: 'C1' })
+    const wrapper = await mountSetting()
+    await wrapper.find('[data-testid="remote-approval-clear"]').trigger('click')
+    await flushPromises()
+    expect(call).toHaveBeenCalledWith('delete', ROUTE, { path: { session_id: SID } })
+  })
+
+  it.each([
+    [409, 'chat.settings.remoteApproval.errorUnusable'],
+    [503, 'chat.settings.remoteApproval.errorUnavailable'],
+  ])('maps HTTP %i to its message', async (status, key) => {
+    answer({})
+    const wrapper = await mountSetting()
+    call.mockRejectedValueOnce(new HttpError(status))
+    await wrapper.find('[data-testid="remote-approval-secret"]').setValue('sec-1')
+    await wrapper.find('[data-testid="remote-approval-channel"]').setValue('C1')
+    await wrapper.find('[data-testid="remote-approval-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="remote-approval-error"]').text()).toBe(key)
+  })
+})
