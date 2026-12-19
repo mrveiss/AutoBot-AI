@@ -20,6 +20,7 @@ import pytest
 from starlette.websockets import WebSocketState
 
 from api.voice_stream import _stream_chunks_pipelined, _tts_queue_worker
+from autobot_shared.eventually import eventually
 
 
 class _FakeWebSocket:
@@ -142,12 +143,85 @@ class TestTtsQueueWorker:
 
         with patch("api.voice_stream.get_tts_client", return_value=fake_client):
             worker_task = asyncio.create_task(_tts_queue_worker(ws, queue, cancel_event))
-            for _ in range(50):
-                if any(m["type"] == "tts_end" for m in ws.sent):
-                    break
-                await asyncio.sleep(0.01)
+            await eventually(lambda: any(m["type"] == "tts_end" for m in ws.sent), watch=worker_task)
             worker_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await worker_task
 
         assert [m["type"] for m in ws.sent] == ["tts_start", "tts_audio", "tts_audio", "tts_end"]
+
+
+class TestSentenceQueueBound:
+    @pytest.mark.asyncio
+    async def test_a_full_sentence_queue_blocks_content_and_never_the_flush_sentinel(self):
+        from autobot_shared.bounded_queue import BoundedEventQueue
+
+        queue = BoundedEventQueue(1)
+        await queue.put(("one", "v", "en"))
+        blocked = asyncio.ensure_future(queue.put(("two", "v", "en")))
+        await eventually(lambda: queue.waiting_putters, watch=blocked)  # the producer is parked waiting for room
+        assert not blocked.done()  # content waits, is not dropped
+
+        queue.put_overbound(None)  # flush sentinel never blocks
+        assert queue.get_nowait() == ("one", "v", "en")
+        assert queue.waiting_putters  # the sentinel still fills the bound: the producer stays parked
+        assert queue.get_nowait() is None  # consuming the sentinel frees the room
+        await asyncio.wait_for(blocked, 0.5)
+
+    @pytest.mark.asyncio
+    async def test_speak_sentence_on_a_full_queue_returns_promptly_with_an_error_frame_and_barge_in_still_works(self):
+        from api.voice_stream import _handle_ws_message
+        from autobot_shared.bounded_queue import BoundedEventQueue
+
+        ws = _FakeWebSocket()
+        queue = BoundedEventQueue(1)
+        queue.put_nowait(("one", "v", "en"))
+        states: list[str] = []
+
+        async def set_state(state):
+            states.append(state)
+
+        ctx = {
+            "cancel_tts": asyncio.Event(),
+            "tts_task": None,
+            "sentence_queue": queue,
+            "queue_worker_task": None,
+            "set_state": set_state,
+            "get_state": lambda: "idle",
+        }
+
+        await asyncio.wait_for(_handle_ws_message({"type": "speak_sentence", "text": "two"}, ws, ctx), 0.5)
+        assert ws.sent[-1]["type"] == "error" and ws.sent[-1]["code"] == "sentence_queue_full"
+        assert queue.qsize() == 1  # nothing was dropped or replaced
+
+        await asyncio.wait_for(_handle_ws_message({"type": "barge_in"}, ws, ctx), 0.5)
+        assert queue.empty() and states[-1] == "listening"
+        ctx["queue_worker_task"].cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await ctx["queue_worker_task"]
+
+
+class TestSentenceRejectionIsCounted:
+    @staticmethod
+    def _dropped() -> float:
+        from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
+
+        labels = {"namespace": "queues", "reason": "queue_full"}
+        return (
+            get_metrics_manager().registry.get_sample_value("autobot_websocket_messages_dropped_total", labels) or 0.0
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_rejected_sentence_increments_the_drop_count_and_an_admitted_one_does_not(self):
+        from api.voice_stream import _queue_sentence
+        from autobot_shared.bounded_queue import BoundedEventQueue
+
+        ws, queue = _FakeWebSocket(), BoundedEventQueue(1)
+        before = self._dropped()
+
+        await _queue_sentence({"text": "one"}, ws, queue)  # room: admitted
+        assert self._dropped() == before
+
+        await _queue_sentence({"text": "two"}, ws, queue)  # full: rejected
+        assert self._dropped() == before + 1
+        assert ws.sent[-1]["code"] == "sentence_queue_full"

@@ -12,7 +12,9 @@ because the forks did not share a name. Their behaviours differed in ways that m
 (fail-open vs per-worker enforcement; a rejected request extending the window), so picking the
 wrong one was a behaviour change, not a style choice.
 
-WHAT THIS DETECTS (behaviour first, one name signal as a backstop), per non-test module:
+WHAT THIS DETECTS (behaviour first, one name signal as a backstop), per non-test module. Test support
+(``tests/`` and ``testkit/`` directories, ``*_test.py``) is excluded: a recording fake that merely names
+sorted-set commands evaluates no window and admits nothing, so it is not a limiter implementation.
 
   counter-dict   a dict literal carrying both ``count`` and ``reset_time`` keys -- the
                  hand-rolled fixed-window counter the four MCP modules had.
@@ -113,7 +115,7 @@ DISTINCT_CONCEPTS: dict[str, str] = {
 
 
 def _is_test_path(path: str) -> bool:
-    return is_test_filename(path.rsplit("/", 1)[-1]) or "/tests/" in path
+    return is_test_filename(path.rsplit("/", 1)[-1]) or "/tests/" in path or "/testkit/" in path
 
 
 def _scanned_modules(root: Path) -> list[str]:
