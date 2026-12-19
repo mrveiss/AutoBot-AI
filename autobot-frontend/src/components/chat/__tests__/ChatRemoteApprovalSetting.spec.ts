@@ -97,20 +97,19 @@ describe('ChatRemoteApprovalSetting', () => {
     expect(wrapper.find('[data-testid="remote-approval-error"]').text()).toBe(key)
   })
 
-  it('keeps a save result when an earlier read finishes afterwards', async () => {
-    let releaseRead: (v: unknown) => void = () => {}
-    call.mockImplementation((method: string, path: string) => {
+  it("keeps the current session's target when the previous session's read finishes afterwards", async () => {
+    let releaseOldRead: (v: unknown) => void = () => {}
+    call.mockImplementation((method: string, path: string, opts?: { path?: { session_id?: string } }) => {
       if (path === '/api/chat/remote-approval/accounts') return Promise.resolve({ data: { accounts: [{ id: 'sec-1', name: 'S' }] } })
-      if (method === 'get') return new Promise((resolve) => { releaseRead = resolve })
-      return Promise.resolve(data({ registered: true, channel_id: 'C1' }))
+      if (method === 'get' && opts?.path?.session_id === SID) return new Promise((resolve) => { releaseOldRead = resolve })
+      return Promise.resolve(data({ session_id: 'sess-2', registered: true, channel_id: 'C1' }))
     })
     const wrapper = mount(ChatRemoteApprovalSetting, { props: { sessionId: SID }, global: { plugins: [i18n] } })
     await flushPromises()
-    await wrapper.find('[data-testid="remote-approval-secret"]').setValue('sec-1')
-    await wrapper.find('[data-testid="remote-approval-channel"]').setValue('C1')
-    await wrapper.find('[data-testid="remote-approval-save"]').trigger('click')
+    await wrapper.setProps({ sessionId: 'sess-2' })
     await flushPromises()
-    releaseRead(data({ registered: false }))
+    expect(wrapper.find('[data-testid="remote-approval-clear"]').exists()).toBe(true)
+    releaseOldRead(data({ registered: false }))
     await flushPromises()
     expect(wrapper.find('[data-testid="remote-approval-clear"]').exists()).toBe(true)
   })

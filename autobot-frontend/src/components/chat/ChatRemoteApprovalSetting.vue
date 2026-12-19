@@ -101,7 +101,11 @@ async function loadState(): Promise<void> {
 }
 
 function labelOf(secret: OwnSecret): string {
-  return accountLabel(secret, (date, id) => t('chat.settings.remoteApproval.slackAccountOption', { date, id }))
+  return accountLabel(secret, (date, id) =>
+    date
+      ? t('chat.settings.remoteApproval.slackAccountOption', { date, id })
+      : t('chat.settings.remoteApproval.slackAccountOptionUndated', { id }),
+  )
 }
 
 // Its own counter: only the latest accounts request may apply its result or its failure.
