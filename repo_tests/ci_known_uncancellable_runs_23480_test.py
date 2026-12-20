@@ -16,6 +16,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from repo_tests._paths import repo_root
 
+from tools.lint import _parse_cache as parse_cache
+
 WATCHDOG_PATH = repo_root() / "pipeline-scripts" / "ci_dispatch_watchdog.py"
 KNOWN_PATH = repo_root() / "pipeline-scripts" / "ci_known_uncancellable_runs.py"
 REPO = "mrveiss/AutoBot-AI"
@@ -151,7 +153,7 @@ def test_a_fresh_entry_whose_run_was_not_in_the_scan_is_still_verified(watchdog,
 
 
 def _known_literal():
-    tree = ast.parse(KNOWN_PATH.read_text(encoding="utf-8"))
+    tree = parse_cache.parse(KNOWN_PATH.read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "KNOWN_UNCANCELLABLE_RUNS":
             return node.value
