@@ -22,6 +22,7 @@ from initialization.router_registry import (
     load_core_routers,
     load_feature_routers,
     load_integration_routers,
+    load_log_purge_routers,
     load_mcp_routers,
     load_monitoring_routers,
     load_terminal_routers,
@@ -56,6 +57,7 @@ def load_optional_routers():
     optional_routers.extend(load_terminal_routers())
     optional_routers.extend(load_monitoring_routers())
     optional_routers.extend(load_integration_routers())
+    optional_routers.extend(load_log_purge_routers())  # #23456
     optional_routers.extend(load_feature_routers())
     optional_routers.extend(load_mcp_routers())
 

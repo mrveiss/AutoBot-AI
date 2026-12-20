@@ -25,7 +25,8 @@ from typing import TYPE_CHECKING
 
 from autobot_shared.logging_manager import get_logger
 from models.approval import ApprovalComment, ApprovalStatus
-from services.approval_execution import register_post_approval_action, verified_decider
+from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
+from services.approval_four_eyes import is_self_approval
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.log_env_override_scan import PurgeReport, purge_all
 
@@ -46,18 +47,20 @@ RESOURCE = "logs_dir"
 ROTATION_NOTE = "Credential rotation is a manual step and is NOT done by this action."
 
 
-def _summary(report: PurgeReport) -> str:
+def _summary(report: PurgeReport, self_approval: bool = False) -> str:
     total = sum(f.matches for f in report.files)
     parts = ", ".join(f"{f.name}: {f.matches}" for f in report.files) or "no matching lines"
     tail = f"; FAILED files: {', '.join(report.failed)}" if report.failed else ""
     tail += f"; skipped (too large): {', '.join(report.skipped)}" if report.skipped else ""
-    return f"Log purge dropped {total} line(s) ({parts}){tail}. {ROTATION_NOTE}"
+    note = " Self-approved by the only admin." if self_approval else ""
+    return f"Log purge dropped {total} line(s) ({parts}){tail}.{note} {ROTATION_NOTE}"
 
 
-def _details(report: PurgeReport, approval_id: str, approver: str) -> dict:
+def _details(report: PurgeReport, approval_id: str, approver: str, self_approval: bool) -> dict:
     return {
         "approval_id": approval_id,
         "approver": approver,
+        "self_approval": self_approval,
         "executed_at": datetime.now(timezone.utc).isoformat(),
         "files": [{"name": f.name, "dropped": f.matches} for f in report.files],
         "total_dropped": sum(f.matches for f in report.files),
@@ -76,28 +79,40 @@ def _require_approved(approval: "Approval") -> str:
     """The verified approver id; refuses (raises) unless a human approved this approval through the route."""
     decider = verified_decider(approval)
     if decider is None or approval.status != ApprovalStatus.APPROVED.value:
-        raise PermissionError(f"approval {approval.id} is not an approved decision; nothing was rewritten")
+        raise ActionRefused(f"approval {approval.id} is not an approved decision; nothing was rewritten")
     return str(decider)
+
+
+async def _review(approval: "Approval", session: "AsyncSession") -> bool:
+    """The four-eyes check, run before the decision commits and again before the purge: a second admin must
+    decide unless the proposer is the only admin (True flags that self-approval)."""
+    return await is_self_approval(approval, session, what="the log purge")
+
+
+async def _run_purge(attempt, approval_id: str) -> PurgeReport:
+    """Purge; whatever ends it (an error, a cancellation) gets its outcome row before it propagates."""
+    try:
+        return await asyncio.to_thread(purge_all)
+    except BaseException as exc:  # a cancelled purge is an outcome too; the original exception stays the one raised
+        await record_control_outcome(attempt, FAILED, type(exc).__name__, {"approval_id": approval_id})
+        raise
 
 
 async def execute_log_env_override_purge(approval: "Approval", session: "AsyncSession") -> None:
     """Purge the old-shape lines from the backend's own log files, audit it, and say rotation is manual."""
     approver = _require_approved(approval)
+    self_approval = await _review(approval, session)
     approval_id = str(approval.id)  # copied out: plain values only below
     attempt = await record_control_attempt(
         OPERATION, user_id=approver, resource=RESOURCE, details={"approval_id": approval_id}
     )
     if attempt is None:
         raise RuntimeError("the attempt audit row could not be written; nothing was rewritten")
-    try:
-        report = await asyncio.to_thread(purge_all)
-    except Exception as exc:
-        await record_control_outcome(attempt, FAILED, type(exc).__name__)
-        raise
+    report = await _run_purge(attempt, approval_id)
     ok = not report.failed
     outcome, failure = (SUCCESS, None) if ok else (FAILED, "partial")
-    await record_control_outcome(attempt, outcome, failure, _details(report, approval_id, approver))
-    await _comment(session, approval, _summary(report))
+    await record_control_outcome(attempt, outcome, failure, _details(report, approval_id, approver, self_approval))
+    await _comment(session, approval, _summary(report, self_approval))
     if not ok:
         raise RuntimeError("some log files could not be purged; see the approval comment")
 
@@ -105,7 +120,12 @@ async def execute_log_env_override_purge(approval: "Approval", session: "AsyncSe
 def register_log_env_override_purge_action() -> None:
     """Idempotent. Server-only and admin-only: the proposal is the proposer's to build, never a caller's."""
     register_post_approval_action(
-        ACTION, execute_log_env_override_purge, proposed_by=PROPOSED_BY, server_only=True, admin_only=True
+        ACTION,
+        execute_log_env_override_purge,
+        proposed_by=PROPOSED_BY,
+        server_only=True,
+        admin_only=True,
+        review=_review,
     )
 
 

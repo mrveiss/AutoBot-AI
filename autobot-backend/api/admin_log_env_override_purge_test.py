@@ -62,3 +62,13 @@ async def test_request_409_when_no_matches(tmp_path, monkeypatch):
     with pytest.raises(HTTPException) as err:
         await api.propose_log_purge(current_user={"user_id": "u"}, session=object())
     assert err.value.status_code == 409
+
+
+async def test_scan_runs_off_the_event_loop_thread(logs, monkeypatch):
+    import threading
+
+    seen = []
+    real = api.scan_log_files
+    monkeypatch.setattr(api, "scan_log_files", lambda: seen.append(threading.get_ident()) or real())
+    await api.scan_logs()
+    assert seen and seen[0] != threading.get_ident()

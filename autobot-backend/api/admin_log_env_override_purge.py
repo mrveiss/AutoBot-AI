@@ -14,6 +14,7 @@ The POST creates a request and returns. It rewrites nothing and cannot approve a
 the approval; ``*.gz`` and ``backup/`` copies are listed, not purged (#23494).
 """
 
+import asyncio
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -86,7 +87,7 @@ async def _create(service: ApprovalGateService, user: dict, result: ScanResult, 
 @router.get("/scan", response_model=ScanResponse)
 async def scan_logs() -> ScanResponse:
     """Count the matching lines per log file (no line text is returned or logged)."""
-    return _scan_response(scan_log_files())
+    return _scan_response(await asyncio.to_thread(scan_log_files))
 
 
 @router.post("/requests", response_model=PurgeRequestResponse, status_code=status.HTTP_201_CREATED)
@@ -94,7 +95,7 @@ async def propose_log_purge(
     current_user: dict = Depends(get_current_user), session: AsyncSession = Depends(get_db_session)
 ) -> PurgeRequestResponse:
     """Propose the purge: a request, not a rewrite. 409 when no file holds a matching line."""
-    result = scan_log_files()
+    result = await asyncio.to_thread(scan_log_files)
     if not result.files:
         raise HTTPException(status.HTTP_409_CONFLICT, "No log file holds a line in the old override format")
     service = ApprovalGateService(session)

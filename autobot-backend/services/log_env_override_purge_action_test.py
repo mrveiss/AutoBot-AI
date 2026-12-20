@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The approved-only executor of the env-override log purge (#23456, #17038)."""
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ import pytest
 
 from services import approval_execution
 from services import log_env_override_purge_action as action
-from services.approval_execution import set_verified_decider
+from services.approval_execution import ActionRefused, set_verified_decider
 from services.log_env_override_scan_test import OLD, OTHER, SECRET  # noqa: F401  (fixture-free constants)
 
 pytestmark = pytest.mark.asyncio
@@ -42,6 +43,11 @@ def audit(monkeypatch):
 
     monkeypatch.setattr(action, "record_control_attempt", attempt)
     monkeypatch.setattr(action, "record_control_outcome", outcome)
+
+    async def review(*_a, **_k):
+        return False
+
+    monkeypatch.setattr(action, "is_self_approval", review)
     return rows
 
 
@@ -70,7 +76,7 @@ def test_action_registered_server_only_admin_only_with_proposer():
 @pytest.mark.parametrize("status,decider", [("pending", True), ("approved", False), ("rejected", True)])
 async def test_no_purge_without_an_approved_approval(logs, audit, status, decider):
     before = (logs / "backend.log").read_bytes()  # noqa: async_blocking_io
-    with pytest.raises(PermissionError):
+    with pytest.raises(ActionRefused):
         await action.execute_log_env_override_purge(_approval(status, decider), _Session())
     assert (logs / "backend.log").read_bytes() == before  # noqa: async_blocking_io
     assert audit == []
@@ -119,3 +125,51 @@ async def test_no_matches_is_noop_success(tmp_path, monkeypatch, audit):
     await action.execute_log_env_override_purge(_approval(), _Session())
     assert (tmp_path / "a.log").read_text(encoding="utf-8") == OTHER  # noqa: async_blocking_io
     assert audit[1][1] == "success" and audit[1][3]["total_dropped"] == 0
+
+
+def test_review_is_wired_through_the_four_eyes_helper():
+    action.register_log_env_override_purge_action()
+    assert approval_execution._DECISION_REVIEWS[action.ACTION] is action._review
+
+
+async def test_review_delegates_to_is_self_approval(monkeypatch):
+    seen = {}
+
+    async def fake(approval, session, *, what):
+        seen["what"] = what
+        return True
+
+    monkeypatch.setattr(action, "is_self_approval", fake)
+    assert await action._review(_approval(), _Session()) is True and seen["what"] == "the log purge"
+
+
+async def test_sole_admin_self_approval_is_flagged_in_audit_and_comment(logs, audit, monkeypatch):
+    async def flagged(*_a, **_k):
+        return True
+
+    monkeypatch.setattr(action, "is_self_approval", flagged)
+    session = _Session()
+    await action.execute_log_env_override_purge(_approval(), session)
+    assert audit[1][3]["self_approval"] is True and "Self-approved by the only admin" in session.added[0].body
+
+
+async def test_four_eyes_refusal_rewrites_nothing(logs, audit, monkeypatch):
+    async def refuse(*_a, **_k):
+        raise ValueError("needs a different admin")
+
+    monkeypatch.setattr(action, "is_self_approval", refuse)
+    before = (logs / "backend.log").read_bytes()  # noqa: async_blocking_io
+    with pytest.raises(ValueError):
+        await action.execute_log_env_override_purge(_approval(), _Session())
+    assert (logs / "backend.log").read_bytes() == before and audit == []  # noqa: async_blocking_io
+
+
+async def test_cancellation_still_writes_the_outcome_row(logs, audit, monkeypatch):
+    async def cancelled(*_a, **_k):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(action.asyncio, "to_thread", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await action.execute_log_env_override_purge(_approval(), _Session())
+    assert [r[0] for r in audit] == ["attempt", "outcome"] and audit[1][1] == "failed"
+    assert audit[1][2] == "CancelledError"

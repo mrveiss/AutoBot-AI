@@ -12692,38 +12692,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/log-env-override-purge/scan": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["scan_logs_api_admin_log_env_override_purge_scan_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/log-env-override-purge/requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["propose_log_purge_api_admin_log_env_override_purge_requests_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/analytics/dashboard/overview": {
         parameters: {
             query?: never;
@@ -20862,6 +20830,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["propose_provider_key_migration_api_admin_provider_keys_migration_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/log-env-override-purge/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["scan_logs_api_admin_log_env_override_purge_scan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/log-env-override-purge/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_log_purge_api_admin_log_env_override_purge_requests_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -106548,44 +106548,6 @@ export interface operations {
             };
         };
     };
-    scan_logs_api_admin_log_env_override_purge_scan_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScanResponse"];
-                };
-            };
-        };
-    };
-    propose_log_purge_api_admin_log_env_override_purge_requests_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PurgeRequestResponse"];
-                };
-            };
-        };
-    };
     get_dashboard_overview_api_analytics_dashboard_overview_get: {
         parameters: {
             query?: never;
@@ -121143,6 +121105,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeyMigrationResponse"];
+                };
+            };
+        };
+    };
+    scan_logs_api_admin_log_env_override_purge_scan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanResponse"];
+                };
+            };
+        };
+    };
+    propose_log_purge_api_admin_log_env_override_purge_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeRequestResponse"];
                 };
             };
         };

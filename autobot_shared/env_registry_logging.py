@@ -114,3 +114,12 @@ register_env_var(
         component="logging",
     )
 )
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LOG_ENV_PURGE_MAX_CONTINUATION",
+        type=int,
+        default=20,
+        description="Most non-record continuation lines the env-override purge drops after one matched line (#23456).",
+        component="logging",
+    )
+)
