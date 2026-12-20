@@ -1,0 +1,74 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The LangSmith key is resolved from the vault on use, never from the environment (#23412)."""
+
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+import services.provider_key_vault as vault_mod
+from llm_shared.observability.langsmith_observer import LangSmithObserver
+from llm_shared.observability.tracing_config import LangSmithTracingConfig
+from services.provider_key_names import _CREDENTIAL_CONSUMERS, VAULT_RESOLVED_CREDENTIAL_NAMES
+
+_NAME = "LANGSMITH_API_KEY"
+
+
+@pytest.fixture
+def vault(monkeypatch):
+    monkeypatch.setattr(vault_mod, "_vault_state", vault_mod.VAULT_REACHABLE, raising=False)
+
+    def put(value: str) -> None:
+        monkeypatch.setitem(vault_mod._hydrated_keys, _NAME, value)
+
+    return put
+
+
+def test_name_is_vault_resolved_with_its_consumer():
+    assert _NAME in VAULT_RESOLVED_CREDENTIAL_NAMES
+    assert _CREDENTIAL_CONSUMERS[_NAME] == "llm_shared.observability.tracing_config"
+
+
+def test_env_key_names_offers_the_name_for_import(monkeypatch):
+    from services.provider_key_migration_action import env_key_names
+
+    monkeypatch.setenv(_NAME, "x")
+    assert _NAME in env_key_names()
+
+
+def test_the_environment_is_never_the_key(vault, monkeypatch):
+    vault("")
+    monkeypatch.setenv(_NAME, "env-only-value")
+    cfg = LangSmithTracingConfig()
+    assert cfg.api_key == "" and not cfg.enabled
+
+
+def test_rotation_rebuilds_the_client_from_the_new_key(vault):
+    first, second = MagicMock(), MagicMock()
+    client_cls = MagicMock(side_effect=[first, second])
+    vault("key-one")
+    with patch.dict("sys.modules", {"langsmith": MagicMock(Client=client_cls)}):
+        observer = LangSmithObserver(LangSmithTracingConfig())
+        assert observer._client is first
+        asyncio.run(observer.on_request(MagicMock(messages=[], metadata={}, request_id="r1"), {}))
+        vault("key-two")
+        asyncio.run(observer.on_request(MagicMock(messages=[], metadata={}, request_id="r2"), {}))
+    assert observer._client is second
+    assert [c.kwargs["api_key"] for c in client_cls.call_args_list] == ["key-one", "key-two"]
+    first.create_run.assert_called_once()
+    second.create_run.assert_called_once()
+
+
+def test_a_removed_key_stops_tracing_instead_of_keeping_the_old_client(vault):
+    client_cls = MagicMock(side_effect=[MagicMock(), MagicMock()])
+    vault("key-one")
+    with patch.dict("sys.modules", {"langsmith": MagicMock(Client=client_cls)}):
+        observer = LangSmithObserver(LangSmithTracingConfig())
+        vault("")
+        asyncio.run(observer.on_request(MagicMock(messages=[], metadata={}, request_id="r1"), {}))
+    assert observer._client is None and client_cls.call_count == 1

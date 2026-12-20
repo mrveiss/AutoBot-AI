@@ -45,6 +45,7 @@ from config.manager import get_config_manager
 from config.model_config import resolve_active_llm
 from services.config_service import ConfigService
 from services.llm_service import get_llm_service
+from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 
 # Import caching utilities from unified cache manager (P4 Cache Consolidation)
 from utils.advanced_cache_manager import cache_response
@@ -336,36 +337,33 @@ def _build_local_provider_status(local_config: dict, ollama_url: str) -> dict:
     }
 
 
-def _build_cloud_provider_status(cloud_config: dict) -> dict:
-    """
-    Build status dictionary for cloud LLM providers.
-
-    Issue #281: Extracted helper for cloud provider status building.
-
-    Args:
-        cloud_config: Cloud provider configuration
-
-    Returns:
-        Dictionary with openai and anthropic provider status
-    """
-    providers = cloud_config.get("providers", {})
-
-    openai_config = providers.get("openai", {})
-    anthropic_config = providers.get("anthropic", {})
-
+def _cloud_provider_entry(provider_config: dict, key_name: str, config_value: str, endpoint: str) -> dict:
+    """One cloud provider's status: connected when YAML or the vault resolver holds its key (#23412)."""
+    try:
+        present = bool(provider_config.get("api_key") or resolve_provider_key(key_name, config_value))
+    except VaultKeyUnavailableError:
+        present = False
     return {
-        "openai": {
-            "configured": bool(openai_config.get("api_key")),
-            "status": "connected" if openai_config.get("api_key") else "disconnected",
-            "model": openai_config.get("selected_model", ""),
-            "endpoint": openai_config.get("endpoint", "https://api.openai.com/v1"),
-        },
-        "anthropic": {
-            "configured": bool(anthropic_config.get("api_key")),
-            "status": ("connected" if anthropic_config.get("api_key") else "disconnected"),
-            "model": anthropic_config.get("selected_model", ""),
-            "endpoint": anthropic_config.get("endpoint", "https://api.anthropic.com/v1"),
-        },
+        "configured": present,
+        "status": "connected" if present else "disconnected",
+        "model": provider_config.get("selected_model", ""),
+        "endpoint": provider_config.get("endpoint", endpoint),
+    }
+
+
+def _build_cloud_provider_status(cloud_config: dict) -> dict:
+    """Status for the openai and anthropic cloud providers (Issue #281), key resolved vault-first (#23412)."""
+    providers = cloud_config.get("providers", {})
+    return {
+        "openai": _cloud_provider_entry(
+            providers.get("openai", {}), "OPENAI_API_KEY", ssot_config.openai_api_key, ssot_config.openai_endpoint
+        ),
+        "anthropic": _cloud_provider_entry(
+            providers.get("anthropic", {}),
+            "ANTHROPIC_API_KEY",
+            ssot_config.anthropic_api_key,
+            ssot_config.anthropic_endpoint,
+        ),
     }
 
 

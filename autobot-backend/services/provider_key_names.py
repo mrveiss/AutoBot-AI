@@ -106,6 +106,8 @@ SPEECH_PROVIDER_KEY_NAMES: frozenset[str] = frozenset(
 )
 #: Vertex AI service-account JSON (#23464): the JSON text itself, resolved on use; env is only an import source.
 VERTEX_SA_KEY_NAMES: frozenset[str] = frozenset({"VERTEX_AI_SERVICE_ACCOUNT_JSON"})  # pragma: allowlist secret
+#: Observability credentials (#23412): the LangSmith tracing key, resolved on use; env is only an import source.
+OBSERVABILITY_KEY_NAMES: frozenset[str] = frozenset({"LANGSMITH_API_KEY"})  # pragma: allowlist secret
 #: The full set of names eligible for capture-time mirroring and startup
 #: hydration -- provider-agnostic per #15267's suggestion, since this module
 #: is no longer LLM-only once search joins it.
@@ -119,6 +121,7 @@ VAULT_RESOLVED_CREDENTIAL_NAMES: frozenset[str] = (
     | REALTIME_VOICE_KEY_NAMES
     | SPEECH_PROVIDER_KEY_NAMES
     | VERTEX_SA_KEY_NAMES
+    | OBSERVABILITY_KEY_NAMES
 )
 
 #: Which module resolves each name -- the ``secret_dependencies`` edge
@@ -134,6 +137,7 @@ _CREDENTIAL_CONSUMERS: dict[str, str] = {
     **{name: "voice_processing.realtime.seam" for name in REALTIME_VOICE_KEY_NAMES},
     **{name: "voice_processing.providers.cloud.base" for name in SPEECH_PROVIDER_KEY_NAMES},
     **{name: "llm_shared.providers.vertexai" for name in VERTEX_SA_KEY_NAMES},
+    **{name: "llm_shared.observability.tracing_config" for name in OBSERVABILITY_KEY_NAMES},
     "SLACK_BOT_TOKEN": "integrations.capability_registry",  # pragma: allowlist secret  # nosec B105
     "DISCORD_BOT_TOKEN": "integrations.capability_registry",  # pragma: allowlist secret  # nosec B105
     "GOOGLE_API_KEY": "services.provider_health.providers",  # pragma: allowlist secret  # nosec B105

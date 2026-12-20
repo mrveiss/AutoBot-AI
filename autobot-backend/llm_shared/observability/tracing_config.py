@@ -13,7 +13,13 @@ from __future__ import annotations
 
 from pydantic_settings import BaseSettings
 
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import RedactedReprMixin
+from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
+
+logger = get_logger(__name__)
+
+_LANGSMITH_KEY_NAME = "LANGSMITH_API_KEY"  # vault name, #23412  # pragma: allowlist secret  # nosec B105
 
 
 class LangFuseTracingConfig(RedactedReprMixin, BaseSettings):
@@ -30,10 +36,18 @@ class LangFuseTracingConfig(RedactedReprMixin, BaseSettings):
 
 class LangSmithTracingConfig(RedactedReprMixin, BaseSettings):
     api_url: str = "https://api.smith.langchain.com"
-    api_key: str = ""
     project: str = "autobot"
 
     model_config = {"env_prefix": "LANGSMITH_", "extra": "ignore"}
+
+    @property
+    def api_key(self) -> str:
+        """The vaulted key, resolved on every read so a rotation applies (#23412); the env is never read."""
+        try:
+            return resolve_provider_key(_LANGSMITH_KEY_NAME, "")
+        except VaultKeyUnavailableError:
+            logger.error("LangSmith tracing: vault key %s is unavailable; tracing disabled", _LANGSMITH_KEY_NAME)
+            return ""
 
     @property
     def enabled(self) -> bool:

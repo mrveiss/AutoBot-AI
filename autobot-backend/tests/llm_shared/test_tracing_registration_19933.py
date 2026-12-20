@@ -15,13 +15,20 @@ KEY = "ls-" + "Qx9" * 12  # built at runtime: a literal key trips the secret sca
 LF_HOST = "http://lf.example:3000"
 
 
+def _vault(monkeypatch, value: str) -> None:
+    """Hold *value* under the LangSmith vault name (the key is vault-only, #23412)."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setattr(vault_mod, "_vault_state", vault_mod.VAULT_REACHABLE, raising=False)
+    monkeypatch.setitem(vault_mod._hydrated_keys, "LANGSMITH_API_KEY", value)
+
+
 @pytest.fixture()
 def registered(monkeypatch):
     """Run registration against a fake registry and fake client packages; yield the registered list."""
     from llm_shared.observability import tracing_registration as reg
 
     for name in (
-        "LANGSMITH_API_KEY",
         "LANGSMITH_API_URL",
         "LANGFUSE_HOST",
         "LANGFUSE_PUBLIC_KEY",
@@ -38,7 +45,7 @@ def registered(monkeypatch):
 
 def test_key_alone_with_the_default_url_registers_nothing(registered, monkeypatch):
     reg, got = registered
-    monkeypatch.setenv("LANGSMITH_API_KEY", KEY)
+    _vault(monkeypatch, KEY)
     reg.register_tracing_observers()
     assert got == []
 
@@ -55,7 +62,7 @@ def test_an_allowed_host_registers_the_observer(registered, monkeypatch):
 
 def test_a_failing_policy_registers_nothing_and_does_not_raise(registered, monkeypatch):
     reg, got = registered
-    monkeypatch.setenv("LANGSMITH_API_KEY", KEY)
+    _vault(monkeypatch, KEY)
     with patch.object(reg, "destination_allowed", side_effect=RuntimeError(KEY)):
         reg.register_tracing_observers()
     assert got == []
@@ -63,7 +70,7 @@ def test_a_failing_policy_registers_nothing_and_does_not_raise(registered, monke
 
 def test_a_failing_origin_lookup_does_not_break_registration(registered, monkeypatch):
     reg, got = registered
-    monkeypatch.setenv("LANGSMITH_API_KEY", KEY)
+    _vault(monkeypatch, KEY)
     monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL", "true")
     with patch("llm_shared.observability.tracing_policy.is_public_url", side_effect=OSError("dns")):
         reg.register_tracing_observers()
@@ -87,7 +94,7 @@ def test_logs_on_the_active_and_failing_paths_carry_no_key(registered, monkeypat
     monkeypatch.setenv("LANGFUSE_HOST", LF_HOST)
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pub-" + KEY)
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", KEY)
-    monkeypatch.setenv("LANGSMITH_API_KEY", KEY)
+    _vault(monkeypatch, KEY)
     monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOWED_ORIGINS", LF_HOST)
     reg.register_tracing_observers()
     logged = " ".join(r.getMessage() for r in caplog.records)
