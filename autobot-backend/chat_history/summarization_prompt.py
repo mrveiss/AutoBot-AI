@@ -196,15 +196,16 @@ async def summarizer_metadata(model_name: Optional[str]) -> Dict[str, Dict[str, 
 
     A summary needs no reasoning, and a thinking model otherwise spends the deadline on it (#23532). The
     capability gate and the field are the chat's own (``ollama_think_kwargs``), so no model without the
-    capability gets a ``think`` field; no model named (the gateway's default) sends none either.
+    capability gets a ``think`` field. With no model named, the gateway's Ollama provider uses
+    ``LLMSettings().default_model``; that model is the one gated.
     """
-    if not model_name:
-        return {}
     from autobot_shared.ollama_urls import ollama_generate_url
     from autobot_shared.ssot_config import config
     from chat_workflow.reasoning_kwargs import ollama_think_kwargs
+    from llm_shared.models import LLMSettings
 
-    think = await ollama_think_kwargs(model_name, ollama_generate_url(config.ollama_url), False)
+    model = model_name or LLMSettings().default_model
+    think = await ollama_think_kwargs(model, ollama_generate_url(config.ollama_url), False)
     return {"metadata": think} if think else {}
 
 

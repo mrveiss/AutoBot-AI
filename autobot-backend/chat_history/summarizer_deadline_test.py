@@ -6,6 +6,7 @@
 
 import asyncio
 from types import SimpleNamespace
+from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -36,7 +37,7 @@ async def test_a_timed_out_refresh_logs_its_reason_never_an_empty_error():
     assert "deadline" in log.error.call_args.args[1]
 
 
-async def _chat_kwargs(model: str, supports_thinking: bool) -> dict:
+async def _chat_kwargs(model: Optional[str], supports_thinking: bool) -> dict:
     gateway = MagicMock()
     gateway.chat = AsyncMock(return_value=SimpleNamespace(content="S", error=None, usage=None))
     with patch(
@@ -53,6 +54,20 @@ async def test_the_gateway_call_carries_the_deadline_as_timeout_and_turns_thinki
     kwargs = await _chat_kwargs("qwen3.5:9b", True)
     assert kwargs["timeout"] == int(summarizer_deadline_seconds(200))
     assert kwargs["metadata"] == {"think": False}
+
+
+@pytest.mark.asyncio
+async def test_no_model_named_gates_on_the_gateways_default_model():
+    seen = AsyncMock(return_value=True)
+    with patch("llm_shared.models.LLMSettings") as settings:
+        settings.return_value.default_model = "default-thinker:9b"
+        with patch("chat_workflow.reasoning_kwargs.resolve_model_supports_thinking", seen):
+            gateway = MagicMock()
+            gateway.chat = AsyncMock(return_value=SimpleNamespace(content="S", error=None, usage=None))
+            await ConversationSummarizer(gateway=gateway).summarize_messages([{"role": "user", "content": "x"}], None)
+    assert seen.await_args.args[0] == "default-thinker:9b"
+    assert gateway.chat.await_args.kwargs["metadata"] == {"think": False}
+    assert "model_name" not in gateway.chat.await_args.kwargs
 
 
 @pytest.mark.asyncio
