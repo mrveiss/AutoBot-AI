@@ -16,7 +16,6 @@ from typing import Any, Callable, Iterable, List, Set
 from autobot_shared.logging_manager import get_logger
 from knowledge.chunk_identity import DOC_ID_LENGTH, doc_chunk_id
 from knowledge.retrieval_invalidation import invalidates_retrieval_caches
-from utils.chroma_paging import gather_pages_sync
 
 logger = get_logger(__name__)
 
@@ -26,7 +25,9 @@ chunk_base_id = doc_chunk_id  # the one definition lives in knowledge.chunk_iden
 
 def _ids_for(collection: Any, rel_path: str, run_token: str | None = None) -> Set[str]:
     """Ids of the file's rows; with *run_token*, only the rows that run wrote."""
-    got = gather_pages_sync(collection.get, where={"file_path": rel_path}, include=["metadatas"])
+    from utils.chromadb_client import get_all_paginated
+
+    got = get_all_paginated(collection, where={"file_path": rel_path}, include=["metadatas"])
     ids = got.get("ids") or []
     metas = got.get("metadatas") or [{}] * len(ids)
     return {i for i, m in zip(ids, metas) if run_token is None or (m or {}).get("index_run") == run_token}

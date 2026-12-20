@@ -89,14 +89,18 @@ def iter_collection_pages_sync(
 _DEFAULT_INCLUDE = ("documents", "metadatas")
 
 
-def _merge_into(merged: dict[str, Any], page: Mapping[str, Any]) -> None:
-    """Append every list-valued field of ``page`` onto ``merged`` (missing fields start empty)."""
+def merge_page(merged: dict[str, Any], page: Mapping[str, Any]) -> None:
+    """Append every row field of ``page`` onto ``merged``: a field the page carries as ``None`` is an empty list.
+
+    The one merge behind :func:`gather_pages` and ``utils.chromadb_client.get_all_paginated``.  ``included`` is
+    the echo of the request, not rows, so it is not accumulated.
+    """
     for key, value in page.items():
-        if value is not None and key != "included":
-            merged.setdefault(key, []).extend(value)
+        if key != "included":
+            merged.setdefault(key, []).extend([] if value is None else value)
 
 
-def _empty_result(include: Any) -> dict[str, Any]:
+def empty_result(include: Any) -> dict[str, Any]:
     """The shape an empty ``get`` returns: ``ids`` plus one empty list per requested field."""
     fields = _DEFAULT_INCLUDE if include is None else include
     return {"ids": [], **{field: [] for field in fields}}
@@ -109,19 +113,9 @@ async def gather_pages(read: Callable[..., Any], *, page_size: int | None = None
     read in full before the caller mutates anything, so offsets never shift under the scan. ``page_size``
     defaults to ``METADATA_PAGE_SIZE`` read at call time.
     """
-    merged = _empty_result(kwargs.get("include"))
+    merged = empty_result(kwargs.get("include"))
     async for page in iter_collection_pages(read, page_size=page_size or METADATA_PAGE_SIZE, **kwargs):
-        _merge_into(merged, page)
-    return merged
-
-
-def gather_pages_sync(
-    read: Callable[..., Mapping[str, Any]], *, page_size: int | None = None, **kwargs: Any
-) -> dict[str, Any]:
-    """Synchronous twin of :func:`gather_pages`."""
-    merged = _empty_result(kwargs.get("include"))
-    for page in iter_collection_pages_sync(read, page_size=page_size or METADATA_PAGE_SIZE, **kwargs):
-        _merge_into(merged, page)
+        merge_page(merged, page)
     return merged
 
 

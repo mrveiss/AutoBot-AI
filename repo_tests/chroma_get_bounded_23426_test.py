@@ -53,11 +53,11 @@ def _discover(root: Path) -> list[str]:
     return sites
 
 
-#: 27 resolved collection reads when this guard landed (#23426); growth leaves room for new ones.
+#: 26 resolved collection reads when this guard landed (#23426); growth leaves room for new ones.
 GET_SITES = declare(
     "chroma-get-bounded-23426",
     discover=_discover,
-    floor=27,
+    floor=26,
     growth=20,
     what="production Chroma collection .get call sites (path:line, #23426)",
 )

@@ -186,7 +186,11 @@ async def test_entity_history_failure_mid_scan_returns_empty():
 # --- services/knowledge/doc_index_orphans.py: the file's ids ------------------------------------------------------
 
 
-@pytest.mark.parametrize("total", SIZES)
+GATHER_PAGE = 500  # ``get_all_paginated``'s page size (the SQLite 999-variable limit, #1361)
+GATHER_SIZES = [1201, 1000, 0]  # a short last page, an exact multiple of the page, an empty collection
+
+
+@pytest.mark.parametrize("total", GATHER_SIZES)
 def test_ids_for_a_file_spans_pages(total):
     rows = [(f"id{i}", {"file_path": "a.md", "index_run": "r1"}, "") for i in range(total)]
     col = PagedCollection(rows + [("x", {"file_path": "b.md"}, "")])
@@ -195,6 +199,8 @@ def test_ids_for_a_file_spans_pages(total):
     assert _ids_for(col, "a.md", "r1") == {f"id{i}" for i in range(total)}
     assert _ids_for(col, "a.md", "never-written") == set()
     assert all(c["where"] == {"file_path": "a.md"} for c in col.calls)
+    per_scan = [GATHER_PAGE * k for k in range(total // GATHER_PAGE + 1)]
+    assert col.offsets() == per_scan * 3  # three scans: existing_ids and the two _ids_for calls
 
 
 @pytest.mark.asyncio
@@ -207,11 +213,11 @@ async def test_drop_stale_chunks_scans_the_whole_file_before_it_deletes():
 
     assert dropped == 6
     assert sorted(col.deleted[0]) == [f"old{i}" for i in range(6)]
-    assert col.offsets() == [0, 3, 6]
+    assert col.offsets() == [0]  # 7 rows fit one 500-row page
 
 
 def test_ids_for_a_file_failure_mid_scan_raises_as_before():
-    col = PagedCollection([(f"id{i}", {"file_path": "a.md"}, "") for i in range(7)], fail_at_call=2)
+    col = PagedCollection([(f"id{i}", {"file_path": "a.md"}, "") for i in range(1200)], fail_at_call=2)
     with pytest.raises(ConnectionError):
         existing_ids(col, "a.md")
 
@@ -276,7 +282,7 @@ def test_has_reachable_vector_failure_mid_scan_raises_as_before(monkeypatch):
         vector_repair.has_reachable_vector(col, "f1")
 
 
-# --- utils/chroma_paging.py: gather_pages / gather_pages_sync ------------------------------------------------------
+# --- utils/chroma_paging.py: gather_pages; utils/chromadb_client.py: get_all_paginated ----------------------------
 
 
 @pytest.mark.asyncio
@@ -292,19 +298,57 @@ async def test_gather_pages_returns_one_get_shaped_mapping(total):
     assert col.offsets() == _offsets(total)
 
 
-def test_gather_pages_sync_matches_the_async_shape_and_keeps_include():
-    col = PagedCollection(_rows(7))
-
-    merged = chroma_paging.gather_pages_sync(col.get, include=["metadatas"])
-
-    assert set(merged) == {"ids", "metadatas"} and len(merged["ids"]) == 7
-
-
-def test_an_empty_scan_still_carries_every_requested_field():
+@pytest.mark.asyncio
+async def test_an_empty_gather_still_carries_every_requested_field():
     """Callers index ``result["metadatas"]`` on an empty collection as they did on an empty ``get``."""
-    assert chroma_paging.gather_pages_sync(PagedCollection([]).get, include=["documents"]) == {
-        "ids": [],
-        "documents": [],
+    empty = PagedCollection([], is_async=True)
+    assert await chroma_paging.gather_pages(empty.get, include=["documents"]) == {"ids": [], "documents": []}
+    assert await chroma_paging.gather_pages(empty.get, include=[]) == {"ids": []}
+    assert set(await chroma_paging.gather_pages(empty.get)) == {"ids", "documents", "metadatas"}
+
+
+@pytest.mark.parametrize("total", GATHER_SIZES)
+def test_get_all_paginated_merges_every_page_in_order(total):
+    from utils.chromadb_client import get_all_paginated
+
+    col = PagedCollection(_rows(total, k="v") + [("x", {"k": "other"}, "")])
+
+    merged = get_all_paginated(col, where={"k": "v"})
+
+    assert merged["ids"] == [f"id{i}" for i in range(total)]
+    assert [m["n"] for m in merged["metadatas"]] == list(range(total))
+    assert set(merged) == {"ids", "metadatas"}  # include defaults to ["metadatas"]
+    assert [c["offset"] for c in col.calls] == [GATHER_PAGE * k for k in range(total // GATHER_PAGE + 1)]
+    assert all(c["limit"] == GATHER_PAGE and c["where"] == {"k": "v"} for c in col.calls)
+
+
+def test_get_all_paginated_empty_shape_matches_the_old_loop_for_the_fields_callers_read():
+    """Old body: the empty page's own keys, as lists.  Callers read ids/metadatas/documents, all still lists."""
+    from utils.chromadb_client import get_all_paginated
+
+    empty = PagedCollection([])
+    assert get_all_paginated(empty) == {"ids": [], "metadatas": []}
+    assert get_all_paginated(empty, include=["documents", "metadatas"]) == {"ids": [], "documents": [], "metadatas": []}
+    assert get_all_paginated(empty, where={"a": 1}, include=[]) == {"ids": []}
+
+
+def test_get_all_paginated_keeps_a_none_field_as_an_empty_list_and_page_size_override():
+    from utils.chromadb_client import get_all_paginated
+
+    class _Pages:
+        def get(self, limit, offset, where=None, include=None):
+            rows = [("a", None), ("b", None), ("c", None)][offset : offset + limit]
+            return {"ids": [r[0] for r in rows], "metadatas": [{} for _ in rows], "embeddings": None}
+
+    assert get_all_paginated(_Pages(), page_size=2) == {
+        "ids": ["a", "b", "c"],
+        "metadatas": [{}, {}, {}],
+        "embeddings": [],
     }
-    assert chroma_paging.gather_pages_sync(PagedCollection([]).get, include=[]) == {"ids": []}
-    assert set(chroma_paging.gather_pages_sync(PagedCollection([]).get)) == {"ids", "documents", "metadatas"}
+
+
+def test_get_all_paginated_failure_mid_scan_raises_as_before():
+    from utils.chromadb_client import get_all_paginated
+
+    with pytest.raises(ConnectionError):
+        get_all_paginated(PagedCollection(_rows(1200), fail_at_call=2))

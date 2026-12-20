@@ -28,7 +28,6 @@ from services.knowledge.cognition_seeder import (
 )
 from tests.fixtures import write_text_async
 from tests.fixtures.paged_collection import PagedCollection
-from utils import chroma_paging
 from utils.text_chunking import chunk_text
 
 
@@ -336,19 +335,20 @@ def test_cold_start_seeded_beats_unseeded() -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_seed_status_pages_a_collection_larger_than_one_page(monkeypatch) -> None:
-    monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 4)
+async def test_get_seed_status_pages_a_collection_larger_than_one_page() -> None:
     seeder = _make_seeder()
     coll_meta = MagicMock()
     coll_meta.name = "cognition_store"
     seeder._client.list_collections.return_value = [coll_meta]
-    # 8 seeded rows: an exact multiple of the page, so the scan ends on an empty trailing page.
-    metas = [{"seeded": "true", "relative_path": f"p{i % 2}.md", "seeded_at": f"2026-01-0{i + 1}"} for i in range(8)]
-    rows = [(f"s{i}", meta, "") for i, meta in enumerate(metas)]
-    collection = PagedCollection(rows)
+    # 1000 seeded rows = two full 500-row pages: the scan ends on an empty trailing page.
+    metas = [
+        {"seeded": "true", "relative_path": f"p{i % 2}.md", "seeded_at": f"2026-01-{i % 28 + 1:02d}"}
+        for i in range(1000)
+    ]
+    collection = PagedCollection([(f"s{i}", meta, "") for i, meta in enumerate(metas)])
     seeder._client.get_collection.return_value = collection
 
     (status,) = await seeder.get_seed_status()
 
-    assert status.document_count == 8 and status.sources == ["p0.md", "p1.md"] and status.seeded_at == "2026-01-08"
-    assert collection.offsets() == [0, 4, 8]
+    assert status.document_count == 1000 and status.sources == ["p0.md", "p1.md"] and status.seeded_at == "2026-01-28"
+    assert collection.offsets() == [0, 500, 1000]
