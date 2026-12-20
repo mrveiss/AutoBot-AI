@@ -78,7 +78,7 @@ def test_streaming_metadata_is_content():
 async def test_a_final_error_is_admitted_past_a_full_queue_without_blocking():
     queue = _queue(1)
     await turn_control.emit_turn_message_async(queue, {"type": "response", "content": "a"})
-    final = {"type": "error", "content": "boom", "metadata": {"final": True}}
+    final = {"type": "error", "content": "boom", "metadata": {turn_control.FINAL_ERROR_KEY: True}}
 
     await asyncio.wait_for(turn_control.emit_turn_message_async(queue, final), 0.5)
 

@@ -164,7 +164,7 @@ async def _finish_failed(turn: _Turn, queue: BoundedEventQueue, exc: Exception, 
 #: persisting; keep that early return or this marker becomes wrong). ``manager._create_llm_service_error`` is NOT one:
 #: the turn goes on to persist and may stream the proof after it. The key is also stored with the message in history,
 #: where nothing reads it.
-FINAL_ERROR_KEY = "final"
+FINAL_ERROR_KEY = "turn_final"  # namespaced: "final" alone is a transcript flag in voice_stream
 
 
 def final_error_message(content: str) -> dict:
@@ -182,7 +182,7 @@ def _is_progress(data: Any) -> bool:
 
 
 def _is_terminal_error(data: Any) -> bool:
-    """True only for an ``error`` explicitly marked ``metadata["final"]``: the one that ends the turn.
+    """True only for an ``error`` explicitly marked ``metadata[FINAL_ERROR_KEY]``: the one that ends the turn.
 
     ``type == "error"`` alone is NOT final: tool-dispatch and tool-handler failures (``tool_dispatch_guards.py``,
     ``tool_handler.py``, ``tool_permission_gate.py``) stream ``type="error"`` items repeatedly inside one turn, so

@@ -195,7 +195,9 @@ class BoundedEventQueue:
         A producer emits at most one or two of these in its lifetime, so admitting them past the bound cannot grow
         the queue without limit; the over-bound warning is for producers that can (:meth:`put_overbound`). The
         promise is enforced: more than ``TERMINAL_OVERBOUND_WARN_AFTER`` admissions past the bound in one episode
-        log one warning, naming a producer that is not terminal-only (#23269).
+        log one warning, naming a producer that is not terminal-only (#23269). The threshold assumes at most that
+        many terminal producers share one queue: ``api/chat_compare.py`` sends one end sentinel per model, so a
+        comparison of more models than that, on a full queue, logs this warning once without a faulty producer.
         """
         if self.full():
             self._terminal_overbound += 1

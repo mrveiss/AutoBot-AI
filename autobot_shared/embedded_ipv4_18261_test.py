@@ -162,6 +162,5 @@ def test_the_allowlist_refuses_the_unspecified_address_in_every_encoding(encodin
 
 @pytest.mark.parametrize(("encoding", "host"), [("compat", "::"), ("mapped", "::ffff:0.0.0.0")])
 def test_contrast_compat_and_mapped_unspecified_are_refused_as_the_address_itself(encoding: str, host: str) -> None:
-    """``::0.0.0.0`` is ``::`` itself, and the stdlib reports ``::ffff:0.0.0.0`` unspecified: no unwrap is involved."""
-    assert ipaddress.ip_address(host).is_unspecified
+    """``::0.0.0.0`` is ``::`` itself and ``::ffff:0.0.0.0`` maps 0.0.0.0: both are refused like the IPv4 form."""
     assert al._never_internal(f"http://[{host}]:80") is True

@@ -162,7 +162,7 @@ class TestSentenceQueueBound:
         await eventually(lambda: queue.waiting_putters, watch=blocked)  # the producer is parked waiting for room
         assert not blocked.done()  # content waits, is not dropped
 
-        queue.put_terminal(None)  # flush sentinel never blocks
+        queue.put_terminal(None)  # the terminal sentinel never blocks (the flush itself is covered below)
         assert queue.get_nowait() == ("one", "v", "en")
         assert queue.waiting_putters  # the sentinel still fills the bound: the producer stays parked
         assert queue.get_nowait() is None  # consuming the sentinel frees the room
