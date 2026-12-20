@@ -193,4 +193,5 @@ async def test_tiny_cap_never_yields_a_header_only_block() -> None:
     with patch("api.browser_mcp.send_to_browser_vm", _vm(PAGE)), patch.object(handler_module, "cap_entries") as cap:
         cap.return_value = []
         out = await mixin._web_search_via_browser_vm("q", "s")
-    assert FALLBACK_FLAG in out or "No search results" in out
+    cap.assert_called_once()
+    assert out == "No search results found for: q"  # an empty capped list falls back, never a header-only block
