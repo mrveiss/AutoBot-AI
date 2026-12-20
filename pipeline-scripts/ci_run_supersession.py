@@ -423,7 +423,7 @@ def collect_supersession_population(api: RunLister, queued: Sequence[Dict[str, A
     return list(by_id.values())
 
 
-def _superseded_run_line(run: Dict[str, Any], now: datetime, run_url: Callable[[Dict[str, Any]], str]) -> str:
+def superseded_run_line(run: Dict[str, Any], now: datetime, run_url: Callable[[Dict[str, Any]], str]) -> str:
     waited = age_minutes(run.get("created_at"), now)
     waited_text = f"{waited:.0f}m" if waited is not None else "unknown"
     return (
@@ -441,6 +441,7 @@ def superseded_report_lines(
     grace_minutes: int,
     run_url: Callable[[Dict[str, Any]], str],
     reported_cap: int = DEFAULT_SUPERSEDED_REPORTED,
+    skipped_known: int = 0,
 ) -> List[str]:
     """The human-readable report for a supersession scan, found or not found.
 
@@ -459,6 +460,8 @@ def superseded_report_lines(
         f"Supersession scan: {len(superseded)} stuck predecessor(s) "
         f"among {population_size} live run(s) [{selectors}]."
     ]
+    if skipped_known:  # #23480: said on the first line, so a smaller count is never mistaken for a cleaner queue
+        lines[0] += f" {skipped_known} more skipped as known-uncancellable (#23480)."
     if not superseded:
         return lines
     lines.append(
@@ -468,7 +471,7 @@ def superseded_report_lines(
         "run in its group cannot start."
     )
     for run in superseded[:reported_cap]:
-        lines.append(_superseded_run_line(run, now, run_url))
+        lines.append(superseded_run_line(run, now, run_url))
     if len(superseded) > reported_cap:
         lines.append(f"  ... and {len(superseded) - reported_cap} more (output capped at {reported_cap}).")
     lines.append(

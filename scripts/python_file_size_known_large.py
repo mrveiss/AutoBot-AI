@@ -69,7 +69,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/api_endpoint_migrations_test.py": 22709,
     "autobot-backend/api/auth.py": 646,
     "autobot-backend/api/batch_jobs.py": 856,  # #21653: 909 -> 867
-    "autobot-backend/api/browser_mcp.py": 1320,
+    "autobot-backend/api/browser_mcp.py": 1293,
     "autobot-backend/api/cache_management.py": 670,
     "autobot-backend/api/chat.py": 2545,  # #20195, #20852; #21664: 2625->2624; #23259: 2607->2604; #23416: 2604->2545
     "autobot-backend/api/chat_sessions.py": 1653,  # #21664: 1859 -> 1794; #18890: -> 1714; #21898: -> 1712
@@ -91,7 +91,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/files.py": 1239,
     "autobot-backend/api/filesystem_mcp.py": 1952,
     "autobot-backend/api/git_mcp.py": 1336,
-    "autobot-backend/api/http_client_mcp.py": 941,
+    "autobot-backend/api/http_client_mcp.py": 910,
     "autobot-backend/api/ide_integration.py": 923,
     "autobot-backend/api/knowledge.py": 3254,
     "autobot-backend/api/knowledge_api_integration_test.py": 623,
@@ -470,7 +470,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/ssot_constants.py": 859,
     "autobot_shared/user_management/team_service.py": 659,
     "pipeline-scripts/check-pre-commit-hook-pr_test.py": 734,
-    "pipeline-scripts/ci_dispatch_watchdog.py": 1229,  # #13439: supersession split to ci_run_supersession.py
+    "pipeline-scripts/ci_dispatch_watchdog.py": 1225,  # #13439: supersession split to ci_run_supersession.py
     "pipeline-scripts/detect-hardcoded-values_test.py": 653,
     "repo_tests/ci_dispatch_watchdog_test.py": 1273,
     "repo_tests/enum_union_guard_test.py": 797,

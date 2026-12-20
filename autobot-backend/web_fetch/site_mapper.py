@@ -25,7 +25,6 @@ import xml.etree.ElementTree as ET  # nosec B405  # sitemap XML from crawled URL
 from typing import List
 from urllib.parse import urlparse
 
-from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -69,14 +68,12 @@ async def _fetch_xml(url: str) -> str | None:
     try:
         import aiohttp
 
+        from autobot_shared.security.ssrf_guard import pinned_request_with_redirects
+
         timeout = aiohttp.ClientTimeout(total=_SITEMAP_TIMEOUT)
-        async with get_http_client().tracked_request(
-            "GET",
-            url,
-            timeout=timeout,
-            allow_redirects=True,
-            suppress_error_log=True,
-        ) as resp:
+        # #17827: sitemap URLs come from crawled (remote-controlled) XML, so every redirect hop is re-resolved
+        # and pinned to a public address by the shared guarded fetch instead of followed by the pooled client.
+        async with pinned_request_with_redirects("GET", url, timeout=timeout) as resp:
             if resp.status == 200:
                 return await resp.text(encoding="utf-8", errors="replace")
             logger.debug("sitemap fetch HTTP %s for %s", resp.status, url)
@@ -242,8 +239,7 @@ class SiteMapper:
     Usage::
 
         result = await SiteMapper.map_site("example.com")
-        for entry in result.entries:
-            print(entry.url, entry.depth)
+        urls = [entry.url for entry in result.entries]
     """
 
     @classmethod

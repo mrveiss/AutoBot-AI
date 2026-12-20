@@ -32,7 +32,11 @@ def initialize_providers():
     - Local pinned Whisper (priority 5) is the default for the Generic languages
     - Generic provider is fallback for all languages (priority 0)
 
-    Cloud providers are credential-gated: only registered when API key present.
+    Cloud providers are credential-gated AT STARTUP: one is registered only when the vault holds its key then
+    (#23409). A key stored on /secrets after startup is therefore not registered until the next restart. Registering
+    every cloud provider and gating per call was not done on purpose: ``get_provider`` returns the first registered
+    provider without an availability check, and the chain's "external fallthrough refused" reasons would change for
+    unconfigured providers. Once registered, a rotation takes effect without a restart (the key is read per call).
     Never crashes startup — each cloud registration is wrapped in try/except.
 
     Idempotent per registry (#22302). Startup imports this module, whose import already calls it, and then
