@@ -192,3 +192,10 @@ async def test_escalation_error_is_logged_with_exc_info_and_resets_session():
         await wait_until(lambda: SID not in sf._escalations)
     assert err.call_args.kwargs.get("exc_info") is not None
     assert session.interaction_required is False
+
+
+@pytest.mark.asyncio
+async def test_escalation_that_found_no_session_counts_as_unsolved_without_raising():
+    done = asyncio.get_running_loop().create_future()
+    done.set_result(None)  # _run_escalation returns None when the weakref'd session is already gone
+    assert sf._escalation_outcome("gone", done) is False

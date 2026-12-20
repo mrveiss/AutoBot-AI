@@ -117,7 +117,7 @@ def _escalation_outcome(session_id: str, task: asyncio.Task) -> bool:
     elif task.exception() is not None:
         logger.error("CAPTCHA escalation failed for session %s", session_id, exc_info=task.exception())
     else:
-        return bool(task.result().success)
+        return bool(getattr(task.result(), "success", False))  # None: the session was gone before the wait began
     return False
 
 
