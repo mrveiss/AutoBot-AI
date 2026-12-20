@@ -298,6 +298,13 @@ const router = createRouter({
           meta: { title: 'LLM Configuration', parent: 'settings', admin: true }
         },
         {
+          // #23316: TTS worker settings (the audio watermark switch)
+          path: 'admin/tts-worker',
+          name: 'settings-admin-tts-worker',
+          component: () => import('@/views/settings/admin/TtsWorkerSettings.vue'),
+          meta: { title: 'TTS Worker', parent: 'settings', admin: true }
+        },
+        {
           // GH#8998 / #10488: LLM fallback monitoring moved from user frontend to SLM admin
           path: 'admin/llm-fallbacks',
           name: 'settings-admin-llm-fallbacks',
