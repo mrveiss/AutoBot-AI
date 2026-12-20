@@ -25,7 +25,7 @@ _TOOL = ToolDefinition(
 
 
 def _make_provider() -> OllamaRequestExecutor:
-    settings = LLMSettings()
+    settings = LLMSettings(_env_file=None)
     streaming_manager = MagicMock()
     streaming_manager.should_use_streaming.return_value = False
     return OllamaRequestExecutor(settings=settings, streaming_manager=streaming_manager)
