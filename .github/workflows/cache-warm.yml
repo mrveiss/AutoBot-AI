@@ -16,9 +16,9 @@
 # or the setup-python-suite action, so the next stack does not miss.
 #
 # Any merge that touches `.github/actions/setup-python-suite/action.yml`, `scripts/ci/host_venv_cache.sh`, the
-# requirements-ci files (`requirements-ci.txt`, `requirements-ci/`, `requirements-ci-test.txt`) or `constraints/`
-# changes the venv keys. Stacks stay cold until the next 04:50 UTC run or a manual
-# `gh workflow run cache-warm.yml --ref main`.
+# requirements-ci files (`requirements-ci.txt`, `requirements-ci/`, `requirements-ci-test.txt`),
+# `autobot-slm-backend/requirements.txt` (the SLM key) or `constraints/` changes the venv keys.
+# Stacks stay cold until the next 04:50 UTC run or a manual `gh workflow run cache-warm.yml --ref main`.
 #
 # A cold cache costs time, never correctness: a miss on a stack run installs from the mirror as it always did.
 # Failure reporting is the daily scheduled-failure sweep (scheduled-failure-report.yml).

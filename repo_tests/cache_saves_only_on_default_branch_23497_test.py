@@ -21,9 +21,9 @@ from repo_tests._pr_dispatch import REPO_ROOT, WORKFLOW_GLOBS, action_files
 
 # Any save whose key names a venv or apt cache, or is a step output (the keys are built in shell, so a renamed
 # step id still counts), is guarded. The other cache families are not: they have their own homes.
-_KEY_MARKERS = ("venv", "apt", ".outputs.")
+_KEY_MARKERS = re.compile(r"venv|(?<![a-z])apt(?![a-z])|\.outputs\.|\benv\.")
 _OTHER_FAMILIES = ("test-durations-", "${{ inputs.cache-key }}")  # test-durations.yml (#22743), smoke-images action
-_NEGATED = re.compile(r"!\s*\(?\s*github\.ref\s*==")
+_LOGICAL_NOT = re.compile(r"!(?!=)")
 _DEFAULT_BRANCH = re.compile(
     r"github\.ref\s*==\s*format\(\s*'refs/heads/\{0\}'\s*,\s*github\.event\.repository\.default_branch\s*\)"
 )
@@ -38,15 +38,28 @@ def guarded_key(step: dict) -> bool:
     key = str((step.get("with") or {}).get("key", ""))
     if key.startswith(_OTHER_FAMILIES):
         return False
-    return any(marker in key for marker in _KEY_MARKERS)
+    return bool(_KEY_MARKERS.search(key))
+
+
+def _top_level_operands(condition: str) -> list:
+    """The ``&&`` operands of ``condition`` at parenthesis depth zero."""
+    expr = condition.removeprefix("${{").removesuffix("}}")
+    operands, depth, start = [], 0, 0
+    for i, char in enumerate(expr):
+        depth += (char == "(") - (char == ")")
+        if depth == 0 and expr.startswith("&&", i):
+            operands.append(expr[start:i])
+            start = i + 2
+    return [*operands, expr[start:]]
 
 
 def on_default_branch_only(step: dict) -> bool:
-    """True when the step's ``if`` requires the default branch: no ``||`` to bypass it, no ``!`` to invert it."""
+    """True when the gate is a top-level ``&&`` operand, not negated and with no ``||`` to bypass it."""
     condition = " ".join(str(step.get("if", "")).split())
-    if "||" in condition or _NEGATED.search(condition) or condition.startswith("!"):
+    if "||" in condition:
         return False
-    return bool(_DEFAULT_BRANCH.search(condition))
+    operands = _top_level_operands(condition)
+    return any(_DEFAULT_BRANCH.search(op) and not _LOGICAL_NOT.search(op) for op in operands)
 
 
 def offenders(steps: list) -> list:
@@ -99,10 +112,13 @@ def test_the_matcher_follows_a_renamed_step_id_and_rejects_a_negated_gate() -> N
     assert offenders([{**renamed, "if": f"!({gate})"}]) != []
     assert offenders([{**renamed, "if": f"success() && !({gate})"}]) != []
     assert offenders([{**renamed, "if": f"!{gate}"}]) != []
+    assert offenders([{**renamed, "if": f"success() && !(always() && {gate})"}]) != []
+    assert offenders([{**renamed, "if": f"!cancelled() && {gate}"}]) == []
 
 
 def test_the_matcher_ignores_other_caches_and_restores() -> None:
     other = {"uses": "actions/cache/save@v6", "with": {"key": "test-durations-${{ hashFiles('x') }}"}}
+    adapter = {"uses": "actions/cache/save@v6", "with": {"key": "adapter-captcha-x"}}
     smoke = {"uses": "actions/cache/save@v6", "with": {"key": "${{ inputs.cache-key }}"}}
     restore = {"uses": "actions/cache/restore@v6", "with": {"key": "ci-apt-archives-Linux-x"}}
-    assert offenders([other, smoke, restore]) == []
+    assert offenders([other, smoke, restore, adapter]) == []
