@@ -22,14 +22,10 @@ from typing import Any, Dict, List
 # Add project root to path
 sys.path.append(str(Path(__file__).parent.parent))
 
-# `phase_validation_system.py` lives beside this script in a directory that is not a package. Its one
-# canonical module name is `scripts.phase_validation_system` (the name `phase_progression_manager` and the
-# project-state tracker import it under): `scripts` is a namespace package whose portion is
-# `autobot-infrastructure/shared/scripts`, so the PARENT of that directory goes on sys.path (#14518).
-# Importing it a second time under the bare name `phase_validation_system` executed the file twice in one
-# process, which the import-hermeticity sweep reports as a double load (#23026).
+# `phase_validation_system.py`'s one module name is `scripts.phase_validation_system` (a namespace package
+# whose portion is this directory), so the PARENT goes on sys.path (#14518); a bare-name import loaded the
+# file twice (#23026). This directory stays too: the module imports its sibling `phase_score` by bare name.
 _SCRIPTS_DIR = Path(__file__).resolve().parents[0]
-# The directory itself stays on the path: the module imports its siblings (`phase_score`) by bare name.
 for _entry in (_SCRIPTS_DIR.parent, _SCRIPTS_DIR):
     if str(_entry) not in sys.path:
         sys.path.insert(0, str(_entry))
