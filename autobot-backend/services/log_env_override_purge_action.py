@@ -52,6 +52,8 @@ PROPOSED_BY = "api.admin_log_env_override_purge"
 OPERATION = "log_purge.env_override.execute"
 PROPOSED_OPERATION = "log_purge.env_override.proposed"
 RESOURCE = "logs_dir"
+#: The failure recorded when the worker task was cancelled and nothing says the thread has stopped.
+OUTCOME_UNKNOWN = "outcome unknown: worker may still be running"
 ROTATION_NOTE = "Credential rotation is a manual step and is NOT done by this action."
 
 
@@ -129,27 +131,26 @@ async def _record_outcome(attempt, outcome: str, failure: str | None = None, det
         raise exc
 
 
-def _finished_report(task: "asyncio.Future") -> PurgeReport | None:
-    """The purge worker's report, or ``None`` when it was cancelled or raised."""
-    if task.cancelled() or task.exception() is not None:
-        return None
-    return task.result()
-
-
 async def _record_real_outcome(attempt, task: "asyncio.Future", approval_id: str, approver: str, self_ap: bool) -> None:
-    """After a cancellation: wait for the purge worker thread to really finish (it cannot be stopped), then record
-    what it did, files and counts. The caller re-raises the cancellation."""
+    """After a cancellation: wait for the purge worker thread to really finish (it cannot be stopped), however many
+    more times this coroutine is cancelled, then record what it did. The caller re-raises the cancellation."""
     while not task.done():
         try:
             await asyncio.shield(task)
-        except BaseException:  # noqa: BLE001 -- cancelled again, or the worker failed: either way wait/record
-            await asyncio.sleep(0)
-    report = _finished_report(task)
-    if report is None:
-        await _record_outcome(attempt, FAILED, "CancelledError", {"approval_id": approval_id})
-        return
-    outcome, failure = (SUCCESS, None) if not report.failed else (FAILED, "partial")
-    await _record_outcome(attempt, outcome, failure, _details(report, approval_id, approver, self_ap))
+        except asyncio.CancelledError:
+            pass  # cancelled again: keep waiting, the real outcome is still owed
+        except BaseException:  # noqa: BLE001 -- the worker failed; recorded below
+            break
+    base = {"approval_id": approval_id}
+    exc = None if task.cancelled() else task.exception()
+    if task.cancelled():  # the task, not the thread, was cancelled (e.g. loop shutdown): the thread may still run
+        await _record_outcome(attempt, FAILED, OUTCOME_UNKNOWN, base)
+    elif exc is not None:
+        await _record_outcome(attempt, FAILED, type(exc).__name__, base)
+    else:
+        report = task.result()
+        outcome, failure = (SUCCESS, None) if not report.failed else (FAILED, "partial")
+        await _record_outcome(attempt, outcome, failure, _details(report, approval_id, approver, self_ap))
 
 
 async def _run_purge(attempt, approval_id: str, approver: str, self_ap: bool) -> PurgeReport:

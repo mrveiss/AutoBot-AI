@@ -337,3 +337,14 @@ def test_a_newline_suffixed_name_is_never_a_log_or_a_stale_temp(logs):
     report = scan.purge_all()
     assert report.files == [] and report.swept == [] and report.failed == []
     assert odd.read_text(encoding="utf-8") == OLD and stale.exists()
+
+
+def test_a_non_ascii_digit_suffix_is_not_a_rotated_log(logs):
+    name = "x.log.\u0661"  # ARABIC-INDIC DIGIT ONE: \d would have matched it
+    assert not scan._ROTATED.fullmatch(name) and not scan._LOG_LIKE.fullmatch(name)
+    assert not scan._STALE_TMP.fullmatch(".x.log.\u0661.ab12_cd3.purge.tmp")
+    odd = logs / name
+    odd.write_text(OLD, encoding="utf-8")
+    found = scan.candidate_files(logs)
+    assert found.files == [] and found.skipped == []
+    assert scan.purge_all().files == [] and odd.read_text(encoding="utf-8") == OLD

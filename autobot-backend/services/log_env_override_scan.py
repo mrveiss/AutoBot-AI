@@ -72,7 +72,7 @@ _TMP_SUFFIX = ".purge.tmp"
 _LOCK_NAME = ".purge.lock"
 _PURGE_LOCK = threading.Lock()  # one purge per process; ``fcntl.flock`` on the lock file covers other processes
 #: Our own temp name only: ``.<log name>.<8 random chars>.purge.tmp`` (``tempfile.mkstemp`` with that prefix).
-_STALE_TMP = re.compile(r"\.[A-Za-z0-9._-]+\.log(?:\.\d+)?\.[a-z0-9_]{8}\.purge\.tmp")  # fullmatch only
+_STALE_TMP = re.compile(r"\.[A-Za-z0-9._-]+\.log(?:\.[0-9]+)?\.[a-z0-9_]{8}\.purge\.tmp")  # fullmatch only
 
 #: The pre-#23427 shape only: logger ``config.loader``, INFO, a plain variable name, then `` = `` (not `` -> ``).
 OLD_LINE = re.compile(r"^.{0,64}? - (?:[\w.]+\.)?config\.loader - INFO - Applied environment override: [A-Za-z_]\w* = ")
@@ -84,9 +84,9 @@ _RECORD_START = re.compile(
     r"|(?:DEBUG|INFO|WARNING|ERROR|CRITICAL):)"
 )
 # All three are used with ``fullmatch``: ``$`` would let "name\n" pass, so no anchors are needed.
-_LOG_LIKE = re.compile(r".*\.log(?:\.\d+)?", re.DOTALL)
+_LOG_LIKE = re.compile(r".*\.log(?:\.[0-9]+)?", re.DOTALL)
 _SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
-_ROTATED = re.compile(r"[A-Za-z0-9._-]+\.log\.\d+")
+_ROTATED = re.compile(r"[A-Za-z0-9._-]+\.log\.[0-9]+")
 
 
 class PurgeRefused(OSError):

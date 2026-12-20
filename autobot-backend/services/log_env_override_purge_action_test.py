@@ -173,7 +173,7 @@ async def test_cancellation_still_writes_the_outcome_row(logs, audit, monkeypatc
     with pytest.raises(asyncio.CancelledError):
         await action.execute_log_env_override_purge(_approval(), _Session())
     assert [r[0] for r in audit] == ["attempt", "outcome"] and audit[1][1] == "failed"
-    assert audit[1][2] == "CancelledError"
+    assert audit[1][2] == action.OUTCOME_UNKNOWN  # a CancelledError out of the worker cancels its task
 
 
 async def test_notes_and_swept_temps_reach_the_audit_row_and_comment(logs, audit):
@@ -243,3 +243,35 @@ async def test_a_baseexception_in_the_outcome_write_is_logged_under_the_marker(a
     with caplog.at_level(logging.ERROR), pytest.raises(Boom):
         await action._record_outcome(SimpleNamespace(id="a1"), "success")
     assert action.OUTCOME_MISSING_MARKER in caplog.text
+
+
+async def test_a_second_cancellation_still_records_the_real_outcome(logs, audit, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+
+    def slow_purge():
+        started.set()
+        release.wait(5)
+        return PurgeReport(files=[FileMatch("backend.log.1", 3)])
+
+    monkeypatch.setattr(action, "purge_all", slow_purge)
+    task = asyncio.ensure_future(action.execute_log_env_override_purge(_approval(), _Session()))
+    await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    task.cancel()  # cancelled a second time while it waits for the worker
+    await asyncio.sleep(0.05)
+    assert not task.done() and len(audit) == 1
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert audit[1][1] == "success" and audit[1][3]["files"] == [{"name": "backend.log.1", "dropped": 3}]
+
+
+async def test_a_cancelled_worker_task_is_recorded_as_outcome_unknown(logs, audit, monkeypatch):
+    async def cancelled_worker(_fn):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(action.asyncio, "to_thread", cancelled_worker)
+    with pytest.raises(asyncio.CancelledError):
+        await action.execute_log_env_override_purge(_approval(), _Session())
+    assert audit[1][1] == "failed" and audit[1][2] == action.OUTCOME_UNKNOWN
