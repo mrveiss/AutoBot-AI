@@ -129,7 +129,7 @@ register_env_var(
             "provenance lookups make. Raising it tolerates a slower git "
             "history walk on a large repo; lowering it fails a stalled git "
             "call faster, at the risk of a false timeout on a legitimately "
-            "slow repo (services/knowledge/code_indexer.py)."
+            "slow repo (services/knowledge/code_graph_provenance.py)."
         ),
         component="knowledge",
     )
