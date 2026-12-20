@@ -459,3 +459,46 @@ register_env_var(
         component="analytics",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_AGENT_SOLVE_TIMEOUT_SECONDS",
+        type=float,
+        default=20.0,
+        range=(1.0, None),
+        description=(
+            "Seconds the research browser spends on its agent-side CAPTCHA solve attempt before it gives up "
+            "and registers the CAPTCHA as a pending user request (#23522). Raising it gives the local solver "
+            "more time but holds the browse request longer; minimum 1."
+        ),
+        component="agent_tools",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_VERIFY_ATTEMPTS",
+        type=int,
+        default=3,
+        range=(1, None),
+        description=(
+            "How many times the research browser re-checks the page for a CAPTCHA widget after submitting an "
+            "agent-side answer, before it treats the solve as failed and escalates to the user (#23522). Minimum 1."
+        ),
+        component="agent_tools",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_VERIFY_DELAY_SECONDS",
+        type=float,
+        default=1.0,
+        range=(0.0, None),
+        description=(
+            "Seconds the research browser waits before each re-check of the page after submitting an "
+            "agent-side CAPTCHA answer (#23522). Total verify time is this times AUTOBOT_CAPTCHA_VERIFY_ATTEMPTS."
+        ),
+        component="agent_tools",
+    )
+)

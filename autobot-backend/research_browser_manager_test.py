@@ -166,3 +166,62 @@ async def test_research_url_still_falls_back_on_natural_navigation_failure(monke
 
     fallback_mock.assert_awaited_once()
     assert result == {"success": True, "status": "mhtml_fallback"}
+
+
+# ---------------------------------------------------------------------------
+# CAPTCHA solve-first (#23522): the agent tries before the user is asked
+# ---------------------------------------------------------------------------
+
+_CAPTCHA_FLAG = {"type": "captcha", "message": "CAPTCHA detected - user interaction required"}
+
+
+def _captcha_session() -> ResearchBrowserSession:
+    session = _make_session_with_page()
+    session.page.evaluate = AsyncMock(return_value=_CAPTCHA_FLAG)
+    return session
+
+
+@pytest.mark.asyncio
+async def test_captcha_solved_agent_side_gives_no_interaction_response():
+    session = _captcha_session()
+    with patch("research_browser_manager.solve_or_escalate", AsyncMock(return_value=True)) as solve:
+        result = await session._check_interaction_required("https://example.com/")
+    solve.assert_awaited_once_with(session, "https://example.com/")
+    assert result is None
+    assert session.interaction_required is False
+
+
+@pytest.mark.asyncio
+async def test_captcha_unsolved_returns_interaction_required_after_solve_attempt(monkeypatch):
+    manager = ResearchBrowserManager()
+    session = _captcha_session()
+
+    async def _session(conversation_id: str):
+        return session
+
+    monkeypatch.setattr(manager, "_get_or_create_session", _session)
+    solver = AsyncMock(return_value=False)
+    with _dns("93.184.216.34"), patch("research_browser_manager.solve_or_escalate", solver) as solve:
+        result = await manager.research_url("c1", "https://example.com/", extract_content=False)
+    solve.assert_awaited_once()
+    assert result["status"] == "interaction_required"
+    assert session.interaction_required is True
+
+
+@pytest.mark.asyncio
+async def test_non_captcha_interaction_skips_solve_step():
+    session = _make_session_with_page()
+    session.page.evaluate = AsyncMock(return_value={"type": "verification", "message": "press and hold"})
+    with patch("research_browser_manager.solve_or_escalate", AsyncMock()) as solve:
+        result = await session._check_interaction_required("https://example.com/")
+    solve.assert_not_awaited()
+    assert result["interaction_required"] is True
+
+
+def test_detection_script_moved_and_carries_the_shared_selector_list():
+    from research_browser_interaction import CAPTCHA_SELECTORS, JS_INTERACTION_DETECTION
+
+    assert not hasattr(__import__("research_browser_manager"), "_JS_INTERACTION_DETECTION")
+    assert "__CAPTCHA_SELECTORS__" not in JS_INTERACTION_DETECTION
+    assert all(sel in JS_INTERACTION_DETECTION for sel in (".g-recaptcha", ".cf-challenge-form"))
+    assert len(CAPTCHA_SELECTORS) == 7
