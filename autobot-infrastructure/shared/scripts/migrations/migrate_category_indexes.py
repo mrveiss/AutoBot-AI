@@ -27,7 +27,6 @@ import time
 from pathlib import Path
 
 import redis
-
 from dotenv import load_dotenv
 
 # Runs from any directory with no PYTHONPATH: the repository root provides `autobot_shared`
