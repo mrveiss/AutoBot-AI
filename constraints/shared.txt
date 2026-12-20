@@ -51,11 +51,12 @@ starlette==1.10.0
 fastapi==0.165.1
 
 # torch / torchvision: ONE coupled pair (#19330, maintainer decision 2026-10-26). torchvision 0.29.x
-# is built against torch 2.14.x -- move them together, never one alone. Was pinned in 7 places at
+# is built against torch 2.14.x -- move them together, never one alone. 0.29.2 is the 2.14 pair's patch release
+# (declares torch>=2.14.0); torch 2.15 waits for its torchvision (0.30), #20690. Was pinned in 7 places at
 # three patch levels (2.12.1 in the backend image, #19072; 2.14.0 on GPU hosts; 2.14.1 elsewhere).
 # `==2.14.1` also matches the CPU index's `2.14.1+cpu` and CUDA builds' `2.14.1+cuNNN` local versions.
 torch==2.14.1
-torchvision==0.29.1
+torchvision==0.29.2
 
 # #20092: autobot_shared and the SLM both need it, and declared different floors.
 pydantic-settings>=2.16.4
