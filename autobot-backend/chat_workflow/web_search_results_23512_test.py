@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from chat_workflow import tool_handler as handler_module
 from chat_workflow.tool_handler import ToolHandlerMixin
 from chat_workflow.web_search_results import (
     FALLBACK_FLAG,
@@ -67,7 +68,7 @@ def test_page_without_result_markup_yields_no_entries() -> None:
 
 def test_formatted_entries_hold_no_padding_and_fit_the_cap() -> None:
     text = format_search_entries("q", cap_entries(parse_search_entries(PAGE)))
-    assert not re.search(r" {3,}", text)
+    assert not re.search(r"\S {2,}", text)  # page padding collapsed; the 3-space entry indent is layout
     assert "1. **Title 0**" in text and "https://example.org/4" in text
     assert len(text) < WEB_SEARCH_RESULTS_MAX_CHARS
 
@@ -130,7 +131,7 @@ async def test_registry_failure_is_logged_at_warning_naming_the_path() -> None:
     mixin = ToolHandlerMixin.__new__(ToolHandlerMixin)
     with (
         patch("agent_loop.search.registry_search", AsyncMock(side_effect=RuntimeError("boom"))),
-        patch("chat_workflow.tool_handler.logger") as log,
+        patch.object(handler_module, "logger") as log,
     ):
         assert await mixin._web_search_via_registry("q", 5) == []
     fmt, *args = log.warning.call_args.args
@@ -143,7 +144,7 @@ async def test_empty_registry_result_is_logged_as_zero_entries() -> None:
     mixin = ToolHandlerMixin.__new__(ToolHandlerMixin)
     with (
         patch("agent_loop.search.registry_search", AsyncMock(return_value=[])),
-        patch("chat_workflow.tool_handler.logger") as log,
+        patch.object(handler_module, "logger") as log,
     ):
         assert await mixin._web_search_via_registry("q", 5) == []
     fmt, *args = log.info.call_args.args
@@ -158,7 +159,7 @@ async def test_playwright_unsuccessful_search_is_logged_with_its_error() -> None
     with (
         patch.object(mixin, "_web_search_via_registry", AsyncMock(return_value=[])),
         patch("services.playwright_service.search_web_embedded", failed),
-        patch("chat_workflow.tool_handler.logger") as log,
+        patch.object(handler_module, "logger") as log,
     ):
         assert await mixin._web_search_structured_entries("q", 5) == []
     fmt, *args = log.warning.call_args.args
@@ -171,7 +172,7 @@ async def test_browser_vm_failure_is_logged_at_warning_naming_the_path() -> None
     mixin = ToolHandlerMixin.__new__(ToolHandlerMixin)
     with (
         patch.object(mixin, "_web_search_via_browser_vm", AsyncMock(side_effect=RuntimeError("vm down"))),
-        patch("chat_workflow.tool_handler.logger") as log,
+        patch.object(handler_module, "logger") as log,
     ):
         await mixin._web_search_final_fallback("q", "s", 2)
     fmt, *args = log.warning.call_args.args
@@ -189,7 +190,7 @@ async def test_browser_vm_search_honours_the_callers_max_pages() -> None:
 @pytest.mark.asyncio
 async def test_tiny_cap_never_yields_a_header_only_block() -> None:
     mixin = ToolHandlerMixin.__new__(ToolHandlerMixin)
-    with patch("api.browser_mcp.send_to_browser_vm", _vm(PAGE)), patch("chat_workflow.tool_handler.cap_entries") as cap:
+    with patch("api.browser_mcp.send_to_browser_vm", _vm(PAGE)), patch.object(handler_module, "cap_entries") as cap:
         cap.return_value = []
         out = await mixin._web_search_via_browser_vm("q", "s")
     assert FALLBACK_FLAG in out or "No search results" in out
