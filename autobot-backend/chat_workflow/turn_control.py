@@ -54,15 +54,24 @@ CHAT_LLM_CALL_TIMEOUT_SECONDS: float = env_float_clamped(
 )
 
 CHAT_LLM_CALL_TIMEOUT_ENV = "AUTOBOT_CHAT_LLM_CALL_TIMEOUT_SECONDS"
+#: The connect limit is the SSOT constant ``TIMEOUT_HTTP_DEFAULT`` (``autobot_shared.ssot_constants``; no env var).
+LLM_CONNECT_TIMEOUT_NAME = "TIMEOUT_HTTP_DEFAULT"
 
 
 class LlmCallTimeout(TimeoutError):
-    """The per-call LLM cap (:data:`CHAT_LLM_CALL_TIMEOUT_SECONDS`) fired (#23508). Not the turn deadline."""
+    """A limit on the capped LLM call fired (#23508): the total cap or the connect limit. Not the turn deadline."""
 
-    def __init__(self, cap_seconds: float) -> None:
-        super().__init__(f"LLM call exceeded {CHAT_LLM_CALL_TIMEOUT_ENV}={cap_seconds}s")
-        self.env_name = CHAT_LLM_CALL_TIMEOUT_ENV
-        self.cap_seconds = cap_seconds
+    def __init__(self, limit_name: str, seconds: float) -> None:
+        super().__init__(f"LLM call exceeded {limit_name}={seconds}s")
+        self.env_name = limit_name
+        self.cap_seconds = seconds
+
+
+def _fired_limit(exc: TimeoutError) -> LlmCallTimeout:
+    """Name the limit behind *exc*: aiohttp's connect timeout is its own limit; any other is the total cap."""
+    if isinstance(exc, aiohttp.ConnectionTimeoutError):
+        return LlmCallTimeout(LLM_CONNECT_TIMEOUT_NAME, TIMEOUT_HTTP_DEFAULT)
+    return LlmCallTimeout(CHAT_LLM_CALL_TIMEOUT_ENV, CHAT_LLM_CALL_TIMEOUT_SECONDS)
 
 
 @asynccontextmanager
@@ -77,7 +86,7 @@ async def llm_call_cap():
     try:
         yield
     except TimeoutError as exc:
-        raise LlmCallTimeout(CHAT_LLM_CALL_TIMEOUT_SECONDS) from exc
+        raise _fired_limit(exc) from exc
 
 
 @asynccontextmanager

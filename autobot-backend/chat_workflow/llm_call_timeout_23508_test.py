@@ -10,6 +10,7 @@ import asyncio
 import logging
 from unittest.mock import AsyncMock
 
+import aiohttp
 import pytest
 
 from autobot_shared.bounded_queue import BoundedEventQueue
@@ -78,6 +79,92 @@ async def test_a_cancellation_passes_through_the_cap():
             await asyncio.sleep(30)
 
     task = asyncio.ensure_future(inner())
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+class _Response:
+    """An aiohttp-shaped response: async context manager whose body is a caller-supplied async iterator."""
+
+    def __init__(self, chunks):
+        self.content = chunks
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _Http:
+    def __init__(self, response=None, post_error=None):
+        self.response, self.post_error, self.timeout = response, post_error, None
+
+    async def post(self, _url, json, timeout):  # noqa: A002
+        self.timeout = timeout
+        if self.post_error:
+            raise self.post_error
+        return self.response
+
+
+async def _stalled_body():
+    raise TimeoutError("Timeout on reading data from socket")
+    yield b""  # pragma: no cover - makes this an async generator
+
+
+async def _drain(http) -> None:
+    async with turn_control.capped_llm_post(http, "http://llm", {}) as response:
+        async for _ in response.content:
+            pass
+
+
+async def test_a_stalled_body_through_capped_llm_post_names_the_call_cap(monkeypatch):
+    monkeypatch.setattr(turn_control, "CHAT_LLM_CALL_TIMEOUT_SECONDS", 7.0)
+    http = _Http(_Response(_stalled_body()))
+    with pytest.raises(turn_control.LlmCallTimeout) as err:
+        await _drain(http)
+    assert (err.value.env_name, err.value.cap_seconds) == ("AUTOBOT_CHAT_LLM_CALL_TIMEOUT_SECONDS", 7.0)
+    assert http.timeout.total == 7.0
+
+
+async def test_a_connect_timeout_names_the_connect_limit_not_the_call_cap():
+    http = _Http(post_error=aiohttp.ConnectionTimeoutError("connect"))
+    with pytest.raises(turn_control.LlmCallTimeout) as err:
+        await _drain(http)
+    assert err.value.env_name == turn_control.LLM_CONNECT_TIMEOUT_NAME
+    assert err.value.cap_seconds == turn_control.TIMEOUT_HTTP_DEFAULT
+
+
+async def test_a_connect_timeout_is_logged_with_its_own_limit(monkeypatch, caplog):
+    async def body(_queue):
+        await _drain(_Http(post_error=aiohttp.ConnectionTimeoutError("connect")))
+
+    with caplog.at_level(logging.ERROR):
+        events = await _events(monkeypatch, body)
+    assert events[0] == {"type": "error", "content": turn_control.TIMEOUT_MESSAGE}
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert f"TIMEOUT_HTTP_DEFAULT={turn_control.TIMEOUT_HTTP_DEFAULT}s" in text
+
+
+async def test_generator_close_passes_through_capped_llm_post():
+    async def gen(http):
+        async with turn_control.capped_llm_post(http, "http://llm", {}):
+            yield 1
+            await asyncio.sleep(30)
+
+    agen = gen(_Http(_Response(None)))
+    assert await agen.__anext__() == 1
+    await agen.aclose()  # GeneratorExit must not be converted into LlmCallTimeout
+
+
+async def test_cancelling_a_consumer_of_capped_llm_post_raises_cancelled():
+    async def consume():
+        async with turn_control.capped_llm_post(_Http(_Response(None)), "http://llm", {}):
+            await asyncio.sleep(30)
+
+    task = asyncio.ensure_future(consume())
     await asyncio.sleep(0)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
