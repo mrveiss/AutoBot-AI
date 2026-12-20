@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import llm_shared.observability.tracing_config as tracing_config
 import services.provider_key_vault as vault_mod
 from autobot_shared.logging_once import reset_log_once
 from llm_shared.observability.langsmith_observer import LangSmithObserver
@@ -78,7 +79,7 @@ def test_a_removed_key_stops_tracing_instead_of_keeping_the_old_client(vault):
 
 def test_an_unavailable_vault_is_logged_once_not_on_every_request(caplog):
     """``api_key`` is read per request, so a vault outage must not log an error per call (#23412)."""
-    reset_log_once()
+    reset_log_once(tracing_config.logger)
     config = LangSmithTracingConfig()
     unavailable = patch(
         "llm_shared.observability.tracing_config.resolve_provider_key",
