@@ -16,10 +16,10 @@ import pytest
 import voice_processing.providers as providers
 from transcriber import orchestrator
 from voice_processing.providers import AUTO_LANGUAGE, SpeechProviderRegistry
-from voice_processing.providers.registry_init import initialize_providers
 
 # Imported here, not first inside a test: its import-time registration would otherwise fill whichever
 # registry a test had patched in, and the explicit call under test would never be the one that ran.
+from voice_processing.providers.registry_init import initialize_providers
 
 
 @pytest.fixture()
@@ -49,6 +49,7 @@ def test_in_the_backend_the_lifespan_registers_and_the_orchestrator_adds_nothing
     """The lifespan's call (``initialize_providers``) comes first there: each provider stays listed once."""
     initialize_providers()
     counts = {code: len(empty_worker_registry.get_all_providers(code)) for code in (AUTO_LANGUAGE, "en", "lv")}
+    assert all(counts.values()), f"the lifespan's call registered nothing for one of {sorted(counts)}: {counts}"
 
     orchestrator.get_transcriber_orchestrator()
 
