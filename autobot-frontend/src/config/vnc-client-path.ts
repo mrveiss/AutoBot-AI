@@ -9,5 +9,7 @@
  * ssot-config import it from '@/config/vnc-client', which re-exports it.
  */
 
+import { getEnvRootPath } from '@autobot/ui'
+
 /** Path of the noVNC client page on a websockify host. */
-export const VNC_CLIENT_PATH: string = import.meta.env.VITE_VNC_CLIENT_PATH || '/vnc.html'
+export const VNC_CLIENT_PATH: string = getEnvRootPath(import.meta.env, 'VITE_VNC_CLIENT_PATH', '/vnc.html')
