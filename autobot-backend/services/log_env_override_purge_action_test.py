@@ -173,3 +173,11 @@ async def test_cancellation_still_writes_the_outcome_row(logs, audit, monkeypatc
         await action.execute_log_env_override_purge(_approval(), _Session())
     assert [r[0] for r in audit] == ["attempt", "outcome"] and audit[1][1] == "failed"
     assert audit[1][2] == "CancelledError"
+
+
+async def test_notes_and_swept_temps_reach_the_audit_row_and_comment(logs, audit):
+    (logs / ".backend.log.ab12_cd3.purge.tmp").write_text("x", encoding="utf-8")  # noqa: async_blocking_io
+    session = _Session()
+    await action.execute_log_env_override_purge(_approval(), session)
+    assert audit[1][3]["swept"] == [".backend.log.ab12_cd3.purge.tmp"] and audit[1][3]["notes"] == []
+    assert "stale temp files removed" in session.added[0].body

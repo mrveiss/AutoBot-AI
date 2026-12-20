@@ -14,13 +14,14 @@ cap or with an unsafe name are reported in ``skipped`` with a reason (an unsafe 
 continuation line (not record-shaped) directly after a matched line is part of the same multi-line value and is
 dropped with it, up to a cap, so a stray run can never swallow a log.
 
-Concurrency: the source is opened ``O_NOFOLLOW`` and its mode and identity come from ``fstat`` on that descriptor.
-The rewrite copies to a temp file, then under each in-process handler's lock re-checks that the path still has the
-same device, inode, size and mtime, and only then ``os.replace``s and resets the handler's stream. A file that
-changed (rotation, an append) is left untouched and reported as failed. In-process writers are held off by the
-lock; ANOTHER PROCESS appending in the instant between the re-check and the replace still writes to the replaced
-file and loses that record, so run the purge when no second process writes the same log (the recheck narrows the
-window, it cannot close it).
+Concurrency: the source is opened ``O_NOFOLLOW`` and its identity comes from ``fstat`` on that descriptor. The copy
+to a temp file takes no lock. Only the commit takes every matching in-process handler's lock: it refuses a rotated
+or truncated file, copies the bytes appended since the read (same filter state), refuses if another process
+appended meanwhile, restores mode and (where permitted) owner and group, then ``os.replace``s and resets the
+streams. A file that cannot be committed is left untouched and reported as failed. ANOTHER PROCESS appending in the
+instant before the swap loses that record, so run the purge when no second process writes the log. Lines are read
+in chunks of at most ``MAX_LINE_BYTES``; a chunk that ends without a newline continues the same line, so scan and
+purge agree and a huge line is never held whole.
 
 Nothing here logs, returns or stores a matched line: results carry file names and counts only. The purge is not
 reachable except from ``services.log_env_override_purge_action``, which runs only after a human approves (#17038).
@@ -49,7 +50,12 @@ MAX_FILES = int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_FILES", "50"))
 MAX_FILE_BYTES = int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_FILE_BYTES", str(1024**3)))
 #: Most untimestamped continuation lines dropped after one matched line.
 MAX_CONTINUATION = int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_CONTINUATION", "20"))
+#: Most characters read at once; an over-long line is handled in chunks that share one decision.
+MAX_LINE_BYTES = max(256, int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_LINE_BYTES", "65536")))  # floor: see a prefix
 _LISTING_CAP = 100
+_TMP_SUFFIX = ".purge.tmp"
+#: Our own temp name only: ``.<log name>.<8 random chars>.purge.tmp`` (``tempfile.mkstemp`` with that prefix).
+_STALE_TMP = re.compile(r"^\.[A-Za-z0-9._-]+\.log(?:\.\d+)?\.[a-z0-9_]{8}\.purge\.tmp$")
 
 #: The pre-#23427 shape only: logger ``config.loader``, INFO, a plain variable name, then `` = `` (not `` -> ``).
 OLD_LINE = re.compile(r"^.{0,64}? - (?:[\w.]+\.)?config\.loader - INFO - Applied environment override: [A-Za-z_]\w* = ")
@@ -97,17 +103,47 @@ class Candidates:
     skipped: list[str] = field(default_factory=list)
 
 
+class _Filter:
+    """Decides, chunk by chunk, which lines to drop. State carries across calls, so a copy that resumes at the
+    appended tail continues the same line and the same continuation run. A chunk that does not end in a newline
+    is the head of an over-long line (``MAX_LINE_BYTES``): the rest of that line shares its decision."""
+
+    def __init__(self) -> None:
+        self._run: int | None = None  # continuation lines dropped since the match; None when not in a match
+        self._at_start = True
+        self._drop = False
+        self.dropped = 0
+
+    def _classify(self, line: str) -> bool:
+        if OLD_LINE.match(line):
+            self._run = 0
+        elif self._run is not None and self._run < MAX_CONTINUATION and not _RECORD_START.match(line):
+            self._run += 1
+        else:
+            self._run = None
+        return self._run is not None
+
+    def decide(self, chunk: str) -> bool:
+        """True when *chunk* is to be dropped."""
+        if self._at_start:
+            self._drop = self._classify(chunk)
+            self.dropped += self._drop
+        self._at_start = chunk.endswith("\n")
+        return self._drop
+
+
 def classify(lines: Iterable[str]) -> Iterator[tuple[str, bool]]:
     """Yield ``(line, drop)``: a matched line, and up to ``MAX_CONTINUATION`` non-record lines after it, drop."""
-    run: int | None = None  # continuation lines dropped since the match; None when not in a match
+    flt = _Filter()
     for line in lines:
-        if OLD_LINE.match(line):
-            run = 0
-        elif run is not None and run < MAX_CONTINUATION and not _RECORD_START.match(line):
-            run += 1
-        else:
-            run = None
-        yield line, run is not None
+        yield line, flt.decide(line)
+
+
+def _copy(src, out, flt: _Filter) -> None:
+    """Copy what is left of *src* to *out* minus dropped lines, reading at most ``MAX_LINE_BYTES`` at a time."""
+    while chunk := src.readline(MAX_LINE_BYTES):
+        if not flt.decide(chunk):
+            out.write(chunk)
 
 
 def _open_source(path: Path) -> tuple[int, os.stat_result]:
@@ -125,10 +161,13 @@ def _text(fd: int, mode: str):
 
 
 def count_dropped(path: Path) -> int:
-    """How many lines of *path* a purge would drop. Reads only; text is never kept or logged."""
+    """How many lines of *path* a purge would drop (same filter, same line bound). Text is never kept or logged."""
     fd, _info = _open_source(path)
+    flt = _Filter()
     with _text(fd, "r") as src:
-        return sum(1 for _line, drop in classify(src) if drop)
+        while chunk := src.readline(MAX_LINE_BYTES):
+            flt.decide(chunk)
+    return flt.dropped
 
 
 def candidate_files(logs_dir: Path | None = None) -> Candidates:
@@ -196,35 +235,53 @@ def _same_file(a: str | Path, b: Path) -> bool:
         return False
 
 
-def _write_filtered(src_fd: int, tmp_fd: int) -> int:
-    """Copy the source descriptor minus dropped lines to the temp descriptor; closes both. Returns dropped."""
-    dropped = 0
-    with _text(src_fd, "r") as src, _text(tmp_fd, "w") as out:
-        for line, drop in classify(src):
-            if drop:
-                dropped += 1
-            else:
-                out.write(line)
-        out.flush()
-        os.fsync(out.fileno())
-    return dropped
+@dataclass
+class _Job:
+    """One file's rewrite: the open source and temp, the filter state and the stamp taken at open."""
+
+    path: Path
+    tmp: str
+    src: object
+    out: object
+    flt: _Filter
+    first: os.stat_result
+    notes: list[str]
 
 
-def _stamp(info: os.stat_result) -> tuple[int, int, int, int]:
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+def _stable_tail(job: _Job) -> None:
+    """Under the locks: refuse a rotated or truncated file, copy what was appended since the read, and refuse
+    if another process appended while doing it. In-process writers are held off by the locks."""
+    fd = job.src.fileno()
+    now, at = os.fstat(fd), os.stat(job.path, follow_symlinks=False)
+    if (at.st_dev, at.st_ino) != (job.first.st_dev, job.first.st_ino) or now.st_size < job.first.st_size:
+        raise PurgeRefused(errno.EBUSY, "rotated or truncated while being rewritten; left untouched")
+    _copy(job.src, job.out, job.flt)
+    job.out.flush()
+    os.fsync(job.out.fileno())
+    if os.fstat(fd).st_size != now.st_size:
+        raise PurgeRefused(errno.EBUSY, "another writer appended during the swap; left untouched")
 
 
-def _commit(path: Path, tmp: str, info: os.stat_result, handlers: list[logging.FileHandler]) -> None:
-    """Under every handler's lock: re-check the file is the one that was read, replace it, reset the streams."""
+def _restore_identity(job: _Job) -> None:
+    """Give the temp file the original mode, and owner and group where permitted; a refusal is recorded."""
+    fd = job.out.fileno()
+    os.fchmod(fd, stat.S_IMODE(job.first.st_mode))
+    try:
+        os.fchown(fd, job.first.st_uid, job.first.st_gid)
+    except PermissionError:
+        job.notes.append(f"{job.path.name}: owner and group not restored (permission denied)")
+
+
+def _commit(job: _Job, handlers: list[logging.FileHandler]) -> None:
+    """Under every handler's lock: copy the appended tail, restore identity, replace, reset the streams."""
     for h in handlers:
         h.acquire()
     try:
         for h in handlers:
             h.flush()
-        if _stamp(os.stat(path, follow_symlinks=False)) != _stamp(info):
-            raise PurgeRefused(errno.EBUSY, "changed while being rewritten; left untouched")
-        os.chmod(tmp, stat.S_IMODE(info.st_mode))
-        os.replace(tmp, path)
+        _stable_tail(job)
+        _restore_identity(job)
+        os.replace(job.tmp, job.path)
         for h in handlers:
             if h.stream is not None:
                 h.stream.close()
@@ -234,27 +291,34 @@ def _commit(path: Path, tmp: str, info: os.stat_result, handlers: list[logging.F
             h.release()
 
 
-def _rewrite(path: Path, handlers: list[logging.FileHandler]) -> int:
-    """Atomic rewrite: temp file in the same directory, mode from the read descriptor, ``os.replace``."""
-    tmp_fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".purge.tmp")
+def _filter_and_commit(job: _Job, handlers: list[logging.FileHandler]) -> int:
+    """The lock-free copy; then, only when something is dropped, the locked commit. Returns the dropped count."""
+    _copy(job.src, job.out, job.flt)
+    if job.flt.dropped:
+        _commit(job, handlers)
+    return job.flt.dropped
+
+
+def _rewrite(path: Path, handlers: list[logging.FileHandler], notes: list[str]) -> int:
+    """Atomic rewrite: temp file in the same directory, identity from the read descriptor, ``os.replace``."""
+    tmp_fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=_TMP_SUFFIX)
     try:
         try:
             src_fd, info = _open_source(path)
         except BaseException:
             os.close(tmp_fd)
             raise
-        dropped = _write_filtered(src_fd, tmp_fd)
-        if dropped:
-            _commit(path, tmp, info, handlers)
-        return dropped
+        with _text(src_fd, "r") as src, _text(tmp_fd, "w") as out:
+            return _filter_and_commit(_Job(path, tmp, src, out, _Filter(), info, notes), handlers)
     finally:
         Path(tmp).unlink(missing_ok=True)
 
 
-def purge_log_file(path: Path) -> int:
+def purge_log_file(path: Path, notes: list[str] | None = None) -> int:
     """Drop the old-shape lines from *path*; returns how many. Raises ``PurgeRefused`` (file untouched) for a
-    non-regular file or one that changed meanwhile. Idempotent. Call ONLY from the executor."""
-    return _rewrite(path, _handlers_for(path))
+    non-regular file or one that changed meanwhile; limitations (owner not restored) are added to *notes*.
+    Idempotent. Call ONLY from the executor."""
+    return _rewrite(path, _handlers_for(path), notes if notes is not None else [])
 
 
 @dataclass
@@ -264,13 +328,30 @@ class PurgeReport:
     files: list[FileMatch] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    swept: list[str] = field(default_factory=list)
+
+
+def sweep_stale_temps(root: Path, report: PurgeReport) -> None:
+    """Remove the temp files a killed earlier run of this action left in *root*: only our exact temp-name
+    pattern, regular non-symlink files, each removal reported in ``report.swept``. Executor only."""
+    if not root.is_dir():
+        return
+    for path in sorted(root.iterdir())[: _LISTING_CAP * 10]:
+        if not _STALE_TMP.match(path.name) or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            path.unlink()
+            report.swept.append(path.name)
+        except OSError as exc:
+            report.notes.append(f"{path.name}: stale temp file not removed ({type(exc).__name__})")
 
 
 def _purge_one(path: Path, report: PurgeReport) -> None:
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
             report.skipped.append(f"{path.name}: too large")
-        elif (dropped := purge_log_file(path)) > 0:
+        elif (dropped := purge_log_file(path, report.notes)) > 0:
             report.files.append(FileMatch(path.name, dropped))
     except OSError as exc:
         logger.error("Env-override purge of %s failed: %s", path.name, type(exc).__name__)
@@ -278,9 +359,11 @@ def _purge_one(path: Path, report: PurgeReport) -> None:
 
 
 def purge_all(logs_dir: Path | None = None) -> PurgeReport:
-    """Re-scan the allowed set and purge each file; one file's failure never stops the rest. Executor only."""
+    """Sweep stale temps, re-scan the allowed set and purge each file; one file's failure never stops the rest.
+    Executor only."""
     found = candidate_files(logs_dir)
     report = PurgeReport(skipped=list(found.skipped))
+    sweep_stale_temps(logs_dir or resolve_logs_dir(), report)
     for path in found.files:
         _purge_one(path, report)
     return report

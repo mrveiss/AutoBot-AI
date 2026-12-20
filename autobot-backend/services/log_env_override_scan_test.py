@@ -17,6 +17,7 @@ _PREFIX = "2026-12-01 10:00:00,123 - config.loader - INFO - Applied environment 
 OLD = f"{_PREFIX} = {SECRET}\n"
 NEW = f"{_PREFIX} -> redis.password\n"
 OTHER = "2026-12-01 10:00:02,000 - backend - INFO - started\n"
+LATE = "2026-12-01 10:00:09,000 - backend - INFO - late record\n"
 
 
 @pytest.fixture
@@ -133,21 +134,36 @@ def test_live_handler_keeps_logging_after_purge(logs):
         lg.handlers = []
 
 
-def test_append_after_the_read_leaves_file_untouched_and_reports_failed(logs, monkeypatch):
+def _append_after_nth_copy(monkeypatch, path, nth):
+    """Make ``_copy`` append one record to *path* right after its *nth* call (1 = the lock-free copy)."""
+    real, calls = scan._copy, []
+
+    def wrapped(src, out, flt):
+        real(src, out, flt)
+        calls.append(1)
+        if len(calls) == nth:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(LATE)
+
+    monkeypatch.setattr(scan, "_copy", wrapped)
+
+
+def test_record_appended_during_the_copy_survives_and_the_purge_succeeds(logs, monkeypatch):
     path = logs / "backend.log"
     path.write_text(OTHER + OLD, encoding="utf-8")
-    real = scan._write_filtered
+    _append_after_nth_copy(monkeypatch, path, 1)
+    report = scan.purge_all()
+    assert report.failed == [] and [(f.name, f.matches) for f in report.files] == [("backend.log", 1)]
+    assert path.read_text(encoding="utf-8") == OTHER + LATE
 
-    def append_after_read(src_fd, tmp_fd):
-        dropped = real(src_fd, tmp_fd)
-        with open(path, "a", encoding="utf-8") as fh:  # another writer lands a record after the read
-            fh.write(OTHER)
-        return dropped
 
-    monkeypatch.setattr(scan, "_write_filtered", append_after_read)
+def test_another_process_appending_during_the_swap_leaves_file_untouched_and_failed(logs, monkeypatch):
+    path = logs / "backend.log"
+    path.write_text(OTHER + OLD, encoding="utf-8")
+    _append_after_nth_copy(monkeypatch, path, 2)  # the second call is the locked tail copy
     report = scan.purge_all()
     assert report.failed == ["backend.log"] and report.files == []
-    assert path.read_text(encoding="utf-8") == OTHER + OLD + OTHER
+    assert path.read_text(encoding="utf-8") == OTHER + OLD + LATE
     assert [p.name for p in logs.iterdir()] == ["backend.log"]
 
 
@@ -208,3 +224,48 @@ def test_handler_is_matched_by_samefile_not_by_spelling(tmp_path):
     finally:
         handler.close()
         lg.handlers = []
+
+
+def test_huge_line_is_chunked_and_scan_and_purge_agree(logs, monkeypatch):
+    monkeypatch.setattr(scan, "MAX_LINE_BYTES", 256)
+    leaked = OLD.rstrip("\n") + "X" * 1000 + "\n"  # the secret tail runs far past the limit
+    kept = OTHER.rstrip("\n") + "Y" * 1000 + "\n"  # a kept long line keeps its tail
+    path = logs / "backend.log"
+    path.write_text(kept + leaked + NEW, encoding="utf-8")
+    assert scan.scan_log_files().files == [scan.FileMatch("backend.log", 1)]
+    assert scan.purge_all().files == [scan.FileMatch("backend.log", 1)]
+    assert path.read_text(encoding="utf-8") == kept + NEW
+
+
+def test_no_newline_file_is_read_in_bounded_chunks(logs, monkeypatch):
+    monkeypatch.setattr(scan, "MAX_LINE_BYTES", 256)
+    path = logs / "backend.log"
+    path.write_text(OTHER + "Z" * 5000, encoding="utf-8")
+    sizes = []
+    real = scan._Filter.decide
+    monkeypatch.setattr(scan._Filter, "decide", lambda self, chunk: sizes.append(len(chunk)) or real(self, chunk))
+    assert scan.count_dropped(path) == 0 and max(sizes) <= 256
+
+
+def test_owner_group_refusal_keeps_the_purge_and_is_recorded(logs, monkeypatch):
+    path = logs / "backend.log"
+    path.write_text(OTHER + OLD, encoding="utf-8")
+
+    def refuse(*_a):
+        raise PermissionError
+
+    monkeypatch.setattr(scan.os, "fchown", refuse)
+    report = scan.purge_all()
+    assert path.read_text(encoding="utf-8") == OTHER
+    assert report.notes == ["backend.log: owner and group not restored (permission denied)"]
+
+
+def test_stale_temp_files_of_our_own_pattern_are_swept_and_reported(logs):
+    stale = logs / ".backend.log.ab12_cd3.purge.tmp"
+    other = logs / ".backend.log.notours.tmp"
+    keep = logs / "notes.txt"
+    for f in (stale, other, keep):
+        f.write_text("x", encoding="utf-8")
+    report = scan.purge_all()
+    assert report.swept == [".backend.log.ab12_cd3.purge.tmp"]
+    assert not stale.exists() and other.exists() and keep.exists()

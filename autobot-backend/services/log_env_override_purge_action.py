@@ -51,7 +51,9 @@ def _summary(report: PurgeReport, self_approval: bool = False) -> str:
     total = sum(f.matches for f in report.files)
     parts = ", ".join(f"{f.name}: {f.matches}" for f in report.files) or "no matching lines"
     tail = f"; FAILED files: {', '.join(report.failed)}" if report.failed else ""
-    tail += f"; skipped (too large): {', '.join(report.skipped)}" if report.skipped else ""
+    tail += f"; skipped: {', '.join(report.skipped)}" if report.skipped else ""
+    tail += f"; stale temp files removed: {', '.join(report.swept)}" if report.swept else ""
+    tail += f"; notes: {'; '.join(report.notes)}" if report.notes else ""
     note = " Self-approved by the only admin." if self_approval else ""
     return f"Log purge dropped {total} line(s) ({parts}){tail}.{note} {ROTATION_NOTE}"
 
@@ -66,6 +68,8 @@ def _details(report: PurgeReport, approval_id: str, approver: str, self_approval
         "total_dropped": sum(f.matches for f in report.files),
         "failed": report.failed,
         "skipped": report.skipped,
+        "notes": report.notes,
+        "swept": report.swept,
         "rotation": "manual, not performed",
     }
 

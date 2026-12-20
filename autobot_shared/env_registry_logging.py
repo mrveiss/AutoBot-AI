@@ -123,3 +123,12 @@ register_env_var(
         component="logging",
     )
 )
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LOG_ENV_PURGE_MAX_LINE_BYTES",
+        type=int,
+        default=65536,
+        description="Most characters the env-override purge reads at once; longer lines go in chunks (#23456).",
+        component="logging",
+    )
+)

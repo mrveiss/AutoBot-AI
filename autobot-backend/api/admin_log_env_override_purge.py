@@ -58,7 +58,9 @@ def _description(result: ScanResult) -> str:
         f"{len(result.files)} log file(s) of this backend match that old format. Approving drops exactly those lines "
         "(and any continuation lines of the same value); every other line is kept and each file is rewritten "
         "atomically. Archives (*.gz) and backup/ copies are NOT purged here (#23494): "
-        f"{', '.join(result.out_of_scope) or 'none found'}. {ROTATION_NOTE} Rotate the exposed credential by hand "
+        f"{', '.join(result.out_of_scope) or 'none found'}. Another process appending to a log in the instant "
+        "before its swap loses that record: run this when no second process writes the logs. "
+        f"{ROTATION_NOTE} Rotate the exposed credential by hand "
         "and record it as a comment on this approval."
     )
 
