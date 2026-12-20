@@ -60,12 +60,18 @@ def real_orm_import() -> types.ModuleType:
     return module
 
 
+def _union_roles(node) -> list:
+    """``services.inventory_builder._union_roles``'s contract: ``node.roles`` then ``node.detected_roles``, deduped."""
+    return list(dict.fromkeys([*(node.roles or []), *(node.detected_roles or [])]))
+
+
 def load_role_settings(monkeypatch) -> types.ModuleType:
     """The real ``services/role_settings.py``, loaded by path.
 
     Call it AFTER the test has stubbed ``sqlalchemy``, ``models.database`` and ``services``: the module binds
     them at import. Only ``autobot_shared.logging_manager``, ``services.ansible_secrets`` (no secret var names,
-    no scanner hit) and ``services.rollback_target`` (no deploy ref) are stubbed here.
+    no scanner hit), ``services.rollback_target`` (no deploy ref) and ``services.inventory_builder`` (its
+    ``_union_roles``: declared then detected roles, deduped, as the real one) are stubbed here.
     """
     stub_module(monkeypatch, "autobot_shared.logging_manager", get_logger=logging.getLogger)
     stub_module(
@@ -76,6 +82,7 @@ def load_role_settings(monkeypatch) -> types.ModuleType:
         references_names=lambda *_args: False,
     )
     stub_module(monkeypatch, "services.rollback_target", deploy_ref_vars=_no_deploy_ref)
+    stub_module(monkeypatch, "services.inventory_builder", _union_roles=_union_roles)
     spec = importlib.util.spec_from_file_location("services.role_settings", _BACKEND / "services/role_settings.py")
     module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
     monkeypatch.setitem(sys.modules, "services.role_settings", module)
