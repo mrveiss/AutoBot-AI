@@ -77,7 +77,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/code_search.py": 736,
     "autobot-backend/api/codebase_analytics/analyzers.py": 1645,
     "autobot-backend/api/codebase_analytics/api_endpoint_scanner.py": 1444,
-    "autobot-backend/api/codebase_analytics/chromadb_storage.py": 1379,  # #18055: split to problem_storage.py
+    "autobot-backend/api/codebase_analytics/chromadb_storage.py": 1084,  # #18055: split to problem_storage.py
     "autobot-backend/api/codebase_analytics/duplicate_detector.py": 954,
     "autobot-backend/api/codebase_analytics/endpoints/call_graph.py": 733,  # #20945: 744 -> 742
     "autobot-backend/api/codebase_analytics/endpoints/environment.py": 695,  # #13602: sanitised traversal log
@@ -255,8 +255,8 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/mcp_server/mcp_security_test.py": 812,
     "autobot-backend/media/link/pipeline_test.py": 963,
     "autobot-backend/memory/manager.py": 979,
-    "autobot-backend/memory/ownership_reassign_test.py": 761,
-    "autobot-backend/memory/transparency.py": 609,
+    "autobot-backend/memory/ownership_reassign_test.py": 758,
+    "autobot-backend/memory/transparency.py": 606,
     "autobot-backend/middleware/audit_middleware.py": 652,
     "autobot-backend/middleware/extension_hooks_test.py": 802,
     "autobot-backend/migrations/versions/20260623_062_rbac_colon_to_dot_reconcile.py": 622,

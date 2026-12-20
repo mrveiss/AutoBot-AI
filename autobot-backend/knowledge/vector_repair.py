@@ -213,8 +213,10 @@ def has_reachable_vector(collection, fact_id: str) -> bool:
     if any(not is_empty_document(doc) for doc in (by_id.get("documents") or [])):
         return True
     for key in ("document_id", "ref_doc_id"):
-        found = collection.get(where={key: fact_id}, include=["documents"])
-        if any(not is_empty_document(doc) for doc in (found.get("documents") or [])):
+        pages = iter_collection_pages_sync(
+            collection.get, page_size=SCAN_PAGE_SIZE, where={key: fact_id}, include=["documents"]
+        )
+        if any(not is_empty_document(doc) for page in pages for doc in (page.get("documents") or [])):
             return True
     return False
 

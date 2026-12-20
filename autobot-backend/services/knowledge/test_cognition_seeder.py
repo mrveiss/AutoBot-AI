@@ -27,6 +27,8 @@ from services.knowledge.cognition_seeder import (
     _load_manifest,
 )
 from tests.fixtures import write_text_async
+from tests.fixtures.paged_collection import PagedCollection
+from utils import chroma_paging
 from utils.text_chunking import chunk_text
 
 
@@ -221,22 +223,16 @@ async def test_get_seed_status_returns_seeded_collections() -> None:
     seeder._client.list_collections.return_value = [mock_coll_meta]
 
     now = "2026-04-15T10:00:00+00:00"
-    seeder._client.get_collection.return_value.get.return_value = {
-        "metadatas": [
-            {
-                "seeded": "true",
-                "seed_priority": "high",
-                "relative_path": "docs/developer/CLAUDE.md",
-                "seeded_at": now,
-            },
-            {
-                "seeded": "true",
-                "seed_priority": "high",
-                "relative_path": "docs/developer/CLAUDE.md",
-                "seeded_at": now,
-            },
-        ]
+    seeded = {
+        "seeded": "true",
+        "seed_priority": "high",
+        "relative_path": "docs/developer/CLAUDE.md",
+        "seeded_at": now,
     }
+    # Paged-contract collection (limit/offset asserted on every get, #23426): a seeded row, an unseeded row.
+    seeder._client.get_collection.return_value = PagedCollection(
+        [("s1", dict(seeded), ""), ("s2", dict(seeded), ""), ("u1", {"seeded": "false"}, "")]
+    )
 
     statuses = await seeder.get_seed_status()
     assert len(statuses) == 1
@@ -254,7 +250,7 @@ async def test_get_seed_status_empty_when_no_seeded_docs() -> None:
     mock_coll_meta = MagicMock()
     mock_coll_meta.name = "autobot_docs"
     seeder._client.list_collections.return_value = [mock_coll_meta]
-    seeder._client.get_collection.return_value.get.return_value = {"metadatas": []}
+    seeder._client.get_collection.return_value = PagedCollection([("u1", {"seeded": "false"}, "")])
 
     statuses = await seeder.get_seed_status()
     assert statuses == []
@@ -337,3 +333,22 @@ def test_cold_start_seeded_beats_unseeded() -> None:
 
     # High-priority seed at 0.4 + 0.15 = 0.55 > unseeded 0.45
     assert boosted_seeded > boosted_unseeded
+
+
+@pytest.mark.asyncio
+async def test_get_seed_status_pages_a_collection_larger_than_one_page(monkeypatch) -> None:
+    monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 4)
+    seeder = _make_seeder()
+    coll_meta = MagicMock()
+    coll_meta.name = "cognition_store"
+    seeder._client.list_collections.return_value = [coll_meta]
+    # 8 seeded rows: an exact multiple of the page, so the scan ends on an empty trailing page.
+    metas = [{"seeded": "true", "relative_path": f"p{i % 2}.md", "seeded_at": f"2026-01-0{i + 1}"} for i in range(8)]
+    rows = [(f"s{i}", meta, "") for i, meta in enumerate(metas)]
+    collection = PagedCollection(rows)
+    seeder._client.get_collection.return_value = collection
+
+    (status,) = await seeder.get_seed_status()
+
+    assert status.document_count == 8 and status.sources == ["p0.md", "p1.md"] and status.seeded_at == "2026-01-08"
+    assert collection.offsets() == [0, 4, 8]

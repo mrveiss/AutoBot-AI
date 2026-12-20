@@ -32,6 +32,8 @@ from llc.kb.decision_log import (
 )
 from llc.models.enums import ApprovalStatus, ApprovalType
 from llc.services.approval import ApprovalService
+from tests.fixtures.paged_collection import PagedCollection
+from utils import chroma_paging
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -84,6 +86,13 @@ def _make_chromadb_client(*, collection_exists: bool = True) -> MagicMock:
         client.get_collection = AsyncMock(side_effect=Exception("Collection not found"))
 
     return client, collection
+
+
+def _serve_decisions(client: MagicMock, rows: list) -> PagedCollection:
+    """Make ``client.get_collection`` return a paged-contract collection of ``(id, metadata)`` rows (#23426)."""
+    paged = PagedCollection([(i, m, f"doc {i}") for i, m in rows], is_async=True)
+    client.get_collection = AsyncMock(return_value=paged)
+    return paged
 
 
 def _make_kb(client: MagicMock) -> MagicMock:
@@ -229,16 +238,13 @@ async def test_search_returns_empty_when_collection_missing() -> None:
 
 @pytest.mark.asyncio
 async def test_list_decisions_returns_all() -> None:
-    client, collection = _make_chromadb_client(collection_exists=True)
-    collection.get = AsyncMock(
-        return_value={
-            "ids": ["decision:a", "decision:b"],
-            "documents": ["Type: hire\nDecision: approved", "Type: strategy\nDecision: rejected"],
-            "metadatas": [
-                {"approval_type": "hire", "decision": "approved", "decided_at": "2026-05-01T00:00:00"},
-                {"approval_type": "strategy", "decision": "rejected", "decided_at": "2026-05-02T00:00:00"},
-            ],
-        }
+    client, _ = _make_chromadb_client(collection_exists=True)
+    _serve_decisions(
+        client,
+        [
+            ("decision:a", {"approval_type": "hire", "decision": "approved", "decided_at": "2026-05-01T00:00:00"}),
+            ("decision:b", {"approval_type": "strategy", "decision": "rejected", "decided_at": "2026-05-02T00:00:00"}),
+        ],
     )
     kb = _make_kb(client)
 
@@ -254,16 +260,13 @@ async def test_list_decisions_returns_all() -> None:
 
 @pytest.mark.asyncio
 async def test_list_decisions_filters_by_type() -> None:
-    client, collection = _make_chromadb_client(collection_exists=True)
-    collection.get = AsyncMock(
-        return_value={
-            "ids": ["decision:a", "decision:b"],
-            "documents": ["doc a", "doc b"],
-            "metadatas": [
-                {"approval_type": "hire", "decision": "approved", "decided_at": "2026-05-01T00:00:00"},
-                {"approval_type": "strategy", "decision": "rejected", "decided_at": "2026-05-02T00:00:00"},
-            ],
-        }
+    client, _ = _make_chromadb_client(collection_exists=True)
+    _serve_decisions(
+        client,
+        [
+            ("decision:a", {"approval_type": "hire", "decision": "approved", "decided_at": "2026-05-01T00:00:00"}),
+            ("decision:b", {"approval_type": "strategy", "decision": "rejected", "decided_at": "2026-05-02T00:00:00"}),
+        ],
     )
     kb = _make_kb(client)
 
@@ -274,6 +277,38 @@ async def test_list_decisions_filters_by_type() -> None:
 
     assert len(results) == 1
     assert results[0]["approval_type"] == "hire"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("total", [7, 6, 0])
+async def test_list_decisions_pages_a_collection_larger_than_one_page(monkeypatch, total: int) -> None:
+    """7 rows end on a short page, 6 on an exact multiple (trailing empty read), 0 on an empty collection."""
+    monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 3)
+    client, _ = _make_chromadb_client(collection_exists=True)
+    rows = [
+        (f"decision:{i}", {"approval_type": "hire" if i % 2 else "ops", "decided_at": f"2026-05-{i + 1:02d}T00:00:00"})
+        for i in range(total)
+    ]
+    paged = _serve_decisions(client, rows)
+    kb = _make_kb(client)
+
+    with patch("knowledge.get_knowledge_base", new_callable=AsyncMock) as mock_kb:
+        mock_kb.return_value = kb
+        results = await DecisionLogReader().list_decisions(company_id=uuid.uuid4(), approval_type="hire", limit=100)
+
+    assert [r["id"] for r in results] == [f"decision:{i}" for i in range(total - 1, -1, -1) if i % 2]
+    assert paged.offsets() == [3 * k for k in range(total // 3 + 1)]
+
+
+@pytest.mark.asyncio
+async def test_list_decisions_failure_mid_scan_returns_empty() -> None:
+    client, _ = _make_chromadb_client(collection_exists=True)
+    paged = PagedCollection([(f"d{i}", {"decided_at": "x"}, "t") for i in range(8)], is_async=True, fail_at_call=2)
+    client.get_collection = AsyncMock(return_value=paged)
+
+    with patch("knowledge.get_knowledge_base", new_callable=AsyncMock) as mock_kb:
+        mock_kb.return_value = _make_kb(client)
+        assert await DecisionLogReader().list_decisions(company_id=uuid.uuid4()) == []
 
 
 @pytest.mark.asyncio

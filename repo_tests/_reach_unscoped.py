@@ -173,5 +173,7 @@ UNSCOPED = frozenset(
         "with-error-handling-tracked-sources",
         # #23426: the items are probe registration call sites ("path:line"), not paths, so no prefix describes them.
         "probe-singleton-peek-only-23426",
+        # #23426: the items are collection .get call sites ("path:line"), not paths, so no prefix describes them.
+        "chroma-get-bounded-23426",
     }
 )

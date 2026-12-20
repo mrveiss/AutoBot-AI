@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, parse_utc_iso
+from utils.chroma_paging import gather_pages
 
 logger = get_logger(__name__)
 
@@ -170,9 +171,8 @@ class LineageService:
         """
         try:
             collection = await self._collection_factory("kb_entity_history")
-            results = await collection.get(
-                where={"entity_id": entity_id},
-                include=["metadatas", "documents"],
+            results = await gather_pages(
+                collection.get, where={"entity_id": entity_id}, include=["metadatas", "documents"]
             )
         except Exception:
             logger.exception("get_entity_history: query failed for entity '%s'", entity_id)

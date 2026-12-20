@@ -86,6 +86,45 @@ def iter_collection_pages_sync(
         offset += count
 
 
+_DEFAULT_INCLUDE = ("documents", "metadatas")
+
+
+def _merge_into(merged: dict[str, Any], page: Mapping[str, Any]) -> None:
+    """Append every list-valued field of ``page`` onto ``merged`` (missing fields start empty)."""
+    for key, value in page.items():
+        if value is not None and key != "included":
+            merged.setdefault(key, []).extend(value)
+
+
+def _empty_result(include: Any) -> dict[str, Any]:
+    """The shape an empty ``get`` returns: ``ids`` plus one empty list per requested field."""
+    fields = _DEFAULT_INCLUDE if include is None else include
+    return {"ids": [], **{field: [] for field in fields}}
+
+
+async def gather_pages(read: Callable[..., Any], *, page_size: int | None = None, **kwargs: Any) -> dict[str, Any]:
+    """Read every page of ``read`` and return them as ONE ``get``-shaped mapping (#23426).
+
+    For the scan-to-completion-then-act callers (update or delete after a ``where`` read): the pages are
+    read in full before the caller mutates anything, so offsets never shift under the scan. ``page_size``
+    defaults to ``METADATA_PAGE_SIZE`` read at call time.
+    """
+    merged = _empty_result(kwargs.get("include"))
+    async for page in iter_collection_pages(read, page_size=page_size or METADATA_PAGE_SIZE, **kwargs):
+        _merge_into(merged, page)
+    return merged
+
+
+def gather_pages_sync(
+    read: Callable[..., Mapping[str, Any]], *, page_size: int | None = None, **kwargs: Any
+) -> dict[str, Any]:
+    """Synchronous twin of :func:`gather_pages`."""
+    merged = _empty_result(kwargs.get("include"))
+    for page in iter_collection_pages_sync(read, page_size=page_size or METADATA_PAGE_SIZE, **kwargs):
+        _merge_into(merged, page)
+    return merged
+
+
 async def fold_pages(
     read: Callable[..., Any],
     *,
