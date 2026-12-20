@@ -10,8 +10,10 @@ The proposal (``api/admin_log_env_override_purge.py``) is an ordinary approval g
      "out_of_scope": ["..."], "rotation": "manual"}
 
 Names and counts only, never a path or a line. At execution the logs directory is scanned again and the payload's
-``files`` are ignored, so an approval purges only what the matcher finds in the allowed set. This handler is the ONLY
-caller of the purge, and it refuses unless the approval route supplied a verified approving administrator and the
+``files`` are ignored, so an approval purges only what the matcher finds in the allowed set: ROTATED
+``*.log.N`` files only, never a live ``*.log`` (several workers hold it open; see
+``log_env_override_scan``). This handler is the ONLY caller of the purge, and it refuses unless the approval route
+supplied a verified approving administrator and the
 approval is APPROVED: no approval, no rewrite. One durable audit pair (attempt, then outcome) is written per
 execution: file names, counts, approver, time; never line content. Rotating the exposed credential is a manual human
 step that this action neither performs nor tracks; ``*.gz`` and ``backup/`` copies are #23494.
@@ -27,7 +29,13 @@ from autobot_shared.logging_manager import get_logger
 from models.approval import ApprovalComment, ApprovalStatus
 from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
 from services.approval_four_eyes import is_self_approval
-from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
+from services.audit.outcome import (
+    FAILED,
+    OUTCOME_MISSING_MARKER,
+    SUCCESS,
+    record_control_attempt,
+    record_control_outcome,
+)
 from services.log_env_override_scan import PurgeReport, purge_all
 
 if TYPE_CHECKING:
@@ -93,17 +101,72 @@ async def _review(approval: "Approval", session: "AsyncSession") -> bool:
     return await is_self_approval(approval, session, what="the log purge")
 
 
-async def _run_purge(attempt, approval_id: str) -> PurgeReport:
-    """Purge; whatever ends it (an error, a cancellation) gets its outcome row before it propagates."""
+async def _record_outcome(attempt, outcome: str, failure: str | None = None, details: dict | None = None) -> None:
+    """Write the outcome row so that a cancellation cannot leave an attempt-only row: the write is a task awaited
+    to its end even if this coroutine is cancelled (the cancellation is re-raised after). A failure of ANY kind,
+    BaseException included, is logged under ``OUTCOME_MISSING_MARKER``."""
+    task = asyncio.ensure_future(record_control_outcome(attempt, outcome, failure, details))
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+        except BaseException:  # noqa: BLE001 -- inspected below
+            break
+    exc = None if task.cancelled() else task.exception()
+    if exc is not None:
+        logger.error(
+            "%s attempt_id=%s control=%s: the outcome write raised %s",
+            OUTCOME_MISSING_MARKER,
+            getattr(attempt, "id", None),
+            OPERATION,
+            type(exc).__name__,
+        )
+    if cancelled:
+        raise asyncio.CancelledError
+    if exc is not None and not isinstance(exc, Exception):
+        raise exc
+
+
+def _finished_report(task: "asyncio.Future") -> PurgeReport | None:
+    """The purge worker's report, or ``None`` when it was cancelled or raised."""
+    if task.cancelled() or task.exception() is not None:
+        return None
+    return task.result()
+
+
+async def _record_real_outcome(attempt, task: "asyncio.Future", approval_id: str, approver: str, self_ap: bool) -> None:
+    """After a cancellation: wait for the purge worker thread to really finish (it cannot be stopped), then record
+    what it did, files and counts. The caller re-raises the cancellation."""
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except BaseException:  # noqa: BLE001 -- cancelled again, or the worker failed: either way wait/record
+            await asyncio.sleep(0)
+    report = _finished_report(task)
+    if report is None:
+        await _record_outcome(attempt, FAILED, "CancelledError", {"approval_id": approval_id})
+        return
+    outcome, failure = (SUCCESS, None) if not report.failed else (FAILED, "partial")
+    await _record_outcome(attempt, outcome, failure, _details(report, approval_id, approver, self_ap))
+
+
+async def _run_purge(attempt, approval_id: str, approver: str, self_ap: bool) -> PurgeReport:
+    """Purge in a worker thread; whatever ends it (an error, a cancellation) gets its outcome row first."""
+    task = asyncio.ensure_future(asyncio.to_thread(purge_all))
     try:
-        return await asyncio.to_thread(purge_all)
-    except BaseException as exc:  # a cancelled purge is an outcome too; the original exception stays the one raised
-        await record_control_outcome(attempt, FAILED, type(exc).__name__, {"approval_id": approval_id})
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await _record_real_outcome(attempt, task, approval_id, approver, self_ap)
+        raise
+    except Exception as exc:
+        await _record_outcome(attempt, FAILED, type(exc).__name__, {"approval_id": approval_id})
         raise
 
 
 async def execute_log_env_override_purge(approval: "Approval", session: "AsyncSession") -> None:
-    """Purge the old-shape lines from the backend's own log files, audit it, and say rotation is manual."""
+    """Purge the old-shape lines from the backend's rotated log files, audit it, and say rotation is manual."""
     approver = _require_approved(approval)
     self_approval = await _review(approval, session)
     approval_id = str(approval.id)  # copied out: plain values only below
@@ -112,10 +175,10 @@ async def execute_log_env_override_purge(approval: "Approval", session: "AsyncSe
     )
     if attempt is None:
         raise RuntimeError("the attempt audit row could not be written; nothing was rewritten")
-    report = await _run_purge(attempt, approval_id)
+    report = await _run_purge(attempt, approval_id, approver, self_approval)
     ok = not report.failed
     outcome, failure = (SUCCESS, None) if ok else (FAILED, "partial")
-    await record_control_outcome(attempt, outcome, failure, _details(report, approval_id, approver, self_approval))
+    await _record_outcome(attempt, outcome, failure, _details(report, approval_id, approver, self_approval))
     await _comment(session, approval, _summary(report, self_approval))
     if not ok:
         raise RuntimeError("some log files could not be purged; see the approval comment")

@@ -7,21 +7,23 @@
 Before #23427 ``config.loader`` logged ``Applied environment override: <VAR> = <value>``; a mapped variable can
 carry a secret, so those lines hold it. Since #23427 the line reads ``<VAR> -> <config path>`` and is kept.
 
-Scope: every ``*.log`` and ``*.log.<N>`` directly in the logs directory (``resolve_logs_dir()``) whose name is only
-``[A-Za-z0-9._-]``, never a symlink or non-regular file, never below the directory. ``*.gz`` archives and ``backup/``
-copies are out of scope here and only LISTED by name; purging them is #23494. Files beyond the file cap, over the size
-cap or with an unsafe name are reported in ``skipped`` with a reason (an unsafe name is counted, never echoed). A
-continuation line (not record-shaped) directly after a matched line is part of the same multi-line value and is
-dropped with it, up to a cap, so a stray run can never swallow a log.
+Scope: ROTATED logs only, i.e. ``*.log.<N>`` directly in the logs directory (``resolve_logs_dir()``) whose name is
+only ``[A-Za-z0-9._-]``, never a symlink or non-regular file, never below the directory. A LIVE ``*.log`` is never
+rewritten: the backend runs several workers and systemd holds ``backend.log`` open in append mode, so a swapped file
+would leave every other writer appending to the unlinked old one (hence ``copytruncate`` in the logrotate
+template). It is listed in ``skipped`` as "live log, purge after rotation", and a request can be re-proposed after
+the next rotation. ``*.gz`` archives and ``backup/`` copies are out of scope and only LISTED by name (#23494). Files
+beyond the file cap, over the size cap or with an unsafe name are reported in ``skipped`` with a reason (an unsafe
+name is counted, never echoed). A continuation line (not record-shaped) directly after a matched line is part of
+the same multi-line value and is dropped with it, up to a cap, so a stray run can never swallow a log.
 
-Concurrency: the source is opened ``O_NOFOLLOW`` and its identity comes from ``fstat`` on that descriptor. The copy
-to a temp file takes no lock. Only the commit takes every matching in-process handler's lock: it refuses a rotated
-or truncated file, copies the bytes appended since the read (same filter state), refuses if another process
-appended meanwhile, restores mode and (where permitted) owner and group, then ``os.replace``s and resets the
-streams. A file that cannot be committed is left untouched and reported as failed. ANOTHER PROCESS appending in the
-instant before the swap loses that record, so run the purge when no second process writes the log. Lines are read
-in chunks of at most ``MAX_LINE_CHARS``; a chunk that ends without a newline continues the same line, so scan and
-purge agree and a huge line is never held whole.
+Concurrency: a rotated file is never legitimately written. The source is opened ``O_NOFOLLOW``; its stamp (device,
+inode, size, mtime_ns) is taken from ``fstat`` on that descriptor; every read, in the scan and in the purge, stops
+at the stamped size. Immediately before ``os.replace`` the descriptor AND the path must still carry exactly that
+stamp, else the file is left untouched and reported as failed (this also catches truncation followed by regrowth,
+through the mtime). The one residual: a logrotate rename landing in the microseconds between that check and the
+``os.replace``. Lines are read in chunks of at most ``MAX_LINE_CHARS``; a chunk that ends without a newline
+continues the same line, so scan and purge agree and a huge line is never held whole.
 
 Nothing here logs, returns or stores a matched line: results carry file names and counts only. The purge is not
 reachable except from ``services.log_env_override_purge_action``, which runs only after a human approves (#17038).
@@ -31,7 +33,6 @@ from __future__ import annotations
 
 import errno
 import fcntl
-import logging
 import os
 import re
 import stat
@@ -71,7 +72,7 @@ _TMP_SUFFIX = ".purge.tmp"
 _LOCK_NAME = ".purge.lock"
 _PURGE_LOCK = threading.Lock()  # one purge per process; ``fcntl.flock`` on the lock file covers other processes
 #: Our own temp name only: ``.<log name>.<8 random chars>.purge.tmp`` (``tempfile.mkstemp`` with that prefix).
-_STALE_TMP = re.compile(r"^\.[A-Za-z0-9._-]+\.log(?:\.\d+)?\.[a-z0-9_]{8}\.purge\.tmp$")
+_STALE_TMP = re.compile(r"\.[A-Za-z0-9._-]+\.log(?:\.\d+)?\.[a-z0-9_]{8}\.purge\.tmp")  # fullmatch only
 
 #: The pre-#23427 shape only: logger ``config.loader``, INFO, a plain variable name, then `` = `` (not `` -> ``).
 OLD_LINE = re.compile(r"^.{0,64}? - (?:[\w.]+\.)?config\.loader - INFO - Applied environment override: [A-Za-z_]\w* = ")
@@ -82,8 +83,10 @@ _RECORD_START = re.compile(
     r"|\S+ \S+ - [\w.]+ - (?:DEBUG|INFO|WARNING|ERROR|CRITICAL) - "
     r"|(?:DEBUG|INFO|WARNING|ERROR|CRITICAL):)"
 )
-_LOG_LIKE = re.compile(r"\.log(?:\.\d+)?$")
-_SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
+# All three are used with ``fullmatch``: ``$`` would let "name\n" pass, so no anchors are needed.
+_LOG_LIKE = re.compile(r".*\.log(?:\.\d+)?", re.DOTALL)
+_SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
+_ROTATED = re.compile(r"[A-Za-z0-9._-]+\.log\.\d+")
 
 
 class PurgeRefused(OSError):
@@ -155,16 +158,33 @@ def classify(lines: Iterable[str]) -> Iterator[tuple[str, bool]]:
         yield line, flt.decide(line)
 
 
-def _copy(src, out, flt: _Filter, budget: int | None = None) -> None:
-    """Copy what is left of *src* to *out* minus dropped lines, reading at most ``MAX_LINE_CHARS`` at a time.
-    With a *budget* (bytes), reading more than that raises ``PurgeRefused`` and the caller leaves the file alone."""
-    used = 0
-    while chunk := src.readline(MAX_LINE_CHARS):
-        used += len(chunk.encode("utf-8", "surrogateescape"))
-        if budget is not None and used > budget:
-            raise PurgeRefused(errno.EFBIG, "the appended tail is larger than the file-size cap; left untouched")
+class _Reader:
+    """Reads a text file in chunks of at most ``MAX_LINE_CHARS``, and never past *limit* bytes (the stamped size).
+    ``overrun`` is set when the file held more than that."""
+
+    def __init__(self, src, limit: int) -> None:
+        self._src, self._limit = src, limit
+        self.used = 0
+        self.overrun = False
+
+    def __iter__(self) -> Iterator[str]:
+        while chunk := self._src.readline(MAX_LINE_CHARS):
+            self.used += len(chunk.encode("utf-8", "surrogateescape"))
+            if self.used > self._limit:
+                self.overrun = True
+                return
+            yield chunk
+
+
+def _copy(src, out, flt: _Filter, limit: int) -> None:
+    """Copy *src* to *out* minus dropped lines, reading at most *limit* bytes. More bytes than that means the file
+    changed after it was stamped: refuse, and the caller leaves it untouched."""
+    reader = _Reader(src, limit)
+    for chunk in reader:
         if not flt.decide(chunk):
             out.write(chunk)
+    if reader.overrun:
+        raise PurgeRefused(errno.EBUSY, "grew while being read; left untouched")
 
 
 def _open_source(path: Path) -> tuple[int, os.stat_result]:
@@ -182,28 +202,31 @@ def _text(fd: int, mode: str):
 
 
 def count_dropped(path: Path) -> int:
-    """How many lines of *path* a purge would drop (same filter, same line bound). Text is never kept or logged."""
-    fd, _info = _open_source(path)
+    """How many lines of *path* a purge would drop (same filter, same line bound, stopping at the stamped size)."""
+    fd, info = _open_source(path)
     flt = _Filter()
     with _text(fd, "r") as src:
-        while chunk := src.readline(MAX_LINE_CHARS):
+        for chunk in _Reader(src, info.st_size):
             flt.decide(chunk)
     return flt.dropped
 
 
 def candidate_files(logs_dir: Path | None = None) -> Candidates:
-    """Safe-named regular, non-symlink ``*.log`` / ``*.log.N`` files directly in the logs dir, sorted, capped."""
+    """Safe-named regular, non-symlink ROTATED ``*.log.N`` files directly in the logs dir, sorted, capped. A live
+    ``*.log`` is listed in ``skipped``, never returned."""
     root = logs_dir or resolve_logs_dir()
     found = Candidates()
     if not root.is_dir():
         return found
-    names = sorted(p for p in root.iterdir() if _LOG_LIKE.search(p.name) and p.is_file() and not p.is_symlink())
-    unsafe = [p for p in names if not _SAFE_NAME.match(p.name)]
-    safe = [p for p in names if _SAFE_NAME.match(p.name)]
-    if unsafe:
-        found.skipped.append(f"{len(unsafe)} file(s): unsafe name")
-    found.files = safe[:MAX_FILES]
-    found.skipped += [f"{p.name}: over the file limit" for p in safe[MAX_FILES:_LISTING_CAP]]
+    names = sorted(p for p in root.iterdir() if _LOG_LIKE.fullmatch(p.name) and p.is_file() and not p.is_symlink())
+    safe = [p for p in names if _SAFE_NAME.fullmatch(p.name)]
+    live = [p for p in safe if not _ROTATED.fullmatch(p.name)]
+    rotated = [p for p in safe if _ROTATED.fullmatch(p.name)]
+    if len(safe) < len(names):
+        found.skipped.append(f"{len(names) - len(safe)} file(s): unsafe name")
+    found.skipped += [f"{p.name}: live log, purge after rotation" for p in live[:_LISTING_CAP]]
+    found.files = rotated[:MAX_FILES]
+    found.skipped += [f"{p.name}: over the file limit" for p in rotated[MAX_FILES:_LISTING_CAP]]
     return found
 
 
@@ -214,7 +237,7 @@ def out_of_scope_names(logs_dir: Path | None = None) -> list[str]:
     backup = root / "backup"
     if backup.is_dir() and not backup.is_symlink():
         names += [f"backup/{p.name}" for p in backup.iterdir() if p.is_file() and not p.is_symlink()]
-    return sorted(n for n in names if _SAFE_NAME.match(n.rsplit("/", 1)[-1]))[:_LISTING_CAP]
+    return sorted(n for n in names if _SAFE_NAME.fullmatch(n.rsplit("/", 1)[-1]))[:_LISTING_CAP]
 
 
 def _scan_one(path: Path, result: ScanResult) -> None:
@@ -238,24 +261,6 @@ def scan_log_files(logs_dir: Path | None = None) -> ScanResult:
     return result
 
 
-def _handlers_for(path: Path) -> list[logging.FileHandler]:
-    """Every live file handler writing to the same file as *path*, from the root and every named logger."""
-    named = [x for x in list(logging.Logger.manager.loggerDict.values()) if isinstance(x, logging.Logger)]
-    seen: dict[int, logging.FileHandler] = {}
-    for lg in [logging.getLogger(), *named]:
-        for h in list(lg.handlers):
-            if isinstance(h, logging.FileHandler) and _same_file(h.baseFilename, path):
-                seen[id(h)] = h
-    return list(seen.values())
-
-
-def _same_file(a: str | Path, b: Path) -> bool:
-    try:
-        return os.path.samefile(a, b)
-    except OSError:  # a handler whose file does not exist (yet) is not this file
-        return False
-
-
 @dataclass
 class _Job:
     """One file's rewrite: the open source and temp, the filter state and the stamp taken at open."""
@@ -269,18 +274,8 @@ class _Job:
     notes: list[str]
 
 
-def _stable_tail(job: _Job) -> None:
-    """Under the locks: refuse a rotated or truncated file, copy what was appended since the read, and refuse
-    if another process appended while doing it. In-process writers are held off by the locks."""
-    fd = job.src.fileno()
-    now, at = os.fstat(fd), os.stat(job.path, follow_symlinks=False)
-    if (at.st_dev, at.st_ino) != (job.first.st_dev, job.first.st_ino) or now.st_size < job.first.st_size:
-        raise PurgeRefused(errno.EBUSY, "rotated or truncated while being rewritten; left untouched")
-    _copy(job.src, job.out, job.flt, max(0, MAX_FILE_BYTES - job.first.st_size))
-    job.out.flush()
-    os.fsync(job.out.fileno())
-    if os.fstat(fd).st_size != now.st_size:
-        raise PurgeRefused(errno.EBUSY, "another writer appended during the swap; left untouched")
+def _stamp(info: os.stat_result) -> tuple[int, int, int, int]:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
 def _restore_identity(job: _Job) -> None:
@@ -293,34 +288,27 @@ def _restore_identity(job: _Job) -> None:
         job.notes.append(f"{job.path.name}: owner and group not restored (permission denied)")
 
 
-def _commit(job: _Job, handlers: list[logging.FileHandler]) -> None:
-    """Under every handler's lock: copy the appended tail, restore identity, replace, reset the streams."""
-    for h in handlers:
-        h.acquire()
-    try:
-        for h in handlers:
-            h.flush()
-        _stable_tail(job)
-        _restore_identity(job)
-        os.replace(job.tmp, job.path)
-        for h in handlers:
-            if h.stream is not None:
-                h.stream.close()
-                h.stream = None  # the handler reopens the new file at its next record
-    finally:
-        for h in handlers:
-            h.release()
+def _commit(job: _Job) -> None:
+    """Immediately before the swap: the descriptor and the path must both still carry the stamp taken at open.
+    The one residual is a rotation rename landing between this check and ``os.replace``."""
+    path_now = os.stat(job.path, follow_symlinks=False)
+    if _stamp(os.fstat(job.src.fileno())) != _stamp(job.first) or _stamp(path_now) != _stamp(job.first):
+        raise PurgeRefused(errno.EBUSY, "changed while being rewritten; left untouched")
+    os.replace(job.tmp, job.path)
 
 
-def _filter_and_commit(job: _Job, handlers: list[logging.FileHandler]) -> int:
-    """The lock-free copy; then, only when something is dropped, the locked commit. Returns the dropped count."""
-    _copy(job.src, job.out, job.flt)
+def _filter_and_commit(job: _Job) -> int:
+    """Copy within the stamped size; only when something is dropped, make the temp durable and swap it in."""
+    _copy(job.src, job.out, job.flt, job.first.st_size)
     if job.flt.dropped:
-        _commit(job, handlers)
+        job.out.flush()
+        os.fsync(job.out.fileno())
+        _restore_identity(job)
+        _commit(job)
     return job.flt.dropped
 
 
-def _rewrite(path: Path, handlers: list[logging.FileHandler], notes: list[str]) -> int:
+def _rewrite(path: Path, notes: list[str]) -> int:
     """Atomic rewrite: temp file in the same directory, identity from the read descriptor, ``os.replace``."""
     tmp_fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=_TMP_SUFFIX)
     try:
@@ -330,16 +318,18 @@ def _rewrite(path: Path, handlers: list[logging.FileHandler], notes: list[str]) 
             os.close(tmp_fd)
             raise
         with _text(src_fd, "r") as src, _text(tmp_fd, "w") as out:
-            return _filter_and_commit(_Job(path, tmp, src, out, _Filter(), info, notes), handlers)
+            return _filter_and_commit(_Job(path, tmp, src, out, _Filter(), info, notes))
     finally:
         Path(tmp).unlink(missing_ok=True)
 
 
 def purge_log_file(path: Path, notes: list[str] | None = None) -> int:
-    """Drop the old-shape lines from *path*; returns how many. Raises ``PurgeRefused`` (file untouched) for a
-    non-regular file or one that changed meanwhile; limitations (owner not restored) are added to *notes*.
-    Idempotent. Call ONLY from the executor."""
-    return _rewrite(path, _handlers_for(path), notes if notes is not None else [])
+    """Drop the old-shape lines from the ROTATED log *path*; returns how many. A live ``*.log`` is refused. Raises
+    ``PurgeRefused`` (file untouched) for a non-regular file or one that changed meanwhile; limitations (owner not
+    restored) are added to *notes*. Idempotent. Call ONLY from the executor."""
+    if not _ROTATED.fullmatch(path.name):
+        raise PurgeRefused(errno.EPERM, "a live log is never rewritten")
+    return _rewrite(path, notes if notes is not None else [])
 
 
 @dataclass
@@ -359,7 +349,7 @@ def sweep_stale_temps(root: Path, report: PurgeReport) -> None:
     if not root.is_dir():
         return
     for path in sorted(root.iterdir())[: _LISTING_CAP * 10]:
-        if not _STALE_TMP.match(path.name) or path.is_symlink() or not path.is_file():
+        if not _STALE_TMP.fullmatch(path.name) or path.is_symlink() or not path.is_file():
             continue
         try:
             path.unlink()

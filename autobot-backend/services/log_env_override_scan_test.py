@@ -7,6 +7,7 @@
 import logging
 import os
 import stat
+from types import SimpleNamespace
 
 import pytest
 
@@ -51,11 +52,11 @@ def test_continuation_lines_of_a_matched_value_are_dropped_until_next_timestamp(
 
 
 def test_scan_counts_per_file_and_returns_no_text(logs, caplog):
-    (logs / "backend.log").write_text(OTHER + OLD + OLD, encoding="utf-8")
+    (logs / "backend.log.1").write_text(OTHER + OLD + OLD, encoding="utf-8")
     (logs / "clean.log").write_text(OTHER + NEW, encoding="utf-8")
     with caplog.at_level(logging.DEBUG):
         result = scan.scan_log_files()
-    assert [(f.name, f.matches) for f in result.files] == [("backend.log", 2)]
+    assert [(f.name, f.matches) for f in result.files] == [("backend.log.1", 2)]
     assert SECRET not in repr(result) and SECRET not in caplog.text
 
 
@@ -74,13 +75,13 @@ def test_scan_lists_but_ignores_symlink_gz_and_backup(logs, tmp_path_factory):
 
 
 def test_purge_is_atomic_keeps_mode_and_other_lines(logs):
-    path = logs / "backend.log"
+    path = logs / "backend.log.1"
     path.write_text(OTHER + OLD + NEW, encoding="utf-8")
     os.chmod(path, 0o640)
     assert scan.purge_log_file(path) == 1
     assert path.read_text(encoding="utf-8") == OTHER + NEW
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
-    assert [p.name for p in logs.iterdir()] == ["backend.log"]
+    assert [p.name for p in logs.iterdir()] == ["backend.log.1"]
 
 
 def test_purge_is_idempotent(logs):
@@ -93,7 +94,7 @@ def test_purge_is_idempotent(logs):
 
 
 def test_purge_failure_leaves_original_and_no_temp(logs, monkeypatch):
-    path = logs / "backend.log"
+    path = logs / "backend.log.1"
     path.write_text(OLD + OTHER, encoding="utf-8")
 
     def boom(*_a, **_k):
@@ -103,39 +104,19 @@ def test_purge_failure_leaves_original_and_no_temp(logs, monkeypatch):
     with pytest.raises(OSError):
         scan.purge_log_file(path)
     assert path.read_text(encoding="utf-8") == OLD + OTHER
-    assert [p.name for p in logs.iterdir()] == ["backend.log"]
+    assert [p.name for p in logs.iterdir()] == ["backend.log.1"]
 
 
 def test_oversize_file_is_skipped_and_named(logs, monkeypatch):
-    (logs / "big.log").write_text(OLD, encoding="utf-8")
+    (logs / "big.log.1").write_text(OLD, encoding="utf-8")
     monkeypatch.setattr(scan, "MAX_FILE_BYTES", 5)
-    assert scan.scan_log_files().skipped == ["big.log: too large"]
+    assert scan.scan_log_files().skipped == ["big.log.1: too large"]
     report = scan.purge_all()
-    assert report.skipped == ["big.log: too large"] and (logs / "big.log").read_text(encoding="utf-8") == OLD
-
-
-def test_live_handler_keeps_logging_after_purge(logs):
-    path = logs / "backend.log"
-    handler = logging.FileHandler(path, encoding="utf-8")
-    lg = logging.getLogger("test23456.live")
-    lg.handlers = [handler]
-    lg.propagate = False
-    lg.setLevel(logging.INFO)
-    try:
-        lg.info("keep-before")
-        path.write_text(path.read_text(encoding="utf-8") + OLD, encoding="utf-8")
-        assert scan.purge_log_file(path) == 1
-        lg.info("after-purge")
-        handler.flush()
-        text = path.read_text(encoding="utf-8")
-        assert "keep-before" in text and "after-purge" in text and SECRET not in text
-    finally:
-        handler.close()
-        lg.handlers = []
+    assert report.skipped == ["big.log.1: too large"] and (logs / "big.log.1").read_text(encoding="utf-8") == OLD
 
 
 def _append_after_nth_copy(monkeypatch, path, nth):
-    """Make ``_copy`` append one record to *path* right after its *nth* call (1 = the lock-free copy)."""
+    """Make ``_copy`` append one record to *path* right after its *nth* call."""
     real, calls = scan._copy, []
 
     def wrapped(src, out, flt, *args):
@@ -146,25 +127,6 @@ def _append_after_nth_copy(monkeypatch, path, nth):
                 fh.write(LATE)
 
     monkeypatch.setattr(scan, "_copy", wrapped)
-
-
-def test_record_appended_during_the_copy_survives_and_the_purge_succeeds(logs, monkeypatch):
-    path = logs / "backend.log"
-    path.write_text(OTHER + OLD, encoding="utf-8")
-    _append_after_nth_copy(monkeypatch, path, 1)
-    report = scan.purge_all()
-    assert report.failed == [] and [(f.name, f.matches) for f in report.files] == [("backend.log", 1)]
-    assert path.read_text(encoding="utf-8") == OTHER + LATE
-
-
-def test_another_process_appending_during_the_swap_leaves_file_untouched_and_failed(logs, monkeypatch):
-    path = logs / "backend.log"
-    path.write_text(OTHER + OLD, encoding="utf-8")
-    _append_after_nth_copy(monkeypatch, path, 2)  # the second call is the locked tail copy
-    report = scan.purge_all()
-    assert report.failed == ["backend.log"] and report.files == []
-    assert path.read_text(encoding="utf-8") == OTHER + OLD + LATE
-    assert sorted(p.name for p in logs.iterdir()) == [".purge.lock", "backend.log"]
 
 
 def test_symlink_and_non_regular_file_are_refused_at_open(logs, tmp_path_factory):
@@ -202,44 +164,27 @@ def test_unsafe_name_is_skipped_and_never_echoed(logs):
 
 
 def test_files_beyond_the_limit_are_listed_as_skipped(logs, monkeypatch):
-    for name in ("a.log", "b.log", "c.log"):
+    for name in ("a.log.1", "b.log.1", "c.log.1"):
         (logs / name).write_text(OLD, encoding="utf-8")
     monkeypatch.setattr(scan, "MAX_FILES", 1)
-    assert scan.scan_log_files().skipped == ["b.log: over the file limit", "c.log: over the file limit"]
-    assert [f.name for f in scan.scan_log_files().files] == ["a.log"]
-
-
-def test_handler_is_matched_by_samefile_not_by_spelling(tmp_path):
-    real = tmp_path / "real"
-    real.mkdir()
-    (tmp_path / "link").symlink_to(real)
-    handler = logging.FileHandler(tmp_path / "link" / "backend.log", encoding="utf-8")
-    lg = logging.getLogger("test23456.samefile")
-    lg.handlers, lg.propagate = [handler], False
-    lg.setLevel(logging.INFO)
-    try:
-        lg.info("x")
-        assert scan._handlers_for(real / "backend.log") == [handler]
-        assert scan._handlers_for(real / "missing.log") == []
-    finally:
-        handler.close()
-        lg.handlers = []
+    assert scan.scan_log_files().skipped == ["b.log.1: over the file limit", "c.log.1: over the file limit"]
+    assert [f.name for f in scan.scan_log_files().files] == ["a.log.1"]
 
 
 def test_huge_line_is_chunked_and_scan_and_purge_agree(logs, monkeypatch):
     monkeypatch.setattr(scan, "MAX_LINE_CHARS", 256)
     leaked = OLD.rstrip("\n") + "X" * 1000 + "\n"  # the secret tail runs far past the limit
     kept = OTHER.rstrip("\n") + "Y" * 1000 + "\n"  # a kept long line keeps its tail
-    path = logs / "backend.log"
+    path = logs / "backend.log.1"
     path.write_text(kept + leaked + NEW, encoding="utf-8")
-    assert scan.scan_log_files().files == [scan.FileMatch("backend.log", 1)]
-    assert scan.purge_all().files == [scan.FileMatch("backend.log", 1)]
+    assert scan.scan_log_files().files == [scan.FileMatch("backend.log.1", 1)]
+    assert scan.purge_all().files == [scan.FileMatch("backend.log.1", 1)]
     assert path.read_text(encoding="utf-8") == kept + NEW
 
 
 def test_no_newline_file_is_read_in_bounded_chunks(logs, monkeypatch):
     monkeypatch.setattr(scan, "MAX_LINE_CHARS", 256)
-    path = logs / "backend.log"
+    path = logs / "backend.log.1"
     path.write_text(OTHER + "Z" * 5000, encoding="utf-8")
     sizes = []
     real = scan._Filter.decide
@@ -248,7 +193,7 @@ def test_no_newline_file_is_read_in_bounded_chunks(logs, monkeypatch):
 
 
 def test_owner_group_refusal_keeps_the_purge_and_is_recorded(logs, monkeypatch):
-    path = logs / "backend.log"
+    path = logs / "backend.log.1"
     path.write_text(OTHER + OLD, encoding="utf-8")
 
     def refuse(*_a):
@@ -272,7 +217,7 @@ def test_stale_temp_files_of_our_own_pattern_are_swept_and_reported(logs):
 
 
 def test_a_second_concurrent_purge_is_refused_and_touches_nothing(logs):
-    path = logs / "backend.log"
+    path = logs / "backend.log.1"
     path.write_text(OTHER + OLD, encoding="utf-8")
     stale = logs / ".backend.log.ab12_cd3.purge.tmp"
     stale.write_text("live temp of the running purge", encoding="utf-8")
@@ -285,7 +230,7 @@ def test_a_second_concurrent_purge_is_refused_and_touches_nothing(logs):
 def test_a_purge_in_another_process_is_refused_by_the_directory_flock(logs):
     import fcntl
 
-    path = logs / "backend.log"
+    path = logs / "backend.log.1"
     path.write_text(OTHER + OLD, encoding="utf-8")
     holder = os.open(logs / scan._LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(holder, fcntl.LOCK_EX)  # what another worker process would hold
@@ -300,31 +245,95 @@ def test_a_purge_in_another_process_is_refused_by_the_directory_flock(logs):
 
 
 def test_the_lock_file_is_never_scanned_purged_or_swept(logs):
-    (logs / "backend.log").write_text(OTHER + OLD, encoding="utf-8")
+    (logs / "backend.log.1").write_text(OTHER + OLD, encoding="utf-8")
     assert scan.purge_all().swept == []
     lock = logs / scan._LOCK_NAME
     assert lock.exists()
     assert not scan._LOG_LIKE.search(lock.name) and not scan._STALE_TMP.match(lock.name)
     result = scan.scan_log_files()
-    assert lock.name not in repr(result) and [p.name for p in scan.candidate_files(logs).files] == ["backend.log"]
+    assert lock.name not in repr(result) and [p.name for p in scan.candidate_files(logs).files] == ["backend.log.1"]
     assert scan.purge_all().swept == [] and lock.exists()
 
 
 def test_bare_carriage_return_does_not_hide_a_matched_line(logs):
-    path = logs / "backend.log"
+    path = logs / "backend.log.1"
     kept = "kept\r\n"  # CRLF endings must round-trip byte for byte
     path.write_bytes((OTHER + kept + "a\r" + OLD + NEW).encode("utf-8"))
-    assert scan.count_dropped(path) == 1 and scan.scan_log_files().files == [scan.FileMatch("backend.log", 1)]
-    assert scan.purge_all().files == [scan.FileMatch("backend.log", 1)]
+    assert scan.count_dropped(path) == 1 and scan.scan_log_files().files == [scan.FileMatch("backend.log.1", 1)]
+    assert scan.purge_all().files == [scan.FileMatch("backend.log.1", 1)]
     assert path.read_bytes() == (OTHER + kept + NEW).encode("utf-8")
 
 
-def test_tail_larger_than_the_size_cap_is_refused_before_the_swap(logs, monkeypatch):
-    path = logs / "backend.log"
+def test_live_log_is_skipped_and_byte_identical(logs):
+    live = logs / "backend.log"
+    live.write_bytes((OTHER + OLD).encode("utf-8"))
+    result = scan.scan_log_files()
+    assert result.files == [] and result.skipped == ["backend.log: live log, purge after rotation"]
+    assert scan.purge_all().files == [] and live.read_bytes() == (OTHER + OLD).encode("utf-8")
+    with pytest.raises(scan.PurgeRefused):
+        scan.purge_log_file(live)
+    assert live.read_bytes() == (OTHER + OLD).encode("utf-8")
+
+
+def test_file_changed_after_it_was_stamped_is_refused_untouched_and_failed(logs, monkeypatch):
+    path = logs / "backend.log.1"
     path.write_text(OTHER + OLD, encoding="utf-8")
-    monkeypatch.setattr(scan, "MAX_FILE_BYTES", path.stat().st_size + 5)  # room for 5 bytes of tail only
-    _append_after_nth_copy(monkeypatch, path, 1)  # appends LATE (far more than 5 bytes) after the lock-free copy
+    _append_after_nth_copy(monkeypatch, path, 1)
     report = scan.purge_all()
-    assert report.failed == ["backend.log"] and report.files == []
+    assert report.failed == ["backend.log.1"] and report.files == []
     assert path.read_text(encoding="utf-8") == OTHER + OLD + LATE
-    assert sorted(p.name for p in logs.iterdir()) == [".purge.lock", "backend.log"]
+    assert sorted(p.name for p in logs.iterdir()) == [".purge.lock", "backend.log.1"]
+
+
+def test_truncation_then_regrowth_to_the_same_size_is_refused(logs, monkeypatch):
+    path = logs / "backend.log.1"
+    original = OTHER + OLD
+    path.write_text(original, encoding="utf-8")
+    real = scan._copy
+
+    def regrow(src, out, flt, limit):
+        real(src, out, flt, limit)
+        path.write_text(original.replace("started", "STARTED"), encoding="utf-8")  # same size, new content
+        os.utime(path, ns=(1, 1))
+
+    monkeypatch.setattr(scan, "_copy", regrow)
+    report = scan.purge_all()
+    assert report.failed == ["backend.log.1"] and report.files == []
+    assert path.read_text(encoding="utf-8") == original.replace("started", "STARTED")
+
+
+def test_reads_stop_at_the_stamped_size(logs):
+    path = logs / "backend.log.1"
+    path.write_text(OTHER, encoding="utf-8")
+    size = path.stat().st_size
+    with scan._text(os.open(path, os.O_RDONLY), "r") as src:
+        path.write_text(OTHER + OLD, encoding="utf-8")  # grows after the stamp
+        reader = scan._Reader(src, size)
+        assert list(reader) == [OTHER] and reader.overrun
+
+
+def test_purge_refuses_a_file_that_holds_more_than_its_stamp(logs, monkeypatch):
+    path = logs / "backend.log.1"
+    path.write_text(OTHER + OLD, encoding="utf-8")
+    real = scan._open_source
+
+    def short_stamp(p):
+        fd, info = real(p)
+        keys = ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_mtime_ns")
+        return fd, SimpleNamespace(**{k: getattr(info, k) for k in keys}, st_size=5)
+
+    monkeypatch.setattr(scan, "_open_source", short_stamp)
+    report = scan.purge_all()
+    assert report.failed == ["backend.log.1"] and path.read_text(encoding="utf-8") == OTHER + OLD
+
+
+def test_a_newline_suffixed_name_is_never_a_log_or_a_stale_temp(logs):
+    assert not scan._LOG_LIKE.fullmatch("backend.log.1\n") and not scan._SAFE_NAME.fullmatch("backend.log.1\n")
+    assert not scan._STALE_TMP.fullmatch(".backend.log.1.ab12_cd3.purge.tmp\n")
+    odd = logs / "backend.log.1\n"
+    stale = logs / ".backend.log.1.ab12_cd3.purge.tmp\n"
+    odd.write_text(OLD, encoding="utf-8")
+    stale.write_text("x", encoding="utf-8")
+    report = scan.purge_all()
+    assert report.files == [] and report.swept == [] and report.failed == []
+    assert odd.read_text(encoding="utf-8") == OLD and stale.exists()
