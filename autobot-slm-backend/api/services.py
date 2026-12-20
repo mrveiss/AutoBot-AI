@@ -57,6 +57,9 @@ from services.sync_restart import record_backend_start
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/nodes", tags=["services"])
+# The one read the main backend's SLM client makes with the internal key (#23533). Mounted in main.py with the
+# human-or-agent gate, apart from ``router`` whose start/stop/restart stay on the human-session gate.
+read_router = APIRouter(prefix="/nodes", tags=["services"])
 
 
 async def _get_node_or_404(db: AsyncSession, node_id: str) -> Node:
@@ -204,7 +207,7 @@ async def _parse_ansible_service_facts(
     return discovered, created, updated
 
 
-@router.get("/{node_id}/services", response_model=ServiceListResponse)
+@read_router.get("/{node_id}/services", response_model=ServiceListResponse)
 async def list_node_services(
     node_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],

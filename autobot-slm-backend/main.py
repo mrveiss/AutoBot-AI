@@ -51,6 +51,7 @@ from api import (
     secrets_backup_status_router,
     secrets_router,
     security_router,
+    services_read_router,
     services_router,
     settings_router,
     setup_wizard_router,
@@ -592,6 +593,7 @@ app.include_router(scim_router)
 app.include_router(browser_router, prefix="/api", dependencies=_SM)
 app.include_router(agents_router, prefix="/api", dependencies=_SM)
 app.include_router(services_router, prefix="/api", dependencies=_SM)
+app.include_router(services_read_router, prefix="/api", dependencies=_SM_OR_AGENT)  # #23533: key-or-session read
 app.include_router(nodes_router, prefix="/api", dependencies=_SM_OR_AGENT)
 app.include_router(nodes_execution_router, prefix="/api", dependencies=_SM)  # Issue #3406
 app.include_router(fleet_services_router, prefix="/api", dependencies=_SM)

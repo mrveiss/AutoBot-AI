@@ -87,19 +87,6 @@ def test_exactly_the_registry_routes_use_the_gate() -> None:
     assert nodes.count("Depends(get_current_user_or_registry_service)") == 1
 
 
-def test_the_backends_read_routes_admit_the_internal_key_and_the_actions_do_not() -> None:
-    """#23533: the backend's service JWT is never a session, so its two read routes take the key; actions stay admin."""
-    services = (_ROOT / "api" / "services.py").read_text(encoding="utf-8")
-    roles = (_ROOT / "api" / "roles.py").read_text(encoding="utf-8")
-    assert services.count("Depends(get_current_user_or_registry_service)") == 1
-    assert roles.count("Depends(get_current_user_or_registry_service)") == 1
-    tree = ast.parse(services)
-    listing = next(n for n in ast.walk(tree) if getattr(n, "name", "") == "list_node_services")
-    assert "get_current_user_or_registry_service" in ast.unparse(listing.args)
-    start = next(n for n in ast.walk(tree) if getattr(n, "name", "") == "start_service")
-    assert "get_current_user_or_registry_service" not in ast.unparse(start.args)
-
-
 def test_extra_gate_is_awaited_with_the_user_and_its_result_returned() -> None:
     gate, _ = _gate()
     calls = []
@@ -150,3 +137,69 @@ def test_service_management_dependency_propagates_a_403_and_lets_the_key_through
     with pytest.raises(Exception) as exc:
         asyncio.run(gate("req", "wrong", "bearer"))
     assert exc.value.status_code == 403
+
+
+# --- #23533: mounted-app behaviour, with the real services.auth gates ------------------------------------------
+
+
+def _mounted_app(monkeypatch):
+    """The three mounts that matter, wired as ``main.py`` wires them: the human-or-agent gate over the key-or-session
+    read routes, the human-session gate over the action route. The gates are the real ``services.auth`` ones."""
+    import secrets as _secrets
+    import sys
+
+    import fastapi
+
+    sys.path.insert(0, str(_ROOT / "tests" / "api"))
+    from _real_auth_import import load_real_auth
+
+    auth = load_real_auth(_secrets.token_hex(32))
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
+    read = fastapi.APIRouter()
+    roles = fastapi.APIRouter()
+    actions = fastapi.APIRouter()
+
+    @read.get("/nodes/{node_id}/services")
+    async def listing(node_id: str, _: dict = fastapi.Depends(auth.get_current_user_or_registry_service)):
+        return {"ok": True}
+
+    @roles.get("/roles/owners")
+    async def owners(_: dict = fastapi.Depends(auth.get_current_user_or_registry_service)):
+        return {"ok": True}
+
+    @actions.post("/nodes/{node_id}/services/{name}/{action}")
+    async def act(node_id: str, name: str, action: str):
+        return {"ok": True}
+
+    app = fastapi.FastAPI()
+    app.include_router(read, dependencies=[fastapi.Depends(auth.require_service_management_or_internal)])
+    app.include_router(roles, dependencies=[fastapi.Depends(auth.require_service_management_or_internal)])
+    app.include_router(actions, dependencies=[fastapi.Depends(auth.require_service_management)])
+    return app
+
+
+def test_a_key_only_request_reads_the_listing_and_owners_but_cannot_act(monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    client = TestClient(_mounted_app(monkeypatch))
+    key = {"X-Internal-API-Key": _KEY}
+    assert client.get("/nodes/n1/services", headers=key).status_code == 200
+    assert client.get("/roles/owners", headers=key).status_code == 200
+    for action in ("start", "stop", "restart"):
+        assert client.post(f"/nodes/n1/services/redis/{action}", headers=key).status_code in (401, 403)
+
+
+def test_a_wrong_or_missing_key_reads_nothing(monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    client = TestClient(_mounted_app(monkeypatch))
+    for headers in ({}, {"X-Internal-API-Key": "wrong"}):
+        assert client.get("/nodes/n1/services", headers=headers).status_code in (401, 403)
+        assert client.get("/roles/owners", headers=headers).status_code in (401, 403)
+
+
+def test_main_mounts_the_read_router_on_the_agent_gate_and_the_action_router_on_the_session_gate() -> None:
+    mounts = (_ROOT / "main.py").read_text(encoding="utf-8")
+    assert 'include_router(services_read_router, prefix="/api", dependencies=_SM_OR_AGENT)' in mounts
+    assert 'include_router(services_router, prefix="/api", dependencies=_SM)' in mounts
+    assert 'include_router(roles_router, prefix="/api", dependencies=_SM_OR_AGENT)' in mounts
