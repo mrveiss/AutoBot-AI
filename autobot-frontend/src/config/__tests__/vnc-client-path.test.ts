@@ -59,6 +59,15 @@ describe('VITE_VNC_CLIENT_PATH reaches every URL builder', () => {
     expect(proxyVncUrl).not.toContain(OVERRIDE)
   })
 
+  it('builds a well-formed URL from a slash-less override (#23447)', async () => {
+    vi.stubEnv('VITE_VNC_CLIENT_PATH', 'vnc.html')
+    const { vnc, urls } = await allUrls()
+    expect(vnc.VNC_CLIENT_PATH).toBe('/vnc.html')
+    expect(urls.defaultVncUrl).toContain('box.example.test:6081/vnc.html?')
+    expect(urls.vncLocal).toMatch(/:\d+\/vnc\.html$/)
+    for (const url of Object.values(urls)) expect(url).not.toMatch(/:\d+vnc\.html/)
+  })
+
   it('keeps /vnc.html in each builder when unset (contrast)', async () => {
     vi.stubEnv('VITE_VNC_CLIENT_PATH', '')
     const { vnc, urls } = await allUrls()
