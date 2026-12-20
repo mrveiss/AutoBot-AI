@@ -196,7 +196,6 @@ async def test_the_llm_request_carries_a_bounded_total_timeout(monkeypatch):
             return None
 
     monkeypatch.setattr(turn_control, "CHAT_LLM_CALL_TIMEOUT_SECONDS", 123.0)
-    monkeypatch.setattr("chat_workflow.manager.CHAT_LLM_CALL_TIMEOUT_SECONDS", 123.0)
     async for _ in mgr._process_single_llm_iteration(_Http(), "http://llm", "m", "p", "t", False, [], 1):
         pass
 

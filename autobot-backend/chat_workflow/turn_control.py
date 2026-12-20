@@ -24,16 +24,19 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, AsyncGenerator, Awaitable, Callable, Dict
+
+import aiohttp
 
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_TURN_PROGRESS_DROPPED
+from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT
 
 from . import turn_cancel_bus
 
@@ -49,6 +52,41 @@ CHAT_TURN_TIMEOUT_SECONDS: float = env_float_clamped(
 CHAT_LLM_CALL_TIMEOUT_SECONDS: float = env_float_clamped(
     "AUTOBOT_CHAT_LLM_CALL_TIMEOUT_SECONDS", default=600.0, positive_finite=True
 )
+
+CHAT_LLM_CALL_TIMEOUT_ENV = "AUTOBOT_CHAT_LLM_CALL_TIMEOUT_SECONDS"
+
+
+class LlmCallTimeout(TimeoutError):
+    """The per-call LLM cap (:data:`CHAT_LLM_CALL_TIMEOUT_SECONDS`) fired (#23508). Not the turn deadline."""
+
+    def __init__(self, cap_seconds: float) -> None:
+        super().__init__(f"LLM call exceeded {CHAT_LLM_CALL_TIMEOUT_ENV}={cap_seconds}s")
+        self.env_name = CHAT_LLM_CALL_TIMEOUT_ENV
+        self.cap_seconds = cap_seconds
+
+
+@asynccontextmanager
+async def llm_call_cap():
+    """Re-raise a ``TimeoutError`` from the capped LLM call as :class:`LlmCallTimeout` (#23508).
+
+    Only ``TimeoutError`` converts. A ``CancelledError`` (client disconnect, turn cancel) passes through
+    untouched. The turn's own deadline (``asyncio.timeout`` in ``_run_turn``) also reaches this scope as a
+    ``CancelledError``; it becomes ``TimeoutError`` only at the outer scope, past this helper, so the deadline is
+    never converted and ``_finish_failed`` still tells it apart by ``deadline_expired`` (#21938).
+    """
+    try:
+        yield
+    except TimeoutError as exc:
+        raise LlmCallTimeout(CHAT_LLM_CALL_TIMEOUT_SECONDS) from exc
+
+
+@asynccontextmanager
+async def capped_llm_post(http_client: Any, endpoint: str, payload: Any):
+    """POST *payload* with the per-call cap and yield the response; a cap timeout is an :class:`LlmCallTimeout`."""
+    timeout = aiohttp.ClientTimeout(total=CHAT_LLM_CALL_TIMEOUT_SECONDS, connect=TIMEOUT_HTTP_DEFAULT)
+    async with llm_call_cap(), await http_client.post(endpoint, json=payload, timeout=timeout) as response:
+        yield response
+
 
 #: #23256: messages buffered between a turn and its SSE consumer. Full-queue policy per message class:
 #: progress (:data:`PROGRESS_TYPES`) drops the oldest progress message, counted; content is never dropped --
@@ -142,17 +180,25 @@ async def _finish_cancelled(turn: _Turn, queue: BoundedEventQueue) -> None:
     queue.put_overbound({"type": "cancelled", "content": CANCELLED_MESSAGE, "metadata": {"reason": turn.reason}})
 
 
+def _failure_outcome(session_id: str, exc: Exception, deadline_expired: bool) -> tuple[str, str]:
+    """Log the failure under its own classification and return ``(reason, client message)``."""
+    if deadline_expired:
+        logger.error("Chat turn timed out: session=%s after %ss", session_id, CHAT_TURN_TIMEOUT_SECONDS)
+        return REASON_TIMEOUT, TIMEOUT_MESSAGE
+    if isinstance(exc, LlmCallTimeout):
+        logger.error("Chat LLM call timed out: session=%s after %s=%ss", session_id, exc.env_name, exc.cap_seconds)
+        return REASON_TIMEOUT, TIMEOUT_MESSAGE
+    logger.error("Graph execution error: %s", exc, exc_info=True)
+    return REASON_ERROR, ERROR_MESSAGE
+
+
 async def _finish_failed(turn: _Turn, queue: BoundedEventQueue, exc: Exception, deadline_expired: bool) -> None:
     """*deadline_expired*: the turn's own deadline fired; an inner ``TimeoutError`` is just a failure (#21938)."""
-    timed_out = deadline_expired
-    if timed_out:
-        logger.error("Chat turn timed out: session=%s after %ss", turn.session_id, CHAT_TURN_TIMEOUT_SECONDS)
-    else:
-        logger.error("Graph execution error: %s", exc, exc_info=True)
-    await _record_unfinished(turn, REASON_TIMEOUT if timed_out else REASON_ERROR)
+    reason, message = _failure_outcome(turn.session_id, exc, deadline_expired)
+    await _record_unfinished(turn, reason)
     await _drop_checkpoint(turn.session_id)
     # Issue #9410: never leak exception details in SSE streams.
-    queue.put_overbound({"type": "error", "content": TIMEOUT_MESSAGE if timed_out else ERROR_MESSAGE})
+    queue.put_overbound({"type": "error", "content": message})
 
 
 def _is_progress(data: Any) -> bool:

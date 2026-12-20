@@ -60,7 +60,7 @@ from chat_workflow.tool_call_grammar import (
 )
 from chat_workflow.tool_call_loop import framed_tool_output
 from constants.api_constants import PATH_OLLAMA_GENERATE
-from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT, TTL_24_HOURS
+from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.run_credentials import llm_principal_scope_for
 from services.tool_output_filter import cap_unmatched_output, get_tool_output_filter
 from slash_command_handler import get_slash_command_handler
@@ -88,7 +88,7 @@ from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start
 from .tool_handler import ToolHandlerMixin
-from .turn_control import CHAT_LLM_CALL_TIMEOUT_SECONDS, stream_graph_turn, stream_legacy_turn
+from .turn_control import capped_llm_post, stream_graph_turn, stream_legacy_turn
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
 logger = get_logger(__name__)
@@ -2038,8 +2038,6 @@ before summarizing.
         Spend exemption (#16924): records no LLM spend. True only while ``ollama_endpoint`` is self-hosted inference
         with no per-token bill; pointed at a metered endpoint, this must record via ``services.llm_usage_recording``.
         """
-        import aiohttp
-
         if (refusal := await budget_refusal_message()) is not None:  # budget gate, before any spend (#16845)
             yield refusal
             yield (None, None)
@@ -2057,11 +2055,7 @@ before summarizing.
         llm_response = ""
 
         try:
-            async with await http_client.post(
-                ollama_endpoint,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=CHAT_LLM_CALL_TIMEOUT_SECONDS, connect=TIMEOUT_HTTP_DEFAULT),
-            ) as response:
+            async with capped_llm_post(http_client, ollama_endpoint, payload) as response:
                 logger.info("[ChatWorkflowManager] Ollama response status: %s", response.status)
                 if response.status != 200:
                     yield self._create_llm_service_error(response.status)
