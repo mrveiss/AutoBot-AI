@@ -119,6 +119,7 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[realtime-push-notification-server]] | Self-hosted real-time push-notification server compared with AutoBot's notification sending: send-only tokens and inbound endpoint, MCP send tool, priority routing, signed webhooks, durable delivery with retry; umbrella #19025 (#19026–#19030) |
 | [[evidence-traced-presentation-generation]] | Per-claim excerpt provenance, re-fetch excerpt verification, derived-number recompute and adversarial pass on recommendations |
 | [[RES_agent-integration-gateway-patterns]] | Hosted agent integration gateway compared against AutoBot: one audit seam for every tool call, reversible PII placeholders on tool results, argument-threshold and N-of-M approvals, MCP tool namespacing (#22296) |
+| [[skill-catalog-routing-evals-and-quality-floor]] | Portable agent-skill catalog with a routing-eval harness compared against the product skill router/ranker, the dev skill plugins and the repo guards; routing goldens, description collision lint, quality-floor ratchets, revalidating fetch cache and contract-not-claim review adopted, wholesale catalog and double router rejected by hidden metrics; filed umbrella #23484 (#23485–#23489, dev-skills #254, #255, Claude-Dev-Skills #56) |
 
 ## Related Sections
 
