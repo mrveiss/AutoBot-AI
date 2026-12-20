@@ -86,6 +86,17 @@ describe('ApiClientBase', () => {
     expect(logger.warn).not.toHaveBeenCalled()
   })
 
+  it('stops retrying a GET once the caller aborts its signal (#23455)', async () => {
+    const caller = new AbortController()
+    fetchMock.mockImplementation(async () => {
+      caller.abort() // e.g. the user signed out while the first attempt was answering
+      return json({}, 500)
+    })
+    const options = { maxRetries: 3, suppressErrorLog: true, signal: caller.signal }
+    await expect(new TestClient().get('/x', options)).rejects.toBeDefined()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('returns the body as text for responseType text', async () => {
     fetchMock.mockResolvedValue(new Response('plain', { status: 200 }))
     expect(await new TestClient().get('/x', { responseType: 'text' })).toBe('plain')
