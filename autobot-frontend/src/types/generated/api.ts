@@ -43073,15 +43073,19 @@ export interface components {
         BrowserClickIndexRequest: {
             /** Index */
             index: number;
+            /** Role */
+            role: string;
+            /** Name */
+            name: string;
+            /** Expected Element Count */
+            expected_element_count: number;
+            /** Session Id */
+            session_id?: string | null;
             /**
              * Timeout
              * @default 10000
              */
             timeout: number | null;
-            /** Expected Element Count */
-            expected_element_count?: number | null;
-            /** Session Id */
-            session_id?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -43157,6 +43161,14 @@ export interface components {
         BrowserFillIndexRequest: {
             /** Index */
             index: number;
+            /** Role */
+            role: string;
+            /** Name */
+            name: string;
+            /** Expected Element Count */
+            expected_element_count: number;
+            /** Session Id */
+            session_id?: string | null;
             /** Value */
             value: string;
             /**
@@ -43164,10 +43176,6 @@ export interface components {
              * @default 10000
              */
             timeout: number | null;
-            /** Expected Element Count */
-            expected_element_count?: number | null;
-            /** Session Id */
-            session_id?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -43277,8 +43285,12 @@ export interface components {
         BrowserHoverIndexRequest: {
             /** Index */
             index: number;
+            /** Role */
+            role: string;
+            /** Name */
+            name: string;
             /** Expected Element Count */
-            expected_element_count?: number | null;
+            expected_element_count: number;
             /** Session Id */
             session_id?: string | null;
         } & {
@@ -43504,12 +43516,16 @@ export interface components {
         BrowserSelectIndexRequest: {
             /** Index */
             index: number;
-            /** Value */
-            value: string;
+            /** Role */
+            role: string;
+            /** Name */
+            name: string;
             /** Expected Element Count */
-            expected_element_count?: number | null;
+            expected_element_count: number;
             /** Session Id */
             session_id?: string | null;
+            /** Value */
+            value: string;
         } & {
             [key: string]: unknown;
         };
