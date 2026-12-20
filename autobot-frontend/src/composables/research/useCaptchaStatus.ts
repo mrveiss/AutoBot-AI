@@ -210,13 +210,7 @@ export function useCaptchaStatus() {
     window.open(vncUrl, '_blank', 'noopener,noreferrer')
   }
 
-  /**
-   * Show a CAPTCHA that was already waiting when this view mounted (#22215).
-   *
-   * Events only announce a CAPTCHA once, so a reload would lose one still awaiting a human. The pending
-   * route returns the `DataResponse` envelope with `{captcha_id: {status, url, captcha_type, expires_at}}`
-   * (#22232); the first still-pending, unexpired one is shown unless an event already put one on screen.
-   */
+  /** The first still-pending, unexpired CAPTCHA in a pending-route reply, shown unless one is on screen. */
   function restoreFirstPending(reply: CaptchaPendingReply) {
     const secondsLeft = (entry: CaptchaPendingEntry) =>
       secondsUntil(entry.expires_at, reply.data?.timestamp) ?? 0
@@ -237,6 +231,13 @@ export function useCaptchaStatus() {
     })
   }
 
+  /**
+   * Show a CAPTCHA that was already waiting at sign-in or reload (#22215, #23455).
+   *
+   * Events only announce a CAPTCHA once, so a reload would lose one still awaiting a human. The pending
+   * route returns the `DataResponse` envelope with `{captcha_id: {status, url, captcha_type, expires_at}}`
+   * (#22232); the first still-pending, unexpired one is shown unless an event already put one on screen.
+   */
   async function loadPendingCaptchas() {
     pendingLoadFailed.value = false
     try {
@@ -264,6 +265,7 @@ export function useCaptchaStatus() {
       }
       pendingLoadFailed.value = false
       activeCaptcha.value = null
+      stopTimer() // a signed-out view keeps no countdown running
     },
     { immediate: true },
   )
