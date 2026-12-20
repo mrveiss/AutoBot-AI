@@ -135,7 +135,7 @@ jobs:
         run: |
           set -euo pipefail
           for i in $(seq 1 90); do
-            if curl -fsS http://localhost:${STORYBOOK_PORT}/index.json >/dev/null 2>&1; then
+            if curl -fsS "http://localhost:${STORYBOOK_PORT}/index.json" >/dev/null 2>&1; then
               echo "Storybook ready after ${i}s"
               exit 0
             fi
