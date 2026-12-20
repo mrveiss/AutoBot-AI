@@ -104,6 +104,8 @@ REALTIME_VOICE_KEY_NAMES: frozenset[str] = frozenset({"GEMINI_API_KEY", "ELEVENL
 SPEECH_PROVIDER_KEY_NAMES: frozenset[str] = frozenset(
     {"DEEPGRAM_API_KEY", "ASSEMBLYAI_API_KEY", "GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON"}
 )
+#: Vertex AI service-account JSON (#23464): the JSON text itself, resolved on use; env is only an import source.
+VERTEX_SA_KEY_NAMES: frozenset[str] = frozenset({"VERTEX_AI_SERVICE_ACCOUNT_JSON"})  # pragma: allowlist secret
 #: The full set of names eligible for capture-time mirroring and startup
 #: hydration -- provider-agnostic per #15267's suggestion, since this module
 #: is no longer LLM-only once search joins it.
@@ -116,6 +118,7 @@ VAULT_RESOLVED_CREDENTIAL_NAMES: frozenset[str] = (
     | LLM_OAUTH_CLIENT_SECRET_NAMES
     | REALTIME_VOICE_KEY_NAMES
     | SPEECH_PROVIDER_KEY_NAMES
+    | VERTEX_SA_KEY_NAMES
 )
 
 #: Which module resolves each name -- the ``secret_dependencies`` edge
@@ -130,6 +133,7 @@ _CREDENTIAL_CONSUMERS: dict[str, str] = {
     **{name: "voice_processing.providers.lv.tilde_provider" for name in ("TILDE_API_KEY",)},
     **{name: "voice_processing.realtime.seam" for name in REALTIME_VOICE_KEY_NAMES},
     **{name: "voice_processing.providers.cloud.base" for name in SPEECH_PROVIDER_KEY_NAMES},
+    **{name: "llm_shared.providers.vertexai" for name in VERTEX_SA_KEY_NAMES},
     "SLACK_BOT_TOKEN": "integrations.capability_registry",  # pragma: allowlist secret  # nosec B105
     "DISCORD_BOT_TOKEN": "integrations.capability_registry",  # pragma: allowlist secret  # nosec B105
     "GOOGLE_API_KEY": "services.provider_health.providers",  # pragma: allowlist secret  # nosec B105

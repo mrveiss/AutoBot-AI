@@ -9,14 +9,14 @@ Supports Gemini models (2.5 Pro/Flash, 2.0 Flash, 1.5 Pro/Flash) and Claude
 models (3.x/4.x) routed through the Vertex AI endpoint.
 
 Auth (in priority order):
-  1. ``settings["service_account_json"]`` — JSON string of a GCP service account key
-  2. Application Default Credentials (ADC) — used when no JSON key is provided;
+  1. The service-account JSON in the secrets vault under ``VERTEX_AI_SERVICE_ACCOUNT_JSON``, resolved on use
+     (#23464); config and env are only a migration source via the human-approved env-keys import
+  2. Application Default Credentials (ADC) — used when the vault holds no valid JSON key;
      set ``GOOGLE_APPLICATION_CREDENTIALS`` or run ``gcloud auth application-default login``
 
 Config keys (all optional with sensible defaults):
   - ``project``               — GCP project ID (falls back to ``VERTEX_AI_PROJECT``)
   - ``location``              — Region, e.g. ``us-central1`` (falls back to ``VERTEX_AI_LOCATION``)
-  - ``service_account_json``  — Service account JSON string (empty → ADC)
   - ``default_model``         — Model used when request carries none
 
 Streaming: fully supported for both Gemini and Claude on Vertex.
@@ -25,11 +25,14 @@ Cost tracking: uses the ``vertexai`` pricing source (GH#9009).
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import time
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.ssot_claude_models import CLAUDE_VERTEX_IDS
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import (
@@ -42,6 +45,7 @@ from autobot_shared.ssot_constants import (
 from autobot_shared.ssot_hosted_models import hosted_default_model
 from llm_shared.models import LLMRequest, LLMResponse, ToolCall
 from llm_shared.types import ProviderType
+from services.provider_key_vault import resolve_provider_key
 
 from ..base_provider import BaseProvider
 from .anthropic import _route_sampling_kwargs
@@ -51,6 +55,9 @@ from .cache_utils import sorted_for_cache
 logger = get_logger(__name__)
 
 _DEFAULT_LOCATION = "us-central1"
+_SA_JSON_NAME = "VERTEX_AI_SERVICE_ACCOUNT_JSON"  # vault name, #23464  # pragma: allowlist secret  # nosec B105
+_CLOUD_SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
+_NOT_CONFIGURED_MSG = "Vertex AI: vault value %s is not a service-account JSON object; using ADC / not configured"
 _DEFAULT_MODEL = hosted_default_model("vertexai")  # #15501
 
 # Models routed through AnthropicVertex instead of the vertexai SDK.
@@ -67,6 +74,15 @@ _VERTEX_GEMINI_MODELS = [
 _VERTEX_CLAUDE_MODELS = list(CLAUDE_VERTEX_IDS.values())  # #22309: declared once in ssot_claude_models
 
 VERTEX_MODELS = _VERTEX_GEMINI_MODELS + _VERTEX_CLAUDE_MODELS
+
+
+def _service_account_info(raw: str) -> dict | None:
+    """The parsed service-account JSON object in *raw*, or None when it is not one (a path, bad JSON, wrong type)."""
+    try:
+        info = json.loads(raw)
+    except ValueError:
+        return None
+    return info if isinstance(info, dict) and info.get("type") == "service_account" else None
 
 
 def _is_claude_model(model: str) -> bool:
@@ -95,6 +111,7 @@ class VertexAIProvider(BaseProvider):
         self._credentials = None  # google.auth credentials object
         self._vertexai_initialized = False
         self._anthropic_vertex_client = None
+        self._credentials_source: str | None = None  # the vaulted JSON the credentials were built from
 
     # ------------------------------------------------------------------
     # Config resolution
@@ -113,26 +130,32 @@ class VertexAIProvider(BaseProvider):
         return self._location
 
     def _resolve_credentials(self):
-        """Return google.auth Credentials from service account JSON, or None for ADC."""
-        if self._credentials is not None:
-            return self._credentials
+        """Google credentials built from the vaulted service-account JSON, or None for ADC (#23464).
 
-        sa_json = self._get_setting("service_account_json") or config.vertex_ai_service_account_json
+        The vault is read on every call so a rotation applies; credentials are rebuilt only when the value changed.
+        """
+        sa_json = resolve_provider_key(_SA_JSON_NAME, "")
+        if sa_json != self._credentials_source:
+            self._credentials_source = sa_json
+            self._credentials = self._build_credentials(sa_json)
+            self._vertexai_initialized = False  # the SDK holds the old credentials: re-init on next use
+        return self._credentials
+
+    @staticmethod
+    def _build_credentials(sa_json: str):
+        """Credentials from *sa_json*, or None when unset or not a service-account object (name-only log)."""
         if not sa_json:
             return None  # ADC path
+        info = _service_account_info(sa_json)
+        if info is None:
+            log_once(logger, logging.ERROR, f"invalid:{_SA_JSON_NAME}", _NOT_CONFIGURED_MSG, _SA_JSON_NAME)
+            return None
+        from google.oauth2 import service_account  # type: ignore[import]
 
         try:
-            from google.oauth2 import service_account  # type: ignore[import]
-
-            info = json.loads(sa_json)
-            self._credentials = service_account.Credentials.from_service_account_info(
-                info,
-                scopes=["https://www.googleapis.com/auth/cloud-platform"],
-            )
-        except Exception as exc:
-            raise ValueError(f"Failed to parse VERTEX_AI_SERVICE_ACCOUNT_JSON: {exc}") from exc
-
-        return self._credentials
+            return service_account.Credentials.from_service_account_info(info, scopes=_CLOUD_SCOPES)
+        except Exception as exc:  # the message may quote credential fields: report the type only
+            raise ValueError(f"Failed to build {_SA_JSON_NAME} credentials ({type(exc).__name__})") from exc
 
     # ------------------------------------------------------------------
     # Client initialization
@@ -218,7 +241,7 @@ class VertexAIProvider(BaseProvider):
         model_name = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
         start = time.time()
         try:
-            self._ensure_vertexai()
+            await asyncio.to_thread(self._ensure_vertexai)
             system_instruction, contents = self._build_gemini_contents(request.messages)
 
             gen_config = GenerationConfig(
@@ -276,7 +299,7 @@ class VertexAIProvider(BaseProvider):
         from vertexai.generative_models import GenerationConfig, GenerativeModel  # type: ignore[import]
 
         model_name = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
-        self._ensure_vertexai()
+        await asyncio.to_thread(self._ensure_vertexai)
         system_instruction, contents = self._build_gemini_contents(request.messages)
 
         gen_config = GenerationConfig(
