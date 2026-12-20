@@ -14,15 +14,15 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from pydantic import AliasChoices, Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator
+from pydantic_settings import SettingsConfigDict
 
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_llm_sampling import (
     TEMPERATURE_ENV,
     TOP_P_ENV,
+    LegacySamplingSettings,
     coerce_sampling,
-    warn_if_legacy_only,
 )
 from constants.model_constants import ModelConfig, ModelConstants
 from constants.network_constants import NetworkConstants
@@ -31,7 +31,7 @@ from .admission import AdmissionPriority
 from .types import LLMType, ProviderType
 
 
-class LLMSettings(BaseSettings):
+class LLMSettings(LegacySamplingSettings):
     """LLM configuration using pydantic-settings for async config management"""
 
     model_config = SettingsConfigDict(
@@ -60,7 +60,7 @@ class LLMSettings(BaseSettings):
     # default here); LLM_TEMPERATURE / LLM_TOP_P are deprecated aliases and the AUTOBOT_* name wins (#23428).
     temperature: float = Field(
         default_factory=lambda: config.llm_temperature,
-        validation_alias=AliasChoices("AUTOBOT_LLM_TEMPERATURE", "LLM_TEMPERATURE"),
+        validation_alias="AUTOBOT_LLM_TEMPERATURE",
     )
     top_k: int = Field(
         default=ModelConfig.DEFAULT_TOP_K,
@@ -68,7 +68,7 @@ class LLMSettings(BaseSettings):
     )
     top_p: float = Field(
         default_factory=lambda: config.llm_top_p,
-        validation_alias=AliasChoices("AUTOBOT_LLM_TOP_P", "LLM_TOP_P"),
+        validation_alias="AUTOBOT_LLM_TOP_P",
     )
     repeat_penalty: float = Field(
         default=ModelConfig.DEFAULT_REPEAT_PENALTY,
@@ -84,7 +84,6 @@ class LLMSettings(BaseSettings):
     def _lenient_sampling(cls, value: Any, info: Any) -> float:
         """An unparseable env value falls back to the SSOT value with a warning, as ``config.llm_*`` does."""
         canonical = TEMPERATURE_ENV if info.field_name == "temperature" else TOP_P_ENV
-        warn_if_legacy_only(canonical)
         fallback = config.llm_temperature if info.field_name == "temperature" else config.llm_top_p
         return coerce_sampling(value, fallback, canonical)
 
@@ -173,6 +172,10 @@ class LLMChatMessage:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
+#: What an OpenAI-compatible API gets when the request supplied no ``top_p`` (the old ``LLMRequest`` default).
+UNSET_TOP_P = 1.0
+
+
 @dataclass
 class LLMRequest:
     """Standardized LLM request structure."""
@@ -184,7 +187,7 @@ class LLMRequest:
     temperature: float = field(default_factory=lambda: config.llm_temperature)  # the one home (#23428)
     max_tokens: int | None = None
     max_tokens_explicit: bool = False  # the caller set max_tokens; a task default is not a cap to send (#23416)
-    top_p: float = 1.0
+    top_p: float | None = None  # None = not supplied: Ollama uses settings.top_p, OpenAI-compatible APIs 1.0 (#23428)
     frequency_penalty: float = 0.0
     presence_penalty: float = 0.0
     stop: List[str] | None = None

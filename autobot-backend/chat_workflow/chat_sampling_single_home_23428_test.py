@@ -58,7 +58,8 @@ def _ollama_options() -> dict:
     models = importlib.import_module("llm_shared.models")
     executor = importlib.import_module("llm_shared.providers.ollama").OllamaRequestExecutor
     streaming = importlib.import_module("llm_shared.streaming").StreamingManager
-    request = models.LLMRequest(messages=_CHAT, model_name="m", temperature=_service_request()["temperature"])
+    built = _service_request()  # the CHAT task default, as LLMService hands it to the request
+    request = models.LLMRequest(messages=_CHAT, model_name="m", temperature=built["temperature"], top_p=built["top_p"])
     return executor(LLMSettings(_env_file=None), streaming()).build_request_data(request, "m", False)["options"]
 
 

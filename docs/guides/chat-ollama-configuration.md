@@ -1523,7 +1523,7 @@ ls -la autobot-backend/data/conversation_transcripts/ | head -5
 | SLM URL | -- | `SLM_URL` | (none) |
 | Redis host | -- | `AUTOBOT_REDIS_HOST` | `<database-ip>` |
 
-Chat sampling has one home: `AUTOBOT_LLM_TEMPERATURE` and `AUTOBOT_LLM_TOP_P` set the temperature and top_p that both chat paths send (the GUI chat request and the `LLMService` CHAT task default). The legacy names `LLM_TEMPERATURE` and `LLM_TOP_P` are deprecated aliases that still work; when both a legacy name and its `AUTOBOT_*` name are set, the `AUTOBOT_*` value wins. A value that is not a finite number is logged and ignored, and the default is used. The deprecation warning is logged only when the legacy name is set in the process environment; a legacy name set only in a `.env` file is still honoured, without the warning.
+Chat sampling has one home: `AUTOBOT_LLM_TEMPERATURE` and `AUTOBOT_LLM_TOP_P` set the temperature and top_p that both chat paths send (the GUI chat request and the `LLMService` CHAT task default). The legacy names `LLM_TEMPERATURE` and `LLM_TOP_P` are deprecated aliases that still work; when both a legacy name and its `AUTOBOT_*` name are set, the `AUTOBOT_*` value wins. A value that is not a finite number is logged and ignored, and the default is used. The `AUTOBOT_*` name wins across sources too: one set in the process environment or in `.env` beats a legacy name in either. A legacy name that is used logs a one-time deprecation warning, whichever source it came from.
 
 ---
 
