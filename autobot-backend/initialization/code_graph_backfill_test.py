@@ -57,11 +57,8 @@ async def test_backfill_indexes_only_the_missing_source(registry, tmp_path):
     ):
         assert await backfill.backfill_code_graphs() == 1
     task_id, source_id, root, force = run.await_args.args
-    assert (source_id, root, force) == (
-        "missing",
-        str(tmp_path / "b"),
-        True,
-    )  # incomplete graph: hashes are not trusted
+    assert (source_id, root, force) == ("missing", str(tmp_path / "b"), False)  # #23514: never a forced re-embed
+    assert run.await_args.kwargs == {"trigger": "backfill"}
     create.assert_awaited_once_with(
         task_id
     )  # the claim's id is the status row's id, so an attaching caller can follow it

@@ -54,7 +54,8 @@ def test_the_graph_claim_key_is_not_the_analytics_source_key():
 @pytest.mark.asyncio
 async def test_two_concurrent_triggers_produce_one_build(graph_builds):
     first, second = await asyncio.gather(
-        kci.queue_code_index("atlas", "/clone/atlas"), kci.queue_code_index("atlas", "/clone/atlas")
+        kci.queue_code_index("atlas", "/clone/atlas", trigger="route"),
+        kci.queue_code_index("atlas", "/clone/atlas", trigger="route"),
     )
     await wait_until(lambda: len(graph_builds.runs) >= 1)
     await asyncio.sleep(0)  # a second build, were one wrongly started, would have run by now
@@ -64,16 +65,16 @@ async def test_two_concurrent_triggers_produce_one_build(graph_builds):
 
 @pytest.mark.asyncio
 async def test_a_trigger_after_the_build_ended_starts_a_new_one(graph_builds):
-    first = await kci.queue_code_index("atlas", "/clone/atlas")
+    first = await kci.queue_code_index("atlas", "/clone/atlas", trigger="route")
     graph_builds.gate.set()
     await wait_until(lambda: _claim_gone(graph_builds.redis, "graph:atlas"))
-    second = await kci.queue_code_index("atlas", "/clone/atlas")
+    second = await kci.queue_code_index("atlas", "/clone/atlas", trigger="route")
     assert second != first
 
 
 @pytest.mark.asyncio
 async def test_a_graph_build_does_not_block_the_analytics_scan_of_the_source(graph_builds, started):
-    await kci.queue_code_index("atlas", "/clone/atlas")
+    await kci.queue_code_index("atlas", "/clone/atlas", trigger="route")
     answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
     assert answer["status"] == "started"
     await _end_builds(graph_builds)
@@ -83,7 +84,7 @@ async def test_a_graph_build_does_not_block_the_analytics_scan_of_the_source(gra
 async def test_a_failed_start_gives_the_graph_claim_back(graph_builds, monkeypatch):
     monkeypatch.setattr(kci, "create_index_task", AsyncMock(side_effect=RuntimeError("down")))
     with pytest.raises(RuntimeError):
-        await kci.queue_code_index("atlas", "/clone/atlas")
+        await kci.queue_code_index("atlas", "/clone/atlas", trigger="route")
     assert await _claim_gone(graph_builds.redis, "graph:atlas")
 
 

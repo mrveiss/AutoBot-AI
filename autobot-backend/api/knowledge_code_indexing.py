@@ -144,16 +144,23 @@ async def _fail_quietly(task_id: str, message: str) -> None:
         logger.warning("[%s] Could not record the cancelled status: %s", task_id, exc)
 
 
-async def run_code_index(task_id: str, source_id: str, root_dir: str, force: bool) -> bool:
+async def run_code_index(task_id: str, source_id: str, root_dir: str, force: bool, *, trigger: str) -> bool:
     """Index source files via AST-based CodeIndexer (#4912); True if the run succeeded, False if it was failed.
 
-    The one coroutine the route, the post-sync trigger and the startup backfill all run (#21010).
+    The one coroutine the route, the post-sync trigger and the startup backfill all run (#21010);
+    ``trigger`` names which one started this run (``backfill``, ``route``, ``post-sync``), for the log (#23514).
     """
     from services.knowledge.task_status_manager import TaskStatusManager
 
     start_time = time.time()
     try:
-        logger.info("[%s] Starting background code indexing (source=%s force=%s)...", task_id, source_id, force)
+        logger.info(
+            "[%s] Starting background code indexing (source=%s trigger=%s force=%s)...",
+            task_id,
+            source_id,
+            trigger,
+            force,
+        )
         code_indexer = await _init_indexer(task_id, source_id)
         if code_indexer is None:
             return False
@@ -176,17 +183,17 @@ async def run_code_index(task_id: str, source_id: str, root_dir: str, force: boo
         return False
 
 
-async def _run_claimed(task_id: str, key: str, source_id: str, root_dir: str, force: bool) -> bool:
+async def _run_claimed(task_id: str, key: str, source_id: str, root_dir: str, force: bool, trigger: str) -> bool:
     """Run the index of a source whose graph claim ``task_id`` holds, and give the claim back when it ends."""
     from api.codebase_analytics.index_dedup import release_run
 
     try:
-        return await run_code_index(task_id, source_id, root_dir, force)
+        return await run_code_index(task_id, source_id, root_dir, force, trigger=trigger)
     finally:
         await release_run(key, task_id)
 
 
-def start_code_indexing(task_id: str, source_id: str, root_dir: str, force: bool) -> None:
+def start_code_indexing(task_id: str, source_id: str, root_dir: str, force: bool, trigger: str) -> None:
     """Dispatch the background index, retaining the task.
 
     Not a bare ``asyncio.create_task``: the loop holds only a weak reference to a
@@ -200,7 +207,8 @@ def start_code_indexing(task_id: str, source_id: str, root_dir: str, force: bool
     from api.codebase_analytics.index_dedup import graph_key, start_keepalive
 
     key = graph_key(source_id)
-    task = fire_and_forget(_run_claimed(task_id, key, source_id, root_dir, force), name=f"index_code:{task_id}")
+    run = _run_claimed(task_id, key, source_id, root_dir, force, trigger)
+    task = fire_and_forget(run, name=f"index_code:{task_id}")
     start_keepalive(key, task_id, task)  # a build that lost its claim is cancelled, and releases it
 
 
@@ -213,7 +221,7 @@ async def create_index_task(task_id: "str | None" = None) -> str:
     return task_id
 
 
-async def queue_code_index(source_id: str, root_dir: str, force: bool = False) -> str:
+async def queue_code_index(source_id: str, root_dir: str, force: bool = False, *, trigger: str) -> str:
     """Dispatch the background index of one source; returns the task id of the build that covers it (#21010).
 
     One graph build per source (#22435): the claim on ``graph_key(source_id)`` is taken here, so the
@@ -230,7 +238,7 @@ async def queue_code_index(source_id: str, root_dir: str, force: bool = False) -
         return holder
     try:
         await create_index_task(task_id)
-        start_code_indexing(task_id, source_id, root_dir, force)
+        start_code_indexing(task_id, source_id, root_dir, force, trigger)
     except Exception:
         await release_run(graph_key(source_id), task_id)
         raise
@@ -243,6 +251,6 @@ async def trigger_code_graph_index(source_id: str, clone_path: str) -> None:
     The graph is per source; without this nothing refills it after a sync, and ``/impact`` stays ``indexed: false``.
     """
     try:
-        await queue_code_index(source_id, clone_path)
+        await queue_code_index(source_id, clone_path, trigger="post-sync")
     except Exception as exc:
         logger.warning("Could not start code-graph indexing for %s: %s", source_id, exc)

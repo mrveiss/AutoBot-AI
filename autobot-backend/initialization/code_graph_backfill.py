@@ -58,10 +58,12 @@ async def _index_claimed(source: Any, task_id: str) -> bool | None:
     if source.id in await graphed_source_ids(complete_only=True):
         return None
     await create_index_task(task_id)  # the claim names this id, so a caller that attaches can follow it
-    # force: a source in this list has no COMPLETE build record, so a stored content hash proves nothing about it --
-    # an earlier attempt (before failed files stopped being cached, #22435) may have hashed a file whose records
-    # were never written, and a hash skip would never retry it. Re-reading is the only retry that cannot miss one.
-    run = asyncio.get_running_loop().create_task(run_code_index(task_id, source.id, source.clone_path, True))
+    # Not forced (#23514): the hash-cache policy bump (``HASH_CACHE_POLICY``) discards every cache written before
+    # failed files stopped being cached (#22435), so a surviving hash is trustworthy. Since #22435 a failed file's
+    # hash is dropped, so this run re-reads exactly the failed and changed files, not the whole repo.
+    run = asyncio.get_running_loop().create_task(
+        run_code_index(task_id, source.id, source.clone_path, False, trigger="backfill")
+    )
     start_keepalive(graph_key(source.id), task_id, run)  # a lost claim cancels this run only
     try:
         return await run

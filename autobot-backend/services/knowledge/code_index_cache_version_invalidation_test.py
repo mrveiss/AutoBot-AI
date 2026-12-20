@@ -114,3 +114,17 @@ def test_a_graph_written_by_other_grammars_is_not_current(grammar_versions_env) 
     grammar_versions_env["tree-sitter-python"] = "9.9.9"
 
     assert not record.is_current_extractor
+
+
+def test_the_hash_cache_policy_is_part_of_the_cache_version(grammar_versions_env) -> None:
+    """#23514: a cache written under another policy (before failed files stopped being cached) is not current."""
+    assert versioning.cache_version(cache_policy=versioning.HASH_CACHE_POLICY - 1) != versioning.cache_version()
+    assert versioning.cache_version().endswith(f"|policy={versioning.HASH_CACHE_POLICY}")
+
+
+def test_a_cache_written_before_the_policy_component_is_discarded(grammar_versions_env, tmp_path) -> None:
+    cache = tmp_path / "hashes.json"
+    legacy = f"{EXTRACTOR_VERSION}|{versioning.grammar_versions_json()}"  # the pre-#23514 shape: no policy part
+    cache.write_text(json.dumps({"a.py": "hash-a", _CACHE_VERSION_KEY: legacy}), encoding="utf-8")
+
+    assert _indexer(cache)._hash_cache == {}
