@@ -29,12 +29,12 @@ from chat_history.summarization_prompt import (
     SUMMARIZATION_PROMPT,
     SUMMARIZER_DEFAULT_MAX_TOKENS,
     SUMMARIZER_INPUT_MAX_CHARS,
-    SUMMARIZER_TIMEOUT_SECONDS,
     SummarizationFailed,
     SummaryResult,
     count_turns,
     fold_calls,
     plan_chunks,
+    summarizer_deadline_seconds,
 )
 
 logger = get_logger(__name__)
@@ -43,8 +43,8 @@ logger = get_logger(__name__)
 _COMPACTION_LEASE_KEY_PREFIX = "chat:compaction_lease:"
 
 # How long one compaction may hold its session's lease before it expires on its own (#17805): two summariser
-# calls' worth (the bound of a gateway call is the summariser's own timeout), so a crashed holder frees it soon.
-_COMPACTION_LEASE_TTL_MS = int(SUMMARIZER_TIMEOUT_SECONDS * 2000)
+# calls' worth (the bound of a gateway call is the summariser's own deadline), so a crashed holder frees it soon.
+_COMPACTION_LEASE_TTL_MS = int(summarizer_deadline_seconds() * 2000)
 
 # Default thresholds (can be overridden)
 _DEFAULT_WARNING_THRESHOLD = 0.80  # 80%
@@ -355,7 +355,7 @@ class ConversationSummarizer:
 
         The overflow protection, compact hook, ``/chat/summarize``, rolling chat-history summary and
         chat-to-knowledge all call it. Input over ``SUMMARIZER_INPUT_MAX_CHARS`` is folded in chunks (an
-        over-long message is split, never cut), each call bounded by ``SUMMARIZER_TIMEOUT_SECONDS``;
+        over-long message is split, never cut), each call bounded by ``summarizer_deadline_seconds``;
         the conversation is framed as data.
 
         Args:

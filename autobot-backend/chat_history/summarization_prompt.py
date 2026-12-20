@@ -14,6 +14,7 @@ closing marker the text cannot forge (THREAT_MODEL.md, prompt injection).
 """
 
 import asyncio
+import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
@@ -28,8 +29,10 @@ logger = get_logger(__name__)
 SUMMARIZER_DEFAULT_MAX_TOKENS = env_int("AUTOBOT_SUMMARIZER_DEFAULT_MAX_TOKENS", 500)
 # Conversation characters per summariser call; longer input is summarised in chunks.
 SUMMARIZER_INPUT_MAX_CHARS = env_int("AUTOBOT_SUMMARIZER_INPUT_MAX_CHARS", 24000)
-# One summariser LLM call is abandoned after this long.
+# Fixed overhead of one summariser LLM call (load, prompt processing); the generation time is added on top.
 SUMMARIZER_TIMEOUT_SECONDS = env_float("AUTOBOT_SUMMARIZER_TIMEOUT_SECONDS", 60.0)
+# The slowest generation rate a host may have and still be waited for; sizes the deadline (#23532).
+SUMMARIZER_MIN_TOKENS_PER_SECOND = max(0.01, env_float("AUTOBOT_SUMMARIZER_MIN_TOKENS_PER_SECOND", 1.0))
 
 FRAME_LABEL = "CONVERSATION"
 TRANSCRIPT_FRAME_WARNING = (
@@ -126,6 +129,16 @@ def usage_total(response: Any, text: str) -> int:
     return len(text) // 4
 
 
+def summarizer_deadline_seconds(max_tokens: Optional[int] = None) -> float:
+    """The one deadline of a summariser call: fixed overhead plus the output cap at the slowest accepted rate (#23532).
+
+    A fixed 60 s cut every refresh of a host generating ~1 token/s while the 500-token cap still allowed ~400 s
+    of work. The gateway timeout, the rolling-summary lock and the compaction lease all derive from this.
+    """
+    cap = SUMMARIZER_DEFAULT_MAX_TOKENS if max_tokens is None else max_tokens
+    return SUMMARIZER_TIMEOUT_SECONDS + cap / SUMMARIZER_MIN_TOKENS_PER_SECOND
+
+
 def optional_model_name(model_name: Optional[str]) -> Dict[str, str]:
     """``model_name`` kwarg only when one is named: a gateway's own default model otherwise (as before #20852)."""
     return {"model_name": model_name} if model_name else {}
@@ -161,6 +174,39 @@ class SummarizationFailed(RuntimeError):
     """
 
 
+def _timeout_message(n_messages: int, deadline: float) -> str:
+    """The reason a call hit its deadline: the deadline, its fixed part and the rate floor it was sized with."""
+    return (
+        f"no response within the {deadline:.0f}s deadline for {n_messages} messages "
+        f"({SUMMARIZER_TIMEOUT_SECONDS:.0f}s overhead + output cap at {SUMMARIZER_MIN_TOKENS_PER_SECOND} tokens/s "
+        "minimum; AUTOBOT_SUMMARIZER_TIMEOUT_SECONDS / AUTOBOT_SUMMARIZER_MIN_TOKENS_PER_SECOND)"
+    )
+
+
+def _empty_message(response: Any, elapsed: float) -> str:
+    """The reason a call returned no summary, with the measured generation rate when the provider reported one."""
+    usage = getattr(response, "usage", None)
+    done = usage.get("completion_tokens") if isinstance(usage, dict) else None
+    rate = f", measured {done / elapsed:.2f} tokens/s" if done and elapsed > 0 else ""
+    return f"LLM returned empty summary after {elapsed:.0f}s{rate}: {getattr(response, 'error', None)}"
+
+
+async def _chat_within_deadline(get_gateway, prompt, model_name, max_tokens, deadline: float) -> Any:
+    """The gateway response, or ``asyncio.TimeoutError`` at *deadline*; a summary needs no reasoning, so no thinking."""
+    gateway = await get_gateway()
+    return await asyncio.wait_for(
+        gateway.chat(
+            messages=[{"role": CategoryDefaults.ROLE_USER, "content": prompt}],
+            temperature=0.3,  # Low temp for consistent summaries
+            timeout=int(deadline),
+            metadata={"think": False},  # a thinking model otherwise spends the deadline on reasoning tokens
+            **optional_model_name(model_name),
+            **optional_max_tokens(max_tokens),
+        ),
+        timeout=deadline,
+    )
+
+
 async def call_gateway(
     get_gateway: Callable[[], Awaitable[Any]],
     prompt: str,
@@ -168,26 +214,23 @@ async def call_gateway(
     max_tokens: Optional[int],
     n_messages: int,
 ) -> tuple:
-    """One gateway call bounded by ``SUMMARIZER_TIMEOUT_SECONDS``; returns (summary text, tokens used)."""
+    """One gateway call bounded by ``summarizer_deadline_seconds``; returns (summary text, tokens used)."""
+    deadline, started = summarizer_deadline_seconds(max_tokens), time.monotonic()
     try:
-        gateway = await get_gateway()
-        response = await asyncio.wait_for(
-            gateway.chat(
-                messages=[{"role": CategoryDefaults.ROLE_USER, "content": prompt}],
-                temperature=0.3,  # Low temp for consistent summaries
-                **optional_model_name(model_name),
-                **optional_max_tokens(max_tokens),
-            ),
-            timeout=SUMMARIZER_TIMEOUT_SECONDS,
-        )
+        response = await _chat_within_deadline(get_gateway, prompt, model_name, max_tokens, deadline)
         summary = (getattr(response, "content", None) or "").strip()
+    except asyncio.TimeoutError as exc:
+        reason = _timeout_message(n_messages, deadline)
+        logger.error("Summarization timed out: %s", reason)
+        raise SummarizationFailed(f"summarization call timed out: {reason}") from exc
     except Exception as exc:
-        logger.error("Summarization failed for %d messages: %s", n_messages, exc, exc_info=True)
-        raise SummarizationFailed(f"summarization call failed: {exc}") from exc
+        logger.error("Summarization failed for %d messages: %r", n_messages, exc, exc_info=True)
+        raise SummarizationFailed(f"summarization call failed: {exc!r}") from exc
 
     if not summary:  # LLMService reports a provider failure in .error, not by raising
-        logger.error("Empty summary for %d messages: %s", n_messages, getattr(response, "error", None))
-        raise SummarizationFailed(f"LLM returned empty summary: {getattr(response, 'error', None)}")
+        reason = _empty_message(response, time.monotonic() - started)
+        logger.error("Empty summary for %d messages: %s", n_messages, reason)
+        raise SummarizationFailed(reason)
     return summary, usage_total(response, summary)
 
 
