@@ -95,8 +95,10 @@ async def backfill_code_graphs() -> int:
             ok = await _backfill_one(source)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 -- one source failing must not stop the rest
-            logger.warning("Code-graph backfill failed for source %s: %s", source.id, exc)
+        except Exception:  # noqa: BLE001 -- one source failing must not stop the rest
+            # With the traceback at error level: a programming error (a call that no longer matches its callee's
+            # signature) must not read as an ordinary per-source failure.
+            logger.exception("Code-graph backfill failed for source %s", source.id)
             ok = False
         if ok is not None:
             succeeded, failed = succeeded + ok, failed + (not ok)

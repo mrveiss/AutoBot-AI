@@ -186,3 +186,22 @@ async def test_a_shutdown_cancellation_still_propagates_out_of_the_backfill(tmp_
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 5)
+
+
+@pytest.mark.asyncio
+async def test_a_failing_source_is_logged_at_error_with_its_traceback(tmp_path, caplog):
+    """A broken call (here a signature mismatch) reads as an error with its cause, not a one-line warning."""
+    for name in ("bad", "good"):
+        (tmp_path / name).mkdir()
+    sources = [_source("bad", tmp_path / "bad"), _source("good", tmp_path / "good")]
+    run = AsyncMock(side_effect=[TypeError("unexpected keyword argument 'trigger'"), True])
+    with (
+        patch("api.codebase_analytics.source_storage.list_sources", AsyncMock(return_value=sources)),
+        patch("api.codebase_analytics.code_graph_queries.graphed_source_ids", AsyncMock(return_value=set())),
+        patch("api.knowledge_code_indexing.create_index_task", AsyncMock()),
+        patch("api.knowledge_code_indexing.run_code_index", run),
+        caplog.at_level("ERROR", logger=backfill.logger.name),
+    ):
+        assert await backfill.backfill_code_graphs() == 1  # "good" still built
+    [record] = [r for r in caplog.records if "failed for source bad" in r.getMessage()]
+    assert record.levelname == "ERROR" and record.exc_info and record.exc_info[0] is TypeError
