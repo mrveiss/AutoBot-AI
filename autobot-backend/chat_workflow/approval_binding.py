@@ -30,7 +30,11 @@ def _params(tool_call: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def ai_line_calls_shown(shown: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
-    """What the interrupt displays for every call that needs a person: tool and redacted params."""
+    """What the interrupt displays for every call that needs a person: tool and redacted params.
+
+    The card shows the redacted params while the fingerprint binds the raw ones, so an element name the redactor
+    masks on the card is still the exact name the browser worker enforces (#23348).
+    """
     return [
         {
             "tool": tc.get("name", ""),
