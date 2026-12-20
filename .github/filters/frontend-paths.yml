@@ -30,8 +30,9 @@ frontend:
   # Canonical source for the cross-language parity guard (#13073, #13074):
   # a port/enum edit here with no frontend edit must still run the suite.
   - 'autobot_shared/ssot_config.py'
-  # #16337: the Security Scan job's audit gate lives here, so a change to the
-  # gate must run the gate.
+  # #16337: the npm audit gate script. Since #23520 it runs in the security gate's dependency-security
+  # job (_gate-security.yml), not in this suite; the `deps` filter must name it so a gate change runs the gate.
+  # It stays here until that filter does, so a gate edit is never left with no run at all.
   - 'pipeline-scripts/npm_audit_gate.py'
   # #15002: the redactor drift guard runs in this suite and reads the terminal
   # plugin's copy, so a plugin-only edit must still run it.

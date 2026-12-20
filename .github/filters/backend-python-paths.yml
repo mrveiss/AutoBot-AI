@@ -74,6 +74,8 @@ deps:
   - 'autobot_shared/pyproject.toml'
   - 'autobot-frontend/package*.json'
   - 'libs/autobot-ui/package*.json'  # #18890: the shared UI kit is audited by the same gate
+  - 'pipeline-scripts/npm_audit_gate.py'  # #23520: the frontend audit gate runs in dependency-security now
+  - 'pipeline-scripts/npm_audit_exceptions.py'  # #23520: the gate's recorded exceptions
 
 # ci.yml AI security review gate, output `reviewable`.
 reviewable:

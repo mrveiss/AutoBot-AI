@@ -87,7 +87,7 @@ and `Detect changed paths` (bare, from `ci.yml`).
 | `migration-tests` | `run-migration-gate / Migration Matrix Tests` |
 | `verify-types-run` | `run-generated-types / verify-types-run` |
 | `verify-generated-types-slm` | `run-generated-types / verify-generated-types-slm` |
-| `Security Scan`, `Build Test`, `Test Summary` (frontend suite) | `run-frontend-test / Security Scan`, `run-frontend-test / Build Test`, `run-frontend-test / Test Summary` |
+| `Security Scan`, `Build Test`, `Test Summary` (frontend suite) | `run-frontend-test / Build Test`, `run-frontend-test / Test Summary`; `Security Scan` was removed by #23520 (its npm audit is `run-security / Dependency Security Scan`) |
 | `Dependency Security Scan`, `Static Application Security Testing (SAST)`, `Secret Detection (whole tree)`, `Security Compliance Check`, `Security Summary Report` | the same names prefixed `run-security / ` |
 | `Analyze (<language>)` | `run-codeql / Analyze (<language>)` |
 | `Security Review` (AI review) | `run-ai-security-review / Security Review` |
