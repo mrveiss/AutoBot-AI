@@ -36,16 +36,29 @@ async def test_a_timed_out_refresh_logs_its_reason_never_an_empty_error():
     assert "deadline" in log.error.call_args.args[1]
 
 
-@pytest.mark.asyncio
-async def test_the_gateway_call_carries_the_deadline_as_timeout_and_turns_thinking_off():
+async def _chat_kwargs(model: str, supports_thinking: bool) -> dict:
     gateway = MagicMock()
     gateway.chat = AsyncMock(return_value=SimpleNamespace(content="S", error=None, usage=None))
-    await ConversationSummarizer(gateway=gateway).summarize_messages(
-        [{"role": "user", "content": "x"}], "m", max_tokens=200
-    )
-    kwargs = gateway.chat.await_args.kwargs
+    with patch(
+        "chat_workflow.reasoning_kwargs.resolve_model_supports_thinking", AsyncMock(return_value=supports_thinking)
+    ):
+        await ConversationSummarizer(gateway=gateway).summarize_messages(
+            [{"role": "user", "content": "x"}], model, max_tokens=200
+        )
+    return gateway.chat.await_args.kwargs
+
+
+@pytest.mark.asyncio
+async def test_the_gateway_call_carries_the_deadline_as_timeout_and_turns_thinking_off_for_a_thinking_model():
+    kwargs = await _chat_kwargs("qwen3.5:9b", True)
     assert kwargs["timeout"] == int(summarizer_deadline_seconds(200))
     assert kwargs["metadata"] == {"think": False}
+
+
+@pytest.mark.asyncio
+async def test_a_non_thinking_model_gets_no_think_key():
+    kwargs = await _chat_kwargs("llama3.2:3b", False)
+    assert "metadata" not in kwargs and kwargs["timeout"] == int(summarizer_deadline_seconds(200))
 
 
 def test_the_deadline_is_the_overhead_plus_the_cap_at_the_minimum_rate():

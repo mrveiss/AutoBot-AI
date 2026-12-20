@@ -191,15 +191,33 @@ def _empty_message(response: Any, elapsed: float) -> str:
     return f"LLM returned empty summary after {elapsed:.0f}s{rate}: {getattr(response, 'error', None)}"
 
 
+async def summarizer_metadata(model_name: Optional[str]) -> Dict[str, Dict[str, bool]]:
+    """``metadata`` kwarg that turns thinking off, for a model the runtime lists with the ``thinking`` capability.
+
+    A summary needs no reasoning, and a thinking model otherwise spends the deadline on it (#23532). The
+    capability gate and the field are the chat's own (``ollama_think_kwargs``), so no model without the
+    capability gets a ``think`` field; no model named (the gateway's default) sends none either.
+    """
+    if not model_name:
+        return {}
+    from autobot_shared.ollama_urls import ollama_generate_url
+    from autobot_shared.ssot_config import config
+    from chat_workflow.reasoning_kwargs import ollama_think_kwargs
+
+    think = await ollama_think_kwargs(model_name, ollama_generate_url(config.ollama_url), False)
+    return {"metadata": think} if think else {}
+
+
 async def _chat_within_deadline(get_gateway, prompt, model_name, max_tokens, deadline: float) -> Any:
-    """The gateway response, or ``asyncio.TimeoutError`` at *deadline*; a summary needs no reasoning, so no thinking."""
+    """The gateway response, or ``asyncio.TimeoutError`` at *deadline*."""
     gateway = await get_gateway()
+    think = await summarizer_metadata(model_name)
     return await asyncio.wait_for(
         gateway.chat(
             messages=[{"role": CategoryDefaults.ROLE_USER, "content": prompt}],
             temperature=0.3,  # Low temp for consistent summaries
             timeout=int(deadline),
-            metadata={"think": False},  # a thinking model otherwise spends the deadline on reasoning tokens
+            **think,
             **optional_model_name(model_name),
             **optional_max_tokens(max_tokens),
         ),
