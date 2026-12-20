@@ -164,7 +164,7 @@ def test_another_process_appending_during_the_swap_leaves_file_untouched_and_fai
     report = scan.purge_all()
     assert report.failed == ["backend.log"] and report.files == []
     assert path.read_text(encoding="utf-8") == OTHER + OLD + LATE
-    assert [p.name for p in logs.iterdir()] == ["backend.log"]
+    assert sorted(p.name for p in logs.iterdir()) == [".purge.lock", "backend.log"]
 
 
 def test_symlink_and_non_regular_file_are_refused_at_open(logs, tmp_path_factory):
@@ -227,7 +227,7 @@ def test_handler_is_matched_by_samefile_not_by_spelling(tmp_path):
 
 
 def test_huge_line_is_chunked_and_scan_and_purge_agree(logs, monkeypatch):
-    monkeypatch.setattr(scan, "MAX_LINE_BYTES", 256)
+    monkeypatch.setattr(scan, "MAX_LINE_CHARS", 256)
     leaked = OLD.rstrip("\n") + "X" * 1000 + "\n"  # the secret tail runs far past the limit
     kept = OTHER.rstrip("\n") + "Y" * 1000 + "\n"  # a kept long line keeps its tail
     path = logs / "backend.log"
@@ -238,7 +238,7 @@ def test_huge_line_is_chunked_and_scan_and_purge_agree(logs, monkeypatch):
 
 
 def test_no_newline_file_is_read_in_bounded_chunks(logs, monkeypatch):
-    monkeypatch.setattr(scan, "MAX_LINE_BYTES", 256)
+    monkeypatch.setattr(scan, "MAX_LINE_CHARS", 256)
     path = logs / "backend.log"
     path.write_text(OTHER + "Z" * 5000, encoding="utf-8")
     sizes = []
@@ -269,3 +269,42 @@ def test_stale_temp_files_of_our_own_pattern_are_swept_and_reported(logs):
     report = scan.purge_all()
     assert report.swept == [".backend.log.ab12_cd3.purge.tmp"]
     assert not stale.exists() and other.exists() and keep.exists()
+
+
+def test_a_second_concurrent_purge_is_refused_and_touches_nothing(logs):
+    path = logs / "backend.log"
+    path.write_text(OTHER + OLD, encoding="utf-8")
+    stale = logs / ".backend.log.ab12_cd3.purge.tmp"
+    stale.write_text("live temp of the running purge", encoding="utf-8")
+    with scan._PURGE_LOCK:  # a purge is running in this process
+        with pytest.raises(scan.PurgeRefused):
+            scan.purge_all()
+    assert path.read_text(encoding="utf-8") == OTHER + OLD and stale.exists()
+
+
+def test_a_purge_in_another_process_is_refused_by_the_directory_flock(logs):
+    import fcntl
+
+    path = logs / "backend.log"
+    path.write_text(OTHER + OLD, encoding="utf-8")
+    holder = os.open(logs / scan._LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(holder, fcntl.LOCK_EX)  # what another worker process would hold
+    try:
+        with pytest.raises(scan.PurgeRefused):
+            scan.purge_all()
+    finally:
+        os.close(holder)
+    assert path.read_text(encoding="utf-8") == OTHER + OLD
+    assert scan._PURGE_LOCK.acquire(blocking=False)  # the process lock was released by the refusal
+    scan._PURGE_LOCK.release()
+
+
+def test_the_lock_file_is_never_scanned_purged_or_swept(logs):
+    (logs / "backend.log").write_text(OTHER + OLD, encoding="utf-8")
+    assert scan.purge_all().swept == []
+    lock = logs / scan._LOCK_NAME
+    assert lock.exists()
+    assert not scan._LOG_LIKE.search(lock.name) and not scan._STALE_TMP.match(lock.name)
+    result = scan.scan_log_files()
+    assert lock.name not in repr(result) and [p.name for p in scan.candidate_files(logs).files] == ["backend.log"]
+    assert scan.purge_all().swept == [] and lock.exists()

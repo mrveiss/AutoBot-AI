@@ -125,7 +125,7 @@ register_env_var(
 )
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_LOG_ENV_PURGE_MAX_LINE_BYTES",
+        name="AUTOBOT_LOG_ENV_PURGE_MAX_LINE_CHARS",
         type=int,
         default=65536,
         description="Most characters the env-override purge reads at once; longer lines go in chunks (#23456).",

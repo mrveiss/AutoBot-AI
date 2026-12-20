@@ -181,3 +181,14 @@ async def test_notes_and_swept_temps_reach_the_audit_row_and_comment(logs, audit
     await action.execute_log_env_override_purge(_approval(), session)
     assert audit[1][3]["swept"] == [".backend.log.ab12_cd3.purge.tmp"] and audit[1][3]["notes"] == []
     assert "stale temp files removed" in session.added[0].body
+
+
+async def test_a_concurrent_purge_is_a_failed_outcome_and_touches_nothing(logs, audit):
+    from services import log_env_override_scan as scan
+
+    before = (logs / "backend.log").read_bytes()  # noqa: async_blocking_io
+    with scan._PURGE_LOCK:
+        with pytest.raises(scan.PurgeRefused):
+            await action.execute_log_env_override_purge(_approval(), _Session())
+    assert [r[0] for r in audit] == ["attempt", "outcome"] and audit[1][1] == "failed"
+    assert audit[1][2] == "PurgeRefused" and (logs / "backend.log").read_bytes() == before  # noqa: async_blocking_io

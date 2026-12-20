@@ -20,7 +20,7 @@ or truncated file, copies the bytes appended since the read (same filter state),
 appended meanwhile, restores mode and (where permitted) owner and group, then ``os.replace``s and resets the
 streams. A file that cannot be committed is left untouched and reported as failed. ANOTHER PROCESS appending in the
 instant before the swap loses that record, so run the purge when no second process writes the log. Lines are read
-in chunks of at most ``MAX_LINE_BYTES``; a chunk that ends without a newline continues the same line, so scan and
+in chunks of at most ``MAX_LINE_CHARS``; a chunk that ends without a newline continues the same line, so scan and
 purge agree and a huge line is never held whole.
 
 Nothing here logs, returns or stores a matched line: results carry file names and counts only. The purge is not
@@ -30,11 +30,14 @@ reachable except from ``services.log_env_override_purge_action``, which runs onl
 from __future__ import annotations
 
 import errno
+import fcntl
 import logging
 import os
 import re
 import stat
 import tempfile
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Iterator
@@ -51,9 +54,13 @@ MAX_FILE_BYTES = int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_FILE_BYTES", str(1024*
 #: Most untimestamped continuation lines dropped after one matched line.
 MAX_CONTINUATION = int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_CONTINUATION", "20"))
 #: Most characters read at once; an over-long line is handled in chunks that share one decision.
-MAX_LINE_BYTES = max(256, int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_LINE_BYTES", "65536")))  # floor: see a prefix
+MAX_LINE_CHARS = max(256, int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_LINE_CHARS", "65536")))  # floor: see a prefix
 _LISTING_CAP = 100
 _TMP_SUFFIX = ".purge.tmp"
+#: The advisory lock file, held for a whole purge. Neither ``_LOG_LIKE`` nor ``_STALE_TMP`` can match it, so it is
+#: never scanned, purged or swept; it may stay in the logs directory.
+_LOCK_NAME = ".purge.lock"
+_PURGE_LOCK = threading.Lock()  # one purge per process; ``fcntl.flock`` on the lock file covers other processes
 #: Our own temp name only: ``.<log name>.<8 random chars>.purge.tmp`` (``tempfile.mkstemp`` with that prefix).
 _STALE_TMP = re.compile(r"^\.[A-Za-z0-9._-]+\.log(?:\.\d+)?\.[a-z0-9_]{8}\.purge\.tmp$")
 
@@ -106,7 +113,7 @@ class Candidates:
 class _Filter:
     """Decides, chunk by chunk, which lines to drop. State carries across calls, so a copy that resumes at the
     appended tail continues the same line and the same continuation run. A chunk that does not end in a newline
-    is the head of an over-long line (``MAX_LINE_BYTES``): the rest of that line shares its decision."""
+    is the head of an over-long line (``MAX_LINE_CHARS``): the rest of that line shares its decision."""
 
     def __init__(self) -> None:
         self._run: int | None = None  # continuation lines dropped since the match; None when not in a match
@@ -140,8 +147,8 @@ def classify(lines: Iterable[str]) -> Iterator[tuple[str, bool]]:
 
 
 def _copy(src, out, flt: _Filter) -> None:
-    """Copy what is left of *src* to *out* minus dropped lines, reading at most ``MAX_LINE_BYTES`` at a time."""
-    while chunk := src.readline(MAX_LINE_BYTES):
+    """Copy what is left of *src* to *out* minus dropped lines, reading at most ``MAX_LINE_CHARS`` at a time."""
+    while chunk := src.readline(MAX_LINE_CHARS):
         if not flt.decide(chunk):
             out.write(chunk)
 
@@ -165,7 +172,7 @@ def count_dropped(path: Path) -> int:
     fd, _info = _open_source(path)
     flt = _Filter()
     with _text(fd, "r") as src:
-        while chunk := src.readline(MAX_LINE_BYTES):
+        while chunk := src.readline(MAX_LINE_CHARS):
             flt.decide(chunk)
     return flt.dropped
 
@@ -358,12 +365,44 @@ def _purge_one(path: Path, report: PurgeReport) -> None:
         report.failed.append(path.name)
 
 
+def _flock_dir(root: Path) -> int | None:
+    """Take the exclusive, non-blocking advisory lock on the logs directory's lock file; the descriptor to keep
+    open (closing it releases the lock). ``None`` when there is no logs directory yet, so nothing to purge."""
+    if not root.is_dir():
+        return None
+    fd = os.open(root / _LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise PurgeRefused(errno.EBUSY, "a purge is already running in another process") from None
+    return fd
+
+
+@contextmanager
+def _exclusive_purge(root: Path):
+    """Hold the process lock and the directory flock for a whole purge, or raise ``PurgeRefused`` touching nothing."""
+    if not _PURGE_LOCK.acquire(blocking=False):
+        raise PurgeRefused(errno.EBUSY, "a purge is already running")
+    fd = None
+    try:
+        fd = _flock_dir(root)
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+        _PURGE_LOCK.release()
+
+
 def purge_all(logs_dir: Path | None = None) -> PurgeReport:
     """Sweep stale temps, re-scan the allowed set and purge each file; one file's failure never stops the rest.
-    Executor only."""
-    found = candidate_files(logs_dir)
-    report = PurgeReport(skipped=list(found.skipped))
-    sweep_stale_temps(logs_dir or resolve_logs_dir(), report)
-    for path in found.files:
-        _purge_one(path, report)
+    Only one purge runs at a time (process lock + directory flock), and the sweep runs only while both are held.
+    A second caller gets ``PurgeRefused`` and no file is touched. Executor only."""
+    root = logs_dir or resolve_logs_dir()
+    with _exclusive_purge(root):
+        found = candidate_files(root)
+        report = PurgeReport(skipped=list(found.skipped))
+        sweep_stale_temps(root, report)
+        for path in found.files:
+            _purge_one(path, report)
     return report
