@@ -146,6 +146,7 @@ from ci_dispatch_labels import (  # noqa: E402
     self_hosted_starved,
     starved_verdict,
 )
+from ci_known_uncancellable_runs import KNOWN_UNCANCELLABLE_RUNS, supersession_verdict  # noqa: E402  # #23480
 
 # #13439: concurrency-group supersession, and the run-timestamp and fork-safety
 # helpers it needs, live in their own leaf so the selection can gain a caller
@@ -156,7 +157,6 @@ from ci_run_supersession import (  # noqa: E402
     collect_supersession_population,
     concurrency_workflow_paths,
     run_is_same_repo,
-    superseded_report_lines,
     superseded_stuck_runs,
     workflow_paths_matching,
 )
@@ -1079,17 +1079,12 @@ def report_superseded_stuck_runs(
         len(population),
         concurrency_workflow_paths(config.get("workflow_dir", DEFAULT_WORKFLOW_DIR)),
     )
-    for line in superseded_report_lines(
-        superseded,
-        len(population),
-        api.repository,
-        now,
-        grace,
-        lambda run: _run_url(api.repository, run),
-        reported_cap=config.get("max_superseded_reported", DEFAULT_SUPERSEDED_REPORTED),
-    ):
+    faults, lines = supersession_verdict(
+        api, superseded, len(population), now, grace, config, lambda run: _run_url(api.repository, run)
+    )
+    for line in lines:
         _emit(line)
-    return superseded
+    return faults
 
 
 def check_runner_starvation(api: GitHubApi, config: Dict[str, Any]) -> int:
@@ -1184,6 +1179,7 @@ def load_config() -> Dict[str, Any]:
         "max_queued_job_lookups": env_positive_int("WATCHDOG_MAX_QUEUED_JOB_LOOKUPS", DEFAULT_QUEUED_JOB_LOOKUPS),
         "job_overdue_minutes": env_positive_int("WATCHDOG_JOB_OVERDUE_MINUTES", DEFAULT_JOB_OVERDUE_MINUTES),
         "max_superseded_reported": env_positive_int("WATCHDOG_MAX_SUPERSEDED_REPORTED", DEFAULT_SUPERSEDED_REPORTED),
+        "known_uncancellable_runs": KNOWN_UNCANCELLABLE_RUNS,
         "only_pr": _env_non_negative_int("WATCHDOG_ONLY_PR", DEFAULT_ONLY_PR),
     }
 

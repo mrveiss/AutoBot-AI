@@ -158,7 +158,27 @@
       "reasoningEffortAuto": "Auto",
       "reasoningEffortLow": "Low",
       "reasoningEffortMedium": "Medium",
-      "reasoningEffortHigh": "High"
+      "reasoningEffortHigh": "High",
+      "remoteApproval": {
+        "label": "Remote approvals (Slack)",
+        "description": "Also ask this chat's approvals in Slack. Only the Slack account behind the secret you choose can answer.",
+        "none": "No Slack target is set for this chat. Approvals are asked in the app, and in Slack only for the approvers set in the server settings, if any.",
+        "registered": "Slack target set. Approvals are posted to the server's Slack approvals channel, and only the Slack account behind the secret you chose can answer them.",
+        "revoked": "The remote target was removed because its secret changed or was deleted. Choose a secret to set it again.",
+        "unverified": "The remote target could not be confirmed just now. Approvals stay in the app until it can.",
+        "accountLabel": "Slack account",
+        "accountPlaceholder": "Choose a Slack account",
+        "save": "Save",
+        "clear": "Remove",
+        "errorUnusable": "This secret can't be used. Pick a Slack user token (xoxp-) from your own secrets.",
+        "errorUnavailable": "Slack is unreachable, try again.",
+        "slackAccountOption": "Slack account added {date} ({id})",
+        "slackAccountOptionUndated": "Slack account ({id})",
+        "accountsLoadFailed": "Your Slack accounts could not be loaded.",
+        "retry": "Retry",
+        "unknown": "This chat's Slack target could not be read, so whether one is set is unknown.",
+        "errorGeneric": "The remote approval setting could not be changed."
+      }
     },
     "editName": "Edit Name",
     "copyMessage": "Copy message",
@@ -7498,6 +7518,15 @@
       "dependentsTitle": "Secret is in use",
       "dependentsMessage": "\"{name}\" is still used by: {dependents}. Delete it anyway? These will stop receiving it.",
       "writeFailed": "The change could not be confirmed. It may have been refused, or applied with the response lost. Check the list before retrying.",
+      "slackUserToken": {
+        "title": "Slack user token",
+        "description": "Your own Slack user token (xoxp-). It lets the Slack account behind it answer this app's approval questions in Slack; choose it under chat settings, Remote approvals. It is stored encrypted and never shown again.",
+        "adminNote": "An administrator adds Slack accounts for remote approvals.",
+        "placeholder": "xoxp-...",
+        "save": "Save token",
+        "saved": "Slack user token saved.",
+        "failed": "The Slack user token could not be saved."
+      },
       "systemVault": {
         "title": "System vault",
         "unavailable": "The system vault is unavailable, so its secrets cannot be shown.",

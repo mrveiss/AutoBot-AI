@@ -54,6 +54,8 @@ INTEGRATION_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         ["integrations-communication"],
         "integration_communication",
     ),
+    # #23307: owner-only per-session remote approval target (routes carry their own /chat/sessions path)
+    ("api.session_remote_approval", "", ["chat-sessions"], "session_remote_approval"),
     # Version control integrations
     (
         "api.integration_version_control",
