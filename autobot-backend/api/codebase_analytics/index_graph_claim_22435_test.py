@@ -29,7 +29,7 @@ def graph_builds(started, monkeypatch):
     """The graph claim on the shared fake Redis, with a build that runs until released."""
     gate, runs = asyncio.Event(), []
 
-    async def fake_run(task_id, source_id, root_dir, force):
+    async def fake_run(task_id, source_id, root_dir, force, *, trigger):
         runs.append(task_id)
         await gate.wait()
         return True

@@ -144,23 +144,22 @@ async def _fail_quietly(task_id: str, message: str) -> None:
         logger.warning("[%s] Could not record the cancelled status: %s", task_id, exc)
 
 
+def _log_start(task_id: str, source_id: str, trigger: str, force: bool) -> None:
+    """The one line that says how a run was started, so a full re-embed is never anonymous (#23514)."""
+    message = "[%s] Starting background code indexing (source=%s trigger=%s force=%s)..."
+    logger.info(message, task_id, source_id, trigger, force)
+
+
 async def run_code_index(task_id: str, source_id: str, root_dir: str, force: bool, *, trigger: str) -> bool:
     """Index source files via AST-based CodeIndexer (#4912); True if the run succeeded, False if it was failed.
 
-    The one coroutine the route, the post-sync trigger and the startup backfill all run (#21010);
-    ``trigger`` names which one started this run (``backfill``, ``route``, ``post-sync``), for the log (#23514).
+    The one coroutine the route, the post-sync trigger and the startup backfill all run (#21010); ``trigger`` names it.
     """
     from services.knowledge.task_status_manager import TaskStatusManager
 
     start_time = time.time()
     try:
-        logger.info(
-            "[%s] Starting background code indexing (source=%s trigger=%s force=%s)...",
-            task_id,
-            source_id,
-            trigger,
-            force,
-        )
+        _log_start(task_id, source_id, trigger, force)
         code_indexer = await _init_indexer(task_id, source_id)
         if code_indexer is None:
             return False
