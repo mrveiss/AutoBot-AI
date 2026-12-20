@@ -16,6 +16,10 @@ import pytest
 import voice_processing.providers as providers
 from transcriber import orchestrator
 from voice_processing.providers import AUTO_LANGUAGE, SpeechProviderRegistry
+from voice_processing.providers.registry_init import initialize_providers
+
+# Imported here, not first inside a test: its import-time registration would otherwise fill whichever
+# registry a test had patched in, and the explicit call under test would never be the one that ran.
 
 
 @pytest.fixture()
@@ -24,6 +28,7 @@ def empty_worker_registry(monkeypatch) -> SpeechProviderRegistry:
     fresh = SpeechProviderRegistry()
     monkeypatch.setattr(providers, "_registry", fresh)
     monkeypatch.setattr(orchestrator, "_orchestrator", None)
+    assert fresh.defaults_registered is False
     return fresh
 
 
@@ -40,12 +45,11 @@ def test_the_worker_entry_point_registers_providers_for_auto_and_en(empty_worker
     assert empty_worker_registry.get_all_providers("en"), "a decided language has a provider"
 
 
-def test_a_rebuilt_orchestrator_registers_nothing_twice(empty_worker_registry, monkeypatch):
-    """The backend's lifespan registers first and its orchestrator registers again: each provider stays listed once."""
-    orchestrator.get_transcriber_orchestrator()
+def test_in_the_backend_the_lifespan_registers_and_the_orchestrator_adds_nothing(empty_worker_registry):
+    """The lifespan's call (``initialize_providers``) comes first there: each provider stays listed once."""
+    initialize_providers()
     counts = {code: len(empty_worker_registry.get_all_providers(code)) for code in (AUTO_LANGUAGE, "en", "lv")}
 
-    monkeypatch.setattr(orchestrator, "_orchestrator", None)
     orchestrator.get_transcriber_orchestrator()
 
     assert {code: len(empty_worker_registry.get_all_providers(code)) for code in counts} == counts
