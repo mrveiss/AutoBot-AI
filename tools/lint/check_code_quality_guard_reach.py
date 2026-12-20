@@ -44,7 +44,6 @@ imports these functions rather than restating the rule.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import logging
 import pathlib
 import re
@@ -59,6 +58,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from _scan_helpers import configure_logging  # noqa: E402
 from _scan_helpers import report_audit  # noqa: E402
 from _scan_helpers import project_root as repo_root  # noqa: E402
+
+from autobot_shared.module_loader import load_module_from_path  # noqa: E402
 
 # Plain stdlib logging (matching every other tools/lint/check_*.py in this
 # repo): this runs inside `code-quality`, which installs linters only, never
@@ -90,34 +91,6 @@ _FILTER_COMMENT_RE = re.compile(r"^\s*#")
 _FILTER_KEY_RE = re.compile(r"^backend:\s*$")
 
 
-def _load_module(root: pathlib.Path, rel_path: str):
-    """Load a guarded checker by location, registered so dataclasses resolve.
-
-    The ``sys.modules`` assignment before ``exec_module`` is required, not
-    incidental: ``@dataclass`` resolves its annotations through
-    ``sys.modules[cls.__module__]``, so a module executed without that key
-    raises ``AttributeError: 'NoneType' object has no attribute '__dict__'`` on
-    import. Without it this loader could not read ANY checker that defines a
-    dataclass -- `check_ci_plane_unenforced_pins.py` was the first to try and
-    the failure named neither the cause nor the file.
-
-    ``repo_tests/dependency_floor_banner.py`` documents the same trap for the
-    same reason; this is that fix, one guard over.
-    """
-    name = rel_path.replace("/", "_").removesuffix(".py")
-    spec = importlib.util.spec_from_file_location(name, root / rel_path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception:
-        # Never leave a half-executed module registered: the next load would
-        # reuse it and report whatever it managed to define before failing.
-        sys.modules.pop(name, None)
-        raise
-    return module
-
-
 def guarded_input_paths(root: pathlib.Path | None = None) -> dict[str, tuple[str, ...]]:
     """``{checker_path: its GUARD_INPUT_PATHS}`` for every checker in scope."""
     base = root if root is not None else repo_root()
@@ -125,7 +98,8 @@ def guarded_input_paths(root: pathlib.Path | None = None) -> dict[str, tuple[str
     for rel_path in _GUARDED_CHECKERS:
         if not (base / rel_path).is_file():
             continue
-        module = _load_module(base, rel_path)
+        # Registered in ``sys.modules`` so ``@dataclass`` in a checker resolves its own module.
+        module = load_module_from_path(rel_path.replace("/", "_").removesuffix(".py"), base / rel_path)
         result[rel_path] = tuple(getattr(module, "GUARD_INPUT_PATHS", ()))
     return result
 

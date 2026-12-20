@@ -100,7 +100,7 @@ _MODULE_CACHE: dict = {}
 
 
 def _load_module():
-    """Load main.py with its heavy module-level imports stubbed out.
+    """Own loader: caches one copy of main.py executed under a stub ``sys.modules`` for its heavy imports.
 
     Returns the loaded module so callers can patch attributes on it.
     """

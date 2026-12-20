@@ -16,42 +16,24 @@ from __future__ import annotations
 
 import asyncio
 import datetime as datetime_module
-import importlib.util
 import os
 import secrets
 import stat
-import sys
 from typing import Any, Dict
 
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.module_loader import load_module_from_path
+
 REPO_ROOT = repo_root()
 SCRIPT_PATH = REPO_ROOT / "autobot-infrastructure" / "shared" / "scripts" / "generate_service_keys.py"
 
 
-def _load_module():
-    """Load the generator script as a module (standalone by design, like #11761)."""
-    spec = importlib.util.spec_from_file_location("generate_service_keys_under_test", SCRIPT_PATH)
-    module = importlib.util.module_from_spec(spec)
-    # sys.modules entry exists only so exec_module can resolve the script's own
-    # self-references; removed again immediately (#15076) so the session-finish
-    # leak guard (#13361) does not fail the run after every test passes.
-    previous = sys.modules.get(spec.name)
-    sys.modules[spec.name] = module
-    try:
-        spec.loader.exec_module(module)
-        return module
-    finally:
-        if previous is None:
-            sys.modules.pop(spec.name, None)
-        else:
-            sys.modules[spec.name] = previous
-
-
 @pytest.fixture()
 def module():
-    return _load_module()
+    """The generator script, loaded transiently (#15076): no ``sys.modules`` leak past the test."""
+    return load_module_from_path("generate_service_keys_under_test", SCRIPT_PATH, transient=True)
 
 
 def _fake_generated_keys() -> Dict[str, Any]:

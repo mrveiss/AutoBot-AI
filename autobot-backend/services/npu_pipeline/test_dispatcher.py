@@ -27,6 +27,7 @@ _REAL_LOAD_KEYS = (
 
 
 def _load_module(name: str, filename: str):
+    """Own loader: hands back an already-loaded real module, else loads it with ``__package__`` set."""
     # Probe __dict__ rather than using hasattr: the root conftest's package
     # stubs define a module-level __getattr__ that answers EVERY attribute
     # with a MagicMock, so hasattr(stub, "__file__") is always True and the

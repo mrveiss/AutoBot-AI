@@ -12,12 +12,12 @@ that always reports consistent.
 """
 
 import asyncio
-import importlib.util
 import pathlib
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from autobot_shared.module_loader import load_module_from_path
 
 _MODULE_PATH = pathlib.Path(__file__).with_name("verify_knowledge_consistency.py")
 
@@ -41,21 +41,12 @@ _DECODED_FT_INFO = [
 ]
 
 
-def _load_module():
-    """Import verify_knowledge_consistency by path — its directory is not a package."""
-    spec = importlib.util.spec_from_file_location("verify_knowledge_consistency", _MODULE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception as exc:  # pragma: no cover - dependency-driven skip
-        pytest.skip(f"verify_knowledge_consistency is not importable here: {exc}")
-    return module
-
-
 @pytest.fixture(scope="module")
 def mod():
-    return _load_module()
+    try:
+        return load_module_from_path("verify_knowledge_consistency", _MODULE_PATH)
+    except Exception as exc:  # pragma: no cover - dependency-driven skip
+        pytest.skip(f"verify_knowledge_consistency is not importable here: {exc}")
 
 
 def test_find_vector_dimension_reads_a_decoded_ft_info_reply(mod):

@@ -52,7 +52,7 @@ def _point_paths_manager_at(monkeypatch, data_dir: Path) -> None:
 
 
 def _load_module(mod_name: str, rel_path: str):
-    """Load an api module by file path with heavy deps stubbed.
+    """Own loader: stubs the heavy ``api.files`` import chain (the same seam as files_root_path_test).
 
     Mirrors files_root_path_test.py's loader (#11833). ``utils.paths_manager``
     is deliberately left out of ``stub_names`` — it must resolve for real

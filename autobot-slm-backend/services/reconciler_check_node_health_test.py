@@ -66,7 +66,7 @@ _MODULE_CACHE: dict = {}
 
 
 def _load_module():
-    """Load services/reconciler.py with its heavy module-level imports stubbed.
+    """Own loader: caches one copy of reconciler.py executed under a stub ``sys.modules`` for its heavy imports.
 
     Follows the isolated-load pattern established in
     main_ensure_local_node_test.py (#11798) so the real function body under

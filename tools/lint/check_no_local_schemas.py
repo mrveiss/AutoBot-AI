@@ -55,7 +55,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import importlib.util
 import logging
 import sys
 from pathlib import Path
@@ -72,6 +71,7 @@ from _scan_helpers import (  # noqa: E402
     staged_paths,
 )
 
+from autobot_shared.module_loader import load_module_from_path  # noqa: E402
 from autobot_shared.testfile_names import is_test_filename  # noqa: E402
 
 HOOK_ID = "no-local-schemas"
@@ -206,20 +206,12 @@ def _split_by_added(hits: List[Hit], repo_root: Path, base: str | None) -> Tuple
     return new, earlier, unscoped
 
 
-def _load_module(repo_root: Path, rel: str):
-    """Import the module at *rel* by path, without putting scripts/ on sys.path."""
-    spec = importlib.util.spec_from_file_location(f"_nls_{Path(rel).stem}", repo_root / rel)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {rel}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def _headroom_rows(repo_root: Path) -> List[Tuple[str, int, int]]:
     """(filename, lines, ceiling) for every schemas_*.py module, most headroom first."""
-    guard = _load_module(repo_root, _SIZE_GUARD_REL)
-    known_large = _load_module(repo_root, _KNOWN_LARGE_REL).KNOWN_LARGE
+    guard = load_module_from_path(f"_nls_{Path(_SIZE_GUARD_REL).stem}", repo_root / _SIZE_GUARD_REL, register=False)
+    known_large = load_module_from_path(
+        f"_nls_{Path(_KNOWN_LARGE_REL).stem}", repo_root / _KNOWN_LARGE_REL, register=False
+    ).KNOWN_LARGE
     rows: List[Tuple[str, int, int]] = []
     for path in sorted(repo_root.glob(_SCHEMAS_GLOB)):
         lines = guard.count_lines(path)

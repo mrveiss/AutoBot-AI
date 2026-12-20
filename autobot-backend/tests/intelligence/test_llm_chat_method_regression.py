@@ -63,7 +63,7 @@ class _ChatOnlyLLM:
 
 
 def _load_module(relative_path: str, module_alias: str):
-    """Load a backend module by relative path, returning (spec, module).
+    """Own loader: returns ``(spec, module)`` or ``(None, exc)`` instead of raising, so callers can skip.
 
     Returns (None, None) if the module's dep chain is unavailable — callers
     should call pytest.skip() in that case.

@@ -15,7 +15,6 @@ that guarantee (flips the default so dry-run writes anyway) and asserts the
 test goes red, so the guard itself is proven to catch the regression it names.
 """
 
-import importlib.util
 import os
 import pathlib
 import subprocess
@@ -24,6 +23,7 @@ import sys
 import pytest
 
 from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.module_loader import load_module_from_path
 
 _MODULE_PATH = pathlib.Path(__file__).with_name("optimize_agents.py")
 
@@ -52,16 +52,7 @@ Nothing here matches the optimization pattern.
 """
 
 
-def _load_module():
-    """Import optimize_agents by path — its directory is not a package."""
-    spec = importlib.util.spec_from_file_location("optimize_agents", _MODULE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["optimize_agents"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-optimize_agents = _load_module()
+optimize_agents = load_module_from_path("optimize_agents", _MODULE_PATH)
 
 
 @pytest.fixture

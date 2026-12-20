@@ -82,7 +82,7 @@ def _make_report(
 
 
 def _load_module():
-    """Load remediation_loop from worktree-relative path (side-steps heavy dep chain)."""
+    """Own loader: stubs ``autobot_shared`` before the load and turns an import failure into a skip."""
     import importlib.util
     import sys
 

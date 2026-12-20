@@ -27,7 +27,7 @@ _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _load_module(mod_name: str, rel_path: str):
-    """Load an api module by file path with heavy deps stubbed.
+    """Own loader: displaces the ambient ``api`` subtree and stubs ``api.schemas_system`` around the load.
 
     Order-independence (#11833): when autobot-slm-backend tests share the
     pytest process, its conftest pre-populates sys.modules with same-named
