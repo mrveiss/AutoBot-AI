@@ -6,7 +6,7 @@
 LangSmithObserver — record LLM inference runs in LangSmith (GH#9012).
 
 Import guard: the `langsmith` package is optional.  The backend starts cleanly
-when the package is absent and LANGSMITH_API_KEY is not set.
+when the package is absent and no LangSmith key is stored in the vault (#23412).
 """
 
 from __future__ import annotations

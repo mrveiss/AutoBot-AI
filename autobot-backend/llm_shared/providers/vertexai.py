@@ -128,6 +128,7 @@ class VertexAIProvider(BaseProvider):
         The vault is read on every call so a rotation applies. The credentials and the value they came from
         are published together, so no reader sees one without the other. A value that cannot be built into
         credentials publishes None (not configured): a failed rotation never keeps serving the old key.
+        ``VaultKeyUnavailableError`` propagates on purpose: callers run this via ``to_thread`` and surface it.
         """
         sa_json = resolve_provider_key(_SA_JSON_NAME, "")
         if sa_json == self._credentials_source:

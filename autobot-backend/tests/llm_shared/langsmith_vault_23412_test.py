@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 import services.provider_key_vault as vault_mod
+from autobot_shared.logging_once import reset_log_once
 from llm_shared.observability.langsmith_observer import LangSmithObserver
 from llm_shared.observability.tracing_config import LangSmithTracingConfig
 from services.provider_key_names import _CREDENTIAL_CONSUMERS, VAULT_RESOLVED_CREDENTIAL_NAMES
@@ -72,3 +74,16 @@ def test_a_removed_key_stops_tracing_instead_of_keeping_the_old_client(vault):
         vault("")
         asyncio.run(observer.on_request(MagicMock(messages=[], metadata={}, request_id="r1"), {}))
     assert observer._client is None and client_cls.call_count == 1
+
+
+def test_an_unavailable_vault_is_logged_once_not_on_every_request(caplog):
+    """``api_key`` is read per request, so a vault outage must not log an error per call (#23412)."""
+    reset_log_once()
+    config = LangSmithTracingConfig()
+    unavailable = patch(
+        "llm_shared.observability.tracing_config.resolve_provider_key",
+        side_effect=vault_mod.VaultKeyUnavailableError(_NAME),
+    )
+    with unavailable, caplog.at_level(logging.ERROR):
+        assert (config.api_key, config.api_key, config.enabled) == ("", "", False)
+    assert sum(_NAME in r.getMessage() for r in caplog.records) == 1

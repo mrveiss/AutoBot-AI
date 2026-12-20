@@ -11,9 +11,12 @@ callers must check `.enabled` before instantiating the observer.
 
 from __future__ import annotations
 
+import logging
+
 from pydantic_settings import BaseSettings
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.secret_redaction import RedactedReprMixin
 from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 
@@ -46,7 +49,9 @@ class LangSmithTracingConfig(RedactedReprMixin, BaseSettings):
         try:
             return resolve_provider_key(_LANGSMITH_KEY_NAME, "")
         except VaultKeyUnavailableError:
-            logger.error("LangSmith tracing: vault key %s is unavailable; tracing disabled", _LANGSMITH_KEY_NAME)
+            msg = "LangSmith tracing: vault key %s is unavailable; tracing disabled"
+            # Read on every request, so the outage is logged once, not per call.
+            log_once(logger, logging.ERROR, f"unavailable:{_LANGSMITH_KEY_NAME}", msg, _LANGSMITH_KEY_NAME)
             return ""
 
     @property
