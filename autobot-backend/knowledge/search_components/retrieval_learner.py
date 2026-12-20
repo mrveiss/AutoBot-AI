@@ -192,12 +192,7 @@ class RetrievalLearner:
                 return
             stored = await redis.hgetall(_CURSOR_HASH_KEY)
             if stored:
-                self._cursors.update(
-                    {
-                        (k.decode() if isinstance(k, bytes) else k): (v.decode() if isinstance(v, bytes) else v)
-                        for k, v in stored.items()
-                    }
-                )
+                self._cursors.update({decode_redis_value(k): decode_redis_value(v) for k, v in stored.items()})
                 logger.info(
                     "RetrievalLearner: loaded %d persisted cursors",
                     len(stored),
@@ -269,7 +264,7 @@ class RetrievalLearner:
 
             for entry_id, fields in entries:
                 await self._process_feedback_event(fields, user_id=uid)
-                ts, seq = (entry_id.decode() if isinstance(entry_id, bytes) else entry_id).split("-")
+                ts, seq = decode_redis_value(entry_id).split("-")
                 resume_id = f"{ts}-{int(seq) + 1}"
                 processed += 1
 

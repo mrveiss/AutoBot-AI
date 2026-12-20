@@ -11,8 +11,14 @@ is a private copy that can drift from it (and 170 of them had).
 The tolerance is ZERO and there is no exemption list: the home file is the only place the spelling may
 appear. A site that cannot import ``autobot_shared`` is reported to the maintainers, never allowlisted here.
 
-Limits, stated: this reads the text of git-tracked ``.py`` files, so a differently spelled decode (a
-``try/except UnicodeDecodeError`` or ``str(x, "utf-8")``) is not seen; it pins the one spelling that was copied.
+Covered spelling, exactly: ``<x>.decode("utf-8")`` (or ``'utf-8'`` / ``"utf8"``) followed by
+``if isinstance(<x>, bytes) else``, on one line or wrapped over several. NOT covered, and still present
+outside this PR's files (each is carried by a follow-up PR, not allowlisted here): the no-argument
+``.decode() if isinstance(x, bytes) else x``; ``isinstance(x, (bytes, bytearray))`` (``decode_redis_value``
+passes a ``bytearray`` through, so it is not behaviour-identical); and the two-statement
+``if isinstance(x, bytes): x = x.decode(...)``. Widening the regex to a spelling is done in the PR that
+converts the last copy of it. This reads text, so a differently shaped decode (``try/except
+UnicodeDecodeError``, ``str(x, "utf-8")``) is not seen either.
 """
 
 from __future__ import annotations

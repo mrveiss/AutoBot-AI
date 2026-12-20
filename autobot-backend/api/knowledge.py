@@ -186,7 +186,7 @@ def _format_knowledge_entry(fact_id: bytes | str, fact: dict) -> dict:
     """
     metadata = fact.get("metadata", {})
     return {
-        "id": fact_id.decode() if isinstance(fact_id, bytes) else fact_id,
+        "id": decode_redis_value(fact_id),
         "content": fact.get("content", ""),
         "title": metadata.get("title", "Untitled"),
         "source": metadata.get("source", "unknown"),

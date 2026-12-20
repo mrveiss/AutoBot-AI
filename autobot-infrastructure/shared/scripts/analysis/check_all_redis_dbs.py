@@ -23,7 +23,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from autobot_shared.redis_client import survey_databases  # noqa: E402
-from autobot_shared.redis_utils import decode_redis_value # noqa: E402
+from autobot_shared.redis_utils import decode_redis_value  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

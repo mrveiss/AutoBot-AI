@@ -190,10 +190,7 @@ class MigrationValidator(RedisConnectMixin):
                 )
                 return
 
-            decoded = {
-                decode_redis_value(k): decode_redis_value(v)
-                for k, v in secret_data.items()
-            }
+            decoded = {decode_redis_value(k): decode_redis_value(v) for k, v in secret_data.items()}
 
             self._check_secret_field(
                 secret_id,

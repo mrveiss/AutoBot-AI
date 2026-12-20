@@ -41,7 +41,7 @@ from autobot_shared.fact_key_families import fact_keys_only  # noqa: E402
 from autobot_shared.knowledge_categories import get_category_for_source  # noqa: E402
 from autobot_shared.paths import project_root  # noqa: E402
 from autobot_shared.redis_client import require_redis_client  # noqa: E402
-from autobot_shared.redis_utils import decode_redis_value # noqa: E402
+from autobot_shared.redis_utils import decode_redis_value  # noqa: E402
 
 # Load .env file (the one beside `shared/`, as before)
 load_dotenv(project_root() / "autobot-infrastructure" / "shared" / ".env")
@@ -92,7 +92,7 @@ def _clear_existing_indexes(redis_client: redis.Redis) -> None:
             count = redis_client.scard(idx_key)
             logger.info(
                 "  - %s: %s facts",
-                idx_key.decode() if isinstance(idx_key, bytes) else idx_key,
+                decode_redis_value(idx_key),
                 count,
             )
 
