@@ -38,7 +38,7 @@ from services.playbook_code_source_gate import refusal_without_code_source
 from services.playbook_output_stream import PIPE_LINE_LIMIT, iter_pipe_lines
 from services.process_group import KILL_GRACE_S
 from services.provision_progress import TaskProgressTracker
-from services.rollback_target import deploy_ref_vars
+from services.role_settings import merge_run_vars
 from services.sync_restart import reject_negated_tags
 from services.unit_names import validate_unit_extra_vars
 
@@ -1228,14 +1228,13 @@ class PlaybookExecutor:
             raise FileNotFoundError(f"Playbook not found: {playbook_path}")
         try:
             secrets = await resolve_deploy_secrets(self.ansible_dir, playbook_name)
+            merged, unsafe = await merge_run_vars(secrets, extra_vars, self.ansible_dir, playbook_name)  # #23461
         except DeploySecretUnavailable as exc:  # #22630: a refused read fails only a consumer, before any staging
             return refusal_result(exc)
         # #12803: a detached payload cannot see this PrivateTmp /tmp: stage where both share (None => default).
         stage_dir = self._stage_dir_for_run(detach)
         effective_inventory, dynamic_inv_path = await self._select_inventory(inventory_path, stage_dir)
-        # Stored SLM secrets (#3519) + a rollback's deploy ref (#20214); only the caller's keys are !unsafe (#19005).
-        merged = {**secrets, **await deploy_ref_vars(playbook_name), **(extra_vars or {})}
-        extra_vars_file = self._stage_extra_vars(merged, stage_dir, tuple(extra_vars or ()))
+        extra_vars_file = self._stage_extra_vars(merged, stage_dir, unsafe)
         cmd = self._build_ansible_command(
             playbook_path, limit, tags, extra_vars_file, check_mode, effective_inventory, skip_tags
         )

@@ -21,7 +21,7 @@ import fcntl
 import json
 import os
 import subprocess
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +33,14 @@ from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import utc_timestamp
 from services.task_workspace_common import validate_task_id
+from services.task_workspace_scan import (
+    ACTIVE_LOCK_FILENAME,
+    META_FILENAME,
+    entry_age_ts,
+    iter_task_dirs,
+    remove_alloc_lock,
+    scan_agent_workspaces,
+)
 
 logger = get_logger(__name__)
 
@@ -41,8 +49,8 @@ logger = get_logger(__name__)
 # (GH#6471 blocker 3 — _REPO_ROOT resolves to non-git dir on Ansible targets).
 _REPO_ROOT = Path(os.environ.get("AUTOBOT_WORKSPACE_REPO_ROOT") or Path(__file__).resolve().parent.parent.parent)
 _WORKSPACE_BASE_NAME = ".task-workspaces"
-_META_FILENAME = ".workspace-meta.json"
-_ACTIVE_LOCK_FILENAME = ".active-lock"
+_META_FILENAME = META_FILENAME  # defined with the scanning helpers in task_workspace_scan (#23235)
+_ACTIVE_LOCK_FILENAME = ACTIVE_LOCK_FILENAME
 # GH#11059: an flock-backed guard file serialises "mark active" (resume/create)
 # against "check-and-evict" (cleanup/limit) across processes — the Celery-beat
 # cleanup worker and the request-handler resume path run in different processes.
@@ -62,7 +70,7 @@ _WORKTREE_GIT_TIMEOUT_SECONDS = env_int_clamped("AUTOBOT_WORKSPACE_GIT_TIMEOUT_S
 
 
 def _lock_file(path: Path, blocking: bool) -> tuple[int, bool]:
-    """Open and ``flock`` *path*: (fd, acquired). A file unlinked while we waited (``_remove_alloc_lock``) is
+    """Open and ``flock`` *path*: (fd, acquired). A file unlinked while we waited (``remove_alloc_lock``) is
     reopened: else two allocations would lock two different files at one path and both create the worktree."""
     while True:
         fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
@@ -152,19 +160,13 @@ def _resume_existing(task_id: str, agent_id: str, workspace_dir: Path, branch: s
 
 
 def allocate(
-    task_id: str,
-    agent_id: str,
-    repo_root: Optional[Path] = None,
-    max_per_agent: int = _MAX_WORKTREES_PER_AGENT,
+    task_id: str, agent_id: str, repo_root: Optional[Path] = None, max_per_agent: int = _MAX_WORKTREES_PER_AGENT
 ) -> WorktreeInfo:
     """
     Allocate or resume a worktree for task_id.
 
-    Creates .task-workspaces/task-{task_id}/ on branch task-{task_id}.
-    If the directory and metadata already exist the existing workspace is
-    returned (resume path — idempotent).  Enforces max_per_agent by evicting
-    the oldest worktree for this agent when the limit would be exceeded.
-
+    Creates .task-workspaces/task-{task_id}/ on branch task-{task_id}; an existing workspace is returned
+    (resume path, idempotent). Enforces max_per_agent by evicting the agent's oldest worktree when exceeded.
     Raises ValueError if task_id is not a safe identifier.
     """
     validate_task_id(task_id)
@@ -172,11 +174,9 @@ def allocate(
     workspace_base = root / _WORKSPACE_BASE_NAME
     workspace_dir = workspace_base / f"task-{task_id}"
     branch = f"task-{task_id}"
-
     resumed = _resume_existing(task_id, agent_id, workspace_dir, branch)
     if resumed is not None:
         return resumed
-
     workspace_base.mkdir(parents=True, exist_ok=True)
     # One creation per task at a time (#22435): a second allocation waits here, then resumes what the first made
     # instead of racing it into `git worktree add` (whose timeout recovery would remove the other's worktree).
@@ -184,28 +184,22 @@ def allocate(
         resumed = _resume_existing(task_id, agent_id, workspace_dir, branch)
         if resumed is not None:
             return resumed
-        _enforce_limit(agent_id, max_per_agent, root)
-        created_at = utc_timestamp()
-        _git_add_worktree(root, workspace_dir, branch)
-        meta = {"task_id": task_id, "agent_id": agent_id, "created_at": created_at, "branch": branch}
-        (workspace_dir / _META_FILENAME).write_text(json.dumps(meta, indent=2), encoding="utf-8")
-        with _worktree_guard(workspace_dir):  # GH#11059: mark active under the guard
-            (workspace_dir / _ACTIVE_LOCK_FILENAME).touch()
+        created_at = _create_workspace(task_id, agent_id, max_per_agent, root, workspace_dir)
+    logger.info("Allocated new workspace for task=%s agent=%s at %s", task_id, agent_id, workspace_dir)
+    return WorktreeInfo(task_id, agent_id, str(workspace_dir), branch, True, created_at)
 
-    logger.info(
-        "Allocated new workspace for task=%s agent=%s at %s",
-        task_id,
-        agent_id,
-        workspace_dir,
-    )
-    return WorktreeInfo(
-        task_id=task_id,
-        agent_id=agent_id,
-        worktree_path=str(workspace_dir),
-        branch=branch,
-        is_new=True,
-        created_at=created_at,
-    )
+
+def _create_workspace(task_id: str, agent_id: str, max_per_agent: int, root: Path, workspace_dir: Path) -> str:
+    """Evict to make room, add the git worktree and write its metadata; returns the creation timestamp."""
+    branch = f"task-{task_id}"
+    _enforce_limit(agent_id, max_per_agent, root)
+    created_at = utc_timestamp()
+    _git_add_worktree(root, workspace_dir, branch)
+    meta = {"task_id": task_id, "agent_id": agent_id, "created_at": created_at, "branch": branch}
+    (workspace_dir / _META_FILENAME).write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    with _worktree_guard(workspace_dir):  # GH#11059: mark active under the guard
+        (workspace_dir / _ACTIVE_LOCK_FILENAME).touch()
+    return created_at
 
 
 def release_workspace(
@@ -236,7 +230,7 @@ def release_workspace(
         logger.debug("No workspace to release for task=%s", task_id)
     elif not _release_existing(root, workspace_dir, task_id, keep_on_failure, force_branch):
         return
-    _remove_alloc_lock(workspace_dir.parent, task_id)
+    remove_alloc_lock(workspace_dir.parent, task_id)
 
 
 def _release_existing(root: Path, workspace_dir: Path, task_id: str, keep_on_failure: bool, force_branch: bool) -> bool:
@@ -248,26 +242,6 @@ def _release_existing(root: Path, workspace_dir: Path, task_id: str, keep_on_fai
     _delete_task_branch(root, f"task-{task_id}", force_branch)
     logger.info("Released workspace for task=%s", task_id)
     return True
-
-
-def _remove_alloc_lock(workspace_base: Path, task_id: str) -> None:
-    """Delete the task's creation guard file unless an allocation holds it (the non-blocking flock fails)."""
-    lock = workspace_base / f".alloc-{task_id}.lock"
-    try:
-        fd = os.open(str(lock), os.O_RDWR)
-    except FileNotFoundError:
-        return
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            logger.debug("Allocation guard %s is held: left in place", lock)
-            return
-        with suppress(FileNotFoundError):
-            if os.stat(str(lock)).st_ino == os.fstat(fd).st_ino:  # else a replacement guard: an allocation's, kept
-                lock.unlink(missing_ok=True)
-    finally:
-        os.close(fd)
 
 
 def _remove_task_worktree(root: Path, workspace_dir: Path, task_id: str, keep_on_failure: bool) -> bool:
@@ -311,100 +285,72 @@ def _delete_task_branch(root: Path, branch: str, force_branch: bool) -> None:
         )
 
 
-def cleanup_stale(
-    max_age_days: int = 7,
-    repo_root: Optional[Path] = None,
-) -> list[str]:
+def cleanup_stale(max_age_days: int = 7, repo_root: Optional[Path] = None) -> list[str]:
     """
     Remove task worktrees older than max_age_days.
 
-    Reads each .workspace-meta.json to determine age; falls back to directory
-    mtime when metadata is absent or corrupt.  Returns list of cleaned task IDs.
+    Age comes from each .workspace-meta.json, falling back to directory mtime when the metadata is absent
+    or corrupt.  Returns list of cleaned task IDs.
     """
     root = repo_root or _REPO_ROOT
     workspace_base = root / _WORKSPACE_BASE_NAME
     if not workspace_base.exists():
         return []
-
     cutoff = datetime.now(timezone.utc).timestamp() - max_age_days * 86_400
     cleaned: list[str] = []
-
-    for entry in workspace_base.iterdir():
-        if not entry.is_dir() or not entry.name.startswith("task-"):
-            continue
-
-        age_ts: float | None = None
-        meta_file = entry / _META_FILENAME
-        if meta_file.exists():
-            try:
-                with meta_file.open() as fh:
-                    meta = json.load(fh)
-                age_ts = datetime.fromisoformat(meta["created_at"]).timestamp()
-            except (json.JSONDecodeError, KeyError, ValueError):
-                pass
-
-        if age_ts is None:
-            age_ts = entry.stat().st_mtime
-
-        if age_ts > cutoff:
+    for entry in iter_task_dirs(workspace_base):
+        if entry_age_ts(entry) > cutoff:
             continue  # too young
-
         task_id = entry.name[len("task-") :]
         try:
-            # Guard the check-and-evict so a resume that touches .active-lock in
-            # the TOCTOU window is respected: skip if a resume holds the guard, or
-            # if .active-lock appeared once we hold it (GH#11059).
-            with _worktree_guard(entry, blocking=False) as guarded:
-                if not guarded or (entry / _ACTIVE_LOCK_FILENAME).exists():
-                    logger.debug("Skipping in-use workspace task=%s during stale cleanup", task_id)
-                    continue
-                release_workspace(task_id, root, keep_on_failure=True, force_branch=False)
+            if _evict_stale(entry, task_id, root):
                 cleaned.append(task_id)
         except Exception as exc:
             logger.warning("Stale cleanup failed for task=%s: %s", task_id, exc)
-
     logger.info("Stale workspace cleanup: removed %d worktrees", len(cleaned))
     return cleaned
 
 
-async def release_for_task(
-    task_id: str,
-    session: Any,
-    repo_root: Optional[Path] = None,
-) -> None:
+def _evict_stale(entry: Path, task_id: str, root: Path) -> bool:
+    """Release one aged workspace under its guard; False when a resume holds it or it became active (GH#11059)."""
+    with _worktree_guard(entry, blocking=False) as guarded:
+        if not guarded or (entry / _ACTIVE_LOCK_FILENAME).exists():
+            logger.debug("Skipping in-use workspace task=%s during stale cleanup", task_id)
+            return False
+        release_workspace(task_id, root, keep_on_failure=True, force_branch=False)
+        return True
+
+
+async def release_for_task(task_id: str, session: Any, repo_root: Optional[Path] = None) -> None:
     """
     Clear AgentRuntimeState.workspace_dir and remove the git worktree (MVA-1152).
 
-    Called on task completion or cancellation so worktrees are reclaimed promptly
-    instead of waiting for the nightly Celery sweep (GH#6471 follow-up).
-
-    Steps:
-      1. Locate the AgentRuntimeState row whose current_task_id matches task_id.
-      2. Null out workspace_dir and flush within the caller's transaction.
-      3. Run the filesystem release (git worktree remove) in a thread-pool executor, once the caller's
-         transaction commits: a rollback keeps the row naming the workspace, so the directory must still be there.
-
-    Best-effort: any error is logged as a warning and swallowed so the caller's
-    status transition is never blocked by workspace cleanup.
+    Called on task completion or cancellation so worktrees are reclaimed promptly instead of waiting for
+    the nightly Celery sweep (GH#6471 follow-up). The row is nulled and flushed in the caller's transaction;
+    the filesystem release runs in an executor once it commits (a rollback keeps the row naming the workspace).
+    Best-effort: any error is logged as a warning and swallowed so the caller's status transition is never blocked.
     """
     try:
-        from sqlalchemy import select  # local import — avoids heavy dep at module load
-
-        from models.heartbeat import AgentRuntimeState
-
-        result = await session.execute(select(AgentRuntimeState).where(AgentRuntimeState.current_task_id == task_id))
-        state = result.scalar_one_or_none()
+        state = await _runtime_state_for_task(session, task_id)
         if state is None or state.workspace_dir is None:
             return
-
         state.workspace_dir = None
         await session.flush()
-
         task = defer_until_commit(session, lambda: _remove_worktree(task_id, repo_root), f"remove worktree {task_id}")
         if task is not None:  # a session-less caller has no commit to wait for: the removal started at once
             await task
     except Exception:
         logger.warning("release_for_task failed for task=%s", task_id, exc_info=True)
+
+
+async def _runtime_state_for_task(session: Any, task_id: str) -> Any:
+    """The AgentRuntimeState row whose current_task_id matches *task_id*, or None."""
+    from sqlalchemy import select  # local import — avoids heavy dep at module load
+
+    from models.heartbeat import AgentRuntimeState
+
+    result = await session.execute(select(AgentRuntimeState).where(AgentRuntimeState.current_task_id == task_id))
+    return result.scalar_one_or_none()
 
 
 async def _remove_worktree(task_id: str, repo_root: Optional[Path]) -> None:
@@ -422,25 +368,17 @@ async def _remove_worktree(task_id: str, repo_root: Optional[Path]) -> None:
 def _fetched_base_ref(root: Path) -> str | None:
     """Refresh and return the ref new workspaces branch from, or None (#15938).
 
-    The fetch is best effort: offline, the last-known base is still far better
-    than the main tree's HEAD, which is what an absent start point uses. A
-    missing ref is different and raises -- branching from an unknown base is the
-    defect, and silently falling back to HEAD would restore it while looking
-    like success.
+    The fetch is best effort: offline, the last-known base still beats the main tree's HEAD, which is what an
+    absent start point uses. A missing ref raises: branching from an unknown base is the defect, and a silent
+    HEAD fallback would restore it while looking like success.
 
-    **A repository with no remotes is not that case.** Returning None there is a
-    real answer, not a fallback: with no remote there is no base to be stale
-    against, so HEAD is the only base that exists. The distinction is what keeps
-    the guard meaningful -- a remote that IS configured with the ref missing is
-    still an error, because that is a checkout that should know its base and
-    does not. Collapsing the two would either break every local-only repository
-    or silently restore the defect for real ones.
+    **A repository with no remotes is not that case.** With no remote there is no base to be stale against,
+    so None (HEAD) is a real answer; a remote that IS configured with the ref missing is still an error.
     """
     probe = run_git(["remote"], cwd=root)
     if probe.returncode != 0:
-        # A `git remote` that FAILS is not "no remotes": both give empty stdout,
-        # so reading output alone let a broken checkout take the local-only
-        # path and skip the ref check in silence (#16128 review).
+        # A `git remote` that FAILS is not "no remotes": both give empty stdout, so reading output
+        # alone let a broken checkout take the local-only path and skip the ref check (#16128 review).
         detail = probe.stderr.strip() or "git remote failed with no output"
         raise RuntimeError(f"cannot enumerate remotes in {root}: {detail}")
     if not probe.stdout.strip():
@@ -448,14 +386,7 @@ def _fetched_base_ref(root: Path) -> str | None:
 
     remote, _, ref = _WORKSPACE_BASE_REF.partition("/")
     if remote and ref:
-        # run_git's strict env, not the ambient scrub: a fetch crosses a
-        # transport, where GIT_CONFIG_* could set core.sshCommand (#15783, CWE-15).
-        try:
-            fetched = run_git(["fetch", "--quiet", remote, ref], cwd=root)
-            if fetched.returncode != 0:
-                logger.warning("fetch of %s failed in %s: %s", _WORKSPACE_BASE_REF, root, fetched.stderr.strip())
-        except subprocess.TimeoutExpired:
-            logger.warning("fetch of %s timed out in %s; using the last-known base", _WORKSPACE_BASE_REF, root)
+        _fetch_base_ref(root, remote, ref)
     resolved = run_git(["rev-parse", "--verify", "--quiet", f"{_WORKSPACE_BASE_REF}^{{commit}}"], cwd=root)
     if resolved.returncode != 0:
         raise RuntimeError(
@@ -464,6 +395,18 @@ def _fetched_base_ref(root: Path) -> str | None:
             "(set AUTOBOT_WORKSPACE_BASE_REF, or fetch the remote)"
         )
     return _WORKSPACE_BASE_REF
+
+
+def _fetch_base_ref(root: Path, remote: str, ref: str) -> None:
+    """Best-effort fetch of the base ref; a failure or timeout is logged and the last-known base is used."""
+    # run_git's strict env, not the ambient scrub: a fetch crosses a
+    # transport, where GIT_CONFIG_* could set core.sshCommand (#15783, CWE-15).
+    try:
+        fetched = run_git(["fetch", "--quiet", remote, ref], cwd=root)
+        if fetched.returncode != 0:
+            logger.warning("fetch of %s failed in %s: %s", _WORKSPACE_BASE_REF, root, fetched.stderr.strip())
+    except subprocess.TimeoutExpired:
+        logger.warning("fetch of %s timed out in %s; using the last-known base", _WORKSPACE_BASE_REF, root)
 
 
 def _discard_failed_allocation(root: Path, workspace_dir: Path, *, pre_existing: bool) -> None:
@@ -544,36 +487,9 @@ def _git_add_existing_branch(root: Path, workspace_dir: Path, branch: str, *, pr
 
 
 def _enforce_limit(agent_id: str, max_per_agent: int, root: Path) -> None:
-    """Evict oldest worktree(s) for agent_id if the per-agent limit would be exceeded.
-
-    All worktrees count toward the limit, but only unlocked ones are eviction
-    candidates.  Worktrees with an active-lock file are in use by a running
-    subprocess and must never be evicted (GH#6471 follow-up: MVA-1154).
-    """
+    """Evict the agent's oldest unlocked worktree(s) if the per-agent limit would be exceeded."""
     workspace_base = root / _WORKSPACE_BASE_NAME
-    total_count = 0
-    eviction_candidates: list[tuple[float, str]] = []
-
-    for entry in workspace_base.iterdir():
-        if not entry.is_dir() or not entry.name.startswith("task-"):
-            continue
-        meta_file = entry / _META_FILENAME
-        if not meta_file.exists():
-            continue
-        try:
-            with meta_file.open() as fh:
-                meta = json.load(fh)
-            if meta.get("agent_id") != agent_id:
-                continue
-            total_count += 1
-            if (entry / _ACTIVE_LOCK_FILENAME).exists():
-                continue  # count but do not add to eviction candidates
-            ts = datetime.fromisoformat(meta["created_at"]).timestamp()
-            task_id = entry.name[len("task-") :]
-            eviction_candidates.append((ts, task_id))
-        except (json.JSONDecodeError, KeyError, ValueError):
-            pass
-
+    total_count, eviction_candidates = scan_agent_workspaces(workspace_base, agent_id)
     overage = total_count - max_per_agent + 1
     if overage <= 0:
         return
@@ -582,19 +498,16 @@ def _enforce_limit(agent_id: str, max_per_agent: int, root: Path) -> None:
     for _, oldest_task_id in eviction_candidates[:overage]:
         entry = workspace_base / f"task-{oldest_task_id}"
         try:
-            # Guard the check-and-evict against a concurrent resume of this
-            # worktree (GH#11059): a resume between candidate-selection and here
-            # holds the guard / re-adds .active-lock → skip it.
-            with _worktree_guard(entry, blocking=False) as guarded:
-                if not guarded or (entry / _ACTIVE_LOCK_FILENAME).exists():
-                    logger.debug("Skipping now-active workspace task=%s during limit eviction", oldest_task_id)
-                    continue
-                logger.info(
-                    "Evicting oldest workspace task=%s for agent=%s (limit=%d)",
-                    oldest_task_id,
-                    agent_id,
-                    max_per_agent,
-                )
-                release_workspace(oldest_task_id, root, force_branch=False)
+            _evict_for_limit(entry, oldest_task_id, agent_id, max_per_agent, root)
         except Exception as exc:
             logger.warning("Eviction failed for task=%s: %s", oldest_task_id, exc)
+
+
+def _evict_for_limit(entry: Path, task_id: str, agent_id: str, max_per_agent: int, root: Path) -> None:
+    """Release one eviction candidate under its guard, skipping it if a concurrent resume took it (GH#11059)."""
+    with _worktree_guard(entry, blocking=False) as guarded:
+        if not guarded or (entry / _ACTIVE_LOCK_FILENAME).exists():
+            logger.debug("Skipping now-active workspace task=%s during limit eviction", task_id)
+            return
+        logger.info("Evicting oldest workspace task=%s for agent=%s (limit=%d)", task_id, agent_id, max_per_agent)
+        release_workspace(task_id, root, force_branch=False)
