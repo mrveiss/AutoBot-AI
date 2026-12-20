@@ -17,8 +17,8 @@ import threading
 
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_config import config as _ssot_config
+from chat_history.conversation_tombstone import get_chat_redis
 from config import get_config_manager
 from context_window_manager import ContextWindowManager
 from encryption_service import get_encryption_service, is_encryption_enabled
@@ -185,7 +185,7 @@ class ChatHistoryBase:
     def _init_redis(self):
         """Initialize Redis client for caching."""
         if self.use_redis:
-            self.redis_client = get_redis_client(async_client=False)
+            self.redis_client = get_chat_redis()
             if self.redis_client:
                 logger.info("Redis connection established via centralized utility " "for active memory storage.")
             else:

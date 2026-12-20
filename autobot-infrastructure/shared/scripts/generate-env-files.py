@@ -18,7 +18,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from autobot_shared.network_constants import NetworkConstants  # noqa: E402
-from autobot_shared.ssot_config import TimeoutConfig  # noqa: E402
+from autobot_shared.ssot_config import PortConfig, TimeoutConfig  # noqa: E402
 
 # Sibling helper module: the importing script may have been loaded by file path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -29,6 +29,9 @@ from env_files_config import load_config  # noqa: E402
 #: complete.yaml's http.standard is seconds as a float, and appending "000" to
 #: it wrote "30.0000" -- a 30 ms timeout.
 API_TIMEOUT_MS = TimeoutConfig.model_fields["api"].default
+
+#: noVNC client page path, from the SSOT field default (#22144); sync-env.sh carries the env override.
+VNC_CLIENT_PATH = PortConfig.model_fields["vnc_client_path"].default
 
 
 def resolve_template_value(value, config):
@@ -360,7 +363,8 @@ def generate_frontend_env(config):
         "# External Service URLs",
         f"VITE_PLAYWRIGHT_VNC_URL=http://"
         f"{config['infrastructure']['hosts']['browser_service']}:"
-        f"{config['infrastructure']['ports']['vnc']}/vnc.html",
+        f"{config['infrastructure']['ports']['vnc']}{VNC_CLIENT_PATH}",
+        f"VITE_VNC_CLIENT_PATH={VNC_CLIENT_PATH}",
         f"VITE_PLAYWRIGHT_API_URL=http://"
         f"{config['infrastructure']['hosts']['browser_service']}:"
         f"{config['infrastructure']['ports']['browser_service']}",

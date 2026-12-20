@@ -181,6 +181,7 @@ async def test_the_graph_path_streams_the_proof_it_persisted(monkeypatch):
     from unittest.mock import AsyncMock
 
     from chat_workflow import graph as graph_mod
+    from chat_workflow.conversation import ConversationHandlerMixin
 
     proof = WorkflowMessage(type="response", content="a", metadata={"citations": []})
     manager = SimpleNamespace(
@@ -188,6 +189,7 @@ async def test_the_graph_path_streams_the_proof_it_persisted(monkeypatch):
         _persist_conversation=AsyncMock(),
         _persist_workflow_messages=AsyncMock(return_value=proof),
     )
+    manager._persist_turn = ConversationHandlerMixin._persist_turn.__get__(manager)  # the real ordering (#23287)
     sent = []
     config = {"configurable": {"manager": manager, "stream_callback": sent.append}}
     state = {"session_id": "s", "user_message": "weather?", "all_llm_responses": ["a"], "execution_history": _search()}

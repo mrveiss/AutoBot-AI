@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, AsyncIterator
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY, VERIFIED_USER_KEY
 from autobot_shared.auth.permissions import Permission
+from autobot_shared.browser.index_binding import index_tool_schema
 from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.tool_catalogue import APPROVAL_CATEGORY_TOOLS, BROWSER_TOOLS
@@ -442,62 +443,30 @@ WAIT_FOR_SELECTOR_SCHEMA: dict = {
 # of inventing a CSS selector — the index below is resolved to a concrete
 # element server-side (autobot-browser-worker/element-index.js).
 #
-# `expected_element_count` (optional, from a prior browser_state's
-# `element_count`) is the stale-index guard: if the live element count no
-# longer matches, the worker rejects the call instead of silently acting on
-# whatever now sits at that index (review #11538 MINOR 3).
-_EXPECTED_ELEMENT_COUNT_FIELD = {
-    "type": "integer",
-    "description": (
-        "Optional: element_count from the browser_state call this index was chosen against. "
-        "If the live page's element count no longer matches, the action is rejected instead of "
-        "silently acting on the wrong element — re-fetch browser_state and retry."
-    ),
-}
+# Issue #23348: an index is a position, not an identity, so every call also carries the element's `role` and `name`
+# (from the browser_state menu) and the menu's `expected_element_count`, all REQUIRED. They are params, so the
+# approval card shows them and `shown_call_fingerprint` binds them; the worker refuses on any mismatch.
+# One declaration: autobot_shared/browser/index_binding.py.
+_INDEX_TIMEOUT_FIELD = {"type": "integer", "description": "Timeout in milliseconds", "default": 10000}
 
-CLICK_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Click an interactive element by its numbered index from the page's element menu.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index"],
-}
+CLICK_INDEX_SCHEMA: dict = index_tool_schema(
+    "Click an interactive element by its numbered index from the page's element menu.",
+    {"timeout": _INDEX_TIMEOUT_FIELD},
+)
 
-FILL_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Fill an interactive element by its numbered index from the page's element menu.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "value": {"type": "string", "description": "Value to fill into the element."},
-        "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index", "value"],
-}
+FILL_INDEX_SCHEMA: dict = index_tool_schema(
+    "Fill an interactive element by its numbered index from the page's element menu.",
+    {"value": {"type": "string", "description": "Value to fill into the element."}, "timeout": _INDEX_TIMEOUT_FIELD},
+    ["value"],
+)
 
-SELECT_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Select a dropdown option on an element identified by its numbered index.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "value": {"type": "string", "description": "Value to select."},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index", "value"],
-}
+SELECT_INDEX_SCHEMA: dict = index_tool_schema(
+    "Select a dropdown option on an element identified by its numbered index.",
+    {"value": {"type": "string", "description": "Value to select."}},
+    ["value"],
+)
 
-HOVER_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Hover over an interactive element by its numbered index.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index"],
-}
+HOVER_INDEX_SCHEMA: dict = index_tool_schema("Hover over an interactive element by its numbered index.")
 
 BROWSER_STATE_SCHEMA: dict = {
     "type": "object",

@@ -74,7 +74,7 @@ Archive safety lives in [`autobot-backend/archive_safety.py`](../../autobot-back
 response, a log line, an issue, a PR comment — is already redacted.
 
 **Canonical enforcement:** [`encryption_service.py`](../../autobot-backend/encryption_service.py) AES-GCM + PBKDF2 for data at rest ·
-[`autobot_shared/field_encryption.py`](../../autobot_shared/field_encryption.py) `encrypt_field`/`decrypt_field` for single columns, a facade over the [`secrets_envelope`](../../autobot_shared/secrets_envelope.py) core that binds each value to where it is stored (#17981). **Known limit:** field values are sealed directly under a key derived from `AUTOBOT_SECRETS_ROOT_KEY`, and rotating that key re-wraps vault grants only, so every field-sealed credential becomes unreadable (a 503 `CREDENTIAL_UNREADABLE`, never a silent empty value) until it is re-entered. The approval-gated re-seal path is #20744 ·
+[`autobot_shared/field_encryption.py`](../../autobot_shared/field_encryption.py) `encrypt_field`/`decrypt_field` for single columns, a facade over the [`secrets_envelope`](../../autobot_shared/secrets_envelope.py) core that binds each value to where it is stored (#17981). **Known limit:** field values are sealed directly under a key derived from `AUTOBOT_SECRETS_ROOT_KEY`, and rotating that key re-wraps vault grants only, so every field-sealed credential becomes unreadable (a 503 `CREDENTIAL_UNREADABLE`, never a silent empty value) until an approved re-seal (`POST /api/admin/field-seal/reseal-requests`, reading under `AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS`) seals it again, or it is re-entered. The SLM's SSO provider config has no backend re-seal yet (#20744) ·
 [`credential_store.py`](../../autobot-backend/knowledge/connectors/credential_store.py) `ConnectorCredentialStore` (:212) for connector/OAuth creds, ownership via `_require_owner` (:650) ·
 [`autobot_shared/auth/internal_api_key.py`](../../autobot_shared/auth/internal_api_key.py) `verify_internal_api_key` (:19) for service-to-service (re-exported by `auth_middleware.py` and the SLM `services/auth.py`) ·
 [`services/auth.py`](../../autobot-slm-backend/services/auth.py) `decode_token_async` (:131) for SLM token revocation.
@@ -142,8 +142,8 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
 - **WebSocket `Origin` (CSWSH, #23205):** `ws_security.validate_ws_origin` admits an allowlisted `Origin` or, where auth
   follows, one same-origin with its `Host`; the credential is never a cookie, so DNS rebinding gains nothing (docstring; gaps #23207).
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
-  [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:311) /
-  `pinned_request_with_redirects` (:236). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).
+  [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:359) /
+  `pinned_request_with_redirects` (:333). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).
 - **LLM failover moves prompts (#19753):** [`ModelFallbackCoordinator`](../../autobot-backend/llm_shared/model_fallback_coordinator.py)
   `fail_over` re-sends a turn's prompt to another model. It never carries a prompt from a local provider to an external one unless
   the operator wrote that chain (`AUTOBOT_FALLBACK_CHAIN_*`, `FallbackChain.operator_configured`) -- `failover_policy.locality_allows`

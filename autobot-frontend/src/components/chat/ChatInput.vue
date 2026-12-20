@@ -75,6 +75,7 @@
           :models="pickerModels"
           :error="modelsError"
           :disabled="isDisabled"
+          @retry="fetchModels"
         />
         <ChatComposerSendButton :can-send="canSend" :sending="isSending" :queue-length="messageQueueLength" @send="sendMessage" />
       </div>

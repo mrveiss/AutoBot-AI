@@ -10,7 +10,7 @@ Part of Issue MVA-2185, Issue #10147.
 """
 
 from autobot_shared.logging_manager import get_logger
-from voice_processing.providers import get_speech_provider_registry
+from voice_processing.providers import AUTO_LANGUAGE, get_speech_provider_registry
 from voice_processing.providers.generic_provider import GenericProvider
 from voice_processing.providers.lv.late_provider import LateProvider
 from voice_processing.providers.lv.tilde_provider import TildeProvider
@@ -34,8 +34,15 @@ def initialize_providers():
 
     Cloud providers are credential-gated: only registered when API key present.
     Never crashes startup — each cloud registration is wrapped in try/except.
+
+    Idempotent per registry (#22302). Startup imports this module, whose import already calls it, and then
+    calls it again. Registering twice listed every provider twice, so a provider that raised was retried
+    as its own duplicate. The flag is set only after the last registration, so a call that raised part-way
+    is not taken as complete.
     """
     registry = get_speech_provider_registry()
+    if registry.defaults_registered:
+        return
 
     # ── Cloud providers (Issue #10147) ────────────────────────────────────────
     # Import selection module to discover which provider (if any) is active.
@@ -84,6 +91,12 @@ def initialize_providers():
     whisper = WhisperProvider()
     for lang in whisper.supported_languages:
         registry.register(lang, whisper, priority=WHISPER_PRIORITY)
+    # #22302: audio heard below the language-ID threshold goes to Whisper with no hint. Only a local model
+    # takes it: no external provider is ever handed audio whose language nobody has decided. Generic cannot
+    # take a no-hint transcription anyway. AUTO is routed only after Whisper itself identified the language,
+    # so it is loaded. Its failing at transcribe time ends as TranscriptionUnavailableError, the same as any
+    # local failure.
+    registry.register(AUTO_LANGUAGE, whisper, priority=WHISPER_PRIORITY)
 
     # ── Generic fallback ──────────────────────────────────────────────────────
     generic = GenericProvider()
@@ -93,6 +106,7 @@ def initialize_providers():
     # Also register generic as lowest-priority fallback for Latvian
     registry.register("lv", generic, priority=-10)
     registry.register("lat", generic, priority=-10)
+    registry.defaults_registered = True  # set only once every registration above completed
 
     logger.info("Speech providers initialized: cloud (if configured), LATE (lv), Tilde (lv), Generic (...)")
 

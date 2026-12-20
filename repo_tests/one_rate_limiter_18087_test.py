@@ -12,7 +12,9 @@ because the forks did not share a name. Their behaviours differed in ways that m
 (fail-open vs per-worker enforcement; a rejected request extending the window), so picking the
 wrong one was a behaviour change, not a style choice.
 
-WHAT THIS DETECTS (behaviour first, one name signal as a backstop), per non-test module:
+WHAT THIS DETECTS (behaviour first, one name signal as a backstop), per non-test module. Test support
+(``tests/`` and ``testkit/`` directories, ``*_test.py``) is excluded: a recording fake that merely names
+sorted-set commands evaluates no window and admits nothing, so it is not a limiter implementation.
 
   counter-dict   a dict literal carrying both ``count`` and ``reset_time`` keys -- the
                  hand-rolled fixed-window counter the four MCP modules had.
@@ -101,11 +103,19 @@ DISTINCT_CONCEPTS: dict[str, str] = {
         "nothing is admitted or refused per unit time, no caller is throttled or delayed, and the trim only "
         "evicts the oldest history entries after a save. Retention, not a request-rate window."
     ),
+    "autobot-backend/protocols/agent_channels.py": (
+        "Agent channel registry and inbox: REGISTERED_KEY is a ZSET of agent ids scored by last refresh, "
+        "pruned by ZREMRANGEBYSCORE after REGISTRATION_TTL_SECONDS (refresh()) -- a liveness registry. "
+        "_PUSH_SCRIPT ZADDs a message by priority rank and ZPOPMAXes past a size cap so the lowest-priority "
+        "message is shed, and start() ZCARDs the inbox only to log how many messages a stale-id takeover "
+        "inherits. Nothing is admitted or refused per unit time: membership TTL plus a capped priority "
+        "queue, not a request-rate window."
+    ),
 }
 
 
 def _is_test_path(path: str) -> bool:
-    return is_test_filename(path.rsplit("/", 1)[-1]) or "/tests/" in path
+    return is_test_filename(path.rsplit("/", 1)[-1]) or "/tests/" in path or "/testkit/" in path
 
 
 def _scanned_modules(root: Path) -> list[str]:

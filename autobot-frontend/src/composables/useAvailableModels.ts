@@ -12,9 +12,8 @@
  */
 
 import { ref, computed } from 'vue'
-import ApiClient from '@/utils/ApiClient'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
-import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from './useLoadingState'
 
 const logger = createLogger('useAvailableModels')
@@ -56,32 +55,38 @@ export function useAvailableModels() {
 
   const hasErrors = computed(() => providersErrored.value.length > 0)
 
-  async function fetchModels(): Promise<void> {
-    error.value = null
-    return wrap(async () => {
-      try {
-        const data = await ApiClient.get<AvailableModelsResult>(
-          `${getApiBase()}/models/available`,
-        )
-        models.value = data.models ?? []
-        providersQueried.value = data.providers_queried ?? []
-        providersErrored.value = data.providers_errored ?? []
-        logger.debug(
-          'Fetched %d models from providers: %s',
-          models.value.length,
-          data.providers_queried?.join(', '),
-        )
-        if (data.providers_errored?.length) {
-          logger.warn('Providers with errors: %s', data.providers_errored.join(', '))
-        }
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err)
-        error.value = msg
-        logger.error('Failed to fetch available models: %s', msg)
-      } finally {
-        hasFetched.value = true
-      }
+  /** The fetch in flight, shared by concurrent callers so a retry never races an older response (#23175). */
+  let inFlight: Promise<void> | null = null
+
+  /** Fetch the list; a call while one is in flight joins it. `error` holds until a fetch settles (#23175). */
+  function fetchModels(): Promise<void> {
+    inFlight ??= wrap(loadModels).finally(() => {
+      inFlight = null
     })
+    return inFlight
+  }
+
+  async function loadModels(): Promise<void> {
+    try {
+      // The route declares DataResponse[ModelsAvailableData] but replies with the bare list (JSONResponse in
+      // api/models.py), and `call` does not unwrap `data`, so the reply is read as AvailableModelsResult. The cast goes
+      // when the route's wire shape matches its contract (#23399).
+      const data = (await apiClient.call('get', '/api/models/available')) as unknown as AvailableModelsResult
+      models.value = data.models ?? []
+      providersQueried.value = data.providers_queried ?? []
+      providersErrored.value = data.providers_errored ?? []
+      error.value = null
+      logger.debug('Fetched %d models from providers: %s', models.value.length, data.providers_queried?.join(', '))
+      if (data.providers_errored?.length) {
+        logger.warn('Providers with errors: %s', data.providers_errored.join(', '))
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      error.value = msg
+      logger.error('Failed to fetch available models: %s', msg)
+    } finally {
+      hasFetched.value = true
+    }
   }
 
   return {
