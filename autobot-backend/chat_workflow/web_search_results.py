@@ -44,7 +44,9 @@ def _real_url(href: str) -> str:
     """Resolve a search-engine redirect link to its target; only http(s) survives, anything else is ""."""
     target = parse_qs(urlparse(href).query).get(_REDIRECT_PARAM)
     url = target[0] if target else (f"https:{href}" if href.startswith("//") else href)
-    return url if urlparse(url).scheme in _ALLOWED_SCHEMES else ""
+    parts = urlparse(url)
+    # A printable URL with an http(s) scheme and a host; control characters never reach the model.
+    return url if url.isprintable() and parts.scheme in _ALLOWED_SCHEMES and parts.netloc else ""
 
 
 def _snippet_of(block: Any) -> str:

@@ -51,6 +51,8 @@ def test_entries_are_extracted_with_resolved_urls_and_collapsed_text() -> None:
         "//duckduckgo.com/l/?uddg=data%3Atext%2Fhtml%2Cx",
         "file:///etc/passwd",
         "//duckduckgo.com/l/?uddg=file%3A%2F%2F%2Fetc%2Fpasswd",
+        "//duckduckgo.com/l/?uddg=%01https%3A%2F%2Fexample.org",
+        "http:no-host",
     ],
 )
 def test_non_http_links_are_dropped(href: str) -> None:
