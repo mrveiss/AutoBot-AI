@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "autobot_shared"))
 
 from _session_redis import RedisConnectMixin
 
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 
 # Configure logging
@@ -191,7 +192,7 @@ class MigrationValidator(RedisConnectMixin):
                 return
 
             decoded = {
-                (k.decode("utf-8") if isinstance(k, bytes) else k): (v.decode("utf-8") if isinstance(v, bytes) else v)
+                decode_redis_value(k): decode_redis_value(v)
                 for k, v in secret_data.items()
             }
 
@@ -353,8 +354,8 @@ class MigrationValidator(RedisConnectMixin):
                 # Decode activity data
                 decoded = {}
                 for k, v in activity_data.items():
-                    key_str = k.decode("utf-8") if isinstance(k, bytes) else k
-                    val_str = v.decode("utf-8") if isinstance(v, bytes) else v
+                    key_str = decode_redis_value(k)
+                    val_str = decode_redis_value(v)
                     decoded[key_str] = val_str
 
                 # Check user_id
@@ -362,7 +363,7 @@ class MigrationValidator(RedisConnectMixin):
                     self.stats["activities"]["with_user_id"] += 1
                 else:
                     self.stats["activities"]["without_user_id"] += 1
-                    activity_id = activity_key.decode("utf-8") if isinstance(activity_key, bytes) else activity_key
+                    activity_id = decode_redis_value(activity_key)
                     self.issues.append(
                         {
                             "type": "activity",

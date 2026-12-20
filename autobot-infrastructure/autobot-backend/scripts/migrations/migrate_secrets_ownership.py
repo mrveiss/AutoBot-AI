@@ -31,6 +31,7 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
         sys.path.insert(0, str(_root))
 
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 from encryption_service import encrypt_data, is_encryption_enabled
 
@@ -106,8 +107,8 @@ class SecretsMigrator:
             # Decode Redis hash data
             decoded = {}
             for k, v in data.items():
-                key_str = k.decode("utf-8") if isinstance(k, bytes) else k
-                val_str = v.decode("utf-8") if isinstance(v, bytes) else v
+                key_str = decode_redis_value(k)
+                val_str = decode_redis_value(v)
                 decoded[key_str] = val_str
 
             return decoded

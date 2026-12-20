@@ -41,6 +41,7 @@ from autobot_shared.fact_key_families import fact_keys_only  # noqa: E402
 from autobot_shared.knowledge_categories import get_category_for_source  # noqa: E402
 from autobot_shared.paths import project_root  # noqa: E402
 from autobot_shared.redis_client import require_redis_client  # noqa: E402
+from autobot_shared.redis_utils import decode_redis_value # noqa: E402
 
 # Load .env file (the one beside `shared/`, as before)
 load_dotenv(project_root() / "autobot-infrastructure" / "shared" / ".env")
@@ -161,10 +162,10 @@ def _process_facts_and_build_indexes(redis_client: redis.Redis, all_fact_keys: l
                     skipped_count += 1
                     continue
 
-                metadata_str = metadata_raw.decode("utf-8") if isinstance(metadata_raw, bytes) else str(metadata_raw)
+                metadata_str = decode_redis_value(metadata_raw)
                 metadata = json.loads(metadata_str)
 
-                fact_key_str = fact_key.decode("utf-8") if isinstance(fact_key, bytes) else str(fact_key)
+                fact_key_str = decode_redis_value(fact_key)
                 fact_id = fact_key_str.replace("fact:", "")
 
                 source = metadata.get("source", "")
