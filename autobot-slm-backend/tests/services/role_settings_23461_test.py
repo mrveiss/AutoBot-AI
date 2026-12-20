@@ -12,12 +12,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from _service_stubs import real_orm_import
 
-from models.database import Setting
-from services import role_settings
-from services.ansible_secrets import _SECRET_TO_ANSIBLE_VAR, DeploySecretUnavailable
+# The harness stubs sqlalchemy and models.database as MagicMocks; the module is built against the real ORM, so
+# ``Setting(...)`` is a real row. Its own secrets names and refusal class are used, so the test sees one identity.
+(role_settings,) = real_orm_import().import_modules_with_real_orm(("services.role_settings",))
+Setting = role_settings.Setting
+DeploySecretUnavailable = role_settings.DeploySecretUnavailable
 
-_SECRET_VAR = _SECRET_TO_ANSIBLE_VAR["hf_token"]  # the var a stored secret becomes (tts_hf_token)
+_SECRET_VAR = role_settings._SECRET_TO_ANSIBLE_VAR["hf_token"]  # the var a stored secret becomes (tts_hf_token)
 
 
 @pytest.fixture(autouse=True)

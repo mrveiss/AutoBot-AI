@@ -15,12 +15,13 @@ import ast
 from repo_tests._paths import repo_root
 
 from autobot_shared.pinned_model_registry import _REGISTRY
+from tools.lint._parse_cache import parse
 
 _TEMPLATE = repo_root() / "autobot-slm-backend/ansible/roles/tts-worker/templates/tts-watermark.py.j2"
 
 
 def _constants() -> dict:
-    tree = ast.parse(_TEMPLATE.read_text(encoding="utf-8"))
+    tree = parse(_TEMPLATE.read_text(encoding="utf-8"))
     found = {}
     for node in tree.body:
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):

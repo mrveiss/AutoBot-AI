@@ -5,9 +5,8 @@
 ---
 # The pip requirements this role installs by name, READ from autobot-tts-worker/requirements.txt
 # instead of restated here (#18127: a hand-copied floor drifted when a dependabot bump moved the
-# manifest). One declaration, the manifest. Included by main.yml (torch, and the watermark packages
-# for a node provisioned with the switch on) and by code_only.yml (the watermark packages, for the
-# config playbook), so both install the same values.
+# manifest). One declaration, the manifest. Included by main.yml (torch) and by watermark_packages.yml
+# (the watermark packages, from the provision and from the settings Apply), so all install the same values.
 #
 # Read from the CONTROLLER via role_path, whose depth is fixed (#20509), the same anchor
 # `_shared/tasks/stage_shared_manifests.yml` uses for `constraints/shared.txt`; the component

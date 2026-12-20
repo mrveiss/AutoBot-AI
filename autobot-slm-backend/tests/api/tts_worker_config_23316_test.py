@@ -13,7 +13,6 @@ from __future__ import annotations
 import importlib.util
 import sys
 import types
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -21,14 +20,18 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from _service_stubs import real_orm_import  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from services import role_settings  # noqa: E402
 from services.database import get_db  # noqa: E402
 from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
 
-_BACKEND = Path(__file__).resolve().parents[2]
+_REAL_ORM = real_orm_import()
+# The harness stubs sqlalchemy and models.database as MagicMocks: the shared upsert is built against the real ORM,
+# so the row the route adds is a real ``Setting``.
+(role_settings,) = _REAL_ORM.import_modules_with_real_orm(("services.role_settings",))
+_BACKEND = _REAL_ORM.SLM_ROOT
 _PATH = "/settings/admin/tts-worker"
 
 
@@ -50,11 +53,13 @@ def tts(monkeypatch):
     auth = types.ModuleType("services.auth")
     auth.require_permission = lambda _permission: _allow  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "services.auth", auth)
+    monkeypatch.setitem(sys.modules, "services.role_settings", role_settings)
     monkeypatch.setattr(role_settings, "_PROVIDERS", {})
     spec = importlib.util.spec_from_file_location("_tts_worker_config_23316", _BACKEND / "api/tts_worker_config.py")
     module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
     monkeypatch.setitem(sys.modules, spec.name, module)
-    spec.loader.exec_module(module)  # type: ignore[union-attr]  # registers its provider in the emptied registry
+    with _REAL_ORM.real_modules_swapped():  # the route's own ``Setting`` and ``select`` are the real ones too
+        spec.loader.exec_module(module)  # type: ignore[union-attr]  # registers its provider in the emptied registry
     return module
 
 

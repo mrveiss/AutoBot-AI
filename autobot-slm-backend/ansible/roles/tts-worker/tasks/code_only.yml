@@ -31,54 +31,6 @@
     app_log_dir_group: "{{ tts_group }}"
   tags: ['tts', 'deploy']
 
-# #23316: a node provisioned before the watermark existed has no audioseal in its venv, and the
-# worker refuses to start with TTS_WATERMARK on and no watermark. So the switch installs the
-# packages in the same step that renders it. Versions come from the component manifest, as torch's do.
-- name: "TTS Worker | Read the watermark package requirements (#23316)"
-  ansible.builtin.include_tasks: manifest_requirements.yml
-  when: tts_watermark_enabled | bool
-  tags: ['tts', 'deploy']
-
-# Constrained exactly as main.yml's pip tasks are, with `-c` on the constraints file a provision staged.
-# It is not re-staged here: the shared staging task also rewrites the root requirements and
-# .python-version from the controller's checkout, which a settings Apply must not do. A node with no
-# staged constraints fails closed below and needs a full provision first.
-- name: "TTS Worker | Find the staged constraints file (#23316)"
-  ansible.builtin.stat:
-    path: "{{ autobot.base_dir }}/constraints/shared.txt"
-  register: _tts_constraints_file
-  when: tts_watermark_enabled | bool
-  tags: ['tts', 'deploy']
-
-# Fail closed: an unconstrained install could move numpy or torch under the running worker.
-- name: "TTS Worker | The shared constraints must exist before installing (#23316)"
-  ansible.builtin.assert:
-    that: _tts_constraints_file.stat.exists
-    fail_msg: >-
-      {{ autobot.base_dir }}/constraints/shared.txt is missing on {{ inventory_hostname }}, so the watermark
-      packages are not installed: they must never be installed without the shared version constraints.
-      Run a full provision of the tts-worker role to stage them.
-  when: tts_watermark_enabled | bool
-  tags: ['tts', 'deploy']
-
-- name: "TTS Worker | Install the watermark packages into the worker venv (#23316)"
-  ansible.builtin.pip:
-    name:
-      - "{{ _tts_manifest_requirements['audioseal'] }}"
-      - "{{ _tts_manifest_requirements['huggingface_hub'] }}"
-    virtualenv: "{{ tts_install_dir }}/venv"
-    state: present
-    extra_args: >-
-      --timeout 300
-      -c {{ autobot.base_dir }}/constraints/shared.txt
-  become_user: "{{ tts_user }}"
-  environment:
-    PIP_DEFAULT_TIMEOUT: "300"
-  timeout: 900  # AudioSeal pulls omegaconf and einops; cap it like the model downloads
-  when: tts_watermark_enabled | bool
-  notify: restart tts-worker
-  tags: ['tts', 'deploy']
-
 - name: "TTS Worker | Deploy tts-worker.py"
   ansible.builtin.template:
     src: tts-worker.py.j2

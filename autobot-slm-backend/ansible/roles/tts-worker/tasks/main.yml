@@ -212,7 +212,7 @@
 
 # The requirements this role installs outside the shared-constraint pip task are READ from
 # the component manifest (#18127, #23316) in manifest_requirements.yml, the one place that
-# does it, shared with code_only.yml so the config playbook installs the same values.
+# does it, shared with watermark_packages.yml so the watermark install reads the same manifest.
 - name: "TTS Worker | Read the manifest requirements this role installs (#18127, #23316)"
   ansible.builtin.include_tasks: manifest_requirements.yml
   tags: ['tts', 'packages']
@@ -384,6 +384,12 @@
     - tts_predownload_model | default(true) | bool
     - _tts_predownload.rc | default(0) == 2
   tags: ['tts', 'model']
+
+# #23316: the watermark packages, only with the switch on (see watermark_packages.yml).
+- name: "TTS Worker | Install the watermark packages (#23316)"
+  ansible.builtin.include_tasks: watermark_packages.yml
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
 
 # ============================================================
 # Deploy service files
