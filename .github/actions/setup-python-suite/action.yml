@@ -683,6 +683,8 @@ runs:
         "$SLM_VENV/bin/python" -m pip check \
           || echo "::warning::pip check reported dependency conflicts (pre-existing, not introduced by the cache)"
 
+    # #23497: only the default branch saves. A stack branch is new every run, so what it saved was never read;
+    # cache-warm.yml saves both venvs from main, which every stack reads.
     # #22943: the saves are explicit, here, right after the pinned install and its verify -- never an implicit
     # post-job save. A caller that goes on to `pip install` extras (it must use scripts/ci/overlay_venv.sh) can then
     # no longer leave a mutated venv under the content key the python-suite shards share.
@@ -690,6 +692,7 @@ runs:
       if: >-
         inputs.slm != 'false' && inputs.cold-cache != 'true' && runner.environment != 'self-hosted'
         && steps.venv-cache-slm.outputs.cache-hit != 'true'
+        && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache/save@v6
       with:
         path: ${{ steps.env-slm.outputs.slm-venv }}
@@ -737,6 +740,7 @@ runs:
       if: >-
         inputs.cold-cache != 'true' && runner.environment != 'self-hosted'
         && steps.venv-cache.outputs.cache-hit != 'true'
+        && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache/save@v6
       with:
         path: ${{ steps.env.outputs.venv }}

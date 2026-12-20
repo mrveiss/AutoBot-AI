@@ -1,0 +1,76 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# Cache warm (#23497). Saves the hosted python-suite caches from the default branch: the apt archive
+# (`ci-apt-archives-...`) and the backend and SLM virtualenvs (`venv-python-suite-...`).
+#
+# Why: GitHub Actions caches are branch-scoped. A run reads its own ref's caches and the default branch's,
+# nothing else. Every stack/* branch is new, so what a stack run saved was never read again; the venv only hit
+# because a main-ref run (the nightly coverage) happened to seal one. Stack runs now restore only (their
+# `actions/cache/save` steps are gated to the default branch); this workflow is the writer, and it runs on main.
+#
+# THIS WORKFLOW RUNS NO TESTS. It provisions the environment exactly as a python-suite shard does, through the
+# same composite actions and the same key computation, and saves the result. It takes no pull-request slot: the
+# trigger is `schedule`/`workflow_dispatch`, never `pull_request`, so it does not breach "CI only on the landing
+# stack". Run it by hand (`workflow_dispatch` on main) after a merge that changes the lockfiles, the constraints
+# or the setup-python-suite action, so the next stack does not miss.
+#
+# A cold cache costs time, never correctness: a miss on a stack run installs from the mirror as it always did.
+# Failure reporting is the daily scheduled-failure sweep (scheduled-failure-report.yml).
+# 04:50 UTC sits between the cold-cache canary (03:20) and the failure sweep (07:23).
+
+name: Cache Warm
+
+on:
+  schedule:
+    - cron: '50 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  warm:
+    name: warm the hosted caches (no tests)
+    # main only: a manual dispatch may pick another branch, and the caches saved there would never be read by a stack.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: "Runner image for the apt cache key (#19308)"
+        id: image
+        uses: ./.github/actions/apt-archive-key
+
+      # A lookup, not a download: on an exact hit the archive is already warm and nothing is staged or saved.
+      - name: "Look up the apt archive cache (#18102)"
+        id: apt-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/apt-archive-cache
+          key: ${{ steps.image.outputs.key }}
+          lookup-only: true
+
+      # The venv restore, build and save run inside the action, under the keys the shards restore. On a warm
+      # archive the apt install is skipped: there is nothing new to download and nothing to save.
+      - uses: ./.github/actions/setup-python-suite
+        with:
+          system-packages: ${{ steps.apt-restore.outputs.cache-hit == 'true' && 'false' || 'true' }}
+
+      - name: "Stage the apt archive for the cache (#18102)"
+        if: success() && steps.apt-restore.outputs.cache-hit != 'true'
+        run: bash scripts/ci/stage_apt_archive.sh "${RUNNER_TEMP}/apt-archive-cache"
+
+      - name: "Save the apt archive cache (#18102)"
+        if: >-
+          success() && steps.apt-restore.outputs.cache-hit != 'true'
+          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/apt-archive-cache
+          key: ${{ steps.image.outputs.key }}
