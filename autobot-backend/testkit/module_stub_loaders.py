@@ -39,7 +39,6 @@ def make_pkg_stub(name: str, real_dir: Path | None = None) -> types.ModuleType:
     mod = types.ModuleType(name)
     mod.__path__ = [] if real_dir is None else [str(real_dir)]  # marks this as a package to the import system
     mod.__package__ = name
-    mod.__autobot_stub__ = True  # marker read by tests/conftest_stub_vacuity_23531_test.py
     mock_attr = MagicMock()
 
     def _getattr(attr: str) -> MagicMock:  # noqa: ANN001
