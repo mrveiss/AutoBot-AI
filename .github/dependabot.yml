@@ -87,7 +87,7 @@ updates:
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
         # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
-        # a lone bump (0.29.2) breaks the pair rule. All torchvision updates ignored.
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #14431: cap <3.0 — every published llama-index-llms-openai release pins
         # openai<3, so a grouped bump to 3.x is unsatisfiable and dies with
@@ -212,7 +212,7 @@ updates:
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
         # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
-        # a lone bump (0.29.2) breaks the pair rule. All torchvision updates ignored.
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -516,7 +516,7 @@ updates:
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
         # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
-        # a lone bump (0.29.2) breaks the pair rule. All torchvision updates ignored.
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -592,7 +592,7 @@ updates:
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
         # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
-        # a lone bump (0.29.2) breaks the pair rule. All torchvision updates ignored.
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -657,7 +657,7 @@ updates:
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
         # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
-        # a lone bump (0.29.2) breaks the pair rule. All torchvision updates ignored.
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "pocket-tts"
         # #21472 (maintainer decision 2026-11-16): held at main's line; pocket-tts 4.
         versions: [">=4.0.0"]
@@ -727,7 +727,7 @@ updates:
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
         # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
-        # a lone bump (0.29.2) breaks the pair rule. All torchvision updates ignored.
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -811,7 +811,7 @@ updates:
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
         # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
-        # a lone bump (0.29.2) breaks the pair rule. All torchvision updates ignored.
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -901,7 +901,7 @@ updates:
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
         # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
-        # a lone bump (0.29.2) breaks the pair rule. All torchvision updates ignored.
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -960,7 +960,7 @@ updates:
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
         # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
-        # a lone bump (0.29.2) breaks the pair rule. All torchvision updates ignored.
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -1004,11 +1004,16 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; celery 5.7 needs kombu>=5.7 while the CI plane pins kombu 5.6.2; celery and kombu move together.
         versions: [">=5.7.0"]
       - dependency-name: "torch"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
-        versions: [">=2.15.0"]
+        # #23017: the ONLY block whose manifest names a PyTorch CPU wheel index (`--extra-index-url
+        # .../whl/cpu`). Dependabot resolves every requirement of a manifest, its constraints file
+        # included, against that index, where torch is published as `2.14.1+cpu`. A local version sorts
+        # above `2.14.1`, so it proposed `torch==2.14.1+cpu`, unsatisfiable on GPU hosts. `ignore` cannot
+        # express a local-version suffix, so torch is ignored by name here (no `versions:`, like
+        # torchvision below); the pair moves by hand in constraints/shared.txt (#19330, #20690). The
+        # Windows worker still gets its cpu wheels from the extra index at install time.
       - dependency-name: "torchvision"
         # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
-        # a lone bump (0.29.2) breaks the pair rule. All torchvision updates ignored.
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -1106,7 +1111,7 @@ updates:
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
         # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
-        # a lone bump (0.29.2) breaks the pair rule. All torchvision updates ignored.
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "ansible-core"
         # #15983: `constraints/ansible-core.txt` is NOT an upstream dependency. It
         # tracks a DEPLOYMENT FACT -- "the ansible-core the fleet's control node
