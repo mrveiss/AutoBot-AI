@@ -93,6 +93,10 @@ class _FakeCollection:
         for record_id, metadata in zip(ids, metadatas):
             self.records[record_id] = metadata
 
+    def update(self, ids, metadatas, documents=None):
+        """ChromaDB's update: rewrites ids already stored and drops unknown ones (#22985 late pass)."""
+        self.records.update({i: m for i, m in zip(ids, metadatas) if i in self.records})
+
     def get(self, ids=None, where=None, include=None):
         if self.fail_on_get:
             raise RuntimeError("store unavailable")
