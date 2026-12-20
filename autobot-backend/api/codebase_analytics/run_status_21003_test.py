@@ -270,7 +270,7 @@ def _supervisor(monkeypatch, limits: dict, redis_state, proc=None):
     """The real supervisor coroutine over ``proc`` (default: a worker that never finishes) and its task dict."""
     for name, value in limits.items():
         monkeypatch.setattr(subprocess_runner, name, value)
-    monkeypatch.setattr(subprocess_runner, "_load_task_from_redis", AsyncMock(return_value=redis_state))
+    monkeypatch.setattr(subprocess_runner, "load_task_from_redis", AsyncMock(return_value=redis_state))
     spawn = AsyncMock(return_value=proc or _KillableProc())
     monkeypatch.setattr(subprocess_runner.asyncio, "create_subprocess_exec", spawn)
     tasks: dict = {}
@@ -329,7 +329,7 @@ async def test_a_watchdog_kill_is_recorded_killed_with_its_own_reason_and_limit(
 async def test_a_crash_that_is_not_a_kill_is_failed_with_the_exit_code(collection):
     await record_run_started("src", "run-2")
     tasks = {"run-2": {"status": "running"}}
-    with patch.object(subprocess_runner, "_load_task_from_redis", AsyncMock(return_value=tasks["run-2"])):
+    with patch.object(subprocess_runner, "load_task_from_redis", AsyncMock(return_value=tasks["run-2"])):
         await subprocess_runner._handle_subprocess_crash(
             "run-2", -11, lambda t, e: _mark_task_failed(t, e, tasks), AsyncMock(), source_id="src"
         )
@@ -374,7 +374,7 @@ async def test_a_completed_task_is_recorded_completed_when_the_worker_died_after
     await record_run_started("src", "run-2")
     marked = []
     done = {"status": "completed"}
-    with patch.object(subprocess_runner, "_load_task_from_redis", AsyncMock(return_value=done)):
+    with patch.object(subprocess_runner, "load_task_from_redis", AsyncMock(return_value=done)):
         await subprocess_runner._handle_subprocess_crash(
             "run-2", -9, lambda t, e: marked.append(e), AsyncMock(), source_id="src", kill_reason="killed late"
         )
@@ -407,7 +407,7 @@ async def test_a_non_zero_exit_with_a_failed_task_backstops_the_record_and_keeps
     failed = {"status": "failed", "error": "/secret/path: boom"}
 
     async def crash(run_id):
-        with patch.object(subprocess_runner, "_load_task_from_redis", AsyncMock(return_value=failed)):
+        with patch.object(subprocess_runner, "load_task_from_redis", AsyncMock(return_value=failed)):
             await subprocess_runner._handle_subprocess_crash(
                 run_id, 1, lambda t, e: marked.append(e), AsyncMock(), source_id="src"
             )
@@ -555,7 +555,7 @@ def test_failed_task_serves_the_failure_class_never_the_exception_text(caplog, m
     async def _no_redis(_task_id):
         return None
 
-    monkeypatch.setattr(indexing_ep, "_load_task_from_redis", _no_redis)
+    monkeypatch.setattr(indexing_ep, "load_task_from_redis", _no_redis)
     monkeypatch.setattr(indexing_ep, "indexing_tasks", tasks)
     current = asyncio.run(indexing_ep._finished_job_body("t", "src"))
     status = asyncio.run(indexing_ep.get_indexing_status("t"))
