@@ -97,6 +97,11 @@ class LLMSettings(BaseSettings):
         default=ModelConfig.DEFAULT_MAX_CHUNKS,
         validation_alias="LLM_MAX_CHUNKS",
     )
+    # Bound on every chunk incl. thinking-only ones, so a runaway think loop still ends (#23416)
+    max_total_chunks: int = Field(
+        default=ModelConfig.DEFAULT_MAX_TOTAL_CHUNKS,
+        validation_alias="LLM_MAX_TOTAL_CHUNKS",
+    )
 
 
 @dataclass
@@ -160,6 +165,7 @@ class LLMRequest:
     model_name: str | None = None
     temperature: float = ModelConfig.DEFAULT_TEMPERATURE
     max_tokens: int | None = None
+    max_tokens_explicit: bool = False  # the caller set max_tokens; a task default is not a cap to send (#23416)
     top_p: float = 1.0
     frequency_penalty: float = 0.0
     presence_penalty: float = 0.0
@@ -181,6 +187,10 @@ class LLMRequest:
     # #21917: admission class. Callers that set nothing stay INTERACTIVE, which is
     # exactly today's behaviour; background jobs set AdmissionPriority.BACKGROUND.
     priority: AdmissionPriority = AdmissionPriority.INTERACTIVE
+    # #23416: a streamed call's out-channel. A provider fills it from the stream's final chunk with the token counts it
+    # reported (prompt_tokens / completion_tokens / total_tokens) and the ``model`` that answered; the caller reads it
+    # once the stream ends. ``LLMService.stream`` passes it through ``**kwargs``; the str-yield contract is unchanged.
+    usage_sink: Dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
 
 __all__ = [

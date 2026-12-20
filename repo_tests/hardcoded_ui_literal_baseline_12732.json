@@ -382,14 +382,11 @@
   "22d061b9",
   "24b6bc69",
   "3b578dcb",
-  "4dcc6993",
   "54ad4a62",
   "557e5473",
   "65a9945d",
   "81f7258d",
-  "ab154f71",
-  "c9310b63",
-  "ec6f302b"
+  "ab154f71"
  ],
  "autobot-frontend/src/components/knowledge/ChromaDBExplorer.vue": [
   "01ae7c3d",

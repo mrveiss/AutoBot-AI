@@ -9,14 +9,21 @@ AI lines are decided, so it must come from the session, never from the request's
 """
 
 import json
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
+from typing import AsyncIterator
 
 from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 
+from api.chat_response_metadata import reply_metadata_of
+from autobot_shared.category_defaults import CategoryDefaults
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
+from autobot_shared.time_utils import utc_timestamp
 from chat_workflow.delta_stream import STREAM_FORMAT_DELTA, STREAM_FORMATS, delta_stream_scope
+from chat_workflow.reasoning_kwargs import hosted_request_extras
+from services.chat_budget_gate import ChatBudgetExceeded
 
 logger = get_logger(__name__)
 
@@ -256,3 +263,96 @@ async def _stream_graph_resume(
             "request_id": request_id,
         }
         yield f"data: {json.dumps(evt)}\n\n"
+
+
+# ====================================================================
+# Direct LLM stream: POST /chat/stream (#23416)
+# ====================================================================
+
+
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event)}\n\n"
+
+
+async def _stream_turn_text(llm_service, message, turn, request_id: str, usage: dict) -> AsyncIterator[str]:
+    """The turn's text chunks from the one ``LLMService.stream``; ``usage`` is filled from the final chunk."""
+    extras = hosted_request_extras(turn.reasoning_effort, *turn.thinking)  # #20922: thinking reaches the provider
+    async for text in llm_service.stream(
+        turn.llm_context,
+        conversation_id=message.session_id,
+        model_name=message.model,
+        provider_name=message.provider,
+        request_id=request_id,
+        usage_sink=usage,
+        **extras,
+    ):
+        yield text
+
+
+async def _end_streamed_turn(chat_api, message, turn, manager, request_id: str, text: str, usage: dict) -> dict:
+    """Store the streamed reply as ``/chat`` stores its reply and return the ``end`` event.
+
+    Model and usage are the stream's own report (``usage`` as the provider filled it), stamped by the same
+    ``reply_metadata_of`` the blocking route uses; a reply with no text is an error and stores nothing.
+    """
+    if not text.strip():
+        raise RuntimeError("the model returned no answer text")
+    reported = SimpleNamespace(model=usage.pop("model", None), usage=usage)
+    reply = {"content": text, "role": CategoryDefaults.ROLE_ASSISTANT, "metadata": reply_metadata_of(reported)}
+    message_id = await chat_api._store_and_log_ai_response(reply, message.session_id, request_id, manager)
+    overflow = await chat_api._apply_context_overflow(
+        manager, message.session_id, turn.model_name, reported, turn.chat_context
+    )
+    metadata = dict(reply["metadata"])
+    if overflow.get("warning_triggered"):
+        metadata["context_warning"] = chat_api._context_warning(overflow)
+    return {"type": "end", "message_id": message_id, "metadata": metadata}
+
+
+async def _generate_llm_stream(message, chat_history_manager, llm_service, request_id: str, turn):
+    """SSE events of one streamed turn: ``start``, a ``chunk`` per text chunk as it arrives, then ``end``.
+
+    ``turn`` is prepared by ``stream_chat_response`` before the response opens (``_prepare_turn``, as
+    ``process_chat_message`` does) and stored with the same reply storage, so the stored reply carries the same
+    message type, model and real usage on both routes. The safety scan runs upstream in ``stream_message()``.
+    """
+    from api import chat as chat_api  # the turn helpers live there, and tests patch them there
+
+    try:
+        yield _sse({"type": "start", "session_id": message.session_id})
+        parts: list[str] = []
+        usage: dict = {}
+        async for text in _stream_turn_text(llm_service, message, turn, request_id, usage):
+            parts.append(text)
+            chunk = {"type": "chunk", "content": text, "session_id": message.session_id, "timestamp": utc_timestamp()}
+            yield _sse(chunk)
+        end = await _end_streamed_turn(chat_api, message, turn, chat_history_manager, request_id, "".join(parts), usage)
+        yield _sse(end)
+    except ChatBudgetExceeded as exc:  # the user reads why, as on /chat (#16845)
+        yield _sse({"type": "error", "content": exc.message, "timestamp": utc_timestamp()})
+    except Exception as e:
+        logger.error("Streaming error: %s", e)
+        yield _sse({"type": "error", "content": "Error generating response", "timestamp": utc_timestamp()})
+
+
+async def stream_chat_response(
+    message, chat_history_manager, llm_service, request_id: str, author_id: str | None = None
+) -> StreamingResponse:
+    """Stream chat response for real-time communication (Issue #398: refactored).
+
+    The turn is prepared before the response opens, so a bad session id or an unknown provider is the real
+    4xx ``HTTPException`` and not a 200 stream that ends in a generic error event; ``author_id`` is the caller's
+    principal, stored on the user message as ``/chat`` stores it (#3282).
+    """
+    from api import chat as chat_api
+
+    turn = await chat_api._prepare_turn(message, chat_history_manager, author_id)
+    return StreamingResponse(
+        _generate_llm_stream(message, chat_history_manager, llm_service, request_id, turn),
+        media_type="text/event-stream",
+        headers={
+            **SSE_HEADERS,  # #23259: the one set, X-Accel-Buffering included
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "Cache-Control",
+        },
+    )

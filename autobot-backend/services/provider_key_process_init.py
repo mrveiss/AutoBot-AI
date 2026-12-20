@@ -17,7 +17,7 @@ close that:
 * ``celery_app`` also calls it from ``worker_process_init``, so a worker reads the vault before
   its first task rather than on it.
 
-It runs on ``user_management.database.isolated_session_factory`` (unpooled, disposed) in a private
+It runs on ``autobot_shared.user_management.database.isolated_session_factory`` (unpooled, disposed) in a private
 event loop on its own thread:
 safe to call from sync code or from inside a running loop, and it never leaves connections
 bound to a loop that is about to close. It never raises (``hydrate_at_startup`` classifies a
@@ -101,12 +101,13 @@ def _schedule_retry(vault) -> None:
 
 
 async def _hydrate_on_private_engine() -> list[str]:
+    from autobot_shared.user_management.database import isolated_session_factory
     from services.provider_key_vault import hydrate_at_startup
-    from user_management.database import isolated_session_factory
+    from user_management.config import get_deployment_config
 
     result: list[str] | None = None
     try:
-        async with isolated_session_factory() as factory:
+        async with isolated_session_factory(get_deployment_config().postgres_url) as factory:
             result = await hydrate_at_startup(lambda: factory)
     except Exception as exc:  # noqa: BLE001 - classified below, never raised
         if result is not None:  # hydration finished; only disposing the private engine failed

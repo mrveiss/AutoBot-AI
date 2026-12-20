@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { BaseButton, createDateFormatter } from '@autobot/ui'
+import { BaseButton, BaseTimeline, createDateFormatter } from '@autobot/ui'
+import type { TimelineStatus } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -15,7 +16,7 @@ import { BaseButton, createDateFormatter } from '@autobot/ui'
  */
 
 import { useI18n } from 'vue-i18n'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   useAutobotApi,
   autobotApiErrorMessage,
@@ -75,6 +76,17 @@ function selectRevision(rev: ConfigRevision) {
   showRollbackConfirm.value = false
 }
 
+const SOURCE_STATUS: Record<string, TimelineStatus> = { rollback: 'warning', api: 'info' }
+
+// The kit timeline reads `timestamp` and `status`; a revision keeps its own fields.
+const timelineItems = computed(() =>
+  revisions.value.map((rev) => ({
+    ...rev,
+    timestamp: rev.created_at,
+    status: SOURCE_STATUS[rev.source] ?? ('neutral' as TimelineStatus),
+  })),
+)
+
 function formatJson(obj: unknown): string {
   return JSON.stringify(obj, null, 2)
 }
@@ -132,22 +144,30 @@ watch([entityType, entityId], () => {
     <div v-else-if="revisions.length" class="revisions-layout">
       <div class="revisions-list">
         <h3>{{ $t('agents.configHistoryTab.revisionHistoryCount', { count: revisions.length }) }}</h3>
-        <div
-          v-for="rev in revisions"
-          :key="rev.id"
-          class="revision-item"
-          :class="{ selected: selectedRevision?.id === rev.id }"
-          @click="selectRevision(rev)"
+        <BaseTimeline
+          :items="timelineItems"
+          :label="$t('agents.configHistoryTab.revisionHistoryCount', { count: revisions.length })"
+          :format-time="formatTime"
         >
-          <div class="revision-meta">
-            <span :class="['source-badge', sourceBadgeClass(rev.source)]">{{
-              rev.source
-            }}</span>
-            <span class="revision-by">{{ rev.created_by }}</span>
-            <span class="revision-time">{{ formatTime(rev.created_at) }}</span>
-          </div>
-          <div v-if="rev.changed_keys.length" class="changed-keys">{{ $t('agents.configHistoryTab.changedValue0', { value0: rev.changed_keys.join(', ') }) }}</div>
-        </div>
+          <template #item="{ item: rev }">
+            <button
+              type="button"
+              class="revision-item"
+              :class="{ selected: selectedRevision?.id === rev.id }"
+              :aria-pressed="selectedRevision?.id === rev.id"
+              @click="selectRevision(rev)"
+            >
+              <div class="revision-meta">
+                <span :class="['source-badge', sourceBadgeClass(rev.source)]">{{ rev.source }}</span>
+                <span class="revision-by">{{ rev.created_by }}</span>
+                <time class="revision-time" :datetime="rev.created_at ?? undefined">{{ formatTime(rev.created_at) }}</time>
+              </div>
+              <div v-if="rev.changed_keys.length" class="changed-keys">
+                {{ $t('agents.configHistoryTab.changedValue0', { value0: rev.changed_keys.join(', ') }) }}
+              </div>
+            </button>
+          </template>
+        </BaseTimeline>
       </div>
 
       <!-- Diff view -->
@@ -208,7 +228,7 @@ watch([entityType, entityId], () => {
 .revisions-layout { display: grid; grid-template-columns: 400px 1fr; gap: var(--spacing-6); }
 .revisions-list { background: white; border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); max-height: 700px; overflow-y: auto; }
 .revisions-list h3 { font-size: var(--text-lg); font-weight: 600; margin: 0 0 var(--spacing-4) 0; color: var(--text-primary); }
-.revision-item { padding: var(--spacing-3); border-radius: var(--radius-lg); cursor: pointer; margin-bottom: var(--spacing-1); border: 1px solid transparent; }
+.revision-item { display: block; width: 100%; text-align: start; font: inherit; color: inherit; background: none; padding: var(--spacing-3); border-radius: var(--radius-lg); cursor: pointer; margin-bottom: var(--spacing-1); border: 1px solid transparent; }
 .revision-item:hover { background: var(--bg-tertiary); }
 .revision-item.selected { background: var(--color-primary-bg); border-color: var(--color-primary); }
 .revision-meta { display: flex; align-items: center; gap: var(--spacing-2); flex-wrap: wrap; }

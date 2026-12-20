@@ -63,15 +63,15 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "Workflow files are a subset of tracked YAML; compose, ansible and filter files grow at "
         "their own rate, so a share of all YAML would sink with nothing wrong.",
     ),
-    "provider-key-env-read-scan": (
-        ABSOLUTE,
-        "SUBSET_DRIFTS",
-        "Non-test source is a subset of tracked .py under three roots; the test-file share drifts.",
-    ),
     "parse-cache-direct-parse-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
         "Guard modules under repo_tests are a subset of tracked .py; the guard share of the tree drifts.",
+    ),
+    "ollama-single-payload-builder-23416-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test modules outside the builder and URL home are a subset of tracked Python under five roots.",
     ),
     "one-internal-api-key-reader-scan": (
         ABSOLUTE,
