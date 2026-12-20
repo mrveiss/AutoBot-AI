@@ -31,8 +31,9 @@ UNUSED_SUFFIX = ".unused-store"
 #: Written last into a staging copy; its presence means the copy was verified. It stays in the placed store.
 STAGED_MARKER = ".relocation-staged"
 _DB_FILES = frozenset({TRANSCRIBER_DB_NAME, f"{TRANSCRIBER_DB_NAME}-wal", f"{TRANSCRIBER_DB_NAME}-shm"})
-#: Not copied file-by-file: the database comes through the sqlite backup API, which folds the WAL in.
-_NOT_COPIED_AT_TOP = _DB_FILES | {f"{TRANSCRIBER_DB_NAME}-journal"}
+#: Not copied file-by-file: the database comes through the sqlite backup API, which folds the WAL in. The marker is
+#: ours alone: one found in the old store must never make an unverified copy look staged.
+_NOT_COPIED_AT_TOP = _DB_FILES | {f"{TRANSCRIBER_DB_NAME}-journal", STAGED_MARKER}
 _USER_TABLES = ("recordings", "projects")
 
 
@@ -153,11 +154,22 @@ def _stage(old: Path, staging: Path, new: Path) -> CopyOutcome:
     return CopyOutcome(copied, rewritten)
 
 
+def _refuse_symlinks(old: Path) -> None:
+    """A staged link would alias the old store or point outside it, so a store holding any link is not staged."""
+    for path in old.rglob("*"):
+        if path.is_symlink():
+            raise StoreRelocationRefused(f"the old store holds a symbolic link, which is not copied: {path}")
+
+
 def _refuse_if_blocked(old: Path, new: Path) -> None:
     if not (old / TRANSCRIBER_DB_NAME).is_file():
         raise StoreRelocationRefused("the old store has no transcriber database")
     if not destination_is_unused(new):
-        raise StoreRelocationRefused("the new location already holds a used transcriber store")
+        raise StoreRelocationRefused(
+            "the new location already holds a used transcriber store; it is never overwritten, "
+            "and any staged copy beside it is left as it is"
+        )
+    _refuse_symlinks(old)
     if is_staged(new):
         raise StoreRelocationRefused("a verified copy is already staged; it takes effect at the next backend start")
     if aside_path(new).exists():
@@ -208,7 +220,8 @@ def apply_staged_store(new: Path) -> bool:
     """At backend start, BEFORE the store is opened: put a verified staged copy into an unused destination.
 
     Returns True when the copy now sits at *new*. When the destination was used after staging, both directories
-    are left untouched and the error names both paths, so the proposal can be raised again (no data is lost).
+    are left untouched and the error names both paths. Nothing is proposed again while the destination holds a
+    used store (``pending_relocation`` is ``None`` then): a person decides what to do with the staged copy.
     """
     staging, aside = staging_path(new), aside_path(new)
     if not is_staged(new):
@@ -216,7 +229,8 @@ def apply_staged_store(new: Path) -> bool:
     if not destination_is_unused(new) or (new.exists() and aside.exists()):
         logger.error(
             "A staged transcriber store at %s was NOT applied: the destination %s was used after staging "
-            "or a set-aside store is in the way. Both are left untouched; propose the relocation again (#23526)",
+            "or a set-aside store is in the way. Both are left untouched and nothing is proposed again until the "
+            "destination is unused; resolve the two directories by hand (#23526)",
             staging,
             new,
         )

@@ -254,3 +254,41 @@ def test_the_staged_database_holds_rows_that_were_only_in_the_wal(stores):
     rows = [r[0] for r in conn.execute("SELECT filepath FROM recordings")]
     conn.close()
     assert rows == ["/wal-only.wav"]
+
+
+def test_a_marker_inside_the_old_store_never_makes_a_copy_look_staged(stores):
+    (stores.old / ".relocation-staged").write_text("{}", encoding="utf-8")
+    stage_store(stores.old, stores.new)
+    staged = (_staging(stores) / ".relocation-staged").read_text(encoding="utf-8")
+    assert staged != "{}" and '"recordings": 2' in staged  # the marker is ours, written after verification
+
+
+def test_a_symbolic_link_in_the_old_store_refuses_the_staging(stores):
+    (stores.old / "uploads" / "alias").symlink_to(stores.old / "uploads" / "a.wav")
+    with pytest.raises(StoreRelocationRefused, match="alias"):
+        stage_store(stores.old, stores.new)
+    assert not _staging(stores).exists()
+
+
+def test_a_used_destination_with_a_leftover_staging_is_neither_applied_nor_proposed(stores, caplog):
+    _live_empty_store(stores.new)
+    stage_store(stores.old, stores.new)
+    conn = sqlite3.connect(str(stores.new / "transcriber.db"))
+    conn.execute("INSERT INTO recordings (filepath) VALUES ('/x.wav')")
+    conn.commit()
+    conn.close()
+    with caplog.at_level(logging.ERROR):
+        assert apply_staged_store(stores.new) is False
+    assert action.pending_relocation() is None  # the words say exactly this: nothing is proposed again
+    assert "nothing is proposed again" in caplog.text
+    with pytest.raises(StoreRelocationRefused, match="left as it is"):
+        stage_store(stores.old, stores.new)
+    assert (_staging(stores) / ".relocation-staged").is_file()  # our verified copy is kept, never the old store
+
+
+def test_a_staging_without_the_marker_is_never_applied_at_startup(stores):
+    staging = _staging(stores)
+    staging.mkdir(parents=True)
+    (staging / "partial.wav").write_bytes(b"half")
+    assert apply_staged_store(stores.new) is False
+    assert not stores.new.exists() and (staging / "partial.wav").exists()
