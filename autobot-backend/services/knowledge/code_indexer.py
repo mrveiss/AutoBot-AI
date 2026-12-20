@@ -27,7 +27,7 @@ Supported languages: Python, JavaScript/TypeScript.
 import asyncio
 import hashlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -829,7 +829,9 @@ class CodeIndexer:
             return None
         return nodes, edges, resolved
 
-    def _fold_graph(self, record_type: str, include: list, fold: Callable, initial: Any) -> Any:
+    def _fold_graph(
+        self, record_type: str, include: list[str], fold: Callable[[Any, Mapping[str, Any]], Any], initial: Any
+    ) -> Awaitable[Any]:
         """Fold this source's ``record_type`` records page by page (#23426): no whole-collection read."""
         where = graph_where(self._source_id, {"record_type": {"$eq": record_type}})
         return fold_pages(self._read, page_size=PAGE, fold=fold, initial=initial, where=where, include=include)

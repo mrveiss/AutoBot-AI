@@ -97,6 +97,7 @@ async def fold_pages(
     """Fold every page of ``read`` into one value (``fold(acc, page)``) without keeping any row.
 
     For tallies and id sets over a whole collection: only the accumulator survives each page.
+    A mutable ``initial`` (a set from ``collect_ids_with``) is updated in place and returned, so pass a fresh one.
     """
     acc = initial
     async for page in iter_collection_pages(read, page_size=page_size, **kwargs):
@@ -121,7 +122,10 @@ def tally_flagged(key: str) -> Callable[[tuple[int, int], Mapping[str, Any]], tu
 
 
 def collect_ids_with(key: str) -> Callable[[set, Mapping[str, Any]], set]:
-    """``fold_pages`` fold over metadata pages: the ids whose metadata has a truthy ``key``."""
+    """``fold_pages`` fold over metadata pages: the ids whose metadata has a truthy ``key``.
+
+    The fold adds to the accumulator set in place; start it from a fresh ``set()``.
+    """
 
     def _fold(acc: set, page: Mapping[str, Any]) -> set:
         pairs = zip(page.get("ids") or [], page.get("metadatas") or [])
