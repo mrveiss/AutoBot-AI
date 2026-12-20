@@ -30,6 +30,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.module_loader import load_module_from_path
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import utc_timestamp
 
@@ -83,28 +84,17 @@ def _make_report(
 
 def _load_module():
     """Own loader: stubs ``autobot_shared`` before the load and turns an import failure into a skip."""
-    import importlib.util
     import sys
 
-    # #13311: resolved from this file, not from the process CWD. The literal
-    # relative path silently skipped every test in this module (the loader
-    # raised FileNotFoundError, which the except below turns into a skip)
-    # whenever pytest was invoked from anywhere but the repository root.
-    spec = importlib.util.spec_from_file_location(
-        "remediation_loop_test_module",
-        str(Path(__file__).resolve().parent / "remediation_loop.py"),
-    )
-    mod = importlib.util.module_from_spec(spec)
-
-    # Stub autobot_shared sub-imports that the module references at load time.
+    # #13311: resolved from this file, not from the process CWD, so the tests are not silently skipped
+    # whenever pytest is invoked from anywhere but the repository root.
     _stub_shared(sys)
-
     try:
-        spec.loader.exec_module(mod)
+        return load_module_from_path(
+            "remediation_loop_test_module", Path(__file__).resolve().parent / "remediation_loop.py", register=False
+        )
     except Exception as exc:
         pytest.skip(f"remediation_loop dep chain unavailable: {exc}")
-
-    return mod
 
 
 def _stub_shared(sys_mod):

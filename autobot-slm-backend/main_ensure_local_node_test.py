@@ -10,8 +10,6 @@ full FastAPI application stack.
 """
 
 import contextlib
-import importlib
-import importlib.util
 import os
 import sys
 from contextlib import asynccontextmanager
@@ -20,6 +18,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from autobot_shared.module_loader import load_module_stubbed
 
 # ---------------------------------------------------------------------------
 # Path bootstrap
@@ -96,51 +96,33 @@ async def _ctx(session: AsyncMock):
 # ---------------------------------------------------------------------------
 # Load _ensure_local_node in isolation from main.py
 # ---------------------------------------------------------------------------
-_MODULE_CACHE: dict = {}
-
-
-def _load_module():
-    """Own loader: caches one copy of main.py executed under a stub ``sys.modules`` for its heavy imports.
-
-    Returns the loaded module so callers can patch attributes on it.
-    """
-    if "isolated_main" in _MODULE_CACHE:
-        return _MODULE_CACHE["isolated_main"]
-
-    stubs = {
-        "fastapi": MagicMock(),
-        "fastapi.middleware.cors": MagicMock(),
-        # main.py imports grown since this list was written (#11798):
-        "fastapi.responses": MagicMock(),
-        "api": MagicMock(),
-        "api.code_source": MagicMock(),
-        "api.memory_lifecycle_proxy": MagicMock(),
-        "api.node_ssh_password_internal": MagicMock(),
-        "api.code_sync": MagicMock(),
-        "api.performance": MagicMock(),
-        "api.personality_proxy": MagicMock(),
-        "api.roles": MagicMock(),
-        "api.voice_proxy": MagicMock(),
-        "autobot_shared.integrity_manifest": MagicMock(),
-        "config": MagicMock(),
-        "middleware": MagicMock(),
-        "services.a2a_card_fetcher": MagicMock(),
-        "services.auth": MagicMock(),
-        "services.compose_fleet": MagicMock(),
-        "services.database": MagicMock(),
-        "services.git_tracker": MagicMock(),
-        "services.node_seeder": MagicMock(),
-        "services.reconciler": MagicMock(),
-        "services.schedule_executor": MagicMock(),
-        "services.security_posture_auditor": MagicMock(),
-    }
-    with patch.dict(sys.modules, stubs):
-        spec = importlib.util.spec_from_file_location("isolated_main", _SLM_ROOT / "main.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-
-    _MODULE_CACHE["isolated_main"] = mod
-    return mod
+_MAIN_STUBS = {
+    "fastapi": MagicMock(),
+    "fastapi.middleware.cors": MagicMock(),
+    # main.py imports grown since this list was written (#11798):
+    "fastapi.responses": MagicMock(),
+    "api": MagicMock(),
+    "api.code_source": MagicMock(),
+    "api.memory_lifecycle_proxy": MagicMock(),
+    "api.node_ssh_password_internal": MagicMock(),
+    "api.code_sync": MagicMock(),
+    "api.performance": MagicMock(),
+    "api.personality_proxy": MagicMock(),
+    "api.roles": MagicMock(),
+    "api.voice_proxy": MagicMock(),
+    "autobot_shared.integrity_manifest": MagicMock(),
+    "config": MagicMock(),
+    "middleware": MagicMock(),
+    "services.a2a_card_fetcher": MagicMock(),
+    "services.auth": MagicMock(),
+    "services.compose_fleet": MagicMock(),
+    "services.database": MagicMock(),
+    "services.git_tracker": MagicMock(),
+    "services.node_seeder": MagicMock(),
+    "services.reconciler": MagicMock(),
+    "services.schedule_executor": MagicMock(),
+    "services.security_posture_auditor": MagicMock(),
+}
 
 
 @pytest.fixture(autouse=True)
@@ -176,7 +158,7 @@ class TestEnsureLocalNode:
     """Tests for _ensure_local_node() (#3225)."""
 
     def setup_method(self):
-        self._mod = _load_module()
+        self._mod = load_module_stubbed("isolated_main", _SLM_ROOT / "main.py", _MAIN_STUBS)
         self._fn = self._mod._ensure_local_node
 
     # ------------------------------------------------------------------

@@ -12,6 +12,7 @@ import sys
 import types
 
 import pytest
+
 from autobot_shared.module_loader import load_module_from_path
 
 _MODULE_PATH = pathlib.Path(__file__).with_name("fresh_kb_setup.py")

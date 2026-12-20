@@ -14,6 +14,9 @@ body existed, differing only in four choices, which are this function's paramete
   leak into the session (the session-finish leak guard, #13361, fails the run otherwise).
 * ``source_loader`` -- read a file with no ``.py`` suffix (a git hook script).
 * ``package`` -- set ``__package__`` so the file's relative imports resolve.
+
+``transient=True`` registers the module while it executes even when ``register=False``, then restores.
+``load_module_stubbed`` is the cached variant that executes the file once under a ``sys.modules`` stub set.
 """
 
 from __future__ import annotations
@@ -24,7 +27,8 @@ import sys
 from importlib.abc import Loader
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, Mapping
+from unittest.mock import patch
 
 _ABSENT: Any = object()
 
@@ -74,3 +78,19 @@ def load_module_from_path(
     if transient:
         _restore(name, previous)
     return module
+
+
+_STUBBED: dict[str, ModuleType] = {}
+
+
+def load_module_stubbed(name: str, path: str | Path, stubs: Mapping[str, Any]) -> ModuleType:
+    """Execute *path* once under ``patch.dict(sys.modules, stubs)``; later calls return the same module.
+
+    The module is not registered, and the stubs are gone when the call returns, so the real
+    ``sys.modules`` is untouched afterwards.
+    """
+    cached = _STUBBED.get(name)
+    if cached is None:
+        with patch.dict(sys.modules, dict(stubs)):
+            cached = _STUBBED[name] = load_module_from_path(name, path, register=False)
+    return cached

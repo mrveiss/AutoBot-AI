@@ -24,6 +24,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from autobot_shared.module_loader import load_module_from_path
+
 # Backend root is three levels up from this test file:
 # tests/intelligence/test_*.py → tests/intelligence/ → tests/ → autobot-backend/
 _BACKEND_ROOT = Path(__file__).parent.parent.parent
@@ -68,15 +70,11 @@ def _load_module(relative_path: str, module_alias: str):
     Returns (None, None) if the module's dep chain is unavailable — callers
     should call pytest.skip() in that case.
     """
-    spec = importlib.util.spec_from_file_location(module_alias, relative_path)
-    if spec is None or spec.loader is None:
-        return None, None
-    mod = importlib.util.module_from_spec(spec)
     try:
-        spec.loader.exec_module(mod)
+        mod = load_module_from_path(module_alias, relative_path, register=False)
     except Exception as exc:
         return None, exc
-    return spec, mod
+    return mod.__spec__, mod
 
 
 def _bypass_init(cls, **attrs):
