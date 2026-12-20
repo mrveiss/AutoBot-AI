@@ -26,7 +26,6 @@ Cost tracking: uses the ``vertexai`` pricing source (GH#9009).
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import threading
 import time
@@ -47,6 +46,7 @@ from autobot_shared.ssot_hosted_models import hosted_default_model
 from llm_shared.models import LLMRequest, LLMResponse, ToolCall
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
+from services.provider_service_account import service_account_info
 
 from ..base_provider import BaseProvider
 from .anthropic import _route_sampling_kwargs
@@ -75,15 +75,6 @@ _VERTEX_GEMINI_MODELS = [
 _VERTEX_CLAUDE_MODELS = list(CLAUDE_VERTEX_IDS.values())  # #22309: declared once in ssot_claude_models
 
 VERTEX_MODELS = _VERTEX_GEMINI_MODELS + _VERTEX_CLAUDE_MODELS
-
-
-def _service_account_info(raw: str) -> dict | None:
-    """The parsed service-account JSON object in *raw*, or None when it is not one (a path, bad JSON, wrong type)."""
-    try:
-        info = json.loads(raw)
-    except ValueError:
-        return None
-    return info if isinstance(info, dict) and info.get("type") == "service_account" else None
 
 
 def _is_claude_model(model: str) -> bool:
@@ -151,7 +142,7 @@ class VertexAIProvider(BaseProvider):
         """Credentials from *sa_json*, or None when unset or unusable (name-only log, never raises)."""
         if not sa_json:
             return None  # ADC path
-        info = _service_account_info(sa_json)
+        info = service_account_info(sa_json)
         if info is None:
             log_once(logger, logging.ERROR, f"invalid:{_SA_JSON_NAME}", _NOT_CONFIGURED_MSG, _SA_JSON_NAME)
             return None
