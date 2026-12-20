@@ -202,7 +202,7 @@ def test_owner_group_refusal_keeps_the_purge_and_is_recorded(logs, monkeypatch):
     monkeypatch.setattr(scan.os, "fchown", refuse)
     report = scan.purge_all()
     assert path.read_text(encoding="utf-8") == OTHER
-    assert report.notes == ["backend.log: owner and group not restored (permission denied)"]
+    assert report.notes == ["backend.log.1: owner and group not restored (permission denied)"]
 
 
 def test_stale_temp_files_of_our_own_pattern_are_swept_and_reported(logs):

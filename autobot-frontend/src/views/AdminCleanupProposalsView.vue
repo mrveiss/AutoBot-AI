@@ -88,6 +88,7 @@ const makeCard = (id: string, statusUrl: string, requestUrl: string): Card => ({
 const cards = reactive<Card[]>([
   makeCard('envCopies', '/api/admin/env-copies-cleanup', '/api/admin/env-copies-cleanup/requests'),
   makeCard('tierColumn', '/api/admin/org-tier-column', '/api/admin/org-tier-column/requests'),
+  makeCard('logEnvOverrides', '/api/admin/log-env-override-purge/scan', '/api/admin/log-env-override-purge/requests'),
 ])
 
 // The approvals inbox is company-scoped: go to the selected company's, else the company picker.
@@ -103,18 +104,25 @@ function statusText(card: Card): string {
   return `${t('admin.cleanup.count', { count: status.count })} ${status.detail ?? ''}`.trim()
 }
 
+// Two status routes answer with their own model; each is turned into the card's count and detail here.
+async function fetchStatus(card: Card): Promise<Schemas['CleanupStatus']> {
+  if (card.id === 'tierColumn') {
+    const col: Schemas['OrgTierColumnStatus'] = await apiClient.get(card.statusUrl)
+    return {
+      count: col.present ? 1 : 0,
+      detail: t(col.present ? 'admin.cleanup.tierColumn.present' : 'admin.cleanup.tierColumn.absent'),
+    }
+  }
+  if (card.id === 'logEnvOverrides') {
+    const scan: Schemas['ScanResponse'] = await apiClient.get(card.statusUrl)
+    return { count: scan.total_matches, detail: t('admin.cleanup.logEnvOverrides.files', { count: scan.files.length }) }
+  }
+  return apiClient.get(card.statusUrl)
+}
+
 async function load(card: Card): Promise<void> {
   try {
-    if (card.id === 'tierColumn') {
-      const col: Schemas['OrgTierColumnStatus'] = await apiClient.get(card.statusUrl)
-      card.status = {
-        count: col.present ? 1 : 0,
-        detail: t(col.present ? 'admin.cleanup.tierColumn.present' : 'admin.cleanup.tierColumn.absent'),
-      }
-    } else {
-      const status: Schemas['CleanupStatus'] = await apiClient.get(card.statusUrl)
-      card.status = status
-    }
+    card.status = await fetchStatus(card)
   } catch (err) {
     card.loadFailed = true
     logger.error('Could not load cleanup status', card.id, err)
@@ -132,9 +140,11 @@ async function propose(card: Card): Promise<void> {
   card.busy = true
   card.error = ''
   try {
-    // The org-tier-column route answers with its own response model; both carry the approval id.
-    const reply: Schemas['CleanupRequestResponse'] | Schemas['OrgTierColumnRequestResponse'] =
-      await apiClient.post(card.requestUrl)
+    // The org-tier-column and log-purge routes answer with their own response models; all carry the approval id.
+    const reply:
+      | Schemas['CleanupRequestResponse']
+      | Schemas['OrgTierColumnRequestResponse']
+      | Schemas['PurgeRequestResponse'] = await apiClient.post(card.requestUrl)
     card.proposed = !!reply.approval_id
   } catch (err) {
     card.error = t(proposeErrorKey(err))
