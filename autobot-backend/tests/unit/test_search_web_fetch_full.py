@@ -26,6 +26,7 @@ from chat_workflow.tool_handler import (
     _format_full_search_results,
 )
 from web_fetch.types import ERR_ROBOTS_BLOCKED, FetchResult, RenderMode
+from web_search_schema import WEB_SEARCH_MAX_RESULTS
 
 # ---------------------------------------------------------------------------
 # Schema validation
@@ -287,11 +288,13 @@ class TestExecuteWebSearchFull:
 
         with patch.object(
             mixin, "_web_search_via_playwright", return_value='Web search results for "q":\n\n1. Example'
-        ):
+        ) as playwright:
             result = await mixin._execute_web_search("q")
 
         assert "Web search results" in result
         assert "Example" in result
+        # An unset max_pages is the env-backed default, never a literal (#23512).
+        playwright.assert_awaited_once_with("q", max_results=WEB_SEARCH_MAX_RESULTS)
 
 
 # ---------------------------------------------------------------------------

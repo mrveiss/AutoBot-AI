@@ -2755,7 +2755,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         text = extract_page(html_content, IngestProfile.DOCUMENT, base_url=url or "").text
         return await self._answer_goal_from_markdown(text, url, goal)
 
-    async def _execute_web_search(self, query: str, max_pages: int = 5, session_id: str = "") -> str:
+    async def _execute_web_search(self, query: str, max_pages: int = _SEARCH_MAX, session_id: str = "") -> str:
         """Run a web search and return formatted results. Issue #2306.
 
         Tries the existing Playwright search service first (structured results),
@@ -2840,7 +2840,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             logger.warning("web_search path=registry failed: %s (%.1fs)", exc, time.monotonic() - started)
             return []
 
-    async def _web_search_via_playwright(self, query: str, max_results: int = 5) -> str:
+    async def _web_search_via_playwright(self, query: str, max_results: int = _SEARCH_MAX) -> str:
         """Search via the provider registry / Playwright service. Issue #2306.
 
         ``max_results`` (#7479): caller-requested result count. Now sourced from
