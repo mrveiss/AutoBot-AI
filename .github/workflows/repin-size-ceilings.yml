@@ -82,9 +82,10 @@ jobs:
       - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        # #23424: pre-commit too, for the repo hook a self-hosted workspace keeps in .git/hooks (#13517 route).
+        uses: ./.github/actions/setup-python-ci
         with:
-          python-version-file: '.python-version'
+          extra-packages: pre-commit
 
       - name: Lower every ceiling the tree has outgrown
         id: repin

@@ -15,18 +15,45 @@
 /** The shape of `import.meta.env` the reader needs. */
 export type EnvSource = Record<string, unknown>
 
+/** Whole-value decimal digits: rejects unit suffixes ('30s'), exponents ('1e3') and decimals ('12.5'). */
+const DIGITS_ONLY = /^\d+$/
+
 /**
  * Read a numeric `VITE_*` variable as a positive integer.
  *
  * Every caller is a timeout, a count, a limit or a port, where 0 or a negative
  * value is a misconfiguration, not a request, so unset, empty, non-numeric,
- * zero and negative values all fall back to `defaultValue`.
+ * zero and negative values all fall back to `defaultValue`. The whole trimmed
+ * value must be decimal digits: a numeric prefix such as `10seconds` or `30s`
+ * is a misconfiguration too and falls back, rather than reading as 10 or 30
+ * (#23467). A number-typed value and surrounding whitespace are accepted.
  */
 export function getEnvPositiveInt(env: EnvSource, key: string, defaultValue: number): number {
   const value = env[key]
   if (value === undefined || value === null || value === '') {
     return defaultValue
   }
-  const parsed = parseInt(String(value), 10)
-  return Number.isNaN(parsed) || parsed <= 0 ? defaultValue : parsed
+  const text = String(value).trim()
+  if (!DIGITS_ONLY.test(text)) {
+    return defaultValue
+  }
+  const parsed = Number(text)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : defaultValue
+}
+
+/**
+ * Read a root-relative path `VITE_*` variable with exactly one leading slash.
+ *
+ * Same rule as the backend's `_RootPath` (`autobot_shared/ssot_config.py`):
+ * `"/" + str(v).lstrip("/")`, so `vnc.html`, `/vnc.html` and `//vnc.html` all
+ * give `/vnc.html`. Unset, null or empty falls back to `defaultValue`. Like the
+ * backend, whitespace is not trimmed, and a value of only slashes (`/`, `//`)
+ * gives `/` rather than the default (#23447).
+ */
+export function getEnvRootPath(env: EnvSource, key: string, defaultValue: string): string {
+  const value = env[key]
+  if (value === undefined || value === null || value === '') {
+    return defaultValue
+  }
+  return `/${String(value).replace(/^\/+/, '')}`
 }

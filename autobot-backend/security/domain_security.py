@@ -86,17 +86,15 @@ class DomainSecurityConfig:
         ]
 
     def _get_default_reputation_services(self) -> dict:
-        """Get default reputation services configuration."""
+        """Default reputation services: switches and limits only; keys live on /secrets, not config (#22614)."""
         return {
             "virustotal": {
                 "enabled": False,
-                "api_key": "",
                 "timeout": 5.0,
                 "cache_duration": 7200,
             },
             "urlvoid": {
                 "enabled": False,
-                "api_key": "",
                 "timeout": 5.0,
                 "cache_duration": 7200,
             },
@@ -557,9 +555,9 @@ class DomainSecurityManager:
         """
         Check domain reputation using configured external services.
 
-        Integrates with VirusTotal and URLVoid APIs when configured via environment
-        variables (VIRUSTOTAL_API_KEY, URLVOID_API_KEY). Falls back to heuristic-based
-        scoring when external services are unavailable.
+        Integrates with VirusTotal and APIVoid (formerly URLVoid) when a key is saved on the
+        Secrets page (#22614). Falls back to heuristic-based scoring when external services are
+        unavailable.
 
         Args:
             domain: Domain name to check
