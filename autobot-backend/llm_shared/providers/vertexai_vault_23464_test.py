@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import json
 import logging
-from unittest.mock import patch
+import threading
+import types
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 import services.provider_key_vault as vault_mod
+from autobot_shared.logging_once import reset_log_once
 from llm_shared.providers import vertexai as vmod
 from llm_shared.providers.vertexai import VertexAIProvider
 from services.provider_key_names import VAULT_RESOLVED_CREDENTIAL_NAMES
@@ -23,6 +26,13 @@ _FROM_INFO = "google.oauth2.service_account.Credentials.from_service_account_inf
 
 def _sa(project: str) -> str:
     return json.dumps({"type": "service_account", "project_id": project})
+
+
+@pytest.fixture(autouse=True)
+def _fresh_log_once():
+    reset_log_once(vmod.logger)
+    yield
+    reset_log_once(vmod.logger)
 
 
 @pytest.fixture
@@ -49,16 +59,22 @@ def test_env_key_names_offers_the_name_for_import(monkeypatch):
     assert _NAME in env_key_names()
 
 
+def _sync(provider):
+    with provider._lock:
+        provider._sync_credentials()
+    return provider._credentials
+
+
 def test_rotation_builds_from_the_new_value(vault):
     provider = VertexAIProvider()
     first, second = object(), object()
     vault(_sa("first-project"))
     with patch(_FROM_INFO, return_value=first) as from_info:
-        assert provider._resolve_credentials() is first
+        assert _sync(provider) is first
     assert from_info.call_args.args[0]["project_id"] == "first-project"
     vault(_sa("second-project"))
     with patch(_FROM_INFO, return_value=second) as from_info:
-        assert provider._resolve_credentials() is second
+        assert _sync(provider) is second
     assert from_info.call_args.args[0]["project_id"] == "second-project"
 
 
@@ -66,8 +82,8 @@ def test_unchanged_value_is_not_rebuilt(vault):
     provider = VertexAIProvider()
     vault(_sa("p"))
     with patch(_FROM_INFO, return_value=object()) as from_info:
-        provider._resolve_credentials()
-        provider._resolve_credentials()
+        _sync(provider)
+        _sync(provider)
     assert from_info.call_count == 1
 
 
@@ -75,9 +91,70 @@ def test_unchanged_value_is_not_rebuilt(vault):
 def test_path_or_invalid_value_is_not_configured_and_logs_the_name_only(vault, caplog, bad):
     vault(bad)
     with caplog.at_level(logging.DEBUG), patch(_FROM_INFO) as from_info:
-        assert VertexAIProvider()._resolve_credentials() is None
+        assert _sync(VertexAIProvider()) is None
     from_info.assert_not_called()
+    assert _NAME in caplog.text
     assert bad not in caplog.text
+
+
+def test_rejected_rotation_is_not_configured_never_the_old_key(vault, caplog):
+    provider = VertexAIProvider()
+    vault(_sa("good"))
+    with patch(_FROM_INFO, return_value=object()):
+        assert _sync(provider) is not None
+    vault(_sa("bad"))
+    with caplog.at_level(logging.DEBUG), patch(_FROM_INFO, side_effect=ValueError("marker-in-library-text")):
+        assert _sync(provider) is None
+    assert _NAME in caplog.text and "marker-in-library-text" not in caplog.text
+
+
+def test_ensure_vertexai_reinitializes_with_the_rotated_credentials(vault):
+    provider = VertexAIProvider()
+    first, second = object(), object()
+    fake_sdk = types.SimpleNamespace(init=MagicMock())
+    vault(_sa("one"))
+    with patch.dict("sys.modules", {"vertexai": fake_sdk}):
+        with patch(_FROM_INFO, return_value=first):
+            provider._ensure_vertexai()
+            provider._ensure_vertexai()  # unchanged: no second init
+        assert fake_sdk.init.call_count == 1
+        vault(_sa("two"))
+        with patch(_FROM_INFO, return_value=second):
+            provider._ensure_vertexai()
+    assert fake_sdk.init.call_count == 2
+    assert fake_sdk.init.call_args_list[0].kwargs["credentials"] is first
+    assert fake_sdk.init.call_args_list[1].kwargs["credentials"] is second
+
+
+def test_concurrent_first_use_builds_and_inits_once(vault):
+    provider = VertexAIProvider()
+    creds = object()
+    fake_sdk = types.SimpleNamespace(init=MagicMock())
+    vault(_sa("one"))
+    with patch.dict("sys.modules", {"vertexai": fake_sdk}), patch(_FROM_INFO, return_value=creds) as from_info:
+        threads = [threading.Thread(target=provider._ensure_vertexai) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    assert from_info.call_count == 1
+    assert fake_sdk.init.call_count == 1
+    assert fake_sdk.init.call_args.kwargs["credentials"] is creds
+
+
+def test_claude_client_gets_the_vaulted_credentials_and_is_rebuilt_on_rotation(vault):
+    provider = VertexAIProvider({"project": "proj"})
+    first, second = object(), object()
+    vault(_sa("one"))
+    with patch("anthropic.AsyncAnthropicVertex") as client_cls:
+        with patch(_FROM_INFO, return_value=first):
+            provider._ensure_anthropic_vertex_client()
+            provider._ensure_anthropic_vertex_client()
+        assert client_cls.call_count == 1 and client_cls.call_args.kwargs["credentials"] is first
+        vault(_sa("two"))
+        with patch(_FROM_INFO, return_value=second):
+            provider._ensure_anthropic_vertex_client()
+    assert client_cls.call_count == 2 and client_cls.call_args.kwargs["credentials"] is second
 
 
 def test_no_config_read_remains():

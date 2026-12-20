@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 import time
 from typing import Any, AsyncIterator, Dict, List
 
@@ -112,6 +113,7 @@ class VertexAIProvider(BaseProvider):
         self._vertexai_initialized = False
         self._anthropic_vertex_client = None
         self._credentials_source: str | None = None  # the vaulted JSON the credentials were built from
+        self._lock = threading.Lock()  # guards credentials, their source and the two SDK clients (#23464)
 
     # ------------------------------------------------------------------
     # Config resolution
@@ -129,21 +131,24 @@ class VertexAIProvider(BaseProvider):
         self._location = self._get_setting("location") or config.vertex_ai_location or _DEFAULT_LOCATION
         return self._location
 
-    def _resolve_credentials(self):
-        """Google credentials built from the vaulted service-account JSON, or None for ADC (#23464).
+    def _sync_credentials(self) -> None:
+        """Rebuild credentials when the vaulted JSON changed; call with ``self._lock`` held (#23464).
 
-        The vault is read on every call so a rotation applies; credentials are rebuilt only when the value changed.
+        The vault is read on every call so a rotation applies. The credentials and the value they came from
+        are published together, so no reader sees one without the other. A value that cannot be built into
+        credentials publishes None (not configured): a failed rotation never keeps serving the old key.
         """
         sa_json = resolve_provider_key(_SA_JSON_NAME, "")
-        if sa_json != self._credentials_source:
-            self._credentials_source = sa_json
-            self._credentials = self._build_credentials(sa_json)
-            self._vertexai_initialized = False  # the SDK holds the old credentials: re-init on next use
-        return self._credentials
+        if sa_json == self._credentials_source:
+            return
+        credentials = self._build_credentials(sa_json)
+        self._credentials, self._credentials_source = credentials, sa_json
+        self._vertexai_initialized = False  # the SDK and the Claude client hold the old credentials
+        self._anthropic_vertex_client = None
 
     @staticmethod
     def _build_credentials(sa_json: str):
-        """Credentials from *sa_json*, or None when unset or not a service-account object (name-only log)."""
+        """Credentials from *sa_json*, or None when unset or unusable (name-only log, never raises)."""
         if not sa_json:
             return None  # ADC path
         info = _service_account_info(sa_json)
@@ -155,16 +160,15 @@ class VertexAIProvider(BaseProvider):
         try:
             return service_account.Credentials.from_service_account_info(info, scopes=_CLOUD_SCOPES)
         except Exception as exc:  # the message may quote credential fields: report the type only
-            raise ValueError(f"Failed to build {_SA_JSON_NAME} credentials ({type(exc).__name__})") from exc
+            logger.error("Vertex AI: vault value %s rejected (%s); not configured", _SA_JSON_NAME, type(exc).__name__)
+            return None
 
     # ------------------------------------------------------------------
     # Client initialization
     # ------------------------------------------------------------------
 
     def _ensure_vertexai(self) -> None:
-        """Initialize the vertexai SDK (idempotent)."""
-        if self._vertexai_initialized:
-            return
+        """Initialize the vertexai SDK; re-initialize when the vaulted credentials changed (thread-safe)."""
         try:
             import vertexai  # type: ignore[import]
         except ImportError as exc:
@@ -172,45 +176,40 @@ class VertexAIProvider(BaseProvider):
                 "google-cloud-aiplatform not installed. Run: pip install google-cloud-aiplatform"
             ) from exc
 
-        project = self._resolve_project()
-        location = self._resolve_location()
-        credentials = self._resolve_credentials()
-
-        kwargs: Dict[str, Any] = {}
-        if project:
-            kwargs["project"] = project
-        if location:
-            kwargs["location"] = location
-        if credentials is not None:
-            kwargs["credentials"] = credentials
-
-        vertexai.init(**kwargs)
-        self._vertexai_initialized = True
+        with self._lock:
+            self._sync_credentials()
+            if self._vertexai_initialized:
+                return
+            project = self._resolve_project()
+            location = self._resolve_location()
+            kwargs: Dict[str, Any] = {k: v for k, v in (("project", project), ("location", location)) if v}
+            if self._credentials is not None:
+                kwargs["credentials"] = self._credentials
+            vertexai.init(**kwargs)
+            self._vertexai_initialized = True
         logger.debug("Vertex AI SDK initialized (project=%s, location=%s)", project, location)
 
     def _ensure_anthropic_vertex_client(self):
-        """Lazily initialize the AnthropicVertex client for Claude-on-Vertex calls."""
-        if self._anthropic_vertex_client is not None:
-            return self._anthropic_vertex_client
+        """The AnthropicVertex client for Claude calls, rebuilt when the vaulted credentials changed."""
         try:
             from anthropic import AsyncAnthropicVertex  # type: ignore[import]
         except ImportError as exc:
             raise ImportError("anthropic[vertex] not installed. Run: pip install 'anthropic[vertex]'") from exc
 
-        project = self._resolve_project()
-        location = self._resolve_location()
-
-        if not project:
-            raise ValueError(
-                "VERTEX_AI_PROJECT must be set to use Claude on Vertex AI. "
-                "Set vertex_ai_project in provider settings or VERTEX_AI_PROJECT env var."
+        with self._lock:
+            self._sync_credentials()
+            if self._anthropic_vertex_client is not None:
+                return self._anthropic_vertex_client
+            project = self._resolve_project()
+            if not project:
+                raise ValueError(
+                    "VERTEX_AI_PROJECT must be set to use Claude on Vertex AI. "
+                    "Set vertex_ai_project in provider settings or VERTEX_AI_PROJECT env var."
+                )
+            self._anthropic_vertex_client = AsyncAnthropicVertex(
+                project_id=project, region=self._resolve_location(), credentials=self._credentials
             )
-
-        self._anthropic_vertex_client = AsyncAnthropicVertex(
-            project_id=project,
-            region=location,
-        )
-        return self._anthropic_vertex_client
+            return self._anthropic_vertex_client
 
     # ------------------------------------------------------------------
     # Gemini completion helpers
@@ -367,7 +366,7 @@ class VertexAIProvider(BaseProvider):
         model_name = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
         start = time.time()
         try:
-            client = self._ensure_anthropic_vertex_client()
+            client = await asyncio.to_thread(self._ensure_anthropic_vertex_client)
             call_kwargs = self._claude_call_kwargs(request, model_name)
             response = await client.messages.create(**call_kwargs)
 
@@ -410,7 +409,7 @@ class VertexAIProvider(BaseProvider):
     async def _claude_stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
         """Streaming Claude-on-Vertex completion via AnthropicVertex."""
         model_name = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
-        client = self._ensure_anthropic_vertex_client()
+        client = await asyncio.to_thread(self._ensure_anthropic_vertex_client)
         async with client.messages.stream(**self._claude_call_kwargs(request, model_name)) as stream:
             async for text in stream.text_stream:
                 yield text
