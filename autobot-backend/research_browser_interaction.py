@@ -23,6 +23,12 @@ CAPTCHA_SELECTORS = (
 
 _SELECTORS_PLACEHOLDER = "__CAPTCHA_SELECTORS__"
 
+
+def is_captcha_interaction(interaction_data: dict | None) -> bool:
+    """True when the page's interaction flag reports a CAPTCHA (not another verification prompt)."""
+    return bool(interaction_data) and interaction_data.get("type") == "captcha"
+
+
 # Re-check used after an agent-side solve: is any CAPTCHA widget still on the page?
 JS_CAPTCHA_PRESENT = f"{json.dumps(list(CAPTCHA_SELECTORS))}.some(s => document.querySelector(s) !== null)"
 

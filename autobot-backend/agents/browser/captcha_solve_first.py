@@ -40,6 +40,7 @@ _ANSWER_INPUT_SELECTORS = (
 
 # One live escalation per browser session; the task holds the page, the session is held weakly.
 _escalations: dict[str, asyncio.Task] = {}
+_cleanup_tasks: set[asyncio.Task] = set()
 
 
 class AgentSolveStep(CaptchaSolverPipeline):
@@ -56,13 +57,21 @@ class AgentSolveStep(CaptchaSolverPipeline):
         )
 
 
-async def _captcha_cleared(page: Any) -> bool:
-    """Bounded re-check: True once no CAPTCHA widget is on the page (and the flag is cleared)."""
+async def _clear_flag(page: Any) -> None:
+    """Clear the page's interaction flag; a failure (closed page, navigation) is logged, not raised."""
+    try:
+        await page.evaluate(JS_CLEAR_INTERACTION_FLAG)
+    except Exception as exc:
+        logger.warning("Could not clear the page interaction flag: %s", exc, exc_info=True)
+
+
+async def _captcha_cleared(page: Any, url_before: str) -> bool:
+    """Bounded re-check: cleared means no widget on the page, or the page moved on since the submit."""
     for _ in range(max(VERIFY_ATTEMPTS, 1)):
         await asyncio.sleep(VERIFY_DELAY_SECONDS)
         try:
-            if not await page.evaluate(JS_CAPTCHA_PRESENT):
-                await page.evaluate(JS_CLEAR_INTERACTION_FLAG)
+            if page.url != url_before or not await page.evaluate(JS_CAPTCHA_PRESENT):
+                await _clear_flag(page)
                 return True
         except Exception as exc:  # page may be mid-navigation after the answer was submitted
             logger.warning("CAPTCHA re-check failed, retrying: %s", exc)
@@ -76,50 +85,99 @@ async def _agent_solve(page: Any, captcha_type: CaptchaType) -> bool:
         result = await asyncio.wait_for(step.solve(page, captcha_type), timeout=AGENT_SOLVE_TIMEOUT_SECONDS)
         if not (result.success and result.solution):
             return False
+        url_before = page.url
         if not await fill_text_answer(page, result.solution, _ANSWER_INPUT_SELECTORS):
             return False
-        return await _captcha_cleared(page)
+        return await _captcha_cleared(page, url_before)
     except Exception as exc:
         logger.warning("Agent-side CAPTCHA solve failed: %s", exc, exc_info=True)
         return False
 
 
-def _reset_session(session: Any) -> None:
-    """Clear the session's interaction state after a terminal skip, timeout or error."""
+def _reset_session(session: Any, expected_message: str | None) -> None:
+    """Clear the interaction state, but only if no newer interaction replaced the one escalated."""
+    if session.interaction_message != expected_message:
+        return
     session.interaction_required = False
     session.interaction_message = ""
     session.status = "active"
 
 
-def _on_escalation_done(session_id: str, session_ref: weakref.ref, task: asyncio.Task) -> None:
-    """Log the outcome; reset the session unless the user solved it."""
-    _escalations.pop(session_id, None)
-    solved = False
+def _schedule_flag_clear(page: Any) -> None:
+    """Clear the page flag from a done-callback; the task is held so it is not collected mid-run."""
+    task = asyncio.get_running_loop().create_task(_clear_flag(page))
+    _cleanup_tasks.add(task)
+    task.add_done_callback(_cleanup_tasks.discard)
+
+
+def _escalation_outcome(session_id: str, task: asyncio.Task) -> bool:
+    """Log how the escalation ended; True when the user solved it."""
     if task.cancelled():
         logger.warning("CAPTCHA escalation cancelled for session %s", session_id)
     elif task.exception() is not None:
         logger.error("CAPTCHA escalation failed for session %s", session_id, exc_info=task.exception())
     else:
-        solved = bool(task.result().success)
+        return bool(task.result().success)
+    return False
+
+
+def _on_escalation_done(session_id: str, session_ref: weakref.ref, page: Any, state: dict, task: asyncio.Task) -> None:
+    """Reset the session on skip, timeout or error; on a user solve also clear the page flag."""
+    _escalations.pop(session_id, None)
+    solved = _escalation_outcome(session_id, task)
     session = session_ref()
     if session is not None and not solved:
-        _reset_session(session)
+        _reset_session(session, state.get("message"))
+    if solved:
+        _schedule_flag_clear(page)
+
+
+async def _run_escalation(
+    service: Any, session_ref: weakref.ref, state: dict, url: str, captcha_type: CaptchaType
+) -> Any:
+    """Record the interaction message the caller set, then wait on the human loop."""
+    session = session_ref()
+    if session is None:
+        return None
+    state["message"] = session.interaction_message
+    return await service.request_human_intervention(page=session.page, url=url, captcha_type=captcha_type.value)
 
 
 def _escalate(session: Any, url: str, captcha_type: CaptchaType) -> None:
-    """Start CaptchaHumanLoop in the background; at most one live entry per session."""
+    """Start CaptchaHumanLoop in the background; at most one live entry per session.
+
+    The loop keeps its own OCR auto-solve until #23525 folds it into the pipeline.
+    """
     existing = _escalations.get(session.session_id)
     if existing is not None and not existing.done():
         return
-    service = get_captcha_human_loop()
-    coro = service.request_human_intervention(page=session.page, url=url, captcha_type=captcha_type.value)
+    ref, state = weakref.ref(session), {}
+    coro = _run_escalation(get_captcha_human_loop(), ref, state, url, captcha_type)
     task = asyncio.create_task(coro, name=f"captcha-human-{session.session_id}")
     _escalations[session.session_id] = task
-    task.add_done_callback(functools.partial(_on_escalation_done, session.session_id, weakref.ref(session)))
+    task.add_done_callback(functools.partial(_on_escalation_done, session.session_id, ref, session.page, state))
+
+
+def cancel_escalation(session_id: str) -> None:
+    """Cancel the session's live CAPTCHA escalation (session close) so no pending entry outlives the page."""
+    task = _escalations.get(session_id)
+    if task is not None and not task.done():
+        task.cancel()
+
+
+async def _detect_type(page: Any) -> CaptchaType | None:
+    """Classify the CAPTCHA; None when the page cannot be read."""
+    try:
+        return CaptchaDetector().detect(await page.content())
+    except Exception as exc:
+        logger.warning("CAPTCHA detection failed: %s", exc, exc_info=True)
+        return None
 
 
 async def solve_or_escalate(session: Any, url: str) -> bool:
     """Try an agent-side solve; on failure register a pending CAPTCHA in the background.
+
+    A detected CAPTCHA always ends solved or escalated, never in a fallback that ignores it.
 
     Args:
         session: A research browser session (``page``, ``session_id`` and the interaction fields).
@@ -128,9 +186,9 @@ async def solve_or_escalate(session: Any, url: str) -> bool:
     Returns:
         True when the agent solved it (no user request), False when it was escalated.
     """
-    captcha_type = CaptchaDetector().detect(await session.page.content())
-    if await _agent_solve(session.page, captcha_type):
+    captcha_type = await _detect_type(session.page)
+    if captcha_type is not None and await _agent_solve(session.page, captcha_type):
         logger.info("CAPTCHA solved agent-side for session %s", session.session_id)
         return True
-    _escalate(session, url, captcha_type)
+    _escalate(session, url, captcha_type or CaptchaType.UNKNOWN)
     return False

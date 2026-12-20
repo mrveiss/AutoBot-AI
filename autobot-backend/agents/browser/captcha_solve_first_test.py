@@ -14,43 +14,52 @@ import pytest
 
 from agents.browser import captcha_solve_first as sf
 from agents.browser.captcha_solver import CaptchaSolverPipeline
-from services.captcha_human_loop import CaptchaHumanLoop, CaptchaResolutionStatus
+from agents.browser.captcha_test_support import (
+    MATH_HTML,
+    PAGE_URL,
+    TEXT_HTML,
+    cancel_escalations,
+    evaluated_scripts,
+    install_production_loop,
+    make_page,
+    wait_until,
+)
+from research_browser_interaction import JS_CAPTCHA_PRESENT, JS_CLEAR_INTERACTION_FLAG
+from services.captcha_human_loop import CaptchaResolutionStatus
 
-_MATH_HTML = "<form><div class='captcha'>What is 3 + 4 = ?</div><input name='captcha'></form>"
-_RECAPTCHA_HTML = "<div class='g-recaptcha' data-sitekey='k'></div>"
-
-
-def _page(html: str, *, cleared: bool = True) -> MagicMock:
-    page = MagicMock()
-    page.url = "https://example.com/"
-    page.content = AsyncMock(return_value=html)
-    page.evaluate = AsyncMock(return_value=not cleared)
-    page.query_selector = AsyncMock(return_value=object())
-    page.fill = AsyncMock()
-    page.keyboard.press = AsyncMock()
-    page.screenshot = AsyncMock(return_value=b"png")
-    return page
+SID = "s-test"
 
 
-def _session(page: MagicMock) -> SimpleNamespace:
+def _session(page: MagicMock, message: str = "m") -> SimpleNamespace:
     return SimpleNamespace(
-        session_id="s-test", page=page, interaction_required=True, interaction_message="m", status="waiting_for_user"
+        session_id=SID, page=page, interaction_required=True, interaction_message=message, status="waiting_for_user"
     )
+
+
+@pytest.fixture
+def production_human_loop(monkeypatch):
+    yield install_production_loop(monkeypatch)
+    cancel_escalations()
 
 
 @pytest.fixture(autouse=True)
 def _fast_verify(monkeypatch):
     monkeypatch.setattr(sf, "VERIFY_DELAY_SECONDS", 0.0)
     monkeypatch.setattr(sf, "VERIFY_ATTEMPTS", 2)
-    sf._escalations.clear()
 
 
-@pytest.fixture
-def human_loop(monkeypatch):
-    loop = CaptchaHumanLoop(timeout_seconds=5.0, enable_auto_solve=False)
-    monkeypatch.setattr(sf, "get_captcha_human_loop", lambda: loop)
-    monkeypatch.setattr("services.captcha_human_loop.publish_event", AsyncMock())
-    return loop
+async def _escalated(loop, session) -> str:
+    """Escalate *session* and wait until its single pending entry exists; return the captcha id."""
+    assert await sf.solve_or_escalate(session, PAGE_URL) is False
+    await wait_until(lambda: len(loop.get_pending_captchas()) == 1)
+    return next(iter(loop.get_pending_captchas()))
+
+
+async def _finish(loop, captcha_id: str, status=CaptchaResolutionStatus.SOLVED) -> None:
+    task = sf._escalations[SID]
+    await loop.mark_captcha_resolved(captcha_id, status)
+    await task
+    await wait_until(lambda: SID not in sf._escalations)
 
 
 def test_agent_solve_step_is_the_one_pipeline():
@@ -58,91 +67,127 @@ def test_agent_solve_step_is_the_one_pipeline():
 
 
 @pytest.mark.asyncio
-async def test_solved_math_fills_answer_and_creates_no_pending_entry(human_loop):
-    page = _page(_MATH_HTML)
-    session = _session(page)
-    assert await sf.solve_or_escalate(session, page.url) is True
-    page.fill.assert_awaited_once()
+async def test_solved_math_fills_answer_verifies_and_clears_flag(production_human_loop):
+    loop, ocr = production_human_loop
+    page = make_page(MATH_HTML)
+    assert await sf.solve_or_escalate(_session(page), PAGE_URL) is True
     assert page.fill.await_args.args[1] == "7"
-    assert human_loop.get_pending_captchas() == {}
+    scripts = evaluated_scripts(page)
+    assert JS_CAPTCHA_PRESENT in scripts
+    assert JS_CLEAR_INTERACTION_FLAG in scripts
+    assert loop.get_pending_captchas() == {}
+    ocr.assert_not_awaited()
     assert sf._escalations == {}
 
 
 @pytest.mark.asyncio
-async def test_unsolved_captcha_creates_exactly_one_pending_entry(human_loop):
-    page = _page(_RECAPTCHA_HTML)
-    session = _session(page)
-    assert await sf.solve_or_escalate(session, page.url) is False
-    await asyncio.sleep(0.05)
-    assert await sf.solve_or_escalate(session, page.url) is False  # repeat navigation: still one entry
-    await asyncio.sleep(0.05)
-    pending = human_loop.get_pending_captchas()
-    assert len(pending) == 1
-    page.fill.assert_not_awaited()
-    await human_loop.mark_captcha_resolved(next(iter(pending)), CaptchaResolutionStatus.SOLVED)
-    await sf._escalations["s-test"]
+async def test_unsolved_captcha_creates_exactly_one_pending_entry_with_default_ocr(production_human_loop):
+    loop, ocr = production_human_loop
+    session = _session(make_page(TEXT_HTML))
+    captcha_id = await _escalated(loop, session)
+    assert await sf.solve_or_escalate(session, PAGE_URL) is False  # repeat navigation: still one entry
+    assert len(loop.get_pending_captchas()) == 1
+    ocr.assert_awaited_once()
+    await _finish(loop, captcha_id)
 
 
 @pytest.mark.asyncio
-async def test_escalation_does_not_block_the_caller(human_loop):
-    page = _page(_RECAPTCHA_HTML)
-    result = await asyncio.wait_for(sf.solve_or_escalate(_session(page), page.url), timeout=2.0)
+async def test_escalation_does_not_block_the_caller(production_human_loop):
+    loop, _ = production_human_loop
+    session = _session(make_page(TEXT_HTML))
+    result = await asyncio.wait_for(sf.solve_or_escalate(session, PAGE_URL), timeout=2.0)
     assert result is False
-    assert not sf._escalations["s-test"].done()
-    await asyncio.sleep(0.05)
-    await human_loop.mark_captcha_resolved(next(iter(human_loop.get_pending_captchas())))
-    await sf._escalations["s-test"]
+    assert not sf._escalations[SID].done()
+    await wait_until(lambda: len(loop.get_pending_captchas()) == 1)
+    await _finish(loop, next(iter(loop.get_pending_captchas())))
 
 
 @pytest.mark.asyncio
-async def test_skip_resets_session_interaction_state(human_loop):
-    page = _page(_RECAPTCHA_HTML)
-    session = _session(page)
-    await sf.solve_or_escalate(session, page.url)
-    await asyncio.sleep(0.05)
-    task = sf._escalations["s-test"]
-    captcha_id = next(iter(human_loop.get_pending_captchas()))
-    await human_loop.mark_captcha_resolved(captcha_id, CaptchaResolutionStatus.SKIPPED)
-    await task
-    await asyncio.sleep(0)
+async def test_skip_resets_session_interaction_state(production_human_loop):
+    loop, _ = production_human_loop
+    session = _session(make_page(TEXT_HTML))
+    captcha_id = await _escalated(loop, session)
+    await _finish(loop, captcha_id, CaptchaResolutionStatus.SKIPPED)
     assert session.interaction_required is False
     assert session.status == "active"
 
 
 @pytest.mark.asyncio
-async def test_user_solve_leaves_session_state_alone(human_loop):
-    page = _page(_RECAPTCHA_HTML)
+async def test_user_solve_resets_session_and_clears_page_flag(production_human_loop):
+    loop, _ = production_human_loop
+    page = make_page(TEXT_HTML)
     session = _session(page)
-    await sf.solve_or_escalate(session, page.url)
-    await asyncio.sleep(0.05)
-    task = sf._escalations["s-test"]
-    captcha_id = next(iter(human_loop.get_pending_captchas()))
-    await human_loop.mark_captcha_resolved(captcha_id, CaptchaResolutionStatus.SOLVED)
-    await task
-    await asyncio.sleep(0)
-    assert session.interaction_required is True
+    captcha_id = await _escalated(loop, session)
+    await _finish(loop, captcha_id, CaptchaResolutionStatus.SOLVED)
+    await wait_until(lambda: JS_CLEAR_INTERACTION_FLAG in evaluated_scripts(page))
+    assert session.interaction_required is True  # a user solve leaves the state for wait_for_user_interaction
 
 
 @pytest.mark.asyncio
-async def test_failed_verify_escalates_instead_of_claiming_solved(human_loop):
-    page = _page(_MATH_HTML, cleared=False)
+async def test_newer_interaction_message_is_not_reset_by_a_late_skip(production_human_loop):
+    loop, _ = production_human_loop
+    session = _session(make_page(TEXT_HTML))
+    captcha_id = await _escalated(loop, session)
+    session.interaction_message = "a newer interaction"
+    await _finish(loop, captcha_id, CaptchaResolutionStatus.SKIPPED)
+    assert session.interaction_required is True
+    assert session.interaction_message == "a newer interaction"
+
+
+@pytest.mark.asyncio
+async def test_failed_verify_escalates_instead_of_claiming_solved(production_human_loop):
+    loop, _ = production_human_loop
+    session = _session(make_page(MATH_HTML, cleared=False))
+    await _finish(loop, await _escalated(loop, session))
+
+
+@pytest.mark.asyncio
+async def test_page_url_change_after_submit_counts_as_cleared(production_human_loop):
+    loop, _ = production_human_loop
+    page = make_page(MATH_HTML, cleared=False)  # evaluate still reports the widget present
+    page.fill.side_effect = lambda *args: setattr(page, "url", PAGE_URL + "next")
+    assert await sf.solve_or_escalate(_session(page), PAGE_URL) is True
+    assert loop.get_pending_captchas() == {}
+
+
+@pytest.mark.asyncio
+async def test_detect_failure_escalates_as_unknown_and_logs(production_human_loop):
+    loop, _ = production_human_loop
+    page = make_page(TEXT_HTML)
+    page.content = AsyncMock(side_effect=RuntimeError("page gone"))
     session = _session(page)
-    assert await sf.solve_or_escalate(session, page.url) is False
-    await asyncio.sleep(0.05)
-    assert len(human_loop.get_pending_captchas()) == 1
-    await human_loop.mark_captcha_resolved(next(iter(human_loop.get_pending_captchas())))
-    await sf._escalations["s-test"]
+    with patch.object(sf.logger, "warning") as warn:
+        captcha_id = await _escalated(loop, session)
+    assert warn.call_args.kwargs.get("exc_info") is True
+    assert loop.get_pending_captchas()[captcha_id]["captcha_type"] == "unknown"
+    await _finish(loop, captcha_id)
+
+
+@pytest.mark.asyncio
+async def test_cancel_escalation_cancels_task_and_empties_pending(production_human_loop):
+    loop, _ = production_human_loop
+    session = _session(make_page(TEXT_HTML))
+    await _escalated(loop, session)
+    task = sf._escalations[SID]
+    sf.cancel_escalation(SID)
+    await wait_until(task.done)
+    assert task.cancelled()
+    assert loop.get_pending_captchas() == {}
+
+
+def test_cancel_escalation_without_a_live_task_is_a_noop():
+    sf.cancel_escalation("no-such-session")
 
 
 @pytest.mark.asyncio
 async def test_escalation_error_is_logged_with_exc_info_and_resets_session():
-    session = _session(_page(_RECAPTCHA_HTML))
+    session = _session(make_page(TEXT_HTML))
     boom = MagicMock()
     boom.request_human_intervention = AsyncMock(side_effect=RuntimeError("boom"))
     with patch.object(sf, "get_captcha_human_loop", return_value=boom), patch.object(sf.logger, "error") as err:
-        await sf.solve_or_escalate(session, "https://example.com/")
+        await sf.solve_or_escalate(session, PAGE_URL)
         with pytest.raises(RuntimeError):
-            await sf._escalations["s-test"]
-        await asyncio.sleep(0)
+            await sf._escalations[SID]
+        await wait_until(lambda: SID not in sf._escalations)
     assert err.call_args.kwargs.get("exc_info") is not None
     assert session.interaction_required is False

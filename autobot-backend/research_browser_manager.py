@@ -43,11 +43,11 @@ try:
 except ImportError:
     Browser = BrowserContext = Page = async_playwright = None  # type: ignore[assignment]
     PLAYWRIGHT_AVAILABLE = False
-from agents.browser.captcha_solve_first import solve_or_escalate
+from agents.browser.captcha_solve_first import cancel_escalation, solve_or_escalate
 from autobot_shared.logging_manager import get_logger
 from constants.security_constants import SecurityConstants
 from constants.threshold_constants import TimingConstants
-from research_browser_interaction import JS_INTERACTION_DETECTION
+from research_browser_interaction import JS_INTERACTION_DETECTION, is_captcha_interaction
 from source_attribution import SourceKind, track_source
 from utils.display_utils import get_playwright_config
 
@@ -197,8 +197,7 @@ class ResearchBrowserSession:
         Returns response dict if interaction needed, None otherwise. Issue #620.
         """
         interaction_data = await self.page.evaluate("window.autobot_interaction_required")
-        is_captcha = bool(interaction_data) and interaction_data.get("type") == "captcha"
-        if is_captcha and await solve_or_escalate(self, url):
+        if is_captcha_interaction(interaction_data) and await solve_or_escalate(self, url):
             return None
         if interaction_data:
             self.interaction_required = True
@@ -384,6 +383,7 @@ class ResearchBrowserSession:
 
     async def close(self):
         """Close the browser session"""
+        cancel_escalation(self.session_id)
         try:
             if self.page:
                 await self.page.close()
