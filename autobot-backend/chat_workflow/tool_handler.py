@@ -16,6 +16,7 @@ import html
 import inspect
 import json
 import re
+import time
 import uuid
 from typing import TYPE_CHECKING, Any, AsyncIterator
 
@@ -85,6 +86,12 @@ from chat_workflow.tool_dispatch_guards import (
     unknown_tool_error,
 )
 from chat_workflow.tool_permission_gate import caller_identity, permission_denial
+from chat_workflow.web_search_results import (
+    cap_entries,
+    format_search_entries,
+    page_text_fallback,
+    parse_search_entries,
+)
 from llc.agent_tools import LLC_TOOL_NAMES, LLC_TOOL_SCHEMAS, LLCToolError, dispatch_llc_tool
 from services.remote_approval import APPROVAL_LIFETIME_SECONDS, APPROVAL_MISMATCH_GRACE_SECONDS
 from services.remote_approval_sender import mirror_approval_request
@@ -2766,7 +2773,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             if result:
                 return result
         except Exception as e:
-            logger.debug("[Issue #2306] Playwright search unavailable: %s", e)
+            logger.warning("web_search path=playwright-text failed: %s", e)
 
         # Fallback: browser VM with DuckDuckGo HTML
         return await self._web_search_final_fallback(query, session_id)
@@ -2804,26 +2811,32 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         provider_entries = await self._web_search_via_registry(query, max_pages)
         if provider_entries:
             return provider_entries
+        started = time.monotonic()
         try:
             from services.playwright_service import search_web_embedded
 
             result = await search_web_embedded(query, max_results=max_pages)
-            if not result.get("success", False):
-                return []
-            return result.get("results", [])[:max_pages]
+            entries = result.get("results", [])[:max_pages] if result.get("success", False) else []
+            if not entries:
+                reason = result.get("error") or "0 entries"
+                logger.warning("web_search path=playwright failed: %s (%.1fs)", reason, time.monotonic() - started)
+            return entries
         except Exception as exc:
-            logger.debug("[Issue #7404] Playwright structured search unavailable: %s", exc)
+            logger.warning("web_search path=playwright failed: %s (%.1fs)", exc, time.monotonic() - started)
             return []
 
     async def _web_search_via_registry(self, query: str, max_pages: int) -> list[dict]:
         """Search via the provider registry. Returns [] when none configured. #9022/#9023."""
+        started = time.monotonic()
         try:
             from agent_loop.search import registry_search
 
             results = await registry_search(query, count=max_pages)
+            if not results:
+                logger.warning("web_search path=registry failed: 0 entries (%.1fs)", time.monotonic() - started)
             return [r.to_dict() for r in results]
         except Exception as exc:
-            logger.debug("[#9022/#9023] Search provider registry unavailable: %s", exc)
+            logger.warning("web_search path=registry failed: %s (%.1fs)", exc, time.monotonic() - started)
             return []
 
     async def _web_search_via_playwright(self, query: str, max_results: int = 5) -> str:
@@ -2838,13 +2851,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         if not entries:
             return ""
 
-        lines = [f'Web search results for "{query}":\n']
-        for i, entry in enumerate(entries[:max_results], 1):
-            title = entry.get("title", "No title")
-            url = entry.get("url", "")
-            snippet = entry.get("snippet", entry.get("description", ""))
-            lines.append(f"{i}. **{title}**\n   {url}\n   {snippet}\n")
-        return "\n".join(lines)
+        return format_search_entries(query, entries, max_results)
 
     async def _web_search_final_fallback(self, query: str, session_id: str = "") -> str:
         """Browser-VM last resort with actionable guidance instead of silence (#11665).
@@ -2864,14 +2871,9 @@ class ToolHandlerMixin(InterpretationTurnMixin):
 
     async def _web_search_via_browser_vm(self, query: str, session_id: str = "") -> str:
         """Fallback: search via browser VM DuckDuckGo HTML page. Issue #2306."""
-        from urllib.parse import (  # stdlib — lazy to match surrounding pattern
-            quote_plus,
-        )
+        from urllib.parse import quote_plus  # stdlib — lazy to match surrounding pattern
 
-        from api.browser_mcp import (  # lazy to avoid circular import
-            DEFAULT_BROWSER_SESSION_ID,
-            send_to_browser_vm,
-        )
+        from api.browser_mcp import DEFAULT_BROWSER_SESSION_ID, send_to_browser_vm  # lazy: circular import
 
         search_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
         # #11539: route through this conversation's isolated browser context.
@@ -2881,23 +2883,12 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         if not nav_result.get("success", True):
             raise RuntimeError(f"Failed to navigate to search page: {nav_result.get('error', 'unknown')}")
 
-        # Try results div first, then fall back to body
-        for selector in ("div.results", "body"):
-            text_result = await send_to_browser_vm(
-                "get_text",
-                {"selector": selector},
-                session_id=vm_session_id,
-            )
-            inner = text_result.get("result", text_result)
-            raw_text = inner.get("text", "")
-            if raw_text:
-                max_len = 3000
-                truncated = raw_text[:max_len]
-                if len(raw_text) > max_len:
-                    truncated += "\n\n... [results truncated]"
-                return f'Web search results for "{query}":\n\n{truncated}'
-
-        return f"No search results found for: {query}"
+        # Entries from the page HTML (#23512); the text of results/body only when the markup has none.
+        html_content, _ = await self._capture_live_page_snapshot(vm_session_id)
+        entries = parse_search_entries(html_content)
+        if entries:
+            return format_search_entries(query, cap_entries(entries))
+        return await page_text_fallback(query, vm_session_id)
 
     def _build_execution_summary(self, execution_results: list[dict[str, Any]]) -> WorkflowMessage:
         """Build execution summary message from results. Issue #620."""

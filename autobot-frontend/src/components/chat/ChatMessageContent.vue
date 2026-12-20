@@ -36,6 +36,14 @@
     </details>
   </div>
 
+  <!-- #23512: tool output, whitespace collapsed; long output folds into the same details pattern -->
+  <div v-else-if="isToolOutput && isLong" :class="contentClass">
+    <details class="summary-details">
+      <summary class="summary-toggle">{{ $t('chat.message.toolOutputToggle', { count: compact.length }) }}</summary>
+      <div class="summary-content message-text" v-html="html" @click="handleContentClick"></div>
+    </details>
+  </div>
+
   <div v-else :class="contentClass">
     <!-- Streaming content with typing dots -->
     <div v-if="streaming" class="streaming-content">
@@ -130,7 +138,8 @@ import VideoCell from '@/components/artifact-cells/VideoCell.vue'
 import { createEntityAnchorClickHandler } from '@/composables/chat/useEntityAnchors'
 import { formatMessageContent } from '@/composables/chat/useChatMessageFormat'
 import { sanitizeChatHtml } from '@/utils/sanitize'
-import { getContentClass } from '@/composables/chat/useChatMessageView'
+import { getContentClass, messageTypeOf } from '@/composables/chat/useChatMessageView'
+import { compactToolOutput, isLongToolOutput } from '@/utils/compactToolOutput'
 import { messageCitations, proofIsPartial, unprovenValues } from '@/utils/messageCitations'
 import { shownModel } from '@/utils/internalMessage'
 import type { ChatMessage } from '@/stores/useChatStore'
@@ -151,7 +160,10 @@ const router = useRouter()
 const handleContentClick = createEntityAnchorClickHandler(router)
 
 // Sanitised at the sink: all three v-html bindings read this value (#19118, #21771).
-const html = computed(() => sanitizeChatHtml(formatMessageContent(props.message.content, props.message.id)))
+const isToolOutput = computed(() => messageTypeOf(props.message) === 'command_output')
+const compact = computed(() => (isToolOutput.value ? compactToolOutput(props.message.content) : props.message.content))
+const isLong = computed(() => isLongToolOutput(compact.value))
+const html = computed(() => sanitizeChatHtml(formatMessageContent(compact.value, props.message.id)))
 const contentClass = computed(() => getContentClass(props.message))
 const model = computed(() => shownModel(props.message.metadata))
 const citations = computed(() => messageCitations(props.message))
