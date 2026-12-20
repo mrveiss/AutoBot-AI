@@ -243,3 +243,5 @@ def test_a_client_that_omits_top_p_leaves_it_unset_for_the_provider_default():
     supplied = openai_compat._build_llm_request(openai_compat.ChatCompletionRequest(messages=messages, top_p=0.4))
     assert omitted.top_p is None
     assert supplied.top_p == 0.4
+    explicit_default = openai_compat.ChatCompletionRequest(messages=messages, top_p=1.0)
+    assert openai_compat._build_llm_request(explicit_default).top_p == 1.0  # set, so sent even at the schema default
