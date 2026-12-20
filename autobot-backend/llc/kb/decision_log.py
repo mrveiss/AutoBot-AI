@@ -172,38 +172,16 @@ class DecisionLogReader:
         limit: int = 50,
         offset: int = 0,
     ) -> List[Dict[str, Any]]:
-        """List decisions with optional type and date filters.
-
-        Args:
-            company_id: Company scope.
-            approval_type: Optional filter by approval type string.
-            since: Optional lower bound on ``decided_at``.
-            until: Optional upper bound on ``decided_at``.
-            limit: Page size.
-            offset: Page offset.
-
-        Returns:
-            List of decision metadata dicts.
-        """
-        collection_name = _decisions_collection(company_id)
+        """List decisions (optional type/date filters), newest first; ``limit``/``offset`` slice the result."""
         try:
-            from knowledge import get_knowledge_base  # lazy — avoids chromadb at import time
-
-            kb = await get_knowledge_base()
-            try:
-                collection = await kb._async_chroma_client.get_collection(collection_name)
-            except Exception:
-                logger.debug("Decisions collection does not exist for company %s", company_id)
+            collection = await _open_decisions_collection(company_id)
+            if collection is None:
                 return []
-
             # Page the records and filter each page in-process (ChromaDB metadata range
             # queries need a local filter step for date comparisons); #23426.
             items = await _filtered_decisions(collection, approval_type, since, until)
-
-            # Sort newest-first by decided_at
             items.sort(key=lambda x: x.get("decided_at", ""), reverse=True)
             return items[offset : offset + limit]
-
         except Exception as exc:
             logger.error("Decision list failed for company %s: %s", company_id, exc)
             return []
@@ -230,6 +208,19 @@ def _format_query_results(results: Dict[str, Any]) -> List[Dict[str, Any]]:
             }
         )
     return out
+
+
+async def _open_decisions_collection(company_id: uuid.UUID | str) -> Any:
+    """The company's decisions collection, or None when it does not exist yet."""
+    from knowledge import get_knowledge_base  # lazy — avoids chromadb at import time
+
+    name = _decisions_collection(company_id)
+    kb = await get_knowledge_base()
+    try:
+        return await kb._async_chroma_client.get_collection(name)
+    except Exception:
+        logger.debug("Decisions collection does not exist for company %s", company_id)
+        return None
 
 
 async def _filtered_decisions(

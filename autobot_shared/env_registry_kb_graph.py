@@ -285,3 +285,17 @@ register_env_var(
         range=(1, 3600),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SEMANTIC_CACHE_CLEAR_BATCH",
+        type=int,
+        default=500,
+        description=(
+            "ChromaDB ids deleted per call when the semantic query cache is cleared "
+            "(services/semantic_query_cache.py, #23426)."
+        ),
+        component="knowledge",
+        range=(1, 10000),
+    )
+)

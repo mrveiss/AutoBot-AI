@@ -149,7 +149,8 @@ def _attach(get: Callable[..., Any], slot: _SyncSlot) -> Callable[..., Any]:
     """Give ``get`` the test seams and the non-building ``peek`` every sync factory carries."""
     get.reset = slot.reset  # type: ignore[attr-defined]
     get.set_for_test = slot.set_for_test  # type: ignore[attr-defined]
-    get.peek = _mark_peek(slot.peek, slot.errors)  # type: ignore[attr-defined]
+    # A bound method takes no attributes, so the marked peek is a plain function over the slot.
+    get.peek = _mark_peek(lambda: slot.peek(), slot.errors)  # type: ignore[attr-defined]
     return get
 
 

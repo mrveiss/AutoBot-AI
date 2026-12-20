@@ -31,6 +31,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_config import config
@@ -49,6 +50,8 @@ _DEFAULT_RESPONSE_TTL = config.cache.l2.semantic_cache
 _COLLECTION_NAME = "semantic_query_cache"
 _REDIS_KEY_PREFIX = "sem_cache:"
 _REDIS_DATABASE = "cache"
+#: ChromaDB ids deleted per call while clearing the cache.
+CLEAR_BATCH = env_int_clamped("AUTOBOT_SEMANTIC_CACHE_CLEAR_BATCH", 500, 1, 10000)
 _SCOPE_FIELD = "scope"  # ChromaDB metadata key holding the visibility scope of an entry (#16664)
 
 
@@ -453,7 +456,7 @@ class SemanticQueryCache(AsyncInitializable):
         def _fold(_acc: None, page: Dict[str, Any]) -> None:
             ids.extend(page.get("ids") or [])
             for meta in page.get("metadatas") or []:
-                if meta.get("response_key"):
+                if (meta or {}).get("response_key"):
                     response_keys.append(meta["response_key"])
 
         await fold_pages(
@@ -461,24 +464,26 @@ class SemanticQueryCache(AsyncInitializable):
         )
         return ids, response_keys
 
+    async def _purge(self, counts: Dict[str, int]) -> None:
+        """Delete every entry: Redis keys, then ChromaDB ids in ``CLEAR_BATCH`` slices; ``counts`` tallies progress."""
+        ids, response_keys = await self._collect_entries()
+        if not ids:
+            return
+        client = await get_async_redis_client(database=_REDIS_DATABASE)
+        if client:
+            for rkey in response_keys:
+                counts["redis_deleted"] += await client.delete(rkey)
+        for start in range(0, len(ids), CLEAR_BATCH):
+            batch = ids[start : start + CLEAR_BATCH]
+            await self._collection.delete(ids=batch)
+            counts["chromadb_deleted"] += len(batch)
+
     async def clear(self) -> Dict[str, int]:
         """Wipe all entries from both ChromaDB and Redis."""
-        chromadb_deleted = 0
-        redis_deleted = 0
-
+        counts = {"chromadb_deleted": 0, "redis_deleted": 0}
         try:
             if self._collection:
-                ids, response_keys = await self._collect_entries()
-                if ids:
-                    # Clean Redis
-                    client = await get_async_redis_client(database=_REDIS_DATABASE)
-                    if client:
-                        for rkey in response_keys:
-                            redis_deleted += await client.delete(rkey)
-
-                    await self._collection.delete(ids=ids)
-                    chromadb_deleted = len(ids)
-
+                await self._purge(counts)
         except Exception as exc:
             logger.error("Semantic cache clear error: %s", exc)
 
@@ -489,13 +494,10 @@ class SemanticQueryCache(AsyncInitializable):
 
         logger.info(
             "Semantic cache cleared: %d ChromaDB, %d Redis entries",
-            chromadb_deleted,
-            redis_deleted,
+            counts["chromadb_deleted"],
+            counts["redis_deleted"],
         )
-        return {
-            "chromadb_deleted": chromadb_deleted,
-            "redis_deleted": redis_deleted,
-        }
+        return counts
 
     def get_stats(self) -> Dict[str, Any]:
         """Return cache performance metrics."""
