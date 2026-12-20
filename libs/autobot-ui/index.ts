@@ -265,7 +265,7 @@ export type {
 export type { PermissionRule } from './src/types/permission'
 
 // The one numeric env reader both apps use (#20135).
-export { getEnvPositiveInt } from './src/utils/env'
+export { getEnvPositiveInt, getEnvRootPath } from './src/utils/env'
 export type { EnvSource } from './src/utils/env'
 
 // Headless-library interaction primitives (#14779) -- behaviour from Reka UI, styling from the kit
