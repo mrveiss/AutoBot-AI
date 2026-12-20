@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from autobot_shared.ssot_config import MiscConfig, config
-from llm_shared.cache import LLMResponseCache
 from llm_shared.models import UNSET_TOP_P, LLMRequest, LLMSettings
 from llm_shared.providers.openai import OpenAIProvider
 from services.llm_response_cache_mixin import LLMResponseCacheMixin
@@ -65,26 +64,35 @@ def test_a_legacy_name_alone_is_honoured_from_dotenv_and_from_the_process_env(mo
     assert _read(model, _dotenv(tmp_path, "")) == (0.3, 0.6)
 
 
-def _cache_keys(**request_fields) -> str:
-    """The key ``_check_response_cache`` looks up for a request carrying *request_fields*."""
+def _cache_keys(**request_fields) -> dict:
+    """The key fields ``_check_response_cache`` hands the cache for a request carrying *request_fields*.
+
+    The key generator is a recorder owned by this test, so the result never depends on whether
+    ``llm_shared.cache`` is the real module or a session stub in ``conftest.py`` (#23428, #18529).
+    """
+    seen: list[dict] = []
     cache = MagicMock()
-    cache.generate_cache_key = lambda **kw: LLMResponseCache.generate_cache_key(None, **kw)
+    cache.generate_cache_key = lambda **kw: seen.append(kw) or f"key-{len(seen)}"
     cache.get = AsyncMock(return_value=None)
     service = LLMResponseCacheMixin()
     service._response_cache = cache
     service._is_cacheable = lambda *args: True
     request = LLMRequest(messages=_MSGS, **request_fields)
-    _, key = asyncio.run(service._check_response_cache(request, _MSGS, "m", "p", 0.2, 100, True, 0.0))
-    return key
+    asyncio.run(service._check_response_cache(request, _MSGS, "m", "p", 0.2, 100, True, 0.0))
+    assert len(seen) == 1, "the mixin builds exactly one cache key per lookup"
+    return seen[0]
 
 
 def test_requests_differing_only_in_top_p_get_different_cache_keys():
-    assert _cache_keys(top_p=0.5) != _cache_keys(top_p=0.6)
+    first, second = _cache_keys(top_p=0.5), _cache_keys(top_p=0.6)
+    assert (first["top_p"], second["top_p"]) == (0.5, 0.6)
+    assert {k: v for k, v in first.items() if k != "top_p"} == {k: v for k, v in second.items() if k != "top_p"}
 
 
 def test_identical_sampling_requests_share_a_cache_key_and_an_unset_top_p_keys_as_the_setting(monkeypatch):
     assert _cache_keys(top_p=0.5) == _cache_keys(top_p=0.5)
     monkeypatch.setattr(config.misc, "llm_top_p", 0.77)
+    assert _cache_keys()["top_p"] == 0.77
     assert _cache_keys() == _cache_keys(top_p=0.77)
 
 
