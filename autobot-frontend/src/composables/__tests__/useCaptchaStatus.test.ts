@@ -426,7 +426,8 @@ describe('loadPendingCaptchas (#22215)', () => {
 describe('restore follows the session (#23455)', () => {
   const get = apiClient.call as unknown as ReturnType<typeof vi.fn>
   const signIn = () => useUserStore().login({ id: '1', username: 'jane' } as never, { token: 't' })
-  const unauthorized = () => new HttpError(401, 'Unauthorized')  // the kit's class: the guard is isHttpError (instanceof)
+  // The kit's class: the guard is isHttpError (instanceof).
+  const unauthorized = () => new HttpError(401, 'Unauthorized')
 
   beforeEach(() => {
     get.mockReset()
@@ -459,6 +460,21 @@ describe('restore follows the session (#23455)', () => {
     })
     expect(failed).toBe(false)
     expect(mockLoggerError).not.toHaveBeenCalled()
+  })
+
+  it('drops a reply that lands after sign-out', async () => {
+    let answer: (reply: unknown) => void = () => undefined
+    get.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const after = await withCaptchaStatus(async (api) => {
+      signIn()
+      await vi.waitFor(() => expect(get).toHaveBeenCalledOnce())
+      useUserStore().logout()
+      await nextTick()
+      answer(pendingReply({ late: { status: 'pending' } }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      return { active: api.activeCaptcha.value, failed: api.pendingLoadFailed.value }
+    })
+    expect(after).toEqual({ active: null, failed: false })
   })
 
   it('resets on sign-out without a call, and loads again on the next sign-in', async () => {

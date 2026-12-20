@@ -88,6 +88,8 @@ export function useCaptchaStatus() {
   let timerInterval: ReturnType<typeof setInterval> | null = null
   // Set when the owning scope (the component) is gone: a reply arriving later must start no countdown.
   let disposed = false
+  // #23455: a sign-out (or a newer load) bumps this, so a reply to an older load is dropped.
+  let loadGeneration = 0
 
   // --------------------------------------------------------------------------
   // Timer
@@ -240,12 +242,13 @@ export function useCaptchaStatus() {
    */
   async function loadPendingCaptchas() {
     pendingLoadFailed.value = false
+    const mine = ++loadGeneration
     try {
       const reply = (await apiClient.call('get', '/api/captcha/pending')) as unknown as CaptchaPendingReply
-      if (disposed) return
+      if (disposed || mine !== loadGeneration) return
       restoreFirstPending(reply)
     } catch (error) {
-      if (disposed) return
+      if (disposed || mine !== loadGeneration) return
       // A 401 means "not signed in", not a failure: the sign-in transition loads it again (#23455).
       if (isHttpError(error) && error.status === 401) return
       pendingLoadFailed.value = true
@@ -263,6 +266,7 @@ export function useCaptchaStatus() {
         void loadPendingCaptchas()
         return
       }
+      loadGeneration++ // a load still in flight from the session that just ended restores nothing
       pendingLoadFailed.value = false
       activeCaptcha.value = null
       stopTimer() // a signed-out view keeps no countdown running
