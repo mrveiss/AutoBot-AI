@@ -122,11 +122,11 @@ def _escalation_outcome(session_id: str, task: asyncio.Task) -> bool:
 
 
 def _on_escalation_done(session_id: str, session_ref: weakref.ref, page: Any, state: dict, task: asyncio.Task) -> None:
-    """Reset the session on skip, timeout or error; on a user solve also clear the page flag."""
+    """Reset the session however the escalation ended; on a user solve also clear the page flag."""
     _escalations.pop(session_id, None)
     solved = _escalation_outcome(session_id, task)
     session = session_ref()
-    if session is not None and not solved:
+    if session is not None:
         _reset_session(session, state.get("message"))
     if solved:
         _schedule_flag_clear(page)

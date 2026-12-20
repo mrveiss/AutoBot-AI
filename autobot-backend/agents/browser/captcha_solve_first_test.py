@@ -120,7 +120,8 @@ async def test_user_solve_resets_session_and_clears_page_flag(production_human_l
     captcha_id = await _escalated(loop, session)
     await _finish(loop, captcha_id, CaptchaResolutionStatus.SOLVED)
     await wait_until(lambda: JS_CLEAR_INTERACTION_FLAG in evaluated_scripts(page))
-    assert session.interaction_required is True  # a user solve leaves the state for wait_for_user_interaction
+    assert session.interaction_required is False
+    assert session.status == "active"
 
 
 @pytest.mark.asyncio
