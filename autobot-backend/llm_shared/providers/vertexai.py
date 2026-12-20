@@ -187,7 +187,7 @@ class VertexAIProvider(BaseProvider):
                 kwargs["credentials"] = self._credentials
             vertexai.init(**kwargs)
             self._vertexai_initialized = True
-        logger.debug("Vertex AI SDK initialized (project=%s, location=%s)", project, location)
+            logger.debug("Vertex AI SDK initialized (project=%s, location=%s)", project, location)
 
     def _ensure_anthropic_vertex_client(self):
         """The AnthropicVertex client for Claude calls, rebuilt when the vaulted credentials changed."""

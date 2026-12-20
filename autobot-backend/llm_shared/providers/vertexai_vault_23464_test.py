@@ -21,6 +21,8 @@ from llm_shared.providers.vertexai import VertexAIProvider
 from services.provider_key_names import VAULT_RESOLVED_CREDENTIAL_NAMES
 
 _NAME = "VERTEX_AI_SERVICE_ACCOUNT_JSON"
+_THREADS = 8
+_BARRIER_TIMEOUT_S = 10
 _FROM_INFO = "google.oauth2.service_account.Credentials.from_service_account_info"
 
 
@@ -132,7 +134,13 @@ def test_concurrent_first_use_builds_and_inits_once(vault):
     fake_sdk = types.SimpleNamespace(init=MagicMock())
     vault(_sa("one"))
     with patch.dict("sys.modules", {"vertexai": fake_sdk}), patch(_FROM_INFO, return_value=creds) as from_info:
-        threads = [threading.Thread(target=provider._ensure_vertexai) for _ in range(8)]
+        barrier = threading.Barrier(_THREADS, timeout=_BARRIER_TIMEOUT_S)
+
+        def _call() -> None:
+            barrier.wait()  # every thread enters together: real contention on the lock
+            provider._ensure_vertexai()
+
+        threads = [threading.Thread(target=_call) for _ in range(_THREADS)]
         for thread in threads:
             thread.start()
         for thread in threads:
