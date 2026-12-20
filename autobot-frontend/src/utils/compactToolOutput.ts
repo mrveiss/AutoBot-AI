@@ -17,6 +17,9 @@ export const TOOL_OUTPUT_PADDING_RUN = 8
 /** Output longer than this many characters is folded into an expandable section. */
 export const TOOL_OUTPUT_COLLAPSE_CHARS = 600
 
+/** The backend message type of a tool's output. */
+export const TOOL_OUTPUT_TYPE = 'command_output'
+
 const PADDING_RE = new RegExp(`[ \\t]{${TOOL_OUTPUT_PADDING_RUN},}`, 'g')
 
 export function compactToolOutput(raw: string): string {
@@ -29,4 +32,12 @@ export function compactToolOutput(raw: string): string {
 
 export function isLongToolOutput(compact: string): boolean {
   return compact.length > TOOL_OUTPUT_COLLAPSE_CHARS
+}
+
+/**
+ * A tool-output message, whether loaded with its backend type or streamed: stream ingestion maps
+ * the type to a display type, so the backend type rides in `metadata.source_type` (#23512).
+ */
+export function isToolOutputMessage(message: { type?: string; metadata?: Record<string, unknown> }): boolean {
+  return message.type === TOOL_OUTPUT_TYPE || message.metadata?.source_type === TOOL_OUTPUT_TYPE
 }

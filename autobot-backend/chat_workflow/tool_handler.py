@@ -2346,7 +2346,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         params = tool_call.get("params", {})
         query = params.get("query", "").strip()
         fetch_full: bool = bool(params.get("fetch_full", False))
-        max_pages: int = min(max(int(params.get("max_pages", 5)), 1), 10)
+        max_pages: int = min(max(int(params.get("max_pages", _SEARCH_MAX)), 1), 10)
         description = tool_call.get("description", f"Web search: {query}")
 
         if not query:

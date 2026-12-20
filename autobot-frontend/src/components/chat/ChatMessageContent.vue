@@ -138,8 +138,8 @@ import VideoCell from '@/components/artifact-cells/VideoCell.vue'
 import { createEntityAnchorClickHandler } from '@/composables/chat/useEntityAnchors'
 import { formatMessageContent } from '@/composables/chat/useChatMessageFormat'
 import { sanitizeChatHtml } from '@/utils/sanitize'
-import { getContentClass, messageTypeOf } from '@/composables/chat/useChatMessageView'
-import { compactToolOutput, isLongToolOutput } from '@/utils/compactToolOutput'
+import { getContentClass } from '@/composables/chat/useChatMessageView'
+import { compactToolOutput, isLongToolOutput, isToolOutputMessage } from '@/utils/compactToolOutput'
 import { messageCitations, proofIsPartial, unprovenValues } from '@/utils/messageCitations'
 import { shownModel } from '@/utils/internalMessage'
 import type { ChatMessage } from '@/stores/useChatStore'
@@ -160,7 +160,7 @@ const router = useRouter()
 const handleContentClick = createEntityAnchorClickHandler(router)
 
 // Sanitised at the sink: all three v-html bindings read this value (#19118, #21771).
-const isToolOutput = computed(() => messageTypeOf(props.message) === 'command_output')
+const isToolOutput = computed(() => isToolOutputMessage(props.message))
 const compact = computed(() => (isToolOutput.value ? compactToolOutput(props.message.content) : props.message.content))
 const isLong = computed(() => isLongToolOutput(compact.value))
 const html = computed(() => sanitizeChatHtml(formatMessageContent(compact.value, props.message.id)))

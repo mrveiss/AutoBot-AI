@@ -76,6 +76,11 @@ describe('ChatMessageContent', () => {
     expect(w.find('summary').text()).toContain('characters')
   })
 
+  it('compacts a streamed tool output, stored as response with its backend type in metadata', () => {
+    const w = render(msg({ type: 'response', metadata: { source_type: 'command_output' }, content: padded(71) }))
+    expect(w.find('details.summary-details .summary-content').exists()).toBe(true)
+  })
+
   it('leaves other assistant messages untouched', () => {
     const content = 'a' + ' '.repeat(30) + 'b'
     expect(render(msg({ content })).find('.message-text').html()).toContain(content)

@@ -42,11 +42,15 @@ def collapse_whitespace(text: str) -> str:
 
 def _real_url(href: str) -> str:
     """Resolve a search-engine redirect link to its target; only http(s) survives, anything else is ""."""
-    target = parse_qs(urlparse(href).query).get(_REDIRECT_PARAM)
-    url = target[0] if target else (f"https:{href}" if href.startswith("//") else href)
-    parts = urlparse(url)
-    # A printable URL with an http(s) scheme and a host; control characters never reach the model.
-    return url if url.isprintable() and parts.scheme in _ALLOWED_SCHEMES and parts.netloc else ""
+    try:
+        target = parse_qs(urlparse(href).query).get(_REDIRECT_PARAM)
+        url = target[0] if target else (f"https:{href}" if href.startswith("//") else href)
+        parts = urlparse(url)
+        host = parts.hostname
+    except ValueError:  # a malformed link (e.g. "https://[x") drops this entry, never the whole result list
+        return ""
+    # A printable URL with an http(s) scheme and a real hostname; control characters never reach the model.
+    return url if url.isprintable() and parts.scheme in _ALLOWED_SCHEMES and host else ""
 
 
 def _snippet_of(block: Any) -> str:
@@ -99,8 +103,8 @@ def format_search_entries(query: str, entries: list[dict], max_results: int = WE
     """The numbered result list every search path hands the model."""
     lines = [f'Web search results for "{query}":\n']
     for i, entry in enumerate(entries[:max_results], 1):
-        title = entry.get("title", "No title")
-        snippet = entry.get("snippet", entry.get("description", ""))
+        title = collapse_whitespace(entry.get("title", "")) or "No title"
+        snippet = collapse_whitespace(entry.get("snippet", entry.get("description", "")))
         lines.append(f"{i}. **{title}**\n   {entry.get('url', '')}\n   {snippet}\n")
     return "\n".join(lines)
 

@@ -6,6 +6,7 @@
 /** Pure formatting helpers for the chat response stream, split out of ChatController (#21357 size ceiling). */
 
 import i18n from '@/i18n'
+import { TOOL_OUTPUT_TYPE } from '@/utils/compactToolOutput'
 import { stripProtocolTagsForDisplay } from '@/utils/llmProtocolTags'
 
 /**
@@ -77,4 +78,12 @@ export function mapMessageType(
 
   // Default to response for unknown types
   return 'response'
+}
+
+/**
+ * The metadata a streamed frame is stored with. `mapMessageType` folds a tool's `command_output` into
+ * `response`, so that backend type is kept as `metadata.source_type` for the compact tool-output view (#23512).
+ */
+export function streamMetadata(backendType?: string, metadata?: Record<string, unknown>): Record<string, unknown> {
+  return backendType === TOOL_OUTPUT_TYPE ? { ...(metadata || {}), source_type: backendType } : metadata || {}
 }

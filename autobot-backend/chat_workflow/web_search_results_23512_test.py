@@ -54,11 +54,25 @@ def test_entries_are_extracted_with_resolved_urls_and_collapsed_text() -> None:
         "//duckduckgo.com/l/?uddg=file%3A%2F%2F%2Fetc%2Fpasswd",
         "//duckduckgo.com/l/?uddg=%01https%3A%2F%2Fexample.org",
         "http:no-host",
+        "https://:443/path",
+        "//duckduckgo.com/l/?uddg=https%3A%2F%2F%3A443%2Fx",
+        "https://[invalid",
     ],
 )
 def test_non_http_links_are_dropped(href: str) -> None:
     page = f'<div class="result"><h2><a href="{href}">T</a></h2></div>'
     assert parse_search_entries(page) == []
+
+
+def test_a_malformed_link_drops_only_its_own_entry() -> None:
+    bad = '<div class="result"><h2><a class="result__a" href="https://[invalid">Bad</a></h2></div>'
+    entries = parse_search_entries(f"<html><body>{bad}{_block(1)}</body></html>")
+    assert [e["url"] for e in entries] == ["https://example.org/1"]
+
+
+def test_formatter_collapses_title_and_snippet_from_any_path() -> None:
+    text = format_search_entries("q", [{"title": "A\n\n  title", "url": "https://x.org", "snippet": "one\n   two"}])
+    assert "1. **A title**\n   https://x.org\n   one two" in text
 
 
 def test_page_without_result_markup_yields_no_entries() -> None:
