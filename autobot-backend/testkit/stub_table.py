@@ -1,0 +1,96 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The table of stand-in modules ``conftest.py`` installs, and the question "is ``M.S`` a mock?" (#23531).
+
+The table is built in a FRESH interpreter that imports only ``conftest`` (``python -m testkit.stub_table``),
+so it is the state conftest produces and cannot depend on what an earlier-collected test did to
+``sys.modules`` (a pop-and-reimport, a private real-load, a restore fixture). ``is_mock_symbol`` answers from
+the table alone and imports nothing: a ``make_pkg_stub`` catch-all ``__getattr__`` can import real submodules,
+which would change the very state under measurement.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import types
+from pathlib import Path
+from typing import Any
+from unittest.mock import NonCallableMock
+
+_MARK = "STUB_TABLE_JSON="
+_TIMEOUT_SECONDS = int(os.environ.get("AUTOBOT_STUB_TABLE_TIMEOUT", "600"))
+
+
+def _entry(mod: object) -> dict[str, Any] | None:
+    """Describe *mod* when it is a stand-in (whole-module mock, mock attributes, or a pkg-stub catch-all)."""
+    if isinstance(mod, NonCallableMock):
+        return {"all_mock": True, "mock_attrs": [], "own_attrs": [], "catch_all": False, "real_dir": None}
+    if not isinstance(mod, types.ModuleType):
+        return None
+    attrs = vars(mod)
+    mocks = sorted(k for k, v in attrs.items() if isinstance(v, NonCallableMock))
+    catch_all = "__stub_real_dir__" in attrs
+    if not (mocks or catch_all):
+        return None
+    return {
+        "all_mock": False,
+        "mock_attrs": mocks,
+        "own_attrs": sorted(attrs),
+        "catch_all": catch_all,
+        "real_dir": attrs.get("__stub_real_dir__"),
+    }
+
+
+def snapshot() -> dict[str, dict[str, Any]]:
+    """Import ``conftest`` and describe every stand-in module it left in ``sys.modules``."""
+    import conftest  # noqa: F401  (imported for its sys.modules side effects)
+
+    table = {}
+    for name, mod in list(sys.modules.items()):
+        entry = _entry(mod)
+        if entry is not None:
+            table[name] = entry
+    return table
+
+
+def load_table(backend: Path) -> dict[str, dict[str, Any]]:
+    """Run :func:`snapshot` in a fresh interpreter rooted at *backend*; any failure is loud."""
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    proc = subprocess.run(  # nosec B603  # fixed argv (this interpreter, this module), no user input
+        [sys.executable, "-m", "testkit.stub_table"],
+        cwd=backend,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=_TIMEOUT_SECONDS,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"stub table subprocess failed ({proc.returncode}):\n{proc.stderr[-4000:]}")
+    lines = [ln for ln in proc.stdout.splitlines() if ln.startswith(_MARK)]
+    if len(lines) != 1:
+        raise RuntimeError(f"stub table subprocess printed {len(lines)} result lines:\n{proc.stdout[-2000:]}")
+    return json.loads(lines[0][len(_MARK) :])
+
+
+def is_mock_symbol(table: dict[str, dict[str, Any]], module: str, symbol: str) -> bool:
+    """True when ``from module import symbol`` binds a MagicMock under the conftest stub state."""
+    entry = table.get(module)
+    if entry is None or (symbol.startswith("__") and symbol.endswith("__")):
+        return False
+    if entry["all_mock"] or symbol in entry["mock_attrs"]:
+        return True
+    if symbol in entry["own_attrs"] or not entry["catch_all"]:
+        return False
+    real_dir = entry["real_dir"]
+    return real_dir is None or not (Path(real_dir) / f"{symbol}.py").is_file()
+
+
+if __name__ == "__main__":
+    sys.stdout.write(_MARK + json.dumps(snapshot()) + "\n")

@@ -2,154 +2,45 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A test must not exercise a symbol that conftest replaced with a MagicMock (#23531).
+"""A test must not assert over the results of an unconfigured conftest MagicMock stub (#23531).
 
-``autobot-backend/conftest.py`` installs stub modules into ``sys.modules`` for the
-whole session. ``from llm_shared.adapters.registry import AdapterRegistry`` then
-binds a ``MagicMock``, and an assertion over mock results (``all(r is first)``
-over one ``return_value``) passes without running any real code.
+``autobot-backend/conftest.py`` installs stand-in modules into ``sys.modules`` for the whole session.
+``from llm_shared.adapters.registry import AdapterRegistry`` then binds a ``MagicMock``, and an assertion over
+mock results (``all(r is first)`` over one ``return_value``) passes without running any real code.
 
-Detection rule, resolved at runtime and not from a hand-kept list:
+The rule and its limits live in :mod:`testkit.stub_vacuity` (analysis) and :mod:`testkit.stub_table` (the stub
+table). Short form: a stub symbol is flagged only when the file CALLS it (itself, or via a same-file helper it is
+passed to), the result feeds an ``assert``, and the file never configures it. Importing a mock name,
+``isinstance`` and passing it as a collaborator are not defects. No allowlist: fix an offender by loading the real
+module privately (``llm_shared/cache_xxhash_bytes_test.py``) or by scoping the stub.
 
-1. For every ``from M import S`` (any nesting depth) in a test file under
-   ``autobot-backend``, where M is in ``sys.modules`` as conftest and the collected
-   test files left it: ``getattr(sys.modules[M], S, None)`` is a MagicMock. This
-   covers both stub kinds, an explicit attribute and the catch-all
-   ``__getattr__`` of ``make_pkg_stub``.
-2. ``import M [as a]`` then ``a.S`` (or ``M.S``) is judged the same way.
-3. A hit on M is dropped when the same file EARLIER pops or deletes
-   ``sys.modules[M]``: directly, or through a Name that a tuple/list literal
-   containing M was assigned to. A pop of another module does not drop it.
-
-There is no allowlist. Fix an offender by loading the real module privately
-(``llm_shared/cache_xxhash_bytes_test.py``, ``tests/test_singleton_thread_safety.py``)
-or by scoping the stub.
+Determinism: the stub table comes from a fresh interpreter that imports only ``conftest``, so the verdict is the
+state conftest produces and does not depend on test collection order.
 """
 
 from __future__ import annotations
 
-import ast
-import sys
-import types
+import functools
 from pathlib import Path
-from unittest.mock import NonCallableMock
 
 import pytest
 
 from autobot_shared.logging_manager import get_logger
-from tools.lint import _parse_cache as parse_cache
+from testkit.module_stubs import make_pkg_stub
+from testkit.stub_table import is_mock_symbol, load_table
+from testkit.stub_vacuity import find_vacuous_usage
 
 logger = get_logger(__name__)
 
 _BACKEND = Path(__file__).resolve().parents[1]
 _SKIP_DIRS = frozenset({".venv", "node_modules", "__pycache__", ".git", "site-packages"})
+_MIN_FILES_SCANNED = 2000
+_KNOWN_STUBS = ("llm_shared.adapters.registry", "llm_shared.cache")
 
 
-def _is_mock_symbol(module: str, symbol: str) -> bool:
-    """True when ``from module import symbol`` would bind a MagicMock right now."""
-    mod = sys.modules.get(module)
-    if not isinstance(mod, types.ModuleType):
-        return False
-    try:
-        return isinstance(getattr(mod, symbol, None), NonCallableMock)
-    except Exception as exc:  # a stub's __getattr__ may import a submodule that fails
-        logger.debug("cannot resolve %s.%s: %s", module, symbol, exc)
-        return False
-
-
-def _is_sys_modules(node: ast.AST) -> bool:
-    return (
-        isinstance(node, ast.Attribute)
-        and node.attr == "modules"
-        and isinstance(node.value, ast.Name)
-        and node.value.id == "sys"
-    )
-
-
-def _string_literals(node: ast.AST) -> set[str]:
-    return {n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
-
-
-def _name_literals(tree: ast.AST) -> dict[str, set[str]]:
-    """``{variable: strings in the tuple/list literal assigned to it}``."""
-    found: dict[str, set[str]] = {}
-    for node in ast.walk(tree):
-        value = getattr(node, "value", None)
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(value, (ast.Tuple, ast.List)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                if isinstance(target, ast.Name):
-                    found.setdefault(target.id, set()).update(_string_literals(value))
-    return found
-
-
-def _popped_modules(arg: ast.AST, literals: dict[str, set[str]]) -> set[str]:
-    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-        return {arg.value}
-    return literals.get(arg.id, set()) if isinstance(arg, ast.Name) else set()
-
-
-def _displacements(tree: ast.AST) -> list[tuple[int, set[str]]]:
-    """``(line, modules)`` for ``sys.modules.pop(x)`` calls and ``del sys.modules[x]``."""
-    literals = _name_literals(tree)
-    found = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
-            if node.func.attr == "pop" and _is_sys_modules(node.func.value):
-                found.append((node.lineno, _popped_modules(node.args[0], literals)))
-        elif isinstance(node, ast.Delete):
-            for t in node.targets:
-                if isinstance(t, ast.Subscript) and _is_sys_modules(t.value):
-                    found.append((node.lineno, _popped_modules(t.slice, literals)))
-    return found
-
-
-def _dotted(node: ast.AST) -> str | None:
-    """``a.b.c`` for a Name/Attribute chain, else None."""
-    parts = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    if not isinstance(node, ast.Name):
-        return None
-    return ".".join([node.id, *reversed(parts)])
-
-
-def _plain_imports(tree: ast.AST) -> dict[str, str]:
-    """``{name used in code: module}`` for ``import M`` / ``import M as a``."""
-    bound = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                bound[alias.asname or alias.name] = alias.name
-    return bound
-
-
-def _from_import_hits(tree: ast.AST) -> list[tuple[int, str, str]]:
-    hits = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            hits.extend((node.lineno, node.module, a.name) for a in node.names)
-    return hits
-
-
-def _attribute_hits(tree: ast.AST) -> list[tuple[int, str, str]]:
-    bound = _plain_imports(tree)
-    hits = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute):
-            prefix = _dotted(node.value)
-            if prefix in bound:
-                hits.append((node.lineno, bound[prefix], node.attr))
-    return hits
-
-
-def find_vacuous_imports(source: str) -> list[tuple[int, str, str]]:
-    """``(line, module, symbol)`` for each import in *source* that resolves to a MagicMock now."""
-    tree = parse_cache.parse(source)
-    displaced = _displacements(tree)
-    hits = [h for h in _from_import_hits(tree) + _attribute_hits(tree) if _is_mock_symbol(h[1], h[2])]
-    return sorted(h for h in hits if not any(line < h[0] and h[1] in mods for line, mods in displaced))
+@functools.cache
+def _table() -> dict:
+    return load_table(_BACKEND)
 
 
 def _test_files() -> list[Path]:
@@ -157,58 +48,176 @@ def _test_files() -> list[Path]:
     return sorted(p for p in paths if not _SKIP_DIRS & set(p.relative_to(_BACKEND).parts))
 
 
-# --- control cases: the rule must fire on an offender and stay quiet on clean code -----------
-
-_PROBE = "_vacuity_probe_23531"
+def _entry(mock_attrs=(), own_attrs=(), catch_all=False, real_dir=None) -> dict:
+    return {
+        "all_mock": False,
+        "mock_attrs": list(mock_attrs),
+        "own_attrs": list({*own_attrs, *mock_attrs}),
+        "catch_all": catch_all,
+        "real_dir": real_dir,
+    }
 
 
 @pytest.fixture
-def probe_stub():
-    """A stub exactly like make_pkg_stub's: the mock comes from ``__getattr__``, not ``__dict__``."""
-    mod = types.ModuleType(_PROBE)
-    mod.__getattr__ = lambda attr: NonCallableMock()  # type: ignore[attr-defined]
-    mod.real_value = 3
-    sys.modules[_PROBE] = mod
-    yield mod
-    del sys.modules[_PROBE]
+def fake_table(tmp_path: Path) -> dict:
+    (tmp_path / "present.py").write_text("", encoding="utf-8")
+    return {
+        "stubpkg.reg": _entry(mock_attrs=["Registry"], own_attrs=["real_value"]),
+        "stubpkg.catch": _entry(own_attrs=["real_value"], catch_all=True),
+        "stubpkg.fronted": _entry(catch_all=True, real_dir=str(tmp_path)),
+        "stubpkg.whole": {**_entry(), "all_mock": True},
+    }
 
 
-def test_control_synthetic_offender_is_flagged(probe_stub) -> None:
-    nested = f"def test_x():\n    from {_PROBE} import Registry\n    Registry()\n"
-    plain = f"import {_PROBE} as reg\n\ndef test_x():\n    reg.Registry()\n"
-    assert find_vacuous_imports(nested) == [(2, _PROBE, "Registry")]
-    assert find_vacuous_imports(plain) == [(4, _PROBE, "Registry")]
+def _hits(source: str, table: dict) -> list[tuple[int, str, str]]:
+    return find_vacuous_usage(source, table)
 
 
-def test_control_clean_sources_are_not_flagged(probe_stub) -> None:
-    real_symbol = f"from {_PROBE} import real_value\n"
-    other_module = "from os.path import join\n"
-    displaced = f"import sys\nsys.modules.pop('{_PROBE}', None)\nfrom {_PROBE} import Registry\n"
-    via_tuple = (
-        f"import sys\n_N = ('x', '{_PROBE}')\nfor n in _N:\n    sys.modules.pop(n, None)\n" f"from {_PROBE} import R\n"
-    )
-    for source in (real_symbol, other_module, displaced, via_tuple):
-        assert find_vacuous_imports(source) == [], source
+# --- FIRE controls: each is the defect, and the rule must say so ------------------------------------
+
+_RACE = """
+import threading
+from stubpkg.reg import Registry
+
+class TestX:
+    @staticmethod
+    def _race(factory, reset):
+        reset()
+        results = []
+
+        def construct():
+            results.append(factory())
+
+        threads = [threading.Thread(target=construct) for _ in range(10)]
+        for t in threads:
+            t.start()
+        assert all(r is results[0] for r in results)
+
+    def test_concurrent_new(self):
+        self._race(Registry, Registry.reset)
+"""
 
 
-def test_control_pop_of_another_module_does_not_drop_the_hit(probe_stub) -> None:
-    other_pop = f"import sys\nsys.modules.pop('some.other.module', None)\nfrom {_PROBE} import Registry\n"
-    other_tuple = f"import sys\n_N = ('a.b',)\nfor n in _N:\n    sys.modules.pop(n)\nfrom {_PROBE} import R\n"
-    assert find_vacuous_imports(other_pop) == [(3, _PROBE, "Registry")]
-    assert find_vacuous_imports(other_tuple) == [(5, _PROBE, "R")]
+def test_fire_helper_race_shape(fake_table) -> None:
+    """The ``test_adapter_registry_concurrent_new`` shape: ``X()`` in threads, ``assert all(r is first)``."""
+    assert [h[1:] for h in _hits(_RACE, fake_table)] == [("stubpkg.reg", "Registry")]
 
 
-# --- the guard ----------------------------------------------------------------------------------
+def test_fire_direct_call_feeding_assert(fake_table) -> None:
+    direct = "def test_x():\n    from stubpkg.reg import Registry\n    r = Registry()\n    assert r.load() == 3\n"
+    inline = "from stubpkg.reg import Registry\n\ndef test_x():\n    assert Registry().ok\n"
+    loop = "from stubpkg.reg import Registry\n\ndef test_x():\n    for r in [Registry()]:\n        assert r\n"
+    assert _hits(direct, fake_table) == [(4, "stubpkg.reg", "Registry")]
+    assert _hits(inline, fake_table) == [(4, "stubpkg.reg", "Registry")]
+    assert [h[1:] for h in _hits(loop, fake_table)] == [("stubpkg.reg", "Registry")]
 
 
-def test_no_test_file_imports_a_conftest_mock_symbol() -> None:
-    """Fails for every test file that binds a conftest MagicMock stand-in."""
-    files = _test_files()
+def test_fire_catch_all_and_whole_module_mock(fake_table) -> None:
+    catch = "from stubpkg.catch import Anything\n\ndef test_x():\n    assert Anything().x\n"
+    whole = "from stubpkg.whole import Thing\n\ndef test_x():\n    assert Thing().x\n"
+    assert [h[1:] for h in _hits(catch, fake_table)] == [("stubpkg.catch", "Anything")]
+    assert [h[1:] for h in _hits(whole, fake_table)] == [("stubpkg.whole", "Thing")]
+
+
+def test_fire_attribute_chains(fake_table) -> None:
+    aliased = "import stubpkg.reg as reg\n\ndef test_x():\n    assert reg.Registry().ok\n"
+    unaliased = "import stubpkg.reg\n\ndef test_x():\n    assert stubpkg.reg.Registry().ok\n"
+    from_pkg = "from stubpkg import reg\n\ndef test_x():\n    assert reg.Registry().ok\n"
+    for source in (aliased, unaliased, from_pkg):
+        assert [h[1:] for h in _hits(source, fake_table)] == [("stubpkg.reg", "Registry")], source
+
+
+def test_fire_real_dir_stub_flags_only_missing_submodules(fake_table) -> None:
+    missing = "from stubpkg.fronted import absent\n\ndef test_x():\n    assert absent().x\n"
+    present = "from stubpkg.fronted import present\n\ndef test_x():\n    assert present().x\n"
+    assert [h[1:] for h in _hits(missing, fake_table)] == [("stubpkg.fronted", "absent")]
+    assert _hits(present, fake_table) == []
+
+
+# --- PASS controls: the same imports, not the defect ------------------------------------------------
+
+
+def test_pass_configured_mock(fake_table) -> None:
+    head = "from stubpkg.reg import Registry\nfrom unittest.mock import patch\n\n"
+    sources = [
+        head + "def test_x():\n    Registry.return_value = 1\n    assert Registry() == 1\n",
+        head + "def test_x():\n    Registry.load.side_effect = KeyError\n    assert Registry().load\n",
+        head + "def test_x():\n    Registry.attr = 1\n    assert Registry().attr\n",
+        head + "@patch('stubpkg.reg.Registry')\ndef test_x(m):\n    assert Registry()\n",
+        head + "def test_x(monkeypatch):\n    monkeypatch.setattr(Registry, 'load', id)\n    assert Registry().x\n",
+        head + "def test_x():\n    with patch.object(Registry, 'load'):\n        assert Registry().load()\n",
+    ]
+    for source in sources:
+        assert _hits(source, fake_table) == [], source
+
+
+def test_pass_isinstance_annotation_and_collaborator(fake_table) -> None:
+    head = "from stubpkg.reg import Registry\n\n"
+    sources = [
+        head + "def test_x(obj):\n    assert isinstance(obj, Registry)\n",
+        head + "def test_x(obj: Registry) -> None:\n    assert obj\n",
+        head + "def test_x():\n    svc = Service(Registry)\n    assert svc.ready\n",
+        head + "def consume(cls):\n    return 1\n\ndef test_x():\n    assert consume(Registry) == 1\n",
+        head + "def test_x():\n    r = Registry()\n    r.go()\n    r.go.assert_called_once()\n",
+    ]
+    for source in sources:
+        assert _hits(source, fake_table) == [], source
+
+
+def test_pass_real_symbols_and_unrelated_modules(fake_table) -> None:
+    real = "from stubpkg.reg import real_value\n\ndef test_x():\n    assert real_value()\n"
+    other = "from os.path import join\n\ndef test_x():\n    assert join('a', 'b')\n"
+    assert _hits(real, fake_table) == []
+    assert _hits(other, fake_table) == []
+
+
+def test_pass_displacement_is_per_module(fake_table) -> None:
+    body = "def test_x():\n    assert Registry().ok\n"
+    popped = "import sys\nsys.modules.pop('stubpkg.reg', None)\nfrom stubpkg.reg import Registry\n" + body
+    deleted = "import sys\ndel sys.modules['stubpkg.reg']\nfrom stubpkg.reg import Registry\n" + body
+    via_tuple = "import sys\n_N = ('x', 'stubpkg.reg')\nfor n in _N:\n    sys.modules.pop(n, None)\n"
+    other = "import sys\nsys.modules.pop('some.other', None)\nfrom stubpkg.reg import Registry\n" + body
+    assert _hits(popped, fake_table) == []
+    assert _hits(deleted, fake_table) == []
+    assert _hits(via_tuple + "from stubpkg.reg import Registry\n" + body, fake_table) == []
+    assert [h[1:] for h in _hits(other, fake_table)] == [("stubpkg.reg", "Registry")]
+
+
+# --- the stub table itself ---------------------------------------------------------------------------
+
+
+def test_stub_table_is_not_vacuous() -> None:
+    table = _table()
+    assert table, "conftest produced no stand-in modules: the guard would pass vacuously"
+    for name in _KNOWN_STUBS:
+        assert name in table, f"known conftest stub {name} missing from the stub table"
+    assert any(e["catch_all"] for e in table.values()), "no make_pkg_stub catch-all stub in the table"
+    assert is_mock_symbol(table, "llm_shared.adapters.registry", "AdapterRegistry")
+
+
+def test_pkg_stub_exposes_its_real_dir(tmp_path: Path) -> None:
+    """The guard reads ``__stub_real_dir__`` to decide a catch-all statically, so make_pkg_stub must set it."""
+    import sys
+
+    name = "_stub_vacuity_probe_23531"
+    try:
+        assert vars(make_pkg_stub(name))["__stub_real_dir__"] is None
+        assert vars(make_pkg_stub(name, real_dir=tmp_path))["__stub_real_dir__"] == str(tmp_path)
+    finally:
+        sys.modules.pop(name, None)
+
+
+# --- the guard ---------------------------------------------------------------------------------------
+
+
+def test_no_test_file_asserts_over_a_conftest_mock() -> None:
+    """Fails for every test file that calls a conftest MagicMock stand-in and asserts over the result."""
+    table, files = _table(), _test_files()
+    assert len(files) > _MIN_FILES_SCANNED, f"scanned only {len(files)} files: the guard would pass vacuously"
     offenders = []
     for path in files:
-        source = path.read_text(encoding="utf-8")
-        for line, module, symbol in find_vacuous_imports(source):
-            offenders.append(f"{path.relative_to(_BACKEND)}:{line} imports {module}.{symbol} (MagicMock)")
+        for line, module, symbol in find_vacuous_usage(path.read_text(encoding="utf-8"), table):
+            offenders.append(f"{path.relative_to(_BACKEND)}:{line} asserts over {module}.{symbol} (MagicMock)")
     logger.info("scanned %d test files, %d offenders", len(files), len(offenders))
-    assert files, "no test files found: the guard would pass vacuously"
-    assert not offenders, "tests bind conftest MagicMock stand-ins, so they prove nothing:\n" + "\n".join(offenders)
+    detail = "\n".join(offenders)
+    assert not offenders, f"tests assert over conftest MagicMock stand-ins, so they prove nothing:\n{detail}"
