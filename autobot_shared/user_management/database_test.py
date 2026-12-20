@@ -55,6 +55,24 @@ def test_create_pooled_engine_passes_pool_settings_and_echo(monkeypatch):
     assert seen["pool_pre_ping"] is True and seen["echo"] is True and seen["url"].endswith("/db")
 
 
+def test_create_pooled_engine_bounds_connect_and_command_time(monkeypatch):
+    """Both asyncpg bounds are passed, from the registered setting, so a dead idle socket fails fast (#23391)."""
+    from autobot_shared.env_registry import REGISTRY
+
+    seen = {}
+    monkeypatch.setattr(shared_db, "create_async_engine", lambda url, **kw: seen.update(kw) or "engine")
+    monkeypatch.setattr(
+        shared_db,
+        "database_pool_settings",
+        lambda: {"pool_size": 1, "max_overflow": 0, "pool_recycle": 1, "pool_timeout": 1},
+    )
+    create_pooled_engine("postgresql+asyncpg://h/db")
+    bound = shared_db._DRIVER_TIMEOUT_SECONDS
+    assert seen["connect_args"] == {"timeout": bound, "command_timeout": bound}
+    assert 0 < bound < float("inf")
+    assert REGISTRY["AUTOBOT_DB_DRIVER_TIMEOUT_SECONDS"].default == 10.0
+
+
 def test_create_pooled_engine_defaults_echo_off(monkeypatch):
     seen = {}
     monkeypatch.setattr(shared_db, "create_async_engine", lambda url, **kw: seen.update(kw) or "engine")

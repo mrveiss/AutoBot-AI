@@ -110,6 +110,14 @@ def test_control_a_failed_import_retried_is_caught() -> None:
     assert "double load" in detail and "planted_flaky.py" in detail, detail
 
 
+def test_control_the_report_names_the_exception_that_aborted_the_first_run() -> None:
+    """The sweep must say WHY the first run was abandoned, or a same-name double load has no site (#23026)."""
+    driver = "try:\n    import planted_flaky\nexcept RuntimeError:\n    pass\nimport planted_flaky\n"
+    ok, detail = _run_planted({"planted_flaky.py": _FLAKY, "planted_driver.py": driver}, "planted_driver")
+    assert not ok
+    assert "aborted by RuntimeError: first import fails part-way" in detail, detail
+
+
 def test_control_one_file_under_two_names_is_caught() -> None:
     driver = (
         "import os, sys\nimport planted_pkg.inner\n"

@@ -22,13 +22,17 @@ from typing import Any, Dict, List
 # Add project root to path
 sys.path.append(str(Path(__file__).parent.parent))
 
-# `phase_validation_system.py` lives beside this script in a directory that is
-# not a package, so the owning directory goes on sys.path explicitly (#14518).
-# `scripts.phase_validation_system` could never resolve: repo-root `scripts/`
-# contains no phase_validation_system.py and has no __init__.py.
+# `phase_validation_system.py` lives beside this script in a directory that is not a package. Its one
+# canonical module name is `scripts.phase_validation_system` (the name `phase_progression_manager` and the
+# project-state tracker import it under): `scripts` is a namespace package whose portion is
+# `autobot-infrastructure/shared/scripts`, so the PARENT of that directory goes on sys.path (#14518).
+# Importing it a second time under the bare name `phase_validation_system` executed the file twice in one
+# process, which the import-hermeticity sweep reports as a double load (#23026).
 _SCRIPTS_DIR = Path(__file__).resolve().parents[0]
-if str(_SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS_DIR))
+# The directory itself stays on the path: the module imports its siblings (`phase_score`) by bare name.
+for _entry in (_SCRIPTS_DIR.parent, _SCRIPTS_DIR):
+    if str(_entry) not in sys.path:
+        sys.path.insert(0, str(_entry))
 
 # A backend tool (#18288): it reports on the backend's project state (`project_state_tracker`,
 # `phase_progression_manager`) and renders with backend HTML helpers (`utils.*`). CI runs it as
@@ -42,7 +46,7 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
 
 from project_state_tracker import get_state_tracker  # noqa: E402
 from phase_progression_manager import get_progression_manager  # noqa: E402
-from phase_validation_system import PhaseValidator  # noqa: E402 - must follow the sys.path setup above
+from scripts.phase_validation_system import PhaseValidator  # noqa: E402 - must follow the sys.path setup above
 from utils.html_dashboard_utils import create_dashboard_header, get_light_theme_css  # noqa: E402
 from utils.template_loader import load_css, template_exists  # noqa: E402
 

@@ -142,6 +142,13 @@ def get_flood_filter() -> LogFloodSuppressionFilter | None:
     return _flood_filter
 
 
+def _config_manager_is_absent(exc: ImportError) -> bool:
+    """True when the backend simply has no ``config.config_manager`` (not a failure inside ``config``)."""
+    if isinstance(exc, ModuleNotFoundError):
+        return exc.name == "config"
+    return exc.name == "config" and "config_manager" in str(exc)
+
+
 def _get_config_manager() -> "ConfigManager":
     """Return the config_manager singleton via a lazy import.
 
@@ -153,12 +160,17 @@ def _get_config_manager() -> "ConfigManager":
         from config import (  # type: ignore[attr-defined]  # GH#7105: local backend import  # noqa: PLC0415
             config_manager as _cm,
         )
-    except ImportError:
+    except ImportError as exc:
         # Some backends (e.g. autobot-slm-backend) don't expose `config_manager`
         # on their local `config` module. Logging is foundational infra imported
         # at startup — it must NOT crash the app. Fall back to a stub whose
-        # .get(key, default) returns the caller's default, so file-handler/format
-        # setup uses the built-in defaults instead of raising ImportError (#11283).
+        # .get(key, default) returns the caller's default (#11283). Any OTHER ImportError
+        # is a real failure inside `config` (an import cycle aborted it and it re-executes
+        # for the next importer, #23026): fall back too, but say so rather than hide it.
+        if not _config_manager_is_absent(exc):
+            logging.getLogger(__name__).warning(
+                "config_manager import failed; logging uses built-in defaults (#23026): %s", exc, exc_info=True
+            )
         return _ConfigManagerFallback()
 
     return _cm
