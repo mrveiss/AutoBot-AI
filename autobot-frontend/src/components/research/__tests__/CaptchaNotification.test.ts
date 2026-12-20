@@ -13,6 +13,7 @@ import en from '@/i18n/locales/en.json'
 import CaptchaNotification from '../CaptchaNotification.vue'
 import apiClient from '@/utils/ApiClient'
 import { useUserStore } from '@/stores/useUserStore'
+import { HttpError } from '@autobot/ui'
 
 vi.mock('@/utils/ApiClient', () => ({
   default: { get: vi.fn(), post: vi.fn(), call: vi.fn() },
@@ -43,7 +44,7 @@ const pendingReply = () => ({
     },
   },
 })
-const unauthorized = () => Object.assign(new Error('HTTP 401'), { name: 'HttpError', status: 401 })
+const unauthorized = () => new HttpError(401, 'Unauthorized')  // the kit's class: the guard is isHttpError (instanceof)
 
 function mountSignedOut() {
   const wrapper = mount(CaptchaNotification, { attachTo: document.body, global: { plugins: [i18n] } })

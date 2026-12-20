@@ -60,6 +60,7 @@ vi.mock('@/utils/debugUtils', () => ({
 import { captchaTypeLabelKeyFor, useCaptchaStatus } from '../research/useCaptchaStatus'
 import apiClient from '@/utils/ApiClient'
 import { useUserStore } from '@/stores/useUserStore'
+import { HttpError } from '@autobot/ui'
 
 // The composable reads the user store, so every case runs under a fresh pinia.
 beforeEach(() => {
@@ -425,7 +426,7 @@ describe('loadPendingCaptchas (#22215)', () => {
 describe('restore follows the session (#23455)', () => {
   const get = apiClient.call as unknown as ReturnType<typeof vi.fn>
   const signIn = () => useUserStore().login({ id: '1', username: 'jane' } as never, { token: 't' })
-  const unauthorized = () => Object.assign(new Error('HTTP 401'), { name: 'HttpError', status: 401 })
+  const unauthorized = () => new HttpError(401, 'Unauthorized')  // the kit's class: the guard is isHttpError (instanceof)
 
   beforeEach(() => {
     get.mockReset()
