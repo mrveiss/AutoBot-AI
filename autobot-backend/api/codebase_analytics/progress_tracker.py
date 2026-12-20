@@ -11,6 +11,7 @@ Issue #2013: Decomposed from scanner.py god module.
 import asyncio
 import hashlib
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -27,10 +28,12 @@ from api.codebase_analytics.index_queue_reservation import (  # noqa: F401 (scan
 from api.codebase_analytics.index_queue_reservation import (
     requeue_lapsed,
 )
-from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, RunKilled
+from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, TERMINAL_STATUSES, RunKilled
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once, reset_log_once
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from constants.path_constants import PATH
 from constants.ttl_constants import TTL_24_HOURS
 
@@ -89,7 +92,7 @@ async def _get_stored_file_hash(redis_client, relative_path: str) -> str | None:
         key = f"{FILE_HASH_REDIS_PREFIX}{relative_path}"
         # Issue #666: Wrap blocking Redis call in asyncio.to_thread
         stored = await asyncio.to_thread(redis_client.get, key)
-        return stored.decode("utf-8") if isinstance(stored, bytes) else stored
+        return decode_redis_value(stored)
     except Exception as e:
         logger.debug("Failed to get stored hash for %s: %s", relative_path, e)
         return None
@@ -113,62 +116,76 @@ async def _store_file_hash(redis_client, relative_path: str, file_hash: str) -> 
 
 
 async def _file_needs_reindex(
-    file_path: Path,
-    relative_path: str,
-    redis_client,
-    incremental_enabled: bool,
-    run_in_indexing_thread,
+    file_path: Path, relative_path: str, redis_client, incremental_enabled: bool, run_in_indexing_thread
 ) -> Tuple[bool, str]:
-    """
-    Check if a file needs to be re-indexed based on hash comparison.
+    """Check by hash comparison whether a file needs re-indexing (Issue #539, core incremental logic).
 
-    Issue #539: Core incremental indexing logic.
-
-    Args:
-        file_path: Path to the file
-        relative_path: Relative path string
-        redis_client: Redis client instance
-        incremental_enabled: Whether incremental indexing is enabled
-        run_in_indexing_thread: Callable to run sync functions in thread pool
-
-    Returns:
-        Tuple of (needs_reindex: bool, current_hash: str)
+    ``run_in_indexing_thread`` runs sync functions in the thread pool. Returns (needs_reindex, current_hash).
     """
     if not incremental_enabled or not redis_client:
         return True, ""
 
-    # Issue #619: Parallelize hash computation and Redis lookup
-    # Use dedicated indexing thread pool for file hash computation
+    # Issue #619: hash on the dedicated indexing thread pool while the Redis lookup runs
     current_hash, stored_hash = await asyncio.gather(
-        run_in_indexing_thread(_compute_file_hash, file_path),
-        _get_stored_file_hash(redis_client, relative_path),
+        run_in_indexing_thread(_compute_file_hash, file_path), _get_stored_file_hash(redis_client, relative_path)
     )
-
     if not current_hash:
         return True, ""
+    return stored_hash != current_hash, current_hash
 
-    if stored_hash and stored_hash == current_hash:
-        return False, current_hash
 
-    return True, current_hash
+_SAVE_FAILED_KEY = "task-state-save-failed:"
+# task ids whose latest save failed (#18764); dropped on recovery or when the task reaches a terminal state
+_failing_saves: set[str] = set()
+
+
+def _forget_save_failure(task_id: str) -> bool:
+    """Forget a task's save outage so the next one warns again. True when it had one."""
+    reset_log_once(logger, _SAVE_FAILED_KEY + task_id)
+    had_failed = task_id in _failing_saves
+    _failing_saves.discard(task_id)
+    return had_failed
+
+
+def _note_save_recovered(task_id: str) -> None:
+    """A save succeeded: say so once if the task's saves had been failing (#18764)."""
+    if _failing_saves and _forget_save_failure(task_id):
+        logger.info("[Task %s] Redis task state save recovered", task_id)
 
 
 async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
     """Persist task state to Redis so all uvicorn workers can read it (#1179)."""
+    state = indexing_tasks.get(task_id)
     try:
         redis = await get_async_redis_client(database="analytics")
-        if redis:
-            state = indexing_tasks.get(task_id)
-            if state:
-                # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
-                stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
-                await redis.set(
-                    f"{_TASK_REDIS_PREFIX}{task_id}",
-                    json.dumps(stamped, default=str),
-                    ex=_TASK_REDIS_TTL,
-                )
+        if redis is None:  # an outage the connection manager reports as no client: same path as a refused connection
+            raise ConnectionError("Redis client unavailable")
+        if state:
+            # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
+            stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
+            await redis.set(f"{_TASK_REDIS_PREFIX}{task_id}", json.dumps(stamped, default=str), ex=_TASK_REDIS_TTL)
+            _note_save_recovered(task_id)
     except Exception as e:
-        logger.debug("[Task %s] Redis task state save failed (non-fatal): %s", task_id, e)
+        _record_save_failure(task_id, e, state)
+
+
+def _record_save_failure(task_id: str, error: Exception, state: Dict | None) -> None:
+    """Warn once per task per outage (#18764); a terminal task's final save ends its outage record either way."""
+    newly_failing = task_id not in _failing_saves  # the set outlives log_once's bounded cache, so it decides
+    _failing_saves.add(task_id)
+    # #18764: a lost write leaves /index/status at 0/0 while the run proceeds, so it shows at the default
+    # level, once per task per outage (every progress update would otherwise repeat it).
+    if newly_failing:
+        log_once(
+            logger,
+            logging.WARNING,
+            _SAVE_FAILED_KEY + task_id,
+            "[Task %s] Redis task state save failed: %s",
+            task_id,
+            error,
+        )
+    if (state or {}).get("status") in TERMINAL_STATUSES:
+        _forget_save_failure(task_id)  # nothing will save again, so nothing would ever clear it
 
 
 async def load_task_from_redis(task_id: str) -> Dict | None:
@@ -182,10 +199,6 @@ async def load_task_from_redis(task_id: str) -> Dict | None:
     except Exception as e:
         logger.debug("[Task %s] Redis task state load failed (non-fatal): %s", task_id, e)
     return None
-
-
-# The private name stays: scanner, subprocess_runner and endpoints.indexing import it and their tests patch it by it.
-_load_task_from_redis = load_task_from_redis
 
 
 # =============================================================================
@@ -335,58 +348,59 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
     return len(kept)
 
 
-def _create_initial_task_state(
-    chromadb_batch_size: int,
-    parallel_batch_count: int,
-    incremental_enabled: bool,
-) -> Dict:
-    """
-    Create initial task state structure.
+def _initial_progress() -> Dict:
+    """Progress block of a task that has only just started."""
+    progress = {"current": 0, "total": 0, "percent": 0}
+    return {**progress, "current_file": "Initializing...", "operation": "Starting indexing"}
 
-    Issue #281: extracted
-    Issue #539: Added configurable batch_size and incremental indexing config
 
-    Args:
-        chromadb_batch_size: Batch size for ChromaDB storage
-        parallel_batch_count: Number of parallel batches
-        incremental_enabled: Whether incremental indexing is enabled
-    """
+def _initial_batches(batch_size: int, parallel_batches: int) -> Dict:
+    """Batch counters for a new task; #539: the configured batch size and parallelism."""
+    return {
+        "total_batches": 0,
+        "completed_batches": 0,
+        "current_batch": 0,
+        "batch_size": batch_size,
+        "parallel_batches": parallel_batches,
+        "items_per_batch": [],
+    }
+
+
+def _initial_phases() -> Dict:
+    """Phase tracking for a new task: init is running, the rest pending."""
+    return {
+        "current_phase": "init",
+        "phases_completed": [],
+        "phase_list": [
+            {"id": "init", "name": "Initialization", "status": "running"},
+            {"id": "scan", "name": "Scanning Files", "status": "pending"},
+            {"id": "prepare", "name": "Preparing Data", "status": "pending"},
+            {"id": "store", "name": "Storing to ChromaDB", "status": "pending"},
+            {"id": "finalize", "name": "Finalizing", "status": "pending"},
+        ],
+    }
+
+
+def _initial_stats() -> Dict:
+    """Zeroed counters for a new task."""
+    return {
+        "files_scanned": 0,
+        "files_skipped": 0,  # Issue #539: incremental indexing stat
+        "problems_found": 0,
+        "functions_found": 0,
+        "classes_found": 0,
+        "items_stored": 0,
+    }
+
+
+def _create_initial_task_state(chromadb_batch_size: int, parallel_batch_count: int, incremental_enabled: bool) -> Dict:
+    """Create the initial task state (Issue #281); #539: configurable batch size, parallelism, incremental mode."""
     return {
         "status": "running",
-        "progress": {
-            "current": 0,
-            "total": 0,
-            "percent": 0,
-            "current_file": "Initializing...",
-            "operation": "Starting indexing",
-        },
-        "phases": {
-            "current_phase": "init",
-            "phases_completed": [],
-            "phase_list": [
-                {"id": "init", "name": "Initialization", "status": "running"},
-                {"id": "scan", "name": "Scanning Files", "status": "pending"},
-                {"id": "prepare", "name": "Preparing Data", "status": "pending"},
-                {"id": "store", "name": "Storing to ChromaDB", "status": "pending"},
-                {"id": "finalize", "name": "Finalizing", "status": "pending"},
-            ],
-        },
-        "batches": {
-            "total_batches": 0,
-            "completed_batches": 0,
-            "current_batch": 0,
-            "batch_size": chromadb_batch_size,  # Issue #539: configurable
-            "parallel_batches": parallel_batch_count,  # Issue #539: parallel processing
-            "items_per_batch": [],
-        },
-        "stats": {
-            "files_scanned": 0,
-            "files_skipped": 0,  # Issue #539: incremental indexing stat
-            "problems_found": 0,
-            "functions_found": 0,
-            "classes_found": 0,
-            "items_stored": 0,
-        },
+        "progress": _initial_progress(),
+        "phases": _initial_phases(),
+        "batches": _initial_batches(chromadb_batch_size, parallel_batch_count),
+        "stats": _initial_stats(),
         "config": {  # Issue #539: expose indexing configuration
             "batch_size": chromadb_batch_size,
             "parallel_batches": parallel_batch_count,
@@ -466,32 +480,21 @@ async def _invalidate_quality_cache() -> None:
 
 
 def _mark_task_completed(
-    task_id: str,
-    analysis_results: Dict,
-    hardcodes_stored: int,
-    storage_type: str,
-    indexing_tasks: Dict,
+    task_id: str, analysis_results: Dict, hardcodes_stored: int, storage_type: str, indexing_tasks: Dict
 ) -> None:
-    """
-    Mark indexing task as completed with results.
-
-    Issue #398: Extracted from do_indexing_with_progress.
-    Issue #6669: Invalidate the Code Quality Dashboard's Redis cache so the
-    UI surfaces fresh scan output instead of serving 5-minute-stale results.
-    """
-    indexing_tasks[task_id]["status"] = "completed"
+    """Mark the task completed with results (#398); #6669: drop the Code Quality Dashboard's cached scan output."""
+    task = indexing_tasks[task_id]
+    task["status"] = "completed"
     total_files = analysis_results["stats"]["total_files"]
-    indexing_tasks[task_id]["result"] = {
+    task["result"] = {
         "status": "success",
-        "message": (
-            f"Indexed {total_files} files, found {hardcodes_stored} hardcodes " f"using {storage_type} storage"
-        ),
+        "message": f"Indexed {total_files} files, found {hardcodes_stored} hardcodes using {storage_type} storage",
         "stats": analysis_results["stats"],
         "hardcodes_count": hardcodes_stored,
         "storage_type": storage_type,
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
-    indexing_tasks[task_id]["completed_at"] = datetime.now(tz=timezone.utc).isoformat()
+    task["completed_at"] = datetime.now(tz=timezone.utc).isoformat()
     # Fire-and-forget cache invalidation; safe in any running-loop context
     try:
         asyncio.get_running_loop()
@@ -519,58 +522,34 @@ def _mark_task_failed(task_id: str, error: Exception, indexing_tasks: Dict) -> N
     indexing_tasks[task_id]["failed_at"] = datetime.now(tz=timezone.utc).isoformat()
 
 
-def _create_progress_updater(
-    task_id: str,
-    update_phase,
-    update_batch_info,
-    indexing_tasks: Dict,
-    save_task_to_redis,
-):
-    """
-    Create a progress update callback for the given task.
+def _set_task_progress(task: Dict, operation: str, current: int, total: int, current_file: str) -> int:
+    """Store the progress block on the task and return the percentage."""
+    percent = int((current / total * 100)) if total > 0 else 0
+    task["progress"] = {
+        "current": current,
+        "total": total,
+        "percent": percent,
+        "current_file": current_file,
+        "operation": operation,
+    }
+    return percent
 
-    Issue #398: Extracted from do_indexing_with_progress to reduce method length.
 
-    Args:
-        task_id: The task identifier
-        update_phase: Callable to update task phase
-        update_batch_info: Callable to update batch info
-        indexing_tasks: Shared dict of indexing tasks
-        save_task_to_redis: Async callable to persist task state
+def _create_progress_updater(task_id: str, update_phase, update_batch_info, indexing_tasks: Dict, save_task_to_redis):
+    """Create the progress callback for a task (Issue #398).
+
+    update_phase / update_batch_info update the task; save_task_to_redis is an async callable persisting its state.
     """
 
     async def update_progress(
-        operation: str,
-        current: int,
-        total: int,
-        current_file: str,
-        phase: str = None,
-        batch_info: dict = None,
+        operation: str, current: int, total: int, current_file: str, phase: str = None, batch_info: dict = None
     ):
-        percent = int((current / total * 100)) if total > 0 else 0
-        indexing_tasks[task_id]["progress"] = {
-            "current": current,
-            "total": total,
-            "percent": percent,
-            "current_file": current_file,
-            "operation": operation,
-        }
+        percent = _set_task_progress(indexing_tasks[task_id], operation, current, total, current_file)
         if phase:
             update_phase(phase, "running")
         if batch_info:
-            update_batch_info(
-                batch_info.get("current", 0),
-                batch_info.get("total", 0),
-                batch_info.get("items", 0),
-            )
-        logger.debug(
-            "[Task %s] Progress: %s - %s/%s (%s%)",
-            task_id,
-            operation,
-            current,
-            total,
-            percent,
-        )
+            update_batch_info(batch_info.get("current", 0), batch_info.get("total", 0), batch_info.get("items", 0))
+        logger.debug("[Task %s] Progress: %s - %s/%s (%s%)", task_id, operation, current, total, percent)
         # #1179: Persist state to Redis so other workers can read it
         await save_task_to_redis(task_id)
 
