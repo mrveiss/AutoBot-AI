@@ -40,14 +40,12 @@ class TildeProvider(SpeechProvider):
         """Initialize Tilde provider.
 
         Args:
-            api_key: Tilde API key (defaults to env var)
+            api_key: Tilde API key (defaults to the vault's)
             api_url: Tilde API URL (defaults to env var or public endpoint)
         """
         self._explicit_key = api_key
         if not self.api_key:
-            logger.debug(
-                "TILDE_API_KEY not set - Tilde provider will not work. " "Set TILDE_API_KEY environment variable."
-            )
+            logger.debug("TILDE_API_KEY not in the vault - Tilde provider will not work. Store it on /secrets.")
         self.api_url = api_url or os.getenv("TILDE_API_URL", "https://api.tilde.com/v1/asr")
 
     def _resolve_key(self) -> Tuple[Optional[str], str]:
@@ -60,7 +58,7 @@ class TildeProvider(SpeechProvider):
         from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 
         try:
-            key = self._explicit_key or resolve_provider_key("TILDE_API_KEY", os.getenv("TILDE_API_KEY", ""))
+            key = self._explicit_key or resolve_provider_key("TILDE_API_KEY", "")
         except VaultKeyUnavailableError as exc:
             logger.error("Tilde provider unavailable: %s", exc)
             return None, str(exc)
