@@ -27,7 +27,8 @@ Issue #49 - Additional MCP Bridges (Browser, HTTP, Database, Git)
 
 import asyncio
 import json
-from typing import Any, Dict, List
+from contextlib import AbstractAsyncContextManager
+from typing import Dict, List
 from urllib.parse import urlparse
 
 import aiohttp
@@ -45,15 +46,16 @@ from api.schemas_workflows import (
 from auth_middleware import check_admin_permission
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
-from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
+from autobot_shared.security.ssrf_guard import CREDENTIAL_HEADERS, SSRFError
 from autobot_shared.time_utils import now_utc
 from constants.network_constants import NetworkConstants
 from services.mcp_bridge_manifest import MCPBridgeManifest
 from type_defs.common import JSONObject, Metadata
 from utils.template_loader import load_mcp_tools, mcp_tools_exist
 
+from .http_client_mcp_fetch import build_body_kwargs, guarded_request, prepare_request_target
 from .schemas_code import HTTPClientMCPStatusResponse, HTTPRequestResultResponse
 
 MANIFEST = MCPBridgeManifest(
@@ -105,16 +107,12 @@ ALLOWED_PARENT_DOMAINS = [
     "githubusercontent.com",  # Allows *.githubusercontent.com
 ]
 
-# Headers that should never be sent (security risk)
-BLOCKED_HEADERS = [
-    "authorization",
-    "cookie",
-    "set-cookie",
-    "x-api-key",
-    "x-auth-token",
-    "x-csrf-token",
-    "x-xsrf-token",
-]
+# Headers that should never be sent (security risk): the canonical credential-header set (#17662), so a
+# header added there (x-internal-api-key included) is refused here too.
+BLOCKED_HEADERS = frozenset(CREDENTIAL_HEADERS)
+
+# Redirects followed per request; each hop is re-validated (#17827). Registered in env_registry_mcp_bridges.
+MAX_REDIRECTS = env_int_clamped("AUTOBOT_MCP_HTTP_CLIENT_MAX_REDIRECTS", 3, min_v=0, max_v=10)
 
 # Rate limiting
 MAX_REQUESTS_PER_MINUTE = env_int_clamped("AUTOBOT_MCP_HTTP_CLIENT_RATE_LIMIT", 120, min_v=1, max_v=1_000_000)
@@ -141,45 +139,10 @@ def _try_parse_json(body: str | None) -> JSONObject | None:
         return None
 
 
-def _build_request_kwargs(
-    url: str,
-    headers: Dict[str, str],
-    timeout: int,
-    params: Dict[str, str] | None = None,
-    json_body: JSONObject | None = None,
-    form_data: Dict[str, str] | None = None,
-) -> Dict[str, Any]:
-    """
-    Build request kwargs dictionary for aiohttp session.request.
-
-    Issue #665: Extracted from execute_http_request to reduce function length.
-
-    Args:
-        url: Target URL
-        headers: Request headers
-        timeout: Timeout in seconds
-        params: Optional query parameters
-        json_body: Optional JSON body
-        form_data: Optional form data
-
-    Returns:
-        Dictionary of kwargs for session.request
-    """
-    request_kwargs = {
-        "url": url,
-        "headers": headers,
-        "timeout": aiohttp.ClientTimeout(total=timeout),
-        "ssl": True,  # Enforce SSL verification
-    }
-
-    if params:
-        request_kwargs["params"] = params
-    if json_body:
-        request_kwargs["json"] = json_body
-    if form_data:
-        request_kwargs["data"] = form_data
-
-    return request_kwargs
+async def _assert_hop_allowed(url: str) -> None:
+    """Per-hop gate (#17827): the domain allowlist, applied to every URL the chain visits, not just the first."""
+    if not is_domain_allowed(url):
+        raise HTTPException(status_code=403, detail="Domain not allowed (redirect target or URL not on allowlist)")
 
 
 def _build_http_response(
@@ -563,6 +526,44 @@ async def get_http_client_mcp_tools() -> List[HTTPClientMCPTool]:
 # Tool Implementations
 
 
+def _guarded_hops(
+    method: str,
+    target: str,
+    headers: Dict[str, str],
+    timeout: int,
+    json_body: JSONObject | None,
+    form_data: Dict[str, str] | None,
+) -> AbstractAsyncContextManager[aiohttp.ClientResponse]:
+    """The guarded fetch of *target*: every redirect hop re-checked against the allowlist (#17827)."""
+    return guarded_request(
+        method,
+        target,
+        headers,
+        timeout,
+        build_body_kwargs(json_body, form_data),
+        hop_check=_assert_hop_allowed,
+        max_redirects=MAX_REDIRECTS,
+    )
+
+
+async def _read_guarded_response(response: aiohttp.ClientResponse, method: str) -> JSONObject:
+    """Size-check, read and package the response of a guarded request."""
+    # Check response size before reading (if Content-Length provided)
+    content_length = response.headers.get("Content-Length")
+    if content_length and int(content_length) > MAX_RESPONSE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Response too large: {content_length} bytes (max: {MAX_RESPONSE_SIZE})",
+        )
+
+    # Read response body (Issue #315 - uses helper)
+    body = None if method.upper() == "HEAD" else await _read_response_body_chunked(response)
+    json_response = _try_parse_json(body)
+
+    # Build response (Issue #665: uses extracted helper)
+    return _build_http_response(response, method, body, json_response)
+
+
 async def execute_http_request(
     method: str,
     url: str,
@@ -572,46 +573,14 @@ async def execute_http_request(
     form_data: Dict[str, str] | None = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> JSONObject:
-    """
-    Execute HTTP request with security controls.
-
-    Issue #665: Refactored to use _build_request_kwargs and _build_http_response helpers.
-
-    This is the core HTTP execution layer with:
-    - Timeout management
-    - Response size limits
-    - Comprehensive error handling
-    """
+    """Execute HTTP request with security controls: timeout, response size limits, error handling (#665)."""
     try:
-        # Prepare headers with default User-Agent
-        request_headers = headers or {}
-        if "User-Agent" not in request_headers:
-            request_headers["User-Agent"] = "AutoBot-HTTP-Client/1.0"
-
-        # Build request kwargs (Issue #665: uses extracted helper)
-        http_client = get_http_client()
-        # Issue #12119: tracked_session() so this MCP HTTP request counts as
-        # in-flight; a concurrent pool resize cannot close the session mid-request.
-        async with http_client.tracked_session() as session:
-            request_kwargs = _build_request_kwargs(url, request_headers, timeout, params, json_body, form_data)
-
-            # Execute the request
-            async with session.request(method, **request_kwargs) as response:
-                # Check response size before reading (if Content-Length provided)
-                content_length = response.headers.get("Content-Length")
-                if content_length and int(content_length) > MAX_RESPONSE_SIZE:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"Response too large: {content_length} bytes (max: {MAX_RESPONSE_SIZE})",
-                    )
-
-                # Read response body (Issue #315 - uses helper)
-                body = None if method.upper() == "HEAD" else await _read_response_body_chunked(response)
-                json_response = _try_parse_json(body)
-
-                # Build response (Issue #665: uses extracted helper)
-                return _build_http_response(response, method, body, json_response)
-
+        request_headers, target = prepare_request_target(headers, url, params)
+        async with _guarded_hops(method, target, request_headers, timeout, json_body, form_data) as response:
+            return await _read_guarded_response(response, method)
+    except SSRFError as e:
+        logger.warning("HTTP request refused by the SSRF guard: %s", e)
+        raise HTTPException(status_code=403, detail="Request target refused (redirect or address not allowed)")
     except asyncio.TimeoutError:
         logger.error("HTTP request timed out after %s seconds: %s", timeout, url)
         raise HTTPException(status_code=504, detail=f"Request timed out after {timeout} seconds")

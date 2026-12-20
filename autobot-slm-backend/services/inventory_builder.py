@@ -52,7 +52,7 @@ from typing import Any
 
 from autobot_shared.role_group_ownership import declared_and_detected, withhold_unowned_groups
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_ssh import effective_ssh_port
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from services.ansible_extra_vars import port_vars
 from services.inventory_files import (  # noqa: F401
     _write_inventory_file,
@@ -171,7 +171,7 @@ def _secrets_lookup(key: str, why: str = "") -> str:
 
 # Global all.vars — reproduced verbatim from slm-nodes.yml
 _ALL_VARS: dict[str, str] = {
-    "ansible_user": "autobot",
+    "ansible_user": effective_ssh_user(),
     "ansible_ssh_private_key_file": config.path.ssh_key_path,  # canonical (#12429)
     "ansible_python_interpreter": "/usr/bin/python3",
     "slm_host": (
@@ -430,7 +430,7 @@ def _build_hostvars(node: Any, local_ip_check: Any) -> dict:
     """
     hostvars: dict[str, Any] = {
         "ansible_host": node.ip_address,
-        "ansible_user": node.ssh_user or "autobot",
+        "ansible_user": effective_ssh_user(node.ssh_user),
         "ansible_port": effective_ssh_port(node.ssh_port),
         "slm_node_id": node.node_id,
         # #9965: stamp the node's assigned role tokens so role_active_facts can
