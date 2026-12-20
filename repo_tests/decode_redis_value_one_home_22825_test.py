@@ -8,10 +8,8 @@
 as UTF-8, anything else passes through. Every inline ``x.decode("utf-8") if isinstance(x, bytes) else ...``
 is a private copy that can drift from it (and 170 of them had).
 
-The tolerance is ZERO: the home file is the only place the spelling may appear, and ``_ALLOWED`` is empty. A
-site that cannot import ``autobot_shared`` is not allowlisted here; it is reported to the maintainers.
-``_PENDING_SAME_FILE_PR`` is a TEMPORARY set: files held by another open PR (same-file rule) that get
-fixed there, after which the entry is deleted.
+The tolerance is ZERO and there is no exemption list: the home file is the only place the spelling may
+appear. A site that cannot import ``autobot_shared`` is reported to the maintainers, never allowlisted here.
 
 Limits, stated: this reads the text of git-tracked ``.py`` files, so a differently spelled decode (a
 ``try/except UnicodeDecodeError`` or ``str(x, "utf-8")``) is not seen; it pins the one spelling that was copied.
@@ -28,16 +26,6 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 HOME = "autobot_shared/redis_utils.py"
 THIS_FILE = "repo_tests/decode_redis_value_one_home_22825_test.py"
-
-#: Justified inline copies: path -> reason. Empty by design (#22825: zero tolerated copies).
-_ALLOWED: dict[str, str] = {}
-
-#: Held by another open PR; removed when it lands (same-file rule). One deletion clears it.
-_PENDING_REASON = "pending #23458 (same-file rule); removed when it lands"
-_PENDING_SAME_FILE_PR: dict[str, str] = {
-    "autobot-backend/api/codebase_analytics/index_dedup.py": _PENDING_REASON,
-    "autobot-backend/api/codebase_analytics/progress_tracker.py": _PENDING_REASON,
-}
 
 #: ``<x>.decode("utf-8") if isinstance(<...>, bytes) else`` -- the copied spelling, however it wraps lines.
 INLINE_DECODE = re.compile(r"\.decode\(\s*[\"']utf-?8[\"']\s*\)\s+if\s+isinstance\(\s*[^()]*?,\s*bytes\s*\)\s+else\b")
@@ -67,26 +55,18 @@ REACH = declare(
 )
 
 
-def _holders() -> set[str]:
+def test_no_inline_copy_outside_the_home() -> None:
     root = repo_root()
     files = REACH.examined(root)
-    holders = {rel for rel in files if inline_copies((root / rel).read_text(encoding="utf-8", errors="replace"))}
+    stray = sorted(
+        rel
+        for rel in files
+        if rel != HOME and inline_copies((root / rel).read_text(encoding="utf-8", errors="replace"))
+    )
     REACH.completed(files, root)
-    return holders
-
-
-def test_no_inline_copy_outside_the_home_and_the_named_exceptions() -> None:
-    allowed = set(_ALLOWED) | set(_PENDING_SAME_FILE_PR) | {HOME}
-    stray = sorted(_holders() - allowed)
     assert not stray, "use autobot_shared.redis_utils.decode_redis_value (#22825); inline copies in:\n  " + "\n  ".join(
         stray
     )
-
-
-def test_every_exception_still_holds_a_copy() -> None:
-    """A stale entry fails as loudly as a missing one: delete it once its file is fixed."""
-    stale = sorted((set(_ALLOWED) | set(_PENDING_SAME_FILE_PR)) - _holders())
-    assert not stale, "entries whose file holds no inline copy any more (delete them):\n  " + "\n  ".join(stale)
 
 
 def test_the_matcher_sees_the_home_so_an_empty_sweep_cannot_pass() -> None:
