@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 
 import voice_processing.providers.cloud.google_provider as gmod
+from autobot_shared.logging_once import reset_log_once
 from voice_processing.providers import ProviderFailed, ProviderUnavailable
 from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
@@ -114,8 +115,10 @@ async def test_transcribe_resolves_the_key_off_the_event_loop(provider_cls, name
 
 
 def test_an_unreadable_vault_key_is_logged_once_not_on_every_poll(caplog):
+    import voice_processing.providers.cloud.base as cloud_base
     from services.provider_key_vault import VaultKeyUnavailableError
 
+    reset_log_once(cloud_base.logger)  # process-global dedupe: an earlier test must not have used up the one log
     provider = DeepgramProvider()
     with (
         patch("services.provider_key_vault.resolve_provider_key", side_effect=VaultKeyUnavailableError("N")),
