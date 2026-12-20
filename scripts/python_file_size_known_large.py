@@ -467,7 +467,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/security/ssrf_guard_test.py": 633,
     "autobot_shared/ssot_config.py": 3155,  # splits: #19319, #15501, #19934, #18057
     "autobot_shared/ssot_config_test.py": 747,
-    "autobot_shared/ssot_constants.py": 854,
+    "autobot_shared/ssot_constants.py": 855,
     "autobot_shared/user_management/team_service.py": 659,
     "pipeline-scripts/check-pre-commit-hook-pr_test.py": 734,
     "pipeline-scripts/ci_dispatch_watchdog.py": 1225,  # #13439: supersession split to ci_run_supersession.py

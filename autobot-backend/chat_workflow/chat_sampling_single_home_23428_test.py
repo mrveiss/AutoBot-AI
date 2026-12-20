@@ -108,8 +108,8 @@ def test_a_callers_own_top_p_wins_over_the_chat_default(monkeypatch):
         raise _Stop
 
     with patch.object(_llm_service_mod, "LLMRequest", side_effect=_build), pytest.raises(_Stop):
-        asyncio.run(_llm_service_mod.LLMService(registry=MagicMock()).chat(_CHAT, top_p=0.2))
-    assert seen[0]["top_p"] == 0.2
+        asyncio.run(_llm_service_mod.LLMService(registry=MagicMock()).chat(_CHAT, llm_type=LLMType.CHAT, top_p=0.2))
+    assert seen[0]["top_p"] == 0.2  # CHAT carries a task top_p (0.4 here), so the caller guard is what is tested
 
 
 @pytest.mark.parametrize("names", [("AUTOBOT_LLM_TEMPERATURE", "AUTOBOT_LLM_TOP_P"), ("LLM_TEMPERATURE", "LLM_TOP_P")])

@@ -64,6 +64,22 @@ def test_a_legacy_name_alone_is_honoured_from_dotenv_and_from_the_process_env(mo
     assert _read(model, _dotenv(tmp_path, "")) == (0.3, 0.6)
 
 
+def test_llm_settings_reads_the_project_root_dotenv_first_then_the_cwd_one():
+    from autobot_shared.paths import project_root
+
+    assert LLMSettings.model_config["env_file"] == (str(project_root() / ".env"), ".env")
+
+
+def test_a_canonical_name_in_the_root_dotenv_beats_a_legacy_process_name_when_the_cwd_dotenv_lacks_it(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("LLM_TOP_P", "0.1")
+    root = _dotenv(tmp_path, "AUTOBOT_LLM_TOP_P=0.65\n")
+    cwd = tmp_path / "backend.env"
+    cwd.write_text("OLLAMA_PORT=11434\n", encoding="utf-8")
+    assert LLMSettings(_env_file=(root, str(cwd))).top_p == 0.65  # the same value config.llm_top_p resolves
+
+
 def _cache_keys(**request_fields) -> dict:
     """The key fields ``_check_response_cache`` hands the cache for a request carrying *request_fields*.
 
@@ -89,11 +105,11 @@ def test_requests_differing_only_in_top_p_get_different_cache_keys():
     assert {k: v for k, v in first.items() if k != "top_p"} == {k: v for k, v in second.items() if k != "top_p"}
 
 
-def test_identical_sampling_requests_share_a_cache_key_and_an_unset_top_p_keys_as_the_setting(monkeypatch):
+def test_identical_sampling_requests_share_a_cache_key_and_an_unset_top_p_never_equals_an_explicit_one(monkeypatch):
     assert _cache_keys(top_p=0.5) == _cache_keys(top_p=0.5)
     monkeypatch.setattr(config.misc, "llm_top_p", 0.77)
-    assert _cache_keys()["top_p"] == 0.77
-    assert _cache_keys() == _cache_keys(top_p=0.77)
+    assert _cache_keys()["top_p"] is None  # providers resolve unset differently (OpenAI-compatible sends 1.0)
+    assert _cache_keys() != _cache_keys(top_p=0.77)
 
 
 def _ollama_top_p(**request_fields) -> float:

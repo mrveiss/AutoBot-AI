@@ -109,8 +109,9 @@ class LLMResponseCacheMixin:
         (interface.py line 765).  Shared by ``chat()`` (#10597) and the
         optimized vLLM path; ``temperature``, ``max_tokens``, ``top_p`` and
         ``structured_output`` are part of the cache key so calls differing only
-        in those don't collide. An unset ``top_p`` keys as the configured
-        ``config.llm_top_p``, the value a provider falls back to (#23428).
+        in those don't collide. An unset ``top_p`` keys as ``None``, distinct from any explicit value:
+        providers resolve an unset value differently (the OpenAI-compatible wire sends 1.0, Ollama the
+        setting), so equating it with ``config.llm_top_p`` could reuse a reply sampled differently (#23428).
 
         Returns:
             ``(LLMResponse, cache_key)`` on hit; ``(None, cache_key)`` on miss.
@@ -119,7 +120,7 @@ class LLMResponseCacheMixin:
             messages=messages,
             model=model_name,
             temperature=temperature,
-            top_p=config.llm_top_p if top_p is None else top_p,
+            top_p=top_p,
             max_tokens=max_tokens,
             structured_output=structured_output,
         )

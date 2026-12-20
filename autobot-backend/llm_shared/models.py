@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import Field, field_validator
 from pydantic_settings import SettingsConfigDict
 
+from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_llm_sampling import (
     TEMPERATURE_ENV,
@@ -34,8 +35,10 @@ from .types import LLMType, ProviderType
 class LLMSettings(LegacySamplingSettings):
     """LLM configuration using pydantic-settings for async config management"""
 
+    # The project-root .env first (the file the SSOT reads), the cwd .env over it: a backend started from
+    # autobot-backend/ resolves the sampling settings from the same file as ``config.llm_*`` (#23428).
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(str(project_root() / ".env"), ".env"),
         env_file_encoding="utf-8",
         extra="allow",
         populate_by_name=True,

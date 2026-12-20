@@ -66,6 +66,7 @@ ERR_INVALID_TOKEN = "Invalid token"  # nosec B105  # user-facing error message s
 # ============================================================================
 
 from autobot_shared import ssot_llm_sampling  # leaf module: the sampling defaults live there (#23428)
+from autobot_shared.backoff import exponential_backoff_delay  # noqa: F401 -- a not-yet-updated backend imports it here
 from autobot_shared.category_defaults import CategoryDefaults  # noqa: F401 -- split out (#19335)
 from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.paths import infrastructure_dir  # #20578
